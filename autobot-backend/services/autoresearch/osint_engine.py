@@ -385,7 +385,10 @@ class OSINTEngine(AsyncRedisClientMixin):
             logger.warning("OSINTEngine.sweep_all called with no registered sources")
             return []
 
-        async with httpx.AsyncClient(follow_redirects=True) as client:
+        # #17827: no redirect is ever followed. Every source is a fixed server-chosen URL that already passes
+        # follow_redirects=False per call; a client-wide True would let one new source (or one that forgets the
+        # flag) follow a 302 to an internal address. A 3xx now surfaces through raise_for_status as a failed source.
+        async with httpx.AsyncClient(follow_redirects=False) as client:
             tasks = [self._sweep_with_timeout(source, client, timeout_per_source) for source in self._sources.values()]
             results: List[SourceResult] = await asyncio.gather(*tasks, return_exceptions=False)
 

@@ -71,125 +71,34 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.logging_once import log_once
 from autobot_shared.plugin_sdk.credential_binding import CredentialUnavailableError
 from autobot_shared.secrets_vault import VaultKind, VaultRef
+from services.provider_key_hydration_stage import (
+    STAGE_ATTR,
+    STAGE_LIST,
+    STAGE_OPEN_SESSION,
+    STAGE_READ,
+    STAGE_REGISTER,
+    staged,
+)
+
+# Public API of this module (see the docstring): the name sets live in provider_key_names (#23408).
+from services.provider_key_names import (  # noqa: F401
+    _CREDENTIAL_CONSUMERS,
+    _IMAGE_ONLY_KEY_NAMES,
+    IMAGE_PROVIDER_KEY_NAMES,
+    LLM_OAUTH_CLIENT_SECRET_NAMES,
+    LLM_PROVIDER_KEY_NAMES,
+    REALTIME_VOICE_KEY_NAMES,
+    SEARCH_PROVIDER_KEY_NAMES,
+    SERVICE_CREDENTIAL_KEY_NAMES,
+    VAULT_RESOLVED_CREDENTIAL_NAMES,
+    VIDEO_PROVIDER_KEY_NAMES,
+)
 from services.provider_key_publication import mark_changed, publication_counts, publication_lock, reconcile_publication
 
 if TYPE_CHECKING:  # pragma: no cover -- annotation-only; zero runtime import cost
     from services.envelope_secrets_service import EnvelopeSecretsService
 
 logger = logging.getLogger(__name__)
-
-#: LLM provider API-key env-var names eligible for System-vault capture +
-#: resolution. Each name has a real runtime reader in
-#: ``llm_shared.provider_registry._populate_default_providers`` -- the actual
-#: LLM-call routing path (not the adapter-listing-only AdapterRegistry).
-#: HF_TOKEN / HUGGINGFACE_API_TOKEN are the HuggingFace-hosted-model tokens
-#: read by that same registry (#15268) -- distinct from the SLM setup
-#: wizard's unrelated ``tts_hf_token`` (TTS-worker model download, migrated
-#: by Task 6a), which this module has never covered.
-LLM_PROVIDER_KEY_NAMES: frozenset[str] = frozenset(
-    {
-        "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY",
-        "GROQ_API_KEY",
-        "MISTRAL_API_KEY",
-        "OPENROUTER_API_KEY",
-        "NOUS_API_KEY",
-        "CUSTOM_OPENAI_API_KEY",
-        "HF_TOKEN",
-        "HUGGINGFACE_API_TOKEN",
-    }
-)
-
-#: Web-search provider credential names, the same treatment one module over
-#: (#15267): ``agent_loop.search.registry._populate_default_providers`` is
-#: the real runtime reader.
-SEARCH_PROVIDER_KEY_NAMES: frozenset[str] = frozenset(
-    {
-        "SEARXNG_INSTANCE_URL",
-        "SEARXNG_BASIC_AUTH_USER",
-        "SEARXNG_BASIC_AUTH_PASS",
-        "SEARXNG_TOKEN",
-        "BRAVE_SEARCH_API_KEY",
-    }
-)
-
-#: Third-party/service credential names outside the LLM and web-search
-#: domains (#15276, tail of the #15267/#15268 sweep): the messaging bot
-#: tokens ``integrations.capability_registry`` gates its Slack/Discord
-#: adapters on -- the third ``CredentialGatedRegistry`` sibling named in
-#: ``autobot_shared/credential_gated_registry.py``'s own docstring, never
-#: migrated to this seam at all -- the Google/VirusTotal/URLVoid health
-#: and threat-intel probe keys ``services.provider_health.providers`` and
-#: ``security.threat_intelligence`` read directly -- and
-#: ``services.notification_service``'s SMTP password, resolved with a
-#: line-neutral edit to its ``KNOWN_LARGE`` file (the local import folds into
-#: the blank line the docstring used to leave before its first statement, and
-#: two constructor-style assignments merge into one to absorb the blank line
-#: black inserts after that import), so the ceiling in
-#: ``scripts/python_file_size_known_large.py`` never had to move (#14236).
-#: The same trade was made in ``services/execution/claude_code_backend.py``
-#: for ``anthropic_api_key`` (two ``__init__`` assignments merged). SLACK_BOT_TOKEN
-#: has a second, independent reader, ``agent_loop.slack_hook`` (the Slack
-#: notification bot itself, distinct from the capability registry's messaging
-#: adapter) -- both route through this same name.
-SERVICE_CREDENTIAL_KEY_NAMES: frozenset[str] = frozenset(
-    {
-        "SLACK_BOT_TOKEN",
-        "DISCORD_BOT_TOKEN",
-        "GOOGLE_API_KEY",
-        "VIRUSTOTAL_API_KEY",
-        "URLVOID_API_KEY",
-        "AUTOBOT_SMTP_PASSWORD",
-        "TILDE_API_KEY",
-    }
-)
-
-#: Image-generation credentials (#18094): the names the image-generation API
-#: route and plugin read. ``OPENAI_API_KEY`` is the LLM set's member, referenced
-#: rather than repeated, so the name has exactly one definition.
-_IMAGE_ONLY_KEY_NAMES: frozenset[str] = frozenset({"FLUX_API_KEY", "STABILITY_API_KEY"})
-IMAGE_PROVIDER_KEY_NAMES: frozenset[str] = _IMAGE_ONLY_KEY_NAMES | (LLM_PROVIDER_KEY_NAMES & {"OPENAI_API_KEY"})
-
-#: Video-generation credentials (#18094): the plugin's providers and the backend video API.
-VIDEO_PROVIDER_KEY_NAMES: frozenset[str] = frozenset({"RUNWAY_API_KEY", "SORA_API_KEY", "KLING_API_KEY"})
-
-#: LLM sign-in OAuth client secrets (#19241). Optional: a provider registered as a
-#: public PKCE client has none. Vault only -- there is no env fallback for these.
-LLM_OAUTH_CLIENT_SECRET_NAMES: frozenset[str] = frozenset(
-    {
-        "AUTOBOT_LLM_OAUTH_OPENAI_CLIENT_SECRET",
-        "AUTOBOT_LLM_OAUTH_ANTHROPIC_CLIENT_SECRET",
-        "AUTOBOT_LLM_OAUTH_HUGGINGFACE_CLIENT_SECRET",
-    }
-)
-#: The full set of names eligible for capture-time mirroring and startup
-#: hydration -- provider-agnostic per #15267's suggestion, since this module
-#: is no longer LLM-only once search joins it.
-VAULT_RESOLVED_CREDENTIAL_NAMES: frozenset[str] = (
-    LLM_PROVIDER_KEY_NAMES
-    | SEARCH_PROVIDER_KEY_NAMES
-    | SERVICE_CREDENTIAL_KEY_NAMES
-    | IMAGE_PROVIDER_KEY_NAMES
-    | VIDEO_PROVIDER_KEY_NAMES
-    | LLM_OAUTH_CLIENT_SECRET_NAMES
-)
-
-#: Which module resolves each name -- the ``secret_dependencies`` edge
-#: (#10088 Task 8.2) recorded during hydration below.
-_CREDENTIAL_CONSUMERS: dict[str, str] = {
-    **{name: "llm_shared.provider_registry" for name in LLM_PROVIDER_KEY_NAMES},
-    **{name: "agent_loop.search.registry" for name in SEARCH_PROVIDER_KEY_NAMES},
-    **{name: "api.image_generation" for name in _IMAGE_ONLY_KEY_NAMES},
-    **{name: "api.video_generation" for name in VIDEO_PROVIDER_KEY_NAMES},
-    **{name: "llm_shared.llm_oauth_registry" for name in LLM_OAUTH_CLIENT_SECRET_NAMES},
-    **{name: "voice_processing.providers.lv.tilde_provider" for name in ("TILDE_API_KEY",)},
-    "SLACK_BOT_TOKEN": "integrations.capability_registry",  # nosec B105  # module path, not a credential
-    "DISCORD_BOT_TOKEN": "integrations.capability_registry",  # nosec B105  # module path, not a credential
-    "GOOGLE_API_KEY": "services.provider_health.providers",
-    "VIRUSTOTAL_API_KEY": "security.threat_intelligence",
-    "URLVOID_API_KEY": "security.threat_intelligence",
-    "AUTOBOT_SMTP_PASSWORD": "services.notification_service",  # nosec B105  # module path, not a credential
-}
 
 _SYSTEM_VAULT = VaultRef(VaultKind.SYSTEM)
 
@@ -357,7 +266,13 @@ async def _find_system_secret_id(session: AsyncSession, name: str) -> uuid.UUID 
 
 
 async def capture_provider_key(
-    session: AsyncSession, *, name: str, plaintext: str, created_by: uuid.UUID, root_key: bytes | None = None
+    session: AsyncSession,
+    *,
+    name: str,
+    plaintext: str,
+    created_by: uuid.UUID,
+    root_key: bytes | None = None,
+    create_only: bool = False,
 ) -> bool:
     """Mirror a provider-key value into the System vault (idempotent).
 
@@ -368,7 +283,8 @@ async def capture_provider_key(
     generic secrets mirror. Raises on a genuine vault error; callers use
     :func:`mirror_provider_key_best_effort` for the best-effort wrapper.
     ``root_key`` defaults to loading ``AUTOBOT_SECRETS_ROOT_KEY`` (production
-    behaviour); tests pass an explicit key.
+    behaviour); tests pass an explicit key. ``create_only`` returns False for a held name, never rotating it.
+    The caller commits, then publishes with :func:`refresh_hydrated_key`; a rolled-back write is never served.
     """
     if name not in VAULT_RESOLVED_CREDENTIAL_NAMES:
         return False
@@ -376,12 +292,11 @@ async def capture_provider_key(
 
     service = EnvelopeSecretsService(root_key=root_key)
     existing_id = await _find_system_secret_id(session, name)
+    if existing_id is not None and create_only:
+        return False
     if existing_id is not None:
         await service.rotate_value(
-            session,
-            secret_id=existing_id,
-            new_plaintext=plaintext.encode("utf-8"),
-            actor_vaults={_SYSTEM_VAULT},
+            session, secret_id=existing_id, new_plaintext=plaintext.encode("utf-8"), actor_vaults={_SYSTEM_VAULT}
         )
     else:
         await service.create(
@@ -392,7 +307,6 @@ async def capture_provider_key(
             plaintext=plaintext.encode("utf-8"),
             created_by=created_by,
         )
-    refresh_hydrated_key(name, plaintext)
     return True
 
 
@@ -440,6 +354,7 @@ async def mirror_provider_key_best_effort(name: str, value: str, created_by: uui
             wrote = await capture_provider_key(session, name=name, plaintext=value, created_by=created_by)
             if wrote:
                 await session.commit()
+                refresh_hydrated_key(name, value)  # only after the commit: a rolled-back write stays unserved
             return wrote
     except Exception as exc:  # noqa: BLE001 - vault is optional in dev/test; never break the caller
         # No credential name or value is logged (#17850): only the failure class.
@@ -513,26 +428,6 @@ async def hydrate_provider_keys_from_vault(session: AsyncSession, *, root_key: b
     return hydrated
 
 
-_STAGE_ATTR = "vault_hydration_stage"
-_STAGE_OPEN_SESSION = "open session"
-_STAGE_LIST = "list"
-_STAGE_REGISTER = "register dependency"
-_STAGE_READ = "read"
-
-
-async def _staged(stage: str, awaitable):
-    """Await one hydration step; an exception leaves it carrying the stage that raised it (#21089)."""
-    try:
-        return await awaitable
-    except Exception as exc:
-        if not hasattr(exc, _STAGE_ATTR):
-            try:
-                setattr(exc, _STAGE_ATTR, stage)
-            except AttributeError:  # a slotted exception cannot carry it: the log names the default stage
-                pass
-        raise
-
-
 def _publish(keys: dict[str, str], unreadable: set[str], seen: dict[str, int]) -> None:
     """Swap the hydrated state in, deferring to any evict/refresh made since *seen* (#22641)."""
     global _hydrated_keys, _unreadable_keys
@@ -552,21 +447,21 @@ async def _hydrate_all(session: AsyncSession, root_key: bytes | None) -> list[st
     any_dependency_registered = False
     for name in VAULT_RESOLVED_CREDENTIAL_NAMES:
         try:
-            secret_id = await _staged(_STAGE_LIST, _find_system_secret_id(session, name))
+            secret_id = await staged(STAGE_LIST, _find_system_secret_id(session, name))
         except AmbiguousSecretError:
             unreadable.add(name)  # several copies, none chosen by order (#17850): refuse this key only
             continue
         if secret_id is None:
             continue  # nothing vaulted: resolution falls back to the env var
-        await _staged(_STAGE_REGISTER, _register_credential_dependency(session, name=name, secret_id=secret_id))
+        await staged(STAGE_REGISTER, _register_credential_dependency(session, name=name, secret_id=secret_id))
         any_dependency_registered = True
-        value = await _staged(_STAGE_READ, _read_one_key(session, service, name=name, secret_id=secret_id))
+        value = await staged(STAGE_READ, _read_one_key(session, service, name=name, secret_id=secret_id))
         if value is None:
             unreadable.add(name)
         else:
             keys[name] = value
     if any_dependency_registered:
-        await _staged(_STAGE_REGISTER, session.commit())  # the edge is only durable once committed (#21156)
+        await staged(STAGE_REGISTER, session.commit())  # the edge is only durable once committed (#21156)
     _publish(keys, unreadable, seen)
     return list(keys)
 
@@ -589,7 +484,7 @@ async def hydrate_at_startup(get_session_factory: Callable[[], Callable]) -> lis
         logger.error(
             "provider-key-vault: vault unreachable (stage: %s, %s): every vault-resolved provider key is "
             "refused, never taken from env, until a hydration succeeds",
-            getattr(exc, _STAGE_ATTR, _STAGE_OPEN_SESSION),
+            getattr(exc, STAGE_ATTR, STAGE_OPEN_SESSION),
             type(exc).__name__,
         )
         return []

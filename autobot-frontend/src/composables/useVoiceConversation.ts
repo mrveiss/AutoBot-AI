@@ -21,6 +21,7 @@ import { usePreferences } from '@/composables/usePreferences'
 import { getApiBase } from '@/config/ssot-config'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
+import { canOpenMic, openMicStream } from '@/composables/micCapture'
 import { shapeForSpeech } from '@/utils/ttsSentences'
 import i18n from '@/i18n'
 import { stripProtocolTagsForSpeech } from '@/utils/llmProtocolTags'
@@ -52,11 +53,7 @@ const isActive = ref(false)
 const errorMessage = ref('')
 
 // Secure context check — getUserMedia requires HTTPS with a trusted cert (#1059)
-const micAccessAvailable = ref(
-  typeof window !== 'undefined' &&
-  !!window.isSecureContext &&
-  !!navigator.mediaDevices?.getUserMedia,
-)
+const micAccessAvailable = ref(canOpenMic())
 
 // Hands-free mode state (#1030)
 // Silence tolerance is the SINGLE user-facing knob for end-of-turn
@@ -131,18 +128,13 @@ function _generateId(): string {
 }
 
 /** Return a helpful error when mic access is blocked by an untrusted cert (#1059). */
-function _getMicContextError(modeLabel: string): string {
-  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-    const origin = window.location.origin
-    return (
-      `Mic access unavailable for ${modeLabel} mode. ` +
-      `Your browser requires a trusted HTTPS certificate. ` +
-      `Fix: install the AutoBot CA cert as a trusted root, ` +
-      `or in Chrome/Edge open chrome://flags/#unsafely-treat-insecure-origin-as-secure ` +
-      `and add ${origin}.`
-    )
-  }
-  return `Mic access required for ${modeLabel} mode.`
+type MicMode = 'fullDuplex' | 'walkieTalkie' | 'handsFree'
+
+/** #23383: translated mic-access error; the mode name is translated too. */
+export function _getMicContextError(modeKey: MicMode): string {
+  const mode = i18n.global.t(`chat.voice.${modeKey}`)
+  if (canOpenMic()) return i18n.global.t('chat.voice.micRequired', { mode })
+  return i18n.global.t('chat.voice.micUnavailable', { mode, origin: window.location.origin })
 }
 
 /** Strip tool-call markup, shape for speech, and truncate to a TTS-safe length. */
@@ -228,12 +220,12 @@ async function _initVad(): Promise<void> {
   if (_vadAudioCtx) return
 
   if (!micAccessAvailable.value) {
-    errorMessage.value = _getMicContextError('full-duplex')
+    errorMessage.value = _getMicContextError('fullDuplex')
     return
   }
 
   try {
-    _micStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    _micStream = await openMicStream()
     _vadAudioCtx = new AudioContext()
     await _vadAudioCtx.audioWorklet.addModule('/audio-vad-processor.js')
 
@@ -264,7 +256,7 @@ async function _initVad(): Promise<void> {
     // #1311: distinguish mic-denied from other init failures
     const err = e instanceof Error ? e : new Error(String(e))
     if (err.name === 'NotAllowedError' || err.name === 'NotFoundError') {
-      errorMessage.value = _getMicContextError('full-duplex')
+      errorMessage.value = _getMicContextError('fullDuplex')
     } else {
       errorMessage.value =
         `Full-duplex init failed: ${err.message || 'unknown error'}`
@@ -332,12 +324,12 @@ async function _startWhisperFallback(): Promise<void> {
   if (!isActive.value) return
 
   if (!micAccessAvailable.value) {
-    errorMessage.value = _getMicContextError('walkie-talkie')
+    errorMessage.value = _getMicContextError('walkieTalkie')
     return
   }
 
   try {
-    _fallbackStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    _fallbackStream = await openMicStream()
     _fallbackRecorder = new MediaRecorder(_fallbackStream, {
       mimeType: MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'
@@ -382,7 +374,7 @@ async function _startWhisperFallback(): Promise<void> {
     const err = e instanceof Error ? e : new Error(String(e))
     logger.error('Whisper fallback mic init failed:', err)
     if (err.name === 'NotAllowedError' || err.name === 'NotFoundError') {
-      errorMessage.value = _getMicContextError('walkie-talkie')
+      errorMessage.value = _getMicContextError('walkieTalkie')
     } else {
       errorMessage.value = `Mic init failed: ${err.message || 'unknown error'}`
     }
@@ -673,7 +665,7 @@ async function _startHandsFree(): Promise<void> {
   if (_sileroVad) return
 
   if (!micAccessAvailable.value) {
-    errorMessage.value = _getMicContextError('hands-free')
+    errorMessage.value = _getMicContextError('handsFree')
     state.value = 'idle'
     return
   }
@@ -707,7 +699,7 @@ async function _startHandsFree(): Promise<void> {
     // #1311: distinguish mic-denied from ONNX/WASM init failures
     const err = e instanceof Error ? e : new Error(String(e))
     if (err.name === 'NotAllowedError' || err.name === 'NotFoundError') {
-      errorMessage.value = _getMicContextError('hands-free')
+      errorMessage.value = _getMicContextError('handsFree')
     } else if (
       typeof SharedArrayBuffer === 'undefined' ||
       err.message?.includes('SharedArrayBuffer')

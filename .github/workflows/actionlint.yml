@@ -194,3 +194,13 @@ jobs:
       # (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
       - name: Every workflow job reaches the self-hosted pool only on a trusted run
         run: python3 -m pytest repo_tests/ci_trusted_sidepiece_all_workflows_test.py -q
+
+      # #23391: every smoke `wget` is bounded by lib.sh's fe(); the guard reads every workflow and lib.sh (a `*.sh`
+      # path this workflow fires on), so it runs here (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in _glob_declared_uncovered.py).
+      - name: Every smoke wget is bounded
+        run: python3 -m pytest repo_tests/ci_smoke_http_timeout_23391_test.py -q
+
+      # #23424: every workflow job that commits as a bot installs pre-commit first; the guard reads every workflow,
+      # so it runs here (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      - name: Every bot-commit job installs pre-commit
+        run: python3 -m pytest repo_tests/bot_commit_installs_pre_commit_23424_test.py -q

@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import socket
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Awaitable, Callable
 from urllib.parse import urljoin, urlparse
 
 import aiohttp
@@ -140,17 +140,22 @@ async def pinned_connector(url: str) -> aiohttp.TCPConnector:
 # harvest them (#13624). Per-hop IP pinning already blocks redirects to private
 # addresses; it does nothing about this case.
 #
+# This is the ONE credential-header set: ``api/http_client_mcp.py`` builds its refused-header list from it
+# (#17662), so a header added here is refused on the LLM HTTP tool and dropped on a cross-origin redirect.
+#
 # An explicit list, deliberately not a pattern: ``*-token``/``*-key`` would also
 # strip ``idempotency-key`` and ``x-correlation-id``, which are not credentials.
-_CREDENTIAL_HEADERS = frozenset(
+CREDENTIAL_HEADERS = frozenset(
     {
         # fetch-spec set
         "authorization",
         "proxy-authorization",
         "cookie",
         "cookie2",
+        "set-cookie",
         # widely used provider auth headers
         "x-api-key",
+        "x-internal-api-key",
         "api-key",
         "apikey",
         "x-auth-token",
@@ -214,7 +219,7 @@ def _headers_for_hop(headers: dict | None, from_url: str, to_url: str, *, drop_b
     kept = {}
     for name, value in headers.items():
         lowered = name.lower()
-        if cross_origin and lowered in _CREDENTIAL_HEADERS:
+        if cross_origin and lowered in CREDENTIAL_HEADERS:
             continue
         if drop_body and lowered in _BODY_HEADERS:
             continue
@@ -232,6 +237,98 @@ def _method_for_hop(method: str, status: int) -> str:
     return method
 
 
+HopCheck = Callable[[str], Awaitable[None]]
+
+
+async def _is_trusted_internal(url: str) -> bool:
+    """True when *url*'s origin is on the operator's internal-origin allowlist (legitimately private)."""
+    from autobot_shared.egress_allowlist import is_internal_origin
+
+    return await is_internal_origin(url)
+
+
+async def _open_hop_session(
+    url: str, timeout: aiohttp.ClientTimeout | None, hop_check: HopCheck | None, internal_start: bool
+) -> aiohttp.ClientSession:
+    """Run the caller's *hop_check*, then open a session whose connector is safe for *url* (one hop).
+
+    Only a chain that STARTED at an internal origin (*internal_start*) may reach another internal origin
+    unpinned; a public hop that redirects to an internal one is pinned, so the private address is refused.
+    """
+    if hop_check is not None:
+        await hop_check(url)
+    if internal_start and await _is_trusted_internal(url):
+        return aiohttp.ClientSession(timeout=timeout)
+    return aiohttp.ClientSession(connector=await pinned_connector(url), timeout=timeout)
+
+
+async def _send_hop(
+    session: aiohttp.ClientSession, method: str, url: str, headers: dict | None, body: dict | None, ssl: Any
+) -> aiohttp.ClientResponse:
+    """Issue ONE hop with redirects disabled; the session is closed if the request itself fails."""
+    try:
+        # SSRF mitigated: _open_hop_session ran the real resolve_safe_ip guard on THIS hop's URL and
+        # pinned the resolved public IP (defeats DNS-rebind); redirects are disabled so every hop is
+        # re-validated rather than followed by aiohttp. py/full-ssrf here is a false positive; inline
+        # codeql[...] comments do NOT dismiss alerts (#12307); see .github/codeql/codeql-config.yml.
+        return await session.request(method, url, headers=headers, allow_redirects=False, ssl=ssl, **(body or {}))
+    except Exception:
+        await session.close()
+        raise
+
+
+def _next_hop(
+    method: str, url: str, headers: dict | None, body: dict | None, status: int, location: str
+) -> tuple[str, str, dict | None, dict | None]:
+    """The (url, method, headers, body) of the hop a redirect points at."""
+    next_url = urljoin(url, location)
+    next_method = _method_for_hop(method, status)
+    next_headers = _headers_for_hop(headers, url, next_url, drop_body=next_method != method)
+    return next_url, next_method, next_headers, (body if next_method == method else None)
+
+
+async def _follow_to_final_hop(
+    method: str,
+    url: str,
+    headers: dict | None,
+    timeout: aiohttp.ClientTimeout | None,
+    max_redirects: int,
+    ssl: Any,
+    hop_check: HopCheck | None,
+    trust_internal: bool,
+    body: dict | None,
+) -> tuple[aiohttp.ClientSession, aiohttp.ClientResponse]:
+    """Walk the redirect chain hop by hop; return the (session, response) of the terminal hop, still open."""
+    current_url, current_method, current_headers = url, method, headers
+    internal_start = trust_internal and await _is_trusted_internal(url)
+    for _ in range(max_redirects + 1):
+        session = await _open_hop_session(current_url, timeout, hop_check, internal_start)
+        resp = await _send_hop(session, current_method, current_url, current_headers, body, ssl)
+        location = resp.headers.get("Location") if 300 <= resp.status < 400 else None
+        if location is None:
+            return session, resp
+        status = resp.status
+        await resp.release()
+        await session.close()
+        # Trust ends at the first non-internal hop: internal -> public -> internal pins (and refuses) the last.
+        internal_start = internal_start and await _is_trusted_internal(current_url)
+        current_url, current_method, current_headers, body = _next_hop(
+            current_method, current_url, current_headers, body, status, location
+        )
+    raise SSRFError(f"exceeded max_redirects={max_redirects} while fetching {url!r}")
+
+
+# Notes on pinned_request_with_redirects (#13019): a single pinned connector with ``allow_redirects=True``
+# would map ANY hostname to the first hop's IP, so each hop is sent with ``allow_redirects=False`` through
+# its OWN pinned connector and a redirect ``Location`` is resolved and safety-checked before it is connected
+# to; a private/loopback/link-local/rebound target raises SSRFError.
+# *hop_check* (#17827) is awaited with EVERY hop URL, the first included, before it connects; a caller with
+# its own destination policy (an allowlist) raises from it and the chain stops there. With *trust_internal*
+# a chain whose INITIAL URL is on the internal-origin allowlist
+# (autobot_shared.egress_allowlist.is_internal_origin) may reach other internal origins without IP pinning;
+# a chain that starts public gets no such trust, and every other hop is pinned.
+# *body* (``json=``/``data=`` kwargs) rides every hop that keeps the method and is dropped once a redirect
+# rewrites it (a 301/302 POST or 303 becomes a GET).
 @asynccontextmanager
 async def pinned_request_with_redirects(
     method: str,
@@ -241,71 +338,22 @@ async def pinned_request_with_redirects(
     timeout: aiohttp.ClientTimeout | None = None,
     max_redirects: int = 5,
     ssl: Any = None,
+    hop_check: HopCheck | None = None,
+    trust_internal: bool = False,
+    body: dict | None = None,
 ) -> AsyncIterator[aiohttp.ClientResponse]:
-    """SSRF-safe request that follows redirects, re-pinning EACH hop (#13019).
+    """SSRF-safe request that follows redirects, re-pinning EACH hop (#13019); see the notes above.
 
-    A single ``pinned_connector(url)`` + ``allow_redirects=True`` would be
-    unsafe: :func:`safe_aiohttp_resolver` returns a resolver that maps ANY
-    hostname to the *first* hop's pinned IP, so a cross-host redirect would
-    either connect to the wrong server or (worse) silently reuse the original
-    IP for a hostname it was never resolved for. This function instead issues
-    each hop with ``allow_redirects=False`` through its OWN fresh
-    :func:`pinned_connector`, so a redirect ``Location`` is independently
-    resolved and safety-checked before it is ever connected to — a redirect
-    to a private/loopback/link-local/rebound address raises
-    :class:`SSRFError` instead of being followed, exactly like the initial
-    URL would be.
-
-    Bounded by *max_redirects*: an exhausted chain raises :class:`SSRFError`
-    (distinguishable from a natural network failure) rather than silently
-    truncating.
-
-    Yields the terminal response with its body still open for the caller to
-    stream; the owning session for that final hop is closed when the
-    ``async with`` block exits (including on error). Intermediate hops close
-    their own sessions immediately after reading the ``Location`` header.
+    Yields the terminal response, body open; its session is closed when the ``async with`` exits (including
+    on error). An exhausted *max_redirects* raises :class:`SSRFError`.
     """
-    current_url = url
-    current_method = method
-    current_headers = headers
-    for _ in range(max_redirects + 1):
-        connector = await pinned_connector(current_url)
-        session = aiohttp.ClientSession(connector=connector, timeout=timeout)
-        try:
-            # SSRF mitigated: pinned_connector(current_url) above runs the real
-            # resolve_safe_ip guard on THIS hop's URL and pins the resolved public
-            # IP (defeats DNS-rebind); redirects are disabled so every hop is
-            # re-validated here rather than followed by aiohttp.
-            # py/full-ssrf here is a false positive; inline codeql[...] comments do
-            # NOT dismiss alerts (#12307); the alert is dismissed citing the
-            # reason documented in .github/codeql/codeql-config.yml.
-            resp = await session.request(
-                current_method, current_url, headers=current_headers, allow_redirects=False, ssl=ssl
-            )
-        except Exception:
-            await session.close()
-            raise
-
-        location = resp.headers.get("Location") if 300 <= resp.status < 400 else None
-        if location is None:
-            try:
-                yield resp
-            finally:
-                await session.close()
-            return
-
-        status = resp.status
-        await resp.release()
+    session, resp = await _follow_to_final_hop(
+        method, url, headers, timeout, max_redirects, ssl, hop_check, trust_internal, body
+    )
+    try:
+        yield resp
+    finally:
         await session.close()
-        next_url = urljoin(current_url, location)
-        next_method = _method_for_hop(current_method, status)
-        current_headers = _headers_for_hop(
-            current_headers, current_url, next_url, drop_body=next_method != current_method
-        )
-        current_method = next_method
-        current_url = next_url
-
-    raise SSRFError(f"exceeded max_redirects={max_redirects} while fetching {url!r}")
 
 
 async def fetch_safe_url(

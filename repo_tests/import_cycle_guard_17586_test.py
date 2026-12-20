@@ -99,15 +99,15 @@ def _edges(root: Path) -> list[tuple[str, str, str]]:
     ]
 
 
-#: Parsed import edges, not paths. Measured 2026-12-14: 29593 across both runtimes (an edge reached through both
-#: counts once per runtime). Pinned mid-window by design (PINNED_BY_DESIGN, owner decision on #23154): 29593 - 0 skips
-#: - growth/2 = 28093, with growth 3000 above it for ordinary work. A collapsed sweep (parser or resolver) falls
+#: Parsed import edges, not paths. Measured 2026-12-19: 30812 across both runtimes (an edge reached through both
+#: counts once per runtime). Pinned mid-window by design (PINNED_BY_DESIGN, owner decision on #23154): 30812 - 0 skips
+#: - growth/2 = 29312, with growth 3000 above it for ordinary work. A collapsed sweep (parser or resolver) falls
 #: below the floor and fails.
 EDGES_REACH = declare(
     "import-cycle-edges",
     discover=_edges,
     what="module-level file edges",
-    floor=28093,
+    floor=29312,
     growth=3000,
 )
 

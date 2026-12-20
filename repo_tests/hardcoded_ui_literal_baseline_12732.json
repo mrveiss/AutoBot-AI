@@ -382,14 +382,11 @@
   "22d061b9",
   "24b6bc69",
   "3b578dcb",
-  "4dcc6993",
   "54ad4a62",
   "557e5473",
   "65a9945d",
   "81f7258d",
-  "ab154f71",
-  "c9310b63",
-  "ec6f302b"
+  "ab154f71"
  ],
  "autobot-frontend/src/components/knowledge/ChromaDBExplorer.vue": [
   "01ae7c3d",
@@ -541,10 +538,6 @@
   "87cdfb2e",
   "9d4ebd1c",
   "e7ffe78a"
- ],
- "autobot-frontend/src/components/security/ThreatIntelligenceDashboard.vue": [
-  "9ada260e",
-  "fb31e383"
  ],
  "autobot-frontend/src/components/settings/PushNotificationSettingsPanel.vue": [
   "17cb7791",

@@ -23,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.security.path_validator import require_path_string
-from autobot_shared.ssot_ssh import effective_ssh_port
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from config import settings
 from models.database import Backup, BackupServiceType, BackupStatus, Node
 from services.backup_ssh import (
@@ -121,7 +121,7 @@ class BackupService:
     ) -> Tuple[bool, str]:
         """Execute a Redis backup with BGSAVE and checksum verification. Ref: #1088."""
         host = node.ip_address
-        ssh_user = node.ssh_user or "autobot"
+        ssh_user = effective_ssh_user(node.ssh_user)
         ssh_port = effective_ssh_port(node.ssh_port)
 
         backup = await self._mark_backup_in_progress(db, backup_id)
@@ -189,7 +189,7 @@ class BackupService:
         as its own user.
         """
         host = node.ip_address
-        ssh_user = node.ssh_user or "autobot"
+        ssh_user = effective_ssh_user(node.ssh_user)
         ssh_port = effective_ssh_port(node.ssh_port)
 
         backup = await self._mark_backup_in_progress(db, backup_id)
@@ -345,7 +345,7 @@ class BackupService:
             return False, f"A {backup.service_type} backup cannot be restored over Redis"
 
         host = target_node.ip_address
-        ssh_user = target_node.ssh_user or "autobot"
+        ssh_user = effective_ssh_user(target_node.ssh_user)
         ssh_port = effective_ssh_port(target_node.ssh_port)
 
         try:

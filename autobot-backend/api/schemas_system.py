@@ -16,6 +16,7 @@ from api.schemas_common import MAX_THOUGHT_COUNT, SuccessDataResponse, SuccessMe
 from api.schemas_desktop_host import DesktopHostRequest
 from api.schemas_secrets import StorableSecretType
 from api.system_health import HealthStatus
+from autobot_shared.browser.index_binding import BrowserIndexBinding
 from constants.threshold_constants import RetryConfig
 from services.audit_logger import AuditResult
 from services.feature_flags import EnforcementMode
@@ -1930,56 +1931,29 @@ class BrowserStateRequest(BaseModel):
     )
 
 
-# Stale-index guard (#11538 review MINOR 3): echo a prior browser_state's
-# element_count back so the worker rejects the call if the page changed
-# shape since then, instead of silently acting on the wrong element.
-_EXPECTED_ELEMENT_COUNT_DESCRIPTION = (
-    "Optional: element_count from the browser_state call this index was chosen against"
-)
-
-
-class BrowserClickIndexRequest(BaseModel):
+# Index-addressed requests (#11537) carry the element's role, name and the menu's element count, all required, so the
+# worker can refuse a page that changed since the index was chosen (#23348). Declared once in index_binding.
+class BrowserClickIndexRequest(BrowserIndexBinding):
     """Request for POST /browser/mcp/click_index (#11537)."""
 
-    index: int = Field(..., description="Element index from the numbered element menu")
     timeout: int | None = Field(10000, description="Timeout in milliseconds")
-    expected_element_count: int | None = Field(None, description=_EXPECTED_ELEMENT_COUNT_DESCRIPTION)
-    session_id: str | None = Field(
-        None, description="Conversation/session id for isolated browser-context routing (#11539)"
-    )
 
 
-class BrowserFillIndexRequest(BaseModel):
+class BrowserFillIndexRequest(BrowserIndexBinding):
     """Request for POST /browser/mcp/fill_index (#11537)."""
 
-    index: int = Field(..., description="Element index from the numbered element menu")
     value: str = Field(..., description="Value to fill into the element")
     timeout: int | None = Field(10000, description="Timeout in milliseconds")
-    expected_element_count: int | None = Field(None, description=_EXPECTED_ELEMENT_COUNT_DESCRIPTION)
-    session_id: str | None = Field(
-        None, description="Conversation/session id for isolated browser-context routing (#11539)"
-    )
 
 
-class BrowserSelectIndexRequest(BaseModel):
+class BrowserSelectIndexRequest(BrowserIndexBinding):
     """Request for POST /browser/mcp/select_index (#11537)."""
 
-    index: int = Field(..., description="Element index from the numbered element menu")
     value: str = Field(..., description="Value to select")
-    expected_element_count: int | None = Field(None, description=_EXPECTED_ELEMENT_COUNT_DESCRIPTION)
-    session_id: str | None = Field(
-        None, description="Conversation/session id for isolated browser-context routing (#11539)"
-    )
 
 
-class BrowserHoverIndexRequest(BaseModel):
+class BrowserHoverIndexRequest(BrowserIndexBinding):
     """Request for POST /browser/mcp/hover_index (#11537)."""
-
-    index: int = Field(..., description="Element index from the numbered element menu")
-    expected_element_count: int | None = Field(None, description=_EXPECTED_ELEMENT_COUNT_DESCRIPTION)
-    session_id: str | None = Field(
-        None, description="Conversation/session id for isolated browser-context routing (#11539)"
-    )
 
 
 class BrowserStateResponse(BaseModel):

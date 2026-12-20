@@ -39,7 +39,14 @@ from services.database import get_db
 from services.hf_token_validator import probe_hf_token
 from services.slm_approval_client import ApprovalRefused
 from services.slm_secret_migration import apply_migration, propose_migration
-from services.system_secrets_vault import IRREDUCIBLE_KEYS, SECRET_TYPE, delete_vault_copy, retrieve_secret
+from services.system_secrets_vault import (
+    IRREDUCIBLE_KEYS,
+    SECRET_TYPE,
+    delete_vault_copy,
+    propose_remote_copy_removal,
+    record_backend_copy_tombstone,
+    retrieve_secret,
+)
 from user_management.services.vault_client import VaultClientError
 
 logger = logging.getLogger(__name__)
@@ -109,7 +116,12 @@ async def _legacy_row(db: AsyncSession, key: str) -> SystemSecret | None:
 
 async def _entry_for(db: AsyncSession, key: str) -> _Entry | None:
     """The key's metadata: the SLM vault's entry, else a not-yet-migrated legacy row."""
-    vault_row = await slm_vault.get_entry(db, key)
+    try:
+        vault_row = await slm_vault.get_entry(db, key)
+    except (
+        slm_vault.SlmVaultError
+    ) as exc:  # a reserved name (422) or an unreachable vault (503), never an unhandled 500
+        raise slm_vault.refusal_http(exc) from exc
     if vault_row is not None:
         return _entry_of(vault_row, key)
     legacy = await _legacy_row(db, key)
@@ -226,6 +238,55 @@ class MigrationResult(BaseModel):
 
     copied: List[str]
     skipped: List[str]
+
+
+class RotationKey(BaseModel):
+    """The new root key of the rotation to abort or finish: it proves which rotation, and is never echoed.
+
+    No ``max_length``: a validation error would echo the input; ``_new_kek`` rejects a bad key with a fixed message.
+    """
+
+    new_root_key: str = Field(min_length=1, repr=False)
+
+
+async def _rotation_step(step: Any, body: RotationKey, db: AsyncSession, user: dict) -> None:
+    """Run an audited rotation step and commit; 409 lists entries blocking an abort, 404 when none is marked."""
+    try:
+        done = await step(db, body.new_root_key, actor=_actor_of(user))
+        await db.commit()
+    except (slm_vault.SlmVaultRotationNotAbortable, slm_vault.SlmVaultRotationNotFinishable) as exc:
+        await db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except slm_vault.SlmVaultError as exc:
+        await db.rollback()
+        raise slm_vault.refusal_http(exc) from exc
+    if not done:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="No root-key rotation is in progress")
+
+
+@router.post("/vault/rotation/abort")
+async def abort_vault_rotation(
+    body: RotationKey,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
+) -> dict[str, bool]:
+    """Lift the write block of a root-key rotation abandoned before any entry moved (admin only, audited).
+
+    409 lists the entries already sealed under the new key: the rotation must then be finished, not aborted.
+    """
+    await _rotation_step(slm_vault.rotation().abort_rotation, body, db, user)
+    return {"aborted": True}
+
+
+@router.post("/vault/rotation/finish")
+async def finish_vault_rotation(
+    body: RotationKey,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    user: Annotated[dict, Depends(require_permission(Permission.SECURITY_MANAGE))],
+) -> dict[str, bool]:
+    """End a completed root-key rotation once every worker runs the new key: removes the write block (audited)."""
+    await _rotation_step(slm_vault.rotation().finish_rotation, body, db, user)
+    return {"finished": True}
 
 
 @router.post("/migration/proposals", response_model=MigrationProposal)
@@ -353,22 +414,46 @@ async def delete_secret(
         await db.rollback()
         raise slm_vault.refusal_http(exc) from exc
     await _delete_legacy_row(db, key, _actor_of(user), audited=in_vault)
-    await _drop_earlier_copy(db, key)
+    await _drop_earlier_copy(db, key, _actor_of(user))
     await db.commit()
     _drop_pepper_cache_for(key)
     logger.info("System secret deleted: %s", key)
 
 
-async def _drop_earlier_copy(db: AsyncSession, key: str) -> None:
+async def _drop_earlier_copy(db: AsyncSession, key: str, actor: str) -> None:
     """Remove the main backend's earlier copy before the delete commits; one that stays readable fails the delete.
 
-    A retry then finishes the removal, so the deleted secret cannot resurrect through the fallback read.
+    A retry then finishes the removal, so the deleted secret cannot resurrect through the fallback read. Without
+    backend credentials the copy cannot even be looked for: the delete still goes ahead (a standalone SLM could
+    never delete otherwise), but a possible remote copy is proposed to a human and audited (#23199, #17038).
     """
     try:
-        await delete_vault_copy(key)
+        unchecked = await delete_vault_copy(key)
     except VaultClientError as exc:
         await db.rollback()
         raise slm_vault.earlier_copy_refusal(exc) from exc
+    if unchecked is True:
+        await _record_possible_remote_copy(db, key, actor)
+
+
+async def _record_possible_remote_copy(db: AsyncSession, key: str, actor: str) -> None:
+    """Tombstone the key, file the approval-queue proposal to remove the possible copy (best effort) and audit it.
+
+    The tombstone joins the delete's transaction (the caller commits), so the possible copy is never readable
+    once the delete is durable; a failed audit rolls it back with the delete (#23199).
+    """
+    await record_backend_copy_tombstone(db, key, actor)
+    try:
+        await propose_remote_copy_removal(key)
+        proposal = "filed"
+    except ApprovalRefused as exc:  # no queue on a standalone SLM: the audit entry is then the durable record
+        logger.warning("Remote-copy removal proposal for a deleted secret was not filed: %s", exc.reason)
+        proposal = "unavailable"
+    try:
+        await slm_vault.record_remote_copy_possible(key, actor, proposal=proposal)
+    except slm_vault.SlmVaultError as exc:
+        await db.rollback()
+        raise slm_vault.refusal_http(exc) from exc
 
 
 async def _delete_legacy_row(db: AsyncSession, key: str, actor: str, *, audited: bool) -> None:

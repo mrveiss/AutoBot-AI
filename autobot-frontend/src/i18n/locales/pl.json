@@ -565,7 +565,10 @@
       "hintResponding": "AutoBot odpowiada...",
       "hintRespondingShort": "Odpowiadanie...",
       "hintAutoStart": "Słuchanie rozpocznie się automatycznie",
-      "hintTapToSpeak": "Kliknij, aby mówić"
+      "hintTapToSpeak": "Kliknij, aby mówić",
+      "walkieTalkie": "Krótkofalówka",
+      "micRequired": "Tryb „{mode}” wymaga dostępu do mikrofonu.",
+      "micUnavailable": "Dostęp do mikrofonu w trybie „{mode}” nie jest możliwy. Twoja przeglądarka wymaga zaufanego certyfikatu HTTPS. Rozwiązanie: zainstaluj certyfikat CA AutoBot jako zaufany certyfikat główny albo w Chrome/Edge otwórz chrome://flags/#unsafely-treat-insecure-origin-as-secure i dodaj {origin}."
     },
     "typing": {
       "aiAssistant": "Asystent AI",
@@ -776,6 +779,21 @@
     "speech": {
       "url": "link",
       "path": "ścieżka pliku"
+    },
+    "errors": {
+      "inUse": "Ten głos jest teraz używany przez syntezę mowy. Spróbuj go usunąć ponownie za chwilę.",
+      "consentRequired": "Sklonowanie głosu wymaga zgody osoby mówiącej. Potwierdź, że to Twój własny głos, albo podaj imię i nazwisko osoby, która wyraziła zgodę."
+    },
+    "micProcessing": {
+      "label": "Oczyszczanie dźwięku z mikrofonu",
+      "hint": "Usuwanie echa, tłumienie szumów i automatyczne wzmocnienie, aby głos asystenta z głośników nie był słyszany jako Twój. Wyłącz przy zestawie słuchawkowym lub mikrofonie studyjnym."
+    },
+    "consent": {
+      "title": "Zgoda osoby mówiącej",
+      "self": "To mój własny głos",
+      "speakerLabel": "Imię i nazwisko osoby, która zgodziła się na sklonowanie głosu",
+      "hint": "Głos jest klonowany tylko za zgodą osoby mówiącej. Twoje oświadczenie jest zapisywane razem z głosem.",
+      "notRecorded": "Brak zapisanej zgody"
     }
   },
   "analytics": {
@@ -4469,6 +4487,7 @@
   "chat.modelPicker.title": "Wybierz model i dostawcę dla tej rozmowy",
   "chat.modelPicker.unavailable": "niedostępny",
   "chat.modelPicker.error": "Lista modeli jest niedostępna",
+  "chat.modelPicker.notApplied": "Wybrany model nie jest stosowany — nie udało się wczytać listy modeli; wiadomości używają modelu domyślnego.",
   "budgetPolicies": {
     "title": "Zasady budżetu",
     "subtitle": "Zarządzaj progami wydatków i regułami automatycznej pauzy dla agentów",
@@ -4977,5 +4996,10 @@
     "spoken": "Odczytano:",
     "speakToInteractWith": "Mów i posłuchaj odczytu na głos",
     "voiceId": "ID głosu"
+  },
+  "sandboxFileTree": {
+    "label": "Drzewo plików piaskownicy",
+    "empty": "Piaskownica jest pusta",
+    "loading": "Ładowanie…"
   }
 }

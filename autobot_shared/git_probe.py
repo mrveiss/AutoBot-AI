@@ -11,8 +11,8 @@ fifth author forgets, and four independent fixes for one defect
 Here the scrub is not an argument — there is no spelling of these functions
 that inherits the ambient git environment.
 
-The environment is **strict** by default -- every ``GIT_`` variable removed,
-not only the four that pick the work tree. Callers that fetch, pull or resolve
+The environment is **strict** by default -- every ``GIT_`` variable removed but the commit identity
+(``GIT_IDENTITY_VARS``), not only the four that pick the work tree. Callers that fetch, pull or resolve
 refs over a transport are the reason (#15783 review, CWE-15): ``GIT_CONFIG_*``
 can set ``core.sshCommand``, which git then executes. ``strict=False`` narrows
 it back to the ambient scrub and has to be spelled out, so forgetting the
@@ -31,12 +31,16 @@ from __future__ import annotations
 
 import asyncio
 import subprocess  # nosec B404  # fixed argv, shell=False, scrubbed env
+import weakref
 from pathlib import Path
 from typing import Any, Sequence
 
 from autobot_shared.env_utils import env_int
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import scrubbed_git_env, strict_git_env
 from autobot_shared.process_group import stop_process_group
+
+logger = get_logger(__name__)
 
 #: Ceiling for a probe that would otherwise hang on a lock or a prompt. Env-var
 #: backed rather than literal, per the repository's TTL rule.
@@ -161,6 +165,59 @@ async def start_git(*argv: str, strict: bool = True, **kwargs: Any) -> asyncio.s
     options: dict[str, Any] = {
         "stdout": asyncio.subprocess.PIPE,
         "stderr": asyncio.subprocess.PIPE,
+        "start_new_session": True,  # as run_git: its own group, so a kill also stops its hook children
     }
     options.update(kwargs)
-    return await asyncio.create_subprocess_exec("git", *argv, env=_env_for(strict), **options)
+    proc = await asyncio.create_subprocess_exec("git", *argv, env=_env_for(strict), **options)
+    if options.get("start_new_session"):
+        _GROUP_LEADERS.add(proc)  # communicate_git stops its whole group, hook children included
+    return proc
+
+
+# Gits started in their own session: a kill signals the group, so a hook child cannot outlive its git.
+_GROUP_LEADERS: "weakref.WeakSet[asyncio.subprocess.Process]" = weakref.WeakSet()
+
+
+async def _stop_git(proc: asyncio.subprocess.Process) -> None:
+    """Kill and reap *proc*; its whole process group when :func:`start_git` gave it its own session.
+
+    Imported here, not at module top: ``subprocess_reap`` reads the settings (pydantic), and the bare-interpreter
+    scripts that import this module for ``run_git`` (pipeline-scripts/branch_sync.py, train_content_gate.py) have
+    none -- repo_tests/bare_interpreter_git_scripts_16218_test.py holds that line.
+    """
+    from autobot_shared.subprocess_reap import kill_and_reap  # noqa: PLC0415 (stdlib-only import path, #16218)
+
+    await kill_and_reap(proc, bounded=True, process_group=proc in _GROUP_LEADERS)
+
+
+def git_verb(argv: Sequence[str]) -> str:
+    """The subcommand in *argv*, skipping ``-C <path>`` / ``-c <k=v>`` so a log line names the verb, not a path."""
+    args = iter(argv)
+    for arg in args:
+        if arg in ("-C", "-c"):
+            next(args, None)
+        elif not arg.startswith("-"):
+            return arg
+    return "git"
+
+
+async def communicate_git(
+    proc: asyncio.subprocess.Process, verb: str, *, timeout: float | None = None
+) -> tuple[bytes, bytes]:
+    """``proc.communicate()`` bounded by *timeout* (default ``GIT_PROBE_TIMEOUT_SECONDS``) (#16218 AC3).
+
+    On a timeout the git is killed and reaped (it must not outlive its caller; started with
+    ``start_new_session=True`` its whole group goes, so a hook child cannot outlive it either), a warning naming *verb*
+    is logged, and ``asyncio.TimeoutError`` is re-raised for the caller to map onto its own failure value.
+    A cancelled caller kills and reaps it too, then the cancellation propagates unchanged.
+    """
+    limit = GIT_PROBE_TIMEOUT_SECONDS if timeout is None else timeout
+    try:
+        return await asyncio.wait_for(proc.communicate(), timeout=limit)
+    except asyncio.TimeoutError:
+        logger.warning("git %s timed out after %.1fs; killing it", verb, limit)
+        await _stop_git(proc)
+        raise
+    except asyncio.CancelledError:
+        await _stop_git(proc)
+        raise

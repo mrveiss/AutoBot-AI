@@ -98,11 +98,11 @@ class AdaptiveRAGRefiner:
             return self._parse(raw)
         except Exception as exc:
             logger.warning(
-                "RAG refiner evaluation failed: %s — keeping original query",
+                "RAG refiner evaluation failed: %s — keeping original query, not relevant",
                 exc,
             )
             return RefinementResult(
-                is_relevant=True,
+                is_relevant=False,
                 score=0.5,
                 refined_query="none",
                 reason=f"Evaluation error: {exc}",
@@ -194,8 +194,8 @@ class AdaptiveRAGRefiner:
 
     @staticmethod
     def _parse(raw: str) -> RefinementResult:
-        """Parse the four-line evaluator output."""
-        is_relevant = True
+        """Parse the four-line evaluator output. A missing RELEVANT line is not relevant (#23282 class)."""
+        is_relevant = False
         score = 0.5
         refined_query = "none"
         reason = ""

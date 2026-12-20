@@ -23,14 +23,16 @@ the change was authorised and is about to be committed, not that it was. A calle
 leaves an intent row and no change, which is the true state; it never leaves a row claiming a completed write.
 Audit action: ``AuditAction.CONFIG_UPDATE`` (``config.update``), resource type ``slm_secret``.
 
+Root-key rotation (the write block between the rewrap pass and the cutover, #23198) lives in
+``services.slm_vault_rotation``; this module keeps its marker name, its exceptions and
+``rotation()``, the one way to reach ``rewrap_secret`` / ``abort_rotation`` / ``finish_rotation`` (no facade copies).
+
 Rows are reached through ``_find`` / ``_list`` / ``_add`` / ``_remove`` only, which is the one seam a
 test replaces to run the real envelope without a database.
 """
 
 from __future__ import annotations
 
-import base64
-import binascii
 import logging
 import uuid
 from contextlib import asynccontextmanager
@@ -51,9 +53,7 @@ from autobot_shared.secrets_envelope import (
     derive_vault_key,
     load_root_key,
     open_secret,
-    rewrap_dek,
     seal,
-    unwrap_dek,
     wrap_dek,
 )
 from autobot_shared.secrets_vault import VaultKind, VaultRef
@@ -76,10 +76,42 @@ PHASE_INTENT = "intent"
 #: The width of ``slm_vault_secrets.name`` (``models/slm_vault_secret.py``); a longer name cannot be stored.
 NAME_MAX_LENGTH = 255
 OP_SET, OP_ROTATE, OP_DELETE, OP_MIGRATE, OP_REWRAP = "set", "rotate", "delete", "migrate", "rewrap"
+OP_PENDING, OP_PROMOTE, OP_ROTATION_ABORT, OP_ROTATION_FINISH = (
+    "pending",
+    "promote",
+    "rotation-abort",
+    "rotation-finish",
+)
+OP_REMOTE_COPY_POSSIBLE, OP_DELETE_SCHEDULED = "remote-copy-possible", "delete-scheduled"
+#: The reserved row marking a root-key rotation in progress (#23198); it holds no secret, only the fingerprint of
+#: the KEK the pass is rewrapping to. Durable and in the vault's own table, so every worker sees it. Its name is padded
+#: to the column width (255), past the 128 characters the secrets API accepts for a key, so no administrator-named
+#: secret, including one stored before the marker existed, can occupy or be mistaken for it (#22630).
+MARKER_TYPE = "vault-marker"
+ROTATION_MARKER = "slm-vault:rotation-in-progress:".ljust(NAME_MAX_LENGTH, "-")
+#: Appended to an entry's name for a value written but not yet promoted to current (#23201).
+PENDING_SUFFIX = ":pending"
+
+
+RESERVED_NAME_DETAIL = "This secret name is reserved by the SLM secrets vault"
+BAD_ROTATION_KEY_DETAIL = "The root key given is malformed or is not the one this rotation moves to"
+ROTATION_IN_PROGRESS_DETAIL = (
+    "The SLM secrets vault is refusing writes while a root-key rotation is in progress; "
+    "retry after the cutover to the new root key"
+)
+ROOT_KEY_UNUSABLE_DETAIL = (
+    "The SLM secrets vault root key is not set or not usable; set it in the SLM's environment and retry"
+)
 
 
 class SlmVaultError(VaultClientError):
-    """The SLM vault could not do what was asked (a subclass, so existing 503 handlers still catch it)."""
+    """The SLM vault could not do what was asked (a subclass, so existing 503 handlers still catch it).
+
+    ``http_status`` and ``detail`` are what an API answers for the refusal (``refusal_http``); never a value.
+    """
+
+    http_status = status.HTTP_503_SERVICE_UNAVAILABLE
+    detail = "The SLM secrets vault is unavailable"
 
 
 class SlmVaultEntryExists(SlmVaultError):
@@ -90,24 +122,64 @@ class SlmVaultConflict(SlmVaultError):
     """A concurrent write to the same entry won (a unique-name violation); the caller rolls back."""
 
 
+class SlmVaultStagedSuperseded(SlmVaultError):
+    """The pending value is not the one this caller staged: a later request replaced it, so it is not promoted."""
+
+
 class SlmVaultUnavailable(SlmVaultError):
     """The vault's root key is not usable, so nothing can be sealed or opened."""
 
-
-ROOT_KEY_UNUSABLE_DETAIL = (
-    "The SLM secrets vault root key is not set or not usable; set it in the SLM's environment and retry"
-)
+    detail = ROOT_KEY_UNUSABLE_DETAIL
 
 
-def refusal_detail(exc: SlmVaultError) -> str:
-    """What an API tells an admin about a vault refusal: an unusable root key is named, never its value."""
-    return ROOT_KEY_UNUSABLE_DETAIL if isinstance(exc, SlmVaultUnavailable) else "The SLM secrets vault is unavailable"
+class SlmVaultRotationInProgress(SlmVaultError):
+    """A root-key rotation is between its rewrap pass and the cutover, so a write would be sealed under the old key."""
+
+    detail = ROTATION_IN_PROGRESS_DETAIL
+
+
+class SlmVaultReservedName(SlmVaultError):
+    """The name belongs to the vault itself (the rotation marker) and is never an entry a caller may address."""
+
+    http_status = status.HTTP_422_UNPROCESSABLE_CONTENT
+    detail = RESERVED_NAME_DETAIL
+
+
+class SlmVaultBadRotationKey(SlmVaultError):
+    """The new root key given is malformed, or is not the key the marked rotation moves to."""
+
+    http_status = status.HTTP_422_UNPROCESSABLE_CONTENT
+    detail = BAD_ROTATION_KEY_DETAIL
+
+
+class SlmVaultRotationNotAbortable(SlmVaultError):
+    """Entries are already sealed under the new key, so lifting the block would strand them (``names`` lists them)."""
+
+    def __init__(self, names: list[str]):
+        listed = f"{len(names)} entries are already sealed under the new root key: {', '.join(names)}"
+        super().__init__(listed if names else "an entry was already rewrapped to the new root key (since deleted)")
+        self.names = names
+
+
+class SlmVaultRotationNotFinishable(SlmVaultError):
+    """Entries are still sealed under another key, so ending the rotation would strand them (``names`` lists them)."""
+
+    def __init__(self, names: list[str]):
+        super().__init__(f"{len(names)} entries are not sealed under the new root key: {', '.join(names)}")
+        self.names = names
+
+
+class SlmVaultRotationKeyNotLoaded(SlmVaultError):
+    """This process does not run with the new root key, so it cannot vouch that the cutover happened."""
+
+    http_status = status.HTTP_409_CONFLICT
+    detail = "This process is not running with the new root key; restart it with that key before finishing"
 
 
 def refusal_http(exc: SlmVaultError) -> HTTPException:
-    """Log a vault refusal (type only) and return the 503 an API raises for it; an unusable root key is named."""
+    """Log a vault refusal (type only) and return the HTTP error an API raises for it (503 unless it says otherwise)."""
     logger.error("the SLM vault refused the operation (%s)", type(exc).__name__)
-    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=refusal_detail(exc))
+    return HTTPException(exc.http_status, detail=exc.detail)
 
 
 EARLIER_COPY_DETAIL = "an earlier copy of the secret could not be removed; retry"
@@ -222,7 +294,8 @@ async def _find(db: AsyncSession, name: str, *, lock: bool = False) -> SlmVaultS
 
 
 async def _list(db: AsyncSession) -> list[SlmVaultSecret]:
-    return list((await db.execute(select(SlmVaultSecret).order_by(SlmVaultSecret.name))).scalars().all())
+    query = select(SlmVaultSecret).where(SlmVaultSecret.name != ROTATION_MARKER).order_by(SlmVaultSecret.name)
+    return list((await db.execute(query)).scalars().all())
 
 
 def _add(db: AsyncSession, row: SlmVaultSecret) -> None:
@@ -272,6 +345,7 @@ async def _audit(name: str, operation: str, actor: str, **details: str) -> None:
 
 async def get_secret(db: AsyncSession | None, name: str) -> str | None:
     """The plaintext of *name*, or ``None`` when the vault holds none. Read on every use, never cached."""
+    refuse_reserved_vault_name(name)
     async with _scoped(db) as session:
         row = await _find(session, name)
         return None if row is None else _open(row)
@@ -279,14 +353,28 @@ async def get_secret(db: AsyncSession | None, name: str) -> str | None:
 
 async def has_secret(db: AsyncSession | None, name: str) -> bool:
     """Whether the vault holds *name* (a metadata read; the value is not opened)."""
+    refuse_reserved_vault_name(name)
     async with _scoped(db) as session:
         return await _find(session, name) is not None
 
 
 async def list_secrets(db: AsyncSession | None) -> list[SlmVaultSecret]:
-    """Every entry's metadata row (name, type, category, timestamps); sealed columns stay sealed."""
+    """Every entry's metadata row (name, type, category, timestamps); sealed columns stay sealed.
+
+    A staged value (:func:`pending_name`) is not an entry a caller addresses, so it is not listed.
+    """
     async with _scoped(db) as session:
-        return await _list(session)
+        return [row for row in await _list(session) if not row.name.endswith(PENDING_SUFFIX)]
+
+
+def refuse_reserved_vault_name(name: str) -> None:
+    """Refuse the vault's own names: the marker and a staged value are state, not entries a caller may address.
+
+    A staged value lives under ``<name>:pending``; a caller-chosen name with that suffix could collide with it and be
+    overwritten by a stage or deleted by a promotion, so the suffix is reserved for the stage/promote path (#23201).
+    """
+    if name == ROTATION_MARKER or name.endswith(PENDING_SUFFIX):
+        raise SlmVaultReservedName("this name is reserved by the vault")
 
 
 async def _row_for_write(
@@ -321,93 +409,115 @@ async def set_secret(
     new entry; a rotation keeps the type the entry already has. *create_only* never replaces a stored value:
     an entry found there raises ``SlmVaultEntryExists`` (a write that landed after the caller's own check).
     """
+    refuse_reserved_vault_name(name)
+    return await _write_secret(db, name, value, secret_type, actor, category, description, operation, create_only)
+
+
+async def _write_secret(
+    db: AsyncSession | None,
+    name: str,
+    value: str,
+    secret_type: str,
+    actor: str,
+    category: str | None = None,
+    description: str | None = None,
+    operation: str | None = None,
+    create_only: bool = False,
+) -> str:
+    """The write behind :func:`set_secret` and :func:`slm_vault_pending.set_pending`, past the reserved-name check."""
     async with _scoped(db) as session:
+        await rotation().refuse_during_rotation(session)
+        await rotation().serialise_name(session, name)
         row, verb = await _row_for_write(session, name, secret_type, create_only)
         row.category = category or row.category or "system"
         row.description = description if description is not None else row.description
         _seal_into(row, value)
+        await pending().drop_stale_pending(session, name, actor)
         await session.flush()
         await _audit(name, operation or verb, actor)
         return operation or verb
 
 
 async def delete_secret(db: AsyncSession | None, name: str, *, actor: str = SERVICE_ACTOR) -> bool:
-    """Remove *name*; ``False`` when it was not there (nothing is audited then)."""
+    """Remove *name* and any value staged for it; ``False`` when neither was there (nothing is audited then)."""
+    refuse_reserved_vault_name(name)
+    return await _delete_row(db, name, actor)
+
+
+async def _delete_row(db: AsyncSession | None, name: str, actor: str) -> bool:
+    """The delete behind :func:`delete_secret` and :func:`delete_pending`, past the reserved-name check."""
     async with _scoped(db) as session:
+        await rotation().refuse_during_rotation(session)
+        await rotation().serialise_name(session, name)
         row = await _find(session, name)
+        if row is not None:
+            await _remove(session, row)
+        # Also for a name only staged, never promotable.
+        dropped = await pending().drop_stale_pending(session, name, actor)
         if row is None:
-            return False
-        await _remove(session, row)
+            await session.flush()
+            return dropped
         await session.flush()
         await _audit(name, OP_DELETE, actor)
         return True
 
 
-def _new_kek(new_root_key_b64: str) -> bytes:
-    """The vault KEK a new root key (url-safe base64 of 32 bytes) would derive; ``SlmVaultError`` when malformed."""
-    try:
-        text = new_root_key_b64.rstrip("=")
-        root = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
-    except (binascii.Error, ValueError) as exc:
-        raise SlmVaultError("the new root key is not url-safe base64") from exc
-    if len(root) != 32:
-        raise SlmVaultError("the new root key must decode to 32 bytes")
-    return derive_vault_key(root, VAULT.to_str())
+async def ensure_writable(session: AsyncSession) -> None:
+    """Raise ``SlmVaultRotationInProgress`` if writes are refused, for a caller that must know BEFORE a side effect."""
+    await rotation().refuse_during_rotation(session)
 
 
-def _already_under(row: SlmVaultSecret, new_kek: bytes) -> bool:
-    """Whether the row's DEK already opens under *new_kek* (an earlier rewrap landed)."""
-    try:
-        unwrap_dek(WrappedDek.from_dict(row.wrapped_dek), new_kek, secret_id=row.secret_id)
-    except DecryptionError:
-        return False
-    except _MALFORMED_ENVELOPE as exc:  # not a DEK that fails under the new key: the row itself is unreadable
-        raise SlmVaultError("a vault entry cannot be read (malformed row)") from exc
-    return True
+_PENDING_API = frozenset({"pending_name", "set_pending", "delete_pending", "promote_pending", "staged_token"})
 
 
-async def rewrap_secret(
-    db: AsyncSession | None, name: str, new_root_key_b64: str, *, actor: str = SERVICE_ACTOR
-) -> bool:
-    """Re-wrap *name*'s DEK from the current KEK to the one a new root key derives; the sealed value is untouched.
+def pending():
+    """The staged-value module (:mod:`services.slm_vault_pending`), imported on first use (it imports this one)."""
+    from services import slm_vault_pending
 
-    ``False`` when the vault holds no such entry. Idempotent: an entry whose DEK already opens under the new
-    key is left as is (nothing audited) and ``True`` is returned, so a retry after a partial failure succeeds.
-    The entry opens again only once the process runs with the new root key, so the operator rewraps every
-    entry, then switches the key; rewrapping all entries in one pass is tracked in #22658 (this is its
-    per-entry primitive). Audited (``rewrap``).
+    return slm_vault_pending
+
+
+def __getattr__(name: str) -> object:
+    """``slm_vault.set_pending`` and the other staged-value names resolve to :mod:`services.slm_vault_pending`."""
+    if name in _PENDING_API:
+        return getattr(pending(), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def rotation():
+    """The root-key rotation module (``rewrap_secret``, ``abort_rotation``, ``finish_rotation``), imported on first use.
+
+    It imports this module, so this one cannot import it at the top: callers reach those three through here."""
+    from services import slm_vault_rotation
+
+    return slm_vault_rotation
+
+
+async def record_legacy_delete(name: str, actor: str, *, operation: str = OP_DELETE, store: str = "legacy") -> None:
+    """Audit an admin's delete of a secret held outside the vault, the same entry a vault delete writes.
+
+    The entry carries ``store`` (``legacy``, or ``main-backend`` for a copy there) so the trail says which store
+    held it; *operation* is ``OP_DELETE_SCHEDULED`` when the external delete is only recorded and runs after the
+    save commits (#23200). Raises ``SlmVaultError`` when it cannot be stored; the caller then does not commit.
     """
-    new_kek = _new_kek(new_root_key_b64)
-    async with _scoped(db) as session:
-        row = await _find(session, name, lock=True)  # a concurrent rotation re-keys the row: wait, then read it
-        if row is None:
-            return False
-        if _already_under(row, new_kek):
-            return True
-        try:
-            row.wrapped_dek = rewrap_dek(
-                WrappedDek.from_dict(row.wrapped_dek), _kek(), new_kek, secret_id=row.secret_id
-            ).to_dict()
-        except _MALFORMED_ENVELOPE as exc:
-            raise SlmVaultError("a vault entry cannot be re-wrapped (wrong key, malformed or tampered row)") from exc
-        await session.flush()
-        await _audit(name, OP_REWRAP, actor)
-        return True
+    await _audit(name, operation, actor, store=store)
 
 
-async def record_legacy_delete(name: str, actor: str) -> None:
-    """Audit an admin's delete of a legacy-only secret (no vault entry), the same entry a vault delete writes.
+async def record_remote_copy_possible(name: str, actor: str, *, proposal: str) -> None:
+    """Audit that deleting *name* without backend credentials may have left a main-backend copy (#23199).
 
-    The entry carries ``store="legacy"`` so the trail says which store held it. Raises ``SlmVaultError`` when
-    it cannot be stored; the caller then does not commit the delete.
+    *proposal* says what became of the approval-queue proposal to remove it (``filed`` or ``unavailable``). The
+    trail is what a human cleans up from; raises ``SlmVaultError`` when it cannot be stored, so the delete is not
+    committed with the possible copy unrecorded.
     """
-    await _audit(name, OP_DELETE, actor, store="legacy")
+    await _audit(name, OP_REMOTE_COPY_POSSIBLE, actor, store="main-backend", proposal=proposal)
 
 
 async def update_metadata(
     db: AsyncSession | None, name: str, *, category: str | None, description: str | None
 ) -> SlmVaultSecret | None:
     """Edit an entry's category and description; the sealed value is untouched, so nothing is audited."""
+    refuse_reserved_vault_name(name)
     async with _scoped(db) as session:
         row = await _find(session, name)
         if row is None:
@@ -420,5 +530,6 @@ async def update_metadata(
 
 async def get_entry(db: AsyncSession | None, name: str) -> SlmVaultSecret | None:
     """The entry's metadata row for *name*, or ``None``."""
+    refuse_reserved_vault_name(name)
     async with _scoped(db) as session:
         return await _find(session, name)

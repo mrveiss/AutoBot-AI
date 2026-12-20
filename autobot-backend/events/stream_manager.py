@@ -34,41 +34,21 @@ Usage:
     events = await manager.get_task_events("task-123")
 """
 
-import asyncio
 import json
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from collections import Counter, deque
 from typing import Any, AsyncIterator, Callable
 
+from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from events.stream_config import MEMORY_MAX_EVENTS, EventStreamConfig
+from events.stream_writes import delete_task_data, write_stream_event
+from events.subscriber_fanout import SUBSCRIBER_END, discard_subscriber, fan_out_event, new_subscriber_queue
+from events.task_index import evict_overflow, indexed_task_event_ids
 from events.types import AgentEvent, EventType, ObservationContent, TaskArtifact
 
 logger = get_logger(__name__)
-
-
-# =============================================================================
-# Configuration
-# =============================================================================
-
-
-@dataclass
-class EventStreamConfig:
-    """Event stream configuration"""
-
-    # Redis key patterns
-    stream_key: str = "autobot:events:stream"
-    task_stream_prefix: str = "autobot:events:task:"
-    pubsub_channel: str = "autobot:events:live"
-    event_hash_prefix: str = "autobot:events:data:"
-
-    # Retention settings
-    max_stream_length: int = 10000  # Maximum events in main stream
-    task_stream_ttl: int = 86400  # 24 hours TTL for task streams
-    event_data_ttl: int = 86400 * 7  # 7 days TTL for event data
-
-    # Performance
-    batch_size: int = 100  # Events per batch for queries
 
 
 # =============================================================================
@@ -158,30 +138,7 @@ class RedisEventStreamManager(EventStreamManager):
         event_json = json.dumps(event_data, ensure_ascii=False, default=str)
 
         try:
-            # Store full event data in hash (with TTL)
-            event_key = f"{self.config.event_hash_prefix}{event.event_id}"
-            await redis_client.hset(event_key, mapping={"data": event_json})
-            await redis_client.expire(event_key, self.config.event_data_ttl)
-
-            # Add to main stream (with trimming)
-            await redis_client.xadd(
-                self.config.stream_key,
-                {"event_id": event.event_id, "type": event.event_type.name},
-                maxlen=self.config.max_stream_length,
-                approximate=True,
-            )
-
-            # Add to task-specific stream if task_id present
-            if event.task_id:
-                task_stream = f"{self.config.task_stream_prefix}{event.task_id}"
-                await redis_client.xadd(
-                    task_stream,
-                    {"event_id": event.event_id, "type": event.event_type.name},
-                )
-                await redis_client.expire(task_stream, self.config.task_stream_ttl)
-
-            # Publish for real-time subscribers
-            await redis_client.publish(self.config.pubsub_channel, event_json)
+            await write_stream_event(redis_client, self.config, event, event_json)
 
             logger.debug(
                 "Published event: %s (type=%s, task=%s)",
@@ -483,14 +440,10 @@ class RedisEventStreamManager(EventStreamManager):
             event_id = entry_data.get("event_id")
             if event_id:
                 event_ids.append(event_id)
+        # Trimmed stream entries are gone but their payloads live on: the index covers them
+        event_ids = list(set(event_ids) | await indexed_task_event_ids(redis_client, self.config, task_id))
 
-        # Delete event data hashes
-        for event_id in event_ids:
-            event_key = f"{self.config.event_hash_prefix}{event_id}"
-            await redis_client.delete(event_key)
-
-        # Delete task stream
-        await redis_client.delete(task_stream)
+        await delete_task_data(redis_client, self.config, task_id, event_ids)
 
         logger.info("Deleted %d events for task %s", len(event_ids), task_id)
         return len(event_ids)
@@ -546,27 +499,36 @@ class RedisEventStreamManager(EventStreamManager):
 
 
 class InMemoryEventStreamManager(EventStreamManager):
-    """In-memory event stream for testing and development"""
+    """In-memory event stream for testing and development.
+
+    Subscriber policy (#23256, see ``events.subscriber_fanout``): every event is content and is admitted to each
+    subscriber's queue without blocking ``publish``; at ``SUBSCRIBER_HARD_MAX`` the subscription is ended.
+    """
 
     def __init__(self):
         self._events: dict[str, AgentEvent] = {}
         self._task_events: dict[str, list[str]] = {}
-        self._stream: list[str] = []
-        self._subscribers: list[asyncio.Queue] = []
+        self._stream: deque[str] = deque()
+        self._retained: Counter[str] = Counter()  # queued occurrences per event id (a payload outlives the first)
+        self._subscribers: list[BoundedEventQueue] = []
 
     async def publish(self, event: AgentEvent) -> None:
         """Store event in memory and notify subscribers"""
         self._events[event.event_id] = event
         self._stream.append(event.event_id)
+        self._retained[event.event_id] += 1
 
         if event.task_id:
             if event.task_id not in self._task_events:
                 self._task_events[event.task_id] = []
             self._task_events[event.task_id].append(event.event_id)
 
-        # Notify subscribers
-        for queue in self._subscribers:
-            await queue.put(event)
+        self._evict_overflow()
+        fan_out_event(self._subscribers, event)  # never blocks, never drops: a stalled subscriber is ended (#23256)
+
+    def _evict_overflow(self) -> None:
+        """Keep at most MEMORY_MAX_EVENTS events, evicting the oldest from every index (#23256)."""
+        evict_overflow(self._stream, self._events, self._task_events, self._retained, MEMORY_MAX_EVENTS)
 
     async def subscribe(
         self,
@@ -574,7 +536,7 @@ class InMemoryEventStreamManager(EventStreamManager):
         task_id: str | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """Subscribe to events"""
-        queue: asyncio.Queue = asyncio.Queue()
+        queue = new_subscriber_queue()
         self._subscribers.append(queue)
 
         type_filter = set(event_types) if event_types else None
@@ -583,6 +545,8 @@ class InMemoryEventStreamManager(EventStreamManager):
             while True:
                 event = await queue.get()
 
+                if event is SUBSCRIBER_END:
+                    return  # the manager ended this subscription at the hard ceiling
                 if type_filter and event.event_type not in type_filter:
                     continue
                 if task_id and event.task_id != task_id:
@@ -590,7 +554,7 @@ class InMemoryEventStreamManager(EventStreamManager):
 
                 yield event
         finally:
-            self._subscribers.remove(queue)
+            discard_subscriber(self._subscribers, queue)
 
     async def get_latest(
         self,

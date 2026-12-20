@@ -8,7 +8,6 @@ SLM Backend - Service Lifecycle Manager
 Main FastAPI application entry point.
 """
 
-import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -75,7 +74,7 @@ from api.voice_proxy import router as voice_proxy_router
 from autobot_shared.fastapi_validation_handlers import register_validation_error_handlers
 from autobot_shared.integrity_manifest import verify_integrity_at_startup
 from autobot_shared.logging_manager import setup_logging
-from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT, effective_ssh_user
 from autobot_shared.stream_logging import (
     build_stderr_handler,
     build_stdout_handler,
@@ -85,6 +84,7 @@ from config import settings
 from middleware import install_middleware
 from services.a2a_card_fetcher import start_card_refresh_task
 from services.auth import require_service_management, require_service_management_or_internal
+from services.background_tasks import cancel_and_wait
 from services.compose_fleet import (
     _compose_nodes_enabled,
     seed_compose_nodes,
@@ -101,6 +101,7 @@ from services.generated_system_secrets import (
 from services.git_tracker import start_version_checker
 from services.local_admin_socket import start_local_admin_socket
 from services.node_seeder import heal_existing_slm_node_roles
+from services.pending_backend_copy_deletes import start_pending_copy_delete_worker
 from services.reconciler import reconciler_service
 from services.schedule_executor import start_schedule_executor, stop_schedule_executor
 from services.security_posture_auditor import (
@@ -307,6 +308,10 @@ async def lifespan(app: FastAPI):
     a2a_card_task = start_card_refresh_task()
     logger.info("A2A card refresh task started")
 
+    # Retry main-backend key-copy deletes a committed LLM-settings save left pending (#23200)
+    copy_delete_task = start_pending_copy_delete_worker()
+    logger.info("Pending backend-copy delete worker started")
+
     # Credential-free local admin socket for the self-update trigger (#15728).
     # None whenever this process was not started via systemd socket
     # activation (dev checkout, CI, an install predating the socket unit) --
@@ -321,21 +326,12 @@ async def lifespan(app: FastAPI):
     if local_admin_socket is not None:
         await local_admin_socket.stop()
         logger.info("Local self-update admin socket stopped")
-    self_heartbeat_task.cancel()
-    version_checker_task.cancel()
-    a2a_card_task.cancel()
-    try:
-        await self_heartbeat_task
-    except asyncio.CancelledError:
-        logger.info("Self-managed node heartbeat stopped")
-    try:
-        await version_checker_task
-    except asyncio.CancelledError:
-        logger.info("Version checker stopped")
-    try:
-        await a2a_card_task
-    except asyncio.CancelledError:
-        logger.info("A2A card refresh task stopped")
+    await cancel_and_wait(
+        (self_heartbeat_task, "Self-managed node heartbeat stopped"),
+        (version_checker_task, "Version checker stopped"),
+        (a2a_card_task, "A2A card refresh task stopped"),
+        (copy_delete_task, "Pending backend-copy delete worker stopped"),
+    )
     stop_schedule_executor()
     logger.info("Schedule executor stopped")
     stop_security_posture_auditor()
@@ -407,7 +403,7 @@ async def _ensure_local_node() -> None:
             ansible_name=_SLM_NODE_ID,
             hostname=hostname,
             ip_address=local_ip,
-            ssh_user="autobot",
+            ssh_user=effective_ssh_user(),
             ssh_port=DEFAULT_SSH_PORT,
             auth_method="key",
             status=NodeStatus.ONLINE.value,
