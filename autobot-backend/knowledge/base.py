@@ -57,8 +57,7 @@ def _extract_embedding_model_from_metadata(
         return None
 
     try:
-        if isinstance(metadata_json, bytes):
-            metadata_json = metadata_json.decode("utf-8")
+        metadata_json = decode_redis_value(metadata_json)
         metadata = json.loads(metadata_json)
         return metadata.get("embedding_model")
     except (json.JSONDecodeError, TypeError, UnicodeDecodeError):

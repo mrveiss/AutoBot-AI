@@ -121,8 +121,7 @@ class MCPExternalServerStore(AsyncRedisClientMixin):
         raw = await redis.get(_KEY_PREFIX + server_id)
         if raw is None:
             return None
-        if isinstance(raw, bytes):
-            raw = raw.decode("utf-8")
+        raw = decode_redis_value(raw)
         return _from_redis_dict(json.loads(raw))
 
     async def list(self) -> list[MCPServerConfig]:

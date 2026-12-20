@@ -44,8 +44,6 @@ import logging
 import sys
 from datetime import datetime, timezone
 
-from autobot_shared.redis_utils import decode_redis_value
-
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -64,6 +62,8 @@ async def _migrate_one_user(redis, user_id: str, legacy_key: str, dry_run: bool,
     Returns (facts_migrated, visibility_fixed, backup_key) -- backup_key is
     the name the legacy key was (or, in a dry run, would be) renamed to.
     """
+    from autobot_shared.redis_utils import decode_redis_value
+
     raw_ids = await redis.smembers(legacy_key)
     fact_ids = [decode_redis_value(fid) for fid in (raw_ids or [])]
 
@@ -105,6 +105,7 @@ async def _migrate_one_user(redis, user_id: str, legacy_key: str, dry_run: bool,
 async def migrate(dry_run: bool = True) -> dict:
     """Migrate every legacy shared-facts index. Returns a summary dict."""
     from autobot_shared.redis_client import get_async_redis_client
+    from autobot_shared.redis_utils import decode_redis_value
     from services.audit_logger import audit_log
 
     redis = await get_async_redis_client(database="knowledge")

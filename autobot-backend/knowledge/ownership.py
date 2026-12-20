@@ -633,8 +633,7 @@ class KnowledgeOwnership:
             metadata_str = fact_data.get(b"metadata") or fact_data.get("metadata")
             if metadata_str:
                 try:
-                    if isinstance(metadata_str, bytes):
-                        metadata_str = metadata_str.decode("utf-8")
+                    metadata_str = decode_redis_value(metadata_str)
                     metadata = json.loads(metadata_str)
 
                     if await self.check_access(fact_id, user_id, metadata, user_org_id, user_group_ids):

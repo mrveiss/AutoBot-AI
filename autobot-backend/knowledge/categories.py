@@ -217,8 +217,7 @@ class CategoriesMixin:
             if not category_id:
                 return {"success": False, "message": f"Category path not found: {path}"}
 
-            if isinstance(category_id, bytes):
-                category_id = category_id.decode("utf-8")
+            category_id = decode_redis_value(category_id)
 
             return await self.get_category(category_id)
 
@@ -320,8 +319,7 @@ class CategoriesMixin:
         for cat_id in categories:
             cat_facts = await self.redis().smembers(FACTS_KEY.format(cat_id))
             for fact_id in cat_facts:
-                if isinstance(fact_id, bytes):
-                    fact_id = fact_id.decode("utf-8")
+                fact_id = decode_redis_value(fact_id)
                 if reassign_to:
                     await self._assign_fact_to_category(fact_id, reassign_to)
                 else:
@@ -427,8 +425,7 @@ class CategoriesMixin:
         total = 0
 
         for rid in root_ids:
-            if isinstance(rid, bytes):
-                rid = rid.decode("utf-8")
+            rid = decode_redis_value(rid)
             node = await self._build_tree_node(rid, 0, max_depth, include_fact_counts)
             if node:
                 tree.append(node)
@@ -491,8 +488,7 @@ class CategoriesMixin:
             children = []
 
             for cid in child_ids:
-                if isinstance(cid, bytes):
-                    cid = cid.decode("utf-8")
+                cid = decode_redis_value(cid)
                 child_data = await self._get_category_data(cid)
                 if child_data:
                     children.append(child_data)
@@ -918,8 +914,7 @@ class CategoriesMixin:
         child_ids = await self.redis().smembers(f"category:children:{category_id}")
 
         for cid in child_ids:
-            if isinstance(cid, bytes):
-                cid = cid.decode("utf-8")
+            cid = decode_redis_value(cid)
             child_data = await self._get_category_data(cid)
             if child_data:
                 child_old_path = child_data.get("path", "")

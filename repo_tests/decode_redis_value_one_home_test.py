@@ -25,7 +25,7 @@ from repo_tests._reach import declare
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 HOME = "autobot_shared/redis_utils.py"
-THIS_FILE = "repo_tests/decode_redis_value_one_home_22825_test.py"
+THIS_FILE = "repo_tests/decode_redis_value_one_home_test.py"
 
 #: ``<x>.decode("utf-8") if isinstance(<...>, bytes) else`` -- the copied spelling, however it wraps lines.
 INLINE_DECODE = re.compile(r"\.decode\(\s*[\"']utf-?8[\"']\s*\)\s+if\s+isinstance\(\s*[^()]*?,\s*bytes\s*\)\s+else\b")
@@ -47,7 +47,7 @@ def _discover(root) -> list[str]:
 
 #: Tracked .py files (9839 measured at the base). New declaration: pins ``floor=`` until it lands (#19676).
 REACH = declare(
-    "decode-redis-value-one-home-22825",
+    "decode-redis-value-one-home",
     discover=_discover,
     what="tracked python files",
     floor=9090,

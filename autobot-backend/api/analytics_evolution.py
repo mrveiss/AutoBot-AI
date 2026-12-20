@@ -182,8 +182,7 @@ def _fetch_timeline_snapshots(
     results = []
     for snapshot_json in snapshot_data:
         if snapshot_json:
-            if isinstance(snapshot_json, bytes):
-                snapshot_json = snapshot_json.decode("utf-8")
+            snapshot_json = decode_redis_value(snapshot_json)
             results.append(json.loads(snapshot_json))
     return results
 
@@ -478,8 +477,7 @@ def _fetch_trend_snapshots_sync(
     results = []
     for snapshot_json in snapshot_data:
         if snapshot_json:
-            if isinstance(snapshot_json, bytes):
-                snapshot_json = snapshot_json.decode("utf-8")
+            snapshot_json = decode_redis_value(snapshot_json)
             results.append(json.loads(snapshot_json))
     return results
 

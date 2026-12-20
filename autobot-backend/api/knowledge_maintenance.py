@@ -97,8 +97,7 @@ def _process_fact_metadata(metadata_str, fact_key, created_at) -> dict | None:
         Dict with fact info if valid, None if invalid
     """
     # Decode key if it's bytes
-    if isinstance(fact_key, bytes):
-        fact_key = fact_key.decode("utf-8")
+    fact_key = decode_redis_value(fact_key)
 
     if not metadata_str:
         return None

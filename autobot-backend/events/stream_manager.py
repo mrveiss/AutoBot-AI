@@ -181,8 +181,7 @@ class RedisEventStreamManager(EventStreamManager):
                 try:
                     # Handle both bytes and string data
                     data = message["data"]
-                    if isinstance(data, bytes):
-                        data = data.decode("utf-8")
+                    data = decode_redis_value(data)
 
                     event_data = json.loads(data)
                     event = AgentEvent.from_dict(event_data)
@@ -308,8 +307,7 @@ class RedisEventStreamManager(EventStreamManager):
             return None
 
         # Handle bytes
-        if isinstance(event_json, bytes):
-            event_json = event_json.decode("utf-8")
+        event_json = decode_redis_value(event_json)
 
         try:
             return AgentEvent.from_dict(json.loads(event_json))

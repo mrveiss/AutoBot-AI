@@ -557,14 +557,12 @@ class TagsMixin:
                 fact_info = {"id": fact_id}
                 metadata_json = fact_data.get(b"metadata") or fact_data.get("metadata")
                 if metadata_json:
-                    if isinstance(metadata_json, bytes):
-                        metadata_json = metadata_json.decode("utf-8")
+                    metadata_json = decode_redis_value(metadata_json)
                     fact_info["metadata"] = json.loads(metadata_json)
                 if include_content:
                     content = fact_data.get(b"content") or fact_data.get("content")
                     if content:
-                        if isinstance(content, bytes):
-                            content = content.decode("utf-8")
+                        content = decode_redis_value(content)
                         fact_info["content"] = content
                 facts.append(fact_info)
         return facts

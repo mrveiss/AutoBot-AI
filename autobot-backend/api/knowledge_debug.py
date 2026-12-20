@@ -121,8 +121,7 @@ async def debug_redis_connection():
                 ft_info = redis_client.execute_command("FT.INFO", "llama_index")
                 indexed_docs = 0
                 for i, item in enumerate(ft_info):
-                    if isinstance(item, bytes):
-                        item = item.decode()
+                    item = decode_redis_value(item)
                     if item == "num_docs" and i + 1 < len(ft_info):
                         indexed_docs = int(ft_info[i + 1])
                         break

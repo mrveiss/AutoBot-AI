@@ -102,8 +102,7 @@ async def _scan_redis_workflow_keys(redis, report: BackfillReport) -> List[str]:
         if key == ACTIVE_SET:
             continue
         key_type = await redis.type(key)
-        if isinstance(key_type, bytes):
-            key_type = key_type.decode("utf-8")
+        key_type = decode_redis_value(key_type)
         if key_type == "none":
             continue  # expired between SCAN and TYPE: nothing left to read or report
         if key_type != "string":

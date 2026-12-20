@@ -193,8 +193,7 @@ async def _load_connector(connector_id: str) -> ConnectorConfig | None:
 
 def _deserialize_connector(raw: Any) -> ConnectorConfig:
     """Parse raw Redis bytes/str into a ConnectorConfig (Issue #1254: extracted)."""
-    if isinstance(raw, bytes):
-        raw = raw.decode("utf-8")
+    raw = decode_redis_value(raw)
     data = json.loads(raw)
     raw_mc = data.get("max_concurrency")
     return ConnectorConfig(
@@ -739,8 +738,7 @@ async def get_sync_history(connector_id: str, limit: int = 20):
     history = []
     for raw in raw_list:
         try:
-            if isinstance(raw, bytes):
-                raw = raw.decode("utf-8")
+            raw = decode_redis_value(raw)
             history.append(json.loads(raw))
         except Exception as exc:
             logger.warning("Skipping malformed history entry: %s", exc)

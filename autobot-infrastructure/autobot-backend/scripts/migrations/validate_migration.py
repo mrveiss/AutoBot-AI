@@ -106,8 +106,7 @@ class MigrationValidator(RedisConnectMixin):
                     )
                     continue
 
-                if isinstance(data, bytes):
-                    data = data.decode("utf-8")
+                data = decode_redis_value(data)
 
                 session = json.loads(data)
                 metadata = session.get("metadata", {})
