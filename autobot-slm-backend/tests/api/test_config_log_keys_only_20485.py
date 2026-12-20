@@ -13,12 +13,12 @@ from __future__ import annotations
 import importlib.util
 import logging
 import sys
-import types
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from _service_stubs import stub_module as _module
 from fastapi import Response
 from pydantic import BaseModel, ConfigDict
 
@@ -34,15 +34,6 @@ class _Response(BaseModel):
 class _Request(BaseModel):
     value: str
     value_type: str = "string"
-
-
-def _module(monkeypatch, name: str, **attrs) -> types.ModuleType:
-    mod = types.ModuleType(name)
-    mod.__path__ = []  # type: ignore[attr-defined]
-    for attr, value in attrs.items():
-        setattr(mod, attr, value)
-    monkeypatch.setitem(sys.modules, name, mod)
-    return mod
 
 
 @pytest.fixture()
