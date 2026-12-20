@@ -597,11 +597,6 @@ class TimingConstants:
     KB_INIT_DELAY = 3.0
 
 
-def exponential_backoff_delay(attempt: int, base: float = 2.0, cap: float = 60.0) -> float:
-    """Return capped exponential backoff delay in seconds."""
-    return min(base**attempt, cap)
-
-
 class RetryConfig:
     """Retry configuration constants."""
 
