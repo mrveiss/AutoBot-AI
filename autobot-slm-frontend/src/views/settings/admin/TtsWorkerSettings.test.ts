@@ -57,6 +57,21 @@ describe('TtsWorkerSettings', () => {
     expect(wrapper.text()).toContain('Configuration saved')
   })
 
+  it('the switch is locked while Save is pending, so a later edit is never overwritten by the response', async () => {
+    let finish: (value: unknown) => void = () => {}
+    saveConfig.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    const wrapper = await mountView()
+    const box = () => wrapper.find('[data-test="watermark"]')
+
+    await box().setValue(true)
+    await wrapper.find('[data-test="save"]').trigger('click')
+    expect(box().attributes('disabled')).toBeDefined()
+
+    finish({ config: { watermark_enabled: true }, message: 'saved' })
+    await flushPromises()
+    expect(box().attributes('disabled')).toBeUndefined()
+  })
+
   it('Apply is disabled while unsaved, then pushes to the nodes', async () => {
     const wrapper = await mountView()
     const apply = () => wrapper.find('[data-test="apply"]')

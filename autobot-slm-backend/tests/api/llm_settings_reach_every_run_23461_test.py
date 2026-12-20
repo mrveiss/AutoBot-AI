@@ -74,6 +74,8 @@ async def test_a_later_llm_run_renders_the_saved_settings(llm, monkeypatch, tmp_
     assert merged == {
         "llm_host": "ollama.example.test",
         "llm_port": 11500,
+        "llm_gpu_models": ["gpu-a", "gpu-b"],
+        "llm_cpu_models": ["cpu-a"],
         "llm_gpu_models_csv": "gpu-a,gpu-b",
         "llm_cpu_models_csv": "cpu-a",
         "llm_max_loaded_models": 3,
@@ -133,7 +135,7 @@ async def test_an_empty_saved_model_list_means_the_role_defaults(llm, monkeypatc
 def test_the_provider_declares_every_var_it_can_emit(llm):
     llm_config, role_settings = llm
     declared = set(role_settings._PROVIDERS["llm"].var_names)
-    every = set(llm_config._llm_role_vars(llm_config.SlmLLMConfig()))
+    every = set(llm_config._every_run_role_vars(llm_config.SlmLLMConfig()))
     assert declared == every, "the names a playbook scan looks for are exactly the vars a run can receive"
 
 

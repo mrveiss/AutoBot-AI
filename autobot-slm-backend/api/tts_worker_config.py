@@ -35,6 +35,9 @@ router = APIRouter(prefix="/settings/admin/tts-worker", tags=["tts-worker-config
 _WATERMARK_KEY = "tts_watermark_enabled"
 _WATERMARK_DESC = "AudioSeal watermark on synthesized speech"
 _PLAYBOOK = "playbooks/update-tts-worker-config.yml"
+# The node_roles tokens ``role_tts_worker_active`` accepts (ansible/inventory/group_vars/all.yml), so Apply
+# counts the nodes the playbook changes, not every node; a test pins the two together.
+TTS_ROLE_TOKENS = frozenset({"tts-worker", "autobot-tts-worker"})
 
 
 class TtsWorkerConfig(BaseModel):
@@ -127,5 +130,5 @@ async def apply_tts_worker_config(
 ) -> TtsWorkerApplyResponse:
     """Push the TTS worker configuration to its nodes via Ansible (admin only)."""
     extra_vars = _role_vars(await _load_config(db))
-    result = await apply_role_config(db, _PLAYBOOK, ["tts-worker"], extra_vars, request.node_ids)
+    result = await apply_role_config(db, _PLAYBOOK, ["tts-worker"], extra_vars, request.node_ids, TTS_ROLE_TOKENS)
     return TtsWorkerApplyResponse(**result)

@@ -14,6 +14,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from _service_stubs import real_orm_import
 
+from testkit.fake_async_session import FakeAsyncSession
+
 # The harness stubs sqlalchemy and models.database as MagicMocks; the module is built against the real ORM, so
 # ``Setting(...)`` is a real row. Its own secrets names and refusal class are used, so the test sees one identity.
 (role_settings,) = real_orm_import().import_modules_with_real_orm(("services.role_settings",))
@@ -220,3 +222,28 @@ async def test_apply_role_config_runs_the_playbook_and_counts_the_nodes(monkeypa
     executor.execute_playbook.assert_awaited_once_with(
         playbook_name="playbooks/x.yml", limit=["n1"], tags=["t"], extra_vars={"v": "1"}
     )
+
+
+def _node(node_id: str, roles=(), detected=()) -> SimpleNamespace:
+    return SimpleNamespace(node_id=node_id, roles=list(roles), detected_roles=list(detected))
+
+
+_TTS = frozenset({"tts-worker", "autobot-tts-worker"})
+
+
+@pytest.mark.asyncio
+async def test_an_explicit_selection_that_matches_no_node_is_refused_never_run_unlimited():
+    """An empty limit means no ``--limit``: every node. A selection of unknown ids must stop before the run."""
+    with pytest.raises(role_settings.HTTPException) as caught:
+        await role_settings._resolve_limit(FakeAsyncSession(default_result=[]), ["gone"], _TTS)
+    assert caught.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_the_count_is_the_nodes_the_role_gate_selects_declared_or_detected():
+    nodes = [_node("a", ["tts-worker"]), _node("b", detected=["autobot-tts-worker"]), _node("c", ["llm"])]
+
+    assert await role_settings._resolve_limit(FakeAsyncSession(default_result=nodes), None, _TTS) == (None, 2)
+    assert await role_settings._resolve_limit(FakeAsyncSession(default_result=nodes), None) == (None, 3), "no gate"
+    picked = FakeAsyncSession(default_result=nodes[1:])
+    assert await role_settings._resolve_limit(picked, ["b", "c"], _TTS) == (["b", "c"], 1), "the limit stays whole"

@@ -144,7 +144,7 @@ onBeforeUnmount(() => { if (successTimer) clearTimeout(successTimer) })
           v-model="config.watermark_enabled"
           data-test="watermark"
           type="checkbox"
-          :disabled="loading || loadFailed"
+          :disabled="loading || loadFailed || saving"
           class="mt-1 h-4 w-4 rounded border-autobot-border-strong"
           @change="markDirty"
         />

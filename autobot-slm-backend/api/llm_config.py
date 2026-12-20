@@ -442,13 +442,27 @@ def _llm_role_vars(config: SlmLLMConfig) -> Dict[str, object]:
     }
 
 
+def _every_run_role_vars(config: SlmLLMConfig) -> Dict[str, object]:
+    """The vars every playbook run carries for ``config``: Apply's, plus the model lists as the lists the role reads.
+
+    Only update-llm-config.yml converts ``llm_*_models_csv`` to lists; a deploy that includes the role directly
+    reads ``llm_gpu_models`` / ``llm_cpu_models`` (roles/llm/tasks/main.yml), so those are emitted as lists too.
+    In the Apply run they carry the same values the play converts from the CSV.
+    """
+    return {
+        **_llm_role_vars(config),
+        "llm_gpu_models": list(config.gpu_models),
+        "llm_cpu_models": list(config.cpu_models),
+    }
+
+
 # Each stored row and the role var(s) it becomes. A row that is not stored emits nothing, so the role's own
 # default applies; only an admin's saved choice is pinned onto every run (#23461).
 _ROW_ROLE_VARS: Dict[str, tuple] = {
     "llm_ollama_host": ("llm_host",),
     "llm_ollama_port": ("llm_port",),
-    "llm_gpu_models": ("llm_gpu_models_csv",),
-    "llm_cpu_models": ("llm_cpu_models_csv",),
+    "llm_gpu_models": ("llm_gpu_models", "llm_gpu_models_csv"),
+    "llm_cpu_models": ("llm_cpu_models", "llm_cpu_models_csv"),
     "llm_max_loaded_models": ("llm_max_loaded_models",),
     "llm_num_parallel": ("llm_num_parallel",),
     "llm_keep_alive": ("llm_keep_alive",),
@@ -466,7 +480,7 @@ def _is_stored(rows: Dict[str, str], key: str) -> bool:
 async def _stored_llm_role_vars(db: AsyncSession) -> Dict[str, object]:
     """The saved choices as ``llm`` role vars, for every playbook run (#23461): only vars whose row is stored."""
     rows = await _llm_rows(db)
-    every = _llm_role_vars(_config_from_rows(rows))
+    every = _every_run_role_vars(_config_from_rows(rows))
     return {var: every[var] for key, names in _ROW_ROLE_VARS.items() if _is_stored(rows, key) for var in names}
 
 

@@ -24,6 +24,7 @@ from autobot_shared.logging_manager import get_logger
 from models.database import Node, Setting
 from services import database
 from services.ansible_secrets import _SECRET_TO_ANSIBLE_VAR, DeploySecretUnavailable, references_names
+from services.inventory_builder import _union_roles
 from services.rollback_target import deploy_ref_vars
 
 logger = get_logger(__name__)
@@ -143,25 +144,47 @@ async def merge_run_vars(
     return merged, tuple(role_vars) + tuple(extra_vars or ())
 
 
-async def _resolve_limit(db: AsyncSession, node_ids: List[str] | None) -> Tuple[List[str] | None, int]:
-    """The ansible limit and the number of target nodes for ``node_ids`` (every node when empty)."""
-    if node_ids:
-        nodes = (await db.execute(select(Node).where(Node.node_id.in_(node_ids)))).scalars().all()
-        limit = [n.node_id for n in nodes]
-        return limit, len(limit)
-    return None, len((await db.execute(select(Node))).scalars().all())
+def _role_runs_on(node: Node, role_tokens: frozenset[str] | None) -> bool:
+    """True when the playbook's role gate selects ``node``; with no gate (``None``) every node.
+
+    ``node_roles`` is the same declared + detected union the inventory stamps for the ``role_*_active`` facts.
+    """
+    return role_tokens is None or bool(role_tokens & set(_union_roles(node)))
+
+
+async def _resolve_limit(
+    db: AsyncSession, node_ids: List[str] | None, role_tokens: frozenset[str] | None = None
+) -> Tuple[List[str] | None, int]:
+    """The ansible limit for ``node_ids`` (every node when empty) and how many of those nodes the role changes.
+
+    An explicit selection that matches no node is refused (404): with an empty limit the run would reach
+    every node.
+    """
+    query = select(Node).where(Node.node_id.in_(node_ids)) if node_ids else select(Node)
+    nodes = (await db.execute(query)).scalars().all()
+    if node_ids and not nodes:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="None of the selected nodes exist")
+    limit = [n.node_id for n in nodes] if node_ids else None
+    return limit, sum(1 for n in nodes if _role_runs_on(n, role_tokens))
 
 
 async def apply_role_config(
-    db: AsyncSession, playbook: str, tags: List[str], extra_vars: Dict[str, Any], node_ids: List[str] | None
+    db: AsyncSession,
+    playbook: str,
+    tags: List[str],
+    extra_vars: Dict[str, Any],
+    node_ids: List[str] | None,
+    role_tokens: frozenset[str] | None = None,
 ) -> Dict[str, Any]:
     """Run a role's config playbook on ``node_ids`` (all nodes when empty); shared by the LLM and TTS Apply.
 
-    Returns ``success``, ``message``, ``node_count`` and ``output``; any failure is a 500.
+    ``role_tokens``: the ``node_roles`` tokens the playbook's role gate accepts, so ``node_count`` is the nodes
+    it changes; ``None`` when it has no gate. Returns ``success``, ``message``, ``node_count`` and ``output``;
+    an unmatched selection is a 404, any run failure a 500.
     """
     from services.playbook_executor import get_playbook_executor  # lazy: the executor imports this module
 
-    limit, node_count = await _resolve_limit(db, node_ids)
+    limit, node_count = await _resolve_limit(db, node_ids, role_tokens)
     try:
         play_result = await get_playbook_executor().execute_playbook(
             playbook_name=playbook, limit=limit, tags=tags, extra_vars=extra_vars

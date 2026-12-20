@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 import types
 from types import SimpleNamespace
@@ -97,12 +98,14 @@ def test_put_stores_true_or_false_under_the_one_key_and_commits(tts):
 def test_apply_pushes_the_stored_value_with_the_tts_playbook(tts, monkeypatch):
     executor = SimpleNamespace(execute_playbook=AsyncMock(return_value={"success": True, "output": "o"}))
     monkeypatch.setattr("services.playbook_executor.get_playbook_executor", lambda: executor)
-    monkeypatch.setattr(role_settings, "_resolve_limit", AsyncMock(return_value=(["n1"], 1)))
+    resolve = AsyncMock(return_value=(["n1"], 1))
+    monkeypatch.setattr(role_settings, "_resolve_limit", resolve)
     db = _db(SimpleNamespace(key="tts_watermark_enabled", value="true"))
 
     response = _client(tts, db).post(f"{_PATH}/apply", json={"node_ids": ["n1"]})
 
     assert response.status_code == 200, response.text
+    resolve.assert_awaited_once_with(db, ["n1"], tts.TTS_ROLE_TOKENS)  # counted by the playbook's role gate
     assert response.json() == {"success": True, "message": "Apply complete", "node_count": 1, "output": "o"}
     executor.execute_playbook.assert_awaited_once_with(
         playbook_name="playbooks/update-tts-worker-config.yml",
@@ -121,3 +124,10 @@ async def test_the_provider_declares_its_var_and_emits_the_stored_switch_only_wh
     assert await registered.provider(saved) == {"tts_watermark_enabled": "true"}
     assert await registered.provider(_db()) == {}, "unsaved: the role default (off) applies"
     assert len(saved.statements) == 1, "one query per read"
+
+
+def test_the_role_tokens_are_the_ones_the_playbook_gate_accepts(tts):
+    """``node_count`` counts by ``TTS_ROLE_TOKENS``; the playbook runs by ``role_tts_worker_active``: one set."""
+    group_vars = (_BACKEND / "ansible/inventory/group_vars/all.yml").read_text(encoding="utf-8")
+    gate = group_vars.split("role_tts_worker_active:", 1)[1].split("\n\n", 1)[0]
+    assert set(re.findall(r"'([^']+)' in \(node_roles", gate)) == tts.TTS_ROLE_TOKENS
