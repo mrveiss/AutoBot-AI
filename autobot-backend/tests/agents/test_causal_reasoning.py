@@ -33,7 +33,7 @@ import pytest
 # chain only needs
 # agent_loop.think_tool / agent_loop.types, which the conftest already real-loads.
 # ---------------------------------------------------------------------------
-_CONFTEST_STUB_NAMES: tuple = ("orchestration.causal_error_analyzer",)
+_CONFTEST_STUB_NAMES: tuple = ("orchestration.causal_error_analyzer", "agent_loop.think_tool")
 _SAVED_STUBS: dict[str, object] = {name: sys.modules[name] for name in _CONFTEST_STUB_NAMES if name in sys.modules}
 for _name in _SAVED_STUBS:
     sys.modules.pop(_name, None)

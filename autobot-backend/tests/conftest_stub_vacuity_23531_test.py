@@ -9,19 +9,17 @@ whole session. ``from llm_shared.adapters.registry import AdapterRegistry`` then
 binds a ``MagicMock``, and an assertion over mock results (``all(r is first)``
 over one ``return_value``) passes without running any real code.
 
-Detection rule, from runtime state and not a hand-kept list:
+Detection rule, resolved at runtime and not from a hand-kept list:
 
-1. STUB MODULE: a ``types.ModuleType`` in ``sys.modules`` (as conftest and the
-   collected test files left it) that carries ``__autobot_stub__`` (set by
-   ``make_pkg_stub``) or has no real ``__file__`` in its ``__dict__``.
-2. MOCK SYMBOL: a name in that module's ``__dict__`` whose value is a MagicMock.
-3. OFFENDER: a test file under ``autobot-backend`` with ``from M import S`` or
-   ``import M`` (then ``M.S`` used) at ANY depth where M is a stub and S a mock
-   symbol, unless the file displaced the stub itself: an earlier
-   ``sys.modules.pop(...)`` / ``del sys.modules[...]`` in the same file. By the
-   time the guard runs, that file's import has bound the real module, and
-   rule 1 no longer sees a stub. The textual check keeps the verdict stable when
-   the guard runs in a session that did not collect that file.
+1. For every ``from M import S`` (any nesting depth) in a test file under
+   ``autobot-backend``, where M is in ``sys.modules`` as conftest and the collected
+   test files left it: ``getattr(sys.modules[M], S, None)`` is a MagicMock. This
+   covers both stub kinds, an explicit attribute and the catch-all
+   ``__getattr__`` of ``make_pkg_stub``.
+2. ``import M [as a]`` then ``a.S`` (or ``M.S``) is judged the same way.
+3. A hit on M is dropped when the same file EARLIER pops or deletes
+   ``sys.modules[M]``: directly, or through a Name that a tuple/list literal
+   containing M was assigned to. A pop of another module does not drop it.
 
 There is no allowlist. Fix an offender by loading the real module privately
 (``llm_shared/cache_xxhash_bytes_test.py``, ``tests/test_singleton_thread_safety.py``)
@@ -36,6 +34,8 @@ import types
 from pathlib import Path
 from unittest.mock import NonCallableMock
 
+import pytest
+
 from autobot_shared.logging_manager import get_logger
 from tools.lint import _parse_cache as parse_cache
 
@@ -45,19 +45,16 @@ _BACKEND = Path(__file__).resolve().parents[1]
 _SKIP_DIRS = frozenset({".venv", "node_modules", "__pycache__", ".git", "site-packages"})
 
 
-def mock_symbols_by_stub_module() -> dict[str, frozenset[str]]:
-    """``{module name: names bound to a MagicMock}`` for every stub in ``sys.modules``."""
-    found: dict[str, frozenset[str]] = {}
-    for name, mod in list(sys.modules.items()):
-        if not isinstance(mod, types.ModuleType):
-            continue
-        attrs = vars(mod)
-        if not (attrs.get("__autobot_stub__") or not attrs.get("__file__")):
-            continue
-        mocks = frozenset(k for k, v in attrs.items() if isinstance(v, NonCallableMock))
-        if mocks:
-            found[name] = mocks
-    return found
+def _is_mock_symbol(module: str, symbol: str) -> bool:
+    """True when ``from module import symbol`` would bind a MagicMock right now."""
+    mod = sys.modules.get(module)
+    if not isinstance(mod, types.ModuleType):
+        return False
+    try:
+        return isinstance(getattr(mod, symbol, None), NonCallableMock)
+    except Exception as exc:  # a stub's __getattr__ may import a submodule that fails
+        logger.debug("cannot resolve %s.%s: %s", module, symbol, exc)
+        return False
 
 
 def _is_sys_modules(node: ast.AST) -> bool:
@@ -69,17 +66,42 @@ def _is_sys_modules(node: ast.AST) -> bool:
     )
 
 
-def _displacement_lines(tree: ast.AST) -> list[int]:
-    """Line numbers of ``sys.modules.pop(...)`` calls and ``del sys.modules[...]``."""
-    lines = []
+def _string_literals(node: ast.AST) -> set[str]:
+    return {n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+
+
+def _name_literals(tree: ast.AST) -> dict[str, set[str]]:
+    """``{variable: strings in the tuple/list literal assigned to it}``."""
+    found: dict[str, set[str]] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+        value = getattr(node, "value", None)
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(value, (ast.Tuple, ast.List)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    found.setdefault(target.id, set()).update(_string_literals(value))
+    return found
+
+
+def _popped_modules(arg: ast.AST, literals: dict[str, set[str]]) -> set[str]:
+    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+        return {arg.value}
+    return literals.get(arg.id, set()) if isinstance(arg, ast.Name) else set()
+
+
+def _displacements(tree: ast.AST) -> list[tuple[int, set[str]]]:
+    """``(line, modules)`` for ``sys.modules.pop(x)`` calls and ``del sys.modules[x]``."""
+    literals = _name_literals(tree)
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args:
             if node.func.attr == "pop" and _is_sys_modules(node.func.value):
-                lines.append(node.lineno)
+                found.append((node.lineno, _popped_modules(node.args[0], literals)))
         elif isinstance(node, ast.Delete):
-            if any(isinstance(t, ast.Subscript) and _is_sys_modules(t.value) for t in node.targets):
-                lines.append(node.lineno)
-    return lines
+            for t in node.targets:
+                if isinstance(t, ast.Subscript) and _is_sys_modules(t.value):
+                    found.append((node.lineno, _popped_modules(t.slice, literals)))
+    return found
 
 
 def _dotted(node: ast.AST) -> str | None:
@@ -93,43 +115,41 @@ def _dotted(node: ast.AST) -> str | None:
     return ".".join([node.id, *reversed(parts)])
 
 
-def _plain_imports(tree: ast.AST, stubs: dict[str, frozenset[str]]) -> dict[str, str]:
-    """``{dotted prefix used in code: stub module}`` for ``import M`` / ``import M as a``."""
+def _plain_imports(tree: ast.AST) -> dict[str, str]:
+    """``{name used in code: module}`` for ``import M`` / ``import M as a``."""
     bound = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name in stubs:
-                    bound[alias.asname or alias.name] = alias.name
+                bound[alias.asname or alias.name] = alias.name
     return bound
 
 
-def _from_import_hits(tree: ast.AST, stubs: dict[str, frozenset[str]]) -> list[tuple[int, str, str]]:
+def _from_import_hits(tree: ast.AST) -> list[tuple[int, str, str]]:
     hits = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module in stubs:
-            hits.extend((node.lineno, node.module, a.name) for a in node.names if a.name in stubs[node.module])
+        if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            hits.extend((node.lineno, node.module, a.name) for a in node.names)
     return hits
 
 
-def _attribute_hits(tree: ast.AST, stubs: dict[str, frozenset[str]]) -> list[tuple[int, str, str]]:
-    bound = _plain_imports(tree, stubs)
+def _attribute_hits(tree: ast.AST) -> list[tuple[int, str, str]]:
+    bound = _plain_imports(tree)
     hits = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Attribute):
             prefix = _dotted(node.value)
-            module = bound.get(prefix) if prefix else None
-            if module and node.attr in stubs[module]:
-                hits.append((node.lineno, module, node.attr))
+            if prefix in bound:
+                hits.append((node.lineno, bound[prefix], node.attr))
     return hits
 
 
-def find_vacuous_imports(source: str, stubs: dict[str, frozenset[str]]) -> list[tuple[int, str, str]]:
-    """``(line, module, symbol)`` for each mock symbol *source* imports or reads off a stub."""
+def find_vacuous_imports(source: str) -> list[tuple[int, str, str]]:
+    """``(line, module, symbol)`` for each import in *source* that resolves to a MagicMock now."""
     tree = parse_cache.parse(source)
-    hits = _from_import_hits(tree, stubs) + _attribute_hits(tree, stubs)
-    displaced = _displacement_lines(tree)
-    return sorted(h for h in hits if not any(line < h[0] for line in displaced))
+    displaced = _displacements(tree)
+    hits = [h for h in _from_import_hits(tree) + _attribute_hits(tree) if _is_mock_symbol(h[1], h[2])]
+    return sorted(h for h in hits if not any(line < h[0] and h[1] in mods for line, mods in displaced))
 
 
 def _test_files() -> list[Path]:
@@ -139,35 +159,43 @@ def _test_files() -> list[Path]:
 
 # --- control cases: the rule must fire on an offender and stay quiet on clean code -----------
 
-_SYNTHETIC_STUBS = {"fake_pkg.registry": frozenset({"Registry"})}
+_PROBE = "_vacuity_probe_23531"
 
 
-def test_control_synthetic_offender_is_flagged() -> None:
-    nested = "def test_x():\n    from fake_pkg.registry import Registry\n    Registry()\n"
-    plain = "import fake_pkg.registry as reg\n\ndef test_x():\n    reg.Registry()\n"
-    assert find_vacuous_imports(nested, _SYNTHETIC_STUBS) == [(2, "fake_pkg.registry", "Registry")]
-    assert find_vacuous_imports(plain, _SYNTHETIC_STUBS) == [(4, "fake_pkg.registry", "Registry")]
+@pytest.fixture
+def probe_stub():
+    """A stub exactly like make_pkg_stub's: the mock comes from ``__getattr__``, not ``__dict__``."""
+    mod = types.ModuleType(_PROBE)
+    mod.__getattr__ = lambda attr: NonCallableMock()  # type: ignore[attr-defined]
+    mod.real_value = 3
+    sys.modules[_PROBE] = mod
+    yield mod
+    del sys.modules[_PROBE]
 
 
-def test_control_clean_sources_are_not_flagged() -> None:
-    other_symbol = "from fake_pkg.registry import helper\n"
-    other_module = "from fake_pkg.other import Registry\n"
-    displaced = "import sys\nsys.modules.pop('fake_pkg.registry', None)\nfrom fake_pkg.registry import Registry\n"
-    for source in (other_symbol, other_module, displaced):
-        assert find_vacuous_imports(source, _SYNTHETIC_STUBS) == [], source
+def test_control_synthetic_offender_is_flagged(probe_stub) -> None:
+    nested = f"def test_x():\n    from {_PROBE} import Registry\n    Registry()\n"
+    plain = f"import {_PROBE} as reg\n\ndef test_x():\n    reg.Registry()\n"
+    assert find_vacuous_imports(nested) == [(2, _PROBE, "Registry")]
+    assert find_vacuous_imports(plain) == [(4, _PROBE, "Registry")]
 
 
-def test_control_stub_discovery_sees_a_marked_stub() -> None:
-    name = "_vacuity_probe_23531"
-    probe = types.ModuleType(name)
-    probe.__autobot_stub__ = True
-    probe.Thing = NonCallableMock()
-    probe.real_value = 3
-    sys.modules[name] = probe
-    try:
-        assert mock_symbols_by_stub_module()[name] == frozenset({"Thing"})
-    finally:
-        del sys.modules[name]
+def test_control_clean_sources_are_not_flagged(probe_stub) -> None:
+    real_symbol = f"from {_PROBE} import real_value\n"
+    other_module = "from os.path import join\n"
+    displaced = f"import sys\nsys.modules.pop('{_PROBE}', None)\nfrom {_PROBE} import Registry\n"
+    via_tuple = (
+        f"import sys\n_N = ('x', '{_PROBE}')\nfor n in _N:\n    sys.modules.pop(n, None)\n" f"from {_PROBE} import R\n"
+    )
+    for source in (real_symbol, other_module, displaced, via_tuple):
+        assert find_vacuous_imports(source) == [], source
+
+
+def test_control_pop_of_another_module_does_not_drop_the_hit(probe_stub) -> None:
+    other_pop = f"import sys\nsys.modules.pop('some.other.module', None)\nfrom {_PROBE} import Registry\n"
+    other_tuple = f"import sys\n_N = ('a.b',)\nfor n in _N:\n    sys.modules.pop(n)\nfrom {_PROBE} import R\n"
+    assert find_vacuous_imports(other_pop) == [(3, _PROBE, "Registry")]
+    assert find_vacuous_imports(other_tuple) == [(5, _PROBE, "R")]
 
 
 # --- the guard ----------------------------------------------------------------------------------
@@ -175,15 +203,12 @@ def test_control_stub_discovery_sees_a_marked_stub() -> None:
 
 def test_no_test_file_imports_a_conftest_mock_symbol() -> None:
     """Fails for every test file that binds a conftest MagicMock stand-in."""
-    stubs = mock_symbols_by_stub_module()
-    assert stubs, "no stub modules found in sys.modules: the guard would pass vacuously"
+    files = _test_files()
     offenders = []
-    for path in _test_files():
-        try:
-            source = path.read_text(encoding="utf-8")
-        except OSError as exc:
-            raise AssertionError(f"cannot read {path}: {exc}") from exc
-        for line, module, symbol in find_vacuous_imports(source, stubs):
-            offenders.append(f"{path.relative_to(_BACKEND)}:{line} imports {module}.{symbol} (MagicMock stub)")
-    logger.info("scanned %d test files against %d stub modules", len(_test_files()), len(stubs))
+    for path in files:
+        source = path.read_text(encoding="utf-8")
+        for line, module, symbol in find_vacuous_imports(source):
+            offenders.append(f"{path.relative_to(_BACKEND)}:{line} imports {module}.{symbol} (MagicMock)")
+    logger.info("scanned %d test files, %d offenders", len(files), len(offenders))
+    assert files, "no test files found: the guard would pass vacuously"
     assert not offenders, "tests bind conftest MagicMock stand-ins, so they prove nothing:\n" + "\n".join(offenders)
