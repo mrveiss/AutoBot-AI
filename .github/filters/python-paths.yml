@@ -76,6 +76,7 @@ python:
   - 'docker/nginx/nginx-common.conf'
   - 'docker/nginx/nginx-locations.conf'
   - 'docker/nginx/nginx-slm-locations.conf'
+  - 'docker/nginx/nginx.conf'  # #23479: colocated_ws_probe_23479_test.py reads its catch-all server
   - '.github/workflows/co-located-smoke.yml'
   # #19368: compose_file_secret_has_reader_test.py reads the smoke compose overlay for `*_FILE` variables.
   - '.github/smoke/**'
