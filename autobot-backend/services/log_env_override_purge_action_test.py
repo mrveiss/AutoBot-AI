@@ -17,17 +17,7 @@ from services import log_env_override_purge_action as action
 from services.approval_execution import ActionRefused, set_verified_decider
 from services.log_env_override_scan import FileMatch, PurgeReport
 from services.log_env_override_scan_test import OLD, OTHER, SECRET  # noqa: F401  (fixture-free constants)
-
-
-class _Session:
-    def __init__(self):
-        self.added = []
-
-    def add(self, obj):
-        self.added.append(obj)
-
-    async def commit(self):
-        pass
+from testkit.fake_async_session import FakeAsyncSession
 
 
 @pytest.fixture
@@ -78,13 +68,13 @@ def test_action_registered_server_only_admin_only_with_proposer():
 async def test_no_purge_without_an_approved_approval(logs, audit, status, decider):
     before = (logs / "backend.log.1").read_bytes()  # noqa: async_blocking_io
     with pytest.raises(ActionRefused):
-        await action.execute_log_env_override_purge(_approval(status, decider), _Session())
+        await action.execute_log_env_override_purge(_approval(status, decider), FakeAsyncSession())
     assert (logs / "backend.log.1").read_bytes() == before  # noqa: async_blocking_io
     assert audit == []
 
 
 async def test_execute_purges_and_audits_names_counts_approver(logs, audit):
-    session = _Session()
+    session = FakeAsyncSession()
     await action.execute_log_env_override_purge(_approval(), session)
     assert (logs / "backend.log.1").read_text(encoding="utf-8") == OTHER  # noqa: async_blocking_io
     kinds = [r[0] for r in audit]
@@ -102,7 +92,7 @@ async def test_execute_refuses_when_attempt_audit_unwritable(logs, audit, monkey
     monkeypatch.setattr(action, "record_control_attempt", none)
     before = (logs / "backend.log.1").read_bytes()  # noqa: async_blocking_io
     with pytest.raises(RuntimeError):
-        await action.execute_log_env_override_purge(_approval(), _Session())
+        await action.execute_log_env_override_purge(_approval(), FakeAsyncSession())
     assert (logs / "backend.log.1").read_bytes() == before  # noqa: async_blocking_io
 
 
@@ -110,12 +100,12 @@ async def test_execute_ignores_payload_files_so_traversal_names_do_nothing(logs,
     outside = tmp_path_factory.mktemp("o") / "victim.log"
     outside.write_text(OLD, encoding="utf-8")  # noqa: async_blocking_io
     ctx = {"action": action.ACTION, "files": [{"name": f"../{outside.parent.name}/victim.log", "matches": 1}]}
-    await action.execute_log_env_override_purge(_approval(context=ctx), _Session())
+    await action.execute_log_env_override_purge(_approval(context=ctx), FakeAsyncSession())
     assert outside.read_text(encoding="utf-8") == OLD  # noqa: async_blocking_io
 
 
 async def test_comment_states_rotation_is_manual(logs, audit):
-    session = _Session()
+    session = FakeAsyncSession()
     await action.execute_log_env_override_purge(_approval(), session)
     assert "manual step" in session.added[0].body and "NOT done" in session.added[0].body
 
@@ -123,7 +113,7 @@ async def test_comment_states_rotation_is_manual(logs, audit):
 async def test_no_matches_is_noop_success(tmp_path, monkeypatch, audit):
     monkeypatch.setenv("AUTOBOT_LOGS_DIR", str(tmp_path))
     (tmp_path / "a.log.1").write_text(OTHER, encoding="utf-8")  # noqa: async_blocking_io
-    await action.execute_log_env_override_purge(_approval(), _Session())
+    await action.execute_log_env_override_purge(_approval(), FakeAsyncSession())
     assert (tmp_path / "a.log.1").read_text(encoding="utf-8") == OTHER  # noqa: async_blocking_io
     assert audit[1][1] == "success" and audit[1][3]["total_dropped"] == 0
 
@@ -141,7 +131,7 @@ async def test_review_delegates_to_is_self_approval(monkeypatch):
         return True
 
     monkeypatch.setattr(action, "is_self_approval", fake)
-    assert await action._review(_approval(), _Session()) is True and seen["what"] == "the log purge"
+    assert await action._review(_approval(), FakeAsyncSession()) is True and seen["what"] == "the log purge"
 
 
 async def test_sole_admin_self_approval_is_flagged_in_audit_and_comment(logs, audit, monkeypatch):
@@ -149,7 +139,7 @@ async def test_sole_admin_self_approval_is_flagged_in_audit_and_comment(logs, au
         return True
 
     monkeypatch.setattr(action, "is_self_approval", flagged)
-    session = _Session()
+    session = FakeAsyncSession()
     await action.execute_log_env_override_purge(_approval(), session)
     assert audit[1][3]["self_approval"] is True and "Self-approved by the only admin" in session.added[0].body
 
@@ -161,7 +151,7 @@ async def test_four_eyes_refusal_rewrites_nothing(logs, audit, monkeypatch):
     monkeypatch.setattr(action, "is_self_approval", refuse)
     before = (logs / "backend.log.1").read_bytes()  # noqa: async_blocking_io
     with pytest.raises(ValueError):
-        await action.execute_log_env_override_purge(_approval(), _Session())
+        await action.execute_log_env_override_purge(_approval(), FakeAsyncSession())
     assert (logs / "backend.log.1").read_bytes() == before and audit == []  # noqa: async_blocking_io
 
 
@@ -171,14 +161,14 @@ async def test_cancellation_still_writes_the_outcome_row(logs, audit, monkeypatc
 
     monkeypatch.setattr(action, "purge_all", cancelled)
     with pytest.raises(asyncio.CancelledError):
-        await action.execute_log_env_override_purge(_approval(), _Session())
+        await action.execute_log_env_override_purge(_approval(), FakeAsyncSession())
     assert [r[0] for r in audit] == ["attempt", "outcome"] and audit[1][1] == "failed"
     assert audit[1][2] == action.OUTCOME_UNKNOWN  # a CancelledError out of the worker cancels its task
 
 
 async def test_notes_and_swept_temps_reach_the_audit_row_and_comment(logs, audit):
     (logs / ".backend.log.ab12_cd3.purge.tmp").write_text("x", encoding="utf-8")  # noqa: async_blocking_io
-    session = _Session()
+    session = FakeAsyncSession()
     await action.execute_log_env_override_purge(_approval(), session)
     assert audit[1][3]["swept"] == [".backend.log.ab12_cd3.purge.tmp"] and audit[1][3]["notes"] == []
     assert "stale temp files removed" in session.added[0].body
@@ -190,7 +180,7 @@ async def test_a_concurrent_purge_is_a_failed_outcome_and_touches_nothing(logs, 
     before = (logs / "backend.log.1").read_bytes()  # noqa: async_blocking_io
     with scan._PURGE_LOCK:
         with pytest.raises(scan.PurgeRefused):
-            await action.execute_log_env_override_purge(_approval(), _Session())
+            await action.execute_log_env_override_purge(_approval(), FakeAsyncSession())
     assert [r[0] for r in audit] == ["attempt", "outcome"] and audit[1][1] == "failed"
     assert audit[1][2] == "PurgeRefused" and (logs / "backend.log.1").read_bytes() == before  # noqa: async_blocking_io
 
@@ -204,7 +194,7 @@ async def test_cancellation_waits_for_the_worker_and_records_its_real_outcome(lo
         return PurgeReport(files=[FileMatch("backend.log.1", 2)])
 
     monkeypatch.setattr(action, "purge_all", slow_purge)
-    task = asyncio.ensure_future(action.execute_log_env_override_purge(_approval(), _Session()))
+    task = asyncio.ensure_future(action.execute_log_env_override_purge(_approval(), FakeAsyncSession()))
     await asyncio.to_thread(started.wait, 5)
     task.cancel()
     await asyncio.sleep(0.05)
@@ -254,7 +244,7 @@ async def test_a_second_cancellation_still_records_the_real_outcome(logs, audit,
         return PurgeReport(files=[FileMatch("backend.log.1", 3)])
 
     monkeypatch.setattr(action, "purge_all", slow_purge)
-    task = asyncio.ensure_future(action.execute_log_env_override_purge(_approval(), _Session()))
+    task = asyncio.ensure_future(action.execute_log_env_override_purge(_approval(), FakeAsyncSession()))
     await asyncio.to_thread(started.wait, 5)
     task.cancel()
     await asyncio.sleep(0.05)
@@ -280,5 +270,5 @@ async def test_a_cancelled_worker_task_is_recorded_as_outcome_unknown(logs, audi
     )
     monkeypatch.setattr(action, "asyncio", stub)
     with pytest.raises(asyncio.CancelledError):
-        await action.execute_log_env_override_purge(_approval(), _Session())
+        await action.execute_log_env_override_purge(_approval(), FakeAsyncSession())
     assert audit[1][1] == "failed" and audit[1][2] == action.OUTCOME_UNKNOWN

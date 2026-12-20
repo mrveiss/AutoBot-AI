@@ -35,7 +35,7 @@ from services.log_env_override_purge_action import (
     ROTATION_NOTE,
     register_log_env_override_purge_action,
 )
-from services.log_env_override_scan import ScanResult, scan_log_files
+from services.log_env_override_scan import LogScanResult, scan_log_files
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/admin/log-env-override-purge", dependencies=[Depends(check_admin_permission)])
@@ -44,7 +44,7 @@ router = APIRouter(prefix="/admin/log-env-override-purge", dependencies=[Depends
 register_log_env_override_purge_action()
 
 
-def _scan_response(result: ScanResult) -> ScanResponse:
+def _scan_response(result: LogScanResult) -> ScanResponse:
     return ScanResponse(
         files=[FileCount(name=f.name, matches=f.matches) for f in result.files],
         total_matches=result.total,
@@ -53,7 +53,7 @@ def _scan_response(result: ScanResult) -> ScanResponse:
     )
 
 
-def _description(result: ScanResult) -> str:
+def _description(result: LogScanResult) -> str:
     live = [n.split(":")[0] for n in result.skipped if n.endswith("live log, purge after rotation")]
     return (
         f"Before #23427 the config loader logged environment-override values. {result.total} line(s) in "
@@ -67,7 +67,7 @@ def _description(result: ScanResult) -> str:
     )
 
 
-async def _create(service: ApprovalGateService, user: dict, result: ScanResult, approval_id: uuid.UUID) -> Approval:
+async def _create(service: ApprovalGateService, user: dict, result: LogScanResult, approval_id: uuid.UUID) -> Approval:
     """Audit-log, then create, the pending proposal (the audit row names the approval it precedes)."""
     await record_cleanup_proposed(approval_id, user, operation=PROPOSED_OPERATION, resource=RESOURCE)
     context = {

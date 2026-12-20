@@ -102,7 +102,7 @@ class FileMatch:
 
 
 @dataclass
-class ScanResult:
+class LogScanResult:
     """Names and counts only."""
 
     files: list[FileMatch] = field(default_factory=list)
@@ -240,7 +240,7 @@ def out_of_scope_names(logs_dir: Path | None = None) -> list[str]:
     return sorted(n for n in names if _SAFE_NAME.fullmatch(n.rsplit("/", 1)[-1]))[:_LISTING_CAP]
 
 
-def _scan_one(path: Path, result: ScanResult) -> None:
+def _scan_one(path: Path, result: LogScanResult) -> None:
     """Add *path* to *result*: oversize and unreadable files go to ``skipped`` with a reason."""
     try:
         if path.stat().st_size > MAX_FILE_BYTES:
@@ -251,10 +251,10 @@ def _scan_one(path: Path, result: ScanResult) -> None:
         result.skipped.append(f"{path.name}: unreadable ({type(exc).__name__})")
 
 
-def scan_log_files(logs_dir: Path | None = None) -> ScanResult:
+def scan_log_files(logs_dir: Path | None = None) -> LogScanResult:
     """Counts per file with at least one match; the rest named in ``skipped``. Reads only."""
     found = candidate_files(logs_dir)
-    result = ScanResult(skipped=list(found.skipped), out_of_scope=out_of_scope_names(logs_dir))
+    result = LogScanResult(skipped=list(found.skipped), out_of_scope=out_of_scope_names(logs_dir))
     for path in found.files:
         _scan_one(path, result)
     logger.info("Env-override log scan: %d file(s) hold matches, %d line(s)", len(result.files), result.total)
