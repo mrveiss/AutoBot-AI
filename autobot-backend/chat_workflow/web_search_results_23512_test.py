@@ -43,6 +43,21 @@ def test_entries_are_extracted_with_resolved_urls_and_collapsed_text() -> None:
     assert entries[0] == {"title": "Title 0", "url": "https://example.org/0", "snippet": "Snippet for 0"}
 
 
+@pytest.mark.parametrize(
+    "href",
+    [
+        "javascript:alert(1)",
+        "//duckduckgo.com/l/?uddg=javascript%3Aalert(1)",
+        "//duckduckgo.com/l/?uddg=data%3Atext%2Fhtml%2Cx",
+        "file:///etc/passwd",
+        "//duckduckgo.com/l/?uddg=file%3A%2F%2F%2Fetc%2Fpasswd",
+    ],
+)
+def test_non_http_links_are_dropped(href: str) -> None:
+    page = f'<div class="result"><h2><a href="{href}">T</a></h2></div>'
+    assert parse_search_entries(page) == []
+
+
 def test_page_without_result_markup_yields_no_entries() -> None:
     assert parse_search_entries("<html><body><p>nothing</p></body></html>") == []
     assert parse_search_entries("") == []
@@ -60,7 +75,8 @@ def test_cap_counts_content_so_padding_does_not_cost_entries() -> None:
     content = sum(len(e["title"]) + len(e["url"]) + len(e["snippet"]) for e in entries)
     assert len(cap_entries(entries, max_chars=content)) == len(entries)
     assert len(cap_entries(entries, max_chars=content - 1)[-1]["snippet"]) < len(entries[-1]["snippet"])
-    assert cap_entries(entries, max_chars=1) == []
+    tiny = cap_entries(entries, max_chars=1)
+    assert len(tiny) == 1 and tiny[0]["snippet"] == "" and tiny[0]["title"] == "Title 0"
 
 
 def test_text_fallback_is_collapsed_and_flagged() -> None:
@@ -128,8 +144,9 @@ async def test_empty_registry_result_is_logged_as_zero_entries() -> None:
         patch("chat_workflow.tool_handler.logger") as log,
     ):
         assert await mixin._web_search_via_registry("q", 5) == []
-    fmt, *args = log.warning.call_args.args
+    fmt, *args = log.info.call_args.args
     assert "path=registry" in fmt % tuple(args) and "0 entries" in fmt % tuple(args)
+    log.warning.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -145,3 +162,32 @@ async def test_playwright_unsuccessful_search_is_logged_with_its_error() -> None
     fmt, *args = log.warning.call_args.args
     line = fmt % tuple(args)
     assert "path=playwright" in line and "worker timed out" in line
+
+
+@pytest.mark.asyncio
+async def test_browser_vm_failure_is_logged_at_warning_naming_the_path() -> None:
+    mixin = ToolHandlerMixin.__new__(ToolHandlerMixin)
+    with (
+        patch.object(mixin, "_web_search_via_browser_vm", AsyncMock(side_effect=RuntimeError("vm down"))),
+        patch("chat_workflow.tool_handler.logger") as log,
+    ):
+        await mixin._web_search_final_fallback("q", "s", 2)
+    fmt, *args = log.warning.call_args.args
+    assert "path=browser-vm" in fmt % tuple(args) and "vm down" in fmt % tuple(args)
+
+
+@pytest.mark.asyncio
+async def test_browser_vm_search_honours_the_callers_max_pages() -> None:
+    mixin = ToolHandlerMixin.__new__(ToolHandlerMixin)
+    with patch("api.browser_mcp.send_to_browser_vm", _vm(PAGE)):
+        out = await mixin._web_search_via_browser_vm("q", "s", 2)
+    assert "2. **Title 1**" in out and "3. **" not in out
+
+
+@pytest.mark.asyncio
+async def test_tiny_cap_never_yields_a_header_only_block() -> None:
+    mixin = ToolHandlerMixin.__new__(ToolHandlerMixin)
+    with patch("api.browser_mcp.send_to_browser_vm", _vm(PAGE)), patch("chat_workflow.tool_handler.cap_entries") as cap:
+        cap.return_value = []
+        out = await mixin._web_search_via_browser_vm("q", "s")
+    assert FALLBACK_FLAG in out or "No search results" in out

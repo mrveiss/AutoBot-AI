@@ -30,6 +30,7 @@ _RESULT_SELECTORS = ('[data-testid="result"]', ".result")
 _TITLE_SELECTOR = "h2 a, h3 a, .result__title a"
 _SNIPPET_SELECTORS = ('[data-result="snippet"]', '[data-testid="result-snippet"]', ".result__snippet")
 _REDIRECT_PARAM = "uddg"
+_ALLOWED_SCHEMES = ("http", "https")
 FALLBACK_FLAG = "[page text fallback: no result entries could be extracted]"
 TRUNCATION_MARK = "... [results truncated]"
 
@@ -40,11 +41,10 @@ def collapse_whitespace(text: str) -> str:
 
 
 def _real_url(href: str) -> str:
-    """Resolve a search-engine redirect link to its target; make protocol-relative links absolute."""
+    """Resolve a search-engine redirect link to its target; only http(s) survives, anything else is ""."""
     target = parse_qs(urlparse(href).query).get(_REDIRECT_PARAM)
-    if target:
-        return target[0]
-    return f"https:{href}" if href.startswith("//") else href
+    url = target[0] if target else (f"https:{href}" if href.startswith("//") else href)
+    return url if urlparse(url).scheme in _ALLOWED_SCHEMES else ""
 
 
 def _snippet_of(block: Any) -> str:
@@ -60,9 +60,10 @@ def _entry_of(block: Any) -> dict[str, str] | None:
     link = block.select_one(_TITLE_SELECTOR)
     title = collapse_whitespace(link.get_text(" ")) if link else ""
     href = (link.get("href") or "").strip() if link else ""
-    if not (title and href):
+    url = _real_url(html_lib.unescape(href)) if href else ""
+    if not (title and url):
         return None
-    return {"title": title, "url": _real_url(html_lib.unescape(href)), "snippet": _snippet_of(block)}
+    return {"title": title, "url": url, "snippet": _snippet_of(block)}
 
 
 def parse_search_entries(page_html: str, max_results: int = WEB_SEARCH_MAX_RESULTS) -> list[dict[str, str]]:
@@ -76,13 +77,16 @@ def parse_search_entries(page_html: str, max_results: int = WEB_SEARCH_MAX_RESUL
 
 
 def cap_entries(entries: list[dict[str, str]], max_chars: int = WEB_SEARCH_RESULTS_MAX_CHARS) -> list[dict[str, str]]:
-    """Keep entries while their title+URL+snippet content fits ``max_chars``; shorten the snippet that crosses it."""
+    """Keep entries while their content fits ``max_chars``; the first entry is always kept, its snippet cut to fit.
+
+    The cap counts content (title, URL, snippet), not the numbering or markup the formatter adds.
+    """
     kept: list[dict[str, str]] = []
     used = 0
     for entry in entries:
         fixed = len(entry["title"]) + len(entry["url"])
-        room = max_chars - used - fixed
-        if room < 0:
+        room = max(max_chars - used - fixed, 0)
+        if kept and max_chars - used - fixed < 0:
             break
         kept.append({**entry, "snippet": entry["snippet"][:room]})
         used += fixed + len(kept[-1]["snippet"])

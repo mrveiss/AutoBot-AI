@@ -86,6 +86,7 @@ from chat_workflow.tool_dispatch_guards import (
     unknown_tool_error,
 )
 from chat_workflow.tool_permission_gate import caller_identity, permission_denial
+from chat_workflow.web_search_results import WEB_SEARCH_MAX_RESULTS as _SEARCH_MAX
 from chat_workflow.web_search_results import (
     cap_entries,
     format_search_entries,
@@ -2776,7 +2777,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             logger.warning("web_search path=playwright-text failed: %s", e)
 
         # Fallback: browser VM with DuckDuckGo HTML
-        return await self._web_search_final_fallback(query, session_id)
+        return await self._web_search_final_fallback(query, session_id, max_pages)
 
     async def _execute_web_search_full(self, query: str, max_pages: int, session_id: str = "") -> str:
         """Search + full-page fetch mode. Issue #7404.
@@ -2796,7 +2797,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         """
         entries = await self._web_search_structured_entries(query, max_pages)
         if not entries:
-            return await self._web_search_final_fallback(query, session_id)
+            return await self._web_search_final_fallback(query, session_id, max_pages)
         enriched = await _fetch_pages_concurrent(entries, max_pages)
         return _format_full_search_results(query, enriched)
 
@@ -2833,7 +2834,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
 
             results = await registry_search(query, count=max_pages)
             if not results:
-                logger.warning("web_search path=registry failed: 0 entries (%.1fs)", time.monotonic() - started)
+                logger.info("web_search path=registry: 0 entries (%.1fs)", time.monotonic() - started)
             return [r.to_dict() for r in results]
         except Exception as exc:
             logger.warning("web_search path=registry failed: %s (%.1fs)", exc, time.monotonic() - started)
@@ -2853,7 +2854,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
 
         return format_search_entries(query, entries, max_results)
 
-    async def _web_search_final_fallback(self, query: str, session_id: str = "") -> str:
+    async def _web_search_final_fallback(self, query: str, session_id: str = "", max_pages: int = _SEARCH_MAX) -> str:
         """Browser-VM last resort with actionable guidance instead of silence (#11665).
 
         When the registry and Playwright yielded nothing and even the browser
@@ -2862,15 +2863,15 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         configuration that unlocks topic search.
         """
         try:
-            result = await self._web_search_via_browser_vm(query, session_id)
+            result = await self._web_search_via_browser_vm(query, session_id, max_pages)
             if result:
                 return result
         except Exception as exc:
-            logger.debug("[#11665] Browser VM search fallback unavailable: %s", exc)
+            logger.warning("web_search path=browser-vm failed: %s", exc)
         return _search_unavailable_message(query)
 
-    async def _web_search_via_browser_vm(self, query: str, session_id: str = "") -> str:
-        """Fallback: search via browser VM DuckDuckGo HTML page. Issue #2306."""
+    async def _web_search_via_browser_vm(self, query: str, session_id: str = "", max_pages: int = _SEARCH_MAX) -> str:
+        """Fallback: browser VM DuckDuckGo HTML page; entries, else flagged page text. #2306, #23512."""
         from urllib.parse import quote_plus  # stdlib — lazy to match surrounding pattern
 
         from api.browser_mcp import DEFAULT_BROWSER_SESSION_ID, send_to_browser_vm  # lazy: circular import
@@ -2878,16 +2879,14 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         search_url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
         # #11539: route through this conversation's isolated browser context.
         vm_session_id = session_id or DEFAULT_BROWSER_SESSION_ID
-
         nav_result = await send_to_browser_vm("navigate", {"url": search_url}, session_id=vm_session_id)
         if not nav_result.get("success", True):
             raise RuntimeError(f"Failed to navigate to search page: {nav_result.get('error', 'unknown')}")
 
-        # Entries from the page HTML (#23512); the text of results/body only when the markup has none.
         html_content, _ = await self._capture_live_page_snapshot(vm_session_id)
-        entries = parse_search_entries(html_content)
-        if entries:
-            return format_search_entries(query, cap_entries(entries))
+        capped = cap_entries(parse_search_entries(html_content, max_pages))
+        if capped:
+            return format_search_entries(query, capped, max_pages)
         return await page_text_fallback(query, vm_session_id)
 
     def _build_execution_summary(self, execution_results: list[dict[str, Any]]) -> WorkflowMessage:
