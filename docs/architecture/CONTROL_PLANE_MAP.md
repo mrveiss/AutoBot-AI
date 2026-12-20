@@ -37,7 +37,7 @@ per-row and the child issue covers both.
 | 4 | System instructions | Which extensions may read/rewrite the system prompt, and how | `docs/developer/PROMPT_MIDDLEWARE_GUIDE.md` | `chat_workflow/llm_handler.py:51,81`, `middleware/manager.py:265 invoke_with_transform` | Enforced | #16851 (citation staleness only) |
 | 5 | Tool permissions | What a tool-invoking agent may call, what forces human approval | *(none — doc gap)* | `middleware/builtin/permission_enforcement.py:60 PermissionEnforcementExtension`, `autobot_shared/tool_catalogue.py:64 SENSITIVE_TOOLS` | Doc gap | #16841 |
 | 6 | Input provenance / prompt-injection defence | Detecting/neutralizing injection payloads before they reach the model | umbrella #16777 | `autobot-backend/security/content_firewall.py`, `knowledge/ingest_sanitize.py:57 sanitize_fact_content` | Drifted | #16842 (RAG-chat-path gap already tracked as #16771) |
-| 7 | Network egress policy | Outbound HTTP must be SSRF-safe | `docs/developer/THREAT_MODEL.md`, `docs/developer/ARCHITECTURE_EXCEPTIONS.md` | `autobot_shared/security/ssrf_guard.py:305 fetch_safe_url`, `research_browser_manager.py:284 _reject_if_dns_rebound` | Enforced | — |
+| 7 | Network egress policy | Outbound HTTP must be SSRF-safe | `docs/developer/THREAT_MODEL.md`, `docs/developer/ARCHITECTURE_EXCEPTIONS.md` | `autobot_shared/security/ssrf_guard.py:359 fetch_safe_url`, `research_browser_manager.py:284 _reject_if_dns_rebound` | Enforced | — |
 | 8 | Data retention & deletion | Time-boxed deletion of sessions, files, audit logs, KB entries | *(none found)* | `autobot-backend/tasks/{chat,file,audit_log,knowledge}_retention.py` | Drifted | #16846 |
 | 9 | Emergency stop / kill switch | Admin-triggered halt of autonomous operations | `docs/features/PHASE_8_ENHANCED_INTERFACE.md` | `autobot-backend/api/advanced_control.py:465 emergency_system_stop` | Drifted | #16843 |
 | 10 | Update & deployment control | All updates go through the builtin updater only | `CLAUDE.md`, `docs/architecture/UPDATE_FLOWS.md` | `autobot-slm-backend/api/code_sync.py:3453 self_update`, `:3417 resolve_and_queue_self_update` | Enforced (one doc-scoping gap) | #16844 |
@@ -127,7 +127,7 @@ file-read coverage (`ContentSource.FILE`) with zero production call sites. See #
 
 ### 7. Network egress policy — Enforced
 
-`fetch_safe_url`/`pinned_request_with_redirects` (`autobot_shared/security/ssrf_guard.py:305,230`)
+`fetch_safe_url`/`pinned_request_with_redirects` (`autobot_shared/security/ssrf_guard.py:359,333`)
 resolve-then-pin to defeat DNS-rebind TOCTOU, exactly as `THREAT_MODEL.md:131-134` cites.
 `research_browser_manager.py:284 _reject_if_dns_rebound` covers the Playwright path (which can't use
 the pinned-connector trick) via `is_public_url_async`, and honestly documents its own residual
