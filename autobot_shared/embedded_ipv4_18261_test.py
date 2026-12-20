@@ -142,3 +142,26 @@ def test_the_allowlist_refuses_metadata_in_every_encoding_and_with_a_zone_id(hos
 def test_the_allowlist_still_trusts_loopback_and_private_internal_nodes(host: str) -> None:
     origin = f"http://[{host}]:80" if ":" in host else f"http://{host}:80"
     assert al._never_internal(origin) is False
+
+
+# The unspecified address 0.0.0.0 written in each encoding (#18261 AC1). Only the unwrap can catch these: the raw
+# IPv6 address is neither unspecified nor link-local, so each case fails if its unwrap is removed.
+_UNSPECIFIED_BY_UNWRAP = {
+    "nat64": "64:ff9b::",
+    "6to4": "2002::",
+    "teredo": _teredo("0.0.0.0"),
+}
+
+
+@pytest.mark.parametrize(("encoding", "host"), list(_UNSPECIFIED_BY_UNWRAP.items()))
+def test_the_allowlist_refuses_the_unspecified_address_in_every_encoding(encoding: str, host: str) -> None:
+    raw = ipaddress.ip_address(host)
+    assert not (raw.is_unspecified or raw.is_link_local), f"{encoding}: the raw form must not be refused on its own"
+    assert al._never_internal(f"http://[{host}]:80") is True
+
+
+@pytest.mark.parametrize(("encoding", "host"), [("compat", "::"), ("mapped", "::ffff:0.0.0.0")])
+def test_contrast_compat_and_mapped_unspecified_are_refused_as_the_address_itself(encoding: str, host: str) -> None:
+    """``::0.0.0.0`` is ``::`` itself, and the stdlib reports ``::ffff:0.0.0.0`` unspecified: no unwrap is involved."""
+    assert ipaddress.ip_address(host).is_unspecified
+    assert al._never_internal(f"http://[{host}]:80") is True
