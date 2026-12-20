@@ -28,7 +28,6 @@ from importlib.abc import Loader
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Mapping
-from unittest.mock import patch
 
 _ABSENT: Any = object()
 
@@ -89,6 +88,8 @@ def load_module_stubbed(name: str, path: str | Path, stubs: Mapping[str, Any]) -
     The module is not registered, and the stubs are gone when the call returns, so the real
     ``sys.modules`` is untouched afterwards.
     """
+    from unittest.mock import patch  # test-support only; keeps module import free of unittest.mock
+
     cached = _STUBBED.get(name)
     if cached is None:
         with patch.dict(sys.modules, dict(stubs)):
