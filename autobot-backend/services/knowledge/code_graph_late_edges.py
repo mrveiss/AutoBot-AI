@@ -32,7 +32,8 @@ def _changed_resolutions(pending: list, known_ids: set) -> list:
 def blocked_by_failed_targets(pending_by_file: dict[str, list], known_ids: set, failed_ids: set) -> list[str]:
     """The files with a pending call that would resolve differently had *failed_ids* (nodes whose store failed) been
     written. Their cached hash must go: once the target is stored on a later run, an unchanged caller would otherwise
-    be hash-skipped and its edge stay unresolved until the caller changes or a forced run.
+    be hash-skipped and its edge stay unresolved until the caller changes or a forced run. Only unresolved calls are
+    pending, so a resolved call the failed node would make ambiguous is not caught: that class is #23521.
     """
     if not failed_ids:
         return []
