@@ -94,8 +94,11 @@ class OllamaProvider(BaseProvider):
         The request's own model wins, then this provider's ``default_model`` setting, then the executor's
         configured default (``LLMSettings.default_model``), the one the chat path always fell back to.
         """
-        configured = self._get_setting("default_model", "") or self._ensure_delegate().settings.default_model
-        return request.model_name or configured
+        return (
+            request.model_name
+            or self._get_setting("default_model", "")
+            or self._ensure_delegate().settings.default_model
+        )
 
     def _resolve_base_url(self) -> str:
         """Resolve the Ollama base URL from settings, SSOT config, or env."""
@@ -160,7 +163,7 @@ class OllamaProvider(BaseProvider):
             logger.error("OllamaProvider delegation error: %s", exc)
             return LLMResponse(
                 content="",
-                model=request.model_name or "",
+                model=self._model_for(request),
                 provider=self.provider_name,
                 processing_time=0.0,
                 request_id=request.request_id,
