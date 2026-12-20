@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from autobot_shared.logging_manager import get_logger
+from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages
 
 from .collections import KbCollectionManager, company_collection
 
@@ -195,21 +196,9 @@ class DecisionLogReader:
                 logger.debug("Decisions collection does not exist for company %s", company_id)
                 return []
 
-            # Fetch all records and filter in-process (ChromaDB metadata range queries
-            # require a local filter step for date comparisons).
-            raw = await collection.get(include=["metadatas", "documents"])
-            items = _zip_get_results(raw)
-
-            if approval_type:
-                items = [i for i in items if i.get("approval_type") == approval_type]
-
-            if since:
-                since_str = since.isoformat()
-                items = [i for i in items if i.get("decided_at", "") >= since_str]
-
-            if until:
-                until_str = until.isoformat()
-                items = [i for i in items if i.get("decided_at", "") <= until_str]
+            # Page the records and filter each page in-process (ChromaDB metadata range
+            # queries need a local filter step for date comparisons); #23426.
+            items = await _filtered_decisions(collection, approval_type, since, until)
 
             # Sort newest-first by decided_at
             items.sort(key=lambda x: x.get("decided_at", ""), reverse=True)
@@ -241,6 +230,31 @@ def _format_query_results(results: Dict[str, Any]) -> List[Dict[str, Any]]:
             }
         )
     return out
+
+
+async def _filtered_decisions(
+    collection: Any,
+    approval_type: Optional[str],
+    since: Optional[datetime],
+    until: Optional[datetime],
+) -> List[Dict[str, Any]]:
+    """Every decision matching the filters, read one page at a time so non-matching rows are dropped early (#23426)."""
+    since_str = since.isoformat() if since else None
+    until_str = until.isoformat() if until else None
+    items: List[Dict[str, Any]] = []
+    async for page in iter_collection_pages(
+        collection.get, page_size=METADATA_PAGE_SIZE, include=["metadatas", "documents"]
+    ):
+        for item in _zip_get_results(page):
+            if approval_type and item.get("approval_type") != approval_type:
+                continue
+            decided_at = item.get("decided_at", "")
+            if since_str and decided_at < since_str:
+                continue
+            if until_str and decided_at > until_str:
+                continue
+            items.append(item)
+    return items
 
 
 def _zip_get_results(raw: Dict[str, Any]) -> List[Dict[str, Any]]:

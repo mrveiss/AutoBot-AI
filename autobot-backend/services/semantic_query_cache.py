@@ -35,6 +35,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_config import config
 from utils.async_initializable import AsyncInitializable
+from utils.chroma_paging import METADATA_PAGE_SIZE, fold_pages
 
 logger = get_logger(__name__)
 
@@ -444,6 +445,22 @@ class SemanticQueryCache(AsyncInitializable):
     # Management
     # ------------------------------------------------------------------
 
+    async def _collect_entries(self) -> tuple[List[str], List[str]]:
+        """Page the collection once, keeping only each entry's id and Redis response key (#23426)."""
+        ids: List[str] = []
+        response_keys: List[str] = []
+
+        def _fold(_acc: None, page: Dict[str, Any]) -> None:
+            ids.extend(page.get("ids") or [])
+            for meta in page.get("metadatas") or []:
+                if meta.get("response_key"):
+                    response_keys.append(meta["response_key"])
+
+        await fold_pages(
+            self._collection.get, page_size=METADATA_PAGE_SIZE, fold=_fold, initial=None, include=["metadatas"]
+        )
+        return ids, response_keys
+
     async def clear(self) -> Dict[str, int]:
         """Wipe all entries from both ChromaDB and Redis."""
         chromadb_deleted = 0
@@ -451,18 +468,16 @@ class SemanticQueryCache(AsyncInitializable):
 
         try:
             if self._collection:
-                results = await self._collection.get(include=["metadatas"])
-                if results and results.get("ids"):
+                ids, response_keys = await self._collect_entries()
+                if ids:
                     # Clean Redis
                     client = await get_async_redis_client(database=_REDIS_DATABASE)
                     if client:
-                        for meta in results.get("metadatas", []):
-                            rkey = meta.get("response_key", "")
-                            if rkey:
-                                redis_deleted += await client.delete(rkey)
+                        for rkey in response_keys:
+                            redis_deleted += await client.delete(rkey)
 
-                    await self._collection.delete(ids=results["ids"])
-                    chromadb_deleted = len(results["ids"])
+                    await self._collection.delete(ids=ids)
+                    chromadb_deleted = len(ids)
 
         except Exception as exc:
             logger.error("Semantic cache clear error: %s", exc)
