@@ -19,8 +19,10 @@ from autobot_shared.ssot_constants import SecurityConstants
 
 logger = get_logger(__name__)
 
-# The transcriber's store under the SSOT base_dir, and its database file in it (#23454).
-TRANSCRIBER_DATA_SUBDIR = "data/transcriber"
+# The transcriber's store lives under the configured data dir (AUTOBOT_DATA_DIR), and its database file in it
+# (#23454, #23511). The old default was base_dir-relative, i.e. inside the code tree.
+TRANSCRIBER_DATA_SUBDIR = "transcriber"
+LEGACY_TRANSCRIBER_DATA_SUBDIR = "data/transcriber"
 TRANSCRIBER_DB_NAME = "transcriber.db"
 
 # Allowed audio file extensions — canonical set, shared with the route guard
@@ -38,10 +40,32 @@ class UploadSecurityError(Exception):
 def transcriber_data_dir() -> Path:
     """The transcriber's data directory, absolute: ``create_recording`` rejects relative paths (#12310).
 
-    ``TRANSCRIBER_DATA_DIR``, else ``data/transcriber``, either resolved against the SSOT ``base_dir`` and
-    never the process's working directory: the backend and Celery must land on one directory (#23454).
+    ``TRANSCRIBER_DATA_DIR`` (SSOT ``base_dir``-relative unless absolute), else ``transcriber`` under the
+    configured data dir, never the process's working directory or the code tree: the backend and Celery
+    must land on one directory, and a test run must not write into the checkout (#23454, #23511).
     """
-    return config.path.resolve(os.getenv("TRANSCRIBER_DATA_DIR") or TRANSCRIBER_DATA_SUBDIR).resolve()
+    configured = os.getenv("TRANSCRIBER_DATA_DIR")
+    if configured:
+        return config.path.resolve(configured).resolve()
+    return (config.path.data_path / TRANSCRIBER_DATA_SUBDIR).resolve()
+
+
+def _warn_if_legacy_store_unmoved() -> None:
+    """Name both paths when the pre-#23511 store exists and the new one does not.
+
+    Nothing is moved or copied here: relocating stored data is only ever proposed to a human (#17038).
+    """
+    if os.getenv("TRANSCRIBER_DATA_DIR"):
+        return
+    legacy = config.path.resolve(LEGACY_TRANSCRIBER_DATA_SUBDIR).resolve()
+    current = transcriber_data_dir()
+    if legacy != current and (legacy / TRANSCRIBER_DB_NAME).exists() and not current.exists():
+        logger.warning(
+            "Transcriber store found at the old location %s but not at the new one %s; "
+            "it is NOT moved automatically, relocation needs human approval (#23511, #17038)",
+            legacy,
+            current,
+        )
 
 
 def transcriber_db_path() -> Path:
@@ -52,7 +76,11 @@ def transcriber_db_path() -> Path:
     first (the backend at startup, or Celery) never fails on a missing parent.
     """
     configured = (env("AUTOBOT_TRANSCRIBER_DB_PATH") or "").strip()
-    path = config.path.resolve(configured).resolve() if configured else transcriber_data_dir() / TRANSCRIBER_DB_NAME
+    if configured:
+        path = config.path.resolve(configured).resolve()
+    else:
+        _warn_if_legacy_store_unmoved()
+        path = transcriber_data_dir() / TRANSCRIBER_DB_NAME
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 

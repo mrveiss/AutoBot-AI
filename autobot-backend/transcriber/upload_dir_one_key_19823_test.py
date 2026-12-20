@@ -42,6 +42,37 @@ def test_contrast_a_file_outside_it_is_refused(data_dir: Path, tmp_path: Path) -
 
 def test_the_startup_sets_the_upload_dir_from_the_one_resolver() -> None:
     root = Path(__file__).resolve().parents[1]
-    source = (root / "initialization" / "lifespan.py").read_text(encoding="utf-8")
+    source = (root / "transcriber" / "store_startup.py").read_text(encoding="utf-8")  # moved out of lifespan
     assert "app.state.transcriber_upload_dir = str(upload_dir)" in source
     assert "upload_dir = get_upload_base_dir()" in source
+
+
+@pytest.fixture
+def scratch_config(tmp_path: Path, monkeypatch):
+    """Point the SSOT at a base_dir and a data dir that are different trees (#23511)."""
+    monkeypatch.delenv("TRANSCRIBER_DATA_DIR", raising=False)
+    monkeypatch.delenv("AUTOBOT_TRANSCRIBER_DB_PATH", raising=False)
+    monkeypatch.setattr(upload_security.config.path, "base_dir", str(tmp_path / "code"))
+    monkeypatch.setattr(upload_security.config.path, "data_dir", str(tmp_path / "state"))
+    return tmp_path
+
+
+def test_the_default_lies_under_the_data_dir_never_under_base_dir(scratch_config: Path) -> None:
+    assert upload_security.transcriber_data_dir() == (scratch_config / "state" / "transcriber").resolve()
+    assert not upload_security.transcriber_data_dir().is_relative_to(scratch_config / "code")
+
+
+def test_the_env_override_keeps_winning_over_the_data_dir(scratch_config: Path, monkeypatch) -> None:
+    monkeypatch.setenv("TRANSCRIBER_DATA_DIR", str(scratch_config / "elsewhere"))
+    assert upload_security.transcriber_data_dir() == (scratch_config / "elsewhere").resolve()
+
+
+def test_an_unmoved_legacy_store_is_named_and_never_moved(scratch_config: Path, caplog) -> None:
+    legacy = scratch_config / "code" / "data" / "transcriber"
+    legacy.mkdir(parents=True)
+    (legacy / upload_security.TRANSCRIBER_DB_NAME).write_bytes(b"x")
+    with caplog.at_level("WARNING"):
+        db_path = upload_security.transcriber_db_path()
+    assert str(legacy.resolve()) in caplog.text and str(db_path.parent) in caplog.text
+    assert (legacy / upload_security.TRANSCRIBER_DB_NAME).read_bytes() == b"x"
+    assert not db_path.exists()
