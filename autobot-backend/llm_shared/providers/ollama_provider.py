@@ -163,7 +163,7 @@ class OllamaProvider(BaseProvider):
             logger.error("OllamaProvider delegation error: %s", exc)
             return LLMResponse(
                 content="",
-                model=self._model_for(request),
+                model=request.model_name or "",  # not _model_for: the failure may be the delegate itself (#23502)
                 provider=self.provider_name,
                 processing_time=0.0,
                 request_id=request.request_id,
