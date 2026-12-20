@@ -23,7 +23,10 @@
 #
 # Format: <key><TAB>#<issue>
 
+module:autobot-backend/agents/ac_criteria.py	#10603
+module:autobot-backend/agents/ac_poster.py	#10603
 module:autobot-backend/agents/ac_verification_run.py	#10603
+module:autobot-backend/agents/ac_verifier.py	#10603
 module:autobot-backend/agents/browser/captcha_solver.py	#10603
 module:autobot-backend/agents/dev_loop_issue_gate.py	#10603
 module:autobot-backend/agents/knowledge_retrieval_agent.py	#10603
@@ -34,6 +37,7 @@ module:autobot-backend/code_analysis/src/security_analyzer.py	#10603
 module:autobot-backend/code_intelligence/co_change.py	#10603
 module:autobot-backend/code_intelligence/security_analyzer.py	#10603
 module:autobot-backend/error_handler.py	#10603
+module:autobot-backend/initialization/ai_stack_init.py	#10603
 module:autobot-backend/initialization/background_tasks.py	#10603
 module:autobot-backend/knowledge/backends/_chromadb_support.py	#10603
 module:autobot-backend/knowledge/memory_graph/hybrid_scorer.py	#10603
@@ -82,6 +86,7 @@ module:autobot-backend/utils/adaptive_memory_manager.py	#10603
 module:autobot-backend/utils/async_database_pool.py	#10603
 module:autobot-backend/utils/chat_exceptions.py	#10603
 module:autobot-backend/utils/common.py	#10603
+module:autobot-backend/utils/database_helpers.py	#10603
 module:autobot-backend/utils/database_pool.py	#10603
 module:autobot-backend/utils/experiment_tracker.py	#10603
 module:autobot-backend/utils/kb_validation.py	#10603
@@ -96,6 +101,7 @@ module:autobot-slm-backend/_slm_stub_lifetime.py	#10603
 module:autobot-slm-backend/monitoring/benchmark_types.py	#10603
 module:autobot-slm-backend/monitoring/metrics_types.py	#10603
 module:autobot-slm-backend/services/capability_tiers.py	#10603
+module:autobot_shared/agent_registry_protocol.py	#10603
 module:autobot_shared/api_routing/mount_graph.py	#10603
 module:autobot_shared/api_routing/route_order.py	#10603
 module:autobot_shared/declared_egress.py	#10603

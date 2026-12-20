@@ -39,12 +39,13 @@ coverage:
         target: 70%
         informational: true
 
-# The nightly recombines twelve shards. Without this, Codecov can post a partial
-# report as soon as the first upload lands and then revise it, which reads as a
-# coverage drop that never happened.
+# The nightly uploads twice per commit: the recombined Python report (unittests flag) and the
+# frontend lcov (frontend flag), #23159. Without this, Codecov can post a partial report as soon as the
+# first upload lands and then revise it, which reads as a coverage drop that never happened. The number
+# is the count of codecov-action steps in coverage.yml (pinned by repo_tests/coverage_uploads_match_codecov_test.py).
 codecov:
   notify:
-    after_n_builds: 12
+    after_n_builds: 2
     wait_for_ci: true
 
 comment:

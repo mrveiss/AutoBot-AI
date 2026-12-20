@@ -184,37 +184,41 @@ jobs:
           # pytest invocation in any workflow -- 17 of their test functions ran
           # nowhere at all, ever. Named in all four `repo_tests`-carrying invocations
           # together so hook_suites_run_in_ci_test.py's root-set agreement stays true.
+          # #23159: --cov targets come from the `testpaths` list of the repo-root ini (the one declared root list), not a
+          # hand-kept second list that had drifted to two packages. The slm root is its own session (#13084).
+          read -ra COV <<< "$(python -I -c "import configparser as c; p = c.ConfigParser(); p.read('./pytest.ini', encoding='utf-8'); print(*['--cov=' + t for t in p[p.sections()[0]]['testpaths'].split() if (t == 'autobot-slm-backend') == False])")"
           python -m pytest \
             autobot-backend autobot_shared autobot-tts-worker repo_tests tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit autobot-infrastructure/shared/tests libs plugins/core-plugins \
             -n auto --dist loadscope \
             --splits 12 --group ${{ matrix.shard }} \
             --durations-path .test_durations \
             -m "not integration and not slow and not distributed and not performance" \
-            --cov=autobot-backend \
-            --cov=autobot_shared \
+            "${COV[@]}" \
             --cov-report= \
             --tb=short \
-            -q \
-          || echo "::warning::pytest exited non-zero; coverage data is still written for everything that ran"
+            -q
 
       - name: Run unit tests with coverage — slm-backend
         if: ${{ !cancelled() }}
         run: |
+          # #23159: --cov targets come from the `testpaths` list of the repo-root ini (the one declared root list), not a
+          # hand-kept second list that had drifted to two packages. The slm root is its own session (#13084).
+          read -ra COV <<< "$(python -I -c "import configparser as c; p = c.ConfigParser(); p.read('./pytest.ini', encoding='utf-8'); print(*['--cov=' + t for t in p[p.sections()[0]]['testpaths'].split() if (t == 'autobot-slm-backend') == True])")"
           python -m pytest \
             autobot-slm-backend \
             -n auto --dist loadscope \
             --splits 12 --group ${{ matrix.shard }} \
             --durations-path .test_durations_slm \
             -m "not integration and not slow and not distributed and not performance" \
-            --cov=autobot-slm-backend \
+            "${COV[@]}" \
             --cov-append \
             --cov-report= \
             --tb=short \
-            -q \
-          || echo "::warning::pytest exited non-zero; coverage data is still written for everything that ran"
+            -q
 
       # Test failures must not lose the data: a shard with failing tests still
-      # covered the lines it executed, and this suite has standing failures.
+      # covered the lines it executed, so the upload runs on failure. The test steps themselves fail the job
+      # (no `|| echo` swallowing their exit status, #23159).
       - name: Upload shard coverage data
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7.0.2
@@ -310,3 +314,38 @@ jobs:
         run: |
           echo "::error::coverage shards reported '${{ needs.coverage-shard.result }}'; the combined figure above may understate real coverage."
           exit 1
+
+  # #23159: the frontend lcov upload otherwise happens only inside ci.yml's frontend gate, which runs on stack and
+  # pull-request commits and never on a commit of main (a push to main starts no CI, #22910), so the `frontend`
+  # flag on main read 0. This job uploads it from the commit the nightly measures, next to the Python data.
+  frontend-coverage:
+    name: frontend coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: autobot-frontend/package-lock.json
+      - name: Install dependencies
+        working-directory: autobot-frontend
+        env:
+          CYPRESS_INSTALL_BINARY: '0'
+        run: npm ci
+      - name: Run unit tests with coverage
+        working-directory: autobot-frontend
+        run: npm run test:coverage
+      - name: Upload frontend coverage
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7.1.1
+        with:
+          files: ./autobot-frontend/coverage/lcov.info
+          directory: ./autobot-frontend/coverage
+          flags: frontend
+          name: autobot-frontend-coverage
+          fail_ci_if_error: false
