@@ -122,7 +122,8 @@ describe('AdminCleanupProposalsView.vue', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Duplicated stored credentials')
     expect(wrapper.text()).toContain('Review them on the Secrets page')
-    expect(wrapper.findAll('button')).toHaveLength(2) // only the two decided cleanups propose here
+    expect(wrapper.get('[data-testid="cleanup-secretDuplicates"]').findAll('button')).toHaveLength(0)
+    expect(wrapper.findAll('button')).toHaveLength(3) // only the three decided cleanups propose here
     expect(mockGet.mock.calls.some(([url]) => String(url).includes('secret-duplicates'))).toBe(false)
   })
 })
