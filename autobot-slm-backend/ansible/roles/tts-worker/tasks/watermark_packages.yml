@@ -64,16 +64,24 @@
   when: tts_watermark_enabled | bool
   tags: ['tts', 'packages']
 
+# The settings Apply never runs the python_interpreter role, so the floor interpreter's name is resolved
+# here (no install), as every other role that names it does (#20932).
+- name: "TTS Worker | Resolve the floor interpreter (.python-version, #20932)"
+  ansible.builtin.include_role:
+    name: python_interpreter
+    tasks_from: resolve
+  when: tts_watermark_enabled | bool
+  tags: ['tts', 'packages']
+
 - name: "TTS Worker | Install the watermark packages into the worker venv (#23316)"
   ansible.builtin.pip:
     name:
       - "{{ _tts_manifest_requirements['audioseal'] }}"
       - "{{ _tts_manifest_requirements['huggingface_hub'] }}"
     virtualenv: "{{ tts_install_dir }}/venv"
-    # #16641: a literal, not `python_interpreter_binary`: the settings Apply never runs the python_interpreter
-    # role that defines it. Never used here (the venv was asserted above); named so pip cannot fall back
-    # to the standalone `virtualenv` executable.
-    virtualenv_command: python3 -m venv
+    # #16641: named so pip cannot fall back to the standalone `virtualenv` executable; never run here (the
+    # venv was asserted above). The floor interpreter, resolved above, never a literal (#20932).
+    virtualenv_command: "{{ python_interpreter_binary }} -m venv"
     state: present
     extra_args: >-
       --timeout 300
