@@ -147,7 +147,7 @@ class TestDeliveryCarriesTheAllowlist:
             approval_id="a1b2c3",
             body="Approval required",
             send=_send,
-            routing=_Routing(RemoteTarget("slack", "C42", allowed_senders=("U-operator",))),
+            routing=_Routing(RemoteTarget("telegram", "C42", allowed_senders=("U-operator",))),
             store=store,
         )
         assert ok is True
@@ -184,7 +184,7 @@ class TestDeliveryCarriesTheAllowlist:
                 approval_id="a1b2c3",
                 body="Approval required",
                 send=_send,
-                routing=_Routing(RemoteTarget("slack", "C42", allowed_senders=("U-operator",))),
+                routing=_Routing(RemoteTarget("telegram", "C42", allowed_senders=("U-operator",))),
                 store=store,
             )
             is False

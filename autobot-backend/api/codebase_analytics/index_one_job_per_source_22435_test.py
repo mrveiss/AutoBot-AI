@@ -46,7 +46,7 @@ async def started(monkeypatch):
     monkeypatch.setattr(index_dedup, "_local_tasks", {})
     monkeypatch.setattr(index_dedup, "_keepalives", {})
     states = {}  # task id -> the task state Redis holds; absent = not saved yet
-    monkeypatch.setattr(progress_tracker, "_load_task_from_redis", AsyncMock(side_effect=states.get))
+    monkeypatch.setattr(progress_tracker, "load_task_from_redis", AsyncMock(side_effect=states.get))
     monkeypatch.setattr(progress_tracker, "get_async_redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr(reservation, "get_async_redis_client", AsyncMock(return_value=redis))
     monkeypatch.setattr(indexing, "_current_indexing_task_id", None)

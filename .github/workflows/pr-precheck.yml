@@ -246,9 +246,11 @@ jobs:
           # The pull request's own changes: the merge commit's first parent (main) to its second (the head).
           python3 pipeline-scripts/targeted_tests.py select --base origin/pr-merge^1 --head origin/pr-merge^2 --out "$RESULT_DIR/selection.json"
           # The lists are NUL-delimited (a path may hold a space or a newline); a non-empty file is a non-empty selection.
-          echo "has_backend=$([ -s "$RESULT_DIR/selection.json.backend.txt" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          echo "has_slm=$([ -s "$RESULT_DIR/selection.json.slm.txt" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          echo "apps=$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["frontend"]))' "$RESULT_DIR/selection.json")" >> "$GITHUB_OUTPUT"
+          {
+            echo "has_backend=$([ -s "$RESULT_DIR/selection.json.backend.txt" ] && echo true || echo false)"
+            echo "has_slm=$([ -s "$RESULT_DIR/selection.json.slm.txt" ] && echo true || echo false)"
+            echo "apps=$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["frontend"]))' "$RESULT_DIR/selection.json")"
+          } >> "$GITHUB_OUTPUT"
 
       # The CI environment (#22924), not a copy of its install logic. `trusted` stays at its default 'false': this run
       # never seals a cache into a persistent host. The system packages (ffmpeg, tesseract) come from the same install

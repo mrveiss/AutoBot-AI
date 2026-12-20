@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # #23036: the smoke jobs publish no host ports (compose.smoke.yml), so every HTTP probe runs from inside the
-# frontend container, whose image carries GNU wget. Sourced by _gate-docker-smoke.yml, co-located-smoke.yml and
-# hardened-smoke-test.yml from the repo root; the compose files come from COMPOSE_FILE in the job's env.
+# frontend container, whose image carries GNU wget; the one exception is ws_upgrade_status (#23479). Sourced by
+# _gate-docker-smoke.yml, co-located-smoke.yml and hardened-smoke-test.yml from the repo root; the compose files
+# come from COMPOSE_FILE in the job's env.
 # shellcheck shell=bash
 
 # #23391: GNU wget defaults to a 900s read timeout and 20 tries, so one unanswered request blocked a job for hours.
@@ -42,3 +43,15 @@ fe_ctype() {
 
 # True when the URL answers 2xx from inside the frontend container.
 fe_ok() { fe wget -q -O /dev/null "$1" > /dev/null 2>&1; }
+
+# #23479: the WebSocket upgrade status of a frontend path, e.g. 101; 000 when no HTTP response arrived. Through
+# `fe_http` the wget probe yielded no status line for the 101, only the close frame. curl's %{http_code} reads it
+# (run 48620517506 did, from the host), and the SLM image carries curl (its
+# compose healthcheck runs curl), so the probe runs there and reaches the frontend nginx over the compose network
+# (`server_name _`), with no host port published. The SLM auth-closes the socket (4001), so curl returns at once.
+ws_upgrade_status() {
+  docker compose --env-file docker/.env.docker exec -T autobot-slm curl -s -o /dev/null -w '%{http_code}' \
+    --max-time "$SMOKE_HTTP_TIMEOUT_S" -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+    -H 'Sec-WebSocket-Version: 13' -H "Sec-WebSocket-Key: $(openssl rand -base64 16)" \
+    "http://autobot-frontend$1" < /dev/null || true
+}
