@@ -234,3 +234,12 @@ class TestAutoModelRouting:
         assert asyncio.run(resolve_aliases()) == ("fast-model", "quality-model")
         assert forced_router.get_model_for_tier.call_args_list[0].args == ("simple",)
         assert forced_router.get_model_for_tier.call_args_list[1].args == ("complex",)
+
+
+def test_a_client_that_omits_top_p_leaves_it_unset_for_the_provider_default():
+    # #23428: the schema's 1.0 default must not override the configured top_p; only a client's own value is sent.
+    messages = [{"role": "user", "content": "hi"}]
+    omitted = openai_compat._build_llm_request(openai_compat.ChatCompletionRequest(messages=messages))
+    supplied = openai_compat._build_llm_request(openai_compat.ChatCompletionRequest(messages=messages, top_p=0.4))
+    assert omitted.top_p is None
+    assert supplied.top_p == 0.4
