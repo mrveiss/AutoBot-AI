@@ -69,6 +69,12 @@ outputs:
       reach it by this path explicitly so it coexists with the backend venv
       above without either clobbering the other's ambient state.
     value: ${{ steps.host-venv-slm.outputs.venv || steps.env-slm.outputs.slm-venv }}
+  venv-key:
+    description: The actions/cache key of the backend (or, with test-packages 'false', the audit) virtualenv (#23497).
+    value: ${{ steps.env.outputs.venv-key }}
+  slm-venv-key:
+    description: The actions/cache key of the SLM virtualenv (#23497).
+    value: ${{ steps.env-slm.outputs.slm-venv-key }}
 
 runs:
   using: composite

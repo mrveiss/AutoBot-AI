@@ -15,6 +15,11 @@
 # stack". Run it by hand (`workflow_dispatch` on main) after a merge that changes the lockfiles, the constraints
 # or the setup-python-suite action, so the next stack does not miss.
 #
+# Any merge that touches `.github/actions/setup-python-suite/action.yml`, `scripts/ci/host_venv_cache.sh`, the
+# requirements-ci files (`requirements-ci.txt`, `requirements-ci/`, `requirements-ci-test.txt`) or `constraints/`
+# changes the venv keys. Stacks stay cold until the next 04:50 UTC run or a manual
+# `gh workflow run cache-warm.yml --ref main`.
+#
 # A cold cache costs time, never correctness: a miss on a stack run installs from the mirror as it always did.
 # Failure reporting is the daily scheduled-failure sweep (scheduled-failure-report.yml).
 # 04:50 UTC sits between the cold-cache canary (03:20) and the failure sweep (07:23).
@@ -39,7 +44,7 @@ jobs:
     # main only: a manual dispatch may pick another branch, and the caches saved there would never be read by a stack.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -59,8 +64,18 @@ jobs:
       # The venv restore, build and save run inside the action, under the keys the shards restore. On a warm
       # archive the apt install is skipped: there is nothing new to download and nothing to save.
       - uses: ./.github/actions/setup-python-suite
+        id: suite
         with:
           system-packages: ${{ steps.apt-restore.outputs.cache-hit == 'true' && 'false' || 'true' }}
+
+      # The audit venv (`venv-ci-requirements-...`), with the inputs _gate-security.yml passes, so the key is the same.
+      - name: Warm the audit virtualenv (#22924)
+        id: audit
+        uses: ./.github/actions/setup-python-suite
+        with:
+          test-packages: 'false'
+          system-packages: 'false'
+          slm: 'false'
 
       - name: "Stage the apt archive for the cache (#18102)"
         if: success() && steps.apt-restore.outputs.cache-hit != 'true'
@@ -74,3 +89,34 @@ jobs:
         with:
           path: ${{ runner.temp }}/apt-archive-cache
           key: ${{ steps.image.outputs.key }}
+
+      # A gate that evaluates false (say `github.event.repository` empty on `schedule`) would leave this run green
+      # with nothing saved. Each key is looked up again, by exact name, and a miss fails the job.
+      - name: "Verify the saves landed (#23497)"
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/apt-archive-cache
+          key: ${{ steps.image.outputs.key }}
+          lookup-only: true
+          fail-on-cache-miss: true
+      - name: "Verify the backend virtualenv save landed (#23497)"
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.suite.outputs.venv }}
+          key: ${{ steps.suite.outputs.venv-key }}
+          lookup-only: true
+          fail-on-cache-miss: true
+      - name: "Verify the SLM virtualenv save landed (#23497)"
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.suite.outputs.slm-venv }}
+          key: ${{ steps.suite.outputs.slm-venv-key }}
+          lookup-only: true
+          fail-on-cache-miss: true
+      - name: "Verify the audit virtualenv save landed (#23497)"
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.audit.outputs.venv }}
+          key: ${{ steps.audit.outputs.venv-key }}
+          lookup-only: true
+          fail-on-cache-miss: true

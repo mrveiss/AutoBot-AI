@@ -7,8 +7,8 @@
 GitHub Actions caches are branch-scoped: a run reads its own ref's caches and the default branch's. Each stack
 branch is new, so an entry a stack run saved is never read again. Every ``actions/cache/save`` step for the
 ``ci-apt-archives-`` and ``venv-python-suite`` keys must therefore carry the default-branch condition; the
-writer is cache-warm.yml, on main. The keys are computed in shell, so a step is also matched by the step
-output that carries one (``_KEY_OUTPUTS``). No network, no code from the workflows is run.
+writer is cache-warm.yml, on main. The keys are computed in shell, so a step is also matched by a step
+output key (``_KEY_MARKERS``). No network, no code from the workflows is run.
 """
 
 from __future__ import annotations
@@ -19,9 +19,11 @@ from pathlib import Path
 import yaml
 from repo_tests._pr_dispatch import REPO_ROOT, WORKFLOW_GLOBS, action_files
 
-_PREFIXES = ("ci-apt-archives-", "venv-python-suite")
-# The saves name their key by a step output; each of these outputs holds one of the prefixed keys above.
-_KEY_OUTPUTS = ("steps.image.outputs.key", "steps.env.outputs.venv-key", "steps.env-slm.outputs.slm-venv-key")
+# Any save whose key names a venv or apt cache, or is a step output (the keys are built in shell, so a renamed
+# step id still counts), is guarded. The other cache families are not: they have their own homes.
+_KEY_MARKERS = ("venv", "apt", ".outputs.")
+_OTHER_FAMILIES = ("test-durations-", "${{ inputs.cache-key }}")  # test-durations.yml (#22743), smoke-images action
+_NEGATED = re.compile(r"!\s*\(?\s*github\.ref\s*==")
 _DEFAULT_BRANCH = re.compile(
     r"github\.ref\s*==\s*format\(\s*'refs/heads/\{0\}'\s*,\s*github\.event\.repository\.default_branch\s*\)"
 )
@@ -34,13 +36,17 @@ def _is_save(step: dict) -> bool:
 def guarded_key(step: dict) -> bool:
     """True when this save step writes one of the apt archive or venv keys."""
     key = str((step.get("with") or {}).get("key", ""))
-    return key.startswith(_PREFIXES) or any(output in key for output in _KEY_OUTPUTS)
+    if key.startswith(_OTHER_FAMILIES):
+        return False
+    return any(marker in key for marker in _KEY_MARKERS)
 
 
 def on_default_branch_only(step: dict) -> bool:
-    """True when the step's ``if`` requires the default branch and has no ``||`` that could bypass it."""
+    """True when the step's ``if`` requires the default branch: no ``||`` to bypass it, no ``!`` to invert it."""
     condition = " ".join(str(step.get("if", "")).split())
-    return bool(_DEFAULT_BRANCH.search(condition)) and "||" not in condition
+    if "||" in condition or _NEGATED.search(condition) or condition.startswith("!"):
+        return False
+    return bool(_DEFAULT_BRANCH.search(condition))
 
 
 def offenders(steps: list) -> list:
@@ -85,7 +91,18 @@ def test_the_matcher_flags_an_ungated_save_and_passes_a_gated_one() -> None:
     assert offenders([{**apt, "if": "github.ref == 'refs/heads/stack/x'"}]) != []
 
 
+def test_the_matcher_follows_a_renamed_step_id_and_rejects_a_negated_gate() -> None:
+    gate = "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+    renamed = {"uses": "actions/cache/save@v6", "with": {"key": "${{ steps.warm-key.outputs.value }}"}}
+    assert offenders([renamed]) == ["actions/cache/save@v6"]
+    assert offenders([{**renamed, "if": gate}]) == []
+    assert offenders([{**renamed, "if": f"!({gate})"}]) != []
+    assert offenders([{**renamed, "if": f"success() && !({gate})"}]) != []
+    assert offenders([{**renamed, "if": f"!{gate}"}]) != []
+
+
 def test_the_matcher_ignores_other_caches_and_restores() -> None:
-    other = {"uses": "actions/cache/save@v6", "with": {"key": "test-durations-abc"}}
+    other = {"uses": "actions/cache/save@v6", "with": {"key": "test-durations-${{ hashFiles('x') }}"}}
+    smoke = {"uses": "actions/cache/save@v6", "with": {"key": "${{ inputs.cache-key }}"}}
     restore = {"uses": "actions/cache/restore@v6", "with": {"key": "ci-apt-archives-Linux-x"}}
-    assert offenders([other, restore]) == []
+    assert offenders([other, smoke, restore]) == []
