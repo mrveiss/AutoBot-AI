@@ -28,8 +28,9 @@ Two ways to point it at a body:
   ``tools/git-hooks/pre-push`` uses this for -- see its own comment for why it
   cannot cover the first push either, and says so rather than silently skipping.
 
-Exit code is 0 only when both gates pass; each gate's own output is printed as
-that gate already writes it; the failure summary above it is not invented here.
+Exit code is 0 only when both gates pass, 1 when a gate rejects the body, and 2 when the ``--pr`` lookup
+failed (#23513). Each gate's own output is printed as that gate already writes it; the failure summary above
+it is not invented here.
 """
 
 from __future__ import annotations
@@ -44,15 +45,26 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+# The registered-env reader lives in autobot_shared; the repo root is not on sys.path when a hook runs this script.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from check_pr_issue_batching import check as check_batching  # noqa: E402
 from check_pr_template_sections import report as check_template_sections  # noqa: E402
 from gh_retry import run_gh  # noqa: E402
 
-#: Seconds to wait for `gh pr view`. Named rather than inline, per the repository's
-#: hardcoded-value rule (#694/#14371), and matching the existing convention in
-#: pipeline-scripts/ci_red_cause.py and ci_dispatch_watchdog.py.
-DEFAULT_TIMEOUT_SECONDS = 30
+from autobot_shared.env_utils import env_registered  # noqa: E402
+
+#: Distinct from 1 (a bad body): the lookup itself failed, so the body was NOT judged (#23513).
+EXIT_LOOKUP_FAILED = 2
+
+
+def gh_timeout_seconds() -> int:
+    """Seconds to wait for ``gh pr view``, from the registered ``AUTOBOT_PR_BODY_GH_TIMEOUT_SECONDS`` (#23513).
+
+    Read at the point of use so a slow runner can raise it without a code change.
+    """
+    return env_registered("AUTOBOT_PR_BODY_GH_TIMEOUT_SECONDS")
+
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +84,7 @@ def pr_fields(ref: str) -> dict[str, str]:
     try:
         raw = run_gh(
             ["pr", "view", ref, "--json", "body,author,headRefName,title,baseRefName"],
-            timeout=DEFAULT_TIMEOUT_SECONDS,
+            timeout=gh_timeout_seconds(),
         )
     except FileNotFoundError as exc:
         raise PRLookupError("gh CLI not found") from exc
@@ -233,8 +245,9 @@ def main(argv: list[str] | None = None) -> int:
         try:
             fields = pr_fields(args.pr)
         except PRLookupError as exc:
-            logger.error("::error::%s", exc)
-            return 1
+            # Not a verdict on the body: the lookup did not run (#23513), so a caller can tell it from a bad body.
+            logger.error("::error::PR body NOT judged, the lookup failed: %s", exc)
+            return EXIT_LOOKUP_FAILED
         ok = validate(
             fields["body"],
             actor=fields["actor"],

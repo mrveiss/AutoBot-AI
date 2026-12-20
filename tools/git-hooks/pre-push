@@ -879,21 +879,29 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     log "gh CLI not installed — PR body NOT checked (#16859); before pushing, validate it yourself:"
     log "  \"$PYTEST_PYTHON\" scripts/validate_pr_body.py --file <path>"
   else
-    gh_view_output=$(gh pr view "$branch_name" --json number --jq '.number' 2>&1)
+    # Only an OPEN PR counts (#23078, #23513, #20057): `gh pr view <branch>` falls back to the newest CLOSED or
+    # MERGED PR, whose body nobody is going to fix, and judging it blocked a bot push. The state filter prints
+    # nothing for a non-open PR, and `gh` exits 0, so "no open PR" is an empty answer, not an error.
+    gh_view_output=$(gh pr view "$branch_name" --json number,state --jq 'select(.state == "OPEN") | .number' 2>&1)
     gh_view_exit=$?
-    if [ "$gh_view_exit" = "0" ]; then
+    if [ "$gh_view_exit" = "0" ] && [ -n "$gh_view_output" ]; then
       pr_number="$gh_view_output"
       log "PR #$pr_number exists for $branch_name — checking its body (#16859)"
-      body_check_output=$("$PYTEST_PYTHON" "$REPO_ROOT/scripts/validate_pr_body.py" --pr "$branch_name" 2>&1)
+      body_check_output=$("$PYTEST_PYTHON" "$REPO_ROOT/scripts/validate_pr_body.py" --pr "$pr_number" 2>&1)
       body_check_exit=$?
-      if [ "$body_check_exit" != "0" ]; then
-        fail "PR body fails the template-sections and/or batching gate (#16859):"
+      if [ "$body_check_exit" = "0" ]; then
+        ok "PR body satisfies both gates"
+      elif [ "$body_check_exit" = "2" ]; then
+        # Exit 2 is the lookup failing (timeout, gh error), not a verdict: the body was NOT judged (#23513).
+        fail "PR body could NOT be looked up (gh timed out or failed) — body not judged, push blocked (#23513):"
         echo "$body_check_output" | sed 's/^/  /' >&2
         EXIT_CODE=1
       else
-        ok "PR body satisfies both gates"
+        fail "PR body fails the template-sections and/or batching gate (#16859):"
+        echo "$body_check_output" | sed 's/^/  /' >&2
+        EXIT_CODE=1
       fi
-    elif grep -qi "no pull requests found" <<<"$gh_view_output"; then
+    elif [ "$gh_view_exit" = "0" ] || grep -qi "no pull requests found" <<<"$gh_view_output"; then
       # #16859: stated rather than silent. A hook cannot see a body that has
       # no PR yet, so this is the limit of what pre-push can cover -- not a
       # skip that looks identical to "nothing to check".
