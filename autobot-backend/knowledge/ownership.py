@@ -17,6 +17,7 @@ from enum import Enum
 from typing import Dict, List, Set
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.scoping import Principal, ResourceDescriptor, ScopeLevel, is_visible
 from knowledge.acl_epoch import bump_acl_epoch
 from knowledge.utils import decode_id_list
@@ -445,8 +446,7 @@ class KnowledgeOwnership:
         """
         fact_ids = await asyncio.to_thread(self.redis_client.smembers, f"user:kb:facts:{user_id}")
 
-        # Decode bytes to strings
-        fact_ids = [fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in (fact_ids or [])]
+        fact_ids = [decode_redis_value(fid) for fid in (fact_ids or [])]
 
         # Sort for consistent pagination
         fact_ids = sorted(fact_ids)
@@ -472,8 +472,7 @@ class KnowledgeOwnership:
         """
         fact_ids = await asyncio.to_thread(self.redis_client.smembers, f"user:kb:shared:{user_id}")
 
-        # Decode bytes to strings
-        fact_ids = [fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in (fact_ids or [])]
+        fact_ids = [decode_redis_value(fid) for fid in (fact_ids or [])]
 
         # Sort for consistent pagination
         fact_ids = sorted(fact_ids)
@@ -498,8 +497,7 @@ class KnowledgeOwnership:
         """
         fact_ids = await asyncio.to_thread(self.redis_client.smembers, "kb:category:chat_knowledge")
 
-        # Decode bytes to strings
-        fact_ids = [fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in (fact_ids or [])]
+        fact_ids = [decode_redis_value(fid) for fid in (fact_ids or [])]
 
         # Sort for consistent pagination
         fact_ids = sorted(fact_ids)
@@ -529,8 +527,7 @@ class KnowledgeOwnership:
         """
         fact_ids = await asyncio.to_thread(self.redis_client.smembers, f"org:kb:facts:{organization_id}")
 
-        # Decode bytes to strings
-        fact_ids = [fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in (fact_ids or [])]
+        fact_ids = [decode_redis_value(fid) for fid in (fact_ids or [])]
 
         # Sort for consistent pagination
         fact_ids = sorted(fact_ids)
@@ -558,8 +555,7 @@ class KnowledgeOwnership:
         """
         fact_ids = await asyncio.to_thread(self.redis_client.smembers, f"group:kb:facts:{group_id}")
 
-        # Decode bytes to strings
-        fact_ids = [fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in (fact_ids or [])]
+        fact_ids = [decode_redis_value(fid) for fid in (fact_ids or [])]
 
         # Sort for consistent pagination
         fact_ids = sorted(fact_ids)
@@ -586,8 +582,7 @@ class KnowledgeOwnership:
         """
         fact_ids = await asyncio.to_thread(self.redis_client.smembers, "kb:system:facts")
 
-        # Decode bytes to strings
-        fact_ids = [fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in (fact_ids or [])]
+        fact_ids = [decode_redis_value(fid) for fid in (fact_ids or [])]
 
         # Sort for consistent pagination
         fact_ids = sorted(fact_ids)

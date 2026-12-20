@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Dict, List
 
 from autobot_shared.fact_key_families import FACT_COLLECTIONS_PREFIX
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 from knowledge.fact_aggregate import invalidates_fact_rows
 
@@ -165,7 +166,7 @@ class CollectionsMixin:
         collection_ids = await self.redis().smembers("collection:all")
         collections = []
         for cid in collection_ids:
-            cid = cid.decode("utf-8") if isinstance(cid, bytes) else cid
+            cid = decode_redis_value(cid)
             data = await self._get_collection_data(cid)
             if data:
                 collections.append(data)
@@ -266,7 +267,7 @@ class CollectionsMixin:
         """Remove or delete facts when collection is deleted (Issue #398: extracted)."""
         facts_deleted = 0
         for fid in fact_ids:
-            fid = fid.decode("utf-8") if isinstance(fid, bytes) else fid
+            fid = decode_redis_value(fid)
             await self.redis().srem(f"{FACT_COLLECTIONS_PREFIX}{fid}", collection_id)
             if delete_facts:
                 await self.redis().delete(f"fact:{fid}")
@@ -441,10 +442,7 @@ class CollectionsMixin:
         fact_data = await self.redis().hgetall(f"fact:{fid}")
         if not fact_data:
             return None
-        decoded = {
-            (k.decode("utf-8") if isinstance(k, bytes) else k): (v.decode("utf-8") if isinstance(v, bytes) else v)
-            for k, v in fact_data.items()
-        }
+        decoded = {decode_redis_value(k): decode_redis_value(v) for k, v in fact_data.items()}
         result = {
             "id": fid,
             "category": decoded.get("category", ""),
@@ -473,7 +471,7 @@ class CollectionsMixin:
             fact_ids = await self.redis().smembers(f"collection:facts:{collection_id}")
             total_count = len(fact_ids)
 
-            fact_ids_list = sorted([fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in fact_ids])
+            fact_ids_list = sorted([decode_redis_value(fid) for fid in fact_ids])
             paginated_ids = fact_ids_list[offset : offset + limit]
 
             facts = []
@@ -524,7 +522,7 @@ class CollectionsMixin:
 
             collections = []
             for cid in collection_ids:
-                cid = cid.decode("utf-8") if isinstance(cid, bytes) else cid
+                cid = decode_redis_value(cid)
                 data = await self._get_collection_data(cid)
                 if data:
                     collections.append(data)
@@ -560,8 +558,8 @@ class CollectionsMixin:
 
         decoded = {}
         for k, v in fact_data.items():
-            key = k.decode("utf-8") if isinstance(k, bytes) else k
-            val = v.decode("utf-8") if isinstance(v, bytes) else v
+            key = decode_redis_value(k)
+            val = decode_redis_value(v)
             decoded[key] = val
 
         export_fact: Dict[str, Any] = {"id": fid}
@@ -640,10 +638,10 @@ class CollectionsMixin:
     @invalidates_fact_rows
     async def _delete_fact_completely(self, fid: str) -> None:
         """Delete a fact and remove from all collections (Issue #398: extracted)."""
-        fid = fid.decode("utf-8") if isinstance(fid, bytes) else fid
+        fid = decode_redis_value(fid)
         collections = await self.redis().smembers(f"{FACT_COLLECTIONS_PREFIX}{fid}")
         for cid in collections:
-            cid = cid.decode("utf-8") if isinstance(cid, bytes) else cid
+            cid = decode_redis_value(cid)
             await self.redis().srem(f"collection:facts:{cid}", fid)
         await self.redis().delete(f"fact:{fid}")
         await self.redis().delete(f"{FACT_COLLECTIONS_PREFIX}{fid}")
@@ -702,8 +700,8 @@ class CollectionsMixin:
         # Decode bytes and convert types
         result = {}
         for k, v in data.items():
-            key = k.decode("utf-8") if isinstance(k, bytes) else k
-            val = v.decode("utf-8") if isinstance(v, bytes) else v
+            key = decode_redis_value(k)
+            val = decode_redis_value(v)
 
             # Convert numeric strings
             if key == "fact_count":

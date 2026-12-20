@@ -20,6 +20,7 @@ from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.fact_key_families import FACT_ORIGIN_SESSION_PREFIX, reserved_fact_id_error
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge.category_quarantine import sync_fact_quarantine
 from knowledge.embedding_space_binding import current_space
 from knowledge.fact_aggregate import invalidates_fact_rows
@@ -868,11 +869,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
                 return None
 
             # Decode data
-            decoded = {}
-            for key, value in fact_data.items():
-                k = key.decode("utf-8") if isinstance(key, bytes) else key
-                v = value.decode("utf-8") if isinstance(value, bytes) else value
-                decoded[k] = v
+            decoded = {decode_redis_value(k): decode_redis_value(v) for k, v in fact_data.items()}
 
             # Parse metadata
             metadata = {}
@@ -1018,12 +1015,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
 
     def _decode_fact_data(self, fact_data: Dict) -> Dict[str, str]:
         """Decode Redis fact data from bytes (Issue #398: extracted)."""
-        decoded = {}
-        for key, value in fact_data.items():
-            k = key.decode("utf-8") if isinstance(key, bytes) else key
-            v = value.decode("utf-8") if isinstance(value, bytes) else value
-            decoded[k] = v
-        return decoded
+        return {decode_redis_value(k): decode_redis_value(v) for k, v in fact_data.items()}
 
     async def _revectorize_fact(self, fact_id: str, content: str, current_metadata: Dict) -> None:
         """Re-vectorize fact after content update (Issue #398: extracted).
@@ -1215,7 +1207,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             fact_ids = await asyncio.to_thread(self.redis_client.smembers, "session:facts:%s" % session_id)
 
             # Decode bytes to strings
-            return [fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in (fact_ids or [])]
+            return [decode_redis_value(fid) for fid in (fact_ids or [])]
 
         except Exception as e:
             logger.error("Failed to get facts by session %s: %s", session_id, e)
@@ -1237,7 +1229,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             session_id = await asyncio.to_thread(self.redis_client.get, "%s%s" % (FACT_ORIGIN_SESSION_PREFIX, fact_id))
 
             if session_id:
-                return session_id.decode("utf-8") if isinstance(session_id, bytes) else session_id
+                return decode_redis_value(session_id)
             return None
 
         except Exception as e:

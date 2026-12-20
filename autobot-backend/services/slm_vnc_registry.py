@@ -24,6 +24,7 @@ from autobot_shared.egress_allowlist import invalidate_internal_origin_cache, re
 from autobot_shared.env_utils import env_int
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_1_MINUTE
 from autobot_shared.store_authority import system_of_record
 
@@ -86,7 +87,7 @@ async def _load_pin() -> str | None:
     except Exception as exc:  # Redis down must not take the desktop down: fall back to the local pin
         logger.warning("VNC desktop pin unreadable in Redis (%s); using this worker's copy", type(exc).__name__)
         return _pinned_node_id
-    return (raw.decode("utf-8") if isinstance(raw, bytes) else raw) or None
+    return decode_redis_value(raw) or None
 
 
 async def _store_pin(node_id: str | None) -> None:

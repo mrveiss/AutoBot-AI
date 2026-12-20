@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     import redis
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 from knowledge.category_keys import FACTS_KEY, QUARANTINED_KEY
 from knowledge.category_quarantine import (
@@ -616,12 +617,7 @@ class CategoriesMixin:
         for fid in fact_ids:
             fact_data = await self.redis().hgetall(f"fact:{fid}")
             if fact_data:
-                decoded = {
-                    (k.decode("utf-8") if isinstance(k, bytes) else k): (
-                        v.decode("utf-8") if isinstance(v, bytes) else v
-                    )
-                    for k, v in fact_data.items()
-                }
+                decoded = {decode_redis_value(k): (decode_redis_value(v)) for k, v in fact_data.items()}
                 decoded["id"] = fid
                 facts.append(decoded)
         return facts
@@ -688,7 +684,7 @@ class CategoriesMixin:
         """
         keys = []
         async for key in self.redis().scan_iter(match=redis_pattern, count=100):
-            key = key.decode("utf-8") if isinstance(key, bytes) else key
+            key = decode_redis_value(key)
             keys.append(key)
             if len(keys) >= max_keys:
                 break
@@ -733,7 +729,7 @@ class CategoriesMixin:
         valid_ids = []
         for cat_id in category_ids:
             if cat_id:
-                cat_id = cat_id.decode("utf-8") if isinstance(cat_id, bytes) else cat_id
+                cat_id = decode_redis_value(cat_id)
                 valid_ids.append(cat_id)
             if len(valid_ids) >= limit:
                 break
@@ -751,8 +747,8 @@ class CategoriesMixin:
             return None
         result = {}
         for k, v in data.items():
-            key = k.decode("utf-8") if isinstance(k, bytes) else k
-            val = v.decode("utf-8") if isinstance(v, bytes) else v
+            key = decode_redis_value(k)
+            val = decode_redis_value(v)
             if key in ("fact_count",):
                 try:
                     val = int(val)
@@ -793,8 +789,8 @@ class CategoriesMixin:
         # Decode bytes
         result = {}
         for k, v in data.items():
-            key = k.decode("utf-8") if isinstance(k, bytes) else k
-            val = v.decode("utf-8") if isinstance(v, bytes) else v
+            key = decode_redis_value(k)
+            val = decode_redis_value(v)
             # Convert numeric strings
             if key in ("fact_count",):
                 try:
@@ -849,7 +845,7 @@ class CategoriesMixin:
         if not child_ids:
             return []
 
-        decoded_ids = [cid.decode("utf-8") if isinstance(cid, bytes) else cid for cid in child_ids]
+        decoded_ids = [decode_redis_value(cid) for cid in child_ids]
 
         child_tasks = [
             self._build_tree_node(cid, current_depth + 1, max_depth, include_fact_counts) for cid in decoded_ids
@@ -896,7 +892,7 @@ class CategoriesMixin:
             return []
 
         # Decode child IDs
-        decoded_ids = [cid.decode("utf-8") if isinstance(cid, bytes) else cid for cid in child_ids]
+        decoded_ids = [decode_redis_value(cid) for cid in child_ids]
 
         # Issue #614: Fix N+1 pattern - fetch all sub-descendants in parallel
         sub_tasks = [self._get_all_descendants(cid) for cid in decoded_ids]

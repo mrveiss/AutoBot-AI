@@ -31,6 +31,7 @@ from autobot_memory_graph.core import (
 )
 from autobot_shared.error_boundaries import error_boundary
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from constants.rag_graph_constants import RAG_GRAPH_TRAVERSAL_DEPTH, RAG_RELATION_DEPTH
 
 logger = get_logger(__name__)
@@ -91,8 +92,8 @@ class RelationsMixin:
             return None
         decoded = {}
         for k, v in raw.items():
-            key = k.decode("utf-8") if isinstance(k, bytes) else k
-            val = v.decode("utf-8") if isinstance(v, bytes) else v
+            key = decode_redis_value(k)
+            val = decode_redis_value(v)
             decoded[key] = val
         decoded["id"] = fact_id
         return decoded

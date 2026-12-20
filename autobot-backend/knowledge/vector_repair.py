@@ -45,6 +45,7 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Mapping, Sequ
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -204,11 +205,6 @@ def group_by_fact(rows: Iterable[PoisonedRow]) -> tuple[Dict[str, List[PoisonedR
     return grouped, unlinked
 
 
-def _text(value: Any) -> str:
-    """Decode a Redis hash field that may arrive as bytes or str."""
-    return value.decode("utf-8") if isinstance(value, bytes) else str(value or "")
-
-
 def has_reachable_vector(collection, fact_id: str) -> bool:
     """True when *some* non-empty row in the store represents this fact.
 
@@ -240,7 +236,7 @@ class FactStateStore:
     async def read(self, fact_id: str) -> Dict[str, str]:
         """Return the decoded ``fact:<id>`` hash (empty dict when absent)."""
         raw = await asyncio.to_thread(self._redis.hgetall, "fact:%s" % fact_id)
-        return {_text(key): _text(value) for key, value in (raw or {}).items()}
+        return {decode_redis_value(key or ""): decode_redis_value(value or "") for key, value in (raw or {}).items()}
 
     async def mark_for_retry(self, fact_id: str) -> None:
         """Drop the false ``completed`` stamp and re-queue the fact.

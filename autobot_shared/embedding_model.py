@@ -25,6 +25,7 @@ from dataclasses import dataclass
 
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 
 # Must import under a fully mocked config: autobot_shared/import_under_mocked_config_19288_test.py.
 logger = get_logger(__name__)
@@ -139,7 +140,7 @@ def _read_record_from_store() -> EmbeddingSpace | None:
     if client is None:
         raise RuntimeError("the knowledge Redis database is not available")
     raw = client.get(EMBEDDING_OVERRIDE_KEY)
-    raw = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+    raw = decode_redis_value(raw)
     record = _parse_record(raw) if raw else None
     if record is not None and not is_embedding_model_id(record.model):
         logger.error("embedding-model override %r is not an embedding model; ignored (#19377)", record.model)

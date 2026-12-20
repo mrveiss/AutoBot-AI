@@ -20,6 +20,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_management.types import DATABASE_MAPPING
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge_factory import get_knowledge_base_async
 
 router = APIRouter(
@@ -113,7 +114,7 @@ async def debug_redis_connection():
             # Count vectors directly
             vector_keys = []
             for key in redis_client.scan_iter(match="llama_index/vector_*"):
-                vector_keys.append(key.decode("utf-8") if isinstance(key, bytes) else str(key))
+                vector_keys.append(decode_redis_value(key))
 
             # Get FT.INFO
             try:

@@ -32,6 +32,7 @@ from typing import Dict, List, Tuple
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from constants.ttl_constants import TTL_30_DAYS
 from constants.user_scope_constants import GLOBAL_USER
@@ -98,10 +99,7 @@ class RetrievalPattern:
     def from_redis_mapping(cls, mapping: Dict) -> "RetrievalPattern":
         """Deserialise from a Redis HGETALL response."""
 
-        def _decode(v):
-            return v.decode("utf-8") if isinstance(v, bytes) else v
-
-        m = {_decode(k): _decode(v) for k, v in mapping.items()}
+        m = {decode_redis_value(k): decode_redis_value(v) for k, v in mapping.items()}
         return cls(
             pattern_hash=m["pattern_hash"],
             query_type=m.get("query_type", "simple"),
@@ -301,13 +299,10 @@ class RetrievalLearner:
         Issue #3240: user_id scopes the distilled pattern to the originating user.
         """
 
-        def _decode(v):
-            return v.decode("utf-8") if isinstance(v, bytes) else v
-
         try:
-            retrieved_ids = json.loads(_decode(fields.get("retrieved_chunk_ids", "[]")))
-            ranked_ids = json.loads(_decode(fields.get("final_ranked_ids", "[]")))
-            complexity = _decode(fields.get("complexity", "simple"))
+            retrieved_ids = json.loads(decode_redis_value(fields.get("retrieved_chunk_ids", "[]")))
+            ranked_ids = json.loads(decode_redis_value(fields.get("final_ranked_ids", "[]")))
+            complexity = decode_redis_value(fields.get("complexity", "simple"))
         except (json.JSONDecodeError, AttributeError) as exc:
             logger.debug("RetrievalLearner: malformed event fields: %s", exc)
             return
@@ -728,7 +723,7 @@ async def _scan_pattern_keys(redis, prefix: str) -> List[str]:
             logger.warning("RetrievalLearner: scan failed: %s", exc)
             break
         for k in batch:
-            keys.append(k.decode("utf-8") if isinstance(k, bytes) else k)
+            keys.append(decode_redis_value(k))
         if cursor == 0:
             break
     return keys

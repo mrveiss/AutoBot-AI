@@ -20,6 +20,7 @@ from redis.exceptions import RedisError
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import utc_timestamp
 from background_vectorization import get_background_vectorizer
 from exceptions import InternalError
@@ -268,8 +269,7 @@ async def _get_cached_vectorization_status(kb_instance, cache_key: str, fact_cou
     try:
         cached_json = await asyncio.to_thread(kb_instance.redis_client.get, cache_key)
         if cached_json:
-            json_str = cached_json.decode("utf-8") if isinstance(cached_json, bytes) else cached_json
-            cached_result = json.loads(json_str)
+            cached_result = json.loads(decode_redis_value(cached_json))
             cached_result["cached"] = True
             logger.debug("Cache hit for vectorization status (%s facts)", fact_count)
             return cached_result
