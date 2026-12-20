@@ -109,7 +109,7 @@ async def _handle_subprocess_crash(
         await _mark_crashed(task_id, returncode, mark_task_failed_fn, save_task_fn, source_id, kill_reason)
 
 
-def _progress_signature(task_data: dict) -> tuple:
+def _progress_snapshot(task_data: dict) -> tuple:
     """What counts as liveness in a task state: counters, operation and phase.
 
     #18055: a phase transition is liveness too.  Hashing only the progress
@@ -132,13 +132,13 @@ def _progress_signature(task_data: dict) -> tuple:
     )
 
 
-def _track_progress(task_data: dict, last_hash, last_time: float) -> tuple:
+def _track_progress(task_data: dict, last_snapshot, last_time: float) -> tuple:
     """Update the watchdog's view of a task: (snapshot, time it last changed, idle seconds once past the timeout)."""
-    snapshot = _progress_signature(task_data)
+    snapshot = _progress_snapshot(task_data)
     now = asyncio.get_running_loop().time()
-    if snapshot != last_hash:
+    if snapshot != last_snapshot:
         return snapshot, now, None
-    return last_hash, last_time, (int(now - last_time) if now - last_time > _SUBPROCESS_PROGRESS_TIMEOUT else None)
+    return last_snapshot, last_time, (int(now - last_time) if now - last_time > _SUBPROCESS_PROGRESS_TIMEOUT else None)
 
 
 async def _kill_stale(proc, task_id: str, idle: int, kill_reasons: list[str] | None) -> None:
@@ -158,7 +158,7 @@ async def _wait_with_watchdog(
     ``_SUBPROCESS_PROGRESS_TIMEOUT`` seconds, the subprocess is killed.
     #21003: the cause is appended to ``kill_reasons`` first (both kill paths return -9).
     """
-    last_progress_hash = None
+    last_progress_snapshot = None
     last_progress_time = asyncio.get_running_loop().time()
 
     while True:
@@ -172,8 +172,8 @@ async def _wait_with_watchdog(
             continue
         if task_data.get("status") in TERMINAL_STATUSES:
             return await proc.wait()
-        last_progress_hash, last_progress_time, idle = _track_progress(
-            task_data, last_progress_hash, last_progress_time
+        last_progress_snapshot, last_progress_time, idle = _track_progress(
+            task_data, last_progress_snapshot, last_progress_time
         )
         if idle is not None:
             await _kill_stale(proc, task_id, idle, kill_reasons)
