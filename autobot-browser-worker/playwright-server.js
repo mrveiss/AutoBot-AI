@@ -8,7 +8,7 @@ const express = require('express');
 const FRONTEND_URL = process.env.AUTOBOT_FRONTEND_URL || 'http://localhost:5173';
 const { SessionStore } = require('./session-store');
 const { ensureActivePage, peekActivePage } = require('./session-page');
-const { collectIndexedElements, resolveElementByIndex, pageExcerpt } = require('./element-index');
+const { collectIndexedElements, resolveLiveIndexTarget, pageExcerpt } = require('./element-index');
 const { extractSnippet } = require('./search-snippet');
 const app = express();
 
@@ -1072,43 +1072,55 @@ app.post('/automation', async (req, res) => {
         break;
       }
       case 'click_index': {
-        const elements = await collectIndexedElements(page);
-        const resolved = resolveElementByIndex(elements, params.index, params.expected_element_count);
-        if (resolved.error) {
-          return res.status(400).json({ success: false, error: resolved.error, action });
+        const target = await resolveLiveIndexTarget(page, params);
+        if (target.error) {
+          return res.status(400).json({ success: false, error: target.error, action });
         }
-        await page.click(resolved.element.selector, { timeout: params.timeout || 10000 });
-        result = { success: true, index: params.index, resolved: resolved.element };
+        try {
+          await target.handle.click({ timeout: params.timeout || 10000 });
+        } finally {
+          await target.handle.dispose().catch(() => {});
+        }
+        result = { success: true, index: params.index, resolved: target.element };
         break;
       }
       case 'fill_index': {
-        const elements = await collectIndexedElements(page);
-        const resolved = resolveElementByIndex(elements, params.index, params.expected_element_count);
-        if (resolved.error) {
-          return res.status(400).json({ success: false, error: resolved.error, action });
+        const target = await resolveLiveIndexTarget(page, params);
+        if (target.error) {
+          return res.status(400).json({ success: false, error: target.error, action });
         }
-        await page.fill(resolved.element.selector, params.value, { timeout: params.timeout || 10000 });
-        result = { success: true, index: params.index, resolved: resolved.element };
+        try {
+          await target.handle.fill(params.value, { timeout: params.timeout || 10000 });
+        } finally {
+          await target.handle.dispose().catch(() => {});
+        }
+        result = { success: true, index: params.index, resolved: target.element };
         break;
       }
       case 'select_index': {
-        const elements = await collectIndexedElements(page);
-        const resolved = resolveElementByIndex(elements, params.index, params.expected_element_count);
-        if (resolved.error) {
-          return res.status(400).json({ success: false, error: resolved.error, action });
+        const target = await resolveLiveIndexTarget(page, params);
+        if (target.error) {
+          return res.status(400).json({ success: false, error: target.error, action });
         }
-        await page.selectOption(resolved.element.selector, params.value);
-        result = { success: true, index: params.index, resolved: resolved.element };
+        try {
+          await target.handle.selectOption(params.value);
+        } finally {
+          await target.handle.dispose().catch(() => {});
+        }
+        result = { success: true, index: params.index, resolved: target.element };
         break;
       }
       case 'hover_index': {
-        const elements = await collectIndexedElements(page);
-        const resolved = resolveElementByIndex(elements, params.index, params.expected_element_count);
-        if (resolved.error) {
-          return res.status(400).json({ success: false, error: resolved.error, action });
+        const target = await resolveLiveIndexTarget(page, params);
+        if (target.error) {
+          return res.status(400).json({ success: false, error: target.error, action });
         }
-        await page.hover(resolved.element.selector);
-        result = { success: true, index: params.index, resolved: resolved.element };
+        try {
+          await target.handle.hover();
+        } finally {
+          await target.handle.dispose().catch(() => {});
+        }
+        result = { success: true, index: params.index, resolved: target.element };
         break;
       }
       // --- End indexed interactive-element actions (#11537) ---
