@@ -10,7 +10,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import agent_loop.slack_hook as hook_module
-from services.remote_approval_routing import RemoteTarget
+from services.remote_approval_routing import RemoteTarget, TargetState
+from services.remote_target_verification import TargetVerdict
 
 
 def _hook():
@@ -21,8 +22,10 @@ def _hook():
     return hook
 
 
-def _routing(target):
-    return patch.object(hook_module.RemoteApprovalRouting, "target_for", AsyncMock(return_value=target))
+def _routing(target, verdict=None):
+    verdict = verdict or (TargetVerdict.HOLDS if target is not None else TargetVerdict.ABSENT)
+    state = TargetState(target, verdict)
+    return patch.object(hook_module.RemoteApprovalRouting, "target_state", AsyncMock(return_value=state))
 
 
 @pytest.mark.asyncio
@@ -69,3 +72,16 @@ async def test_a_non_empty_set_logs_no_warning(caplog):
     with caplog.at_level(logging.WARNING):
         await _hook().request_approval("a-1", "t", "d", allowed_senders=("U1",))
     assert not [r for r in caplog.records if r.levelno == logging.WARNING]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verdict", [TargetVerdict.UNKNOWN, TargetVerdict.DROP])
+async def test_a_registered_target_that_cannot_be_confirmed_admits_nobody_not_the_config_list(verdict):
+    with _routing(None, verdict), patch.object(hook_module.config, "slack_approver_ids", "U9"):
+        assert await hook_module.resolve_slack_approvers("t-1") == ()
+
+
+@pytest.mark.asyncio
+async def test_contrast_no_registered_target_falls_back_to_the_config_list():
+    with _routing(None, TargetVerdict.ABSENT), patch.object(hook_module.config, "slack_approver_ids", "U9"):
+        assert await hook_module.resolve_slack_approvers("t-1") == ("U9",)
