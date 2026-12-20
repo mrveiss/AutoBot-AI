@@ -94,6 +94,7 @@ _NEVER_ROUTABLE = (
     ipaddress.ip_network("192.0.0.0/29"),  # IETF protocol assignments
     ipaddress.ip_network("198.18.0.0/15"),  # benchmarking
     ipaddress.ip_network("2002::/16"),  # 6to4 — 2002:7f00:1::1 embeds 127.0.0.1
+    ipaddress.ip_network("64:ff9b:1::/48"),  # RFC 8215 local-use NAT64: a private translator, never a target
 )
 
 # Not public, but a self-hosted instance can legitimately live here, so these are
@@ -103,6 +104,28 @@ _PRIVATE_EXTRA = (
     ipaddress.ip_network("100.64.0.0/10"),  # CGNAT — Tailscale's whole range
     ipaddress.ip_network("fec0::/10"),  # IPv6 site-local
 )
+
+
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")  # RFC 6052 well-known prefix: the low 32 bits ARE the IPv4 address
+
+
+def embedded_ipv4(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
+    """The IPv4 address an IPv6 address carries, for the one encoding each of these uses (#18261), else ``None``.
+
+    IPv4-mapped (``::ffff:a.b.c.d``), NAT64 (``64:ff9b::/96``), IPv4-compatible (``::a.b.c.d``, deprecated;
+    ``::`` and ``::1`` keep their own classification) and Teredo (the client address). 6to4 is NOT unwrapped:
+    ``2002::/16`` is refused whole by ``_NEVER_ROUTABLE``. An IPv4 cannot embed further, so one level is all.
+    """
+    if not isinstance(ip, ipaddress.IPv6Address):
+        return None
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if ip in _NAT64:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    if int(ip) >> 32 == 0 and int(ip) > 1:
+        return ipaddress.IPv4Address(int(ip))
+    teredo = ip.teredo
+    return teredo[1] if teredo is not None else None
 
 
 def _ip_is_hard_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
@@ -119,6 +142,11 @@ def _ip_is_hard_blocked(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bo
     mapped = getattr(ip, "ipv4_mapped", None)
     if mapped is not None:
         return _ip_is_hard_blocked(mapped)
+    # Every other encoding (NAT64, compat, Teredo) is judged by its OWN address too, below: ::/8 refuses NAT64
+    # and compat whole, so the embedded IPv4 only adds a refusal and never admits an address (#18261).
+    embedded = embedded_ipv4(ip)
+    if embedded is not None and _ip_is_hard_blocked(embedded):
+        return True
     if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
         return True
     return any(ip in net for net in _NEVER_ROUTABLE if ip.version == net.version)
@@ -142,10 +170,76 @@ def _ip_is_public(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_pr
     Confluence/GitLab/Nextcloud instances legitimately live there — while the
     hard blocks above still apply. Default is unchanged: public only.
     """
+    embedded = embedded_ipv4(ip)
+    if embedded is not None and not _ip_is_public(embedded, allow_private=allow_private):
+        return False  # NAT64 / compat / Teredo around a private or hard-blocked IPv4 (#18261)
     if _ip_is_hard_blocked(ip):
         return False
     if _ip_is_private(ip):
         return allow_private
+    return True
+
+
+def _unbracket(host: str) -> str:
+    """*host* without ONE enclosing ``[...]`` pair; stray brackets are kept."""
+    return host[1:-1] if host.startswith("[") and host.endswith("]") else host
+
+
+def _parse_literal(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """*host* as an IP literal, or ``None``. The ONE parse of a literal; the zone id is parsed, not stripped.
+
+    ``ipaddress`` takes a valid IPv6 scope id natively and rejects a zone on IPv4 or an empty one, so
+    ``8.8.8.8%x`` and ``fe80::1%`` are not literals (they must never classify as a public address).
+    """
+    try:
+        return ipaddress.ip_address(_unbracket(host))
+    except ValueError:
+        return None
+
+
+def _bare_literal(host: str) -> str:
+    """The text of an already-parsed literal: no enclosing brackets, no zone id (for results and messages)."""
+    return _unbracket(host).split("%", 1)[0]
+
+
+def _literal_verdict(host: str, *, allow_private: bool = False) -> bool | None:
+    """The verdict on *host* when it is an IP literal, else ``None`` (it needs resolving) (#23332).
+
+    The one classification of a literal, shared by the sync and the async guard, so neither depends on what a
+    resolver answers for a numeric host. inet_aton forms (``127.1``, ``2130706433``, ``0x7f.1``) do not parse
+    here and stay with the resolver and the post-resolution check.
+    """
+    ip = _parse_literal(host)
+    return None if ip is None else _ip_is_public(ip, allow_private=allow_private)
+
+
+def _name_verdict(host: str, allow_private: bool) -> bool | None:
+    """The verdict on *host* needing no DNS (private name, private TLD, IP literal), else ``None``."""
+    # Reject bare private names and private TLDs outright — no DNS needed.
+    if host == "localhost":
+        return False  # loopback is hard-blocked in both states (#13625)
+    if any(host.endswith(tld) for tld in _PRIVATE_TLDS) and not allow_private:
+        return False
+    # If host is a literal IP, check directly without DNS.
+    return _literal_verdict(host, allow_private=allow_private)
+
+
+def _resolves_all_public(host: str, allow_private: bool) -> bool:
+    """Resolve *host* (blocking) and reject if *any* A/AAAA record is non-public."""
+    prev_timeout = socket.getdefaulttimeout()
+    socket.setdefaulttimeout(_DNS_TIMEOUT_SECONDS)
+    try:
+        infos = socket.getaddrinfo(host, None)
+    finally:
+        socket.setdefaulttimeout(prev_timeout)
+    if not infos:
+        return False
+    for info in infos:
+        addr = info[4][0]
+        # Strip IPv6 scope id (e.g. "fe80::1%eth0") before parsing.
+        addr = addr.split("%", 1)[0]  # type: ignore[union-attr]  # GH#7105: info[4] is always (str,...) for TCP/UDP
+        if not _ip_is_public(ipaddress.ip_address(addr), allow_private=allow_private):
+            return False
     return True
 
 
@@ -169,32 +263,10 @@ def is_public_url(url: str, *, allow_private: bool = False) -> bool:
         host = (parsed.hostname or "").lower()
         if not host:
             return False
-        # Reject bare private names and private TLDs outright — no DNS needed.
-        if host == "localhost":
-            return False  # loopback is hard-blocked in both states (#13625)
-        if any(host.endswith(tld) for tld in _PRIVATE_TLDS) and not allow_private:
-            return False
-        # If host is a literal IP, check directly without DNS.
-        try:
-            return _ip_is_public(ipaddress.ip_address(host), allow_private=allow_private)
-        except ValueError:
-            pass
-        # Resolve hostname and reject if *any* A/AAAA record is non-public.
-        prev_timeout = socket.getdefaulttimeout()
-        socket.setdefaulttimeout(_DNS_TIMEOUT_SECONDS)
-        try:
-            infos = socket.getaddrinfo(host, None)
-        finally:
-            socket.setdefaulttimeout(prev_timeout)
-        if not infos:
-            return False
-        for info in infos:
-            addr = info[4][0]
-            # Strip IPv6 scope id (e.g. "fe80::1%eth0") before parsing.
-            addr = addr.split("%", 1)[0]  # type: ignore[union-attr]  # GH#7105: info[4] is always (str,...) for TCP/UDP
-            if not _ip_is_public(ipaddress.ip_address(addr), allow_private=allow_private):
-                return False
-        return True
+        verdict = _name_verdict(host, allow_private)
+        if verdict is not None:
+            return verdict
+        return _resolves_all_public(host, allow_private)
     except (socket.gaierror, socket.timeout, ValueError, OSError):
         # Fail closed — any failure to verify means "not public".
         return False
@@ -220,6 +292,8 @@ def ip_locality(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str:
     Private is RFC 1918, ULA, CGNAT and link-local (``fe80::/10`` included). Multicast, reserved and unspecified
     addresses are never a place a prompt is kept on the operator's network, so they classify as ``public``.
     """
+    # Mapped ONLY: a NAT64/compat/Teredo address around a private IPv4 is not a private destination, so it stays
+    # classified by its own address (the full unwrap belongs to the egress verdict, not to locality).
     mapped = getattr(ip, "ipv4_mapped", None)
     if mapped is not None:
         ip = mapped
@@ -240,13 +314,13 @@ async def resolve_url_addresses_async(url: str, *, timeout: float = _DNS_TIMEOUT
     blocks (#19822) take this list once and judge both from it, so a host that answers differently on a
     second lookup (DNS rebinding) cannot be admitted by the second answer.
     """
-    host = (urlparse(url).hostname or "").strip("[]").split("%", 1)[0].lower()
+    host = (urlparse(url).hostname or "").lower()
     if not host:
         return []
-    try:
-        return [ipaddress.ip_address(host)]
-    except ValueError:
-        return await _resolve_addresses(host, timeout)
+    literal = _parse_literal(host)
+    if literal is not None:
+        return [ipaddress.ip_address(_bare_literal(host))]
+    return await _resolve_addresses(host, timeout)
 
 
 def locality_of_addresses(addresses: Collection[IPAddress]) -> str:
@@ -289,32 +363,19 @@ async def _resolve_addresses(host: str, timeout: float) -> list[ipaddress.IPv4Ad
     return found
 
 
-async def resolve_safe_ip_async(
-    host: str, *, timeout: float = _DNS_TIMEOUT_SECONDS, allow_private: bool = False
-) -> str:
-    """Resolve *host* and return the first globally-routable IP literal.
+def _safe_literal_ip(host: str, allow_private: bool) -> str | None:
+    """*host* as an IP literal when it is an acceptable target, ``None`` for a name, ``ValueError`` if refused."""
+    verdict = _literal_verdict(host, allow_private=allow_private)
+    if verdict is None:
+        return None
+    bare = _bare_literal(host)
+    if not verdict:
+        raise ValueError(f"Host '{host}' resolves to a non-public address: {bare}")
+    return bare
 
-    Raises ``ValueError`` if the hostname resolves to any private, loopback,
-    link-local, multicast, reserved, or unspecified address, or if DNS
-    resolution fails. Callers should connect to the returned IP directly
-    (bypassing DNS on the actual connection) to defeat DNS-rebind TOCTOU
-    attacks.
 
-    Parameters
-    ----------
-    host:
-        Raw hostname or IP literal — not a full URL.
-    timeout:
-        DNS resolution timeout in seconds (default 2.0); past it, ``ValueError``.
-    """
-    loop = asyncio.get_running_loop()
-    try:
-        infos = await asyncio.wait_for(loop.getaddrinfo(host, None, type=socket.SOCK_STREAM), timeout=timeout)
-    except TimeoutError as exc:  # before OSError, its base class
-        raise ValueError(f"DNS resolution timeout for {host}") from exc
-    except (socket.gaierror, OSError) as exc:
-        raise ValueError(f"Could not resolve host '{host}': {exc}") from exc
-
+def _first_safe_ip(host: str, infos: list, allow_private: bool) -> str:
+    """The first usable IP literal of *infos*; ``ValueError`` if any result is non-public or none is usable."""
     safe_ip: str | None = None
     for info in infos:
         # getaddrinfo was asked for SOCK_STREAM, so every result is AF_INET or
@@ -338,6 +399,38 @@ async def resolve_safe_ip_async(
     if safe_ip is None:
         raise ValueError(f"Host '{host}' has no usable public IP address")
     return safe_ip
+
+
+async def resolve_safe_ip_async(
+    host: str, *, timeout: float = _DNS_TIMEOUT_SECONDS, allow_private: bool = False
+) -> str:
+    """Resolve *host* and return the first globally-routable IP literal.
+
+    Raises ``ValueError`` if the hostname resolves to any private, loopback,
+    link-local, multicast, reserved, or unspecified address, or if DNS
+    resolution fails. Callers should connect to the returned IP directly
+    (bypassing DNS on the actual connection) to defeat DNS-rebind TOCTOU
+    attacks.
+
+    Parameters
+    ----------
+    host:
+        Raw hostname or IP literal — not a full URL.
+    timeout:
+        DNS resolution timeout in seconds (default 2.0); past it, ``ValueError``.
+    """
+    literal_ip = _safe_literal_ip(host, allow_private)
+    if literal_ip is not None:  # #23332: an IP literal is classified here, never left to the resolver's answer
+        return literal_ip
+    loop = asyncio.get_running_loop()
+    try:
+        infos = await asyncio.wait_for(loop.getaddrinfo(host, None, type=socket.SOCK_STREAM), timeout=timeout)
+    except TimeoutError as exc:  # before OSError, its base class
+        raise ValueError(f"DNS resolution timeout for {host}") from exc
+    except (socket.gaierror, OSError) as exc:
+        raise ValueError(f"Could not resolve host '{host}': {exc}") from exc
+
+    return _first_safe_ip(host, infos, allow_private)
 
 
 def require_allowlisted_https(url: str, allowed_hosts: Collection[str]) -> None:
@@ -412,6 +505,7 @@ def host_matches(host: str, domain: str) -> bool:
 
 
 __all__ = [
+    "embedded_ipv4",
     "is_public_url",
     "is_public_url_async",
     "resolve_safe_ip_async",
