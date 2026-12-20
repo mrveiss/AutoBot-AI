@@ -146,9 +146,14 @@ def classify(lines: Iterable[str]) -> Iterator[tuple[str, bool]]:
         yield line, flt.decide(line)
 
 
-def _copy(src, out, flt: _Filter) -> None:
-    """Copy what is left of *src* to *out* minus dropped lines, reading at most ``MAX_LINE_CHARS`` at a time."""
+def _copy(src, out, flt: _Filter, budget: int | None = None) -> None:
+    """Copy what is left of *src* to *out* minus dropped lines, reading at most ``MAX_LINE_CHARS`` at a time.
+    With a *budget* (bytes), reading more than that raises ``PurgeRefused`` and the caller leaves the file alone."""
+    used = 0
     while chunk := src.readline(MAX_LINE_CHARS):
+        used += len(chunk.encode("utf-8", "surrogateescape"))
+        if budget is not None and used > budget:
+            raise PurgeRefused(errno.EFBIG, "the appended tail is larger than the file-size cap; left untouched")
         if not flt.decide(chunk):
             out.write(chunk)
 
@@ -164,7 +169,7 @@ def _open_source(path: Path) -> tuple[int, os.stat_result]:
 
 
 def _text(fd: int, mode: str):
-    return os.fdopen(fd, mode, encoding="utf-8", errors="surrogateescape", newline="")
+    return os.fdopen(fd, mode, encoding="utf-8", errors="surrogateescape", newline="\n")
 
 
 def count_dropped(path: Path) -> int:
@@ -262,7 +267,7 @@ def _stable_tail(job: _Job) -> None:
     now, at = os.fstat(fd), os.stat(job.path, follow_symlinks=False)
     if (at.st_dev, at.st_ino) != (job.first.st_dev, job.first.st_ino) or now.st_size < job.first.st_size:
         raise PurgeRefused(errno.EBUSY, "rotated or truncated while being rewritten; left untouched")
-    _copy(job.src, job.out, job.flt)
+    _copy(job.src, job.out, job.flt, max(0, MAX_FILE_BYTES - job.first.st_size))
     job.out.flush()
     os.fsync(job.out.fileno())
     if os.fstat(fd).st_size != now.st_size:

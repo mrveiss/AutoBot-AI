@@ -138,8 +138,8 @@ def _append_after_nth_copy(monkeypatch, path, nth):
     """Make ``_copy`` append one record to *path* right after its *nth* call (1 = the lock-free copy)."""
     real, calls = scan._copy, []
 
-    def wrapped(src, out, flt):
-        real(src, out, flt)
+    def wrapped(src, out, flt, *args):
+        real(src, out, flt, *args)
         calls.append(1)
         if len(calls) == nth:
             with open(path, "a", encoding="utf-8") as fh:
@@ -308,3 +308,23 @@ def test_the_lock_file_is_never_scanned_purged_or_swept(logs):
     result = scan.scan_log_files()
     assert lock.name not in repr(result) and [p.name for p in scan.candidate_files(logs).files] == ["backend.log"]
     assert scan.purge_all().swept == [] and lock.exists()
+
+
+def test_bare_carriage_return_does_not_hide_a_matched_line(logs):
+    path = logs / "backend.log"
+    kept = "kept\r\n"  # CRLF endings must round-trip byte for byte
+    path.write_bytes((OTHER + kept + "a\r" + OLD + NEW).encode("utf-8"))
+    assert scan.count_dropped(path) == 1 and scan.scan_log_files().files == [scan.FileMatch("backend.log", 1)]
+    assert scan.purge_all().files == [scan.FileMatch("backend.log", 1)]
+    assert path.read_bytes() == (OTHER + kept + NEW).encode("utf-8")
+
+
+def test_tail_larger_than_the_size_cap_is_refused_before_the_swap(logs, monkeypatch):
+    path = logs / "backend.log"
+    path.write_text(OTHER + OLD, encoding="utf-8")
+    monkeypatch.setattr(scan, "MAX_FILE_BYTES", path.stat().st_size + 5)  # room for 5 bytes of tail only
+    _append_after_nth_copy(monkeypatch, path, 1)  # appends LATE (far more than 5 bytes) after the lock-free copy
+    report = scan.purge_all()
+    assert report.failed == ["backend.log"] and report.files == []
+    assert path.read_text(encoding="utf-8") == OTHER + OLD + LATE
+    assert sorted(p.name for p in logs.iterdir()) == [".purge.lock", "backend.log"]
