@@ -271,7 +271,14 @@ async def test_a_cancelled_worker_task_is_recorded_as_outcome_unknown(logs, audi
     async def cancelled_worker(_fn):
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(action.asyncio, "to_thread", cancelled_worker)
+    # A stub namespace, not the global module: only this action's to_thread is replaced.
+    stub = SimpleNamespace(
+        ensure_future=asyncio.ensure_future,
+        shield=asyncio.shield,
+        CancelledError=asyncio.CancelledError,
+        to_thread=cancelled_worker,
+    )
+    monkeypatch.setattr(action, "asyncio", stub)
     with pytest.raises(asyncio.CancelledError):
         await action.execute_log_env_override_purge(_approval(), _Session())
     assert audit[1][1] == "failed" and audit[1][2] == action.OUTCOME_UNKNOWN
