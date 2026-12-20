@@ -21,6 +21,7 @@ Moved from llm_providers/ as part of Phase 2 consolidation (MVA-178 / GH#7637).
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import Any, AsyncIterator, Dict, List
 
@@ -82,10 +83,19 @@ class OllamaProvider(BaseProvider):
 
         if request.metadata.get("chat_template"):
             return StructuredOutputMode.NONE
-        model = request.model_name or self._get_setting("default_model", "")
+        model = self._model_for(request)
         if request.tools and _model_supports_tools(model):
             return StructuredOutputMode.NONE
         return super().applied_structured_output_mode(request)
+
+    def _model_for(self, request: LLMRequest) -> str:
+        """The model an Ollama request runs on: one answer for chat, stream and template paths (#23502).
+
+        The request's own model wins, then this provider's ``default_model`` setting, then the executor's
+        configured default (``LLMSettings.default_model``), the one the chat path always fell back to.
+        """
+        configured = self._get_setting("default_model", "") or self._ensure_delegate().settings.default_model
+        return request.model_name or configured
 
     def _resolve_base_url(self) -> str:
         """Resolve the Ollama base URL from settings, SSOT config, or env."""
@@ -130,7 +140,7 @@ class OllamaProvider(BaseProvider):
 
             delegate = self._ensure_delegate()
             delegate.ollama_host = self._resolve_base_url()
-            response = await delegate.chat_completion(request)
+            response = await delegate.chat_completion(dataclasses.replace(request, model_name=self._model_for(request)))
             if response.error:
                 self._total_errors += 1
             else:
@@ -165,7 +175,7 @@ class OllamaProvider(BaseProvider):
         # BaseProvider._guarded_completion seam — wrapping the same
         # "ollama_service" breaker here again double-counted failures.
         base_url = self._resolve_base_url()
-        model = request.model_name or self._get_setting("default_model", "")
+        model = self._model_for(request)
         raw_messages = [
             (
                 {"role": m["role"], "content": m["content"]}
@@ -222,7 +232,7 @@ class OllamaProvider(BaseProvider):
     async def stream_completion(self, request: LLMRequest) -> AsyncIterator[str]:
         """Stream from Ollama: the executor's one request path for chat, ``/api/generate`` for a chat template."""
         self._total_requests += 1
-        model = request.model_name or self._get_setting("default_model", "")
+        model = self._model_for(request)
         if not model:
             raise ValueError("No model specified for Ollama streaming")
         try:
