@@ -41,7 +41,7 @@ from models.schemas import (
     ServiceResponse,
     ServiceScanResponse,
 )
-from services.auth import get_current_user
+from services.auth import get_current_user, get_current_user_or_registry_service
 from services.database import get_db
 from services.journal_fetch import JournalFetchTimeout, build_journal_command, fetch_service_journal
 from services.service_restart import (
@@ -208,13 +208,13 @@ async def _parse_ansible_service_facts(
 async def list_node_services(
     node_id: str,
     db: Annotated[AsyncSession, Depends(get_db)],
-    _: Annotated[dict, Depends(get_current_user)],
+    _: Annotated[dict, Depends(get_current_user_or_registry_service)],
     status_filter: str | None = Query(None, alias="status"),
     search: str | None = Query(None),
     page: int = Query(1, ge=1),
     per_page: int = Query(50, ge=1, le=200),
 ) -> ServiceListResponse:
-    """List all services on a node."""
+    """List all services on a node (an admin session, or the backend's internal key: #23533)."""
     await _get_node_or_404(db, node_id)
 
     query = select(Service).where(Service.node_id == node_id)

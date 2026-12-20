@@ -87,6 +87,19 @@ def test_exactly_the_registry_routes_use_the_gate() -> None:
     assert nodes.count("Depends(get_current_user_or_registry_service)") == 1
 
 
+def test_the_backends_read_routes_admit_the_internal_key_and_the_actions_do_not() -> None:
+    """#23533: the backend's service JWT is never a session, so its two read routes take the key; actions stay admin."""
+    services = (_ROOT / "api" / "services.py").read_text(encoding="utf-8")
+    roles = (_ROOT / "api" / "roles.py").read_text(encoding="utf-8")
+    assert services.count("Depends(get_current_user_or_registry_service)") == 1
+    assert roles.count("Depends(get_current_user_or_registry_service)") == 1
+    tree = ast.parse(services)
+    listing = next(n for n in ast.walk(tree) if getattr(n, "name", "") == "list_node_services")
+    assert "get_current_user_or_registry_service" in ast.unparse(listing.args)
+    start = next(n for n in ast.walk(tree) if getattr(n, "name", "") == "start_service")
+    assert "get_current_user_or_registry_service" not in ast.unparse(start.args)
+
+
 def test_extra_gate_is_awaited_with_the_user_and_its_result_returned() -> None:
     gate, _ = _gate()
     calls = []
