@@ -356,5 +356,9 @@ def test_a_negative_purge_limit_is_clamped_to_its_registered_floor(monkeypatch):
 
     monkeypatch.setenv("AUTOBOT_LOG_ENV_PURGE_MAX_FILES", "-1")
     monkeypatch.setenv("AUTOBOT_LOG_ENV_PURGE_MAX_CONTINUATION", "-5")
+    monkeypatch.setenv("AUTOBOT_LOG_ENV_PURGE_MAX_FILE_BYTES", "-1")
+    monkeypatch.setenv("AUTOBOT_LOG_ENV_PURGE_MAX_LINE_CHARS", "8")
     assert env_registered("AUTOBOT_LOG_ENV_PURGE_MAX_FILES") == 1
     assert env_registered("AUTOBOT_LOG_ENV_PURGE_MAX_CONTINUATION") == 0
+    assert env_registered("AUTOBOT_LOG_ENV_PURGE_MAX_FILE_BYTES") == 1
+    assert env_registered("AUTOBOT_LOG_ENV_PURGE_MAX_LINE_CHARS") == 256  # one home for the floor

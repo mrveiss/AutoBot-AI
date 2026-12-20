@@ -133,6 +133,6 @@ register_env_var(
         default=65536,
         description="Most characters the env-override purge reads at once; longer lines go in chunks (#23456).",
         component="logging",
-        range=(1, None),
+        range=(256, None),  # a whole line prefix fits the first chunk
     )
 )

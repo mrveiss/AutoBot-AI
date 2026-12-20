@@ -56,9 +56,9 @@ MAX_FILES = env_registered("AUTOBOT_LOG_ENV_PURGE_MAX_FILES")
 MAX_FILE_BYTES = env_registered("AUTOBOT_LOG_ENV_PURGE_MAX_FILE_BYTES")
 #: Most untimestamped continuation lines dropped after one matched line.
 MAX_CONTINUATION = env_registered("AUTOBOT_LOG_ENV_PURGE_MAX_CONTINUATION")
-#: Most characters read at once; an over-long line is handled in chunks that share one decision. The floor keeps
-#: a whole line prefix inside the first chunk.
-MAX_LINE_CHARS = max(256, env_registered("AUTOBOT_LOG_ENV_PURGE_MAX_LINE_CHARS"))
+#: Most characters read at once; an over-long line is handled in chunks that share one decision. Its registered
+#: floor (256) keeps a whole line prefix inside the first chunk.
+MAX_LINE_CHARS = env_registered("AUTOBOT_LOG_ENV_PURGE_MAX_LINE_CHARS")
 _LISTING_CAP = 100
 _TMP_SUFFIX = ".purge.tmp"
 #: The advisory lock file, held for a whole purge. Neither ``_LOG_LIKE`` nor ``_STALE_TMP`` can match it, so it is
