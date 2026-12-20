@@ -25,7 +25,7 @@ system. Mature (multi-year, semver v3, very widely deployed, actively maintained
 ### Strengths
 - Very small surface, one binary, embedded DB default — trivial ops.
 - Principal model is explicit per route; reasons for 403 are specific.
-- Tokens never stored in recoverable form in the new scheme; sign-a-timestamp avoids bearer replay.
+- Tokens never stored in recoverable form in the new scheme; sign-a-timestamp limits bearer replay to the accepted timestamp window; it does not prevent reuse inside that window (no nonce store, see Weaknesses).
 - Generous test coverage (every package has `_test.go`, race/no-race variants for the plugin manager).
 
 ### Weaknesses / Limitations
@@ -59,7 +59,7 @@ Audit base: `origin/main` @ 2026-10-20. Files read: `autobot-backend/services/no
 | A3 | **Priority levels (0 silent … 8-10 urgent) routing to channels** | `grep -i priority` in `notification_service.py` and `push_notification_service.py`: 0 hits; routing is by event type only (`NotificationConfig.channels`) | "urgent → push + Telegram, low → in-app only" without per-workflow config sprawl | one more field on every config; migration of stored configs | adopt | trivial–moderate |
 | A4 | **Rich message extras:** markdown flag, click URL, image URL carried through to channels that support them | payload is a rendered `string.Template` text only (`render_template`, line 349) | actionable notifications (open the approval page directly) | per-channel capability mapping; click URLs must stay internal-safe (disclosure rule) | adopt | moderate |
 | A5 | **Web Push and gateway adapters as `NotificationChannel`s** | `NotificationChannel` lacks web-push, Discord, Matrix, Signal, Teams, WhatsApp, though the senders exist; gateway is TEMP DISABLED (#14904) | every adapter already written becomes reachable from workflow events | blocked on #14904's decision for the gateway half | web-push: adopt; gateway: blocked_by #14904 | moderate |
-| A6 | **Signed outbound webhooks** (HMAC over body + timestamp header) — the reference's signed-timestamp idea applied outbound | webhook headers are only Content-Type + User-Agent (`notification_service.py` ~line 548) | receivers can verify the message came from AutoBot and reject replays | per-target secret, held in the secrets manager | adopt | trivial |
+| A6 | **Signed outbound webhooks** (HMAC over body + timestamp header) — the reference's signed-timestamp idea applied outbound | webhook headers are only Content-Type + User-Agent (`notification_service.py` ~line 548) | receivers can verify the message came from AutoBot and reject requests outside the timestamp window; rejecting a replay inside the window also needs the receiver to track used request IDs | per-target secret, held in the secrets manager | adopt | trivial |
 | A7 | **Durable delivery record + retry** | failures are logged and dropped (`send()` except-branch); no retry/attempt in the file; mobile push has the same gap (#15325); gateway queue drops on full (#17291) | no silently lost "approval needed" alerts | queue/backoff state to own — use the existing Celery app, not a new queue | adopt (one fix for the class, linking #15325 and #17291) | moderate |
 
 ### Rejected by hidden metrics

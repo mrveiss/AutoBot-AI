@@ -122,7 +122,9 @@ def test_an_unreadable_vault_key_is_logged_once_not_on_every_poll(caplog):
         caplog.at_level(logging.ERROR),
     ):
         assert [provider.is_available() for _ in range(3)] == [False] * 3
-    assert caplog.text.count("unavailable") == 1
+    # One record, counted as records: its message names "unavailable" twice (outer text + the error).
+    logged = [r for r in caplog.records if r.levelno >= logging.ERROR and "unavailable" in r.getMessage()]
+    assert len(logged) == 1
 
 
 @pytest.mark.asyncio
