@@ -12,7 +12,8 @@ import agent_loop.loop as _loop_module
 import agent_loop.slack_hook as _hook_module
 from agent_loop.loop import AgentLoop
 from agent_loop.types import AgentLoopConfig, HumanQuestion, TaskContext
-from services.remote_approval_routing import RemoteTarget
+from services.remote_approval_routing import RemoteTarget, TargetState
+from services.remote_target_verification import TargetVerdict
 
 
 class _Stop(Exception):
@@ -26,16 +27,18 @@ def _loop(metadata):
     return loop
 
 
-async def _target_for(_self, session_id):
+async def _target_state(_self, session_id):
     """A Slack target registered for chat session S1 only."""
     if session_id == "S1":
-        return RemoteTarget(platform="slack", channel_id="C1", allowed_senders=("UOWNER",))
-    return None
+        return TargetState(
+            RemoteTarget(platform="slack", channel_id="C1", allowed_senders=("UOWNER",)), TargetVerdict.HOLDS
+        )
+    return TargetState(None, TargetVerdict.ABSENT)
 
 
 def _patches(slack):
     return (
-        patch.object(_hook_module.RemoteApprovalRouting, "target_for", _target_for),
+        patch.object(_hook_module.RemoteApprovalRouting, "target_state", _target_state),
         patch.object(_hook_module.config, "slack_approver_ids", ""),
         patch.object(_loop_module, "get_slack_hook", return_value=slack),
         patch.object(_loop_module, "_bus_publish_event", new=AsyncMock()),

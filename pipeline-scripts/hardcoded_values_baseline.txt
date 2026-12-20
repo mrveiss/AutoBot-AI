@@ -285,7 +285,6 @@
 1|other|autobot-backend/knowledge/connectors/oauth_flow.py|https://oauth2.googleapis.com/token
 1|other|autobot-backend/knowledge/connectors/oauth_flow.py|https://www.googleapis.com/auth/drive.readonly
 1|other|autobot-backend/knowledge/connectors/onedrive.py|https://graph.microsoft.com/v1.0
-1|other|autobot-backend/knowledge/connectors/slack.py|https://slack.com/api
 1|other|autobot-backend/knowledge/connectors/web_crawler.py|30
 1|other|autobot-backend/knowledge/index.py|offset=0
 1|other|autobot-backend/knowledge/metadata.py|50
@@ -401,7 +400,6 @@
 1|other|autobot-backend/security/enterprise/sso_integration.py|"user"
 2|other|autobot-backend/security/threat_intelligence.py|10
 1|other|autobot-backend/security/threat_intelligence.py|http://example-malware-test.com
-1|other|autobot-backend/security/threat_intelligence.py|https://api.urlvoid.com/api1000
 1|other|autobot-backend/security/threat_intelligence.py|https://github.com
 1|other|autobot-backend/security/threat_intelligence.py|https://google.com
 1|other|autobot-backend/security/threat_intelligence.py|https://www.virustotal.com/api/v3
@@ -1169,6 +1167,7 @@
 1|ssot|autobot_shared/network_utils.py|:8443
 1|other|autobot_shared/repo_path.py|"/opt/autobot/code_source/autobot-backend/services/x.py
 1|other|autobot_shared/security/path_validator.py|"/opt/autobot/data
+1|other|autobot_shared/slack_api.py|https://slack.com/api
 1|other|autobot_shared/user_management/organization_service.py|50
 1|other|autobot_shared/user_management/team_service.py|50
 2|ssot|scripts/audit_api_wiring.py|:8001

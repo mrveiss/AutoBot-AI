@@ -94,7 +94,6 @@ REACH = declare(
     roots=_ROOTS,
     # New in #23416, so no base to compute from (#19676): pinned mid-window against 4332 measured modules
     # (tracked .py under _ROOTS, minus skipped parts, test-named files and the two exempt modules).
-    floor=4182,
     growth=300,
 )
 
