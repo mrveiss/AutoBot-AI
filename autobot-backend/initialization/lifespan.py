@@ -573,12 +573,12 @@ async def _init_transcriber_db(app: FastAPI) -> None:
     except Exception as _tc_err:
         logger.warning("Transcriber DB init failed (non-critical): %s", _tc_err)
 
-    # Register speech providers (GH#10128 F3).  Non-critical — a single bad
-    # provider must not abort startup.
+    # Register speech providers (GH#10128 F3). Non-critical — a single bad provider must not abort startup.
     try:
-        from voice_processing.providers.registry_init import initialize_providers
+        await asyncio.to_thread(__import__, "voice_processing.providers.registry_init")  # #23409: importing registers
+        from voice_processing.providers.registry_init import initialize_providers  # cached: the thread imported it
 
-        initialize_providers()
+        await asyncio.to_thread(initialize_providers)  # idempotent; is_configured reads the vault, so off the loop
         logger.info("Speech provider registry initialized")
     except Exception as _prov_err:
         logger.warning("Speech provider registry init failed (non-critical): %s", _prov_err)

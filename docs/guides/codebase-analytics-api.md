@@ -2088,7 +2088,7 @@ Key configuration:
 
 Progress is communicated through Redis (the subprocess writes progress
 updates to a Redis key that the parent process reads via
-`_load_task_from_redis`).
+`load_task_from_redis`).
 
 ### NPU Embeddings
 
