@@ -48,6 +48,7 @@ os.environ.setdefault("SLM_ENCRYPTION_KEY", "unit-test-encryption-key-0123456789
 _SWAP_PREFIXES = ("sqlalchemy", "aiosqlite")
 _SWAP_KEYS = (
     "models.database",
+    "models.backend_copy_tombstone",
     "services.encryption",
     "services.system_secrets_vault",
     "user_management.services.vault_client",
@@ -83,6 +84,7 @@ try:
     from sqlalchemy.orm import sessionmaker
 
     _real_md = _load_real_module("models.database", _SLM_ROOT / "models" / "database.py")
+    _load_real_module("models.backend_copy_tombstone", _SLM_ROOT / "models" / "backend_copy_tombstone.py")  # #23199
     _real_enc = _load_real_module("services.encryption", _SLM_ROOT / "services" / "encryption.py")
     _real_vc = _load_real_module(
         "user_management.services.vault_client",
@@ -522,3 +524,61 @@ class TestMainVaultFallbackLookup:
 
             monkeypatch.setattr(_real_vc, "vault_read", vanished)
             assert await ssv.retrieve_secret(async_session, "hf_token") is None  # the item 404
+
+
+class TestDeleteVaultCopyWithoutCredentials:
+    """#23199: a delete that cannot look for the main-backend copy says so, instead of silently skipping it."""
+
+    @pytest.mark.asyncio
+    async def test_unconfigured_node_reports_a_possible_copy(self, monkeypatch):
+        with _real_modules_swapped():
+            monkeypatch.setattr(_real_vc, "is_configured", lambda: False)
+            assert await ssv.delete_vault_copy("hf_token") is True
+
+    @pytest.mark.asyncio
+    async def test_the_auth_bootstrap_key_never_has_a_copy(self, monkeypatch):
+        with _real_modules_swapped():
+            monkeypatch.setattr(_real_vc, "is_configured", lambda: False)
+            assert await ssv.delete_vault_copy("autobot_internal_api_key") is False
+
+    @pytest.mark.asyncio
+    async def test_a_consulted_backend_reports_no_possible_copy(self, fake_vault):
+        with _real_modules_swapped():
+            assert await ssv.delete_vault_copy("never_existed") is False
+
+    @pytest.mark.asyncio
+    async def test_the_removal_proposal_names_the_key_and_never_a_value(self, monkeypatch):
+        import sys
+        import types
+        from unittest.mock import AsyncMock, MagicMock
+
+        post = AsyncMock(return_value=MagicMock(status_code=201, json=lambda: {"approval_id": "a"}))
+        client = types.ModuleType("services.slm_approval_client")
+        client.ApprovalRefused, client.post_to_queue = type("ApprovalRefused", (Exception,), {}), post
+        monkeypatch.setitem(sys.modules, "services.slm_approval_client", client)
+        _slm_double._make_packages_importable(monkeypatch)  # the local import needs the real autobot_shared package
+        with _real_modules_swapped():
+            await ssv.propose_remote_copy_removal("hf_token")
+
+        path, body = post.await_args.args
+        assert body["action"] == ssv.REMOTE_COPY_REMOVE_ACTION and body["keys"] == ["hf_token"]
+        assert set(body) == {"action", "node_id", "keys"}
+
+
+class TestBackendCopyTombstone:
+    """#23199 over a real SQLite session: the tombstone's insert, lookup, commit and rollback (the backend is faked)."""
+
+    @pytest.mark.asyncio
+    async def test_a_committed_tombstone_blocks_the_copy_read_and_a_rolled_back_one_does_not(
+        self, async_session, fake_vault
+    ):
+        with _real_modules_swapped():
+            await fake_vault.vault_create("hf_token", "system-secret", "main-copy")
+            await ssv.record_backend_copy_tombstone(async_session, "hf_token", "admin-1")
+            await ssv.record_backend_copy_tombstone(async_session, "hf_token", "admin-2")  # found: no second row
+            await async_session.rollback()  # the delete failed with it
+            assert await ssv.retrieve_secret(async_session, "hf_token") == "main-copy"
+
+            await ssv.record_backend_copy_tombstone(async_session, "hf_token", "admin-1")
+            await async_session.commit()
+            assert await ssv.retrieve_secret(async_session, "hf_token") is None

@@ -30,12 +30,21 @@ DROP_NS_EVENTS = "events"
 DROP_NS_LIVE_EVENTS = "live_events"
 DROP_NS_GATEWAY = "gateway"
 DROP_NS_LLC = "llc"
+DROP_NS_QUEUES = "queues"  # #23256: bounded hot-path queues (see autobot_shared.bounded_queue)
 DROP_REASON_BROADCAST_CALLBACK_FAILED = "broadcast_callback_failed"
 DROP_REASON_CLIENT_SEND_FAILED = "client_send_failed"
 DROP_REASON_QUEUE_FULL = "queue_full"
 DROP_REASON_NOTIFICATION_REDIS_UNAVAILABLE = "notification_redis_unavailable"
 DROP_REASON_CLIENT_NOT_CONNECTED = "client_not_connected"
 DROP_REASON_NOTIFICATION_PUBLISH_FAILED = "notification_publish_failed"
+# #23255: a client whose bounded send queue overflowed, or whose send timed out.
+DROP_REASON_CLIENT_QUEUE_FULL = "client_queue_full"
+DROP_REASON_CLIENT_SEND_TIMEOUT = "client_send_timeout"
+# #23256: one reason per bounded queue whose progress items are dropped oldest-first.
+DROP_REASON_TURN_PROGRESS_DROPPED = "turn_progress_dropped_oldest"
+DROP_REASON_A2A_STATE_DROPPED = "a2a_state_dropped_oldest"
+# #23256: an in-memory event subscription ended because its queue reached the hard ceiling (never thinned).
+DROP_REASON_EVENT_SUBSCRIBER_ENDED = "event_subscriber_ended_at_ceiling"
 
 
 class WebSocketMetricsRecorder(BaseMetricsRecorder):

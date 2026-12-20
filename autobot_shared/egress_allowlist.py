@@ -54,6 +54,7 @@ from urllib.parse import urlparse
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.url_safety import embedded_ipv4
 
 logger = get_logger(__name__)
 
@@ -98,15 +99,19 @@ _ALWAYS_REFUSED_HOSTS = frozenset(ipaddress.ip_address(h) for h in ("169.254.169
 
 
 def _never_internal(origin: str) -> bool:
-    """True for a literal link-local, cloud-metadata or unspecified host (loopback stays: single-host default)."""
+    """True for a literal link-local, cloud-metadata or unspecified host (loopback stays: single-host default).
+
+    Also when the address is one of those written as another IPv6 encoding of an IPv4 address (#18261): the
+    shared :func:`embedded_ipv4` (mapped, NAT64, compat, Teredo) and 6to4. The zone id is dropped first, as
+    ``IPv6Address`` equality includes it.
+    """
     host = origin.split("://", 1)[1].rsplit(":", 1)[0].strip("[]")
     try:
-        ip = ipaddress.ip_address(host)
+        ip = ipaddress.ip_address(host.split("%", 1)[0])
     except ValueError:
         return False  # a DNS name: not resolved here (#18199)
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped  # ::ffff:169.254.169.254 is not is_link_local until unwrapped
-    return ip.is_link_local or ip.is_unspecified or ip in _ALWAYS_REFUSED_HOSTS
+    candidates = [ip, embedded_ipv4(ip), getattr(ip, "sixtofour", None)]
+    return any(c.is_link_local or c.is_unspecified or c in _ALWAYS_REFUSED_HOSTS for c in candidates if c is not None)
 
 
 def _normalized(urls: Iterable[object]) -> frozenset[str]:

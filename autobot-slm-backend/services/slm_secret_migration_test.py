@@ -160,7 +160,11 @@ def test_a_proposal_names_the_keys_and_never_a_value(env):
     assert not any(value in repr(sent) for value in VALUES.values())
 
 
-@pytest.mark.parametrize("keys", [[], ["autobot_internal_api_key"]], ids=["empty", "auth-bootstrap-key"])
+@pytest.mark.parametrize(
+    "keys",
+    [[], ["autobot_internal_api_key"], ["hf_token:pending"]],
+    ids=["empty", "auth-bootstrap-key", "vault-reserved-name"],
+)
 def test_a_set_that_may_not_be_migrated_is_a_422_and_reaches_no_queue(env, keys):
     with pytest.raises(_Refused) as refused:
         asyncio.run(env.migration.propose_migration(keys))

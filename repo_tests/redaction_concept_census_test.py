@@ -484,7 +484,6 @@ def declares_key_name_vocabulary(source: str) -> bool:
 #: retired; each calls the canonical matcher under its own policy (``AUDIT_DETAIL``, ``CONFIG_VALUE``).
 _VOCABULARY_BASELINE: Dict[str, str] = {
     # -- a different concept ------------------------------------------------------------------------
-    "autobot-backend/api/http_client_mcp.py": "request headers the MCP client refuses to SEND (exact deny-list)",
     "autobot-backend/api/log_forwarding.py": "UI schema of the optional fields per destination type",
     "autobot-backend/autobot_memory_graph/secrets.py": "enum of valid secret_type values for a graph entity",
     "autobot-backend/code_analysis/src/api_consistency_analyzer.py": "auth keywords read off route decorators",
@@ -495,7 +494,7 @@ _VOCABULARY_BASELINE: Dict[str, str] = {
     "autobot-backend/llc/api/costs.py": "provider usage field names (token COUNTS, not credentials)",
     "autobot-backend/middleware/idempotency_middleware.py": "headers hashed to namespace an idempotency key",
     "autobot-backend/security/enterprise/threat_detection/types.py": "resource keywords that raise a threat score",
-    "autobot-backend/services/provider_key_vault.py": "env var names of provider keys to read from the vault",
+    "autobot-backend/services/provider_key_names.py": "env var names of provider keys to read from the vault",
     "autobot_shared/field_encryption.py": "closed set of SSO fields encrypted at rest (decrypt must be symmetric)",
     "autobot_shared/security/ssrf_guard.py": (
         "exact headers dropped on a cross-origin redirect (a pattern would over-strip)"

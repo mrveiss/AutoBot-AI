@@ -46,6 +46,11 @@ def _checked_keys(keys: list[str]) -> list[str]:
         raise ApprovalRefused(422, f"a migration names between 1 and {MIGRATION_MAX_KEYS} keys")
     if not all(is_migratable(key) for key in unique):
         raise ApprovalRefused(422, "a key in this set may never be migrated (the auth-bootstrap key)")
+    try:
+        for key in unique:
+            slm_vault.refuse_reserved_vault_name(key)
+    except slm_vault.SlmVaultReservedName:
+        raise ApprovalRefused(422, "a key in this set uses a name the vault reserves") from None
     return unique
 
 

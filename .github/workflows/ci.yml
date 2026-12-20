@@ -97,11 +97,13 @@ jobs:
   # use. An offline pool takes jobs and queues them for ever (the kali host, 2026-12-18: every trusted run held a queued
   # provision-packages (kali) job), so `changes` runs on the pool only when one is online, and the `route` step routes a
   # shard only to a tier with an online runner (kali -> pooled -> hosted).
-  # `/actions/runners` is an administration endpoint GITHUB_TOKEN cannot read (403, see self-hosted-runner-health.yml),
-  # so the query uses AUTOBOT_PUSH_TOKEN, the repository's existing PAT secret (no new credential), and falls back to
-  # GITHUB_TOKEN. FAIL-SAFE: a failed query (no secret, a token without the scope, an API error) counts both tiers as
-  # 0, so the run goes hosted -- it can never queue for ever -- and a ::warning:: names the cause. It queries only
-  # while HEAVY_RUNNER is on, and never on a mirrored fork head (`ci/pr-*`, always hosted).
+  # `/actions/runners` needs the repository's Administration: read permission, which neither GITHUB_TOKEN nor the push
+  # PAT has (403 on every run after #23330). #23452: the query reads only AUTOBOT_RUNNER_READ_TOKEN, a dedicated
+  # read-only secret the owner creates for this count and nothing else (least privilege; no fallback to a push token).
+  # FAIL-SAFE: a failed query (the secret unset, a token without the scope, an API error) counts every tier as 0, so
+  # the run goes hosted -- it can never queue for ever -- and the cause is VISIBLE: an ::error:: line plus a step
+  # summary entry, naming the secret when it is the one missing (a ::warning:: never reached the annotations API).
+  # It queries only while HEAVY_RUNNER is on, and never on a mirrored fork head (`ci/pr-*`, always hosted).
   live:
     name: Count the online self-hosted runners
     runs-on: ubuntu-latest
@@ -124,14 +126,17 @@ jobs:
         # outputs stay empty, which the route step reads as 0 (hosted).
         if: ${{ !startsWith(github.ref, 'refs/heads/ci/pr-') }}
         env:
-          GH_TOKEN: ${{ secrets.AUTOBOT_PUSH_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.AUTOBOT_RUNNER_READ_TOKEN }}  # Administration: read only (#23452)
           REPO: ${{ github.repository }}
           HEAVY_ON: ${{ vars.HEAVY_RUNNER == 'on' }}
         run: |
           kali=0
           heavy=0
           light=0
-          if [ "${HEAVY_ON}" = "true" ]; then
+          why=""
+          if [ "${HEAVY_ON}" = "true" ] && [ -z "${GH_TOKEN}" ]; then
+            why="the AUTOBOT_RUNNER_READ_TOKEN secret is not set (it needs Administration: read on this repository)"
+          elif [ "${HEAVY_ON}" = "true" ]; then
             source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
             if names=$(retry_gh api --paginate "repos/${REPO}/actions/runners?per_page=100" \
               --jq '.runners[] | select(.status == "online") | .labels[].name' 2>"${RUNNER_TEMP}/runners.err"); then
@@ -141,8 +146,14 @@ jobs:
             else
               # The error text is API-controlled: one line, and no leading `::` that would read as a workflow command.
               why=$(head -c 300 "${RUNNER_TEMP}/runners.err" | tr '\n\r' '  ' | sed -E 's/^[[:space:]]*(::)+//')
-              echo "::warning::runner query failed, so no self-hosted tier counts as online and the run goes hosted (#22945): ${why}"
+              why="AUTOBOT_RUNNER_READ_TOKEN query failed: ${why:-the runner API returned no error text}"
             fi
+          fi
+          if [ -n "${why}" ]; then
+            # #23452: an error line (an annotation the run page shows) and a summary entry, not a dropped warning.
+            echo "::error::runner query failed, so no self-hosted tier counts as online and the run goes hosted (#22945): ${why}"
+            printf '### Self-hosted runner count failed: this run is fully hosted (#23452)\n\n%s\n' "${why}" \
+              >> "$GITHUB_STEP_SUMMARY"
           fi
           {
             echo "kali_online=${kali}"

@@ -22,6 +22,20 @@ import pytest
 from chat_history.session_token_tracker import _TOKEN_TRACKER_KEY_PREFIX, SessionTokenTracker
 from testkit.fake_redis_pipeline import FakeAsyncPipeline
 
+
+@pytest.fixture(autouse=True)
+def _unguarded_writes(monkeypatch):
+    """These tests fake the pipeline itself; the tombstone guard has its own tests (#23333)."""
+
+    async def passthrough(redis, _session_id, queue):
+        pipe = redis.pipeline()
+        queue(pipe)
+        await pipe.execute()
+        return True
+
+    monkeypatch.setattr("chat_history.session_token_tracker.run_unless_deleted", passthrough)
+
+
 SESSION = "session-abc"
 SESSION_KEY = f"{_TOKEN_TRACKER_KEY_PREFIX}{SESSION}"
 

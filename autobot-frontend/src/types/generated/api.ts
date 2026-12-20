@@ -20292,6 +20292,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/remote-approval/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_remote_approval_accounts_api_chat_remote_approval_accounts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{session_id}/remote-approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_remote_approval_api_chat_sessions__session_id__remote_approval_get"];
+        put: operations["register_remote_approval_api_chat_sessions__session_id__remote_approval_put"];
+        post?: never;
+        delete: operations["clear_remote_approval_api_chat_sessions__session_id__remote_approval_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/integrations/version-control/test-connection": {
         parameters: {
             query?: never;
@@ -42930,6 +42962,16 @@ export interface components {
              * Format: binary
              */
             reference_audio: string;
+            /**
+             * Consent Self
+             * @default false
+             */
+            consent_self: boolean;
+            /**
+             * Consent Speaker
+             * @default
+             */
+            consent_speaker: string;
         } & {
             [key: string]: unknown;
         };
@@ -42942,6 +42984,16 @@ export interface components {
              * Format: binary
              */
             audio: string;
+            /**
+             * Consent Self
+             * @default false
+             */
+            consent_self: boolean;
+            /**
+             * Consent Speaker
+             * @default
+             */
+            consent_speaker: string;
         } & {
             [key: string]: unknown;
         };
@@ -43053,15 +43105,19 @@ export interface components {
         BrowserClickIndexRequest: {
             /** Index */
             index: number;
+            /** Role */
+            role: string;
+            /** Name */
+            name: string;
+            /** Expected Element Count */
+            expected_element_count: number;
+            /** Session Id */
+            session_id?: string | null;
             /**
              * Timeout
              * @default 10000
              */
             timeout: number | null;
-            /** Expected Element Count */
-            expected_element_count?: number | null;
-            /** Session Id */
-            session_id?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -43137,6 +43193,14 @@ export interface components {
         BrowserFillIndexRequest: {
             /** Index */
             index: number;
+            /** Role */
+            role: string;
+            /** Name */
+            name: string;
+            /** Expected Element Count */
+            expected_element_count: number;
+            /** Session Id */
+            session_id?: string | null;
             /** Value */
             value: string;
             /**
@@ -43144,10 +43208,6 @@ export interface components {
              * @default 10000
              */
             timeout: number | null;
-            /** Expected Element Count */
-            expected_element_count?: number | null;
-            /** Session Id */
-            session_id?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -43257,8 +43317,12 @@ export interface components {
         BrowserHoverIndexRequest: {
             /** Index */
             index: number;
+            /** Role */
+            role: string;
+            /** Name */
+            name: string;
             /** Expected Element Count */
-            expected_element_count?: number | null;
+            expected_element_count: number;
             /** Session Id */
             session_id?: string | null;
         } & {
@@ -43484,12 +43548,16 @@ export interface components {
         BrowserSelectIndexRequest: {
             /** Index */
             index: number;
-            /** Value */
-            value: string;
+            /** Role */
+            role: string;
+            /** Name */
+            name: string;
             /** Expected Element Count */
-            expected_element_count?: number | null;
+            expected_element_count: number;
             /** Session Id */
             session_id?: string | null;
+            /** Value */
+            value: string;
         } & {
             [key: string]: unknown;
         };
@@ -48748,7 +48816,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate";
+            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate" | "slm_secret_remote_copy_remove";
             /** Node Id */
             node_id: string;
             /** Keys */
@@ -48771,7 +48839,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate";
+            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate" | "slm_secret_remote_copy_remove";
             /** Node Id */
             node_id: string;
             /**
@@ -48793,7 +48861,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate";
+            action: "slm_node_ssh_password_delete" | "slm_backend_internal_key_realign" | "slm_secret_vault_migrate" | "slm_secret_remote_copy_remove";
             /** Node Id */
             node_id: string;
             /** Keys */
@@ -51990,6 +52058,36 @@ export interface components {
              */
             success: boolean;
             data?: components["schemas"]["RedisScanFileResultResponse"] | null;
+            /** Message */
+            message?: string | null;
+            /** Timestamp */
+            timestamp?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** DataResponse[RemoteApprovalAccounts] */
+        DataResponse_RemoteApprovalAccounts_: {
+            /**
+             * Success
+             * @default true
+             */
+            success: boolean;
+            data?: components["schemas"]["RemoteApprovalAccounts"] | null;
+            /** Message */
+            message?: string | null;
+            /** Timestamp */
+            timestamp?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** DataResponse[RemoteApprovalData] */
+        DataResponse_RemoteApprovalData_: {
+            /**
+             * Success
+             * @default true
+             */
+            success: boolean;
+            data?: components["schemas"]["RemoteApprovalData"] | null;
             /** Message */
             message?: string | null;
             /** Timestamp */
@@ -70145,6 +70243,56 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** RemoteApprovalAccount */
+        RemoteApprovalAccount: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Created At */
+            created_at?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RemoteApprovalAccounts */
+        RemoteApprovalAccounts: {
+            /** Accounts */
+            accounts: components["schemas"]["RemoteApprovalAccount"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** RemoteApprovalData */
+        RemoteApprovalData: {
+            /** Session Id */
+            session_id: string;
+            /** Registered */
+            registered: boolean;
+            /**
+             * Unverified
+             * @default false
+             */
+            unverified: boolean;
+            /**
+             * Revoked
+             * @default false
+             */
+            revoked: boolean;
+            /** Platform */
+            platform?: string | null;
+            /** Channel Id */
+            channel_id?: string | null;
+            /** Answer Authority */
+            answer_authority?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RemoteApprovalRegister */
+        RemoteApprovalRegister: {
+            /** Secret Id */
+            secret_id: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** RemoteVerifyRequest */
         RemoteVerifyRequest: {
             /** Url */
@@ -77416,8 +77564,8 @@ export interface components {
          * @enum {string}
          */
         ThinkingStage: "Problem Definition" | "Research" | "Analysis" | "Synthesis" | "Conclusion";
-        /** ThreatIntelStatusResponse */
-        ThreatIntelStatusResponse: {
+        /** ThreatIntelStatusWithKeyUrls */
+        ThreatIntelStatusWithKeyUrls: {
             /** Any Service Configured */
             any_service_configured: boolean;
             /** Virustotal */
@@ -77431,6 +77579,10 @@ export interface components {
             /** Cache Stats */
             cache_stats: {
                 [key: string]: unknown;
+            };
+            /** Key Urls */
+            key_urls?: {
+                [key: string]: string;
             };
         } & {
             [key: string]: unknown;
@@ -95776,6 +95928,12 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -95828,6 +95986,12 @@ export interface operations {
                     "application/json": components["schemas"]["VoiceCreateResponse"];
                 };
             };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -95856,6 +96020,18 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["VoiceDeleteResponse"];
                 };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             422: {
                 headers: {
@@ -119864,6 +120040,116 @@ export interface operations {
             };
         };
     };
+    list_remote_approval_accounts_api_chat_remote_approval_accounts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_RemoteApprovalAccounts_"];
+                };
+            };
+        };
+    };
+    get_remote_approval_api_chat_sessions__session_id__remote_approval_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_RemoteApprovalData_"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_remote_approval_api_chat_sessions__session_id__remote_approval_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteApprovalRegister"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_RemoteApprovalData_"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_remote_approval_api_chat_sessions__session_id__remote_approval_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_RemoteApprovalData_"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     test_connection_api_integrations_version_control_test_connection_post: {
         parameters: {
             query?: never;
@@ -129672,7 +129958,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ThreatIntelStatusResponse"];
+                    "application/json": components["schemas"]["ThreatIntelStatusWithKeyUrls"];
                 };
             };
         };

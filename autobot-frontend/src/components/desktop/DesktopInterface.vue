@@ -13,7 +13,7 @@
       <LoadingBoundary
         :loading="loading"
         :error="error"
-        :timeout-ms="15000"
+        :timeout-ms="VNC_LOAD_TIMEOUT_MS"
         @loading-complete="handleDesktopConnected"
         @loading-error="handleDesktopError"
         @loading-timeout="handleDesktopTimeout"
@@ -206,7 +206,7 @@ import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { HttpError, RequestTimeoutError, saveUrl } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import { getApiBase } from '@/config/ssot-config'
-import { buildVncBaseUrl, buildVncClientUrl, DESKTOP_VM_HOST_ID, VNC_CLIENT_PATH, VNC_PROBE_TIMEOUT_MS } from '@/config/vnc-client'
+import { buildVncBaseUrl, buildVncClientUrl, DESKTOP_VM_HOST_ID, VNC_CLIENT_PATH, VNC_LOAD_TIMEOUT_MS, VNC_PROBE_TIMEOUT_MS } from '@/config/vnc-client'
 import LoadingBoundary from '@/components/ui/LoadingBoundary.vue'
 import TouchFriendlyButton from '@/components/ui/TouchFriendlyButton.vue'
 import DesktopContextPanel from '@/components/desktop/DesktopContextPanel.vue'

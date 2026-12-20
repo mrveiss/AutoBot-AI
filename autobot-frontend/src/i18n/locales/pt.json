@@ -539,8 +539,8 @@
     "voice": {
       "title": "Bate-papo por voz",
       "conversationMode": "Modo de conversa",
-      "walkieTalkie": "Walkietalkie",
-      "handsFree": "Viva-voz",
+      "walkieTalkie": "Intercomunicador",
+      "handsFree": "Mãos livres",
       "connected": "Conectado",
       "disconnected": "Desconectado",
       "languageLabel": "Idioma de voz",
@@ -567,7 +567,10 @@
       "hintResponding": "O AutoBot está respondendo...",
       "hintRespondingShort": "Respondendo...",
       "hintAutoStart": "A escuta começará automaticamente",
-      "hintTapToSpeak": "Toque para falar"
+      "hintTapToSpeak": "Toque para falar",
+      "fullDuplex": "Duplex completo",
+      "micRequired": "O acesso ao microfone é necessário para o modo “{mode}”.",
+      "micUnavailable": "O acesso ao microfone não está disponível para o modo “{mode}”. Seu navegador exige um certificado HTTPS confiável. Solução: instale o certificado da CA do AutoBot como raiz confiável ou, no Chrome/Edge, abra chrome://flags/#unsafely-treat-insecure-origin-as-secure e adicione {origin}."
     },
     "typing": {
       "aiAssistant": "Assistente de IA",
@@ -781,6 +784,21 @@
     "speech": {
       "url": "um link",
       "path": "um caminho de arquivo"
+    },
+    "errors": {
+      "inUse": "Esta voz está a ser usada numa síntese neste momento. Tente eliminá-la novamente daqui a pouco.",
+      "consentRequired": "Clonar uma voz exige o consentimento de quem fala. Confirme que é a sua própria voz ou informe o nome da pessoa que concordou."
+    },
+    "micProcessing": {
+      "label": "Limpar o áudio do microfone",
+      "hint": "Cancelamento de eco, supressão de ruído e ganho automático, para que a voz do assistente nos seus alto-falantes não seja ouvida como a sua. Desative com fones de ouvido ou um microfone de estúdio."
+    },
+    "consent": {
+      "title": "Consentimento de quem fala",
+      "self": "Esta é a minha própria voz",
+      "speakerLabel": "Nome da pessoa que concordou com a clonagem da voz",
+      "hint": "Uma voz só é clonada com o consentimento de quem fala. Sua declaração fica guardada com a voz.",
+      "notRecorded": "Consentimento não registrado"
     }
   },
   "analytics": {
@@ -4856,6 +4874,7 @@
   "chat.modelPicker.title": "Escolha o modelo e o provedor para esta conversa",
   "chat.modelPicker.unavailable": "indisponível",
   "chat.modelPicker.error": "Lista de modelos indisponível",
+  "chat.modelPicker.notApplied": "A sua escolha de modelo não é aplicada — não foi possível carregar a lista de modelos; as mensagens usam o modelo predefinido.",
   "budgetPolicies": {
     "title": "Políticas de orçamento",
     "subtitle": "Gerencie limites de gastos e regras de pausa automática para agentes",
@@ -5367,5 +5386,10 @@
     "spoken": "Falado:",
     "speakToInteractWith": "Fale e ouça a leitura em voz alta",
     "voiceId": "ID da voz"
+  },
+  "sandboxFileTree": {
+    "label": "Árvore de arquivos do sandbox",
+    "empty": "O sandbox está vazio",
+    "loading": "Carregando…"
   }
 }

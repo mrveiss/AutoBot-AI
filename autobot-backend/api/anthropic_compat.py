@@ -143,6 +143,7 @@ def _build_llm_request(body: AnthropicRequest, resolved_model: str | None = None
         model_name=effective_model,
         temperature=body.temperature if body.temperature is not None else 0.7,
         max_tokens=body.max_tokens,
+        max_tokens_explicit="max_tokens" in body.model_fields_set,  # sent by the client, not the 1024 default (#23416)
         top_p=body.top_p if body.top_p is not None else 1.0,
         stop=body.stop_sequences,
         stream=body.stream,

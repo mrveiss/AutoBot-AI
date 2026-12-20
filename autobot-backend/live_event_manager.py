@@ -15,6 +15,7 @@ from typing import Dict, Set
 from fastapi import WebSocket
 from starlette.websockets import WebSocketState
 
+from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import (
     DROP_NS_LIVE_EVENTS,
@@ -24,6 +25,7 @@ from autobot_shared.monitoring.metrics.websocket import (
 )
 from autobot_shared.singleton_factory import lazy_singleton
 from events.channel_stream import get_channel_event_stream
+from events.client_sender import CLIENT_SEND_TIMEOUT_S, WS_CLOSE_TRY_AGAIN_LATER, ClientSender
 
 #: Event types a `global` subscriber receives even when they are published on a
 #: scoped channel (#17363).
@@ -91,6 +93,9 @@ class LiveEventManager:
     def __init__(self) -> None:
         self._subscriptions: Dict[str, Set[WebSocket]] = {}
         self._client_channels: Dict[int, Set[str]] = {}
+        # #23255: one bounded queue + writer task per connected client.
+        self._senders: Dict[int, ClientSender] = {}
+        self._dropping: Set[int] = set()  # clients with a drop in flight: ws.close() runs once (#23255)
         self._lock = asyncio.Lock()
 
     def _ws_key(self, ws: WebSocket) -> int:
@@ -101,11 +106,15 @@ class LiveEventManager:
         if not _is_valid_channel(channel):
             logger.warning("Rejected invalid channel subscription: %s", channel)
             return False
+        if getattr(ws, "client_state", None) == WebSocketState.DISCONNECTED:
+            logger.debug("Ignoring subscribe from a closed socket")
+            return False
         async with self._lock:
             if channel not in self._subscriptions:
                 self._subscriptions[channel] = set()
             self._subscriptions[channel].add(ws)
             key = self._ws_key(ws)
+            self._ensure_sender(ws)
             if key not in self._client_channels:
                 self._client_channels[key] = set()
             self._client_channels[key].add(channel)
@@ -124,17 +133,73 @@ class LiveEventManager:
                 self._client_channels[key].discard(channel)
         logger.debug("Client unsubscribed from channel: %s", channel)
 
+    def _ensure_sender(self, ws: WebSocket) -> None:
+        """Create the client's sender on first subscribe (caller holds the lock)."""
+        key = self._ws_key(ws)
+        if key not in self._senders:
+
+            async def on_drop(_sender: ClientSender, _reason: str) -> None:
+                await self._drop_client(ws)
+
+            self._senders[key] = ClientSender(
+                ws.send_json,
+                namespace=DROP_NS_LIVE_EVENTS,
+                failure_reason=DROP_REASON_CLIENT_SEND_FAILED,
+                on_drop=on_drop,
+            )
+
     async def remove_client(self, ws: WebSocket) -> None:
-        """Remove a disconnected client from all subscriptions."""
+        """Remove a disconnected client from all subscriptions and stop its writer."""
         async with self._lock:
             key = self._ws_key(ws)
             channels = self._client_channels.pop(key, set())
+            sender = self._senders.pop(key, None)
             for channel in channels:
                 if channel in self._subscriptions:
                     self._subscriptions[channel].discard(ws)
                     if not self._subscriptions[channel]:
                         del self._subscriptions[channel]
+        if sender is not None:
+            await sender.aclose()
         logger.debug("Client removed from all channel subscriptions")
+
+    async def _drop_client(self, ws: WebSocket) -> None:
+        """Remove a stalled client, then close its socket within the send timeout (#23255).
+
+        Idempotent: a client already removed, or with a drop in flight, is left alone, so a burst of
+        publishes that each see the overflow closes the socket once.
+        """
+        key = self._ws_key(ws)
+        if key not in self._senders or key in self._dropping:
+            return
+        self._dropping.add(key)
+        try:
+            await self.remove_client(ws)
+            await asyncio.wait_for(ws.close(code=WS_CLOSE_TRY_AGAIN_LATER), CLIENT_SEND_TIMEOUT_S)
+        except Exception as exc:
+            logger.debug("Closing dropped live-event client failed: %s", exc)
+        finally:
+            self._dropping.discard(key)
+
+    async def drain(self) -> None:
+        """Wait until every client's queued messages have been handed to its socket (bounded per client)."""
+        await asyncio.gather(*(sender.drain() for sender in list(self._senders.values())))
+
+    async def shutdown(self) -> None:
+        """Deliver what is queued, then stop every writer task (app shutdown).
+
+        Delivery is asynchronous, so messages published just before shutdown may still be queued: they
+        are drained first, each client bounded by the send timeout. What a stalled client had not
+        received by then is lost with its connection.
+        """
+        await self.drain()
+        async with self._lock:
+            senders = list(self._senders.values())
+            self._senders.clear()
+            self._subscriptions.clear()
+            self._client_channels.clear()
+        for sender in senders:
+            await sender.aclose()
 
     async def _build_message(self, channel: str, event_type: str, payload: dict, durable: bool) -> dict:
         """Allocate the event id, build the wire message, and record it if durable (#14817, #14818)."""
@@ -158,21 +223,25 @@ class LiveEventManager:
         return recipients
 
     async def _send_to_clients(self, clients: Set[WebSocket], message: dict) -> tuple:
-        """Send to each client; return (sent_count, clients to drop)."""
+        """Queue the message per client without awaiting any network send (#23255).
+
+        Returns ``(queued_count, not-connected clients to remove)``. A client whose
+        queue is full is dropped in the background; a client already removed (no
+        sender) is skipped.
+        """
         disconnected: list = []
         sent = 0
         for ws in clients:
+            sender = self._senders.get(self._ws_key(ws))
+            if sender is None:
+                continue
             if ws.client_state != WebSocketState.CONNECTED:
                 record_message_dropped(DROP_NS_LIVE_EVENTS, DROP_REASON_CLIENT_NOT_CONNECTED)
                 disconnected.append(ws)
-                continue
-            try:
-                await ws.send_json(message)
+            elif sender.enqueue(message):
                 sent += 1
-            except Exception as exc:
-                logger.debug("Failed to send live event to client: %s", exc)
-                record_message_dropped(DROP_NS_LIVE_EVENTS, DROP_REASON_CLIENT_SEND_FAILED)
-                disconnected.append(ws)
+            else:
+                fire_and_forget(self._drop_client(ws), name="live-event-drop-client")
         return sent, disconnected
 
     async def publish(self, channel: str, event_type: str, payload: dict, *, durable: bool = False) -> int:
@@ -183,6 +252,10 @@ class LiveEventManager:
         workers.  It previously came from a process-local dict, which reset on
         restart and diverged across processes — an id a client trusts but which
         silently restarts is worse than no id at all.
+
+        Delivery is asynchronous: each client has its own bounded queue and writer, so the returned
+        count is the number of clients the message was QUEUED for, not the number that received it. A
+        client whose queue overflows or whose send times out is dropped and closed.
 
         ``durable`` additionally records the event in the channel's replay
         window so a reconnecting client can ask for what it missed (#14818).

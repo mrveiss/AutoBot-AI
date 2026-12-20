@@ -16,7 +16,7 @@ from services.remote_approval_routing import (
     deliver_approval,
 )
 
-_TARGET = RemoteTarget(platform="slack", channel_id="C42")
+_TARGET = RemoteTarget(platform="telegram", channel_id="C42")
 
 
 class _Routing(RemoteApprovalRouting):
@@ -106,6 +106,21 @@ class TestAutonomyIsNotWidened:
 
 
 class TestDelivery:
+    @pytest.mark.asyncio
+    async def test_a_slack_target_is_skipped_without_a_send_or_a_correlation(self):
+        send, store = AsyncMock(return_value=True), _Store()
+        ok = await deliver_approval(
+            session_id="s1",
+            approval_id="a1",
+            body="?",
+            send=send,
+            routing=_Routing(RemoteTarget(platform="slack", channel_id="", allowed_senders=("U1",))),
+            store=store,
+        )
+        assert ok is False
+        send.assert_not_awaited()
+        assert store.recorded == []
+
     @pytest.mark.asyncio
     async def test_a_delivered_approval_carries_its_correlation_token(self):
         send = AsyncMock(return_value=True)
@@ -208,9 +223,37 @@ class TestRoutingStoreDegrades:
     @pytest.mark.asyncio
     async def test_a_partial_routing_record_is_not_a_target(self, monkeypatch):
         redis = AsyncMock()
-        redis.hgetall = AsyncMock(return_value={"platform": "slack"})
+        redis.hgetall = AsyncMock(return_value={"platform": "telegram"})
         monkeypatch.setattr("services.remote_approval_routing.get_async_redis_client", AsyncMock(return_value=redis))
         assert await RemoteApprovalRouting().target_for("s1") is None
+
+    def test_a_slack_record_needs_no_channel_and_a_stored_one_is_read_but_ignored(self):
+        from services.remote_approval_routing import _target_from_hash
+
+        bound = {
+            "platform": "slack",
+            "bound_secret_id": "sec-1",  # pragma: allowlist secret
+            "bound_owner_id": "u1",
+            "bound_version": "v1",
+        }
+        assert _target_from_hash(bound).channel_id == ""
+        assert _target_from_hash({"platform": "slack"}) is None  # unbound and channel-less is an incomplete record
+        assert _target_from_hash({"platform": "slack", "channel_id": "C42"}).platform == "slack"
+        assert _target_from_hash({"platform": "telegram"}) is None
+
+    def test_a_channel_less_slack_record_missing_any_binding_field_is_incomplete(self):
+        from services.remote_approval_routing import _target_from_hash
+
+        full = {
+            "platform": "slack",
+            "bound_secret_id": "sec-1",  # pragma: allowlist secret
+            "bound_owner_id": "u1",
+            "bound_version": "v1",
+        }
+        for missing in ("bound_secret_id", "bound_owner_id", "bound_version"):
+            partial = {k: v for k, v in full.items() if k != missing}
+            assert _target_from_hash(partial) is None, missing
+            assert _target_from_hash({**full, missing: ""}) is None, f"{missing} empty"
 
 
 class TestDecodedHasOneBody:

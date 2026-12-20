@@ -4,8 +4,8 @@
 # Author: mrveiss
 """Rules beside the redaction concept census: the ``__all__`` exemption and the exact header lists (#18169).
 
-``ssrf_guard`` (headers dropped on a cross-origin redirect) and ``http_client_mcp`` (headers the client
-refuses to send) keep EXACT header lists by design: a pattern would also strip ``idempotency-key``. Exact
+``ssrf_guard.CREDENTIAL_HEADERS`` (headers dropped on a cross-origin redirect, and the set ``http_client_mcp``
+builds its refused headers from, #17662) keeps an EXACT header list by design: a pattern would also strip ``idempotency-key``. Exact
 does not mean free to drift: every header in them must still be a credential to the canonical matcher.
 """
 
@@ -23,10 +23,7 @@ from tools.lint import _parse_cache as parse_cache
 
 REPO_ROOT = repo_root()
 
-_EXACT_HEADER_LISTS = (
-    ("autobot_shared/security/ssrf_guard.py", "_CREDENTIAL_HEADERS"),
-    ("autobot-backend/api/http_client_mcp.py", "BLOCKED_HEADERS"),
-)
+_EXACT_HEADER_LISTS = (("autobot_shared/security/ssrf_guard.py", "CREDENTIAL_HEADERS"),)
 
 #: Headers an exact list carries that the canonical matcher does NOT call a credential, each with the reason.
 #: Widening ``BROAD_ONLY_STEMS`` for one would over-mask (``request``/``client`` are everywhere). Entries may

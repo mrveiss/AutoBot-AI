@@ -158,7 +158,27 @@
       "reasoningEffortAuto": "Auto",
       "reasoningEffortLow": "Low",
       "reasoningEffortMedium": "Medium",
-      "reasoningEffortHigh": "High"
+      "reasoningEffortHigh": "High",
+      "remoteApproval": {
+        "label": "Remote approvals (Slack)",
+        "description": "Also ask this chat's approvals in Slack. Only the Slack account behind the secret you choose can answer.",
+        "none": "No Slack target is set for this chat. Approvals are asked in the app, and in Slack only for the approvers set in the server settings, if any.",
+        "registered": "Slack target set. Approvals are posted to the server's Slack approvals channel, and only the Slack account behind the secret you chose can answer them.",
+        "revoked": "The remote target was removed because its secret changed or was deleted. Choose a secret to set it again.",
+        "unverified": "The remote target could not be confirmed just now. Approvals stay in the app until it can.",
+        "accountLabel": "Slack account",
+        "accountPlaceholder": "Choose a Slack account",
+        "save": "Save",
+        "clear": "Remove",
+        "errorUnusable": "This secret can't be used. Pick a Slack user token (xoxp-) from your own secrets.",
+        "errorUnavailable": "Slack is unreachable, try again.",
+        "slackAccountOption": "Slack account added {date} ({id})",
+        "slackAccountOptionUndated": "Slack account ({id})",
+        "accountsLoadFailed": "Your Slack accounts could not be loaded.",
+        "retry": "Retry",
+        "unknown": "This chat's Slack target could not be read, so whether one is set is unknown.",
+        "errorGeneric": "The remote approval setting could not be changed."
+      }
     },
     "editName": "Edit Name",
     "copyMessage": "Copy message",
@@ -850,7 +870,9 @@
       "hintTapToSpeak": "Tap to speak",
       "realtimeWebrtc": "Realtime WebRTC",
       "realtimeConnecting": "Connecting to Realtime...",
-      "realtimeConnected": "Realtime — speak anytime"
+      "realtimeConnected": "Realtime — speak anytime",
+      "micRequired": "Mic access required for {mode} mode.",
+      "micUnavailable": "Mic access unavailable for {mode} mode. Your browser requires a trusted HTTPS certificate. Fix: install the AutoBot CA cert as a trusted root, or in Chrome/Edge open chrome://flags/#unsafely-treat-insecure-origin-as-secure and add {origin}."
     },
     "typing": {
       "aiAssistant": "AI Assistant",
@@ -1253,6 +1275,21 @@
     "speech": {
       "url": "a link",
       "path": "a file path"
+    },
+    "errors": {
+      "inUse": "This voice is being used by a synthesis right now. Try deleting it again in a moment.",
+      "consentRequired": "Cloning a voice needs the speaker's consent. Confirm it is your own voice, or name the speaker who agreed."
+    },
+    "micProcessing": {
+      "label": "Clean up microphone audio",
+      "hint": "Echo cancellation, noise suppression and automatic gain, so the assistant's own voice from your speakers is not heard as you. Turn off for a headset or studio microphone."
+    },
+    "consent": {
+      "title": "Speaker consent",
+      "self": "This is my own voice",
+      "speakerLabel": "Name of the speaker who agreed to be cloned",
+      "hint": "A voice is cloned only with the speaker's consent. Your attestation is stored with the voice.",
+      "notRecorded": "Consent not recorded"
     }
   },
   "analytics": {
@@ -7481,6 +7518,15 @@
       "dependentsTitle": "Secret is in use",
       "dependentsMessage": "\"{name}\" is still used by: {dependents}. Delete it anyway? These will stop receiving it.",
       "writeFailed": "The change could not be confirmed. It may have been refused, or applied with the response lost. Check the list before retrying.",
+      "slackUserToken": {
+        "title": "Slack user token",
+        "description": "Your own Slack user token (xoxp-). It lets the Slack account behind it answer this app's approval questions in Slack; choose it under chat settings, Remote approvals. It is stored encrypted and never shown again.",
+        "adminNote": "An administrator adds Slack accounts for remote approvals.",
+        "placeholder": "xoxp-...",
+        "save": "Save token",
+        "saved": "Slack user token saved.",
+        "failed": "The Slack user token could not be saved."
+      },
       "systemVault": {
         "title": "System vault",
         "unavailable": "The system vault is unavailable, so its secrets cannot be shown.",
@@ -10910,6 +10956,7 @@
   "chat.modelPicker.title": "Choose the model and provider for this conversation",
   "chat.modelPicker.unavailable": "unavailable",
   "chat.modelPicker.error": "Model list unavailable",
+  "chat.modelPicker.notApplied": "Your model choice isn't applied — the model list couldn't be loaded; messages use the default model.",
   "budgetPolicies": {
     "title": "Budget Policies",
     "subtitle": "Manage spend thresholds and auto-pause rules for agents",
@@ -11633,5 +11680,10 @@
     "spoken": "Spoken:",
     "speakToInteractWith": "Speak, and hear it read back",
     "voiceId": "Voice ID"
+  },
+  "sandboxFileTree": {
+    "label": "Sandbox file tree",
+    "empty": "Sandbox is empty",
+    "loading": "Loading…"
   }
 }

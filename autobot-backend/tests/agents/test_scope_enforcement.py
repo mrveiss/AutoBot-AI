@@ -123,14 +123,19 @@ async def test_the_renewal_stops_when_the_run_does(redis, monkeypatch):
 async def test_a_release_failure_does_not_replace_the_runs_outcome(redis, monkeypatch):
     """A registry error in `finally` would surface as a task failure it did not cause."""
 
+    called: list[str] = []
+
     async def _failing_release(scope, **kwargs):
+        called.append(scope)
         raise RuntimeError("redis went away")
 
-    monkeypatch.setattr("autobot_shared.coordination.work_claims.release_scope", _failing_release)
+    monkeypatch.setattr("autobot_shared.coordination.work_claims.release_hold", _failing_release)
 
     async with hold_scopes(["path:a/b.py"], agent_id="agent-1", task_id="t1", intent="write") as held:
         assert held.granted
-    # Reaching here at all is the assertion: the context manager exited cleanly.
+    # Reaching here is the outcome assertion: the context manager exited cleanly. The call record proves the
+    # failing release actually ran, so a future rename of the release call cannot make this test vacuous.
+    assert called == ["path:a/b.py"]
 
 
 @pytest.mark.asyncio
@@ -210,13 +215,13 @@ async def test_a_conflict_on_a_sorted_later_scope_releases_everything_taken_in_r
 
     await try_acquire("path:c", agent_id="other", task_id="t9", mode=ClaimMode.EXCLUSIVE, intent="incumbent")
     released: list[str] = []
-    real = wc.release_scope
+    real = wc.release_hold
 
     async def _recording(scope, **kwargs):
         released.append(scope)
         return await real(scope, **kwargs)
 
-    monkeypatch.setattr(wc, "release_scope", _recording)
+    monkeypatch.setattr(wc, "release_hold", _recording)
     async with hold_scopes(["path:c", "path:b", "path:a"], agent_id="agent-1", task_id="t1", intent="w") as held:
         assert not held.granted
     assert released == ["path:b", "path:a"], "taken in sorted order, given back in reverse"
@@ -239,8 +244,36 @@ async def test_a_nested_hold_rolling_back_keeps_the_outer_holds_renewed_scope(re
 async def test_a_nested_hold_exiting_keeps_the_outer_holds_scope(redis):
     async with hold_scopes(["path:b"], agent_id="agent-1", task_id="t1", intent="outer"):
         async with hold_scopes(["path:a", "path:b"], agent_id="agent-1", task_id="t1", intent="inner") as inner:
-            assert inner.fresh == ("path:a",)
-        assert {c.scope for c in await list_claims()} == {"path:b"}
+            assert inner.granted
+            assert {c.scope: c.holds for c in await list_claims()} == {"path:a": 1, "path:b": 2}
+        assert {c.scope: c.holds for c in await list_claims()} == {"path:b": 1}
+    assert await list_claims() == []
+
+
+@pytest.mark.asyncio
+async def test_a_sibling_hold_exiting_first_keeps_the_scope_the_other_still_uses(redis):
+    """#23272: two concurrent holds of one holder share a claim; the first to exit must not free it."""
+    first_in, second_in, first_out = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    seen: list[set[str]] = []
+
+    async def first():
+        async with hold_scopes(["path:s"], agent_id="agent-1", task_id="t1", intent="first"):
+            first_in.set()
+            await second_in.wait()
+        first_out.set()
+
+    async def second():
+        await first_in.wait()
+        async with hold_scopes(["path:s"], agent_id="agent-1", task_id="t1", intent="second"):
+            second_in.set()
+            await first_out.wait()
+            seen.append({c.scope for c in await list_claims()})
+            other = await try_acquire("path:s", agent_id="agent-2", task_id="t2", mode=ClaimMode.EXCLUSIVE, intent="x")
+            seen.append(type(other).__name__)
+
+    await asyncio.wait_for(asyncio.gather(first(), second()), timeout=10)
+
+    assert seen == [{"path:s"}, "ClaimConflict"], "the first sibling's exit freed the scope the second still held"
     assert await list_claims() == []
 
 
