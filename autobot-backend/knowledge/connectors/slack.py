@@ -38,6 +38,7 @@ import aiohttp
 from autobot_shared.auth import BearerAuth
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.slack_api import SLACK_API_BASE
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import VENDOR_API_EGRESS, AbstractConnector, RetryableError
 from knowledge.connectors.models import (
@@ -50,7 +51,6 @@ from knowledge.connectors.registry import ConnectorRegistry
 
 logger = get_logger(__name__)
 
-_SLACK_API_BASE = "https://slack.com/api"
 
 # Issue #12659: _load_ts()/_store_ts() moved to AbstractConnector — this
 # connector's Redis prefix ("connector:slack:ts:") matches the base class
@@ -103,7 +103,7 @@ class SlackConnector(AbstractConnector):
         self._sync_threads: bool = cfg.get("sync_threads", True)
         self._oldest: str = cfg.get("oldest", "0")
         self._page_size: int = int(cfg.get("page_size", 200))
-        self._base_url: str = cfg.get("slack_api_base", _SLACK_API_BASE).rstrip("/")
+        self._base_url: str = cfg.get("slack_api_base", SLACK_API_BASE).rstrip("/")
 
     # ------------------------------------------------------------------
     # AbstractConnector interface

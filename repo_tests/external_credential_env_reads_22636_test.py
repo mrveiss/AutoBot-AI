@@ -39,6 +39,7 @@ from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
+from repo_tests._ratchet_base import base_file_present, base_table, raised_entries
 from repo_tests._reach import declare
 from repo_tests.external_credential_env_reads_baseline_22636 import BASELINE, PENDING_CREDENTIAL_NAMES
 
@@ -184,6 +185,23 @@ def test_every_pending_name_is_tagged_and_not_yet_vaulted() -> None:
     vaulted = _vaulted_names(repo_root())
     assert not (vaulted & set(PENDING_CREDENTIAL_NAMES)), "a vaulted name leaves the pending list"
     assert all(_FAMILY_ISSUE.match(issue) for issue in PENDING_CREDENTIAL_NAMES.values())
+
+
+def test_the_baseline_was_not_raised_against_the_base() -> None:
+    this = ("repo_tests/external_credential_env_reads_baseline_22636.py",)
+    if not base_file_present(repo_root(), this):
+        return  # the baseline is new at this base; nothing to compare against yet
+    raised = raised_entries(BASELINE, base_table(repo_root(), this, "BASELINE"))
+    assert not raised, f"BASELINE rose against the base (#22636); it only goes down: {raised}"
+
+
+def test_the_pending_names_did_not_grow_against_the_base() -> None:
+    this = ("repo_tests/external_credential_env_reads_baseline_22636.py",)
+    if not base_file_present(repo_root(), this):
+        return
+    base = base_table(repo_root(), this, "PENDING_CREDENTIAL_NAMES")
+    added = sorted(set(PENDING_CREDENTIAL_NAMES) - set(base))
+    assert not added, f"PENDING_CREDENTIAL_NAMES grew against the base (#22636); it only shrinks: {added}"
 
 
 _NAMES = frozenset({"DEEPGRAM_API_KEY", "OPENAI_API_KEY"})
