@@ -24,3 +24,8 @@ python-multipart  # SECURITY UPDATE - arbitrary file write fix
 # declared here because this worker holds it above that upstream floor.
 pocket-tts>=3.3.0
 scipy
+
+# #23316: optional AI watermark on synthesized speech (TTS_WATERMARK). MIT code and weights; its own
+# dependencies (numpy, omegaconf, torch>=1.13, einops) resolve under the constraints above. Weights are
+# pinned in autobot_shared/pinned_model_registry.py.
+audioseal>=0.2.1
