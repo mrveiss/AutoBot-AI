@@ -348,3 +348,13 @@ def test_a_non_ascii_digit_suffix_is_not_a_rotated_log(logs):
     found = scan.candidate_files(logs)
     assert found.files == [] and found.skipped == []
     assert scan.purge_all().files == [] and odd.read_text(encoding="utf-8") == OLD
+
+
+def test_a_negative_purge_limit_is_clamped_to_its_registered_floor(monkeypatch):
+    """A negative limit must not widen the pass (``rotated[:-1]`` is every file but one): it is raised to its floor."""
+    from autobot_shared.env_utils import env_registered
+
+    monkeypatch.setenv("AUTOBOT_LOG_ENV_PURGE_MAX_FILES", "-1")
+    monkeypatch.setenv("AUTOBOT_LOG_ENV_PURGE_MAX_CONTINUATION", "-5")
+    assert env_registered("AUTOBOT_LOG_ENV_PURGE_MAX_FILES") == 1
+    assert env_registered("AUTOBOT_LOG_ENV_PURGE_MAX_CONTINUATION") == 0

@@ -230,7 +230,7 @@ async def test_a_cancelled_outcome_write_still_lands(logs, audit, monkeypatch):
 
     monkeypatch.setattr(action, "record_control_outcome", slow_outcome)
     task = asyncio.ensure_future(action._record_outcome(SimpleNamespace(id="a1"), "success"))
-    await asyncio.sleep(0)  # one loop step: the outcome write has started before the cancel
+    await asyncio.sleep(0)  # one loop step: the outcome task is created and awaited behind the shield
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
