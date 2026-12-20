@@ -8,12 +8,14 @@
 
 """Secure file upload handling for transcriber module."""
 
+import logging
 import os
 import uuid
 from pathlib import Path
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import SecurityConstants
 
@@ -50,17 +52,33 @@ def transcriber_data_dir() -> Path:
     return (config.path.data_path / TRANSCRIBER_DATA_SUBDIR).resolve()
 
 
+def store_location_overridden() -> bool:
+    """True when an explicit setting pins where the store lives, so nothing moved under the default.
+
+    ``TRANSCRIBER_DATA_DIR``, ``AUTOBOT_TRANSCRIBER_DB_PATH`` and the upload-dir key each choose a location
+    themselves; a relocation proposal or a legacy-store warning about the DEFAULT would be wrong for them.
+    """
+    return bool(
+        os.getenv("TRANSCRIBER_DATA_DIR")
+        or (env("AUTOBOT_TRANSCRIBER_DB_PATH") or "").strip()
+        or (_configured_upload_dir() or "").strip()
+    )
+
+
 def _warn_if_legacy_store_unmoved() -> None:
-    """Name both paths when the pre-#23511 store exists and the new one does not.
+    """Name both paths, once per process, when the pre-#23511 store exists and the new one does not.
 
     Nothing is moved or copied here: relocating stored data is only ever proposed to a human (#17038).
     """
-    if os.getenv("TRANSCRIBER_DATA_DIR"):
+    if store_location_overridden():
         return
     legacy = config.path.resolve(LEGACY_TRANSCRIBER_DATA_SUBDIR).resolve()
     current = transcriber_data_dir()
     if legacy != current and (legacy / TRANSCRIBER_DB_NAME).exists() and not current.exists():
-        logger.warning(
+        log_once(
+            logger,
+            logging.WARNING,
+            "legacy-store-unmoved",
             "Transcriber store found at the old location %s but not at the new one %s; "
             "it is NOT moved automatically, relocation needs human approval (#23511, #17038)",
             legacy,

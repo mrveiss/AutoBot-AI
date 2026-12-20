@@ -4,10 +4,13 @@
 # Author: mrveiss
 """Open the transcriber store at backend startup, then propose relocating an old one (#9044, #23454, #23526).
 
-Called by ``initialization/lifespan._init_transcriber_db``. Both steps are non-critical: a failure logs a
+Called by ``initialization/lifespan._init_transcriber_db``. Every step is non-critical: a failure logs a
 warning and startup goes on. An old store is only ever PROPOSED for relocation; nothing moves without a
-human approval (#17038).
+human approval (#17038). An approved relocation only STAGES a verified copy; this is where it takes effect,
+before the store is opened, because a swap under an open database would split the brain (#23526).
 """
+
+import asyncio
 
 from autobot_shared.logging_manager import get_logger
 
@@ -32,8 +35,22 @@ async def _open_store(app) -> None:
     logger.info("Transcriber DB initialized")
 
 
+def _apply_staged_relocation() -> bool:
+    """Put an approved, verified staged copy in place when the destination is still unused (#23526)."""
+    from services.transcriber_store_transfer import apply_staged_store
+    from transcriber.upload_security import store_location_overridden, transcriber_data_dir
+
+    if store_location_overridden():
+        return False  # an explicit location was chosen; no relocation was ever staged for it
+    return apply_staged_store(transcriber_data_dir())
+
+
 async def init_transcriber_store(app) -> None:
-    """Open the store, then raise the relocation proposal if an old store is left behind (#23526)."""
+    """Apply a staged relocation, open the store, then propose one if an old store is left behind (#23526)."""
+    try:
+        await asyncio.to_thread(_apply_staged_relocation)
+    except Exception as _swap_err:
+        logger.error("Applying the staged transcriber store failed; the store opens as it is: %s", _swap_err)
     try:
         await _open_store(app)
     except Exception as _tc_err:

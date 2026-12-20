@@ -146,7 +146,8 @@ def _config_manager_is_absent(exc: ImportError) -> bool:
     """True when the backend simply has no ``config.config_manager`` (not a failure inside ``config``)."""
     if isinstance(exc, ModuleNotFoundError):
         return exc.name == "config"
-    return exc.name == "config" and "config_manager" in str(exc)
+    msg = str(exc)  # a cycle reads "cannot import name ... from partially initialized module 'config'": a failure
+    return exc.name == "config" and "config_manager" in msg and "partially initialized" not in msg
 
 
 def _get_config_manager() -> "ConfigManager":

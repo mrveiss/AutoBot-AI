@@ -75,8 +75,10 @@ report_divergence() {
   only_live="$(comm -23 <(echo "$live") <(echo "$listed"))"
   only_listed="$(comm -13 <(echo "$live") <(echo "$listed"))"
   [[ -z "$only_live" && -z "$only_listed" ]] && return 0
-  [[ -n "$only_live" ]] && echo "$LOG_PREFIX DIVERGENCE: live runner(s) missing from the inventory: $(echo $only_live)" >&2
-  [[ -n "$only_listed" ]] && echo "$LOG_PREFIX DIVERGENCE: inventory runner(s) not registered: $(echo $only_listed)" >&2
+  [[ -n "$only_live" ]] &&
+    echo "$LOG_PREFIX DIVERGENCE: live runner(s) missing from the inventory: $(paste -sd' ' <<<"$only_live")" >&2
+  [[ -n "$only_listed" ]] &&
+    echo "$LOG_PREFIX DIVERGENCE: inventory runner(s) not registered: $(paste -sd' ' <<<"$only_listed")" >&2
   return 1
 }
 

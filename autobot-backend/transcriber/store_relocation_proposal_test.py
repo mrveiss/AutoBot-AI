@@ -8,6 +8,7 @@ import pathlib
 import types
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from services import approval_execution
 from services import transcriber_store_relocation_action as action
@@ -31,7 +32,7 @@ async def test_no_old_store_means_no_proposal(monkeypatch):
 async def test_a_pending_gate_is_reused_not_proposed_again(monkeypatch):
     old, new = pathlib.Path("/old"), pathlib.Path("/new")
     monkeypatch.setattr(proposal, "pending_relocation", lambda: (old, new))
-    session = FakeAsyncSession(results=[FakeResult(["gate-1"])])
+    session = FakeAsyncSession(results=[FakeResult([("gate-1", "pending")])])
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
     created = []
 
@@ -49,6 +50,40 @@ async def test_a_pending_gate_is_reused_not_proposed_again(monkeypatch):
     session.results.append(FakeResult([]))
     assert await proposal.propose_store_relocation() == "new-gate"
     assert created[0]["context"] == {"action": action.ACTION, "old": "/old", "new": "/new"}
+
+
+def _wire(monkeypatch, session):
+    monkeypatch.setattr(proposal, "pending_relocation", lambda: (pathlib.Path("/old"), pathlib.Path("/new")))
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
+    created = []
+
+    class _Gate:
+        def __init__(self, _db):
+            pass
+
+        async def create_approval(self, **kwargs):
+            created.append(kwargs)
+            return types.SimpleNamespace(id="new-gate")
+
+    monkeypatch.setattr("services.approval_gate_service.ApprovalGateService", _Gate)
+    return created
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_proposal_for_the_same_pair_is_not_raised_again(monkeypatch):
+    session = FakeAsyncSession(results=[FakeResult([("gate-9", "rejected")])])
+    created = _wire(monkeypatch, session)
+    assert await proposal.propose_store_relocation() is None
+    assert created == []
+
+
+@pytest.mark.asyncio
+async def test_the_dedup_query_matches_the_pair_and_both_statuses(monkeypatch):
+    session = FakeAsyncSession(results=[FakeResult([])])
+    _wire(monkeypatch, session)
+    await proposal.propose_store_relocation()
+    sql = str(session.statements[0].compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert "rejected" in sql and "pending" in sql and "/old" in sql and "/new" in sql
 
 
 class _Scope:

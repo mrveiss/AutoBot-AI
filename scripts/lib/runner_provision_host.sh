@@ -42,21 +42,56 @@ check_toolcache_python() {
   [ "$found" -eq 1 ] || gap "no tool-cache python under $(tool_cache_dir)/Python/*/x64"
 }
 
-# RUNNER_TOOLCACHE_PYTHON_ARCHIVE is a python-versions tarball (path or https URL) and
-# RUNNER_TOOLCACHE_PYTHON_VERSION its full version; without both nothing can be installed.
+# True when every tool-cache python imports pip as a job sees it (and at least one exists).
+toolcache_python_healthy() {
+  local x64
+  [ -n "$(toolcache_pythons)" ] || return 1
+  for x64 in $(toolcache_pythons); do
+    "$x64/bin/python" -c 'import pip' >/dev/null 2>&1 || return 1
+  done
+}
+
+# Copy (path) or download (https) the archive to $2 -- never straight into tar, so it can be verified first.
+fetch_toolcache_archive() {
+  case "$1" in
+    https://*) curl -fsSL -o "$2" "$1" ;;
+    *) cp -- "$1" "$2" ;;
+  esac
+}
+
+# Extract the archive $1 into $3 only when its SHA-256 equals the pinned $2.
+install_toolcache_archive() {
+  local archive="$1" want="$2" dest="$3" tmp got rc=0
+  tmp="$(mktemp)"
+  if ! fetch_toolcache_archive "$archive" "$tmp"; then
+    bad "tool-cache python: could not fetch $archive"; rc=1
+  else
+    got="$(sha256sum "$tmp" | awk '{print $1}')"
+    if [ "${got,,}" != "${want,,}" ]; then
+      bad "tool-cache python: archive sha256 $got does not match RUNNER_TOOLCACHE_PYTHON_SHA256; not extracting"; rc=1
+    else
+      $SUDO tar -xzf "$tmp" -C "$dest" || rc=$?
+    fi
+  fi
+  rm -f "$tmp"
+  return "$rc"
+}
+
+# RUNNER_TOOLCACHE_PYTHON_ARCHIVE is a python-versions tarball (path or https URL), RUNNER_TOOLCACHE_PYTHON_VERSION
+# its full version and RUNNER_TOOLCACHE_PYTHON_SHA256 the archive's pinned digest; without all three nothing is
+# installed (an unverified download is never unpacked into the tool cache). A tool-cache python that cannot import
+# pip is reinstalled over, not left in place.
 apply_toolcache_python() {
-  [ -n "$(toolcache_pythons)" ] && return 0
+  toolcache_python_healthy && return 0
   local archive="${RUNNER_TOOLCACHE_PYTHON_ARCHIVE:-}" ver="${RUNNER_TOOLCACHE_PYTHON_VERSION:-}"
-  if [ -z "$archive" ] || [ -z "$ver" ]; then
-    bad "tool-cache python: set RUNNER_TOOLCACHE_PYTHON_ARCHIVE and RUNNER_TOOLCACHE_PYTHON_VERSION"
+  local sha="${RUNNER_TOOLCACHE_PYTHON_SHA256:-}"
+  if [ -z "$archive" ] || [ -z "$ver" ] || [ -z "$sha" ]; then
+    bad "tool-cache python: set RUNNER_TOOLCACHE_PYTHON_ARCHIVE, _VERSION and _SHA256 (the pinned digest)"
     return 1
   fi
   local dest; dest="$(tool_cache_dir)/Python/$ver/x64"
   $SUDO mkdir -p "$dest"
-  case "$archive" in
-    https://*) curl -fsSL "$archive" | $SUDO tar -xz -C "$dest" ;;
-    *) $SUDO tar -xzf "$archive" -C "$dest" ;;
-  esac
+  install_toolcache_archive "$archive" "$sha" "$dest" || return 1
   $SUDO env "LD_LIBRARY_PATH=$dest/lib" "$dest/bin/python" -m ensurepip --upgrade
   $SUDO touch "$(tool_cache_dir)/Python/$ver/x64.complete"
 }
@@ -80,7 +115,8 @@ check_laptop_power() {
   [ "$(cat "$(power_conf)" 2>/dev/null)" = "$(logind_content)" ] \
     && ok "laptop: logind ignores the lid and idle" || gap "laptop: logind drop-in $(power_conf) missing or stale"
   [ "$(cat "$(dconf_conf)" 2>/dev/null)" = "$(dconf_content)" ] \
-    && ok "laptop: desktop power manager never sleeps" || gap "laptop: desktop power manager file $(dconf_conf) missing or stale"
+    && ok "laptop: desktop power manager never sleeps" \
+    || gap "laptop: desktop power manager file $(dconf_conf) missing or stale"
   for t in $(sleep_targets); do
     [ "$(systemctl is-enabled "$t" 2>/dev/null)" = masked ] \
       && ok "laptop: $t masked" || gap "laptop: $t is not masked"

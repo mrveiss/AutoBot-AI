@@ -186,7 +186,9 @@ jobs:
           # together so hook_suites_run_in_ci_test.py's root-set agreement stays true.
           # #23159: --cov targets come from the `testpaths` list of the repo-root ini (the one declared root list), not a
           # hand-kept second list that had drifted to two packages. The slm root is its own session (#13084).
-          read -ra COV <<< "$(python -I -c "import configparser as c; p = c.ConfigParser(); p.read('./pytest.ini', encoding='utf-8'); print(*['--cov=' + t for t in p[p.sections()[0]]['testpaths'].split() if (t == 'autobot-slm-backend') == False])")"
+          covs="$(python -I -c "import configparser as c; p = c.ConfigParser(); p.read('./pytest.ini', encoding='utf-8'); print(*['--cov=' + t for t in p[p.sections()[0]]['testpaths'].split() if (t == 'autobot-slm-backend') == False])")"
+          [ -n "$covs" ] || { echo "::error::no --cov targets were derived from pytest.ini"; exit 1; }
+          read -ra COV <<< "$covs"
           python -m pytest \
             autobot-backend autobot_shared autobot-tts-worker repo_tests tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit autobot-infrastructure/shared/tests libs plugins/core-plugins \
             -n auto --dist loadscope \
@@ -203,7 +205,9 @@ jobs:
         run: |
           # #23159: --cov targets come from the `testpaths` list of the repo-root ini (the one declared root list), not a
           # hand-kept second list that had drifted to two packages. The slm root is its own session (#13084).
-          read -ra COV <<< "$(python -I -c "import configparser as c; p = c.ConfigParser(); p.read('./pytest.ini', encoding='utf-8'); print(*['--cov=' + t for t in p[p.sections()[0]]['testpaths'].split() if (t == 'autobot-slm-backend') == True])")"
+          covs="$(python -I -c "import configparser as c; p = c.ConfigParser(); p.read('./pytest.ini', encoding='utf-8'); print(*['--cov=' + t for t in p[p.sections()[0]]['testpaths'].split() if (t == 'autobot-slm-backend') == True])")"
+          [ -n "$covs" ] || { echo "::error::no --cov targets were derived from pytest.ini"; exit 1; }
+          read -ra COV <<< "$covs"
           python -m pytest \
             autobot-slm-backend \
             -n auto --dist loadscope \
@@ -318,12 +322,19 @@ jobs:
   # #23159: the frontend lcov upload otherwise happens only inside ci.yml's frontend gate, which runs on stack and
   # pull-request commits and never on a commit of main (a push to main starts no CI, #22910), so the `frontend`
   # flag on main read 0. This job uploads it from the commit the nightly measures, next to the Python data.
+  #
+  # Only the nightly and a bare manual dispatch run it. A stack run is dispatched with a head SHA, and its frontend
+  # lcov already comes from ci.yml's frontend gate, so running here too would upload the `frontend` flag twice and
+  # leave `after_n_builds` (codecov.yml) counting three uploads for a commit that waits for two.
   frontend-coverage:
     name: frontend coverage
+    if: ${{ github.event_name == 'schedule' || inputs.head_sha == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096  # the same heap the frontend gate sets (_gate-frontend-test.yml)
     steps:
       - uses: actions/checkout@v7
       - name: Setup Node.js

@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""An old transcriber store is copied into the data dir only behind an approval (#23526, #17038)."""
+"""An old transcriber store is staged only behind an approval and takes effect at the next start (#23526)."""
 
+import logging
 import pathlib
+import re
 import sqlite3
 import types
 import uuid
@@ -13,9 +15,11 @@ import pytest
 
 from models.approval import ApprovalComment
 from services import transcriber_store_relocation_action as action
+from services import transcriber_store_transfer as transfer
 from services.audit.taxonomy import AuditAction
-from services.transcriber_store_transfer import StoreRelocationRefused, copy_store
+from services.transcriber_store_transfer import StoreRelocationRefused, apply_staged_store, stage_store
 from testkit.fake_async_session import FakeAsyncSession
+from transcriber import upload_security
 
 _BACKEND = pathlib.Path(__file__).resolve().parent.parent
 
@@ -43,6 +47,8 @@ def stores(tmp_path, monkeypatch):
     old, new = tmp_path / "data" / "transcriber", tmp_path / "state" / "transcriber"
     _make_old_store(old)
     monkeypatch.delenv("TRANSCRIBER_DATA_DIR", raising=False)
+    monkeypatch.delenv("AUTOBOT_TRANSCRIBER_DB_PATH", raising=False)
+    monkeypatch.setattr(upload_security, "_configured_upload_dir", lambda: "")
     monkeypatch.setattr(action, "transcriber_data_dir", lambda: new)
     paths = types.SimpleNamespace(resolve=lambda _rel: old)
     monkeypatch.setattr(action, "config", types.SimpleNamespace(path=paths))
@@ -84,29 +90,49 @@ def _write(path: pathlib.Path, data: bytes) -> None:
     path.write_bytes(data)
 
 
-def test_only_the_approved_handler_copies_a_store():
-    """``copy_store`` has one production caller: the post-approval handler."""
+def test_only_the_approved_handler_stages_a_store():
+    """``stage_store`` has one production caller: the post-approval handler."""
     callers = {
         p.name
         for p in _BACKEND.rglob("*.py")
-        if "copy_store(" in p.read_text(encoding="utf-8") and not p.name.endswith("_test.py")
+        if re.search(r"\bstage_store\b", p.read_text(encoding="utf-8")) and not p.name.endswith("_test.py")
     }
     assert callers == {"transcriber_store_transfer.py", "transcriber_store_relocation_action.py"}
 
 
+def _live_empty_store(new: pathlib.Path) -> None:
+    """What a running backend leaves at the new location: its empty database, nothing else."""
+    new.mkdir(parents=True)
+    conn = sqlite3.connect(str(new / "transcriber.db"))
+    conn.execute("CREATE TABLE recordings (id INTEGER PRIMARY KEY, filepath TEXT NOT NULL)")
+    conn.commit()
+    conn.close()
+
+
+def _staging(stores) -> pathlib.Path:
+    return stores.new.with_name("transcriber.relocating")
+
+
 @pytest.mark.asyncio
-async def test_an_approved_relocation_copies_rewrites_and_leaves_the_old_store(stores):
+async def test_an_approved_relocation_stages_verifies_and_does_not_swap(stores):
     before = _tree(stores.old)
+    _live_empty_store(stores.new)  # the running backend holds this one open
+    live_before = _tree(stores.new)
     session = FakeAsyncSession()
     await action.execute_transcriber_store_relocate(_approval(stores), session)
     assert _tree(stores.old) == before  # copied, never moved or deleted
-    assert _read(stores.new / "uploads" / "a.wav") == b"audio"
-    conn = sqlite3.connect(str(stores.new / "transcriber.db"))
+    assert _tree(stores.new) == live_before  # the live destination is not touched while the process runs
+    assert not stores.new.with_name("transcriber.unused-store").exists()
+    staging = _staging(stores)
+    assert (staging / ".relocation-staged").is_file() and _read(staging / "uploads" / "a.wav") == b"audio"
+    conn = sqlite3.connect(str(staging / "transcriber.db"))
     paths = sorted(r[0] for r in conn.execute("SELECT filepath FROM recordings"))
     conn.close()
     assert paths == ["/elsewhere/b.wav", str(stores.new / "uploads" / "a.wav")]
     assert [type(a) for a in session.added] == [ApprovalComment] and session.commits == 1
+    assert "next backend start" in session.added[0].body
     assert stores.audits[0][:2] == (AuditAction.TRANSCRIBER_STORE_RELOCATE.value, "success")
+    assert action.pending_relocation() is None  # staged: not proposed again while it waits for the restart
 
 
 @pytest.mark.asyncio
@@ -120,12 +146,111 @@ async def test_a_used_destination_is_refused_and_recorded(stores):
     assert len(session.added) == 1 and stores.audits[0][1] == "failed"
 
 
-def test_an_empty_store_the_backend_created_is_set_aside_not_deleted(stores):
-    stores.new.mkdir(parents=True)
+class _Boom(Exception):
+    """Not one of the failures the transfer names: still recorded, then re-raised."""
+
+
+@pytest.mark.asyncio
+async def test_an_unexpected_failure_is_recorded_then_reraised(stores, monkeypatch):
+    def _explode(_old, _new):
+        raise _Boom("disk gremlin")
+
+    monkeypatch.setattr(action, "stage_store", _explode)
+    session = FakeAsyncSession()
+    with pytest.raises(_Boom):
+        await action.execute_transcriber_store_relocate(_approval(stores), session)
+    assert len(session.added) == 1 and stores.audits[0][1] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_a_failing_comment_does_not_skip_the_audit(stores):
+    await action.execute_transcriber_store_relocate(
+        _approval(stores), FakeAsyncSession(commit_error=RuntimeError("commit failed"))
+    )
+    assert [a[1] for a in stores.audits] == ["success"]
+
+
+def test_an_explicit_location_means_nothing_is_pending(stores, monkeypatch):
+    assert action.pending_relocation() == (stores.old, stores.new)
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_DB_PATH", str(stores.new / "pinned.db"))
+    assert action.pending_relocation() is None
+    monkeypatch.delenv("AUTOBOT_TRANSCRIBER_DB_PATH")
+    monkeypatch.setattr(upload_security, "_configured_upload_dir", lambda: str(stores.new / "up"))
+    assert action.pending_relocation() is None
+
+
+def test_startup_puts_a_verified_staging_into_an_unused_destination(stores):
+    _live_empty_store(stores.new)
+    stage_store(stores.old, stores.new)
+    assert apply_staged_store(stores.new) is True
+    assert (stores.new / "uploads" / "a.wav").read_bytes() == b"audio"
+    assert (stores.new.with_name("transcriber.unused-store") / "transcriber.db").exists()  # set aside, not deleted
+    assert not _staging(stores).exists() and (stores.new / ".relocation-staged").is_file()
+    assert action.pending_relocation() is None  # a successful relocation is never proposed again
+
+
+def test_startup_refuses_when_the_destination_got_rows_after_staging(stores, caplog):
+    _live_empty_store(stores.new)
+    stage_store(stores.old, stores.new)
     conn = sqlite3.connect(str(stores.new / "transcriber.db"))
-    conn.execute("CREATE TABLE recordings (id INTEGER PRIMARY KEY, filepath TEXT NOT NULL)")
+    conn.execute("INSERT INTO recordings (filepath) VALUES ('/x.wav')")
     conn.commit()
     conn.close()
-    copy_store(stores.old, stores.new)
-    assert (stores.new / "uploads" / "a.wav").exists()
-    assert (stores.new.with_name("transcriber.unused-store") / "transcriber.db").exists()
+    before_new, before_staging = _tree(stores.new), _tree(_staging(stores))
+    with caplog.at_level(logging.ERROR):
+        assert apply_staged_store(stores.new) is False
+    assert _tree(stores.new) == before_new and _tree(_staging(stores)) == before_staging
+    assert str(stores.new) in caplog.text and str(_staging(stores)) in caplog.text
+
+
+def test_a_swap_that_fails_after_the_set_aside_puts_the_destination_back(stores, monkeypatch):
+    _live_empty_store(stores.new)
+    stage_store(stores.old, stores.new)
+    before_new = _tree(stores.new)
+    real_rename = pathlib.Path.rename
+
+    def _rename(self, target):
+        if self.name.endswith(transfer.STAGING_SUFFIX):
+            raise OSError("disk full")
+        return real_rename(self, target)
+
+    monkeypatch.setattr(pathlib.Path, "rename", _rename)
+    with pytest.raises(OSError):
+        apply_staged_store(stores.new)
+    assert _tree(stores.new) == before_new and not stores.new.with_name("transcriber.unused-store").exists()
+    assert (_staging(stores) / ".relocation-staged").is_file()  # still staged for the next start
+
+
+def test_a_crashed_half_built_staging_is_rebuilt_and_only_it_is_removed(stores):
+    staging = _staging(stores)
+    staging.mkdir(parents=True)
+    (staging / "partial.wav").write_bytes(b"half")  # no completion marker
+    before_old = _tree(stores.old)
+    stage_store(stores.old, stores.new)
+    assert not (staging / "partial.wav").exists() and (staging / ".relocation-staged").is_file()
+    assert _tree(stores.old) == before_old
+
+
+def test_a_verified_staging_is_not_staged_twice(stores):
+    stage_store(stores.old, stores.new)
+    with pytest.raises(StoreRelocationRefused, match="already staged"):
+        stage_store(stores.old, stores.new)
+
+
+def test_the_staged_database_holds_rows_that_were_only_in_the_wal(stores):
+    (stores.old / "transcriber.db").unlink()
+    live = sqlite3.connect(str(stores.old / "transcriber.db"))  # stays open: the WAL is never checkpointed
+    live.execute("PRAGMA journal_mode=WAL")
+    live.execute("PRAGMA wal_autocheckpoint=0")
+    live.execute("CREATE TABLE recordings (id INTEGER PRIMARY KEY, filepath TEXT NOT NULL)")
+    live.execute("INSERT INTO recordings (filepath) VALUES ('/wal-only.wav')")
+    live.commit()
+    try:
+        assert (stores.old / "transcriber.db-wal").stat().st_size > 0
+        stage_store(stores.old, stores.new)
+    finally:
+        live.close()
+    conn = sqlite3.connect(str(_staging(stores) / "transcriber.db"))
+    rows = [r[0] for r in conn.execute("SELECT filepath FROM recordings")]
+    conn.close()
+    assert rows == ["/wal-only.wav"]

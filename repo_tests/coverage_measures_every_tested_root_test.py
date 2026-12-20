@@ -45,3 +45,27 @@ def test_after_n_builds_equals_the_upload_count() -> None:
 def test_frontend_lcov_uploads_from_the_nightly() -> None:
     assert "flags: frontend" in _COVERAGE
     assert "npm run test:coverage" in _COVERAGE
+
+
+def _job(name: str) -> str:
+    """The text of one top-level job of coverage.yml."""
+    return re.search(rf"^  {re.escape(name)}:\n(.*?)(?=^  [\w-]+:\n|\Z)", _COVERAGE, re.S | re.M)[1]
+
+
+def test_frontend_coverage_runs_only_on_the_nightly_and_a_bare_manual_dispatch() -> None:
+    """A stack run (dispatched with a head SHA) gets its frontend upload from ci.yml; a second one would make three."""
+    condition = re.search(r"^    if: (.+)$", _job("frontend-coverage"), re.M)[1]
+    assert "github.event_name == 'schedule'" in condition and "inputs.head_sha == ''" in condition
+
+
+def test_frontend_coverage_gets_the_frontend_gates_node_heap() -> None:
+    gate = (_ROOT / ".github" / "workflows" / "_gate-frontend-test.yml").read_text(encoding="utf-8")
+    heap = re.search(r"NODE_OPTIONS:\s*(--max-old-space-size=\d+)", gate)[1]
+    assert f"NODE_OPTIONS: {heap}" in _job("frontend-coverage")
+
+
+def test_a_failing_cov_target_derivation_fails_the_step_instead_of_being_hidden() -> None:
+    """``read <<< "$(python ...)"`` swallows python's exit status; the derivation is assigned first."""
+    assert not re.search(r'read -ra COV <<< "\$\(', _COVERAGE)
+    assert len(re.findall(r'^\s+covs="\$\(python -I -c', _COVERAGE, re.M)) == 2
+    assert len(re.findall(r'\[ -n "\$covs" \]', _COVERAGE)) == 2

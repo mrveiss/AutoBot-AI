@@ -84,6 +84,13 @@ apply_unit() {
     key="${line%%=*}"
     file_has_line "$dir/.env" "$line" && continue
     { grep -v "^${key}=" "$dir/.env" 2>/dev/null || true; echo "$line"; } | $SUDO tee "$dir/.env.new" >/dev/null
+    # The rewrite keeps the runner's own owner and mode (the runner user reads this file), never root's.
+    if [ -e "$dir/.env" ]; then
+      $SUDO chown --reference="$dir/.env" "$dir/.env.new"
+      $SUDO chmod --reference="$dir/.env" "$dir/.env.new"
+    else
+      $SUDO chown --reference="$dir" "$dir/.env.new"
+    fi
     $SUDO mv "$dir/.env.new" "$dir/.env"
   done < <(env_pairs)
 }

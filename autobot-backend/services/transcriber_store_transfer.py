@@ -2,28 +2,37 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The filesystem and SQLite work of an approved transcriber-store relocation (#23526, #17038).
+"""The filesystem and SQLite work of a transcriber-store relocation (#23526, #17038).
 
-Only ``services.transcriber_store_relocation_action`` calls :func:`copy_store`, and only after a human
-approved. The old store is COPIED, never moved or deleted: the copy is staged beside the destination,
-checked, has its recording paths rewritten, and only then takes the destination's place. Deleting the old
-store is a separate approved gate.
+A relocation never swaps a store inside a running process: the backend holds the destination's database open,
+so an approved request only STAGES a verified copy beside it (:func:`stage_store`), and the next backend start
+puts it in place BEFORE opening anything (:func:`apply_staged_store`). The old store is COPIED, never moved or
+deleted, and an empty destination is set aside by rename, never removed. Deleting the old store is a separate
+approved gate.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
+from autobot_shared.logging_manager import get_logger
 from transcriber.upload_security import TRANSCRIBER_DB_NAME
+
+logger = get_logger(__name__)
 
 STAGING_SUFFIX = ".relocating"
 #: Where an empty, never-used destination store is set aside (renamed, not deleted) when the copy takes its place.
 UNUSED_SUFFIX = ".unused-store"
+#: Written last into a staging copy; its presence means the copy was verified. It stays in the placed store.
+STAGED_MARKER = ".relocation-staged"
 _DB_FILES = frozenset({TRANSCRIBER_DB_NAME, f"{TRANSCRIBER_DB_NAME}-wal", f"{TRANSCRIBER_DB_NAME}-shm"})
+#: Not copied file-by-file: the database comes through the sqlite backup API, which folds the WAL in.
+_NOT_COPIED_AT_TOP = _DB_FILES | {f"{TRANSCRIBER_DB_NAME}-journal"}
 _USER_TABLES = ("recordings", "projects")
 
 
@@ -37,21 +46,42 @@ class CopyOutcome:
     recordings_rewritten: int
 
 
+def staging_path(new: Path) -> Path:
+    """Where the verified copy waits for the next backend start."""
+    return new.with_name(new.name + STAGING_SUFFIX)
+
+
+def aside_path(new: Path) -> Path:
+    """Where the empty destination store is set aside when the staged copy takes its place."""
+    return new.with_name(new.name + UNUSED_SUFFIX)
+
+
+def is_staged(new: Path) -> bool:
+    """True when a verified copy (the completion marker is present) waits beside *new*."""
+    return (staging_path(new) / STAGED_MARKER).is_file()
+
+
 def _db_has_rows(db_file: Path) -> bool:
     """Whether the destination DB holds any recording or project (a missing table or file means none)."""
     if not db_file.exists():
         return False
-    conn = sqlite3.connect(f"{db_file.as_uri()}?mode=ro", uri=True)
+    return any(_row_counts(db_file).values())
+
+
+def _row_counts(db_file: Path) -> dict[str, int]:
+    """Rows per user table; a table that does not exist counts as zero."""
+    conn = sqlite3.connect(str(db_file))
+    counts: dict[str, int] = {}
     try:
+        conn.execute("PRAGMA query_only=ON")  # read-only by intent; a plain open also works on a WAL database
         for table in _USER_TABLES:
             try:
-                if conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():  # nosec B608 -- fixed names
-                    return True
+                counts[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # nosec B608 -- fixed names
             except sqlite3.OperationalError:
-                continue  # no such table: the store was never used
+                counts[table] = 0  # no such table: the store was never used
     finally:
         conn.close()
-    return False
+    return counts
 
 
 def destination_is_unused(new: Path) -> bool:
@@ -88,35 +118,110 @@ def _rewrite_prefix(db_file: Path, old: Path, new: Path) -> int:
         conn.close()
 
 
+def _backup_db(source: Path, target: Path) -> None:
+    """A consistent copy of the database through the sqlite backup API: rows still only in the WAL come along."""
+    src = sqlite3.connect(str(source))
+    dst = sqlite3.connect(str(target))
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+
+
+def _skip_database_files(old: Path):
+    """``copytree`` ignore: the top-level database files are copied by :func:`_backup_db`, not byte for byte."""
+
+    def _ignore(directory: str, names: list[str]) -> list[str]:
+        return [n for n in names if n in _NOT_COPIED_AT_TOP] if Path(directory) == old else []
+
+    return _ignore
+
+
 def _stage(old: Path, staging: Path, new: Path) -> CopyOutcome:
-    shutil.copytree(old, staging, symlinks=True)  # includes the -wal and -shm files
+    shutil.copytree(old, staging, symlinks=True, ignore=_skip_database_files(old))
+    staged_db = staging / TRANSCRIBER_DB_NAME
+    _backup_db(old / TRANSCRIBER_DB_NAME, staged_db)
+    _check_integrity(staged_db)
+    rewritten = _rewrite_prefix(staged_db, old, new)
+    _check_integrity(staged_db)
+    counts, source_counts = _row_counts(staged_db), _row_counts(old / TRANSCRIBER_DB_NAME)
+    if counts != source_counts:
+        raise StoreRelocationRefused(f"the copy holds {counts} rows but the old store holds {source_counts}")
     copied = sum(1 for p in staging.rglob("*") if p.is_file())
-    _check_integrity(staging / TRANSCRIBER_DB_NAME)
-    rewritten = _rewrite_prefix(staging / TRANSCRIBER_DB_NAME, old, new)
-    _check_integrity(staging / TRANSCRIBER_DB_NAME)
+    (staging / STAGED_MARKER).write_text(json.dumps(counts), encoding="utf-8")  # last: the copy is complete
     return CopyOutcome(copied, rewritten)
 
 
-def _refuse_if_blocked(old: Path, new: Path, staging: Path, aside: Path) -> None:
+def _refuse_if_blocked(old: Path, new: Path) -> None:
     if not (old / TRANSCRIBER_DB_NAME).is_file():
         raise StoreRelocationRefused("the old store has no transcriber database")
     if not destination_is_unused(new):
         raise StoreRelocationRefused("the new location already holds a used transcriber store")
-    if staging.exists() or aside.exists():
-        raise StoreRelocationRefused("a staging copy or a set-aside store is already present; resolve it first")
+    if is_staged(new):
+        raise StoreRelocationRefused("a verified copy is already staged; it takes effect at the next backend start")
+    if aside_path(new).exists():
+        raise StoreRelocationRefused("a set-aside store is already present; resolve it first")
 
 
-def copy_store(old: Path, new: Path) -> CopyOutcome:
-    """Copy *old* to *new*, rewrite recording paths, verify; never touch *old*. Raises ``StoreRelocationRefused``."""
-    staging = new.with_name(new.name + STAGING_SUFFIX)
-    aside = new.with_name(new.name + UNUSED_SUFFIX)
-    _refuse_if_blocked(old, new, staging, aside)
+def stage_store(old: Path, new: Path) -> CopyOutcome:
+    """Stage a verified copy of *old* beside *new*; never touches *old* or *new*. Raises ``StoreRelocationRefused``.
+
+    A staging directory without the completion marker is a crashed earlier attempt: it is our own copy, so it is
+    removed (only it) and the copy is made again.
+    """
+    staging = staging_path(new)
+    _refuse_if_blocked(old, new)
+    if staging.exists():
+        shutil.rmtree(staging)  # incomplete (no marker): our own half-built copy, never the old store
     try:
-        outcome = _stage(old, staging, new)
-        if new.exists():
-            new.rename(aside)  # an empty store the backend created; renamed, not deleted
-        staging.rename(new)
+        return _stage(old, staging, new)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)  # our own half-built copy; the old store is untouched
         raise
-    return outcome
+
+
+def _verify_staged(staging: Path) -> None:
+    """The staged database passes its integrity check and still holds the row counts the marker recorded."""
+    staged_db = staging / TRANSCRIBER_DB_NAME
+    _check_integrity(staged_db)
+    recorded = json.loads((staging / STAGED_MARKER).read_text(encoding="utf-8"))
+    if _row_counts(staged_db) != recorded:
+        raise StoreRelocationRefused("the staged database no longer matches the counts recorded when it was staged")
+
+
+def _swap_into_place(staging: Path, new: Path, aside: Path) -> None:
+    """Rename the empty destination aside, then the staged copy into its place; undo the first on failure."""
+    moved_aside = False
+    try:
+        if new.exists():
+            new.rename(aside)  # an empty store the backend created; renamed, not deleted
+            moved_aside = True
+        staging.rename(new)
+    except BaseException:
+        if moved_aside and not new.exists():
+            aside.rename(new)  # the swap failed half way: put the destination back as it was
+        raise
+
+
+def apply_staged_store(new: Path) -> bool:
+    """At backend start, BEFORE the store is opened: put a verified staged copy into an unused destination.
+
+    Returns True when the copy now sits at *new*. When the destination was used after staging, both directories
+    are left untouched and the error names both paths, so the proposal can be raised again (no data is lost).
+    """
+    staging, aside = staging_path(new), aside_path(new)
+    if not is_staged(new):
+        return False
+    if not destination_is_unused(new) or (new.exists() and aside.exists()):
+        logger.error(
+            "A staged transcriber store at %s was NOT applied: the destination %s was used after staging "
+            "or a set-aside store is in the way. Both are left untouched; propose the relocation again (#23526)",
+            staging,
+            new,
+        )
+        return False
+    _verify_staged(staging)
+    _swap_into_place(staging, new, aside)
+    logger.warning("Applied the staged transcriber store: %s is now in place at %s (#23526)", staging.name, new)
+    return True

@@ -9,9 +9,12 @@ real machine.
 
 from __future__ import annotations
 
+import hashlib
+import io
 import os
 import stat
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -134,3 +137,70 @@ def test_a_stale_dropin_is_reported(host: dict[str, str]) -> None:
 def test_a_missing_mode_is_a_usage_error(host: dict[str, str]) -> None:
     assert _run(host).returncode == 2
     assert os.access(_SCRIPT, os.X_OK)
+
+
+_VERSION = "3.14.0"
+
+
+def _toolcache_archive(tmp_path: Path) -> tuple[Path, str]:
+    """A python-versions style tarball holding a working stub interpreter, and its SHA-256."""
+    body = b"#!/usr/bin/env bash\nexit 0\n"
+    archive = tmp_path / "python.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        info = tarfile.TarInfo("bin/python")
+        info.size, info.mode = len(body), 0o755
+        tar.addfile(info, io.BytesIO(body))
+    return archive, hashlib.sha256(archive.read_bytes()).hexdigest()
+
+
+def _x64(env: dict[str, str]) -> Path:
+    return Path(env["RUNNER_TOOL_CACHE_DIR"]) / "Python" / _VERSION / "x64"
+
+
+def _with_archive(host: dict[str, str], archive: Path, sha: str | None) -> dict[str, str]:
+    env = dict(host, RUNNER_TOOLCACHE_PYTHON_ARCHIVE=str(archive), RUNNER_TOOLCACHE_PYTHON_VERSION=_VERSION)
+    if sha is not None:
+        env["RUNNER_TOOLCACHE_PYTHON_SHA256"] = sha
+    return env
+
+
+def test_apply_refuses_an_archive_without_a_pinned_digest(host: dict[str, str], tmp_path: Path) -> None:
+    archive, _sha = _toolcache_archive(tmp_path)
+    result = _run(_with_archive(host, archive, None), "--apply")
+    assert result.returncode != 0 and "RUNNER_TOOLCACHE_PYTHON_SHA256" in result.stdout
+    assert not _x64(host).exists()
+
+
+def test_apply_never_extracts_an_archive_whose_digest_differs(host: dict[str, str], tmp_path: Path) -> None:
+    archive, sha = _toolcache_archive(tmp_path)
+    result = _run(_with_archive(host, archive, "0" * len(sha)), "--apply")
+    assert result.returncode != 0 and "does not match" in result.stdout
+    assert not (_x64(host) / "bin" / "python").exists()
+
+
+def test_apply_installs_an_archive_that_matches_its_pinned_digest(host: dict[str, str], tmp_path: Path) -> None:
+    archive, sha = _toolcache_archive(tmp_path)
+    result = _run(_with_archive(host, archive, sha.upper()), "--apply")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (_x64(host) / "bin" / "python").is_file()
+    assert (_x64(host).parent / "x64.complete").exists()
+
+
+def test_a_tool_cache_python_that_cannot_import_pip_is_reinstalled(host: dict[str, str], tmp_path: Path) -> None:
+    broken = _x64(host) / "bin"
+    broken.mkdir(parents=True)
+    _write_stub(broken / "python", "exit 1\n")  # `import pip` fails: the OS libpython shadows the bundled one
+    archive, sha = _toolcache_archive(tmp_path)
+    result = _run(_with_archive(host, archive, sha), "--apply")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "exit 1" not in (broken / "python").read_text(encoding="utf-8")
+
+
+def test_the_runner_env_keeps_its_mode_after_the_rewrite(host: dict[str, str]) -> None:
+    _add_toolcache_python(host)
+    env_file = Path(host["FAKE_RUNNER_DIR"]) / ".env"
+    env_file.write_text("KEEP=1\n", encoding="utf-8")
+    env_file.chmod(0o640)
+    assert _run(host, "--apply").returncode == 0
+    assert stat.S_IMODE(env_file.stat().st_mode) == 0o640
+    assert "KEEP=1" in env_file.read_text(encoding="utf-8")

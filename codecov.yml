@@ -39,10 +39,13 @@ coverage:
         target: 70%
         informational: true
 
-# The nightly uploads twice per commit: the recombined Python report (unittests flag) and the
-# frontend lcov (frontend flag), #23159. Without this, Codecov can post a partial report as soon as the
-# first upload lands and then revise it, which reads as a coverage drop that never happened. The number
-# is the count of codecov-action steps in coverage.yml (pinned by repo_tests/coverage_uploads_match_codecov_test.py).
+# Every measured commit gets two uploads: the recombined Python report (unittests flag, from coverage.yml) and
+# the frontend lcov (frontend flag), #23159. On the nightly and a bare manual dispatch both come from coverage.yml;
+# on a stack run the frontend one comes from ci.yml's frontend gate, because coverage.yml's `frontend-coverage`
+# job only runs when no head SHA was dispatched. Without this, Codecov can post a partial report as soon as the
+# first upload lands and then revise it, which reads as a coverage drop that never happened. The number is the
+# count of codecov-action steps in coverage.yml (pinned by
+# repo_tests/coverage_measures_every_tested_root_test.py, which also pins the `frontend-coverage` condition).
 codecov:
   notify:
     after_n_builds: 2

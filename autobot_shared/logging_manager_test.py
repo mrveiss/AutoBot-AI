@@ -89,12 +89,23 @@ def test_an_absent_config_manager_falls_back_silently(monkeypatch, caplog, confi
     assert not _warnings(caplog)
 
 
-def test_any_other_import_error_falls_back_but_warns_naming_the_issue(monkeypatch, caplog):
+_CPYTHON_CYCLE = (
+    "cannot import name 'config_manager' from partially initialized module 'config' "
+    "(most likely due to a circular import) (/opt/x/config/__init__.py)"
+)
+
+
+@pytest.mark.parametrize(
+    ("message", "failing_module"),
+    [(_CPYTHON_CYCLE, "config"), ("partially initialized module", "autobot_shared.ssot_config")],
+    ids=["real-cpython-cycle-in-config", "cycle-in-another-module"],
+)
+def test_any_other_import_error_falls_back_but_warns_naming_the_issue(monkeypatch, caplog, message, failing_module):
     """A failure INSIDE ``config`` (an import cycle) is a real fault: fall back, but never silently (#23026)."""
 
     class _Cyclic(types.ModuleType):
         def __getattr__(self, name):
-            raise ImportError("partially initialized module", name="autobot_shared.ssot_config")
+            raise ImportError(message, name=failing_module)
 
     monkeypatch.setitem(sys.modules, "config", _Cyclic("config"))
     with caplog.at_level(logging.WARNING, logger="autobot_shared.logging_manager"):
