@@ -136,11 +136,11 @@
           </div>
           <div class="source-scores">
             <div v-if="checkResult.virustotal_score !== null" class="source-score">
-              <span class="source-name">VirusTotal:</span>
+              <span class="source-name">{{ t('security.threatDashboard.virusTotal') }}:</span>
               <span class="source-value">{{ (checkResult.virustotal_score * 100).toFixed(0) }}%</span>
             </div>
             <div v-if="checkResult.urlvoid_score !== null" class="source-score">
-              <span class="source-name">URLVoid:</span>
+              <span class="source-name">{{ t('security.threatDashboard.urlVoid') }}:</span>
               <span class="source-value">{{ (checkResult.urlvoid_score * 100).toFixed(0) }}%</span>
             </div>
             <div class="source-score">

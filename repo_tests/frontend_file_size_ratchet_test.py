@@ -52,7 +52,7 @@ PRE_COMMIT_CONFIG = REPO_ROOT / ".pre-commit-config.yaml"
 #: nothing outside .ts/.vue" and "the gate never looked outside .ts/.vue" are
 #: the same observation (MEASUREMENT_DISCIPLINE.md).
 _UNCOVERED_OVERSIZED: dict[str, int] = {
-    "autobot-frontend/src/config/AppConfig.js": 612,
+    "autobot-frontend/src/config/AppConfig.js": 611,  # #23392: -1 net (a VNC import paid by a doc collapse)
 }
 
 #: Suffixes the uncovered-population sweep enumerates. Everything a frontend

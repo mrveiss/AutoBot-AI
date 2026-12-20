@@ -70,7 +70,7 @@ from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.release_info import read_release
 from autobot_shared.secret_redaction import redact_mapping
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_ssh import effective_ssh_port
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from autobot_shared.time_utils import utc_timestamp
 from config import settings
 from models.database import CodeStatus
@@ -2919,7 +2919,7 @@ async def _fetch_code_source_connection_info(
 
             return (
                 source_node.ip_address,
-                source_node.ssh_user or "autobot",
+                effective_ssh_user(source_node.ssh_user),
                 source.repo_path,
             )
     except Exception as db_err:
@@ -3620,7 +3620,7 @@ def _build_fleet_sync_job_from_nodes(nodes: List[Node], request: FleetSyncReques
             node_id=node.node_id,
             hostname=node.hostname,
             ip_address=node.ip_address,
-            ssh_user=node.ssh_user or "autobot",
+            ssh_user=effective_ssh_user(node.ssh_user),
             ssh_port=effective_ssh_port(node.ssh_port),
         )
     return job
@@ -4069,7 +4069,7 @@ def _create_fleet_sync_job(nodes: List[Node], schedule: UpdateSchedule) -> Fleet
             node_id=node.node_id,
             hostname=node.hostname,
             ip_address=node.ip_address,
-            ssh_user=node.ssh_user or "autobot",
+            ssh_user=effective_ssh_user(node.ssh_user),
             ssh_port=effective_ssh_port(node.ssh_port),
         )
 

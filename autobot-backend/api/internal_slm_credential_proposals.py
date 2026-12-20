@@ -42,6 +42,7 @@ from autobot_shared.slm_credential_actions import (
     ACTIONS,
     INTERNAL_KEY_REALIGN,
     SLM_SECRET_MIGRATE,
+    SLM_SECRET_REMOTE_COPY_REMOVE,
     SPLIT_DEPLOYMENT_MESSAGE,
     SSH_PASSWORD_DELETE,
     SlmApprovalAction,
@@ -65,6 +66,7 @@ from services.slm_credential_texts import (
     record_realign_step,
 )
 from services.slm_internal_key_realign_action import register_internal_key_realign_action
+from services.slm_remote_copy_action import register_remote_copy_remove_action
 from services.slm_secret_migrate_action import register_secret_migrate_action
 from services.slm_ssh_password_action import register_ssh_password_action
 
@@ -78,12 +80,16 @@ SLM_CALLER = "slm-credential-actions"
 # service_opt_in (#16333); without it get_current_user refuses the key and nothing could be proposed or claimed.
 _NOT_RECORDED = "the step could not be recorded; try again"
 
+#: The actions this route files with key NAMES (#22630, #23199); pinned to ``KEYED_ACTIONS`` by its test.
+KEYED = (SLM_SECRET_MIGRATE, SLM_SECRET_REMOTE_COPY_REMOVE)
+
 router = APIRouter(prefix="/internal/slm", dependencies=[Depends(require_internal_api_key), Depends(get_current_user)])
 
 # Registered at this router's import time so the executors exist before any approve().
 register_ssh_password_action()
 register_internal_key_realign_action()
 register_secret_migrate_action()
+register_remote_copy_remove_action()
 
 
 async def _open_approval(service: ApprovalGateService, action: SlmApprovalAction, node_id: str) -> Approval | None:
@@ -140,12 +146,12 @@ async def _create_proposal(
 
 
 def _migration_keys(action: SlmApprovalAction, body: CredentialProposal) -> list[str] | None:
-    """The key NAMES a proposal carries: only a migration's; any other action ignores caller-sent names."""
-    return sorted(set(body.keys)) if action is SLM_SECRET_MIGRATE and body.keys else None
+    """The key NAMES a proposal carries: only a keyed action's; any other action ignores caller-sent names."""
+    return sorted(set(body.keys)) if action in KEYED and body.keys else None
 
 
 def _proposal_context(action: SlmApprovalAction, body: CredentialProposal) -> dict:
-    """The approval's context; a migration also carries the key NAMES it covers (never values)."""
+    """The approval's context; a keyed action also carries the key NAMES it covers (never values)."""
     context = {"action": action.name, "node_id": body.node_id, "credential_kind": action.credential_kind}
     keys = _migration_keys(action, body)
     if keys:

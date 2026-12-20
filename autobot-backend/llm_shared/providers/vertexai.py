@@ -320,32 +320,32 @@ class VertexAIProvider(BaseProvider):
                 )
         return content, tool_calls
 
+    @staticmethod
+    def _claude_call_kwargs(request: LLMRequest, model_name: str) -> Dict[str, Any]:
+        """The one Claude-on-Vertex request body, for create() and stream() alike (#23416: no second builder)."""
+        system_content, chat_messages = split_system_and_chat(request.messages)
+        kwargs: Dict[str, Any] = {
+            "model": model_name,
+            "max_tokens": request.max_tokens or 4096,
+            "messages": chat_messages,
+            "temperature": request.temperature,
+        }
+        if system_content:
+            kwargs["system"] = system_content
+        api_kwargs: Dict[str, Any] = request.metadata.get("api_kwargs") or {}
+        for key, value in api_kwargs.items():
+            if key not in {"preserve_reasoning", "extra_headers", "betas"}:
+                kwargs[key] = value
+        # #15016: anthropic>=1.0 dropped temperature/top_p/top_k from messages.create()/stream(); extra_body instead.
+        return sorted_for_cache(_route_sampling_kwargs(kwargs))
+
     async def _claude_chat_completion(self, request: LLMRequest) -> LLMResponse:
         """Non-streaming Claude-on-Vertex completion via AnthropicVertex."""
         model_name = request.model_name or self._get_setting("default_model", _DEFAULT_MODEL)
         start = time.time()
         try:
             client = self._ensure_anthropic_vertex_client()
-            system_content, chat_messages = split_system_and_chat(request.messages)
-
-            kwargs: Dict[str, Any] = {
-                "model": model_name,
-                "max_tokens": request.max_tokens or 4096,
-                "messages": chat_messages,
-                "temperature": request.temperature,
-            }
-            if system_content:
-                kwargs["system"] = system_content
-
-            api_kwargs: Dict[str, Any] = request.metadata.get("api_kwargs") or {}
-            for key, value in api_kwargs.items():
-                if key not in {"preserve_reasoning", "extra_headers", "betas"}:
-                    kwargs[key] = value
-            # #15016: anthropic>=1.0 dropped temperature/top_p/top_k from
-            # messages.create() -- route them through extra_body instead.
-            kwargs = _route_sampling_kwargs(kwargs)
-
-            call_kwargs = sorted_for_cache(kwargs)
+            call_kwargs = self._claude_call_kwargs(request, model_name)
             response = await client.messages.create(**call_kwargs)
 
             content, tool_calls = self._parse_claude_blocks(response.content)
@@ -388,27 +388,7 @@ class VertexAIProvider(BaseProvider):
         """Streaming Claude-on-Vertex completion via AnthropicVertex."""
         model_name = request.model_name or self._get_setting("default_model", _DEFAULT_MODEL)
         client = self._ensure_anthropic_vertex_client()
-        system_content, chat_messages = split_system_and_chat(request.messages)
-
-        kwargs: Dict[str, Any] = {
-            "model": model_name,
-            "max_tokens": request.max_tokens or 4096,
-            "messages": chat_messages,
-            "temperature": request.temperature,
-        }
-        if system_content:
-            kwargs["system"] = system_content
-
-        api_kwargs: Dict[str, Any] = request.metadata.get("api_kwargs") or {}
-        for key, value in api_kwargs.items():
-            if key not in {"preserve_reasoning", "extra_headers", "betas"}:
-                kwargs[key] = value
-        # #15016: anthropic>=1.0 dropped temperature/top_p/top_k from
-        # messages.stream() -- route them through extra_body instead.
-        kwargs = _route_sampling_kwargs(kwargs)
-
-        call_kwargs = sorted_for_cache(kwargs)
-        async with client.messages.stream(**call_kwargs) as stream:
+        async with client.messages.stream(**self._claude_call_kwargs(request, model_name)) as stream:
             async for text in stream.text_stream:
                 yield text
 

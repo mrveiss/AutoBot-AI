@@ -103,6 +103,10 @@ MIGRATIONS = [
     "assign_vnc_role_to_desktop_node",
     # Issue #22277: the connected self-model (entities + append-only history).
     "add_self_model_tables",
+    # Issue #23200: main-backend key copies a committed save asked to delete, retried until gone.
+    "add_pending_backend_copy_deletes_table",
+    # Issue #23199: deleted keys whose possible main-backend copy must never be read again.
+    "add_backend_copy_tombstones_table",
 ]
 
 

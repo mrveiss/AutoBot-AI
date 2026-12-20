@@ -6,9 +6,10 @@
 
 ``services/slm_vault.py`` seals every value with ``autobot_shared.secrets_envelope`` and reaches its rows
 only through ``_find`` / ``_list`` / ``_add`` / ``_remove`` / ``_scoped``. ``install`` loads the real
-module, replaces just those five and the audit writer, and returns a :class:`Double`: what a test reads
-back is what the vault would store (sealed JSON, by key name) and what it audited. Nothing here fakes the
-crypto, so a test that sets a key, rotates it and reads it back proves the envelope round trip.
+module, replaces just those five and the audit writer (and records the rotation lock), and returns a
+:class:`Double`: what a test reads back is what the vault would store (sealed JSON, by key name) and what it
+audited. Nothing here fakes the crypto, so a test that sets a key, rotates it and reads it back proves
+the envelope round trip.
 
 Shared by the per-surface tests (system secrets route, LLM keys, SSO secrets); ``tests/conftest.py`` puts
 ``tests/`` on ``sys.path`` (the importlib import mode adds none), so a test file imports this by name.
@@ -73,6 +74,9 @@ class Double:
         self.rows: dict[str, Row] = {}
         self.audit: list[dict] = []
         self.audit_fails = False
+        self.locks: list[tuple[str, bool]] = []  # (what, exclusive): the rotation advisory locks taken
+        self.name_locks: list[str] = []  # the names whose stage/save/promote advisory lock was taken
+        self.rotation = None  # the loaded ``services.slm_vault_rotation`` (set by ``install``)
 
     def names(self) -> list[str]:
         return sorted(self.rows)
@@ -142,6 +146,37 @@ def _load_module():
     return module
 
 
+def _load_rotation(monkeypatch, double: Double) -> None:
+    """Load ``services.slm_vault_rotation`` (it imports the loaded vault) and record its advisory lock, which is SQL."""
+    spec = importlib.util.spec_from_file_location(
+        "services.slm_vault_rotation", _BACKEND / "services" / "slm_vault_rotation.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "services.slm_vault_rotation", module)
+    spec.loader.exec_module(module)
+
+    async def lock_rotation(_db, *, exclusive):
+        double.locks.append(("rotation", exclusive))
+
+    async def serialise_name(_db, name):
+        double.name_locks.append(name.removesuffix(":pending"))
+
+    monkeypatch.setattr(module, "_lock_rotation", lock_rotation)
+    monkeypatch.setattr(module, "serialise_name", serialise_name)
+    double.rotation = module
+
+
+def _load_pending(monkeypatch) -> object:
+    """Load ``services.slm_vault_pending`` (the staged-value half of the vault; it imports the loaded vault)."""
+    spec = importlib.util.spec_from_file_location(
+        "services.slm_vault_pending", _BACKEND / "services" / "slm_vault_pending.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "services.slm_vault_pending", module)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _patch_rows(monkeypatch, double: Double) -> None:
     module = double.module
 
@@ -149,7 +184,8 @@ def _patch_rows(monkeypatch, double: Double) -> None:
         return double.rows.get(name)
 
     async def list_(_db):
-        return [double.rows[n] for n in sorted(double.rows)]
+        # like the real _list: the rotation marker is a row with no secret, never listed
+        return [double.rows[n] for n in sorted(double.rows) if n != double.module.ROTATION_MARKER]
 
     def add(_db, row):
         row.id = len(double.rows) + 1
@@ -172,7 +208,8 @@ def _patch_rows(monkeypatch, double: Double) -> None:
                 double.rows.update(before)
             raise
 
-    for name, fn in (("_find", find), ("_list", list_), ("_add", add), ("_remove", remove), ("_scoped", scoped)):
+    seams = (("_find", find), ("_list", list_), ("_add", add), ("_remove", remove), ("_scoped", scoped))
+    for name, fn in seams:
         monkeypatch.setattr(module, name, fn)
 
 
@@ -225,6 +262,9 @@ def install(monkeypatch, *consumers) -> Double:
     package = sys.modules.get("services") or types.ModuleType("services")
     monkeypatch.setitem(sys.modules, "services", package)
     monkeypatch.setattr(package, "slm_vault", module, raising=False)
+    _load_rotation(monkeypatch, double)
+    monkeypatch.setattr(package, "slm_vault_rotation", double.rotation, raising=False)
+    monkeypatch.setattr(package, "slm_vault_pending", _load_pending(monkeypatch), raising=False)
     _bind_consumers(monkeypatch, module, consumers)
     # A consumer loaded earlier holds the client that was live then, not necessarily the one in sys.modules now.
     for consumer in (*(sys.modules.get(name) for name in _CONSUMERS), *consumers):
@@ -232,3 +272,21 @@ def install(monkeypatch, *consumers) -> Double:
         if held is not None:
             _complete_held_client(held)
     return double
+
+
+async def mark_rotation_unmoved(vault, new_root: str) -> None:
+    """Put a rotation marker that records no move (the key it names, no ``moved`` flag) into the vault's rows.
+
+    The one shape both ``slm_vault_rotation_test`` and ``test_apply_secrets`` need for "a rotation is marked, nothing
+    has moved yet": abort lifts it, finish ends it. ``_mark_rotation(..., moving=True)`` would also set ``moved``.
+    """
+    target = vault.rotation._kek_fingerprint(vault.rotation._new_kek(new_root))
+    marker = vault.module.SlmVaultSecret(
+        secret_id="marker-id",
+        name=vault.module.ROTATION_MARKER,
+        secret_type=vault.module.MARKER_TYPE,
+        sealed_value={vault.rotation.TARGET_KEY: target},
+        wrapped_dek={},
+    )
+    async with vault.module._scoped(None) as session:
+        vault.module._add(session, marker)

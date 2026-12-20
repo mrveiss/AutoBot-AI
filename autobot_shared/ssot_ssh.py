@@ -61,3 +61,13 @@ def _default_ssh_port() -> int:
 def effective_ssh_port(node_port: int | str | None = None) -> int:
     """The node's own SSH port, or the configured default when it is unset or 0 (#22391)."""
     return int(node_port) if node_port else _default_ssh_port()
+
+
+@lru_cache(maxsize=1)
+def _default_ssh_user() -> str:
+    return SSHIdentitySettings().ssh_user
+
+
+def effective_ssh_user(node_user: str | None = None) -> str:
+    """The node's own SSH login user, or the configured default when it is unset or empty (#22391)."""
+    return node_user or _default_ssh_user()

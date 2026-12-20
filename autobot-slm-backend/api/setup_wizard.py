@@ -26,7 +26,7 @@ from api.websocket import ws_manager
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.role_group_ownership import split_node_role_rows, warn_stale_detected_roles, withhold_unowned_groups
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT, effective_ssh_user
 from config import settings
 from services.auth import get_current_user
 from services.database import db_service
@@ -337,7 +337,7 @@ def _build_host_entries(
     for node in db_nodes:
         host_vars: dict = {
             "ansible_host": node.ip_address,
-            "ansible_user": node.ssh_user or "autobot",
+            "ansible_user": effective_ssh_user(node.ssh_user),
             "slm_node_id": node.node_id,
         }
         if node.ip_address in local_ips:
@@ -759,7 +759,7 @@ async def _check_node_reachability(inventory_path: Path) -> dict[str, bool]:
             )
         ).expanduser()
     )
-    default_user = all_vars.get("ansible_user", "autobot")
+    default_user = all_vars.get("ansible_user", effective_ssh_user())
 
     hosts: dict[str, dict] = raw.get("all", {}).get("hosts", {})
     tasks = []

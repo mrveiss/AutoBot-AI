@@ -557,14 +557,14 @@ async def _init_transcriber_db(app: FastAPI) -> None:
         return
     try:
         from transcriber.database import Database
-        from transcriber.upload_security import get_upload_base_dir, transcriber_data_dir
+        from transcriber.upload_security import get_upload_base_dir, transcriber_data_dir, transcriber_db_path
 
         data_dir = transcriber_data_dir()
         data_dir.mkdir(parents=True, exist_ok=True)
         upload_dir = get_upload_base_dir()  # the one the path guard allows (#19823)
         (data_dir / "processed").mkdir(exist_ok=True)
         (data_dir / "exports").mkdir(exist_ok=True)
-        db = Database(str(data_dir / "transcriber.db"))
+        db = Database(str(transcriber_db_path()))  # the one file Celery opens too (#23454)
         await db.connect()
         app.state.transcriber_db = db
         app.state.transcriber_upload_dir = str(upload_dir)
@@ -2130,7 +2130,7 @@ async def _stop_request_and_scheduled_work(app: FastAPI, report: _ShutdownReport
         report.failed("SLM client shutdown", slm_error)
 
     await shutdown_steps.stop_gateway(app, report)
-
+    await shutdown_steps.stop_event_client_senders(report)
     # Issue #726: Stop SLM reconciler
     # REMOVED as part of Issue #729 - SLM moved to slm-server
     # SLM server manages its own reconciler lifecycle

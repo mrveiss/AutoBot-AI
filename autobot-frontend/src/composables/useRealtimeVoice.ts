@@ -13,6 +13,7 @@ import { ref } from 'vue'
 import { getApiBase } from '@/config/ssot-config'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
+import { canOpenMic, openMicStream } from '@/composables/micCapture'
 
 const logger = createLogger('useRealtimeVoice')
 
@@ -265,10 +266,10 @@ export function useRealtimeVoice() {
 
     try {
       // Step 1: mic
-      if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) {
+      if (!canOpenMic()) {
         throw new Error('Microphone unavailable: HTTPS with a trusted cert is required.')
       }
-      _localStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      _localStream = await openMicStream()
 
       // Step 2: peer + data channel
       _peerConnection = new RTCPeerConnection()

@@ -36,6 +36,7 @@
  */
 
 import { getEnvPositiveInt } from '@autobot/ui';
+import { VNC_CLIENT_PATH } from './vnc-client-path';
 import {
   CATEGORY_DEFAULTS,
   MATCH_RESULTS,
@@ -490,7 +491,7 @@ function buildConfig(): AutoBotConfig {
 
     // DORMANT: VNC browser path replaced by screenshot panel (#1130). Preserved for #5136 re-integration.
     get vncUrl(): string {
-      return `${runtimeHttpProto()}://${vm.main}:${port.vnc}/vnc.html`;
+      return `${runtimeHttpProto()}://${vm.main}:${port.vnc}${VNC_CLIENT_PATH}`;
     },
 
     get slmUrl(): string {
@@ -648,9 +649,7 @@ export function getApiBase(): string {
   return import.meta.env.VITE_API_BASE_PATH || '/api'
 }
 
-/**
- * Get WebSocket URL (backward compatibility).
- */
+/** Get WebSocket URL (backward compatibility). */
 export function getWebsocketUrl(): string {
   return getConfig().websocketUrl;
 }
