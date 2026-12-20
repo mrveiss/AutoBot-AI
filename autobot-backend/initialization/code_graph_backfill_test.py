@@ -139,7 +139,8 @@ async def test_a_build_that_lost_its_claim_does_not_abort_the_backfill(tmp_path)
     sources = [_source("lost", tmp_path / "a"), _source("next", tmp_path / "b")]
     started = asyncio.Event()
 
-    async def run(_task_id, source_id, _root, _force):
+    async def run(_task_id, source_id, _root, _force, *, trigger):
+        assert trigger == "backfill"
         if source_id == "lost":
             started.set()
             await asyncio.Event().wait()  # until the keepalive cancels it
@@ -166,7 +167,8 @@ async def test_a_shutdown_cancellation_still_propagates_out_of_the_backfill(tmp_
     (tmp_path / "a").mkdir()
     started = asyncio.Event()
 
-    async def run(*_args):
+    async def run(*_args, trigger):
+        assert trigger == "backfill"
         started.set()
         await asyncio.Event().wait()
 
