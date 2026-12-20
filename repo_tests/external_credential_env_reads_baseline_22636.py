@@ -12,9 +12,6 @@ from __future__ import annotations
 
 #: External credential names not yet in ``VAULT_RESOLVED_CREDENTIAL_NAMES`` -> the family issue that vaults them.
 PENDING_CREDENTIAL_NAMES: dict[str, str] = {
-    "DEEPGRAM_API_KEY": "#23409",  # speech
-    "ASSEMBLYAI_API_KEY": "#23409",  # speech
-    "GOOGLE_APPLICATION_CREDENTIALS": "#23409",  # speech (Google STT key-file path)
     "GITHUB_WEBHOOK_SECRET": "#23410",  # code-hosting
     "GH_TOKEN": "#23410",  # code-hosting (ambient fallback, #23214)
     "AWS_ACCESS_KEY_ID": "#23411",  # compute
@@ -38,8 +35,6 @@ BASELINE: dict[str, int] = {
     "autobot-backend/operator_dashboard/gmail_service.py::GMAIL_TOKEN_PATH": 1,  # #23413
     "autobot-backend/services/execution/modal_backend.py::MODAL_TOKEN_ID": 1,  # #23411
     "autobot-backend/services/execution/modal_backend.py::MODAL_TOKEN_SECRET": 1,  # #23411
-    "autobot-backend/voice_processing/providers/cloud/google_provider.py::GOOGLE_APPLICATION_CREDENTIALS": 1,  # #23409
-    "autobot-backend/voice_processing/providers/lv/tilde_provider.py::TILDE_API_KEY": 1,  # #23409
     "autobot-slm-backend/scripts/remove_orphaned_node.py::SLM_API_TOKEN": 1,  # #22636 (shape match; SLM CLI script)
     "autobot_shared/paperclip_client.py::PAPERCLIP_API_KEY": 1,  # #23411
 }

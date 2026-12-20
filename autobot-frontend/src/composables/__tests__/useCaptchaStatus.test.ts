@@ -16,7 +16,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { effectScope } from 'vue'
+import { effectScope, nextTick } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -58,6 +59,13 @@ vi.mock('@/utils/debugUtils', () => ({
 
 import { captchaTypeLabelKeyFor, useCaptchaStatus } from '../research/useCaptchaStatus'
 import apiClient from '@/utils/ApiClient'
+import { useUserStore } from '@/stores/useUserStore'
+import { HttpError } from '@autobot/ui'
+
+// The composable reads the user store, so every case runs under a fresh pinia.
+beforeEach(() => {
+  setActivePinia(createPinia())
+})
 
 /** Run the composable inside a scope, as its siblings' specs do -- it registers
  *  an `onUnmounted` hook and would warn outside one. */
@@ -221,7 +229,7 @@ describe('loadPendingCaptchas (#22215)', () => {
       return api.activeCaptcha.value
     })
 
-    expect(get).toHaveBeenCalledExactlyOnceWith('get', '/api/captcha/pending')
+    expect(get).toHaveBeenCalledExactlyOnceWith('get', '/api/captcha/pending', { signal: expect.any(AbortSignal) })
     expect(shown?.captcha_id).toBe('waiting')
     expect(shown?.timeout_seconds).toBe(120)
   })
@@ -412,5 +420,79 @@ describe('loadPendingCaptchas (#22215)', () => {
     await loading
 
     expect(api.pendingLoadFailed.value).toBe(false)
+  })
+})
+
+describe('restore follows the session (#23455)', () => {
+  const get = apiClient.call as unknown as ReturnType<typeof vi.fn>
+  const signIn = () => useUserStore().login({ id: '1', username: 'jane' } as never, { token: 't' })
+  // The kit's class: the guard is isHttpError (instanceof).
+  const unauthorized = () => new HttpError(401, 'Unauthorized')
+
+  beforeEach(() => {
+    get.mockReset()
+    mockLoggerError.mockReset()
+  })
+
+  it('makes no call while signed out', async () => {
+    get.mockResolvedValue(pendingReply({}))
+    withCaptchaStatus(() => undefined)
+    await nextTick()
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('loads once on the sign-in transition', async () => {
+    get.mockResolvedValue(pendingReply({ waiting: { status: 'pending' } }))
+    const shown = await withCaptchaStatus(async (api) => {
+      signIn()
+      await vi.waitFor(() => expect(api.activeCaptcha.value).not.toBeNull())
+      return api.activeCaptcha.value
+    })
+    expect(get).toHaveBeenCalledExactlyOnceWith('get', '/api/captcha/pending', { signal: expect.any(AbortSignal) })
+    expect(shown?.captcha_id).toBe('waiting')
+  })
+
+  it('treats a 401 as signed out, not as a failed restore', async () => {
+    get.mockRejectedValue(unauthorized())
+    const failed = await withCaptchaStatus(async (api) => {
+      await api.loadPendingCaptchas()
+      return api.pendingLoadFailed.value
+    })
+    expect(failed).toBe(false)
+    expect(mockLoggerError).not.toHaveBeenCalled()
+  })
+
+  it('drops a reply that lands after sign-out', async () => {
+    let answer: (reply: unknown) => void = () => undefined
+    get.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    const after = await withCaptchaStatus(async (api) => {
+      signIn()
+      await vi.waitFor(() => expect(get).toHaveBeenCalledOnce())
+      useUserStore().logout()
+      await nextTick()
+      const { signal } = get.mock.calls[0][2] as { signal: AbortSignal }
+      expect(signal.aborted).toBe(true) // the request is cancelled, so no retry goes out signed out
+      answer(pendingReply({ late: { status: 'pending' } }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      return { active: api.activeCaptcha.value, failed: api.pendingLoadFailed.value }
+    })
+    expect(after).toEqual({ active: null, failed: false })
+  })
+
+  it('resets on sign-out without a call, and loads again on the next sign-in', async () => {
+    get.mockResolvedValue(pendingReply({ waiting: { status: 'pending' } }))
+    const seen = await withCaptchaStatus(async (api) => {
+      signIn()
+      await vi.waitFor(() => expect(api.activeCaptcha.value).not.toBeNull())
+      useUserStore().logout()
+      await nextTick()
+      const { activeCaptcha, pendingLoadFailed } = api
+      const afterOut = { active: activeCaptcha.value, failed: pendingLoadFailed.value, calls: get.mock.calls.length }
+      signIn()
+      await vi.waitFor(() => expect(api.activeCaptcha.value).not.toBeNull())
+      return { afterOut, calls: get.mock.calls.length }
+    })
+    expect(seen.afterOut).toEqual({ active: null, failed: false, calls: 1 })
+    expect(seen.calls).toBe(2)
   })
 })

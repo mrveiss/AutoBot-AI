@@ -16,6 +16,7 @@ browser.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Any, Optional
 
@@ -113,7 +114,7 @@ async def create_realtime_session(
     (not configured) or 502 (upstream failure).
     """
     session_id = str(uuid.uuid4())
-    provider = get_active_realtime_provider()
+    provider = await asyncio.to_thread(get_active_realtime_provider)  # #23409: is_configured reads the vault
 
     try:
         negotiation = await provider.negotiate(
@@ -153,7 +154,7 @@ async def create_realtime_session(
 @router.get("/providers", response_model=RealtimeProvidersResponse)
 async def list_providers() -> dict:
     """List realtime voice providers + the active selection (never returns keys)."""
-    return {"selected": get_active_provider_id(), "providers": list_realtime_providers()}
+    return {"selected": get_active_provider_id(), "providers": await asyncio.to_thread(list_realtime_providers)}
 
 
 # Admin, not just authenticated: set_active_provider mutates the in-process
@@ -173,7 +174,7 @@ async def set_provider(body: SetRealtimeProviderRequest) -> dict:
         set_active_provider(body.provider)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    return {"selected": get_active_provider_id(), "providers": list_realtime_providers()}
+    return {"selected": get_active_provider_id(), "providers": await asyncio.to_thread(list_realtime_providers)}
 
 
 # ── Telemetry endpoints (Issue #7421) ─────────────────────────────────────────
