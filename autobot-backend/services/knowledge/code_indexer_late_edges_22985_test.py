@@ -234,3 +234,17 @@ async def test_a_refreshed_caller_queues_its_unresolved_calls_for_the_late_pass(
         (f"{SOURCE}:a_caller.run", "helper")
     ]
     assert (result.edges, result.resolved_edges, result.unresolved_edges) == (1, 0, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_target_whose_store_failed_leaves_its_forward_caller_unresolved(tmp_path) -> None:
+    """The target's node upsert fails, so no node exists: the call must not be marked resolved or counted."""
+    collection = _Collection()
+    await asyncio.to_thread(_write, tmp_path, FORWARD_CALL)
+
+    result = await _indexer(collection, tmp_path, unembeddable="FUNCTION helper").index_directory(str(tmp_path))
+
+    assert HELPER_ID not in collection.records
+    assert collection.edge_to("helper")["resolved"] is False
+    assert collection.update_calls == []
+    assert (result.resolved_edges, result.unresolved_edges) == (0, 1)

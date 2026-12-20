@@ -133,11 +133,11 @@ def _progress_signature(task_data: dict) -> tuple:
 
 
 def _track_progress(task_data: dict, last_hash, last_time: float) -> tuple:
-    """Update the watchdog's view of a task: (signature, time it last changed, idle seconds once past the timeout)."""
-    signature = _progress_signature(task_data)
+    """Update the watchdog's view of a task: (snapshot, time it last changed, idle seconds once past the timeout)."""
+    snapshot = _progress_signature(task_data)
     now = asyncio.get_running_loop().time()
-    if signature != last_hash:
-        return signature, now, None
+    if snapshot != last_hash:
+        return snapshot, now, None
     return last_hash, last_time, (int(now - last_time) if now - last_time > _SUBPROCESS_PROGRESS_TIMEOUT else None)
 
 

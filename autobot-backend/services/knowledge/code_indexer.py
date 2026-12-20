@@ -896,14 +896,13 @@ class CodeIndexer:
     async def _index_extraction(self, rel_path: str, extracted: dict, result: CodeIndexResult) -> None:
         """Register nodes, upsert them, resolve their outgoing edges, upsert those too."""
         nodes = extracted["nodes"]
-        self._known_ids.update(n["id"] for n in nodes)
-
         node_embeddings: dict[str, list[float]] = {}
         for node in nodes:
             embedding = await self._upsert_node(node, rel_path)
             if embedding is not None:
                 result.success += 1
                 node_embeddings[node["id"]] = embedding
+                self._known_ids.add(node["id"])  # a target whose store failed must not resolve a call to it
             else:
                 result.failed += 1
 

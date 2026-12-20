@@ -171,17 +171,19 @@ async def _save_task_to_redis(task_id: str, indexing_tasks: Dict) -> None:
 
 def _record_save_failure(task_id: str, error: Exception, state: Dict | None) -> None:
     """Warn once per task per outage (#18764); a terminal task's final save ends its outage record either way."""
+    newly_failing = task_id not in _failing_saves  # the set outlives log_once's bounded cache, so it decides
     _failing_saves.add(task_id)
     # #18764: a lost write leaves /index/status at 0/0 while the run proceeds, so it shows at the default
     # level, once per task per outage (every progress update would otherwise repeat it).
-    log_once(
-        logger,
-        logging.WARNING,
-        _SAVE_FAILED_KEY + task_id,
-        "[Task %s] Redis task state save failed: %s",
-        task_id,
-        error,
-    )
+    if newly_failing:
+        log_once(
+            logger,
+            logging.WARNING,
+            _SAVE_FAILED_KEY + task_id,
+            "[Task %s] Redis task state save failed: %s",
+            task_id,
+            error,
+        )
     if (state or {}).get("status") in TERMINAL_STATUSES:
         _forget_save_failure(task_id)  # nothing will save again, so nothing would ever clear it
 

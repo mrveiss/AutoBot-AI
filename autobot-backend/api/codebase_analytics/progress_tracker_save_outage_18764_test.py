@@ -67,6 +67,22 @@ async def test_repeated_failures_in_one_outage_warn_once_with_the_error_text(out
 
 
 @pytest.mark.asyncio
+async def test_evicting_the_log_once_cache_mid_outage_does_not_warn_again(outage, caplog) -> None:
+    """The bounded log_once cache can evict a key; ``_failing_saves`` still holds the task, so no repeat warning."""
+    with caplog.at_level(logging.DEBUG, logger="test.progress_tracker.18764"):
+        await _save(1)
+        reset_log_once()  # what an eviction does to the task's key
+        await _save(3)
+        outage.up = True
+        await _save(1)
+        outage.up = False
+        reset_log_once()
+        await _save(1)
+
+    assert len(_messages(caplog, logging.WARNING)) == 2  # the outage once, then the later outage once
+
+
+@pytest.mark.asyncio
 async def test_recovery_is_logged_once_and_a_later_outage_warns_again(outage, caplog) -> None:
     with caplog.at_level(logging.DEBUG, logger="test.progress_tracker.18764"):
         await _save(2)
