@@ -37,7 +37,7 @@ from api.source_scope import require_source_id
 from autobot_shared.code_graph import ResolvedCall, compute_node_id, resolve_call
 from autobot_shared.logging_manager import get_logger
 from services.knowledge.code_call_sites import add_call_site
-from services.knowledge.code_graph_late_edges import re_resolve_late_edges
+from services.knowledge.code_graph_late_edges import blocked_by_failed_targets, re_resolve_late_edges
 from services.knowledge.code_graph_provenance import (  # noqa: F401  (re-exported: existing importers use this module)
     _PROVENANCE_RECORD_TYPE,
     GraphProvenance,
@@ -446,6 +446,7 @@ class CodeIndexer:
         self._known_ids: set[str] | None = None
         # #22985: during index_directory, file -> (caller id, edge, first resolution) of its unresolved calls
         self._late_edges: dict[str, list[tuple[str, dict, ResolvedCall]]] | None = None
+        self._failed_node_ids: set[str] = set()  # this run's nodes whose store failed: their callers retry
 
     async def _read(self, **kwargs: Any) -> Any:
         """``collection.get`` for a sync or an async collection (#22435)."""
@@ -905,6 +906,7 @@ class CodeIndexer:
                 self._known_ids.add(node["id"])  # a target whose store failed must not resolve a call to it
             else:
                 result.failed += 1
+                self._failed_node_ids.add(node["id"])
 
         result.nodes += len(nodes)
 
@@ -932,7 +934,7 @@ class CodeIndexer:
 
     async def _index_paths(self, paths: list, root_dir: str, force: bool, aggregate: CodeIndexResult) -> None:
         """Index each file, then resolve the calls that pointed at a file visited later (#22985)."""
-        self._late_edges = {}
+        self._late_edges, self._failed_node_ids = {}, set()
         try:
             for path in paths:
                 self._accumulate(aggregate, await self.index_file(str(path), root_dir=root_dir, force=force))
@@ -954,6 +956,7 @@ class CodeIndexer:
             failed = await re_resolve_late_edges(
                 self._late_edges, self._known_ids, self._source_id, self._write_edge_metadata, aggregate
             )
+            failed += blocked_by_failed_targets(self._late_edges, self._known_ids, self._failed_node_ids)
             for rel_path in failed:
                 self._forget_file(rel_path)  # its edges stay unresolved: drop the cached hash so the next run retries
 

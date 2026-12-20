@@ -248,3 +248,29 @@ async def test_a_target_whose_store_failed_leaves_its_forward_caller_unresolved(
     assert collection.edge_to("helper")["resolved"] is False
     assert collection.update_calls == []
     assert (result.resolved_edges, result.unresolved_edges) == (0, 1)
+
+
+@pytest.mark.asyncio
+async def test_a_caller_blocked_by_a_failed_target_is_retried_once_the_target_stores(tmp_path) -> None:
+    """The unchanged caller must not be hash-skipped after its target recovers, or find_callers omits it for good."""
+    collection = _Collection()
+    await asyncio.to_thread(_write, tmp_path, FORWARD_CALL)
+    failing = _indexer(collection, tmp_path, unembeddable="FUNCTION helper")
+
+    await failing.index_directory(str(tmp_path))
+
+    assert failing._hash_cache.get(failing._cache_key("a_caller.py")) is None
+    result = await _indexer(collection, tmp_path).index_directory(str(tmp_path))
+    callers = await find_callers(collection, target_id=HELPER_ID, source_id=SOURCE)
+    assert [edge["caller_id"] for edge in callers] == [f"{SOURCE}:a_caller.run"]
+    assert (result.resolved_edges, result.unresolved_edges) == (1, 0)
+
+
+def test_only_files_whose_calls_a_failed_node_would_resolve_are_blocked() -> None:
+    def call(target_name: str) -> tuple:
+        return ("caller", {"target_name": target_name, "module_path": "a_caller", "current_class": None}, None)
+
+    pending = {"a_caller.py": [call("helper")], "b_other.py": [call("missing")]}
+
+    assert late_edges.blocked_by_failed_targets(pending, set(), {HELPER_ID}) == ["a_caller.py"]
+    assert late_edges.blocked_by_failed_targets(pending, set(), set()) == []

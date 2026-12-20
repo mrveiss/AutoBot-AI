@@ -29,6 +29,23 @@ def _changed_resolutions(pending: list, known_ids: set) -> list:
     return changed
 
 
+def blocked_by_failed_targets(pending_by_file: dict[str, list], known_ids: set, failed_ids: set) -> list[str]:
+    """The files with a pending call that would resolve differently had *failed_ids* (nodes whose store failed) been
+    written. Their cached hash must go: once the target is stored on a later run, an unchanged caller would otherwise
+    be hash-skipped and its edge stay unresolved until the caller changes or a forced run.
+    """
+    if not failed_ids:
+        return []
+    widened = known_ids | failed_ids
+
+    def blocked(edge: dict) -> bool:
+        args = (edge["target_name"], edge["module_path"], edge["current_class"])
+        now, then = resolve_call(*args, known_ids), resolve_call(*args, widened)
+        return (now.target_id, now.candidate_count) != (then.target_id, then.candidate_count)
+
+    return [rel_path for rel_path, pending in pending_by_file.items() if any(blocked(e) for _c, e, _f in pending)]
+
+
 async def re_resolve_late_edges(
     pending_by_file: dict[str, list],
     known_ids: set,
