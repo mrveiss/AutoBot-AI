@@ -42,19 +42,28 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Iterator
 
+from autobot_shared.env_registry import REGISTRY
+from autobot_shared.env_utils import env_int
 from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
 
+
+def _registered_int(name: str) -> int:
+    """The env value of a registered ``AUTOBOT_*`` int, else its one registered default (bad value: warns)."""
+    return env_int(name, REGISTRY[name].default)
+
+
 #: At most this many files are scanned or purged in one pass; the rest are listed in ``skipped``.
-MAX_FILES = int(os.getenv("AUTOBOT_LOG_ENV_PURGE_MAX_FILES", "50"))
+MAX_FILES = _registered_int("AUTOBOT_LOG_ENV_PURGE_MAX_FILES")
 #: A file larger than this is skipped and named, never half-processed.
-MAX_FILE_BYTES = int(os.getenv("AUTOBOT_LOG_ENV_PURGE_MAX_FILE_BYTES", str(1024**3)))
+MAX_FILE_BYTES = _registered_int("AUTOBOT_LOG_ENV_PURGE_MAX_FILE_BYTES")
 #: Most untimestamped continuation lines dropped after one matched line.
-MAX_CONTINUATION = int(os.getenv("AUTOBOT_LOG_ENV_PURGE_MAX_CONTINUATION", "20"))
-#: Most characters read at once; an over-long line is handled in chunks that share one decision.
-MAX_LINE_CHARS = max(256, int(os.getenv("AUTOBOT_LOG_ENV_PURGE_MAX_LINE_CHARS", "65536")))  # floor: see a prefix
+MAX_CONTINUATION = _registered_int("AUTOBOT_LOG_ENV_PURGE_MAX_CONTINUATION")
+#: Most characters read at once; an over-long line is handled in chunks that share one decision. The floor keeps
+#: a whole line prefix inside the first chunk.
+MAX_LINE_CHARS = max(256, _registered_int("AUTOBOT_LOG_ENV_PURGE_MAX_LINE_CHARS"))
 _LISTING_CAP = 100
 _TMP_SUFFIX = ".purge.tmp"
 #: The advisory lock file, held for a whole purge. Neither ``_LOG_LIKE`` nor ``_STALE_TMP`` can match it, so it is

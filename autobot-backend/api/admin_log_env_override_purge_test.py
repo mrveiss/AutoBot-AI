@@ -13,8 +13,6 @@ from fastapi import HTTPException
 from api import admin_log_env_override_purge as api
 from services.log_env_override_scan_test import OLD, OTHER, SECRET
 
-pytestmark = pytest.mark.asyncio
-
 
 @pytest.fixture
 def logs(tmp_path, monkeypatch):

@@ -15,8 +15,6 @@ from services import log_env_override_purge_action as action
 from services.approval_execution import ActionRefused, set_verified_decider
 from services.log_env_override_scan_test import OLD, OTHER, SECRET  # noqa: F401  (fixture-free constants)
 
-pytestmark = pytest.mark.asyncio
-
 
 class _Session:
     def __init__(self):
@@ -165,10 +163,10 @@ async def test_four_eyes_refusal_rewrites_nothing(logs, audit, monkeypatch):
 
 
 async def test_cancellation_still_writes_the_outcome_row(logs, audit, monkeypatch):
-    async def cancelled(*_a, **_k):
+    def cancelled(*_a, **_k):
         raise asyncio.CancelledError()
 
-    monkeypatch.setattr(action.asyncio, "to_thread", cancelled)
+    monkeypatch.setattr(action, "purge_all", cancelled)
     with pytest.raises(asyncio.CancelledError):
         await action.execute_log_env_override_purge(_approval(), _Session())
     assert [r[0] for r in audit] == ["attempt", "outcome"] and audit[1][1] == "failed"
