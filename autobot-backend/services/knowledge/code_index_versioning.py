@@ -19,7 +19,9 @@ from importlib import metadata
 # previously-indexed records wrong rather than merely stale. A bump invalidates the whole hash
 # cache on the next run, so every file is re-extracted instead of skipped on an unchanged hash.
 # #21317: 2 — a call edge now carries every call-site line, not only the first.
-EXTRACTOR_VERSION = 2
+# #22985: 3 — a call into a file visited later in the run is resolved by the late pass; a graph written before
+# it holds those calls unresolved, and an unchanged caller would otherwise be hash-skipped past the repair.
+EXTRACTOR_VERSION = 3
 
 # #23514: bump when the hash cache's own meaning changes, i.e. when a stored hash stops proving its file was
 # indexed. 2 = a failed file's hash is never cached (#22435); every cache written before that is discarded once,
@@ -52,6 +54,7 @@ def grammar_versions_json(versions: dict[str, str] | None = None) -> str:
 
 def cache_version(
     versions: dict[str, str] | None = None,
+    *,
     extractor_version: int = EXTRACTOR_VERSION,
     cache_policy: int = HASH_CACHE_POLICY,
 ) -> str:

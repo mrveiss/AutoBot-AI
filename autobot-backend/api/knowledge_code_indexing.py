@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import time
 import uuid
+from typing import Literal
 
 from fastapi import HTTPException
 
@@ -23,6 +24,9 @@ from autobot_shared.logging_manager import get_logger
 from services.knowledge.code_graph_records import WriteFenced
 
 logger = get_logger(__name__)
+
+# How a code-index run was started, named in its start log line (#23514).
+IndexTrigger = Literal["backfill", "post-sync", "route"]
 
 _SOURCE_ID_REFUSED = "source_id is required: 1-128 letters, digits, '.', '_' or '-'"
 
@@ -144,13 +148,13 @@ async def _fail_quietly(task_id: str, message: str) -> None:
         logger.warning("[%s] Could not record the cancelled status: %s", task_id, exc)
 
 
-def _log_start(task_id: str, source_id: str, trigger: str, force: bool) -> None:
+def _log_start(task_id: str, source_id: str, trigger: IndexTrigger, force: bool) -> None:
     """The one line that says how a run was started, so a full re-embed is never anonymous (#23514)."""
     message = "[%s] Starting background code indexing (source=%s trigger=%s force=%s)..."
     logger.info(message, task_id, source_id, trigger, force)
 
 
-async def run_code_index(task_id: str, source_id: str, root_dir: str, force: bool, *, trigger: str) -> bool:
+async def run_code_index(task_id: str, source_id: str, root_dir: str, force: bool, *, trigger: IndexTrigger) -> bool:
     """Index source files via AST-based CodeIndexer (#4912); True if the run succeeded, False if it was failed.
 
     The one coroutine the route, the post-sync trigger and the startup backfill all run (#21010); ``trigger`` names it.
@@ -182,7 +186,9 @@ async def run_code_index(task_id: str, source_id: str, root_dir: str, force: boo
         return False
 
 
-async def _run_claimed(task_id: str, key: str, source_id: str, root_dir: str, force: bool, trigger: str) -> bool:
+async def _run_claimed(
+    task_id: str, key: str, source_id: str, root_dir: str, force: bool, trigger: IndexTrigger
+) -> bool:
     """Run the index of a source whose graph claim ``task_id`` holds, and give the claim back when it ends."""
     from api.codebase_analytics.index_dedup import release_run
 
@@ -192,7 +198,7 @@ async def _run_claimed(task_id: str, key: str, source_id: str, root_dir: str, fo
         await release_run(key, task_id)
 
 
-def start_code_indexing(task_id: str, source_id: str, root_dir: str, force: bool, trigger: str) -> None:
+def start_code_indexing(task_id: str, source_id: str, root_dir: str, force: bool, trigger: IndexTrigger) -> None:
     """Dispatch the background index, retaining the task.
 
     Not a bare ``asyncio.create_task``: the loop holds only a weak reference to a
@@ -220,7 +226,7 @@ async def create_index_task(task_id: "str | None" = None) -> str:
     return task_id
 
 
-async def queue_code_index(source_id: str, root_dir: str, force: bool = False, *, trigger: str) -> str:
+async def queue_code_index(source_id: str, root_dir: str, force: bool = False, *, trigger: IndexTrigger) -> str:
     """Dispatch the background index of one source; returns the task id of the build that covers it (#21010).
 
     One graph build per source (#22435): the claim on ``graph_key(source_id)`` is taken here, so the

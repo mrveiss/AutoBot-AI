@@ -128,3 +128,13 @@ def test_a_cache_written_before_the_policy_component_is_discarded(grammar_versio
     cache.write_text(json.dumps({"a.py": "hash-a", _CACHE_VERSION_KEY: legacy}), encoding="utf-8")
 
     assert _indexer(cache)._hash_cache == {}
+
+
+def test_a_cache_written_before_late_call_resolution_is_discarded(grammar_versions_env, tmp_path) -> None:
+    """#22985: extractor 2 left forward calls unresolved; its cache must not hash-skip those callers past the fix."""
+    cache = tmp_path / "hashes.json"
+    before = versioning.cache_version(extractor_version=2)
+    cache.write_text(json.dumps({"a.py": "hash-a", _CACHE_VERSION_KEY: before}), encoding="utf-8")
+
+    assert EXTRACTOR_VERSION > 2
+    assert _indexer(cache)._hash_cache == {}
