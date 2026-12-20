@@ -327,8 +327,18 @@ _orchestrator: Optional[TranscriberOrchestrator] = None
 
 
 def get_transcriber_orchestrator() -> TranscriberOrchestrator:
-    """Return (or create) the module-level orchestrator singleton."""
+    """Return (or create) the module-level orchestrator singleton, with the speech providers registered.
+
+    The Celery worker, which runs every transcription, never runs the backend lifespan that registers the
+    speech providers, so its registry stayed empty and every recording failed "No speech provider available
+    for language: auto" (#23498). The first call registers them through the one shared path. It is
+    idempotent, so the backend, whose lifespan already registered them, registers nothing twice. Imported
+    here rather than at module level: a registration error then fails the task that needed the providers.
+    """
     global _orchestrator
     if _orchestrator is None:
+        from voice_processing.providers.registry_init import initialize_providers
+
+        initialize_providers()
         _orchestrator = TranscriberOrchestrator()
     return _orchestrator
