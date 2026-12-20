@@ -90,6 +90,8 @@ export function useCaptchaStatus() {
   let disposed = false
   // #23455: a sign-out (or a newer load) bumps this, so a reply to an older load is dropped.
   let loadGeneration = 0
+  // The in-flight load's request; aborted on sign-out and dispose so no retry is sent signed out.
+  let loadAbort: AbortController | null = null
 
   // --------------------------------------------------------------------------
   // Timer
@@ -243,8 +245,12 @@ export function useCaptchaStatus() {
   async function loadPendingCaptchas() {
     pendingLoadFailed.value = false
     const mine = ++loadGeneration
+    loadAbort?.abort()
+    loadAbort = new AbortController()
     try {
-      const reply = (await apiClient.call('get', '/api/captcha/pending')) as unknown as CaptchaPendingReply
+      const reply = (await apiClient.call('get', '/api/captcha/pending', {
+        signal: loadAbort.signal,
+      })) as unknown as CaptchaPendingReply
       if (disposed || mine !== loadGeneration) return
       restoreFirstPending(reply)
     } catch (error) {
@@ -267,6 +273,7 @@ export function useCaptchaStatus() {
         return
       }
       loadGeneration++ // a load still in flight from the session that just ended restores nothing
+      loadAbort?.abort() // and sends no retry without a token
       pendingLoadFailed.value = false
       activeCaptcha.value = null
       stopTimer() // a signed-out view keeps no countdown running
@@ -321,6 +328,7 @@ export function useCaptchaStatus() {
   // onScopeDispose, not onUnmounted: a component's setup runs in its scope, so it fires on unmount too.
   onScopeDispose(() => {
     disposed = true
+    loadAbort?.abort()
     stopTimer()
   })
 

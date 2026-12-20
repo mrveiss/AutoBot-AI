@@ -229,7 +229,7 @@ describe('loadPendingCaptchas (#22215)', () => {
       return api.activeCaptcha.value
     })
 
-    expect(get).toHaveBeenCalledExactlyOnceWith('get', '/api/captcha/pending')
+    expect(get).toHaveBeenCalledExactlyOnceWith('get', '/api/captcha/pending', { signal: expect.any(AbortSignal) })
     expect(shown?.captcha_id).toBe('waiting')
     expect(shown?.timeout_seconds).toBe(120)
   })
@@ -448,7 +448,7 @@ describe('restore follows the session (#23455)', () => {
       await vi.waitFor(() => expect(api.activeCaptcha.value).not.toBeNull())
       return api.activeCaptcha.value
     })
-    expect(get).toHaveBeenCalledExactlyOnceWith('get', '/api/captcha/pending')
+    expect(get).toHaveBeenCalledExactlyOnceWith('get', '/api/captcha/pending', { signal: expect.any(AbortSignal) })
     expect(shown?.captcha_id).toBe('waiting')
   })
 
@@ -470,6 +470,8 @@ describe('restore follows the session (#23455)', () => {
       await vi.waitFor(() => expect(get).toHaveBeenCalledOnce())
       useUserStore().logout()
       await nextTick()
+      const { signal } = get.mock.calls[0][2] as { signal: AbortSignal }
+      expect(signal.aborted).toBe(true) // the request is cancelled, so no retry goes out signed out
       answer(pendingReply({ late: { status: 'pending' } }))
       await new Promise((resolve) => setTimeout(resolve, 0))
       return { active: api.activeCaptcha.value, failed: api.pendingLoadFailed.value }

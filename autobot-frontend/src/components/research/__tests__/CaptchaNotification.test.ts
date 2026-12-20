@@ -101,7 +101,7 @@ describe('CaptchaNotification restore (#23455)', () => {
     expect(call).not.toHaveBeenCalled()
     signIn(user)
     await flushPromises()
-    expect(call).toHaveBeenCalledExactlyOnceWith('get', '/api/captcha/pending')
+    expect(call).toHaveBeenCalledExactlyOnceWith('get', '/api/captcha/pending', { signal: expect.any(AbortSignal) })
     wrapper.unmount()
   })
 })
