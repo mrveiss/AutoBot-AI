@@ -18,12 +18,10 @@ from urllib.parse import parse_qs, urlparse
 from bs4 import BeautifulSoup
 
 from autobot_shared.env_utils import env_int
+from web_search_schema import WEB_SEARCH_MAX_RESULTS  # noqa: F401 -- the one home (#23512); re-exported here
 
 # Cap on the content of one search result block sent to the model (and shown in the chat).
 WEB_SEARCH_RESULTS_MAX_CHARS: int = env_int("AUTOBOT_WEB_SEARCH_RESULTS_MAX_CHARS", default=3000)
-
-# How many result entries the browser-VM fallback hands the model.
-WEB_SEARCH_MAX_RESULTS: int = env_int("AUTOBOT_WEB_SEARCH_MAX_RESULTS", default=5)
 
 # Selectors mirror autobot-browser-worker/search-snippet.js and playwright-server.js (one markup, two readers).
 _RESULT_SELECTORS = ('[data-testid="result"]', ".result")

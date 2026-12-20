@@ -173,7 +173,7 @@ register_env_var(
         name="AUTOBOT_WEB_SEARCH_MAX_RESULTS",
         type=int,
         default=5,
-        description="How many result entries the chat's browser-VM web-search fallback hands the model (#23512).",
+        description="How many results web_search returns when the model sets no max_pages (#23512).",
         component="backend",
     )
 )
