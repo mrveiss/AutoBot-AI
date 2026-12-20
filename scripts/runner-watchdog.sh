@@ -54,11 +54,40 @@ if [[ -z "$TOKEN" ]]; then
   exit 1
 fi
 
+# Compare the live runner list with the tracked inventory (#23075). The inventory listed
+# two retired runners while ten were live and nothing noticed. CI cannot do this: the
+# workflow token cannot list self-hosted runners, so the check lives where a token can.
+INVENTORY="${RUNNER_INVENTORY:-$(dirname "$0")/runner-watchdog-inventory.yaml}"
+
+inventory_names() {
+  sed -n 's/^[[:space:]]*-[[:space:]]*name:[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$INVENTORY" | sort -u
+}
+
+# Print every name present on only one side; return non-zero when any exists.
+report_divergence() {
+  local live="$1" listed only_live only_listed
+  listed="$(inventory_names)"
+  if [[ -z "$listed" ]]; then
+    echo "$LOG_PREFIX DIVERGENCE: no runner names read from $INVENTORY" >&2
+    return 1
+  fi
+  live="$(echo "$live" | jq -r '.runners[].name' | sort -u)"
+  only_live="$(comm -23 <(echo "$live") <(echo "$listed"))"
+  only_listed="$(comm -13 <(echo "$live") <(echo "$listed"))"
+  [[ -z "$only_live" && -z "$only_listed" ]] && return 0
+  [[ -n "$only_live" ]] && echo "$LOG_PREFIX DIVERGENCE: live runner(s) missing from the inventory: $(echo $only_live)" >&2
+  [[ -n "$only_listed" ]] && echo "$LOG_PREFIX DIVERGENCE: inventory runner(s) not registered: $(echo $only_listed)" >&2
+  return 1
+}
+
 # Fetch runner state from GitHub
 RUNNER_JSON=$(curl -fsSL \
   -H "Authorization: Bearer $TOKEN" \
   -H "Accept: application/vnd.github+json" \
   "https://api.github.com/repos/${REPO}/actions/runners")
+
+DIVERGED=0
+report_divergence "$RUNNER_JSON" || DIVERGED=1
 
 BUSY=$(echo "$RUNNER_JSON" | jq -r --arg name "$RUNNER_NAME" \
   '.runners[] | select(.name==$name) | .busy')
@@ -85,3 +114,7 @@ if [[ "$BUSY" == "true" ]]; then
 else
   echo "$LOG_PREFIX Runner is healthy (busy=false). No action."
 fi
+
+# A divergence is reported after the ghost-busy handling so it never blocks a restart, and
+# fails the unit so it shows up in systemd (#23075).
+exit "$DIVERGED"

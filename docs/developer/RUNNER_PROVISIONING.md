@@ -7,6 +7,7 @@ What a CI runner host needs beyond the GitHub runner agent itself, and why.
 ```bash
 scripts/provision-runner-host.sh --check    # reports gaps, changes nothing
 scripts/provision-runner-host.sh --apply    # installs what is missing
+scripts/provision-runner-host.sh --check --laptop-power   # also the laptop power rows (opt-in)
 ```
 
 Idempotent — every step checks before acting. `--check` exits non-zero when something is missing, so it works as a gate.
@@ -45,7 +46,7 @@ The deadsnakes PPA is the narrower one, and it is what the rest of the platform 
 | `python3.14-venv` | separate package on Debian/Ubuntu, and it fails at *use* time rather than install time |
 | `python3.14-dev` | headers, for packages that build native extensions |
 
-That is the whole list. `setup-python-ci` builds a **venv** from that interpreter inside `RUNNER_TEMP` and puts it first on `PATH`, which means the host needs no pip of its own and no `PATH` edit:
+That is the whole list **for Python**; the host settings that keep a runner alive under shard load are in [Host settings that keep a runner alive](#host-settings-that-keep-a-runner-alive-23208). `setup-python-ci` builds a **venv** from that interpreter inside `RUNNER_TEMP` and puts it first on `PATH`, which means the host needs no pip of its own and no `PATH` edit:
 
 - **PEP 668 does not apply.** Debian/Ubuntu mark system Python installs externally-managed, so `pip install` into system site-packages is refused. Installing into a venv is the route the error message itself recommends. This was observed as an *intermittent* failure: one runner refused, its sibling did not, because the two hosts had been provisioned differently — so a job passed or failed depending on which runner picked it up.
 - **pip comes with the venv.** `python -m venv` runs `ensurepip` internally, so the venv has pip even when the system interpreter does not.
@@ -70,6 +71,21 @@ This is now handled by the action rather than by host configuration, so it shoul
 The general rule this suggests: when a tool is missing on a runner, check whether its `setup-*` action distributes OS-agnostic binaries. If it does, add the action and leave the host alone.
 
 Docker is deliberately **not** listed. Image builds stay on GitHub-hosted runners, where Docker and buildx ship preinstalled and hosted concurrency is worth more than runner locality (#15310).
+
+## Host settings that keep a runner alive (#23208)
+
+These used to be applied by hand on each host and existed only there, so a new pool host was built from memory. `scripts/provision-runner-host.sh` now writes and verifies each one; `--check` reports every row per runner unit and exits non-zero on any gap, `--apply` fixes them and re-checks. Units are the `actions.runner.*.service` units of the host. The steps live in `scripts/lib/runner_provision_*.sh`; `repo_tests/provision_runner_host_check_test.py` runs the script against a fake host.
+
+| Row | Why it is needed | Where it is written |
+|---|---|---|
+| `MemoryMax`, `MemorySwapMax`, `OOMPolicy=continue` | The default `OOMPolicy=stop` stops the whole runner service on one worker OOM. `MemoryMax` is 90% of host RAM and `MemorySwapMax` a quarter of it (`RUNNER_MEMORY_MAX_MB`, `RUNNER_SWAP_MAX_MB` override) | systemd drop-in `10-autobot-ci.conf` per unit |
+| `PrivateTmp=no`, `BindPaths=<disk dir>:/tmp`, `ExecStartPre` wipe | Where `/tmp` is tmpfs, job temp files are charged to the runner cgroup as shmem and never freed; this caused the repeated OOMs of 2026-12-08. The disk dir (`RUNNER_DISK_TMP_ROOT`) is wiped on every start | the same drop-in; the dir is created by `--apply` |
+| `PYTEST_XDIST_AUTO_NUM_WORKERS`, `RUNNER_TOOL_CACHE` | `-n auto` starts one ~2 GB worker per core, so the worker count is the smaller of the core count and what `MemoryMax` holds (`RUNNER_WORKER_MB`, `RUNNER_XDIST_WORKERS`); the tool cache is shared across runners (`RUNNER_TOOL_CACHE_DIR`) | the runner directory's `.env` |
+| Tool-cache Python | When the OS ships the same `libpython3.14`, an interpreter that resolves the OS copy loads a mismatched stdlib and loses pip. `--apply` unpacks a python-versions archive (`RUNNER_TOOLCACHE_PYTHON_ARCHIVE`, `RUNNER_TOOLCACHE_PYTHON_VERSION`) and runs `ensurepip` with `LD_LIBRARY_PATH=<x64>/lib`; the check imports pip with the interpreter as a job runs it | `<tool cache>/Python/<version>/x64` |
+| Hosted-image packages (`RUNNER_APT_PACKAGES`: `tesseract-ocr`, `ffmpeg`, `ansible`, `jq`) | Any gap is a red shard | apt |
+| Laptop power (`--laptop-power`) | One lid close takes the runner offline. Covers the logind drop-in (lid and idle ignored), the desktop power manager (dconf: never sleep) and the masked `sleep`, `suspend`, `hibernate` and `hybrid-sleep` targets | `/etc/systemd/logind.conf.d`, `/etc/dconf/db/local.d`, systemd masks |
+
+A changed drop-in takes effect when the unit restarts; `--apply` runs `daemon-reload` and says so, but never restarts a runner that may be mid-job. If no tool-cache Python is present and no archive is given, `--apply` fails that row with the variables it needs rather than skipping it.
 
 ## Runner pools: heavy work and summary gates (#23074)
 
