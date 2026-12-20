@@ -418,12 +418,15 @@ def _referenced_files(text: str, path: Path, ansible_dir: Path) -> list[Path]:
     return found + [_resolve_ref(v, path, ansible_dir) for v in _vars_files(body)]
 
 
-def consumes_deploy_secrets(ansible_dir: Path, playbook: Path) -> bool:
-    """True when *playbook* (or anything it reaches) references a deploy-secret Ansible variable, or on doubt."""
-    names = tuple(_SECRET_TO_ANSIBLE_VAR.values())
+def references_names(ansible_dir: Path, playbook: Path, names: tuple[str, ...]) -> bool:
+    """True when *playbook* (or anything it reaches) mentions any of *names*, or on doubt.
+
+    The one scanner: the deploy secrets' var names (:func:`consumes_deploy_secrets`) and the stored role
+    settings' (``services.role_settings``) are both asked through it, never through a copy.
+    """
     ansible_dir, playbook = Path(os.path.abspath(ansible_dir)), Path(os.path.abspath(playbook))
     if ansible_dir not in playbook.parents:
-        logger.warning("consumes_deploy_secrets: %s is outside the ansible tree -- treated as a consumer", playbook)
+        logger.warning("references_names: %s is outside the ansible tree -- treated as a consumer", playbook)
         return True
     todo, seen = [playbook], set()
     try:
@@ -437,12 +440,17 @@ def consumes_deploy_secrets(ansible_dir: Path, playbook: Path) -> bool:
                 return True
             todo.extend(_referenced_files(text, path, ansible_dir))
     except (OSError, _Unresolved) as exc:
-        logger.warning("consumes_deploy_secrets: cannot rule out a consumer (%s) -- treated as one", exc)
+        logger.warning("references_names: cannot rule out a consumer (%s) -- treated as one", exc)
         return True
     except Exception as exc:  # an unforeseen scan failure must not escape resolve_deploy_secrets: fail closed
-        logger.warning("consumes_deploy_secrets: unexpected %s -- treated as a consumer", type(exc).__name__)
+        logger.warning("references_names: unexpected %s -- treated as a consumer", type(exc).__name__)
         return True
     return False
+
+
+def consumes_deploy_secrets(ansible_dir: Path, playbook: Path) -> bool:
+    """True when *playbook* (or anything it reaches) references a deploy-secret Ansible variable, or on doubt."""
+    return references_names(ansible_dir, playbook, tuple(_SECRET_TO_ANSIBLE_VAR.values()))
 
 
 async def resolve_deploy_secrets(ansible_dir: Path, playbook_name: str) -> dict[str, str]:
