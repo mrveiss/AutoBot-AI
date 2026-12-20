@@ -17,7 +17,6 @@ import asyncio
 import urllib.robotparser
 from urllib.parse import urlparse
 
-from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
@@ -50,14 +49,13 @@ async def _fetch_robots_text(domain: str, timeout: float = 10.0) -> str:
     try:
         import aiohttp
 
+        from autobot_shared.security.ssrf_guard import pinned_request_with_redirects
+
         robots_url = f"{domain}/robots.txt"
-        aio_timeout = aiohttp.ClientTimeout(total=timeout)
-        async with get_http_client().tracked_request(
-            "GET",
-            robots_url,
-            timeout=aio_timeout,
-            allow_redirects=True,
-            suppress_error_log=True,
+        # #17827: the domain is crawl-target (user/LLM/remote-controlled), so every redirect hop is re-resolved
+        # and pinned to a public address by the shared guarded fetch instead of followed by the pooled client.
+        async with pinned_request_with_redirects(
+            "GET", robots_url, timeout=aiohttp.ClientTimeout(total=timeout)
         ) as resp:
             if resp.status == 200:
                 return await resp.text(encoding="utf-8", errors="replace")
