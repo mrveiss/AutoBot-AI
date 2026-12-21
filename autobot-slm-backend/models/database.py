@@ -1054,12 +1054,7 @@ class TraceSpan(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     span_id = Column(String(64), unique=True, nullable=False)
-    trace_id = Column(
-        String(64),
-        ForeignKey("performance_traces.trace_id"),
-        nullable=False,
-        index=True,
-    )
+    trace_id = Column(String(64), ForeignKey("performance_traces.trace_id"), nullable=False, index=True)
     parent_span_id = Column(String(64), nullable=True)
     name = Column(String(255), nullable=False)
     service_name = Column(String(100), nullable=False)
