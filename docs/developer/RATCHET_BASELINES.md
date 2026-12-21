@@ -749,3 +749,17 @@ strongly connected component of the module-level import graph that is not in its
 - [ ] Both the detector and the re-derivation have a known positive they must find before their output is read
 - [ ] The pinned quantity is the one the rule limits, so a change the rule should welcome cannot move it
 - [ ] If the baseline can shrink to zero, its tests use a synthetic instance of it — never the live baseline as the test fixture
+
+## Headroom of absolute declarations on the landing run (#17925)
+
+A merge is a tree change nothing else gates, so an absolute reach declaration (a pinned `floor=`, ceiling =
+`floor + skips + growth`) can sit exactly at its ceiling and the next merge pushes it over for everyone.
+`repo_tests/ratchet_headroom_17925_test.py` measures every registered declaration on the tree that lands (the stack
+tip) and writes the table to the job summary, tightest first, so `headroom 0` is visible before it is `-1`. Verdicts:
+`ok` (under), `at-ceiling` (headroom 0, reported, still passing), `would-breach` (over, and the base was within the
+ceiling, so this tree is the cause) and `already-breaching` (over, and the base was over too: reported, never blamed
+on the stack). Where the reach audit is enforced (a stack tip, train head or merge group) `would-breach` fails the run
+naming the declaration, the count and the ceiling. Declarations with no absolute ceiling (a `min_fraction`, or a floor
+computed from the base) and any whose sweep could not run are listed under "Not evaluated" with the reason, never
+counted clean. `repo_tests/_ratchet_headroom.py` holds the classification; the test drives a synthetic declaration one
+under, exactly at and one over its ceiling and requires three different verdicts.
