@@ -820,7 +820,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             fact_info = await self._get_fact_for_vectorization(fact_id)
 
             if fact_info is None:
-                return {"status": "error", "message": FACT_NOT_FOUND}
+                return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             if "error" in fact_info:
                 return {"status": "error", "message": fact_info["error"]}
 
@@ -1089,7 +1089,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             fact_key = "fact:%s" % fact_id
             current = await self._read_fact_for_write(fact_id)
             if current is None:
-                return {"status": "error", "message": FACT_NOT_FOUND}
+                return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             decoded, current_metadata = current
             previous = await guard_update(self, fact_id, current_metadata)  # #16663 filed-under now; #19517
             # #13708 round 4 review (BLOCK 2): stays None for a metadata-only update, so
@@ -1115,7 +1115,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             if not await self._durable_update_or_adopt(
                 fact_id, decoded["content"], current_metadata, hash_content=raw_new_content
             ):
-                return {"status": "error", "message": FACT_NOT_FOUND}
+                return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             await asyncio.to_thread(
                 self.redis_client.hset,
                 fact_key,

@@ -235,7 +235,7 @@ class VersioningMixin:
 
             target_version = result["version"]
             if not await self._apply_version_to_fact(fact_id, target_version):
-                return {"status": "error", "message": FACT_NOT_FOUND}
+                return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
 
             revert_summary = f"Reverted to version {version}"
             if target_version.get("change_summary"):

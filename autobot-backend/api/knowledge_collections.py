@@ -28,6 +28,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 
+from api.knowledge_error_mapping import raise_kb_error as _raise_kb_error
 from api.schemas_knowledge import (
     CollectionFactsRequest,
     CreateCollectionRequest,
@@ -68,14 +69,6 @@ router = APIRouter(
     tags=["knowledge-collections"],
     dependencies=[Depends(check_admin_permission)],
 )
-
-
-def _raise_kb_error(error_message: str, default_code: int = 500) -> None:
-    """Raise appropriate HTTPException based on error message (#624)."""
-    error_lower = error_message.lower()
-    if "not found" in error_lower:
-        raise HTTPException(status_code=404, detail=error_message)
-    raise HTTPException(status_code=default_code, detail=error_message)
 
 
 def _validated_collection_id(collection_id: str) -> str:

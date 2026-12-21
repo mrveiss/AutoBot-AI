@@ -264,7 +264,8 @@
 1|other|autobot-backend/knowledge/backends/chromadb_adapter.py|10
 1|other|autobot-backend/knowledge/backends/memory_adapter.py|10
 1|other|autobot-backend/knowledge/bulk.py|50
-2|other|autobot-backend/knowledge/categories.py|50
+1|other|autobot-backend/knowledge/categories.py|50
+1|other|autobot-backend/knowledge/category_search.py|50
 1|other|autobot-backend/knowledge/collections.py|100
 1|other|autobot-backend/knowledge/collections.py|50
 1|other|autobot-backend/knowledge/connectors/audio_connector.py|https://www.youtube.com/watch?v=...

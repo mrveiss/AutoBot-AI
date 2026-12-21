@@ -30,6 +30,7 @@ Related Issues: #77 (Tags), #185 (Split), #209 (Knowledge split), #409 (Tag CRUD
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from starlette.requests import Request
 
+from api.knowledge_error_mapping import raise_kb_error as _raise_kb_error
 from api.schemas_knowledge import (
     _LOWERCASE_TAG_RE,
     AddTagsRequest,
@@ -64,14 +65,6 @@ logger = get_logger(__name__)
 
 # Create router for tag management endpoints
 router = APIRouter(tags=["knowledge-tags"])
-
-
-def _raise_kb_error(error_message: str, default_code: int = 500) -> None:
-    """Raise appropriate HTTPException based on error message (#624)."""
-    error_lower = error_message.lower()
-    if "not found" in error_lower:
-        raise HTTPException(status_code=404, detail=error_message)
-    raise HTTPException(status_code=default_code, detail=error_message)
 
 
 # ===== TAG MANAGEMENT ENDPOINTS (Issue #77) =====
