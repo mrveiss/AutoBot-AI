@@ -50,10 +50,7 @@ class ReplicationService:
         Helper for run_replication_steps. Ref: #1088.
         """
         logger.info(
-            "Setting up replication %s: %s -> %s",
-            replication_id,
-            source_node.ip_address,
-            target_node.ip_address,
+            "Setting up replication %s: %s -> %s", replication_id, source_node.ip_address, target_node.ip_address
         )
         return await self._get_replication_record(db, replication_id)
 

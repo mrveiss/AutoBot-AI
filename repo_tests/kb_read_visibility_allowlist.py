@@ -298,7 +298,7 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("autobot-backend/memory/ownership_reassign.py", "_reassign_chroma_store"): _RAW_ADMIN_MEMORY,
     ("autobot-backend/services/semantic_query_cache.py", "SemanticQueryCache.lookup"): _RAG_CACHE,
     ("autobot-backend/services/semantic_query_cache.py", "SemanticQueryCache._maybe_evict"): _CACHE_EVICT,
-    ("autobot-backend/services/semantic_query_cache.py", "SemanticQueryCache.clear"): _RAW_ADMIN,
+    ("autobot-backend/services/semantic_query_cache.py", "SemanticQueryCache._collect_entries"): _RAW_ADMIN,
     ("autobot-backend/services/topic_retrieval_cache.py", "TopicRetrievalCache.lookup"): _RAG_CACHE,
     ("autobot-backend/services/topic_retrieval_cache.py", "TopicRetrievalCache._maybe_evict"): _CACHE_EVICT,
     ("autobot-backend/services/kb_watch_ingest.py", "remove_watched_file"): _WATCH_RECONCILE,

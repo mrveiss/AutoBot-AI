@@ -21,6 +21,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.redis_utils import decode_redis_value as _decode_redis_value
 from constants.ttl_constants import TTL_30_DAYS
+from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages_sync
 
 logger = get_logger(__name__)
 
@@ -58,10 +59,10 @@ def get_problems_from_chromadb(code_collection, source_id: str) -> List[Dict[str
         return []
     try:
         where = {"$and": [{"type": "problem"}, {"source_id": source_id}]}
-        problems_result = code_collection.get(where=where, include=["metadatas"])
-        if not problems_result.get("metadatas"):
-            return []
-        return [_extract_problem_from_meta(meta) for meta in problems_result["metadatas"]]
+        pages = iter_collection_pages_sync(
+            code_collection.get, page_size=METADATA_PAGE_SIZE, where=where, include=["metadatas"]
+        )
+        return [_extract_problem_from_meta(meta) for page in pages for meta in page.get("metadatas") or []]
     except Exception as e:
         logger.warning("ChromaDB query failed: %s", e)
         return []

@@ -37,7 +37,10 @@ def test_every_guard_root_is_a_pytest_testpath_and_a_root_of_the_shard_invocatio
     parser.read(_ROOT / "pytest.ini", encoding="utf-8")
     declared = {line.strip() for line in parser.get("pytest", "testpaths").splitlines() if line.strip()}
     run = _step(jobs["python-shard"], "Run unit tests")["run"]
-    invocation = run.split("python -m pytest", 1)[1].split("-n auto", 1)[0]
+    invocation = run.split("python -m pytest", 1)[1].split("-n ", 1)[0]
+    # #23551: the roots are the `targets=(...)` array the invocation expands, so read the array too
+    assert '"${targets[@]}"' in invocation, "the shard's pytest invocation no longer runs the targets array"
+    invocation += next(line for line in run.splitlines() if line.lstrip().startswith("targets=("))
     for root in suite_evidence.GUARD_ROOTS:
         assert root in declared, f"{root} is not a pytest.ini testpath"
         assert root in invocation, f"{root} is not a root of the shard's pytest invocation"

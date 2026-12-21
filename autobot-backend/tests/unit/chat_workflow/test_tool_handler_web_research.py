@@ -13,6 +13,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from web_search_schema import WEB_SEARCH_MAX_RESULTS
+
 # ---------------------------------------------------------------------------
 # Schema presence tests
 # ---------------------------------------------------------------------------
@@ -290,6 +292,11 @@ async def test_dispatch_web_search_all_backends_empty_returns_actionable_message
     assert "SEARXNG_INSTANCE_URL" in content
     assert "BRAVE_SEARCH_API_KEY" in content
     assert execution_results[-1]["status"] == "success"
+    # The fallback receives the clamped result count, not a hard-coded page cap (#23512).
+    mixin._web_search_via_browser_vm.assert_awaited_once()
+    vm_args = mixin._web_search_via_browser_vm.await_args.args
+    assert vm_args[0] == "anything"
+    assert vm_args[2] == WEB_SEARCH_MAX_RESULTS
 
 
 @pytest.mark.asyncio

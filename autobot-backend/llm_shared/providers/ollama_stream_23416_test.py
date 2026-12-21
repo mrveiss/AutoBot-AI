@@ -69,7 +69,7 @@ class _Wire:
 
 
 def _executor(wire: _Wire, **settings) -> OllamaRequestExecutor:
-    executor = OllamaRequestExecutor(settings=LLMSettings(), streaming_manager=MagicMock())
+    executor = OllamaRequestExecutor(settings=LLMSettings(_env_file=None), streaming_manager=MagicMock())
     for name, value in settings.items():
         setattr(executor.settings, name, value)
     executor.ollama_host = "http://ollama.test"
