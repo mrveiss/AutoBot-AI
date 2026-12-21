@@ -124,7 +124,8 @@ def _is_path_like(candidate: str) -> bool:
 
 #: The characters a pathspec is made of, and at most one path component's length (#18800). Prose
 #: with a `*` and a `/` (an error message naming `autobot-*` and `--color-error/-success`) otherwise
-#: reached `Path.is_dir()`, which raises ENAMETOOLONG before Python 3.12 and silently says no after.
+#: reached `Path.is_dir()`, which raises ENAMETOOLONG on Python 3.12 and earlier (ENAMETOOLONG is not in
+#: pathlib's ignored errnos) and silently says no on 3.14 (`pathlib/_os.py` stats with ignore_errors=True).
 _PATHSPEC = re.compile(r"[A-Za-z0-9_.*?\[\]/-]{1,255}")
 
 #: `*.yml`, `?.min.js`, `*requirements*.txt` — a leading glob and a dotted suffix.
