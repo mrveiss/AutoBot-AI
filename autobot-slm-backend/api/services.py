@@ -57,9 +57,7 @@ from services.sync_restart import record_backend_start
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/nodes", tags=["services"])
-# The one read the main backend's SLM client makes with the internal key (#23533). Mounted in main.py with the
-# human-or-agent gate, apart from ``router`` whose start/stop/restart stay on the human-session gate.
-read_router = APIRouter(prefix="/nodes", tags=["services"])
+read_router = APIRouter(prefix="/nodes", tags=["services"])  # reads: see node_service_mounts
 
 
 async def _get_node_or_404(db: AsyncSession, node_id: str) -> Node:
@@ -230,7 +228,6 @@ async def list_node_services(
 
     query = query.order_by(Service.service_name)
 
-    # Count total
     count_query = select(func.count(Service.id)).where(Service.node_id == node_id)
     if status_filter:
         count_query = count_query.where(Service.status == status_filter)
@@ -240,7 +237,6 @@ async def list_node_services(
     count_result = await db.execute(count_query)
     total = count_result.scalar() or 0
 
-    # Paginate
     query = query.offset((page - 1) * per_page).limit(per_page)
     result = await db.execute(query)
     services = result.scalars().all()

@@ -467,7 +467,7 @@ def _expand(order: RouteOrder, module: str, fn: ast.AST, param: str, depth: int)
     for line in reads.unfollowed_mounts(fn, param, defs):
         order.unresolved.append(f"{module}:{line} mount inside nested def/lambda not followed")
     out: List[Tuple[Key, str]] = []
-    for inner in reads.app_mounts(fn, param, closures):
+    for inner in reads.app_mount_calls(fn, param, closures):
         target = defs.get(inner.func.id) if isinstance(inner.func, ast.Name) else None
         if target is None:
             out.extend(_helper_step(order, module, inner, depth))
