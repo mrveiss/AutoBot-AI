@@ -34,7 +34,9 @@ def make_page(html: str, *, cleared: bool = True) -> MagicMock:
     page.url = PAGE_URL
     page.content = AsyncMock(return_value=html)
     page.evaluate = AsyncMock(return_value=not cleared)
-    page.query_selector = AsyncMock(return_value=object())
+    element = MagicMock()
+    element.screenshot = AsyncMock(return_value=b"png")  # the contract extract_captcha_image calls
+    page.query_selector = AsyncMock(return_value=element)
     page.fill = AsyncMock()
     page.keyboard.press = AsyncMock()
     page.screenshot = AsyncMock(return_value=b"png")
