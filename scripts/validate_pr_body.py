@@ -28,6 +28,9 @@ Two ways to point it at a body:
   ``tools/git-hooks/pre-push`` uses this for -- see its own comment for why it
   cannot cover the first push either, and says so rather than silently skipping.
 
+``--pr`` reads a registered env var through ``autobot_shared``, so the repository root must be on ``PYTHONPATH``
+(``PYTHONPATH=<repo root> python3 scripts/validate_pr_body.py --pr REF``); ``--file`` and ``--title-only`` need nothing.
+
 Exit code is 0 only when both gates pass, 1 when a gate rejects the body, and 2 when the ``--pr`` lookup
 failed (#23513). Each gate's own output is printed as that gate already writes it; the failure summary above
 it is not invented here.
@@ -59,12 +62,10 @@ def gh_timeout_seconds() -> int:
 
     Read at the point of use so a slow runner can raise it without a code change.
     """
-    # Imported here, not at module level: only the ``--pr`` lookup needs the registry, and the repo root is not on
-    # sys.path when a hook or ``python3 scripts/validate_pr_body.py --title-only`` (CI) runs this script bare.
-    root = str(Path(__file__).resolve().parent.parent)
-    if root not in sys.path:
-        sys.path.insert(0, root)
-    from autobot_shared.env_utils import env_registered
+    # Imported here, not at module level: only the ``--pr`` lookup needs the registry, and CI's
+    # ``python3 scripts/validate_pr_body.py --title-only`` runs this script bare. ``--pr`` needs the repository root
+    # on ``PYTHONPATH`` (the pre-push hook sets it); a missing root fails loudly as an ImportError, never silently.
+    from autobot_shared.env_utils import env_registered  # noqa: PLC0415
 
     return env_registered("AUTOBOT_PR_BODY_GH_TIMEOUT_SECONDS")
 

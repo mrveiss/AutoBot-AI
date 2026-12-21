@@ -10,12 +10,12 @@ CI has no ansible syntax-check, so this guard reads every playbook and role task
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import yaml
 from repo_tests._paths import repo_root
 
-_ANSIBLE = Path("autobot-slm-backend/ansible")
+#: Declared whole, so the python path filter's `autobot-slm-backend/ansible/**/*.yml` entry covers it: a bare
+#: `rglob("*.yml")` under a directory reads as the root-relative glob `*.yml`, which the filter cannot cover.
+_ANSIBLE_YAML = "autobot-slm-backend/ansible/**/*.yml"
 _ROLE_MODULES = ("include_role", "import_role")
 _FORBIDDEN = ("become", "become_user")
 #: Reach floor: a walk that finds no role include has inspected nothing.
@@ -51,7 +51,7 @@ def _count_includes(node: object) -> int:
 def _docs() -> list[tuple[str, object]]:
     root = repo_root()
     docs: list[tuple[str, object]] = []
-    for path in sorted((root / _ANSIBLE).rglob("*.yml")):
+    for path in sorted(root.glob(_ANSIBLE_YAML)):
         try:
             loaded = list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
         except yaml.YAMLError:

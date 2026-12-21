@@ -160,7 +160,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
             "repo_tests/infra_residue_one_home_18558_test.py",
             "repo_tests/hook_suites_run_in_ci_test.py",
             "repo_tests/hooks_path_override_15961_test.py",
-            "repo_tests/include_role_takes_no_become_keyword_test.py",
             "repo_tests/infra_libs_test_wiring_guard_15051_test.py",
             "repo_tests/install_and_code_sync_modes_19503_test.py",
             "repo_tests/job_name_names_what_it_runs_test.py",

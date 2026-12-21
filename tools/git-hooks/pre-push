@@ -893,7 +893,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     if [ "$gh_view_exit" = "0" ] && [ -n "$gh_view_output" ]; then
       pr_number="$gh_view_output"
       log "PR #$pr_number exists for $branch_name — checking its body (#16859)"
-      body_check_output=$("$PYTEST_PYTHON" "$REPO_ROOT/scripts/validate_pr_body.py" --pr "$pr_number" 2>&1)
+      body_check_output=$(PYTHONPATH="$REPO_ROOT${PYTHONPATH:+:$PYTHONPATH}" "$PYTEST_PYTHON" "$REPO_ROOT/scripts/validate_pr_body.py" --pr "$pr_number" 2>&1)
       body_check_exit=$?
       if [ "$body_check_exit" = "0" ]; then
         ok "PR body satisfies both gates"
