@@ -26,6 +26,7 @@ import { createLogger } from '@/utils/debugUtils';
 import { extractErrorMessage } from '@/utils/errorExtract';
 import { getApiBase } from '@/config/ssot-config';
 import type { operations } from '@/types/generated/api';
+import i18n from '@/i18n';
 
 // Request/response shape of POST /api/batch-jobs/load, derived from the generated OpenAPI types.
 type BatchLoadOp = operations['batch_load_api_batch_jobs_load_post'];
@@ -223,7 +224,7 @@ export class BatchApiService {
       const items = (response.results ?? []) as BatchLoadItem[];
       return requests.map((r, n) => (items[n]?.refused ? null : this.toBatchResult(r, items[n])));
     } catch (error: unknown) {
-      const message = extractErrorMessage(error, 'Unknown error');
+      const message = extractErrorMessage(error, i18n.global.t('common.unknownError'));
       logger.warn('Batch load failed:', message);
       return requests.map(r => ({ endpoint: r.endpoint, method: r.method, success: false, error: message }));
     }
@@ -262,8 +263,8 @@ export class BatchApiService {
       }
       return { endpoint, method, success: true, data: response };
     } catch (error: unknown) {
-      logger.warn(`Failed request ${method} ${endpoint}:`, extractErrorMessage(error, 'Unknown error'));
-      return { endpoint, method, success: false, error: extractErrorMessage(error, 'Unknown error') };
+      logger.warn(`Failed request ${method} ${endpoint}:`, extractErrorMessage(error, i18n.global.t('common.unknownError')));
+      return { endpoint, method, success: false, error: extractErrorMessage(error, i18n.global.t('common.unknownError')) };
     }
   }
 
