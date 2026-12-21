@@ -49,7 +49,6 @@ def _select(changed: list[str], ordinal: int | None = None):
     [
         "autobot_shared/redis_client.py",
         "conftest.py",
-        "autobot-backend/conftest.py",
         "autobot-backend/testkit/helper.py",
         "requirements-ci-test.txt",
         "autobot-backend/requirements.txt",
@@ -67,6 +66,43 @@ def test_each_fallback_trigger_runs_the_full_suite(path: str) -> None:
     paths, reason = _select([BACKEND + "services/leaf.py", path])
     assert paths is None
     assert path in reason
+
+
+@pytest.mark.parametrize(
+    "path",
+    [".github/dependabot.yml", ".github/CODEOWNERS", ".github/ISSUE_TEMPLATE/bug.md", ".github/filters-readme.md"],
+)
+def test_other_github_files_are_not_a_full_suite_trigger(path: str) -> None:
+    paths, reason = _select([BACKEND + "services/leaf.py", path])
+    assert reason == ""
+    assert BACKEND + "tests/test_direct.py" in (paths or [])
+
+
+@pytest.mark.parametrize("path", [".github/filters/python-paths.yml", ".github/filters/satellite-paths.yml"])
+def test_a_path_filter_file_runs_the_full_suite(path: str) -> None:
+    assert _select([path])[0] is None
+
+
+def test_a_nested_conftest_selects_only_its_own_subtree() -> None:
+    tests = {**_tests(), "autobot-slm-backend/tests/test_slm.py": "import os\n"}
+    found = ts.conftest_tests([BACKEND + "tests/conftest.py"], tests)
+    assert found == sorted(p for p in tests if p.startswith(BACKEND + "tests/"))
+    assert ts.conftest_tests(["conftest.py", "autobot-slm-backend/other.py"], tests) == []
+
+
+def test_a_changed_nested_conftest_alone_is_a_selection_not_a_fallback() -> None:
+    paths, reason = _select([BACKEND + "tests/conftest.py"])
+    assert reason == ""
+    assert paths and all(p.startswith(BACKEND + "tests/") for p in paths)
+
+
+def test_a_conftest_with_no_tests_beneath_it_falls_back() -> None:
+    assert _select(["autobot-backend/empty_dir/conftest.py"])[0] is None
+
+
+def test_an_unset_repo_variable_means_the_default_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ts.ENV_FULL_EVERY, "")
+    assert ts.full_every() == ts.DEFAULT_FULL_EVERY
 
 
 def test_a_python_change_nothing_reaches_falls_back_and_says_so() -> None:

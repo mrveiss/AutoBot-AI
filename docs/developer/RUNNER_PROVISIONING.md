@@ -106,6 +106,10 @@ The `route` step in `ci.yml` splits a trusted run's python shards over three tie
 - **`HEAVY_RUNNER_KALI_SHARDS` (K):** shards 1 to K go to the `autobot-kali` label (the second self-hosted host, kali runners), shards K+1 to CAPACITY go to `autobot-heavy`. Unset or non-numeric means 0. K is clamped to the effective pool size, so it never exceeds the pooled shards.
 - Example: CAPACITY 4, K 2 gives 2 shards on the kali runners, 2 on the shared-host pool and the rest hosted.
 
+## Stack test selection: `TEST_SELECTION_FULL_EVERY` (#23551)
+
+A stack run selects the python tests its diff can reach (`pipeline-scripts/targeted_tests.py stack`, driven by `scripts/ci/stack_selection.sh`) instead of running the suite; `repo_tests/` always runs. The whole suite runs when the diff touches shared code, the root conftest, a testkit, requirements or constraints, pytest config, or a workflow, action or path-filter file under `.github/`, and whenever the selector cannot decide. The repository variable `TEST_SELECTION_FULL_EVERY` (N, default 5 when unset or empty) makes every N-th stack run (by `github.run_number`) the whole suite, so a selector miss turns a later stack red. An SLM shard with no selected tests ends as an empty shard (notice, exit 0).
+
 ## Per-host memory pool and shard lease (#23210)
 
 Every shard leases memory from a host-wide pool (`scripts/ci/mem_lease.sh`). The repository variables `CI_MEM_POOL_MB` and `CI_MEM_LEASE_SHARD_MB` are the same on every host, so a host with more RAM overrides them locally, and its shards get more xdist workers (workers = (lease - reserve) / worker size).

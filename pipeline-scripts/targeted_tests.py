@@ -59,6 +59,7 @@ from targeted_imports import (  # noqa: E402  # the importers rule (#23083), spl
 )
 from targeted_scope import (  # noqa: E402  # the stack-run rules (#23551), split out for the file-size ceiling
     FULL_SENTINEL,
+    conftest_tests,
     empty_for_python,
     full_suite_reason,
     path_ref_tests,
@@ -306,11 +307,12 @@ def _git_paths(*cmd: str) -> List[str]:
     return [name for name in run.stdout.decode("utf-8", errors="surrogateescape").split("\0") if name]
 
 
-def changed_files(base: str, head: str, include_deleted: bool = False) -> List[str]:
+def changed_files(base: str, head: str, include_deleted: bool = False, dots: str = "...") -> List[str]:
     """Paths the pull request changes, three-dot from the merge base; deleted ones are excluded unless asked for
-    (a stack run needs them: a removed module still breaks its importers)."""
+    (a stack run needs them: a removed module still breaks its importers). ``dots=".."`` for a base fetched alone
+    (no history to find a merge base in); a stack is cut from its base commit, so the two forms agree there."""
     flags = [] if include_deleted else ["--diff-filter=d"]
-    return _git_paths("diff", "-z", "--name-only", *flags, f"{base}...{head}")
+    return _git_paths("diff", "-z", "--name-only", *flags, f"{base}{dots}{head}")
 
 
 def load_tests() -> Dict[str, str]:
@@ -379,7 +381,7 @@ def stack_selection(
     if reason:
         return None, reason
     found = python_candidates(changed) + importer_tests(changed, tests, roots, sources)
-    found += path_ref_tests(changed, tests, is_test_file)
+    found += path_ref_tests(changed, tests, is_test_file) + conftest_tests(changed, tests)
     selected = [p for p in dict.fromkeys(found) if p in tests]
     if empty_for_python(changed, selected):
         return None, "selector returned nothing for a python diff"
@@ -390,7 +392,7 @@ def cmd_stack(args: argparse.Namespace) -> int:
     """Print the selected test paths one per line, or ``FULL`` (reason on stderr). Any failure is FULL, said loudly."""
     try:
         changed = Path(args.files_from).read_text(encoding="utf-8").split() if args.files_from else []
-        changed = changed or changed_files(args.base, args.head, include_deleted=True)
+        changed = changed or changed_files(args.base, args.head, include_deleted=True, dots="..")
         ini = Path("pytest.ini")
         roots = (pythonpath_roots(ini.read_text(encoding="utf-8")) if ini.is_file() else ["."]) + [SLM_BACKEND_DIR]
         paths, reason = stack_selection(changed, load_tests(), load_sources(), roots, args.ordinal)

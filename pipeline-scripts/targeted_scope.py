@@ -8,10 +8,13 @@
 The selector core is ``targeted_tests.select_tests`` (siblings, guard tests, transitive importers); this file adds what
 a *stack* run needs on top and keeps it out of that file for the size ceiling:
 
-* ``full_suite_reason``: the cases where no selection is trustworthy, so the whole suite runs. A changed path matches
-  ``FULL_SUITE_GLOBS`` (shared code, a conftest, a testkit, requirements or constraints, pytest config, CI config, the
-  selector itself); the selector raised; it selected nothing for a non-empty python diff; or the safety net is due
-  (every ``TEST_SELECTION_FULL_EVERY``-th stack runs the whole suite so a selector miss is caught by a red full run).
+* ``full_suite_reason``: the cases where no selection is trustworthy, so the whole suite runs. A changed path
+  matches ``FULL_SUITE_GLOBS`` (shared code, the root conftest, a testkit, requirements or constraints, pytest
+  config, the workflow, action and path-filter files under ``.github/``, the selector itself; any other ``.github/``
+  file such as ``dependabot.yml`` is not a trigger, and a nested conftest is not either: ``conftest_tests`` selects
+  its subtree); the selector raised; it selected nothing for a non-empty python diff; or the safety net is due
+  (every ``TEST_SELECTION_FULL_EVERY``-th stack runs the whole suite so a selector miss is caught by a red full
+  run).
 * ``path_ref_tests``: a test that names a changed file by path, basename or quoted module stem breaks with it whatever
   it imports (dynamic loads, subprocess calls, tree sweeps). The needles mirror stack-land's pre-check rules.
 
@@ -34,7 +37,6 @@ ENV_FULL_GLOBS = "TEST_SELECTION_FULL_GLOBS"
 FULL_SUITE_GLOBS = (
     "autobot_shared/*",
     "conftest.py",
-    "*/conftest.py",
     "testkit/*",
     "*/testkit/*",
     "*requirements*.txt",
@@ -45,7 +47,9 @@ FULL_SUITE_GLOBS = (
     "*pyproject.toml",
     "setup.cfg",
     "tox.ini",
-    ".github/*",
+    ".github/workflows/*",
+    ".github/actions/*",
+    ".github/filters/*",
     "pipeline-scripts/targeted_*",
 )
 PYTHON_SUFFIXES = (".py", ".pyi")
@@ -60,7 +64,7 @@ MIN_NAME_LENGTH = 8
 
 def full_every() -> int:
     """N of the safety net, from the environment; a malformed or non-positive value raises ``ValueError`` naming it."""
-    raw = os.environ.get(ENV_FULL_EVERY, str(DEFAULT_FULL_EVERY))
+    raw = os.environ.get(ENV_FULL_EVERY) or str(DEFAULT_FULL_EVERY)  # an unset repo variable reaches CI as ""
     if not raw.isdigit() or int(raw) < 1:
         raise ValueError(f"{ENV_FULL_EVERY} must be a positive integer, got {raw!r}")
     return int(raw)
@@ -74,6 +78,12 @@ def trigger_paths(changed: Iterable[str]) -> List[str]:
     """The changed paths that force the full suite."""
     globs = full_globs()
     return [p for p in changed if any(fnmatch.fnmatch(p, g) for g in globs)]
+
+
+def conftest_tests(changed: Iterable[str], tests: Mapping[str, str]) -> List[str]:
+    """Tests in the subtree of each changed nested conftest: its fixtures reach nothing outside its own directory."""
+    dirs = [p[: -len("conftest.py")] for p in changed if p.endswith("/conftest.py")]
+    return sorted(t for t in tests if any(t.startswith(d) for d in dirs))
 
 
 def safety_net_due(ordinal: Optional[int]) -> bool:
