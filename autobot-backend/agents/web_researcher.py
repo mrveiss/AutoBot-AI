@@ -24,6 +24,7 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel
 
+from agents.browser.captcha_page_actions import inject_recaptcha_token
 from agents.browser_fingerprint import BrowserFingerprint
 from autobot_shared.circuit_breaker import CircuitBreaker, CircuitBreakerConfig
 from autobot_shared.env_utils import parse_int_or_default
@@ -650,8 +651,7 @@ class WebResearcher:
         solution = await self.captcha_solver.solve_recaptcha(site_key, page.url)
         if not solution:
             return False
-        await page.evaluate("document.getElementById('g-recaptcha-response')" f'.innerHTML="{solution}";')
-        await page.evaluate("if(window.captchaCallback) window.captchaCallback();")
+        await inject_recaptcha_token(page, solution)
         await page.wait_for_timeout(2000)
         return True
 
