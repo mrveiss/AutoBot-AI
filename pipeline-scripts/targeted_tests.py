@@ -56,6 +56,7 @@ from targeted_imports import (  # noqa: E402  # the importers rule (#23083), spl
     is_test_file,
     module_names,
     pythonpath_roots,
+    reached_sources,
 )
 from targeted_scope import (  # noqa: E402  # the stack-run rules (#23551), split out for the file-size ceiling
     FULL_SENTINEL,
@@ -63,6 +64,8 @@ from targeted_scope import (  # noqa: E402  # the stack-run rules (#23551), spli
     empty_for_python,
     full_suite_reason,
     path_ref_tests,
+    shared_changes,
+    shared_reason,
 )
 
 from autobot_shared.paths import scrubbed_git_env  # noqa: E402  # GIT_DIR in a hook must not redirect git (#15783)
@@ -385,6 +388,10 @@ def stack_selection(
     selected = [p for p in dict.fromkeys(found) if p in tests]
     if empty_for_python(changed, selected):
         return None, "selector returned nothing for a python diff"
+    shared = shared_changes(changed, is_test_file)
+    reason = shared_reason(reached_sources(shared, sources, roots), selected) if shared else ""
+    if reason:
+        return None, reason
     return sorted(p for p in selected if not p.startswith(ALWAYS_RUN_DIR)), ""
 
 

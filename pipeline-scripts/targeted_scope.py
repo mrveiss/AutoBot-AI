@@ -9,7 +9,7 @@ The selector core is ``targeted_tests.select_tests`` (siblings, guard tests, tra
 a *stack* run needs on top and keeps it out of that file for the size ceiling:
 
 * ``full_suite_reason``: the cases where no selection is trustworthy, so the whole suite runs. A changed path
-  matches ``FULL_SUITE_GLOBS`` (shared code, the root conftest, a testkit, requirements or constraints, pytest
+  matches ``FULL_SUITE_GLOBS`` (the root conftest, a testkit, requirements or constraints, pytest
   config, the workflow, action and path-filter files under ``.github/``, the selector itself; any other ``.github/``
   file such as ``dependabot.yml`` is not a trigger, and a nested conftest is not either: ``conftest_tests`` selects
   its subtree); the selector raised; it selected nothing for a non-empty python diff; or the safety net is due
@@ -35,7 +35,6 @@ ENV_FULL_EVERY, DEFAULT_FULL_EVERY = "TEST_SELECTION_FULL_EVERY", 5
 #: come from ``TEST_SELECTION_FULL_GLOBS``.
 ENV_FULL_GLOBS = "TEST_SELECTION_FULL_GLOBS"
 FULL_SUITE_GLOBS = (
-    "autobot_shared/*",
     "conftest.py",
     "testkit/*",
     "*/testkit/*",
@@ -52,6 +51,10 @@ FULL_SUITE_GLOBS = (
     ".github/filters/*",
     "pipeline-scripts/targeted_*",
 )
+#: ``autobot_shared/`` is not a full-suite trigger (#23551): a change there selects its importers. A selection over this
+#: many test files (a hub module) is not a selection and falls back; env-backed, a malformed value raises.
+ENV_MAX_CLOSURE, DEFAULT_MAX_CLOSURE = "TEST_SELECTION_MAX_CLOSURE", 1000
+SHARED_DIR = "autobot_shared/"
 PYTHON_SUFFIXES = (".py", ".pyi")
 #: Basenames too common to name one file; searched as ``<parent>/<name>`` instead.
 GENERIC_NAMES = frozenset(
@@ -68,6 +71,29 @@ def full_every() -> int:
     if not raw.isdigit() or int(raw) < 1:
         raise ValueError(f"{ENV_FULL_EVERY} must be a positive integer, got {raw!r}")
     return int(raw)
+
+
+def max_closure() -> int:
+    """The cap on a shared-code selection, from the environment; empty means the default."""
+    raw = os.environ.get(ENV_MAX_CLOSURE) or str(DEFAULT_MAX_CLOSURE)
+    if not raw.isdigit() or int(raw) < 1:
+        raise ValueError(f"{ENV_MAX_CLOSURE} must be a positive integer, got {raw!r}")
+    return int(raw)
+
+
+def shared_changes(changed: Iterable[str], is_test: Callable[[str], bool]) -> List[str]:
+    """The changed non-test python files under ``autobot_shared/``."""
+    return [p for p in changed if p.startswith(SHARED_DIR) and p.endswith(".py") and not is_test(p)]
+
+
+def shared_reason(reached: Iterable[str], selected: Sequence[str]) -> str:
+    """Why a change to shared code cannot be a selection, or ``""``: a conftest reaches it (it shapes every test
+    beneath it), or the tests reaching it exceed the cap (a hub)."""
+    conftests = sorted(p for p in reached if p.rsplit("/", 1)[-1] == "conftest.py")
+    if conftests:
+        return f"shared code reaches a conftest: {conftests[0]}"
+    cap = max_closure()
+    return f"shared code reaches {len(selected)} test files (cap {cap})" if len(selected) > cap else ""
 
 
 def full_globs() -> List[str]:

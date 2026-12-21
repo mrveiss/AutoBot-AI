@@ -47,7 +47,6 @@ def _select(changed: list[str], ordinal: int | None = None):
 @pytest.mark.parametrize(
     "path",
     [
-        "autobot_shared/redis_client.py",
         "conftest.py",
         "autobot-backend/testkit/helper.py",
         "requirements-ci-test.txt",
@@ -224,3 +223,83 @@ def test_a_selection_prints_one_path_per_line(
     lines = capsys.readouterr().out.splitlines()
     assert lines == sorted(lines)
     assert BACKEND + "tests/test_via_two.py" in lines
+
+
+SHARED = "autobot_shared/"
+
+
+def _shared_tests() -> dict[str, str]:
+    return {
+        BACKEND + "tests/test_uses_leaf.py": "from autobot_shared.leaf_helper import go\n",
+        BACKEND + "tests/test_uses_hub.py": "from autobot_shared.hub_helper import go\n",
+        BACKEND + "tests/test_other_hub.py": "import autobot_shared.hub_helper\n",
+        BACKEND + "tests/test_nothing.py": "import os\n",
+    }
+
+
+def _shared_sources() -> dict[str, str]:
+    return {
+        SHARED + "leaf_helper.py": "VALUE = 1\n",
+        SHARED + "hub_helper.py": "VALUE = 2\n",
+    }
+
+
+def _shared_select(changed: list[str], sources: dict[str, str] | None = None):
+    return tt.stack_selection(changed, _shared_tests(), sources or _shared_sources(), ROOTS)
+
+
+def test_a_leaf_shared_change_selects_only_its_importers() -> None:
+    paths, reason = _shared_select([SHARED + "leaf_helper.py"])
+    assert reason == ""
+    assert paths == [BACKEND + "tests/test_uses_leaf.py"]
+
+
+def test_a_hub_shared_change_over_the_cap_runs_the_full_suite(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ts.ENV_MAX_CLOSURE, "1")
+    paths, reason = _shared_select([SHARED + "hub_helper.py"])
+    assert paths is None
+    assert "cap 1" in reason
+
+
+def test_a_hub_shared_change_within_the_cap_is_a_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ts.ENV_MAX_CLOSURE, "2")
+    assert _shared_select([SHARED + "hub_helper.py"])[1] == ""
+
+
+def test_a_malformed_closure_cap_is_a_loud_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ts.ENV_MAX_CLOSURE, "many")
+    with pytest.raises(ValueError, match=ts.ENV_MAX_CLOSURE):
+        ts.max_closure()
+
+
+@pytest.mark.parametrize("conftest", ["conftest.py", BACKEND + "tests/conftest.py"])
+def test_shared_code_a_conftest_imports_runs_the_full_suite(conftest: str) -> None:
+    sources = {**_shared_sources(), conftest: "from autobot_shared.leaf_helper import VALUE\n"}
+    paths, reason = _shared_select([SHARED + "leaf_helper.py"], sources)
+    assert paths is None
+    assert conftest in reason
+
+
+def test_a_changed_shared_test_file_is_not_a_trigger() -> None:
+    tests = {**_shared_tests(), SHARED + "leaf_helper_test.py": "import os\n"}
+    paths, reason = tt.stack_selection([SHARED + "leaf_helper_test.py"], tests, _shared_sources(), ROOTS)
+    assert reason == ""
+    assert paths == [SHARED + "leaf_helper_test.py"]
+
+
+def test_an_import_graph_failure_prints_full(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("graph unreadable")
+
+    listing = tmp_path / "changed.txt"
+    listing.write_text(SHARED + "leaf_helper.py\n", encoding="utf-8")
+    monkeypatch.setattr(tt, "load_tests", _shared_tests)
+    monkeypatch.setattr(tt, "load_sources", _shared_sources)
+    monkeypatch.setattr(tt, "reached_sources", boom)
+    args = tt.argparse.Namespace(files_from=str(listing), base="", head="", ordinal=None)
+    assert tt.cmd_stack(args) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "FULL\n"
+    assert "selector failed: RuntimeError" in captured.err
