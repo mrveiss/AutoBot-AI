@@ -98,6 +98,9 @@ python:
   # #22924: ci_download_caches_22924_test.py reads the pip-cache site of unwired-tracker-audit.
   - '.github/workflows/unwired-tracker-audit.yml'
   - '.github/workflows/hardened-smoke-test.yml'
+  # coverage_measures_every_tested_root_test.py reads the coverage workflow and codecov's build count (#23520).
+  - '.github/workflows/coverage.yml'
+  - 'codecov.yml'
   - '.github/actions/setup-python-suite/action.yml'
   - '.github/actions/apt-archive-key/action.yml'  # #23497: ci_download_caches reads the apt key from it
   - 'scripts/ci/apt_fallback_mirror.sh'

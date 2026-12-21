@@ -865,7 +865,7 @@ async def index_code(request: dict = None, current_user: dict = Depends(get_curr
     params = request or {}
     source_id, root_dir = await resolve_code_index_request(params.get("source_id"), current_user)
     force = bool(params.get("force", False))
-    task_id = await queue_code_index(source_id, root_dir, force)  # #4835: extracted (#5060)
+    task_id = await queue_code_index(source_id, root_dir, force, trigger="route")  # #4835: extracted (#5060)
 
     logger.info("Queued code indexing task: %s (source=%s force=%s)", task_id, source_id, force)
 
