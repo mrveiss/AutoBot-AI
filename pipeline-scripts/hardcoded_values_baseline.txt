@@ -195,7 +195,6 @@
 2|other|autobot-backend/chat_workflow/llm_handler.py|"user"
 1|other|autobot-backend/chat_workflow/manager.py|"assistant"
 3|other|autobot-backend/chat_workflow/manager.py|"user"
-1|other|autobot-backend/chat_workflow/tool_handler.py|5
 1|other|autobot-backend/chat_workflow/tool_handler.py|https://html.duckduckgo.com/html/?q={quote_plus(query
 3|other|autobot-backend/code_analysis/auto-tools/accessibility_enhancer.py|offset=0
 1|other|autobot-backend/code_analysis/setup.py|https://autobot-code-analysis.readthedocs.io/

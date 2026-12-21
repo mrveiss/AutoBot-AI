@@ -170,6 +170,29 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_WEB_SEARCH_MAX_RESULTS",
+        type=int,
+        default=5,
+        description="How many results web_search returns when the model sets no max_pages (#23512).",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WEB_SEARCH_RESULTS_MAX_CHARS",
+        type=int,
+        default=3000,
+        description=(
+            "Cap on the content of one web_search result block handed to the model and shown in the chat "
+            "(#23512). Whitespace runs are collapsed first, so the cap counts content, not layout padding."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_BROWSER_SEARCH_SNIPPET_MAX_CHARS",
         type=int,
         default=500,
