@@ -35,8 +35,9 @@ import ast
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
+from autobot_shared.api_routing import route_order_scope as reads
 from autobot_shared.testfile_names import is_test_filename
 
 __all__ = ["OrderedRoute", "RouteOrder", "shadowed_literals"]
@@ -160,39 +161,47 @@ class RouteOrder:
         dotted = _dotted(path.relative_to(self.root))
         tree = ast.parse(text)
         calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _is_include(n)]
-        owner = _enclosing_functions(tree)
+        owner = reads.enclosing_functions(tree)
         for call in sorted(calls, key=lambda c: c.lineno):
             parent, child = call.func.value.id, call.args[0]  # type: ignore[attr-defined]
             pkey, ckey = self.canon(dotted, parent), self.canon_expr(dotted, child)
-            if parent == "app" or (pkey is None and self._is_helper_app(owner.get(id(call)), parent)):
+            if parent == "app" or (pkey is None and self._is_helper_app(owner.get(id(call)), parent, dotted)):
                 continue  # the FastAPI app itself, mounted by the caller in registration order
             if pkey is None or ckey is None:
                 self.unresolved.append(f"{dotted}:{call.lineno} include_router({ast.unparse(child)}) unresolved")
                 continue
             found.setdefault(pkey, []).append((ckey, _const_str(_kwarg(call, "prefix")) or ""))
 
-    def _is_helper_app(self, fn: Optional[ast.AST], name: str) -> bool:
+    def _is_helper_app(self, fn: Optional[ast.AST], name: str, dotted: str) -> bool:
         """Whether *name* is the app parameter of *fn*, a function the app is handed to (a mount helper)."""
         if fn is None or not fn.args.args or fn.args.args[0].arg != name:  # type: ignore[attr-defined]
             return False
-        return fn.name in self._helper_names()  # type: ignore[attr-defined]
+        return (dotted, fn.name) in self._helper_ids()  # type: ignore[attr-defined]
 
-    def _helper_names(self) -> set:
-        """Names of functions some non-test file calls with the app, or with a mount helper's app parameter."""
+    def _helper_ids(self) -> set:
+        """``(defining module, name)`` of functions some non-test file calls with the app, or a helper's app parameter.
+
+        A callee is resolved to the module that defines it, so an unrelated ``def mount`` elsewhere is not a helper.
+        """
         if self._helpers is None:
-            handoffs: List[Tuple[str, str, Optional[str], Optional[str]]] = []
+            handoffs: list = []
             for path in sorted(self.root.rglob("*.py")):
                 if not is_test_path(path.relative_to(self.root)):
-                    handoffs.extend(_handoffs(ast.parse(path.read_text(encoding="utf-8", errors="replace"))))
-            names: set = set()
+                    tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+                    handoffs.extend(reads.handoffs(tree, _dotted(path.relative_to(self.root))))
+            ids: set = set()
+            memo: Dict[Tuple[str, str], Optional[Key]] = {}
             grown = True
             while grown:  # a helper may hand its own app parameter on to the next one
                 grown = False
-                for callee, arg, fn, first in handoffs:
-                    if callee not in names and (arg == "app" or (fn in names and arg == first)):
-                        names.add(callee)
+                for func, arg, fn_key, first, dotted in handoffs:
+                    if not (arg == "app" or (fn_key in ids and arg == first)):
+                        continue
+                    key = memo.setdefault((dotted, ast.unparse(func)), _function_key(self, dotted, func))
+                    if key is not None and key not in ids:
+                        ids.add(key)
                         grown = True
-            self._helpers = names
+            self._helpers = ids
         return self._helpers
 
     # -- flattening -------------------------------------------------------------------------------
@@ -353,76 +362,23 @@ def _mount_entry(order: RouteOrder, registry: str, head: ast.expr, attr: str, pr
     return order.mount(key, f"/api{prefix}")
 
 
-_FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
+_FUNCS = reads.FUNCS
 #: How many helpers may hand the app to another helper before the chain is reported, not followed.
 _MAX_HELPER_DEPTH = 4
 
 
-def _enclosing_functions(tree: ast.AST) -> Dict[int, ast.AST]:
-    """``id(call)`` -> the innermost function def that contains the call."""
-    out: Dict[int, ast.AST] = {}
-
-    def visit(node: ast.AST, fn: Optional[ast.AST]) -> None:
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, ast.Call) and fn is not None:
-                out[id(child)] = fn
-            visit(child, child if isinstance(child, _FUNCS) else fn)
-
-    visit(tree, None)
-    return out
-
-
-def _handoffs(tree: ast.AST) -> List[Tuple[str, str, Optional[str], Optional[str]]]:
-    """``(callee name, first argument name, enclosing function, its first parameter)`` per ``f(name, ...)`` call."""
-    owner = _enclosing_functions(tree)
-    out = []
-    for n in ast.walk(tree):
-        if not (isinstance(n, ast.Call) and n.args and isinstance(n.args[0], ast.Name)):
-            continue
-        callee = n.func.id if isinstance(n.func, ast.Name) else getattr(n.func, "attr", None)
-        fn = owner.get(id(n))
-        first = fn.args.args[0].arg if fn is not None and fn.args.args else None  # type: ignore[attr-defined]
-        if callee:
-            out.append((callee, n.args[0].id, getattr(fn, "name", None), first))
-    return out
-
-
-def _rebinds(fn: ast.AST, param: str) -> bool:
-    """Whether the nested def or lambda *fn* shadows *param*: its own parameter, or an assignment to it."""
-    args = fn.args  # type: ignore[attr-defined]
-    names = {a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg] if a}
-    stores = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
-    return param in names or param in stores
-
-
-def _own_scope(root: ast.AST, param: str) -> Iterator[ast.AST]:
-    """Nodes of *root*; a nested def or lambda that rebinds *param* is another app and is not entered."""
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        yield node
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, (*_FUNCS, ast.Lambda)) and _rebinds(child, param):
-                continue
-            stack.append(child)
-
-
-def _app_mounts(tree: ast.AST, param: str = "app") -> List[ast.Call]:
-    """Calls in *tree* that include a router on *param*, or hand *param* to a helper, by line."""
-    calls = []
-    for n in _own_scope(tree, param):
-        if not (isinstance(n, ast.Call) and n.args):
-            continue
-        mounts = (
-            isinstance(n.func, ast.Attribute)
-            and n.func.attr == "include_router"
-            and isinstance(n.func.value, ast.Name)
-            and n.func.value.id == param
-        )
-        helper = isinstance(n.func, ast.Name) and isinstance(n.args[0], ast.Name) and n.args[0].id == param
-        if mounts or helper:
-            calls.append(n)
-    return sorted(calls, key=lambda c: c.lineno)
+def _function_key(order: RouteOrder, dotted: str, func: ast.expr) -> Optional[Key]:
+    """``(defining module, name)`` of the function a call to *func* from *dotted* means; None if not in the tree."""
+    target: Optional[Key] = None
+    if isinstance(func, ast.Name):
+        target = _callee(order, dotted, func.id)
+    elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+        parsed = _tree_of(order, dotted)
+        imported = _imports_of(parsed[0], dotted, parsed[1]).get(func.value.id) if parsed else None
+        if imported:
+            target = (".".join(p for p in imported if p), func.attr)
+    found = _find_function(order, *target) if target else None
+    return (found[0], found[1].name) if found else None  # type: ignore[attr-defined]
 
 
 def _tree_of(order: RouteOrder, dotted: str) -> Optional[Tuple[ast.Module, bool]]:
@@ -489,9 +445,23 @@ def _helper_mounts(order: RouteOrder, module: str, call: ast.Call, depth: int = 
     if depth >= _MAX_HELPER_DEPTH:
         order.unresolved.append(f"{site} nested deeper than {_MAX_HELPER_DEPTH}")
         return []
+    return _expand(order, fmodule, fn, fn.args.args[0].arg, depth)  # type: ignore[attr-defined]
+
+
+def _expand(order: RouteOrder, module: str, fn: ast.AST, param: str, depth: int) -> List[Tuple[Key, str]]:
+    """*fn*'s mounts in call order: a local closure expands where it is called, an uncalled one mounts nothing."""
+    closures = reads.closures(fn, param)
     out: List[Tuple[Key, str]] = []
-    for inner in _app_mounts(fn, fn.args.args[0].arg):  # type: ignore[attr-defined]
-        out.extend(_helper_step(order, fmodule, inner, depth))
+    for inner in reads.app_mounts(fn, param, closures):
+        if isinstance(inner.func, ast.Name) and inner.func.id in closures:
+            if depth >= _MAX_HELPER_DEPTH:
+                order.unresolved.append(
+                    f"{module}:{inner.lineno} closure {inner.func.id} nested deeper than {_MAX_HELPER_DEPTH}"
+                )
+            else:
+                out.extend(_expand(order, module, closures[inner.func.id], param, depth + 1))
+        else:
+            out.extend(_helper_step(order, module, inner, depth))
     return out
 
 
@@ -518,7 +488,7 @@ def slm_routes(order: RouteOrder) -> List[OrderedRoute]:
         order.unresolved.append("main: missing")
         return []
     out: List[OrderedRoute] = []
-    for call in _app_mounts(ast.parse(path.read_text(encoding="utf-8"))):
+    for call in reads.app_mounts(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(call.func, ast.Name):
             mounts = _helper_mounts(order, "main", call)
         else:

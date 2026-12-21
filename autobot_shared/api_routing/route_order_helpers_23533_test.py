@@ -151,3 +151,71 @@ def test_a_called_closure_in_a_helper_keeps_its_mount(tmp_path):
         rb=_ROUTER.format(p="b"),
     )
     assert _paths(order) == ["/api/b/{x}"] and not order.unresolved
+
+
+def test_a_closure_mounts_where_it_is_called_not_where_it_is_defined(tmp_path):
+    order = _tree(
+        tmp_path,
+        "from mounts import mount\n\nmount(app)\n",
+        mounts=(
+            "from ra import router as ra\nfrom rb import router as rb\n\n\ndef mount(app):\n"
+            "    def inner():\n        app.include_router(rb, prefix='/api')\n"
+            "    app.include_router(ra, prefix='/api')\n    inner()\n"
+        ),
+        ra=_ROUTER.format(p="a"),
+        rb=_ROUTER.format(p="b"),
+    )
+    assert _paths(order) == ["/api/a/{x}", "/api/b/{x}"] and not order.unresolved
+
+
+def test_an_uncalled_closure_mounts_nothing(tmp_path):
+    order = _tree(
+        tmp_path,
+        "from mounts import mount\n\nmount(app)\n",
+        mounts=(
+            "from ra import router as ra\nfrom rb import router as rb\n\n\ndef mount(app):\n"
+            "    def inner():\n        app.include_router(rb, prefix='/api')\n"
+            "    app.include_router(ra, prefix='/api')\n"
+        ),
+        ra=_ROUTER.format(p="a"),
+        rb=_ROUTER.format(p="b"),
+    )
+    assert _paths(order) == ["/api/a/{x}"]
+
+
+def test_an_assignment_in_a_nested_scope_does_not_make_the_closure_another_app(tmp_path):
+    order = _tree(
+        tmp_path,
+        "from mounts import mount\n\nmount(app)\n",
+        mounts=(
+            "from rb import router as rb\n\n\ndef mount(app):\n"
+            "    def inner():\n        def unused():\n            app = None\n"
+            "        app.include_router(rb, prefix='/api')\n    inner()\n"
+        ),
+        rb=_ROUTER.format(p="b"),
+    )
+    assert _paths(order) == ["/api/b/{x}"] and not order.unresolved
+
+
+def test_a_same_named_function_in_another_module_is_not_the_mount_helper(tmp_path):
+    order = _tree(
+        tmp_path,
+        "from mounts import mount\n\nmount(app)\n",
+        mounts="from rb import router as rb\n\n\ndef mount(app):\n    app.include_router(rb, prefix='/api')\n",
+        other="from rb import router as rb\n\n\ndef mount(router):\n    router.include_router(rb)\n",
+        rb=_ROUTER.format(p="b"),
+    )
+    assert _paths(order) == ["/api/b/{x}"]
+    assert any("other:" in line and "include_router(rb) unresolved" in line for line in order.unresolved)
+
+
+def test_a_deep_expression_around_an_include_does_not_hit_the_recursion_limit(tmp_path):
+    deep = " + ".join(["1"] * 3000)
+    order = _tree(
+        tmp_path,
+        "from rb import router as rb\n\napp.include_router(rb, prefix='/api')\n",
+        rb=_ROUTER.format(p="b"),
+        deep=f"from rb import router as rb\n\n\ndef f(router):\n    x = {deep}\n    router.include_router(rb)\n",
+    )
+    assert _paths(order) == ["/api/b/{x}"]
+    assert any("deep:" in line for line in order.unresolved)
