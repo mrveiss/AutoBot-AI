@@ -484,7 +484,7 @@ class BackupService:
 
         Helper for execute_redis_backup (Issue #665). The credential comes from its
         canonical source via redis_cli_auth(), not from grepping the node's
-        /etc/redis/redis.conf, which roles/redis never renders (#16625).
+        redis.conf, which roles/redis never renders (#16625 names the path).
 
         Returns (auth, rdb_path).
         """
