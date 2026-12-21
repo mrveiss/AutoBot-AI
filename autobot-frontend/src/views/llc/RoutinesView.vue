@@ -123,7 +123,6 @@
         </div>
       </form>
     </BaseModal>
-    </div>
 
     <!-- Run history drawer -->
     <BaseDrawer

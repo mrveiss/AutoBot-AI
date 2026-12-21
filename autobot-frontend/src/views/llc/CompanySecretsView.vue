@@ -102,7 +102,6 @@
         </div>
       </form>
     </BaseModal>
-    </div>
   </div>
 </template>
 

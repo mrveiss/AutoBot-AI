@@ -50,6 +50,8 @@ const selectedAgent = ref<string | null>(null)
 const lastAgentName = ref('')
 const allEntries = ref<DiaryEntry[]>([])
 const isLoadingAll = ref(false)
+const allEntriesError = ref(false)
+let viewAllToken = 0
 
 async function fetchSummary() {
   isLoading.value = true
@@ -67,24 +69,32 @@ async function fetchSummary() {
 }
 
 async function viewAll(agentName: string) {
+  const token = ++viewAllToken
   selectedAgent.value = agentName
   lastAgentName.value = agentName
   isLoadingAll.value = true
+  allEntriesError.value = false
   allEntries.value = []
   try {
     const resp = await api.get<{ data: { entries: DiaryEntry[] } }>(
       `/api/agent-diary/${encodeURIComponent(agentName)}/entries?last_n=50`
     )
+    if (token !== viewAllToken) return
     allEntries.value = (resp as { data: { entries: DiaryEntry[] } }).data?.entries ?? []
   } catch (err: unknown) {
+    if (token !== viewAllToken) return
     const msg = err instanceof Error ? err.message : String(err)
     logger.error('Failed to fetch entries for agent %s: %s', agentName, msg)
+    allEntriesError.value = true
   } finally {
-    isLoadingAll.value = false
+    if (token === viewAllToken) isLoadingAll.value = false
   }
 }
 
 function closeModal() {
+  viewAllToken++
+  isLoadingAll.value = false
+  allEntriesError.value = false
   selectedAgent.value = null
   allEntries.value = []
 }
@@ -196,7 +206,10 @@ onMounted(fetchSummary)
               </span>
             </p>
           </div>
-          <p v-if="!allEntries.length" class="text-autobot-text-muted italic text-center py-8">
+          <p v-if="allEntriesError" class="text-autobot-error text-center py-8">
+            {{ $t('agentDiary.loadFailed') }}
+          </p>
+          <p v-else-if="!allEntries.length" class="text-autobot-text-muted italic text-center py-8">
             {{ $t('agentDiary.noEntries') }}
           </p>
         </template>
