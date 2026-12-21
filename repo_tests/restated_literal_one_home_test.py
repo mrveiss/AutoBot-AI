@@ -89,6 +89,13 @@ ROWS = (
         home="autobot-backend/knowledge/fact_delete.py",
         scope=("autobot-backend/",),
     ),
+    Row(
+        name="prompt-file extensions",
+        issue=16121,
+        pattern=re.compile(r"^\.(md|txt|prompt|yml|yaml)$"),
+        home="autobot_shared/prompt_files.py",
+        scope=("autobot-backend/api/prompts.py", "autobot-backend/prompt_manager.py"),
+    ),
 )
 
 
@@ -316,3 +323,23 @@ def test_a_code_sync_timeout_is_enforced_and_reported_from_one_constant(constant
     assert re.search(rf"wait_for\(proc\.communicate\(\), timeout={constant}\)", sync), f"wait_for lost {constant}"
     assert re.search(rf"timed out after \{{{constant}:g\}}s", sync), f"the message no longer reports {constant}"
     assert f"{constant}: float" not in sync, f"{constant} is redefined in code_sync.py"
+
+
+def test_the_prompt_api_and_the_prompt_loader_agree_on_what_a_prompt_file_is():
+    """#16121: the served set is the loaded set because both read `autobot_shared.prompt_files`."""
+    wanted = {"api/prompts.py": "is_prompt_file", "prompt_manager.py": "is_prompt_file"}
+    for rel, name in wanted.items():
+        tree = parse_cache.parse((_ROOT / "autobot-backend" / rel).read_text(encoding="utf-8"))
+        imported = {
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module == "autobot_shared.prompt_files"
+            for alias in node.names
+        }
+        assert name in imported, f"{rel} no longer takes its prompt-file rule from autobot_shared.prompt_files"
+    from autobot_shared.prompt_files import PROMPT_FILE_EXTENSIONS, is_prompt_file
+
+    for ext in (".md", ".txt", ".prompt", ".yml", ".yaml"):
+        assert is_prompt_file(f"x{ext}") and ext in PROMPT_FILE_EXTENSIONS, f"{ext} is a loaded extension"
+    for name in ("x.py", "settings", "x.md.bak", "x.json"):
+        assert not is_prompt_file(name), f"{name} is not a prompt file"

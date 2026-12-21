@@ -22,6 +22,7 @@ from jinja2 import Environment, FileSystemLoader, Template
 import browser_tool_prompt
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
+from autobot_shared.prompt_files import TEXT_PROMPT_EXTENSIONS, YAML_PROMPT_EXTENSIONS, is_prompt_file
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.supported_languages import SUPPORTED_LANGUAGES
 from constants.ttl_constants import TTL_24_HOURS
@@ -339,12 +340,6 @@ def _build_skill_context(skills: List[Dict] | None) -> str:
     return header + skills_text
 
 
-# Issue #380: Module-level constant for supported prompt file extensions
-_SUPPORTED_PROMPT_EXTENSIONS = frozenset({".md", ".txt", ".prompt"})
-
-# Issue #4484: YAML prompt file extensions
-_YAML_EXTENSIONS = frozenset({".yml", ".yaml"})
-
 # Issue #4484: Section assembly order for YAML-sectioned prompts
 _YAML_SECTION_ORDER = ("role", "objective", "tools", "examples", "instructions")
 
@@ -595,9 +590,9 @@ class PromptManager:
                 continue
             if file_path.name.startswith(".") or file_path.name.startswith("_"):
                 continue
-            if file_path.suffix in _YAML_EXTENSIONS:
+            if file_path.suffix in YAML_PROMPT_EXTENSIONS:
                 self._load_yaml_prompt_file(file_path)
-            elif file_path.suffix in _SUPPORTED_PROMPT_EXTENSIONS:
+            elif file_path.suffix in TEXT_PROMPT_EXTENSIONS:
                 self._load_prompt_file(file_path)
 
         # Cache and finalize
@@ -1081,7 +1076,7 @@ class PromptManager:
 
         # Issue #380: Use module-level constant for O(1) lookup
         for file_path in self.prompts_dir.rglob("*"):
-            if file_path.is_file() and file_path.suffix in _SUPPORTED_PROMPT_EXTENSIONS:
+            if file_path.is_file() and is_prompt_file(file_path.name):
                 # Skip hidden files and special files
                 if file_path.name.startswith(".") or file_path.name.startswith("_"):
                     continue
@@ -1162,7 +1157,7 @@ class PromptManager:
             # Get all prompt file paths and their modification times
             files_info = []
             for file_path in self.prompts_dir.rglob("*"):
-                if file_path.is_file() and file_path.suffix in _SUPPORTED_PROMPT_EXTENSIONS:
+                if file_path.is_file() and is_prompt_file(file_path.name):
                     files_info.append(f"{file_path}:{file_path.stat().st_mtime}")
 
             # Create hash of file info
