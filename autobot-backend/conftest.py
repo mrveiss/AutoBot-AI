@@ -257,7 +257,7 @@ def _make_redis_client_standin(real: types.ModuleType | None) -> types.ModuleTyp
     ):
         _genuine = getattr(real, _name, None) if real is not None else None
         setattr(mod, _name, _fn if _genuine is None else functools.update_wrapper(_fn, _genuine))
-    mod.__getattr__ = _delegate  # type: ignore[attr-defined]
+    mod.__getattr__, mod.__stub_real_dir__ = _delegate, None  # type: ignore[attr-defined]  # catch-all marker
     return mod
 
 
@@ -711,7 +711,7 @@ for _redis_sub in [
             "celery_broker": 0,
             "celery_results": 1,
         }
-        _redis_stub.__getattr__ = lambda attr: MagicMock()  # type: ignore[attr-defined]
+        vars(_redis_stub).update(__getattr__=lambda attr: MagicMock(), __stub_real_dir__=None)  # catch-all marker
         sys.modules[_redis_sub] = _redis_stub
 
 # autobot_shared.logging_manager.get_logger stub — issue #7766.

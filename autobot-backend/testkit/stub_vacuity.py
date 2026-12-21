@@ -11,7 +11,11 @@ configures it (``X.attr = ``, ``.return_value``/``.side_effect``, ``patch``/``pa
 naming it or its module); (5) no earlier ``sys.modules`` pop/del/assignment of its module in the same file.
 Importing the name, ``isinstance(x, X)``, annotations, and passing ``X`` as a collaborator are not hits.
 
-Limits, by design: no inter-module data flow, no ``ex.submit(X)`` callbacks, a helper's taint is per parameter.
+Taint stops at a call whose func is not a source: ``svc = Service(Registry())`` makes ``svc`` real code's result and
+``Registry`` a collaborator. Only pure builtins (``all``, ``len``, ``sorted`` ...) pass taint through.
+
+Limits, by design: no inter-module data flow, no ``ex.submit(X)`` callbacks, a helper's taint is per parameter,
+and only asserts inside a function are scanned (module- and class-scope asserts are not).
 
 Displacement sighting (#23531 comment, not made worse here): a pop-and-reimport creates a SECOND copy of the
 module; the restore fixture puts the original back in ``sys.modules`` but the parent package attribute keeps
@@ -37,6 +41,10 @@ _PATCH_LAST = frozenset({"patch", "setattr", "delattr", "setitem"})
 _PATCH_SUFFIXES = ("patch.object", "patch.multiple", "patch.dict")
 _MUTATORS = frozenset({"append", "add", "extend", "update", "put", "put_nowait", "insert", "appendleft", "setdefault"})
 _SELF_NAMES = frozenset({"self", "cls"})
+_PURE_BUILTINS = frozenset(
+    {"all", "any", "len", "sum", "min", "max", "sorted", "list", "tuple", "set", "frozenset", "dict", "bool", "str"}
+    | {"repr", "int", "float", "id", "type", "next", "iter", "reversed", "enumerate", "zip", "map", "filter", "abs"}
+)
 
 
 def dotted(node: ast.AST | None) -> str | None:
@@ -97,13 +105,13 @@ class _FileInfo:
         return {key for key, _ in self.resolve(chain)}
 
 
-def _scan_keys(tree: ast.AST, info: _FileInfo) -> dict[Key, int]:
-    """Every stand-in symbol the file names, mapped to the earliest import line that binds it."""
-    lines: dict[Key, int] = {}
+def _scan_keys(tree: ast.AST, info: _FileInfo) -> dict[Key, set[int]]:
+    """Every stand-in symbol the file names, mapped to the lines of the imports that bind it."""
+    lines: dict[Key, set[int]] = {}
     for node in ast.walk(tree):
         if isinstance(node, (ast.Name, ast.Attribute)):
             for key, line in info.resolve(dotted(node)):
-                lines[key] = min(line, lines.get(key, line))
+                lines.setdefault(key, set()).add(line)
     return lines
 
 
@@ -169,10 +177,16 @@ def _flows(node: ast.AST) -> tuple[set[str], list[ast.AST]]:
 
 
 def _tainted(expr: ast.AST, names: set[str], is_source) -> bool:
-    return any(
-        (isinstance(n, ast.Name) and n.id in names) or (isinstance(n, ast.Call) and is_source(n))
-        for n in ast.walk(expr)
-    )
+    """Does *expr* carry a source call's result? A real call's arguments are collaborators, not carriers."""
+    if isinstance(expr, ast.Call):
+        if is_source(expr):
+            return True
+        passes = isinstance(expr.func, ast.Name) and expr.func.id in _PURE_BUILTINS
+        parts = [expr.func, *expr.args, *(k.value for k in expr.keywords)] if passes else [expr.func]
+        return any(_tainted(p, names, is_source) for p in parts)
+    if isinstance(expr, ast.Name):
+        return expr.id in names
+    return any(_tainted(c, names, is_source) for c in ast.iter_child_nodes(expr))
 
 
 def _propagate(scope: ast.AST, is_source) -> set[str]:
@@ -325,6 +339,22 @@ def _is_mock_assertion(call: ast.Call) -> bool:
     return isinstance(call.func, ast.Attribute) and call.func.attr.startswith("assert_")
 
 
+def stub_symbols_named(source: str, table: Table) -> set[Key]:
+    """Stand-in ``(module, symbol)`` pairs *source* imports and names, by the scanner's own resolve path."""
+    tree = parse_cache.parse(source)
+    aliases = _collect_aliases(tree)
+    if not _touches_table(aliases, table):
+        return set()
+    return set(_scan_keys(tree, _FileInfo(aliases, table)))
+
+
+def _is_displaced(key: Key, use_line: int, import_lines: set[int], displaced) -> bool:
+    """A pop of the module precedes the import that binds the name at *use_line* (the latest import before it)."""
+    before = [ln for ln in import_lines if ln <= use_line]
+    binding = max(before) if before else min(import_lines)
+    return any(d < binding and key[0] in mods for d, mods in displaced)
+
+
 def find_vacuous_usage(source: str, table: Table) -> list[tuple[int, str, str]]:
     """``(line, module, symbol)`` per stand-in symbol whose results *source* asserts over; see module docstring."""
     tree = parse_cache.parse(source)
@@ -344,5 +374,5 @@ def find_vacuous_usage(source: str, table: Table) -> list[tuple[int, str, str]]:
     return sorted(
         (line, key[0], key[1])
         for key, line in hits.items()
-        if not any(d < import_lines[key] and key[0] in mods for d, mods in displaced)
+        if not _is_displaced(key, line, import_lines[key], displaced)
     )

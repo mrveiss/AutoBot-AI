@@ -22,8 +22,10 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import NonCallableMock
 
+from testkit.isolated_child import DATA_DIR_ENV, isolated_child_env, redirect_child_data_roots
+
 _MARK = "STUB_TABLE_JSON="
-_TIMEOUT_SECONDS = int(os.environ.get("AUTOBOT_STUB_TABLE_TIMEOUT", "600"))
+_TIMEOUT_SECONDS = 600  # a fresh `import conftest`; a plain constant, no env var to mistype (#23531)
 
 
 def _entry(mod: object) -> dict[str, Any] | None:
@@ -48,6 +50,7 @@ def _entry(mod: object) -> dict[str, Any] | None:
 
 def snapshot() -> dict[str, dict[str, Any]]:
     """Import ``conftest`` and describe every stand-in module it left in ``sys.modules``."""
+    redirect_child_data_roots(Path(os.environ[DATA_DIR_ENV]))  # before any application module loads (#22259)
     import conftest  # noqa: F401  (imported for its sys.modules side effects)
 
     table = {}
@@ -58,12 +61,16 @@ def snapshot() -> dict[str, dict[str, Any]]:
     return table
 
 
-def load_table(backend: Path) -> dict[str, dict[str, Any]]:
-    """Run :func:`snapshot` in a fresh interpreter rooted at *backend*; any failure is loud."""
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+def load_table(backend: Path, scratch: Path) -> dict[str, dict[str, Any]]:
+    """Run :func:`snapshot` in a fresh interpreter; any failure is loud.
+
+    The child runs with ``cwd=scratch`` and its data root under *scratch* (``isolated_child_env``), so import-time
+    singletons never write into the repo ``data/`` tree; *backend* leads its PYTHONPATH so ``conftest`` imports.
+    """
+    env = isolated_child_env(scratch, [backend, *sys.path])
     proc = subprocess.run(  # nosec B603  # fixed argv (this interpreter, this module), no user input
         [sys.executable, "-m", "testkit.stub_table"],
-        cwd=backend,
+        cwd=scratch,
         env=env,
         capture_output=True,
         text=True,

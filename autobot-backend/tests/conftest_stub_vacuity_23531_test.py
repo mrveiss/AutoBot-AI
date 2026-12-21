@@ -21,6 +21,7 @@ state conftest produces and does not depend on test collection order.
 from __future__ import annotations
 
 import functools
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -28,19 +29,21 @@ import pytest
 from autobot_shared.logging_manager import get_logger
 from testkit.module_stubs import make_pkg_stub
 from testkit.stub_table import is_mock_symbol, load_table
-from testkit.stub_vacuity import find_vacuous_usage
+from testkit.stub_vacuity import find_vacuous_usage, stub_symbols_named
 
 logger = get_logger(__name__)
 
 _BACKEND = Path(__file__).resolve().parents[1]
 _SKIP_DIRS = frozenset({".venv", "node_modules", "__pycache__", ".git", "site-packages"})
 _MIN_FILES_SCANNED = 2000
+_MIN_FILES_RESOLVING_A_STUB = 10
 _KNOWN_STUBS = ("llm_shared.adapters.registry", "llm_shared.cache")
 
 
 @functools.cache
 def _table() -> dict:
-    return load_table(_BACKEND)
+    with tempfile.TemporaryDirectory(prefix="stub_table_23531_") as scratch:
+        return load_table(_BACKEND, Path(scratch))
 
 
 def _test_files() -> list[Path]:
@@ -164,6 +167,25 @@ def test_pass_isinstance_annotation_and_collaborator(fake_table) -> None:
         assert _hits(source, fake_table) == [], source
 
 
+def test_pass_mock_is_a_collaborator_of_real_code(fake_table) -> None:
+    head = "from stubpkg.reg import Registry\n\n"
+    wrapped = head + "def test_x():\n    svc = Service(Registry())\n    assert svc.ready\n"
+    kwarg = head + "def test_x():\n    svc = Service(reg=Registry())\n    assert svc.run() == 1\n"
+    direct = head + "def test_x():\n    assert Registry().x\n"
+    assert _hits(wrapped, fake_table) == []
+    assert _hits(kwarg, fake_table) == []
+    assert [h[1:] for h in _hits(direct, fake_table)] == [("stubpkg.reg", "Registry")]
+
+
+def test_pass_local_pop_and_real_reimport_after_top_level_mock_import(fake_table) -> None:
+    source = (
+        "from stubpkg.reg import Registry\n\n"
+        "def test_x():\n    import sys\n    sys.modules.pop('stubpkg.reg', None)\n"
+        "    from stubpkg.reg import Registry\n    assert Registry().ok\n"
+    )
+    assert _hits(source, fake_table) == []
+
+
 def test_pass_real_symbols_and_unrelated_modules(fake_table) -> None:
     real = "from stubpkg.reg import real_value\n\ndef test_x():\n    assert real_value()\n"
     other = "from os.path import join\n\ndef test_x():\n    assert join('a', 'b')\n"
@@ -220,4 +242,6 @@ def test_no_test_file_asserts_over_a_conftest_mock() -> None:
             offenders.append(f"{path.relative_to(_BACKEND)}:{line} asserts over {module}.{symbol} (MagicMock)")
     logger.info("scanned %d test files, %d offenders", len(files), len(offenders))
     detail = "\n".join(offenders)
+    resolving = sum(bool(stub_symbols_named(p.read_text(encoding="utf-8"), table)) for p in files)
+    assert resolving >= _MIN_FILES_RESOLVING_A_STUB, f"only {resolving} files resolve a stub symbol: scan is blind"
     assert not offenders, f"tests assert over conftest MagicMock stand-ins, so they prove nothing:\n{detail}"
