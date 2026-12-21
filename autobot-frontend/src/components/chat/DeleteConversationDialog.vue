@@ -40,7 +40,7 @@
             </div>
 
             <!-- Facts List with Selection -->
-            <div class="space-y-2 max-h-48 overflow-y-auto border border-purple-200 rounded-lg p-2 bg-autobot-bg-card">
+            <div class="space-y-2 max-h-48 overflow-y-auto border border-purple-200 rounded-lg p-2 bg-autobot-bg-elevated">
               <div
                 v-for="fact in kbFacts"
                 :key="fact.id"
@@ -244,7 +244,7 @@
     <template #actions>
       <button
         @click="handleCancel"
-        class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-card border border-autobot-border rounded-md hover:bg-autobot-bg-secondary transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-autobot-border"
+        class="px-4 py-2 text-sm font-medium text-autobot-text-secondary bg-autobot-bg-elevated border border-autobot-border rounded-md hover:bg-autobot-bg-secondary transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-autobot-border"
         :disabled="isDeleting"
       >
         {{ $t('common.cancel') }}

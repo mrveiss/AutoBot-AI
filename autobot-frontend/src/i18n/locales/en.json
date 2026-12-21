@@ -158,7 +158,27 @@
       "reasoningEffortAuto": "Auto",
       "reasoningEffortLow": "Low",
       "reasoningEffortMedium": "Medium",
-      "reasoningEffortHigh": "High"
+      "reasoningEffortHigh": "High",
+      "remoteApproval": {
+        "label": "Remote approvals (Slack)",
+        "description": "Also ask this chat's approvals in Slack. Only the Slack account behind the secret you choose can answer.",
+        "none": "No Slack target is set for this chat. Approvals are asked in the app, and in Slack only for the approvers set in the server settings, if any.",
+        "registered": "Slack target set. Approvals are posted to the server's Slack approvals channel, and only the Slack account behind the secret you chose can answer them.",
+        "revoked": "The remote target was removed because its secret changed or was deleted. Choose a secret to set it again.",
+        "unverified": "The remote target could not be confirmed just now. Approvals stay in the app until it can.",
+        "accountLabel": "Slack account",
+        "accountPlaceholder": "Choose a Slack account",
+        "save": "Save",
+        "clear": "Remove",
+        "errorUnusable": "This secret can't be used. Pick a Slack user token (xoxp-) from your own secrets.",
+        "errorUnavailable": "Slack is unreachable, try again.",
+        "slackAccountOption": "Slack account added {date} ({id})",
+        "slackAccountOptionUndated": "Slack account ({id})",
+        "accountsLoadFailed": "Your Slack accounts could not be loaded.",
+        "retry": "Retry",
+        "unknown": "This chat's Slack target could not be read, so whether one is set is unknown.",
+        "errorGeneric": "The remote approval setting could not be changed."
+      }
     },
     "editName": "Edit Name",
     "copyMessage": "Copy message",
@@ -174,6 +194,7 @@
       "copy": "Copy message",
       "delete": "Delete message",
       "saveAsDocument": "Save as document",
+      "toolOutputToggle": "Show tool output ({count} characters)",
       "tokens": "{count} tokens",
       "thinking": {
         "badge": "🧠 Extended thinking ({count} tokens)",
@@ -850,7 +871,9 @@
       "hintTapToSpeak": "Tap to speak",
       "realtimeWebrtc": "Realtime WebRTC",
       "realtimeConnecting": "Connecting to Realtime...",
-      "realtimeConnected": "Realtime — speak anytime"
+      "realtimeConnected": "Realtime — speak anytime",
+      "micRequired": "Mic access required for {mode} mode.",
+      "micUnavailable": "Mic access unavailable for {mode} mode. Your browser requires a trusted HTTPS certificate. Fix: install the AutoBot CA cert as a trusted root, or in Chrome/Edge open chrome://flags/#unsafely-treat-insecure-origin-as-secure and add {origin}."
     },
     "typing": {
       "aiAssistant": "AI Assistant",
@@ -921,7 +944,8 @@
       "sendFailed": "Failed to send message: {error}",
       "sendFailedAfterRetries": "Failed to send message after {attempts} attempts: {error}. Please check your connection and try again.",
       "invalidFormatDetail": "Invalid message format: {error}. Please check your input and try again.",
-      "networkFailedRetry": "Network connection failed. Please check your internet connection and try again."
+      "networkFailedRetry": "Network connection failed. Please check your internet connection and try again.",
+      "otherCompany": "This chat belongs to another company and has been closed. Switch to that company to open it."
     },
     "tabs": {
       "chat": "Chat",
@@ -1003,23 +1027,26 @@
     "apiKeys": {
       "wizardTitle": "API Key Setup",
       "selectRolesDescription": "Select the roles deployed on your nodes to see which API keys are needed.",
-      "configureKeysDescription": "Configure required API keys below. Click the license link to accept any required model agreements.",
-      "summaryDescription": "Review your API key configuration before saving.",
+      "configureKeysDescription": "These API keys are needed for the selected roles. Keys are entered only on the Secrets page; the license link covers any required model agreements.",
+      "summaryDescription": "Review which API keys are configured. Add or rotate keys on the Secrets page.",
       "noKeysRequired": "No API keys are required for the selected roles.",
       "required": "Required",
       "optional": "Optional",
-      "enterKey": "Enter API key...",
       "acceptLicense": "Accept license / Get key",
       "back": "Back",
       "next": "Next",
-      "save": "Save Keys",
       "stepRoles": "Roles",
       "stepKeys": "API Keys",
       "stepSummary": "Summary",
       "statusReady": "Ready",
       "statusMissing": "Missing",
       "statusSkipped": "Skipped (optional)",
-      "manageInSecrets": "Manage all secrets in Settings"
+      "statusUnknown": "Unknown",
+      "statusLoading": "Checking...",
+      "loadingStatus": "Checking which keys are configured...",
+      "manageInSecrets": "Manage all secrets in Settings",
+      "setKeyLink": "Set this key on the Secrets page",
+      "done": "Done"
     },
     "presets": {
       "title": "Slash Presets",
@@ -1249,6 +1276,21 @@
     "speech": {
       "url": "a link",
       "path": "a file path"
+    },
+    "errors": {
+      "inUse": "This voice is being used by a synthesis right now. Try deleting it again in a moment.",
+      "consentRequired": "Cloning a voice needs the speaker's consent. Confirm it is your own voice, or name the speaker who agreed."
+    },
+    "micProcessing": {
+      "label": "Clean up microphone audio",
+      "hint": "Echo cancellation, noise suppression and automatic gain, so the assistant's own voice from your speakers is not heard as you. Turn off for a headset or studio microphone."
+    },
+    "consent": {
+      "title": "Speaker consent",
+      "self": "This is my own voice",
+      "speakerLabel": "Name of the speaker who agreed to be cloned",
+      "hint": "A voice is cloned only with the speaker's consent. Your attestation is stored with the voice.",
+      "notRecorded": "Consent not recorded"
     }
   },
   "analytics": {
@@ -1342,6 +1384,7 @@
       "progress": {
         "indexingInProgress": "Indexing in Progress",
         "indexingStatus": "Indexing Status",
+        "panelsStatus": "Analysis Panels",
         "job": "Job",
         "batchProgress": "Batch Progress",
         "files": "files",
@@ -1473,7 +1516,19 @@
         "refreshHealthScore": "Refresh health score",
         "refreshQualityScore": "Refresh quality score",
         "suggestionsTitle": "Code Suggestions",
-        "analysisHistoryTitle": "Analysis History"
+        "analysisHistoryTitle": "Analysis History",
+        "analysisHistoryEmpty": "No stored analyses yet. Run an analysis to build the history.",
+        "analysisHistoryDelete": "Delete analysis",
+        "analysisHistoryConfirmDelete": "Delete this stored analysis?",
+        "analysisTrendsTitle": "Trends",
+        "analysisTrendsDate": "Date",
+        "analysisTrendsQuality": "Avg quality",
+        "analysisTrendsIssues": "Issues",
+        "analysisCompareTitle": "Compare analyses",
+        "analysisCompareFirst": "First file",
+        "analysisCompareSecond": "Second file",
+        "analysisCompareAction": "Compare",
+        "analysisCompareResult": "Similarity {similarity}%, quality change {change}"
       },
       "duplicates": {
         "title": "Duplicate Code Detection",
@@ -1653,7 +1708,8 @@
         "step3CrossLanguage": "Step 3/3: Cross-language analysis...",
         "analysisComplete": "Analysis complete: {succeeded}/{total} passed",
         "loadPartialFailed": "{failed} of {total} scans failed",
-        "loadComplete": "All scans completed successfully"
+        "loadComplete": "All scans completed successfully",
+        "panelsLoaded": "Analysis panels loaded: {loaded} / {total}"
       },
       "notify": {
         "codeIntelComplete": "Code Intelligence analysis complete: {count} suggestions",
@@ -1752,6 +1808,15 @@
         "overview": "Overview",
         "ariaLabel": "Project analytics"
       },
+      "rebuildGraph": {
+        "action": "Rebuild code graph",
+        "running": "Rebuilding code graph…",
+        "done": "Code graph rebuilt.",
+        "failed": "The code graph rebuild failed.",
+        "partial": "Code graph rebuilt with failed files: {message}",
+        "startFailed": "Could not start the code graph rebuild. Please try again.",
+        "statusLost": "Lost track of the rebuild: its status could not be read. Check again in a moment."
+      },
       "impact": {
         "title": "Impact Analysis",
         "hint": "What transitively calls a node — use it before changing or removing one.",
@@ -1760,7 +1825,7 @@
         "analyze": "Analyze",
         "analyzing": "Analyzing…",
         "notIndexedTitle": "Code graph not built",
-        "notIndexedBody": "Run an index for this source before analysing impact.",
+        "notIndexedBody": "Use Rebuild code graph for this source before analysing impact.",
         "partialTitle": "Partial result — this is a lower bound",
         "partialDepth": "The walk stopped at depth {depth} with {frontier} node(s) still unexpanded. There may be more callers than shown.",
         "partialUnresolved": "{count} edge(s) could not be resolved, so some callers may be missing.",
@@ -1772,7 +1837,9 @@
         "depth": "depth reached",
         "noCallersTitle": "No callers found",
         "noCallersBody": "Nothing in the indexed graph calls this node.",
-        "skippedHeading": "Show {count} unresolved edge(s)"
+        "skippedHeading": "Show {count} unresolved edge(s)",
+        "needsNodeId": "A node id is required.",
+        "needsSource": "Select a code source first."
       },
       "shared": {
         "lines": "{count} line | {count} lines",
@@ -3353,6 +3420,21 @@
       "retry": "Retry",
       "tabPath": "Connection Path"
     },
+    "orgModelConfig": {
+      "title": "Organisation model preference",
+      "description": "The LLM provider, LLM model and embedding model this organisation prefers. A field left empty uses the system default shown in it.",
+      "notSet": "This organisation has not saved a preference yet; the system defaults apply.",
+      "refresh": "Refresh",
+      "save": "Save preference",
+      "saved": "Organisation model preference saved.",
+      "loadFailed": "Could not load the organisation model preference.",
+      "saveFailed": "Could not save the organisation model preference.",
+      "fields": {
+        "llm_provider": "LLM provider",
+        "llm_model": "LLM model",
+        "embedding_model": "Embedding model"
+      }
+    },
     "embeddingSwitch": {
       "title": "Embedding Model Switch",
       "description": "Rebuild the knowledge base with another embedding model. Search keeps using the current model until the rebuild completes without failures.",
@@ -3808,6 +3890,9 @@
         "typeForgejoDesc": "Index issues, pull requests, and files from Forgejo",
         "gitToken": "Personal Access Token",
         "gitTokenHint": "Token with read access to repositories and issues.",
+        "credentialKeepHint": "Leave blank to keep the stored credential",
+        "dbConnectionStringPlaceholder": "postgresql://<user>:<password>@<host>:5432/<database>",
+        "tokenPlaceholder": "Paste a personal access token",
         "gitlabUrl": "GitLab URL",
         "gitlabProjectIds": "Project IDs (optional)",
         "gitlabProjectIdsHint": "Comma-separated project IDs or paths. Leave blank to sync all accessible projects.",
@@ -3829,6 +3914,8 @@
         "includePatterns": "Include Patterns",
         "excludePatterns": "Exclude Patterns",
         "commaSeparatedGlob": "Comma-separated glob patterns",
+        "includePatternsHint": "Comma-separated glob patterns. Leave empty to index the default text files; ** means all files.",
+        "excludePatternsHint": "Comma-separated glob patterns. Leave empty to use the default excludes (dependency folders, minified files).",
         "maxFileSize": "Max File Size (MB)",
         "urls": "URLs",
         "oneUrlPerLine": "One URL per line",
@@ -4754,6 +4841,7 @@
       "ragTipOff": "Retrieval-augmented generation is off: chat answers cannot cite this knowledge yet"
     },
     "searchPanel": {
+      "loadFailed": "Could not load the full document; showing the search excerpt only.",
       "label": "Search results",
       "searching": "Searching…",
       "resultsFor": "{count} result(s) for",
@@ -4773,6 +4861,14 @@
       "copy": "Copy",
       "copied": "Copied"
     },
+    "similar": {
+      "title": "Similar documents",
+      "loading": "Finding similar documents…",
+      "empty": "No similar documents found.",
+      "failed": "Similar documents could not be loaded.",
+      "retry": "Try again",
+      "open": "Open"
+    },
     "abandonedUploads": {
       "title": "Abandoned uploads",
       "description": "Uploads that expired unfinished still take up disk space until an admin frees them.",
@@ -4785,6 +4881,63 @@
     }
   },
   "workflow": {
+    "versions": {
+      "title": "Version History",
+      "selectWorkflow": "Workflow",
+      "chooseWorkflow": "-- Select a workflow --",
+      "loading": "Loading versions...",
+      "empty": "No versions saved for this workflow yet.",
+      "versionLabel": "Version {version}",
+      "pick": "Select version {version} to compare",
+      "noNotes": "No notes",
+      "notes": {
+        "initial": "Initial version",
+        "notificationUpdated": "Notification settings updated",
+        "restoredFrom": "Restored from version {version}"
+      },
+      "restore": "Restore",
+      "restoreTitle": "Restore version",
+      "restoreConfirm": "Restore version {version}? The current definition is kept in history and a new version is added.",
+      "compare": "Compare selected",
+      "pickTwo": "Select two versions to compare.",
+      "diffTitle": "Changes from version {from} to version {to}",
+      "noChanges": "No differences between these versions.",
+      "added": "Added steps",
+      "removed": "Removed steps",
+      "modified": "Modified steps",
+      "changedFields": "Changed fields",
+      "restored": "Restored as version {version}.",
+      "restoredReloadFailed": "Restored as version {version}, but the history list could not be refreshed. Use Reload history to see the change.",
+      "reloadHistory": "Reload history",
+      "loadMore": "Load more versions ({shown} of {total})",
+      "restoreBlocked": "Only a workflow that has not run can be restored.",
+      "stepFieldsChanged": "changed: {fields}",
+      "fields": {
+        "name": "Name",
+        "description": "Description",
+        "automation_mode": "Automation mode",
+        "notification_config": "Notification routing",
+        "steps": "Steps",
+        "step_id": "Step ID",
+        "command": "Command",
+        "explanation": "Explanation",
+        "requires_confirmation": "Requires confirmation",
+        "risk_level": "Risk level",
+        "estimated_duration": "Estimated duration",
+        "dependencies": "Dependencies",
+        "timeout_seconds": "Timeout (seconds)",
+        "step_type": "Step type",
+        "step_config": "Step configuration"
+      },
+      "errors": {
+        "running": "This workflow is running, so it cannot be restored.",
+        "finished": "This workflow has already run, so it cannot be restored.",
+        "forbidden": "Only an administrator can restore a version.",
+        "notFound": "That workflow or version no longer exists.",
+        "unavailable": "Version history is temporarily unavailable.",
+        "generic": "The version request failed. Try again."
+      }
+    },
     "title": "Workflows",
     "create": "Create Workflow",
     "edit": "Edit Workflow",
@@ -5085,6 +5238,8 @@
       "started": "Workflow started",
       "startFailed": "Could not start the workflow",
       "selectFailed": "Could not open the workflow",
+      "restoreListsStale": "The version was restored but the workflow lists could not be reloaded. Refresh the page to see the restored definition.",
+      "restoreRefreshFailed": "The version was restored but the workflow's status could not be refreshed. Select the workflow again to reload it.",
       "startUnconfirmed": "The workflow was started but its status could not be confirmed. Refresh to check.",
       "paused": "Workflow paused",
       "resumed": "Workflow resumed",
@@ -5158,6 +5313,7 @@
       "approvalRequired": "Approval Required",
       "classification": "Classification:",
       "estimatedDuration": "Estimated Duration:",
+      "estimatedRemaining": "Estimated Remaining:",
       "agentsInvolved": "Agents Involved:",
       "currentStep": "Current Step:",
       "viewFullWorkflow": "View Full Workflow",
@@ -7363,6 +7519,15 @@
       "dependentsTitle": "Secret is in use",
       "dependentsMessage": "\"{name}\" is still used by: {dependents}. Delete it anyway? These will stop receiving it.",
       "writeFailed": "The change could not be confirmed. It may have been refused, or applied with the response lost. Check the list before retrying.",
+      "slackUserToken": {
+        "title": "Slack user token",
+        "description": "Your own Slack user token (xoxp-). It lets the Slack account behind it answer this app's approval questions in Slack; choose it under chat settings, Remote approvals. It is stored encrypted and never shown again.",
+        "adminNote": "An administrator adds Slack accounts for remote approvals.",
+        "placeholder": "xoxp-...",
+        "save": "Save token",
+        "saved": "Slack user token saved.",
+        "failed": "The Slack user token could not be saved."
+      },
       "systemVault": {
         "title": "System vault",
         "unavailable": "The system vault is unavailable, so its secrets cannot be shown.",
@@ -7580,7 +7745,7 @@
       "loading": "Loading...",
       "refresh": "Refresh",
       "virusTotal": "VirusTotal",
-      "urlVoid": "URLVoid",
+      "urlVoid": "APIVoid",
       "cache": "Cache",
       "overallStatus": "Overall Status",
       "configured": "Configured",
@@ -7601,7 +7766,6 @@
       "sourcesChecked": "Sources Checked",
       "cachedResult": "Cached Result",
       "noServicesWarning": "No threat intelligence services configured.",
-      "noServicesEnvHint": "Set VIRUSTOTAL_API_KEY or URLVOID_API_KEY environment variables.",
       "configureSettings": "Configure Settings",
       "domainSecurityConfig": "Domain Security Configuration",
       "domainSecurityDesc": "Current domain validation settings and lists",
@@ -7615,12 +7779,7 @@
       "clearHistory": "Clear History",
       "failedToCheckUrl": "Failed to check URL",
       "setupTitle": "Set up threat intelligence",
-      "setupDesc": "No threat-intelligence providers are configured yet. Add a provider API key to enable URL reputation checks and domain security analysis.",
-      "setupStepVirusTotal": "VirusTotal — set the VIRUSTOTAL_API_KEY environment variable with a free or paid API key from your VirusTotal account.",
-      "setupStepUrlVoid": "URLVoid — set the URLVOID_API_KEY environment variable with an API key from your URLVoid (APIVoid) account.",
-      "setupStepRestart": "Restart the backend so the new provider key is picked up.",
-      "setupStepsHeading": "Configure a provider",
-      "openSettings": "Open threat intelligence settings"
+      "setupDesc": "No threat-intelligence providers are configured yet. Add a provider API key to enable URL reputation checks and domain security analysis."
     },
     "threatSettings": {
       "title": "Threat Intelligence Settings",
@@ -7632,24 +7791,18 @@
       "notConfigured": "Not Configured",
       "getApiKey": "Get API Key",
       "virusTotalDesc": "VirusTotal aggregates data from over 70 antivirus scanners and URL/domain blocklisting services. The free API allows 4 requests per minute.",
-      "apiKeyLabel": "API Key",
-      "vtApiKeyPlaceholder": "Enter your VirusTotal API key",
-      "vtEnvHint": "Environment variable: VIRUSTOTAL_API_KEY",
       "rateLimit": "Rate Limit:",
       "remaining": "Remaining:",
       "reqPerMin": "{count} req/min",
       "requestsCount": "{count} requests",
-      "urlVoidIntegration": "URLVoid Integration",
-      "urlVoidDesc": "URLVoid checks domains against 30+ blocklist engines and provides domain age, registration info, and reputation data. The free tier allows 10 requests per minute.",
-      "uvApiKeyPlaceholder": "Enter your URLVoid API key",
-      "uvEnvHint": "Environment variable: URLVOID_API_KEY",
+      "urlVoidIntegration": "APIVoid Integration",
+      "urlVoidDesc": "APIVoid (formerly URLVoid) checks domains against 30+ blocklist engines and provides domain age, registration info, and reputation data.",
       "cacheSettings": "Cache Settings",
       "cacheActive": "Active",
       "cacheDesc": "URL reputation results are cached to reduce API calls and improve response times. Cached results are marked with a badge in the dashboard.",
       "cacheEntries": "Cache Entries:",
       "cacheTtl": "TTL:",
       "cacheTtlValue": "2 hours",
-      "clearCache": "Clear Cache",
       "domainSecuritySettings": "Domain Security Settings",
       "domainSecurityDesc": "Configure domain validation behavior for URL checking.",
       "requireHttps": "Require HTTPS",
@@ -7657,12 +7810,20 @@
       "dnsVerification": "DNS Verification",
       "dnsVerificationHint": "Verify domains resolve to valid IPs",
       "maxRedirects": "Max Redirects",
-      "settingUpApiKeys": "Setting Up API Keys",
-      "apiKeysInfo": "API keys should be configured via environment variables for security. Add the following to your .env file:",
-      "restartHint": "Restart the backend service after updating environment variables.",
-      "saving": "Saving...",
-      "saveSettings": "Save Settings",
-      "refreshStatus": "Refresh Status"
+      "keyLocationTitle": "Where API keys live",
+      "keyLocationInfo": "API keys are entered and rotated only on the Secrets page. A key saved there applies to new lookups on the backend process that handled the save; other workers pick it up after a restart.",
+      "refreshStatus": "Refresh Status",
+      "retry": "Retry",
+      "loadFailed": "Could not load the threat intelligence status. The values are not shown because they could not be verified.",
+      "manageKey": "Manage key on Secrets",
+      "quotaDaily": "Daily quota:",
+      "quotaMonthly": "Monthly quota:",
+      "quotaUsed": "{used} of {limit} used",
+      "quotaUnknown": "{limit} (usage unavailable)",
+      "quotaExhausted": "Quota exhausted: no lookups are sent to this provider until it resets.",
+      "enabledValue": "Enabled",
+      "disabledValue": "Disabled",
+      "domainSettingsReadOnly": "These values come from the domain security configuration and cannot be changed on this page."
     }
   },
   "vision": {
@@ -9059,10 +9220,12 @@
       "goalsUnit": "{count} goals",
       "workItemsUnit": "{count} work items",
       "kbCollectionsUnit": "{count} KB collections",
-      "createFailed": "Failed to create company"
+      "createFailed": "Failed to create company",
+      "tooLarge": "The company details are too large to send. Shorten the mission and try again."
     },
     "ceoChat": {
-      "selectCompany": "Select a company to view threads."
+      "selectCompany": "Select a company to view threads.",
+      "sessionTitle": "CEO · {company}"
     },
     "dashboard": {
       "title": "Company Dashboard",
@@ -10041,6 +10204,32 @@
         "by_hand": "By Hand"
       },
       "gate": {
+        "blockers": {
+          "g1_map_error": "{detail}",
+          "g1_handoffs_mismatch": "Handoffs mismatch: they must equal the cross-lane edges exactly",
+          "g2_step_no_metric": "Step \"{step_key}\" has no metric",
+          "g2_no_one_number": "The owner has not picked a One Number with a baseline",
+          "g3_no_one_number": "No One Number, so no chosen step to break down",
+          "g3_no_current_sub_step": "Step \"{step_key}\" has no current sub-step",
+          "g3_no_proposed_sub_step": "Step \"{step_key}\" has no proposed sub-step",
+          "g3_replaces_not_current": "Sub-step \"{sub_step}\" replaces \"{replaced}\", which is not current",
+          "g4_no_one_number": "No One Number, so no chosen step to label",
+          "g4_sub_step_no_label": "Proposed sub-step \"{sub_step}\" has no label",
+          "g4_edge_case_no_handling": "Edge case \"{edge_case}\" has no handling",
+          "g5_by_hand_not_acknowledged": "The owner has not acknowledged the By Hand sub-steps",
+          "g5_ai_sub_step_no_policy": "AI sub-step \"{sub_step}\" is not covered by a workflow_gate approval policy",
+          "g6_no_preview": "No conversion preview exists yet: request one",
+          "g6_preview_stale": "The preview is out of date: request a new one",
+          "g6_preview_mismatch": "The approved preview no longer matches this company: request and approve a new one",
+          "g6_preview_error": "{detail}",
+          "g6_not_a_process_node": "{label} sub-step \"{sub_step}\" is not a process node",
+          "g6_by_hand_unplaced": "By Hand sub-step \"{sub_step}\" is neither a person-held node nor documented",
+          "g6_by_hand_agent_executed": "By Hand sub-step \"{sub_step}\" must not be agent-executed",
+          "g6_handoff_no_treatment": "Handoff \"{handoff}\" has no treatment",
+          "g6_edge_case_no_treatment": "Edge case \"{edge_case}\" has no treatment",
+          "g7_not_approved": "An owner or admin has not approved this preview",
+          "converted_not_committed": "The conversion has not been committed"
+        },
         "missing": "Still missing",
         "title": "Ready to create?",
         "unknown": "Other check",
@@ -10684,6 +10873,11 @@
         "present": "The column is still in this database.",
         "absent": "The column is not in this database."
       },
+      "logEnvOverrides": {
+        "title": "Credential values in old rotated logs",
+        "description": "Older backend log lines recorded mapped environment overrides with their values. Approving removes those lines from rotated log files only; the live log is skipped until it rotates. Rotating the credentials stays a manual step. Values are never shown.",
+        "files": "In {count} rotated file(s)."
+      },
       "secretDuplicates": {
         "title": "Duplicated stored credentials",
         "description": "Several stored credentials share one name and vault. Each copy is checked against what it connects to; the proposal asks an administrator to remove the copies that do not work, or to choose when that cannot be told. Names and values are never shown.",
@@ -10766,6 +10960,9 @@
   "chat.modelPicker.label": "Model",
   "chat.modelPicker.auto": "Auto (default model)",
   "chat.modelPicker.title": "Choose the model and provider for this conversation",
+  "chat.modelPicker.unavailable": "unavailable",
+  "chat.modelPicker.error": "Model list unavailable",
+  "chat.modelPicker.notApplied": "Your model choice isn't applied — the model list couldn't be loaded; messages use the default model.",
   "budgetPolicies": {
     "title": "Budget Policies",
     "subtitle": "Manage spend thresholds and auto-pause rules for agents",
@@ -11373,6 +11570,7 @@
     "notReported": "Not reported",
     "run": "Run",
     "retry": "Retry",
+    "cancel": "Cancel",
     "cancelAndRemove": "Cancel and remove",
     "remove": "Remove",
     "loading": "Loading batch jobs…",
@@ -11399,6 +11597,7 @@
       "create": "The job could not be created.",
       "retry": "The job could not be run again.",
       "run": "The job could not be started.",
+      "cancel": "The job could not be cancelled.",
       "remove": "The job could not be removed."
     },
     "create": {
@@ -11450,8 +11649,7 @@
       "capture": "The image could not be captured: {detail}",
       "unknown": "unknown reason",
       "noImage": "the camera or screen returned no picture",
-      "analysis": "The image could not be analysed.",
-      "analysisUnsuccessful": "The analysis did not succeed: {detail}"
+      "analysis": "The image could not be analysed."
     }
   },
   "driftPrune": {
@@ -11488,5 +11686,10 @@
     "spoken": "Spoken:",
     "speakToInteractWith": "Speak, and hear it read back",
     "voiceId": "Voice ID"
+  },
+  "sandboxFileTree": {
+    "label": "Sandbox file tree",
+    "empty": "Sandbox is empty",
+    "loading": "Loading…"
   }
 }

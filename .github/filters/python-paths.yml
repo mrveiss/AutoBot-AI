@@ -9,6 +9,8 @@
 # so no second condition has to stay the exact complement of this one.
 python:
   - '**/*.py'
+  # #22600: stub files are black/isort hook scope, and ci_lint_scope_22600_test's tripwire must run when one lands.
+  - '**/*.pyi'
   - '**/requirements*.txt'
   - 'requirements-ci/**'
   - 'pyproject.toml'
@@ -20,6 +22,14 @@ python:
   # Read by repo_tests/duplication_guard_names_the_failing_scope_test.py. Without it a PR touching only this
   # workflow computes `python != true`, python-suite reports green, and the guarding test never runs.
   - '.github/workflows/duplication-guard.yml'
+  # #23083: pr_precheck_workflow_23083_test.py pins this workflow's hosted runner, time bound and targeted-only pytest.
+  - '.github/workflows/pr-precheck.yml'
+  # #22975: ci_codeql_cgroup_budget_22975_test.py pins this workflow's memory-sized xdist worker count.
+  - '.github/workflows/_python-frontend-guards.yml'
+  # #18101: _pr_dispatch.WORKFLOW_GLOBS, python_version_declaration_drift_test.py and workflow_rc_capture_test.py
+  # sweep `.yaml` workflows beside `.yml`. No `.yaml` workflow is tracked, so this costs no run today; the first
+  # one added runs the guards that read it instead of reporting python-suite green without them.
+  - '.github/workflows/*.yaml'
   # #18559: the duplication-guard pins file, read by
   # duplication_guard_names_the_failing_scope_test.py and duplication_guard_scopes_18559_test.py.
   - '.github/duplication-pins.json'
@@ -55,6 +65,10 @@ python:
   - '.github/actions/gate-verdict/**'
   - '.github/filters/gate-paths.yml'
   # #20825: pr_context_test.py drives the pr-context script; the dispatch guards read the satellite filters
+  # #22975: verified_tree_carry_test.py drives the verified-tree scripts
+  - '.github/actions/verified-tree/**'
+  # #22975: verified_tree_carry_test.py reads the release-eligibility workflow by concrete literal
+  - '.github/workflows/release-eligible.yml'
   - '.github/actions/pr-context/**'
   - '.github/filters/satellite-paths.yml'
   - '.github/filters/satellite-paths-ignore.yml'
@@ -62,7 +76,19 @@ python:
   - 'docker/nginx/nginx-common.conf'
   - 'docker/nginx/nginx-locations.conf'
   - 'docker/nginx/nginx-slm-locations.conf'
+  - 'docker/nginx/nginx.conf'  # #23479: colocated_ws_probe_23479_test.py reads its catch-all server
   - '.github/workflows/co-located-smoke.yml'
+  # #19368: compose_file_secret_has_reader_test.py reads the smoke compose overlay for `*_FILE` variables.
+  - '.github/smoke/**'
+  # #19368: the same guard reads every service-root shell script for a `*_FILE` expansion (git `*` crosses `/`).
+  # CI cost: a change to a `.sh` under backend (1), slm-backend (8) or docker (11) now runs the python suite; infrastructure is already
+  # covered by `autobot-infrastructure/**`, and npu, tts and shared hold no `.sh`, so those cost nothing.
+  - 'autobot-backend/**/*.sh'
+  - 'autobot-slm-backend/**/*.sh'
+  - 'docker/**/*.sh'
+  - 'autobot-npu-worker/**/*.sh'
+  - 'autobot-tts-worker/**/*.sh'
+  - 'autobot_shared/**/*.sh'
   # #21798: branch_cleanup_unlanded_changes_21798_test.py reads the cleanup workflow it guards.
   - '.github/workflows/branch-cleanup.yml'
   - '.github/workflows/repin-*.yml'  # #19677 #22803 # retired #22803: '.github/workflows/repin-size-ceilings.yml'
@@ -73,10 +99,15 @@ python:
   - '.github/workflows/unwired-tracker-audit.yml'
   - '.github/workflows/hardened-smoke-test.yml'
   - '.github/actions/setup-python-suite/action.yml'
+  - '.github/actions/apt-archive-key/action.yml'  # #23497: ci_download_caches reads the apt key from it
   - 'scripts/ci/apt_fallback_mirror.sh'
   - 'scripts/ci/apt_network_config.sh'
   - 'scripts/ci/overlay_venv.sh'  # #22943: repo_tests/ci_shared_suite_venv_is_never_mutated_test.py reads it
   - 'scripts/ci/clean_install_tty.exp'
+  - 'scripts/ci/pytest_crash_gate.sh'  # #23050: repo_tests/ci_faulthandler_timeout_16516_test.py pins its call
+  - 'scripts/ci/pytest_inflight_report.sh'  # #23190: repo_tests/ci_inflight_watch_23190_test.py runs it
+  - 'scripts/ci/mem_lease.sh'  # #23210: scripts/ci/mem_lease_test.py runs it
+  - 'scripts/ci/mem_pool_host_conf.sh'  # #23210: scripts/ci/mem_pool_host_conf_23210_test.py runs it
   # #17500, #18729: compose_exposure_and_credentials_17500_test.py and docker_admin_seed_18729_test.py read the secrets generator.
   - 'docker/generate-secrets.sh'
   - 'docker/write-redis-acl.sh'
@@ -298,6 +329,7 @@ python:
   - 'scripts/lib/git-root.sh'
   - 'scripts/lib/git-scope.sh'
   - 'scripts/lib/hardcoded-value-rules.sh'
+  - 'scripts/lib/hardcoded-value-prune.sh'  # #18054: the baseline prune split out of hardcoded-value-rules.sh
   - 'scripts/lib/retry.sh'  # #22803: retry_transient_test.py; #22828: gh_calls_go_through_retry_test.py
   # #15473: the same shape one level out. scripts/lint_conventions_test.py runs
   # lint-conventions.sh (34 tests) and scripts/validate_pr_body_test.py asserts
@@ -455,14 +487,14 @@ python:
   # caller; the guards above (and autofix_types_dispatch_18500_test.py) read both.
   - '.github/actions/generated-types-autofix/action.yml'
   - '.github/actions/install-ci-requirements/action.yml'
+  # #22946: `smoke_images_pull_retry_test.py` reads the smoke-image build action by concrete literal.
+  - '.github/actions/build-smoke-images/action.yml'
   - '.github/workflows/dispatch-generated-types.yml'
-  # #21359: `preboard_guard_lane_21359_test.py` reads the pre-board guard lane workflow by concrete literal.
-  - '.github/workflows/dispatch-preboard-guards.yml'
   # #22114: the setup action is read by concrete literal (`setup_frontend_action_22114_test.py`) and declared as a glob
   # (`frontend_related_specs_22114_test.py`); one glob covers both.
   - '.github/actions/setup-frontend/**'
-  # #21359: the lane's guard reads `pytest.ini` (testpaths must equal the lane's roots plus the roots it
-  # leaves to the suite) and `.test_durations` (covered below); a change confined to either must run it.
+  # retired #22975: '.github/workflows/dispatch-preboard-guards.yml' (the pre-board guard lane workflow is gone; its guards run in ci.yml's short-check)
+  # #21359: guards read `pytest.ini` (testpaths, markers) by concrete literal; a change confined to it must run them.
   - 'pytest.ini'
   # #16568: workflow_types_gate_16568_test.py reads the required gate body (called by ci.yml) by concrete literal.
   - '.github/workflows/_gate-generated-types.yml'
@@ -524,6 +556,9 @@ python:
   # it a change confined to this file (e.g. a bot refresh) ran nothing, so the
   # guard added to judge that file could not run on it.
   - '.test_durations_slm'
+  # #22924, #23031: the measurement stamp restored beside the durations; repo_tests/durations_staleness_test.py
+  # reads it by literal path, so a restored copy must count as covered like the durations it dates.
+  - '.test_durations_stamp'
   # Read by repo_tests/durations_cache_save_and_restore_test.py (#22743)
   - '.gitignore'
   # #17798: the test-only dependencies the python suite installs (ci.yml reads

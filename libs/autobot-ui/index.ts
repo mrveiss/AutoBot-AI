@@ -83,6 +83,12 @@ export { initialsOf } from './src/utils/initials'
 export { default as BasePagination } from './src/components/BasePagination.vue'
 export type { PaginationLabels } from './src/components/BasePagination.vue'
 
+export { default as BaseTree } from './src/components/BaseTree.vue'
+export type { TreeItem, TreeNodeScope, TreeContext } from './src/components/BaseTreeItem.vue'
+
+export { default as BaseTimeline } from './src/components/BaseTimeline.vue'
+export type { TimelineItem, TimelineStatus, TimelineLabels } from './src/components/BaseTimeline.vue'
+
 export { default as BaseFormField } from './src/components/BaseFormField.vue'
 
 // Page title row and trail (#17563).
@@ -216,7 +222,7 @@ export { backoffDelay, RETRY_BACKOFF } from './src/utils/backoff'
 export type { BackoffOptions } from './src/utils/backoff'
 
 // What a canonical API client throws for a non-2xx response: status and details kept (#12363).
-export { HttpError, isHttpError, isHttpClientError, httpErrorText, extractErrorInfo, httpErrorFrom, parseJsonBody, type ErrorInfo } from './src/utils/httpError'
+export { HttpError, detailText, isHttpError, isHttpClientError, httpErrorText, extractErrorInfo, httpErrorFrom, parseJsonBody, type ErrorInfo } from './src/utils/httpError'
 
 export { default as SchedulePicker } from './src/components/SchedulePicker.vue'
 export * from './src/schedule'
@@ -259,7 +265,7 @@ export type {
 export type { PermissionRule } from './src/types/permission'
 
 // The one numeric env reader both apps use (#20135).
-export { getEnvPositiveInt } from './src/utils/env'
+export { getEnvPositiveInt, getEnvRootPath } from './src/utils/env'
 export type { EnvSource } from './src/utils/env'
 
 // Headless-library interaction primitives (#14779) -- behaviour from Reka UI, styling from the kit

@@ -75,15 +75,10 @@ REACH = declare(
     growth=6,
 )
 
-#: Measured 141 tracked .py under autobot-backend/migrations (2026-12-07); pinned mid-window at 141 - growth/2
-#: = 138 (#17356). A declaration new in this PR has no base declaration to compute a floor from, so it pins
-#: ``floor=`` until it lands (#19676).
-_MODULES_FLOOR = 138
 
 REACH_MODULES = declare(
     "migration-gate-module-import-sweep",
     discover=_migration_module_files,
-    floor=_MODULES_FLOOR,
     what="tracked migration chain modules",
     roots=(_MODULE_DIR.as_posix(),),
     growth=6,
@@ -220,13 +215,13 @@ def test_the_filter_has_one_home_and_no_trigger_copy() -> None:
     assert _filter_globs((root / _FILTER_FILE).read_text(encoding="utf-8")), "the `migrations` key is empty"
 
 
-def test_a_pull_request_is_filtered_and_main_merge_group_and_schedule_are_not() -> None:
-    """#22820: only a PR is path-gated; a push to main, a merge group and the scheduled run build unconditionally."""
+def test_a_pull_request_is_filtered_and_merge_group_and_schedule_are_not() -> None:
+    """#22820: only a PR or a stack is path-gated; a merge group and the scheduled run build unconditionally."""
     root = repo_root()
     ci = yaml.safe_load((root / _CI).read_text(encoding="utf-8"))
     expr = " ".join(str(ci["jobs"]["changes"]["outputs"]["run_migrations"]).split())
     assert "github.event_name == 'merge_group'" in expr
-    assert "github.event_name == 'push' && github.ref_name == 'main'" in expr
+    assert "'push'" not in expr, "no CI runs on a push to main (owner rule 2026-12-09)"
     assert "steps.gp.outputs.migrations != 'false'" in expr
     schedule = yaml.safe_load((root / ".github/workflows/scheduled-migration-gate.yml").read_text(encoding="utf-8"))
     job = next(iter(schedule["jobs"].values()))
@@ -404,6 +399,13 @@ def test_every_migration_test_file_is_gate_marked_or_runs_in_a_named_job() -> No
     assert not stale, f"_RUNS_ELSEWHERE lists files that are marked or gone, drop them: {stale}"
 
 
+def _job_block(ci: str, job: str) -> str:
+    """The text of one top-level ci.yml job: from its key to the next top-level job key (or the end)."""
+    match = re.search(rf"^  {re.escape(job)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", ci, re.M | re.S)
+    assert match, f"{_CI.name} has no top-level job `{job}`"
+    return match.group(1)
+
+
 def test_the_jobs_named_in_the_allowlist_still_run_their_files() -> None:
     root = repo_root()
     gate = (root / _WORKFLOW).read_text(encoding="utf-8")
@@ -414,4 +416,14 @@ def test_the_jobs_named_in_the_allowlist_still_run_their_files() -> None:
             assert f"{_TEST_DIR.as_posix()}/{name}" in gate, f"{_WORKFLOW.name} no longer names {name}"
         else:
             assert "requires_postgres" not in unmarked[name], f"{name} needs Postgres: mark it migration_gate"
-            assert re.search(r"^\s+autobot-backend autobot_shared ", ci, re.M), "python-suite lost autobot-backend"
+            # the python-suite's roots are the `targets=(...)` array of its python-shard job; a stack run may swap it for the selected tests
+            # (#23551), and the full-run default is what keeps autobot-backend collected
+            block = _job_block(ci, "python-shard")
+            assert re.search(
+                r"^\s+targets=\(autobot-backend autobot_shared ", block, re.M
+            ), "python-shard lost autobot-backend"
+            # the shard job also runs the SLM suite through `"$SLM_PYTHON" -m pytest`, which takes the same array
+            # line: anchor on the backend call (`python -m pytest`) so that one cannot satisfy this check
+            assert re.search(
+                r'^\s+python -m pytest \\\n\s+"\$\{targets\[@\]\}" \\$', block, re.M
+            ), "python-shard's backend pytest no longer runs the targets array"

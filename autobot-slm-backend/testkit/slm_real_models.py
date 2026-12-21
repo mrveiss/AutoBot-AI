@@ -11,9 +11,10 @@ is installed first; ``load_real_model_schemas`` then binds the real modules.
 
 import ast
 import sys
-from pathlib import Path
 
-_SLM_ROOT = Path(__file__).resolve().parents[1]
+from autobot_shared.paths import project_root
+
+_SLM_ROOT = project_root() / "autobot-slm-backend"
 
 
 def load_real_model_schemas() -> None:
@@ -42,7 +43,16 @@ def load_real_model_schemas() -> None:
     # imports npu_schemas, hence the order and the sys.modules entry before exec.
     # #22030: models/manifest.py (imported by api/nodes.py via services/role_removal_dir.py) imports only pydantic
     # and autobot_shared; real in sys.modules, it resolves even after a test swaps the ``models`` stub.
-    _real = ("npu_schemas", "gpu_schemas", "post_sync_schemas", "rollback_schemas", "enrollment_skip", "manifest")
+    # #23171: models/schemas_code_sync.py (imported by api/code_sync.py) imports only pydantic and datetime.
+    _real = (
+        "npu_schemas",
+        "gpu_schemas",
+        "post_sync_schemas",
+        "rollback_schemas",
+        "enrollment_skip",
+        "manifest",
+        "schemas_code_sync",
+    )
     for _schema in _real:
         _schema_path = _SLM_ROOT / "models" / f"{_schema}.py"
         _schema_spec = _ss_importlib_util.spec_from_file_location(f"models.{_schema}", _schema_path)

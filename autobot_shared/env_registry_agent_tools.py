@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from autobot_shared import env_registry_approvals  # noqa: F401  (registers the approval gate's vars, #18412)
 from autobot_shared import env_registry_verifier  # noqa: F401  (registers the pre-action verifier's vars, #21844)
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -163,6 +163,29 @@ register_env_var(
             "Cap on the visible-text excerpt a navigate result carries after the URL and "
             "title; whitespace runs are collapsed first (#21772). The browser worker reads the same variable, so the "
             "worker and the backend share one cap."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WEB_SEARCH_MAX_RESULTS",
+        type=int,
+        default=5,
+        description="How many results web_search returns when the model sets no max_pages (#23512).",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WEB_SEARCH_RESULTS_MAX_CHARS",
+        type=int,
+        default=3000,
+        description=(
+            "Cap on the content of one web_search result block handed to the model and shown in the chat "
+            "(#23512). Whitespace runs are collapsed first, so the cap counts content, not layout padding."
         ),
         component="backend",
     )
@@ -412,5 +435,93 @@ register_env_var(
             "(config.feature.third_party_search_base_url, #21850)."
         ),
         component="web_research",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MINIFIED_MIN_LENGTH",
+        type=int,
+        default=200,
+        range=(1, None),
+        description=(
+            "Characters a single line must exceed before the auto-tools sanitizers consider its context minified "
+            "third-party code (#19046). Beyond the length, the line must also hold more than "
+            "AUTOBOT_MINIFIED_MIN_COMMAS commas OR contain a dotted identifier chain such as a.b.c; then the "
+            "match is skipped. A malformed value falls back to the default; minimum 1."
+        ),
+        component="analytics",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MINIFIED_MIN_COMMAS",
+        type=int,
+        default=10,
+        range=(0, None),
+        description=(
+            "Commas a line longer than AUTOBOT_MINIFIED_MIN_LENGTH must exceed to count as minified (#19046). "
+            "Alternatively that long line counts as minified when it contains a dotted identifier chain such as "
+            "a.b.c, regardless of its commas. A malformed value falls back to the default; minimum 0."
+        ),
+        component="analytics",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MINIFIED_MAX_WHITESPACE_RATIO",
+        type=float,
+        default=0.1,
+        range=(0.0, 1.0),
+        description=(
+            "Fraction of whitespace above which a long context is hand-written, not minified, so the auto-tools "
+            "sanitizers still scan it (#19046). A malformed value falls back to the default; clamped to 0..1."
+        ),
+        component="analytics",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CAPTCHA_AGENT_SOLVE_TIMEOUT_SECONDS",
+        type=float,
+        default=20.0,
+        range=(1.0, None),
+        description=(
+            "Seconds the research browser spends on its agent-side CAPTCHA solve attempt before it gives up "
+            "and registers the CAPTCHA as a pending user request (#23522). Raising it gives the local solver "
+            "more time but holds the browse request longer; minimum 1."
+        ),
+        component="agent_tools",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CAPTCHA_VERIFY_ATTEMPTS",
+        type=int,
+        default=3,
+        range=(1, None),
+        description=(
+            "How many times the research browser re-checks the page for a CAPTCHA widget after submitting an "
+            "agent-side answer, before it treats the solve as failed and escalates to the user (#23522). Minimum 1."
+        ),
+        component="agent_tools",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CAPTCHA_VERIFY_DELAY_SECONDS",
+        type=float,
+        default=1.0,
+        range=(0.0, None),
+        description=(
+            "Seconds the research browser waits before each re-check of the page after submitting an "
+            "agent-side CAPTCHA answer (#23522). Total verify time is this times AUTOBOT_CAPTCHA_VERIFY_ATTEMPTS."
+        ),
+        component="agent_tools",
     )
 )

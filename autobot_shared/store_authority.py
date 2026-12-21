@@ -399,6 +399,17 @@ STORE_AUTHORITY: dict[str, Concept] = {
         "Redis list with a 7-day TTL and no durable copy, so it is not a projection of anything. It never "
         "receives router notices; those are durably recorded in the company activity log.",
     ),
+    "code_intelligence_analyses": Concept(
+        name="code_intelligence_analyses",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/api/code_intelligence_analysis_store.py",),
+        rebuilt_by="Nothing to rebuild: an analysis is a point-in-time snapshot of the submitted snippet; "
+        "re-running the analysis writes a new one rather than restoring the old.",
+        note="Deliberate exception (#18748). The history, trends and compare routes read a bounded "
+        "window of recent analyses (count cap and retention TTL, both env-backed); the snippet itself "
+        "stays with the caller, so the snapshot is a convenience record, not the only copy of anything.",
+    ),
     "terminal_session_state": Concept(
         name="terminal_session_state",
         system_of_record=Store.REDIS,
@@ -532,6 +543,20 @@ STORE_AUTHORITY: dict[str, Concept] = {
         "checks and the recent-sessions view. Redis is shared by every worker, so updates are made under "
         "WATCH/MULTI; a local copy read first would go stale and let session end overwrite another "
         "worker's usage.",
+    ),
+    "task_events": Concept(
+        name="task_events",
+        system_of_record=Store.REDIS,
+        projections=(),
+        write_sites=("autobot-backend/events/stream_manager.py", "autobot-backend/events/task_index.py"),
+        rebuilt_by="The record is the Redis streams (global and per-task, trimmed to a bounded history) plus one "
+        "payload hash per event. The per-task id sorted set (task_index_prefix) is a projection of the same "
+        "store and exists only to find payloads whose stream entry was trimmed: delete_task_events unions it "
+        "with the stream, and it is trimmed by age and by cap on every write (events/task_index.py). It is a "
+        "deletion aid, not a second original: losing it leaves payloads to their TTL.",
+        note="Event replay and audit data for agent tasks. Ephemeral by design: every payload hash and its "
+        "index entry expires after AUTOBOT_EVENT_STREAM_DATA_TTL_SECONDS (7 days by default) and the streams are "
+        "trimmed (#23255, #23256). Nothing durable reads these back; the in-memory manager is the test double.",
     ),
 }
 

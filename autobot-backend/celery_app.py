@@ -167,19 +167,23 @@ celery_app.conf.update(
 # explicitly-imported modules registered. Beat then dispatched names (credential
 # reconcile, snapshot cleanup, LLC sprint auto-close, audit daemons) to workers
 # that never registered them ("Received unregistered task of type ...") and the
-# jobs never ran. related_name=None imports each PACKAGE __init__ instead, which
-# re-exports its task modules (tasks/__init__.py, workers/__init__.py,
-# llc/scheduler/__init__.py), so their @celery_app.task / @shared_task
-# decorators all run at worker/beat startup.
-celery_app.autodiscover_tasks(["tasks", "workers", "llc.scheduler"], related_name=None)
-# GH#6480: pricing refresh lives in services/, outside the discovered packages —
-# import explicitly so workers register pricing.refresh_daily and
-# pricing.refresh_if_empty, and connect the worker_ready handler that queues
-# the latter on worker startup (#16231, #16250).
-import services.pricing_refresh  # noqa: F401
+# jobs never ran. related_name=None imports each listed module itself instead: the
+# PACKAGE __init__ for tasks and workers, which re-exports its task modules, so their
+# @celery_app.task / @shared_task decorators all run at worker/beat startup.
+# llc.scheduler is listed as llc.scheduler.celery_tasks (#19642): its package
+# __init__ no longer imports the celery task modules, so that one module does.
+# GH#6480: services.pricing_refresh lives outside those packages, so it is listed by module: workers
+# register pricing.refresh_daily and pricing.refresh_if_empty and connect the worker_ready handler that
+# queues the latter on startup (#16231, #16250). Listed here, not imported here, because that module
+# imports ``celery_app`` from this one (#17586).
+celery_app.autodiscover_tasks(
+    ["tasks", "workers", "llc.scheduler.celery_tasks", "services.pricing_refresh"], related_name=None
+)
 from llc.storage_root import LLC_ATTACHMENT_SWEEP_INTERVAL_SECONDS  # noqa: E402
+from llc.sweep_cadence import STALLED_SWEEP_MINUTE  # noqa: E402
 from llm_shared.pricing.redis_store import REFRESH_INTERVAL_HOURS as _PRICING_REFRESH_INTERVAL_HOURS  # noqa: E402
 from services.trigger_secrets import TRIGGER_SECRET_AUDIT_SCHEDULE  # noqa: E402
+from user_management.legacy_email_audit import USER_EMAIL_AUDIT_SCHEDULE  # noqa: E402
 from utils.celery_schedules import (  # noqa: E402
     CAPABILITY_AUDIT_SCHEDULE,
     SERVICE_HEALTH_PROBE_INTERVAL_SECONDS,
@@ -214,6 +218,11 @@ celery_app.conf.beat_schedule = {
         "task": "llc.scheduler.sprint_autoclose.run_daily_check",
         "schedule": crontab(hour=0, minute=5),
     },
+    # #20209: re-run the KB summary of a closed sprint whose summary failed after the close committed
+    "llc-sprint-summary-rerun": {
+        "task": "llc.scheduler.sprint_autoclose.run_summary_rerun",
+        "schedule": crontab(minute=40),
+    },
     # #11129 P2: dispose pending_disposal projects whose retention has elapsed
     "llc-project-disposal-sweep": {
         "task": "llc.scheduler.project_disposal_sweep.run_disposal_sweep",
@@ -224,7 +233,7 @@ celery_app.conf.beat_schedule = {
     # late is a workspace nobody can reclaim until someone spots it by hand.
     "llc-stalled-run-sweep": {
         "task": "llc.scheduler.stalled_run_sweep.run_stalled_run_sweep",
-        "schedule": crontab(minute=20),
+        "schedule": crontab(minute=STALLED_SWEEP_MINUTE),  # hourly: see llc.sweep_cadence
     },
     # #16818: reclaim workspace leases past their deadline and *propose* disposal
     # of the workspaces whose work reached the remote. It does not dispose: under
@@ -249,6 +258,12 @@ celery_app.conf.beat_schedule = {
     "llc-trigger-secret-audit": {
         "task": "llc.scheduler.trigger_secret_audit.run_trigger_secret_audit",
         "schedule": crontab_from_string(TRIGGER_SECRET_AUDIT_SCHEDULE),
+    },
+    # #18395: propose (never perform) a human-approved rewrite of user emails stored in a form that
+    # differs from their normalised form. Schedule from AUTOBOT_USER_EMAIL_AUDIT_SCHEDULE (crontab).
+    "llc-user-email-audit": {
+        "task": "llc.scheduler.legacy_email_audit.run_legacy_email_audit",
+        "schedule": crontab_from_string(USER_EMAIL_AUDIT_SCHEDULE),
     },
     # GH#7356: background audit daemon — testgaps, dead-code, claims
     # Beat pidfile must NOT reside on tmpfs (/run/autobot/ is wiped on reboot).

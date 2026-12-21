@@ -9,16 +9,17 @@ Imported by ``env_registry`` itself, so registration happens whenever it loads.
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_TRANSCRIBER_DB_PATH",
         type=str,
-        default="data/transcriber.db",
+        default="",
         description=(
-            "SQLite database backing the transcriber. Relative to the working "
-            "directory unless given as an absolute path."
+            "SQLite database backing the transcriber, opened by both the backend and the Celery pipeline "
+            "(transcriber/upload_security.py transcriber_db_path). Relative to the SSOT base_dir unless "
+            "absolute; empty: transcriber.db in the transcriber data directory (#23454)."
         ),
         component="voice",
     )
@@ -43,5 +44,33 @@ register_env_var(
         description="Maximum seconds a transcriber recording progress SSE stream stays open.",
         component="voice",
         range=(1.0, 86400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_LANGUAGE_ID_MIN_CONFIDENCE",
+        type=float,
+        default=0.5,
+        description=(
+            "Lowest probability at which the language Whisper hears in an upload's first 30 s is used to route "
+            "it. Below it, a language token in the filename decides; with none, Whisper transcribes with no "
+            "language hint and detects the language itself (voice_processing/language_detection.py, #22302)."
+        ),
+        component="voice",
+        range=(0.0, 1.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_DEFAULT_LANGUAGE",
+        type=str,
+        default="en",
+        description=(
+            "Language an upload is transcribed in when its audio cannot be heard for language identification "
+            "(Whisper not loadable, unreadable audio) and its filename names none (#22302)."
+        ),
+        component="voice",
     )
 )

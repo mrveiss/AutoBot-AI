@@ -112,7 +112,7 @@ TEST_PATH_FRAGMENTS = ("_test.", ".test.", "/tests/", "/__tests__/")
 # which the import-grep below cannot detect. We parse these files at script
 # startup and treat any file whose dotted module path appears in a registry
 # tuple as already wired (#7109).
-ROUTER_REGISTRY_DIR = Path(__file__).resolve().parent.parent / "autobot-backend" / "initialization" / "router_registry"
+ROUTER_REGISTRY_DIR = REPO_ROOT / "autobot-backend" / "initialization" / "router_registry"
 REGISTRY_TUPLE_RE = re.compile(r'\(\s*"([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)+)"')
 
 DOCSTRING_HEAD_LINES = 40  # how many lines from top of file to scan for tracker refs

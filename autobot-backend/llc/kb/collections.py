@@ -10,13 +10,52 @@ with document merging support for ephemeral entities (sprints, work items).
 """
 
 import uuid
-from typing import Optional
+from typing import Any, Optional
 
 from autobot_shared import kb_collection_prefixes as kb_prefixes
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
+from utils.chroma_paging import EMBEDDING_PAGE_SIZE, iter_collection_pages
 
 logger = get_logger(__name__)
+
+# A copy carries the vectors across; the async client no longer returns them unless asked (#23426).
+_COPY_INCLUDE = ["documents", "metadatas", "embeddings"]
+
+
+def _missing_rows(page: dict, present: set) -> dict:
+    """The columns of ``page`` restricted to rows whose id is not in ``present``, filtered consistently."""
+    ids = page["ids"]
+    keep = [i for i, row_id in enumerate(ids) if row_id not in present]
+    rows: dict = {"ids": [ids[i] for i in keep]}
+    for column in ("documents", "metadatas", "embeddings"):
+        values = page.get(column)
+        if values is None:
+            continue
+        if len(values) != len(ids):
+            raise ValueError(f"page column '{column}' has {len(values)} entries for {len(ids)} ids")
+        rows[column] = [values[i] for i in keep]
+    return rows
+
+
+async def _copy_pages(src: Any, dst: Any) -> int:
+    """Copy every row of ``src`` into ``dst`` one page at a time; returns the number of rows read (#23426).
+
+    Each page is read with ``limit``/``offset``; the ids of it already in ``dst`` are looked up first and only the
+    missing rows are added, so a retry after a mid-copy failure resumes where it stopped. An existing destination
+    row is never overwritten (no upsert) and nothing is deleted (#17038). A failure on any page raises, and
+    callers run whatever follows the copy (the archive's delete of the original) only after this returns.
+    """
+    read = 0
+    async for page in iter_collection_pages(src.get, page_size=EMBEDDING_PAGE_SIZE, include=_COPY_INCLUDE):
+        existing = await dst.get(ids=page["ids"], include=[])
+        rows = _missing_rows(page, set(existing.get("ids") or []))
+        if rows["ids"]:
+            await dst.add(**rows)
+        if len(rows["ids"]) < len(page["ids"]):
+            logger.info("Copy skipped %d rows already present in the destination", len(page["ids"]) - len(rows["ids"]))
+        read += len(page["ids"])
+    return read
 
 
 async def _get_kb():
@@ -155,17 +194,9 @@ class KbCollectionManager:
             )
 
             # Copy all documents from original to archived
-            documents = await original.get()
-            if documents and documents.get("ids"):
-                embeddings = documents.get("embeddings")
-                add_kwargs: dict = {
-                    "ids": documents["ids"],
-                    "metadatas": documents.get("metadatas"),
-                    "documents": documents.get("documents"),
-                }
-                if embeddings is not None:
-                    add_kwargs["embeddings"] = embeddings
-                await archived.add(**add_kwargs)
+            # Page by page: no copy holds the whole collection (#23426). The delete below runs only after
+            # every page has been written, so a failure on any page leaves the original untouched (#17038).
+            await _copy_pages(original, archived)
 
             # Delete original collection
             await kb._async_chroma_client.delete_collection(original_name)
@@ -281,20 +312,9 @@ class KbCollectionManager:
             )
 
             # Copy all documents from source to destination
-            documents = await src.get()
-            if documents and documents.get("ids"):
-                await dst.add(
-                    ids=documents["ids"],
-                    embeddings=documents.get("embeddings"),
-                    metadatas=documents.get("metadatas"),
-                    documents=documents.get("documents"),
-                )
-                logger.info(
-                    "Merged %d documents from %s into %s",
-                    len(documents["ids"]),
-                    src_name,
-                    dst_name,
-                )
+            copied = await _copy_pages(src, dst)
+            if copied:
+                logger.info("Merged %d documents from %s into %s", copied, src_name, dst_name)
             else:
                 logger.info(
                     "Source collection %s is empty; merge complete",

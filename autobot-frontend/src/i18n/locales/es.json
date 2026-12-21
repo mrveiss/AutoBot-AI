@@ -568,7 +568,9 @@
       "hintResponding": "AutoBot está respondiendo...",
       "hintRespondingShort": "Respondiendo...",
       "hintAutoStart": "La escucha comenzará automáticamente",
-      "hintTapToSpeak": "Toca para hablar"
+      "hintTapToSpeak": "Toca para hablar",
+      "micRequired": "Se requiere acceso al micrófono para el modo «{mode}».",
+      "micUnavailable": "El acceso al micrófono no está disponible para el modo «{mode}». Tu navegador requiere un certificado HTTPS de confianza. Solución: instala el certificado de la CA de AutoBot como raíz de confianza, o en Chrome/Edge abre chrome://flags/#unsafely-treat-insecure-origin-as-secure y añade {origin}."
     },
     "typing": {
       "aiAssistant": "Asistente de IA",
@@ -599,7 +601,8 @@
       "sendFailed": "No se pudo enviar el mensaje: {error}",
       "sendFailedAfterRetries": "No se pudo enviar el mensaje después de {attempts} intentos: {error}. Comprueba tu conexión e inténtalo de nuevo.",
       "invalidFormatDetail": "Formato de mensaje no válido: {error}. Comprueba tu entrada e inténtalo de nuevo.",
-      "networkFailedRetry": "Error de conexión de red. Comprueba tu conexión a Internet e inténtalo de nuevo."
+      "networkFailedRetry": "Error de conexión de red. Comprueba tu conexión a Internet e inténtalo de nuevo.",
+      "otherCompany": "Este chat pertenece a otra empresa y se ha cerrado. Cambia a esa empresa para abrirlo."
     },
     "tabs": {
       "files": "Archivos",
@@ -779,6 +782,21 @@
     "speech": {
       "url": "un enlace",
       "path": "una ruta de archivo"
+    },
+    "errors": {
+      "inUse": "Esta voz se está usando ahora mismo en una síntesis. Vuelve a intentar eliminarla en un momento.",
+      "consentRequired": "Clonar una voz requiere el consentimiento de la persona que habla. Confirma que es tu propia voz o indica el nombre de la persona que dio su consentimiento."
+    },
+    "micProcessing": {
+      "label": "Limpiar el audio del micrófono",
+      "hint": "Cancelación de eco, supresión de ruido y ganancia automática, para que la voz del asistente en tus altavoces no se oiga como la tuya. Desactívalo con auriculares o un micrófono de estudio."
+    },
+    "consent": {
+      "title": "Consentimiento de la persona que habla",
+      "self": "Es mi propia voz",
+      "speakerLabel": "Nombre de la persona que aceptó que se clonara su voz",
+      "hint": "Una voz solo se clona con el consentimiento de quien habla. Tu declaración se guarda con la voz.",
+      "notRecorded": "Consentimiento no registrado"
     }
   },
   "analytics": {
@@ -4585,10 +4603,12 @@
       "goalsUnit": "{count} objetivos",
       "workItemsUnit": "{count} elementos de trabajo",
       "kbCollectionsUnit": "{count} colecciones de conocimiento",
-      "createFailed": "No se pudo crear la empresa"
+      "createFailed": "No se pudo crear la empresa",
+      "tooLarge": "Los datos de la empresa son demasiado grandes para enviarlos. Acorta la misión e inténtalo de nuevo."
     },
     "ceoChat": {
-      "selectCompany": "Seleccione una empresa para ver los hilos."
+      "selectCompany": "Seleccione una empresa para ver los hilos.",
+      "sessionTitle": "Chat del CEO · {company}"
     },
     "dashboard": {
       "title": "Panel de la empresa",
@@ -5316,6 +5336,30 @@
         "by_hand": "A mano"
       },
       "gate": {
+        "blockers": {
+          "g1_handoffs_mismatch": "Los traspasos no coinciden: deben ser exactamente las conexiones entre carriles",
+          "g2_step_no_metric": "El paso «{step_key}» no tiene métrica",
+          "g2_no_one_number": "El propietario no ha elegido un número con valor de partida",
+          "g3_no_one_number": "Ningún número, así que no hay paso elegido que desglosar",
+          "g3_no_current_sub_step": "El paso «{step_key}» no tiene subpaso actual",
+          "g3_no_proposed_sub_step": "El paso «{step_key}» no tiene subpaso propuesto",
+          "g3_replaces_not_current": "El subpaso «{sub_step}» sustituye a «{replaced}», que no es actual",
+          "g4_no_one_number": "Ningún número, así que no hay paso elegido que etiquetar",
+          "g4_sub_step_no_label": "El subpaso propuesto «{sub_step}» no tiene etiqueta",
+          "g4_edge_case_no_handling": "El caso límite «{edge_case}» no tiene tratamiento",
+          "g5_by_hand_not_acknowledged": "El propietario no ha confirmado los subpasos «A mano»",
+          "g5_ai_sub_step_no_policy": "El subpaso de IA «{sub_step}» no está cubierto por una política de aprobación workflow_gate",
+          "g6_no_preview": "Aún no hay vista previa de la conversión: solicite una",
+          "g6_preview_stale": "La vista previa está desactualizada: solicite una nueva",
+          "g6_preview_mismatch": "La vista previa aprobada ya no coincide con esta empresa: solicite y apruebe una nueva",
+          "g6_not_a_process_node": "El subpaso {label} «{sub_step}» no es un nodo de proceso",
+          "g6_by_hand_unplaced": "El subpaso «A mano» «{sub_step}» no es un nodo asignado a una persona ni está documentado",
+          "g6_by_hand_agent_executed": "El subpaso «A mano» «{sub_step}» no debe ejecutarlo un agente",
+          "g6_handoff_no_treatment": "El traspaso «{handoff}» no tiene tratamiento",
+          "g6_edge_case_no_treatment": "El caso límite «{edge_case}» no tiene tratamiento",
+          "g7_not_approved": "Un propietario o administrador no ha aprobado esta vista previa",
+          "converted_not_committed": "La conversión no se ha confirmado"
+        },
         "missing": "Aún falta",
         "title": "¿Listo para crear?",
         "unknown": "Otra comprobación",
@@ -5632,6 +5676,9 @@
   "chat.modelPicker.label": "Modelo",
   "chat.modelPicker.auto": "Automático (modelo predeterminado)",
   "chat.modelPicker.title": "Elige el modelo y el proveedor para esta conversación",
+  "chat.modelPicker.unavailable": "no disponible",
+  "chat.modelPicker.error": "Lista de modelos no disponible",
+  "chat.modelPicker.notApplied": "Tu elección de modelo no se aplica: no se pudo cargar la lista de modelos; los mensajes usan el modelo predeterminado.",
   "budgetPolicies": {
     "title": "Políticas de presupuesto",
     "subtitle": "Gestione umbrales de gasto y reglas de pausa automática para agentes",
@@ -6146,5 +6193,10 @@
     "spoken": "Pronunciado:",
     "speakToInteractWith": "Habla y escúchalo leído en voz alta",
     "voiceId": "ID de voz"
+  },
+  "sandboxFileTree": {
+    "label": "Árbol de archivos del sandbox",
+    "empty": "El sandbox está vacío",
+    "loading": "Cargando…"
   }
 }

@@ -85,6 +85,8 @@ UNSCOPED = frozenset(
         "shell-scripts-under-pipefail",
         # #21343: items are variable names and (variable, variable) pairs parsed from YAML, not paths.
         "inventory-variable-cycle-variables-21343",
+        # #17586: items are (runtime, importer, imported) module-level import edges, not paths.
+        "import-cycle-edges",
         "inventory-variable-cycle-references-21343",
         "audio-extension-allowlist",
         "blanket-skip-test-module-sweep",
@@ -169,5 +171,9 @@ UNSCOPED = frozenset(
         # #22110: every tracked non-test .py file, since a second with_error_handling can be defined in any
         # component; the population is the whole tree by suffix, not a set of prefixes.
         "with-error-handling-tracked-sources",
+        # #23426: the items are probe registration call sites ("path:line"), not paths, so no prefix describes them.
+        "probe-singleton-peek-only-23426",
+        # #23426: the items are collection .get call sites ("path:line"), not paths, so no prefix describes them.
+        "chroma-get-bounded-23426",
     }
 )

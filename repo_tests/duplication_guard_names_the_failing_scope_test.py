@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -85,10 +85,9 @@ def _run_explain(main_outcome: str, slm_outcome: str, **extra_env: str) -> str:
                 "TOOLING_MAX_DUP_LINES": "230",
                 "CROSS_GUI_MAX_DUP_LINES": "9616",
                 "CROSS_BACKEND_MAX_DUP_LINES": "4107",
-                # The step's default log paths are /tmp files a local scan leaves behind; a
-                # leftover one turned "no captured log" into a measured verdict (#17377). Each
-                # run gets its own empty directory; a test that wants a log passes it in
-                # ``extra_env``, which wins.
+                # The fixture overrides every ``*_LOG`` path with a file in its own empty directory
+                # (#17377); a test that wants the step's default path passes ``MAIN_LOG=""``, and one that
+                # wants a log passes it in ``extra_env``, which wins.
                 "MAIN_LOG": str(Path(scratch) / "main-dup.log"),
                 "SLM_LOG": str(Path(scratch) / "slm-gate.log"),
                 "TOOLING_LOG": str(Path(scratch) / "tooling-gate.log"),
@@ -225,30 +224,106 @@ def test_a_missing_log_reports_no_figure_rather_than_a_guessed_one() -> None:
     assert "OVER BY" not in output, "reported an overage with no log to measure from"
 
 
-@pytest.mark.xdist_group("tmp_main_dup_log")
-def test_a_stray_tmp_log_cannot_change_the_verdict() -> None:
-    """#17377: a leftover ``/tmp/main-dup.log`` from a local scan must not be read.
+def _explain_with_default_log_dir(runner_temp: Path, job_dir: Path) -> str:
+    """Run the step with ``MAIN_LOG`` unset (empty), so it falls back to its own default under ``DUP_LOG_DIR``.
 
-    The stray file holds a real jscpd row over the pin; were the step to read it, the
-    output would carry a measured overage instead of "no captured log".
-
-    The path is shared with the CI duplication job and concurrent test processes, so it
-    is created with ``O_EXCL`` (never overwritten; skipped when present) and only the
-    file this test created is removed.
+    The pin sits one line under the stray row's 4729 duplicated lines: a log that is read shows an overage.
     """
-    stray = Path("/tmp/main-dup.log")
-    try:
-        fd = os.open(stray, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError:
-        pytest.skip(f"{stray} already exists (a live scan or another test owns it); never overwritten")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(_REAL_JSCPD_TOTAL_ROW + "\n")
-        output = _run_explain(main_outcome="failure", slm_outcome="success")
-    finally:
-        stray.unlink(missing_ok=True)
+    return _run_explain(
+        main_outcome="failure",
+        slm_outcome="success",
+        MAIN_LOG="",
+        MAX_DUP_LINES="4728",
+        DUP_LOG_DIR=str(job_dir),
+        RUNNER_TEMP=str(runner_temp),
+        TMPDIR=str(runner_temp),
+    )
+
+
+def test_a_stray_tmp_log_cannot_change_the_verdict(tmp_path) -> None:
+    """#17377, #23274: a leftover ``main-dup.log`` outside the job's own directory must not be read.
+
+    ``tmp_path`` stands in for the runner temp root, where a persistent runner keeps files between
+    jobs. The stray over-pin log sits directly in it, which is where a default regressed to
+    ``${RUNNER_TEMP}/main-dup.log`` would look; the job's ``DUP_LOG_DIR`` is a fresh empty directory
+    beneath it. Nothing touches the real ``/tmp``, so the test never skips on runner state.
+    """
+    (tmp_path / "main-dup.log").write_text(_REAL_JSCPD_TOTAL_ROW + "\n", encoding="utf-8")
+    job_dir = tmp_path / "duplication-guard.fresh"
+    job_dir.mkdir()
+
+    output = _explain_with_default_log_dir(tmp_path, job_dir)
+
     assert "no captured log" in output
-    assert "OVER BY" not in output, "the explain step read the real /tmp log"
+    assert "OVER BY" not in output, "the explain step read a stray log outside the job's directory"
+
+
+def test_the_default_log_is_the_one_in_the_job_directory(tmp_path) -> None:
+    """The control for the test above: a log placed IN ``DUP_LOG_DIR`` is read, so that directory is the default."""
+    job_dir = tmp_path / "duplication-guard.fresh"
+    job_dir.mkdir()
+    (job_dir / "main-dup.log").write_text(_REAL_JSCPD_TOTAL_ROW + "\n", encoding="utf-8")
+
+    output = _explain_with_default_log_dir(tmp_path, job_dir)
+
+    assert "OVER BY:   1 lines" in output
+
+
+#: A fixed temp path in any spelling: ``/tmp``, ``/var/tmp``, ``${RUNNER_TEMP:-/tmp}``, ``> /tmp``, ``"/tmp"``.
+_FIXED_TMP = re.compile(r"(?<![\w.])/(?:var/)?tmp\b")
+
+
+def _strip_comment(line: str) -> str:
+    """Cut a line at the first ``#`` that opens a comment: outside quotes, at line start or after whitespace.
+
+    Inside double quotes a backslash escapes the next character, so ``\\"`` does not close the string.
+    """
+    quote, escaped = "", False
+    for index, char in enumerate(line):
+        if escaped:
+            escaped = False
+        elif quote == '"' and char == "\\":
+            escaped = True
+        elif quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        elif char == "#" and (index == 0 or line[index - 1].isspace()):
+            return line[:index]
+    return line
+
+
+def _without_comments(text: str) -> str:
+    return "\n".join(_strip_comment(line) for line in text.splitlines())
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        "duplication-guard.yml",
+        "_gate-ai-security-review.yml",
+        "_gate-docker-smoke.yml",
+        "co-located-smoke.yml",
+    ],
+)
+def test_no_workflow_step_writes_a_fixed_tmp_path(workflow) -> None:
+    """#23274: files under a fixed /tmp outlive the job on a persistent runner and are read by the next one."""
+    code = _without_comments((repo_root() / ".github" / "workflows" / workflow).read_text(encoding="utf-8"))
+    assert _FIXED_TMP.search(code) is None, f"{workflow} names a fixed /tmp path again"
+
+
+@pytest.mark.parametrize("spelling", ["/tmp/x.log", '"/tmp"', "> /tmp", "${RUNNER_TEMP:-/tmp}", "/var/tmp/x"])
+def test_the_fixed_tmp_matcher_sees_every_spelling(spelling) -> None:
+    assert _FIXED_TMP.search(_without_comments(f"run: tee {spelling}")) is not None
+
+
+def test_a_hash_inside_quotes_does_not_hide_a_tmp_path_but_a_comment_does() -> None:
+    """The comment stripper keeps text after a quoted ``#`` (escaped quotes included) and drops a real comment."""
+    assert _FIXED_TMP.search(_without_comments('echo "x #1 /tmp/y"')) is not None
+    assert _FIXED_TMP.search(_without_comments("echo 'x #1 /tmp/y'")) is not None
+    assert _FIXED_TMP.search(_without_comments('echo "a \\" #b /tmp"')) is not None
+    assert _FIXED_TMP.search(_without_comments("echo ok  # not /tmp/y")) is None
+    assert _FIXED_TMP.search(_without_comments("# /tmp/y")) is None
 
 
 #: One real jscpd Total row, captured verbatim from run 34414434867 -- the run
@@ -300,11 +375,11 @@ def test_explain_reports_the_overage_in_lines_against_the_pin(tmp_path) -> None:
 @pytest.mark.parametrize(
     ("step_id", "trees", "log", "pin"),
     [
-        ("main_scope", "autobot-backend autobot-frontend/src", "/tmp/main-dup.log", "MAX_DUP_LINES"),
+        ("main_scope", "autobot-backend autobot-frontend/src", "${DUP_LOG_DIR}/main-dup.log", "MAX_DUP_LINES"),
         (
             "slm_scope",
             "autobot_shared autobot-slm-backend autobot-slm-frontend/src",
-            "/tmp/slm-gate.log",
+            "${DUP_LOG_DIR}/slm-gate.log",
             "SLM_MAX_DUP_LINES",
         ),
     ],
@@ -318,7 +393,7 @@ def test_each_gate_scans_its_declared_scope_and_applies_its_own_pin(step_id, tre
     run = _step(step_id)["run"]
 
     assert trees in run
-    assert f'scripts/duplication_gate.py {log} "${{{pin}}}"' in run
+    assert f'scripts/duplication_gate.py "{log}" "${{{pin}}}"' in run
     assert "--threshold" not in run
 
 

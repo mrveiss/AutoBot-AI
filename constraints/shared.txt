@@ -48,10 +48,11 @@ starlette==1.10.0
 # requirements-ci/framework.txt, 0.147.0 in dependency_patching and an inline ansible spec), so every
 # dependabot bump left the others behind (#18060). 0.162.0 changes how an omitted bool Form field
 # is parsed; every bool Form parameter therefore carries an explicit default.
-fastapi==0.165.1
+fastapi==0.165.2
 
 # torch / torchvision: ONE coupled pair (#19330, maintainer decision 2026-10-26). torchvision 0.29.x
-# is built against torch 2.14.x -- move them together, never one alone. Was pinned in 7 places at
+# is built against torch 2.14.x -- move them together, never one alone. 0.29.2 is the 2.14 pair's patch release
+# (declares torch>=2.14.0); torch 2.15 waits for its torchvision (0.30), #20690. Was pinned in 7 places at
 # three patch levels (2.12.1 in the backend image, #19072; 2.14.0 on GPU hosts; 2.14.1 elsewhere).
 # `==2.14.1` also matches the CPU index's `2.14.1+cpu` and CUDA builds' `2.14.1+cuNNN` local versions.
 torch==2.14.1
@@ -64,7 +65,8 @@ pydantic-settings>=2.16.4
 # One floor (the highest any declaring file asked for, with any #20649 patch bump) plus the
 # tightest cap any file carried. Component files list these BARE and carry `-c <rel>/constraints/shared.txt`;
 # scripts/check_constraint_drift.py fails any PR that re-declares one or adds a second declaration outside here.
-# Exempt (a real, recorded conflict between planes -- see EXEMPT in the guard): websockets, huggingface-hub, transformers, tokenizers, pandas, redis.
+# Exempt (a real, recorded conflict between planes -- see EXEMPT in the guard): websockets, huggingface-hub,
+# transformers, tokenizers, pandas, redis.
 aiofiles>=25.1.0
 aiohttp>=3.14.5
 aiosqlite>=0.22.1
@@ -103,7 +105,11 @@ ldap3>=2.9.1
 llama-index>=0.14.26,<0.15.0
 llama-index-core>=0.14.26,<0.15.0
 llama-index-embeddings-ollama>=0.11.0,<1.0.0
+# openai/anthropic integrations the knowledge base imports when those providers are selected (#23131); floors are the releases that accept llama-index-core 0.14.x
+llama-index-embeddings-openai>=0.8.0,<1.0.0
+llama-index-llms-anthropic>=0.13.1,<1.0.0
 llama-index-llms-ollama>=0.12.0,<1.0.0
+llama-index-llms-openai>=0.9.1,<1.0.0
 llama-index-vector-stores-chroma>=0.7.0,<1.0.0
 markdownify>=1.2.4
 mcp>=2.3.0
@@ -112,10 +118,16 @@ nltk>=3.10.4
 # openai 3.x unreviewed (#21472); CI resolves through this file, so this cap keeps the unreviewed major out (#21471).
 openai>=2.54.0,<3
 opencv-python>=5.1.0.95
+# Held at 1.45.2 / 0.66b2 (#23145). fastapi 0.165.1 and 0.165.2 both require opentelemetry-api>=1.44.0, so the
+# fastapi bump does not move otel; 1.45.3 / 0.66b3 keep opentelemetry._logs undeprecated (wheel check on #23145)
+# and are a separate lift. 1.46 deprecates opentelemetry._logs and fastapi 0.165.x still imports it
+# (DeprecationWarning under -W error); lift past 1.45 when instrumentation-fastapi stops importing
+# opentelemetry._logs (fastapi>=0.168 uses opentelemetry.logs).
 opentelemetry-api==1.45.2
 opentelemetry-exporter-otlp-proto-grpc==1.45.2
-# Declared by requirements.txt (production) and requirements-ci/storage.txt (CI: the instrumentation test needs it, #21685).
-opentelemetry-instrumentation-fastapi==0.66b2  # exact pin: paired with opentelemetry-api/sdk 1.45.x (0.N pairs with 1.(N-21)); bump together (a ">=X,<0.N" range makes dependabot emit an unsatisfiable lower bound)
+# Declared by requirements.txt (production) and requirements-ci/storage.txt (CI: the instrumentation test
+# needs it, #21685). Paired with opentelemetry-api/sdk 1.45.x (0.N pairs with 1.(N-21)); bump together.
+opentelemetry-instrumentation-fastapi>=0.66b2,<0.67
 opentelemetry-proto==1.45.2
 opentelemetry-sdk==1.45.2
 paramiko>=5.1.0

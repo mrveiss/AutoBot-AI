@@ -45,8 +45,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
+from autobot_shared.restart_flush import RESPONSE_FLUSH_DELAY_SECONDS
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_ssh import effective_ssh_port
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from models.database import Node, Service, SystemdState
 from services.docker_proxy_client import is_compose_node, run_compose_service_action
 from services.journal_fetch import build_journal_command, fetch_service_journal
@@ -55,17 +56,8 @@ from services.unit_names import validate_unit_name
 
 logger = logging.getLogger(__name__)
 
-# Seconds the deferred SLM restart waits for the HTTP response to flush before
-# it starts killing the services that carried it (#816). Env-backed module
-# constant rather than a literal: the right value depends on the deployment.
-#
-# Read through `env_float_clamped`, not a bare `float(os.getenv(...))`, for two
-# reasons the registry alone does not cover: `EnvVarSpec`'s `range=` is
-# documentation and enforces nothing, and a malformed value in a bare `float()`
-# raises at IMPORT time, taking the whole backend down over a typo in an env
-# file. The clamped reader falls back to the default with a warning instead.
-# Same helper the sibling ceiling in `services/journal_fetch.py` uses.
-_RESPONSE_FLUSH_DELAY_SECONDS = env_float_clamped("AUTOBOT_SLM_RESTART_FLUSH_DELAY_SECONDS", 1.0, 0.0, 60.0)
+# Seconds the deferred SLM restart waits for the HTTP response to flush (#816); one shared definition (#22946).
+_RESPONSE_FLUSH_DELAY_SECONDS = RESPONSE_FLUSH_DELAY_SECONDS
 
 # Seconds to wait for one `systemctl restart` over SSH before giving up on it.
 # Same reasoning as the flush delay: a literal here is a deployment assumption
@@ -85,7 +77,7 @@ def build_service_ssh_base_cmd(node: Node) -> list:
 
     Raises ``InvalidSshDestination`` for a user or host that ssh would read as an option (#18366).
     """
-    ssh_user = node.ssh_user or "autobot"
+    ssh_user = effective_ssh_user(node.ssh_user)
     ssh_port = effective_ssh_port(node.ssh_port)
     ssh_key = config.path.ssh_key_path  # canonical inter-node key (#12429)
     return [

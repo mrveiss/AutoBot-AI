@@ -47,6 +47,8 @@ migrations:
   - 'autobot_shared/__init__.py'
   - 'autobot_shared/audit_chain*.py'
   - 'autobot_shared/secrets_envelope.py'
+  # #20443: the migration tests import the membership epoch
+  - 'autobot_shared/membership_epoch.py'
   # #22827: what autobot-backend/migrations itself imports (db_url, env, baseline, secret_unique)
   - 'autobot_shared/postgres_identity.py'
   - 'autobot_shared/db_url.py'
@@ -93,6 +95,8 @@ migrations:
   - 'autobot-backend/services/credential_*.py'
   - 'autobot-backend/services/orphan_repair*.py'
   - 'autobot-backend/services/provider_key_vault.py'
+  # #23255: the vault's split-out provider_key_*.py modules, which its migration tests import
+  - 'autobot-backend/services/provider_key_*.py'
   - 'autobot-backend/api/**'
   - 'autobot_shared/secrets_envelope.py'
   - 'autobot_shared/status_enums.py'

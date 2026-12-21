@@ -10,6 +10,7 @@ Publishes named events to all registered async callbacks; supports
 both fire-and-forget and awaitable delivery patterns.
 """
 
+import asyncio
 import inspect
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, Set
@@ -17,8 +18,13 @@ from typing import Any, Awaitable, Callable, Dict, Set
 from autobot_shared.async_compat import fire_and_forget, run_or_schedule
 from autobot_shared.config_file_loading import SOURCE_BUILTIN_DEFAULTS, load_config_file
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.monitoring.metrics.websocket import (
+    DROP_NS_EVENTS,
+    DROP_REASON_BROADCAST_CALLBACK_FAILED,
+)
 from autobot_shared.singleton_factory import lazy_singleton
 from constants.path_constants import PATH
+from events.client_sender import CLIENT_SEND_TIMEOUT_S, WS_CLOSE_TRY_AGAIN_LATER, ClientSender
 
 logger = get_logger(__name__)
 
@@ -33,6 +39,11 @@ class EventManager:
         # WebSocket connection overwrote the previous one and the first
         # disconnect cleared delivery for everyone still connected.
         self._websocket_broadcast_callbacks: Set[Callable[[Dict[str, Any]], Awaitable[None]]] = set()
+        # #23255: one bounded queue + writer task per callback, so a stalled
+        # client cannot delay the others or the publisher.
+        self._senders: Dict[Callable, ClientSender] = {}
+        # #23255: optional per-callback hook that closes the connection when its callback is dropped.
+        self._close_hooks: Dict[Callable, Callable[..., Awaitable[None]]] = {}
         # #14814: persistence must not be a side effect of delivery.  This hook
         # fires exactly once per publish, whether zero clients or ten are
         # connected.
@@ -81,8 +92,16 @@ class EventManager:
             return False
         return bool(behaviour.get("debug_mode", False))
 
-    def register_websocket_broadcast(self, callback: Callable[[Dict[str, Any]], Awaitable[None]]) -> None:
+    def register_websocket_broadcast(
+        self,
+        callback: Callable[[Dict[str, Any]], Awaitable[None]],
+        close: Callable[..., Awaitable[None]] | None = None,
+    ) -> None:
         """Register one connection's broadcast callback.
+
+        *close* (optional, e.g. ``WebSocket.close``) is called with a retryable code, bounded by the send
+        timeout, when the callback is dropped for a full queue, a send timeout or a failure, so the client sees
+        the close and reconnects (#23255).
 
         #14814: additive.  Every connected client keeps receiving events when
         another connects or drops; pair each call with
@@ -91,10 +110,70 @@ class EventManager:
         if callback is None:
             raise ValueError("callback must not be None — use unregister_websocket_broadcast()")
         self._websocket_broadcast_callbacks.add(callback)
+        if close is not None:
+            self._close_hooks[callback] = close
+        if callback not in self._senders:
+            self._senders[callback] = self._new_sender(callback)
+
+    def _new_sender(self, callback: Callable[[Dict[str, Any]], Awaitable[None]]) -> ClientSender:
+        """Build the bounded sender for one connection's broadcast callback (#23255)."""
+
+        async def on_drop(_sender: ClientSender, _reason: str) -> None:
+            self._drop_callback(callback)
+
+        return ClientSender(
+            callback,
+            namespace=DROP_NS_EVENTS,
+            failure_reason=DROP_REASON_BROADCAST_CALLBACK_FAILED,
+            on_drop=on_drop,
+        )
 
     def unregister_websocket_broadcast(self, callback: Callable[[Dict[str, Any]], Awaitable[None]]) -> None:
         """Remove one connection's broadcast callback, leaving the others intact."""
         self._websocket_broadcast_callbacks.discard(callback)
+        self._close_hooks.pop(callback, None)
+        sender = self._senders.pop(callback, None)
+        if sender is None:
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            sender.cancel()  # no loop: nothing to await on
+        else:
+            fire_and_forget(sender.aclose(), name="event-broadcast-sender-close")  # awaited, not just cancelled
+
+    def _drop_callback(self, callback) -> None:
+        """Unregister a stalled or failed callback and close its connection (#23255)."""
+        close = self._close_hooks.get(callback)
+        self.unregister_websocket_broadcast(callback)
+        if close is not None:
+            fire_and_forget(self._close_bounded(close), name="event-broadcast-client-close")
+
+    @staticmethod
+    async def _close_bounded(close: Callable[..., Awaitable[None]]) -> None:
+        try:
+            await asyncio.wait_for(close(code=WS_CLOSE_TRY_AGAIN_LATER), CLIENT_SEND_TIMEOUT_S)
+        except Exception as exc:
+            logger.debug("Closing a dropped broadcast client failed: %s", exc)
+
+    async def drain(self) -> None:
+        """Wait until every connection's queued events have been handed to its callback (bounded per client)."""
+        await asyncio.gather(*(sender.drain() for sender in list(self._senders.values())))
+
+    async def shutdown(self) -> None:
+        """Deliver what is queued, then stop every connection's writer task (app shutdown).
+
+        Delivery is asynchronous (``publish`` returns once the event is queued for each callback), so
+        queued events are drained first, bounded per client by the send timeout; what a stalled client
+        had not received by then is lost.
+        """
+        await self.drain()
+        senders = list(self._senders.values())
+        self._senders.clear()
+        self._websocket_broadcast_callbacks.clear()
+        self._close_hooks.clear()
+        for sender in senders:
+            await sender.aclose()
 
     def register_persistence_hook(self, hook: Callable[[Dict[str, Any]], Awaitable[None]] | None) -> None:
         """Register the single hook that durably records published events.
@@ -110,39 +189,48 @@ class EventManager:
         """Number of registered broadcast callbacks (used by tests and diagnostics)."""
         return len(self._websocket_broadcast_callbacks)
 
+    def _broadcast_to(self, callback, event_data: Dict[str, Any]) -> None:
+        """Queue for one callback without awaiting it; a stalled one is dropped, never stops the others (#23255)."""
+        sender = self._senders.get(callback)
+        if sender is not None and not sender.enqueue(event_data):
+            logger.warning("WebSocket broadcast queue full, unregistering a stalled client")
+            self._drop_callback(callback)
+
     async def publish(self, event_type: str, payload: Dict[str, Any]):
         """Publishes an event to all registered listeners and broadcasts
         via WebSocket.
+
+        Broadcast delivery is asynchronous: the event is queued for each registered callback and sent
+        by that callback's own writer task, so a stalled client cannot delay the others or this call.
         """
         event_data = {"type": event_type, "payload": payload}
 
-        # #14814: persist first and exactly once, independent of how many
-        # clients are attached.  A persistence failure must not stop delivery.
-        if self._persistence_hook is not None:
-            try:
-                await self._persistence_hook(event_data)
-            except Exception as exc:
-                logger.error("Event persistence hook failed: %s", exc)
+        await self._persist(event_data)
+        self._fan_out(event_data)
+        self._notify_listeners(event_type, event_data)
 
-        # #14814: fan out to every registered connection.  Iterate a copy — a
-        # failing callback is removed mid-loop.  One dead socket must not stop
-        # delivery to the others, so each is isolated.
+    async def _persist(self, event_data: Dict[str, Any]) -> None:
+        """#14814: persist first and exactly once; a failure must not stop delivery."""
+        if self._persistence_hook is None:
+            return
+        try:
+            await self._persistence_hook(event_data)
+        except Exception as exc:
+            logger.error("Event persistence hook failed: %s", exc)
+
+    def _fan_out(self, event_data: Dict[str, Any]) -> None:
+        """#14814: queue for every registered connection (iterate a copy; a stalled one is removed)."""
         for callback in list(self._websocket_broadcast_callbacks):
-            try:
-                await callback(event_data)
-            except Exception as exc:
-                logger.warning("WebSocket broadcast callback failed, unregistering: %s", exc)
-                self._websocket_broadcast_callbacks.discard(callback)
+            self._broadcast_to(callback, event_data)
 
-        # Notify local listeners (if any)
-        if event_type in self._listeners:
-            for listener in self._listeners[event_type]:
-                # Run listeners in a non-blocking way if they are async
-                if inspect.iscoroutinefunction(listener):
-                    listener_name = getattr(listener, "__name__", "listener")
-                    fire_and_forget(listener(event_data), name=f"event-listener-{event_type}-{listener_name}")
-                else:
-                    listener(event_data)
+    def _notify_listeners(self, event_type: str, event_data: Dict[str, Any]) -> None:
+        """Notify local listeners; async ones run without blocking the publisher."""
+        for listener in self._listeners.get(event_type, ()):
+            if inspect.iscoroutinefunction(listener):
+                listener_name = getattr(listener, "__name__", "listener")
+                fire_and_forget(listener(event_data), name=f"event-listener-{event_type}-{listener_name}")
+            else:
+                listener(event_data)
 
     async def debug_publish(self, event_type: str, payload: Dict[str, Any]):
         """Publishes an event only if debug mode is enabled."""

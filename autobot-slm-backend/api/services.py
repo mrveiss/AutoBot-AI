@@ -26,7 +26,7 @@ from api.service_action_guard import FLEET_SERVICE_ACTION_ROUTE, NODE_SERVICE_AC
 from api.service_ports import SERVICE_PORT_MAP
 from api.websocket import ws_manager
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_ssh import effective_ssh_port
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from models.database import Node, Service, ServiceConflict, SystemdState
 from models.fleet_schemas import FleetServiceActionResponse
 from models.schemas import (
@@ -53,6 +53,7 @@ from services.service_restart import (
 )
 from services.service_upsert import upsert_service
 from services.ssh_utils import ssh_destination_args, ssh_options
+from services.sync_restart import record_backend_start
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/nodes", tags=["services"])
@@ -79,7 +80,7 @@ async def _kill_orphan_on_port(node: Node, port: int) -> Tuple[bool, str]:
 
     Returns (killed_something, message).
     """
-    ssh_user = node.ssh_user or "autobot"
+    ssh_user = effective_ssh_user(node.ssh_user)
     ssh_port = effective_ssh_port(node.ssh_port)
     ssh_key = config.path.ssh_key_path  # canonical inter-node key (#12429)
 
@@ -547,18 +548,12 @@ async def restart_service(
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(get_current_user)],
 ) -> ServiceActionResponse:
-    """Restart a service on a node.
+    """Restart a service on a node; a service with a known port is stopped, its orphans killed, then started.
 
-    For services that bind to specific ports, this will:
-    1. Stop the service
-    2. Kill any orphaned processes on the port
-    3. Start the service
-
-    This ensures orphaned processes don't block the service from starting.
+    Restarting the user backend records its start time first, as the builtin updater does (#17421, #22946).
     """
     node = await _get_node_or_404(db, node_id)
-
-    # Check if service uses a known port - if so, do stop/kill/start
+    await record_backend_start([service_name])  # the new backend reads the old one's start time
     port = SERVICE_PORT_MAP.get(service_name)
     success, message = await _perform_port_aware_restart(node, service_name, port)
 

@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from autobot_shared.http_client import get_http_client
 from llm_shared.models import LLMRequest, LLMSettings, ToolCall, ToolDefinition
 from llm_shared.providers.ollama import OllamaRequestExecutor, _model_supports_tools
@@ -23,7 +25,7 @@ _TOOL = ToolDefinition(
 
 
 def _make_provider() -> OllamaRequestExecutor:
-    settings = LLMSettings()
+    settings = LLMSettings(_env_file=None)
     streaming_manager = MagicMock()
     streaming_manager.should_use_streaming.return_value = False
     return OllamaRequestExecutor(settings=settings, streaming_manager=streaming_manager)
@@ -306,6 +308,11 @@ class TestSessionTracking:
 class TestRequestNumCtx:
     """A request may carry its own context size (the verifier reusing the chat model, #21844)."""
 
+    @pytest.fixture(autouse=True)
+    def _not_the_chat_model(self, monkeypatch):
+        """A model that is not the chat model keeps the settings default (the chat model's is #23416's test)."""
+        monkeypatch.setattr("autobot_shared.chat_model_context.is_chat_model", lambda model: False)
+
     def test_metadata_num_ctx_overrides_the_settings_default(self):
         provider = _make_provider()
         req = _make_request()
@@ -316,3 +323,44 @@ class TestRequestNumCtx:
         provider = _make_provider()
         data = provider.build_request_data(_make_request(), "llama3.1", use_streaming=False)
         assert data["options"]["num_ctx"] == provider.settings.num_ctx
+
+    @pytest.mark.parametrize("use_streaming", [False, True])
+    def test_temperature_is_an_option_on_both_paths_and_not_a_top_level_key(self, use_streaming):
+        """Ollama /api/chat reads sampling from ``options`` only: a top-level temperature is ignored."""
+        req = _make_request()
+        req.temperature = 0.3
+
+        data = _make_provider().build_request_data(req, "llama3.1", use_streaming=use_streaming)
+
+        assert data["options"]["temperature"] == 0.3
+        assert "temperature" not in data
+
+
+class TestStreamCutWithNoAnswer:
+    """#23416: a stream cut by a chunk cap before any answer token fails; it never yields an empty reply."""
+
+    @staticmethod
+    def _response(lines: list[bytes]):
+        async def _gen():
+            for line in lines:
+                yield line
+
+        return MagicMock(content=_gen())
+
+    async def test_a_cap_cut_with_no_content_raises(self):
+        provider = _make_provider()
+        provider.settings.max_total_chunks = 3
+        thinking = b'{"message": {"content": "", "thinking": "hmm"}}\n'
+
+        with pytest.raises(RuntimeError, match="before any answer content"):
+            await provider._process_stream_response(self._response([thinking] * 10), "req-1")
+
+    async def test_the_stream_failure_reaches_the_llm_response_as_an_error_not_an_empty_reply(self):
+        provider = _make_provider()
+        provider.streaming_manager.should_use_streaming.return_value = True
+        provider.stream_response = AsyncMock(side_effect=RuntimeError("stream ended before any answer content"))
+
+        result = await provider.chat_completion(_make_request())
+
+        assert result.error and "any answer content" in result.error
+        assert result.content != "", "the failure text is never an empty stored reply"

@@ -565,7 +565,10 @@
       "hintResponding": "AutoBot odpowiada...",
       "hintRespondingShort": "Odpowiadanie...",
       "hintAutoStart": "Słuchanie rozpocznie się automatycznie",
-      "hintTapToSpeak": "Kliknij, aby mówić"
+      "hintTapToSpeak": "Kliknij, aby mówić",
+      "walkieTalkie": "Krótkofalówka",
+      "micRequired": "Tryb „{mode}” wymaga dostępu do mikrofonu.",
+      "micUnavailable": "Dostęp do mikrofonu w trybie „{mode}” nie jest możliwy. Twoja przeglądarka wymaga zaufanego certyfikatu HTTPS. Rozwiązanie: zainstaluj certyfikat CA AutoBot jako zaufany certyfikat główny albo w Chrome/Edge otwórz chrome://flags/#unsafely-treat-insecure-origin-as-secure i dodaj {origin}."
     },
     "typing": {
       "aiAssistant": "Asystent AI",
@@ -596,7 +599,8 @@
       "sendFailed": "Nie udało się wysłać wiadomości: {error}",
       "sendFailedAfterRetries": "Nie udało się wysłać wiadomości po {attempts} próbach: {error}. Sprawdź połączenie i spróbuj ponownie.",
       "invalidFormatDetail": "Nieprawidłowy format wiadomości: {error}. Sprawdź swoje dane i spróbuj ponownie.",
-      "networkFailedRetry": "Połączenie sieciowe nie powiodło się. Sprawdź połączenie z internetem i spróbuj ponownie."
+      "networkFailedRetry": "Połączenie sieciowe nie powiodło się. Sprawdź połączenie z internetem i spróbuj ponownie.",
+      "otherCompany": "Ten czat należy do innej firmy i został zamknięty. Przełącz się na tę firmę, aby go otworzyć."
     },
     "tabs": {
       "chat": "Czat",
@@ -775,6 +779,21 @@
     "speech": {
       "url": "link",
       "path": "ścieżka pliku"
+    },
+    "errors": {
+      "inUse": "Ten głos jest teraz używany przez syntezę mowy. Spróbuj go usunąć ponownie za chwilę.",
+      "consentRequired": "Sklonowanie głosu wymaga zgody osoby mówiącej. Potwierdź, że to Twój własny głos, albo podaj imię i nazwisko osoby, która wyraziła zgodę."
+    },
+    "micProcessing": {
+      "label": "Oczyszczanie dźwięku z mikrofonu",
+      "hint": "Usuwanie echa, tłumienie szumów i automatyczne wzmocnienie, aby głos asystenta z głośników nie był słyszany jako Twój. Wyłącz przy zestawie słuchawkowym lub mikrofonie studyjnym."
+    },
+    "consent": {
+      "title": "Zgoda osoby mówiącej",
+      "self": "To mój własny głos",
+      "speakerLabel": "Imię i nazwisko osoby, która zgodziła się na sklonowanie głosu",
+      "hint": "Głos jest klonowany tylko za zgodą osoby mówiącej. Twoje oświadczenie jest zapisywane razem z głosem.",
+      "notRecorded": "Brak zapisanej zgody"
     }
   },
   "analytics": {
@@ -3766,6 +3785,9 @@
     }
   },
   "llc": {
+    "ceoChat": {
+      "sessionTitle": "Czat z dyrektorem generalnym · {company}"
+    },
     "cost": {
       "noDatedEvents": "Wydatki są zapisywane jako sumy na agenta, a nie datowane zdarzenia, więc nie ma jeszcze historii dziennej.",
       "stepRollup": "Koszt zmapowanej operacji",
@@ -4155,6 +4177,30 @@
         "by_hand": "Ręcznie"
       },
       "gate": {
+        "blockers": {
+          "g1_handoffs_mismatch": "Przekazania się nie zgadzają: muszą dokładnie odpowiadać połączeniom między torami",
+          "g2_step_no_metric": "Krok „{step_key}” nie ma miary",
+          "g2_no_one_number": "Właściciel nie wybrał jednej liczby z wartością wyjściową",
+          "g3_no_one_number": "Brak jednej liczby, więc nie ma wybranego kroku do rozbicia",
+          "g3_no_current_sub_step": "Krok „{step_key}” nie ma bieżącego podkroku",
+          "g3_no_proposed_sub_step": "Krok „{step_key}” nie ma proponowanego podkroku",
+          "g3_replaces_not_current": "Podkrok „{sub_step}” zastępuje „{replaced}”, który nie jest bieżący",
+          "g4_no_one_number": "Brak jednej liczby, więc nie ma wybranego kroku do oznaczenia",
+          "g4_sub_step_no_label": "Proponowany podkrok „{sub_step}” nie ma etykiety",
+          "g4_edge_case_no_handling": "Przypadek brzegowy „{edge_case}” nie ma obsługi",
+          "g5_by_hand_not_acknowledged": "Właściciel nie potwierdził podkroków „Ręcznie”",
+          "g5_ai_sub_step_no_policy": "Podkrok AI „{sub_step}” nie jest objęty polityką zatwierdzeń workflow_gate",
+          "g6_no_preview": "Nie ma jeszcze podglądu konwersji: poproś o niego",
+          "g6_preview_stale": "Podgląd jest nieaktualny: poproś o nowy",
+          "g6_preview_mismatch": "Zatwierdzony podgląd nie pasuje już do tej firmy: poproś o nowy i go zatwierdź",
+          "g6_not_a_process_node": "Podkrok {label} „{sub_step}” nie jest węzłem procesu",
+          "g6_by_hand_unplaced": "Podkrok „Ręcznie” „{sub_step}” nie jest węzłem przypisanym osobie ani nie jest udokumentowany",
+          "g6_by_hand_agent_executed": "Podkrok „Ręcznie” „{sub_step}” nie może być wykonywany przez agenta",
+          "g6_handoff_no_treatment": "Przekazanie „{handoff}” nie ma obsługi",
+          "g6_edge_case_no_treatment": "Przypadek brzegowy „{edge_case}” nie ma obsługi",
+          "g7_not_approved": "Właściciel lub administrator nie zatwierdził tego podglądu",
+          "converted_not_committed": "Konwersja nie została zatwierdzona"
+        },
         "missing": "Nadal brakuje",
         "title": "Gotowe do utworzenia?",
         "unknown": "Inna kontrola",
@@ -4436,8 +4482,12 @@
   "knowledge.health.tagDocCount": "{count} dokumentów",
   "knowledge.health.activityCreated": "{title} został utworzony",
   "knowledge.health.activityUpdated": "{title} został zaktualizowany",
+  "chat.modelPicker.label": "Model językowy",
   "chat.modelPicker.auto": "Automatycznie (model domyślny)",
   "chat.modelPicker.title": "Wybierz model i dostawcę dla tej rozmowy",
+  "chat.modelPicker.unavailable": "niedostępny",
+  "chat.modelPicker.error": "Lista modeli jest niedostępna",
+  "chat.modelPicker.notApplied": "Wybrany model nie jest stosowany — nie udało się wczytać listy modeli; wiadomości używają modelu domyślnego.",
   "budgetPolicies": {
     "title": "Zasady budżetu",
     "subtitle": "Zarządzaj progami wydatków i regułami automatycznej pauzy dla agentów",
@@ -4946,5 +4996,10 @@
     "spoken": "Odczytano:",
     "speakToInteractWith": "Mów i posłuchaj odczytu na głos",
     "voiceId": "ID głosu"
+  },
+  "sandboxFileTree": {
+    "label": "Drzewo plików piaskownicy",
+    "empty": "Piaskownica jest pusta",
+    "loading": "Ładowanie…"
   }
 }

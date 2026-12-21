@@ -222,7 +222,7 @@ def test_the_private_engine_path_classifies_a_db_failure_as_an_outage_and_backs_
         attempts.append(1)
         raise ConnectionRefusedError("db down")
 
-    monkeypatch.setattr("user_management.database.get_deployment_config", _no_db)
+    monkeypatch.setattr("user_management.config.get_deployment_config", _no_db)  # read there at call time (#22559)
     assert _REAL_HYDRATE() == []
     assert pkv._vault_state == pkv.VAULT_UNREACHABLE
     assert _REAL_HYDRATE() == []  # inside the backoff window: no second attempt
@@ -273,7 +273,7 @@ def test_a_hydration_that_hangs_fails_closed_after_the_timeout(monkeypatch, capl
 @pytest.mark.asyncio
 async def test_hydrate_this_process_is_safe_inside_a_running_loop(monkeypatch) -> None:
     monkeypatch.setattr(pkv, "_vault_state", pkv.VAULT_NOT_HYDRATED)
-    monkeypatch.setattr("user_management.database.get_deployment_config", _db_down)
+    monkeypatch.setattr("user_management.config.get_deployment_config", _db_down)  # read there at call time (#22559)
     assert _REAL_HYDRATE() == []
     assert pkv._vault_state == pkv.VAULT_UNREACHABLE
 
@@ -340,3 +340,16 @@ def test_the_retry_backoff_never_exceeds_its_registered_cap(monkeypatch) -> None
         assert init._backoff_s <= cap
         assert init._next_retry_at - clock[0] <= cap
     assert init._backoff_s == cap
+
+
+def test_tilde_uses_the_rotated_vault_key_on_the_next_call(monkeypatch) -> None:
+    """#22628: the Tilde key is read from the vault on every use, not once in __init__."""
+    from voice_processing.providers.lv.tilde_provider import TildeProvider
+
+    monkeypatch.delenv("TILDE_API_KEY", raising=False)
+    provider = TildeProvider()
+    assert provider.api_key is None
+    monkeypatch.setitem(pkv._hydrated_keys, "TILDE_API_KEY", "old-value")
+    assert provider.api_key == "old-value"  # pragma: allowlist secret
+    monkeypatch.setitem(pkv._hydrated_keys, "TILDE_API_KEY", "rotated-value")
+    assert provider.api_key == "rotated-value"  # pragma: allowlist secret

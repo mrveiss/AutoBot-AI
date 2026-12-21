@@ -58,6 +58,9 @@ INSTALL_COMPONENT_PREFIX = "autobot-"
 #: the shell scripts honour, so exporting it once governs both languages.
 PROJECT_ROOT_ENV = "AUTOBOT_PROJECT_ROOT"
 
+#: Set to ``1`` by a test fixture that names a checkout-shaped throwaway tree on purpose (#18101).
+PROJECT_ROOT_FIXTURE_ENV = "AUTOBOT_PROJECT_ROOT_FIXTURE"
+
 #: Environment variable naming an explicit deployed-install location. Distinct
 #: from ``PROJECT_ROOT_ENV``: this one is read only as the last resort, after
 #: the walk in step 2 has found neither a ``.env`` nor a checkout.
@@ -75,6 +78,14 @@ class ProjectRootUndeterminable(RuntimeError):
     forces every caller to say explicitly where it is running (via
     ``AUTOBOT_PROJECT_ROOT`` or ``AUTOBOT_BASE_DIR``) instead of getting one
     handed to it silently.
+    """
+
+
+class ProjectRootOverrideMismatch(RuntimeError):
+    """``AUTOBOT_PROJECT_ROOT`` names checkout B while this code runs from checkout A (#18101).
+
+    Every guard and test would then read B and could pass without looking at A. NOT a subclass of
+    :class:`ProjectRootUndeterminable`, so a ``project_root_or()`` fallback cannot swallow it.
     """
 
 
@@ -146,6 +157,11 @@ def project_root() -> Path:
     is exactly what the drift detector's own fallback test does. The walk is a
     handful of ``stat`` calls against a short ancestor chain; hidden state is
     the more expensive of the two.
+
+    An override naming a *different checkout* than the one this file sits in raises
+    :class:`ProjectRootOverrideMismatch` unless ``AUTOBOT_PROJECT_ROOT_FIXTURE=1`` (#18101). An
+    override naming a non-checkout is honoured by design: a host's code_source checkout runs with
+    the service env, whose override names the install (no ``.git``), and that must keep resolving.
     """
     return resolve_project_root(Path(__file__).resolve())
 
@@ -195,6 +211,18 @@ def _root_or(resolve: Callable[[], Path], fallback_root: Path | None) -> Path:
         return fallback_root
 
 
+def backend_templates_dir(fallback_root: Path | None = None) -> Path:
+    """Where the backend's tracked template files live: ``<root>/autobot-backend/resources/templates`` (#18290).
+
+    Derived from :func:`project_root` so a checkout and an install both resolve it, not by counting
+    ``parent`` hops from a caller's file. *fallback_root* names the root for an import-time caller
+    that must not raise when none is determinable.
+    """
+    # The component directory is named inline, not as a module constant: a constant naming a tree makes every guard
+    # that merely imports this module read as touching the backend (guard_subjects follows module constants, #22805).
+    return _root_or(project_root, fallback_root) / "autobot-backend" / "resources" / "templates"
+
+
 def install_base_dir(when_undeterminable: str | None = None) -> Path:
     """This process's install base: ``AUTOBOT_BASE_DIR``, else :func:`project_root` (#18094).
 
@@ -229,7 +257,7 @@ def resolve_project_root(start: Path) -> Path:
     # ssot_config itself needs, so it cannot import config.
     configured = os.environ.get(PROJECT_ROOT_ENV)
     if configured:
-        return Path(configured).resolve()
+        return _refuse_a_foreign_checkout(Path(configured).resolve(), start)
 
     # #14640 review: an OSError while inspecting a candidate is remembered rather
     # than swallowed. Returning False on a permissions failure still fails loud
@@ -307,6 +335,20 @@ AMBIENT_GIT_VARS = (
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
 )
+GIT_IDENTITY_VARS = frozenset(f"GIT_{w}_{p}" for w in ("AUTHOR", "COMMITTER") for p in ("NAME", "EMAIL", "DATE"))
+
+
+def _refuse_a_foreign_checkout(override: Path, start: Path) -> Path:
+    """*override*, unless it is a checkout other than the one *start* sits in (see :func:`project_root`)."""
+    own = next((p for p in [start, *start.parents] if is_checkout_root(p)), None)
+    foreign = own is not None and own.resolve() != override and is_checkout_root(override)
+    # ssot-config-exempt: bootstrap — read before ssot_config can be imported.
+    if foreign and os.environ.get(PROJECT_ROOT_FIXTURE_ENV) != "1":
+        raise ProjectRootOverrideMismatch(
+            f"{PROJECT_ROOT_ENV}={override} names another checkout than the one running ({own}); "
+            f"unset it, or set {PROJECT_ROOT_FIXTURE_ENV}=1 for a deliberate test fixture"
+        )
+    return override
 
 
 class GitRepoRootUnavailable(RuntimeError):
@@ -346,8 +388,8 @@ def scrubbed_git_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     -----------------------------------
     This helper strips the four variables measured to override ``-C``/``cwd=``.
     A caller that also clones, fetches or authenticates has no reason to keep
-    the rest either, and may narrow further to every ``GIT_`` name — that is
-    what ``code_evolution_miner.git_env()`` does, composing this function
+    the rest either, and may narrow further to every ``GIT_`` name but the commit
+    identity -- what ``code_evolution_miner.git_env()`` does, composing this function
     rather than repeating it. What is *not* acceptable is a fifth hand-written
     list: #13882 found one of seven names beside one of nine, both correct for
     the failure already seen and silently short for the next.
@@ -381,11 +423,40 @@ def strict_git_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
     once: git gains variables between releases and the list is only ever
     extended one incident at a time.
 
-    Wholesale is safe for that subset because none of them commit: stripping
-    ``GIT_AUTHOR_*`` / ``GIT_COMMITTER_*`` costs nothing when nothing authors.
+    :data:`GIT_IDENTITY_VARS` alone survive: who authors a commit is data, never a repository, transport or
+    command, and a strict caller that commits must keep an env-supplied identity (#16218, CodeRabbit).
     SSH agent auth is unaffected -- ``SSH_AUTH_SOCK`` is not a ``GIT_`` name.
     """
-    return {key: value for key, value in scrubbed_git_env(env).items() if not key.startswith("GIT_")}
+    kept = scrubbed_git_env(env).items()
+    return {key: value for key, value in kept if not key.startswith("GIT_") or key in GIT_IDENTITY_VARS}
+
+
+def hardened_clone_args() -> list[str]:
+    """Git arguments (after ``git``) for cloning an UNTRUSTED repository (#19080).
+
+    Ends at the ``clone`` options; the caller appends ``--branch``, ``--``,
+    the URL and the destination. Submodule recursion is switched off with
+    ``--no-recurse-submodules``: ``--recurse-submodules=<x>`` takes a PATHSPEC,
+    so ``=no`` would populate a submodule at the path ``no``. Local and ``ext``
+    transports are refused, and the clone cannot run hooks or an fsmonitor.
+    One home for these flags: plugin installs and both skill importers use it.
+    """
+    return [
+        "-c",
+        "protocol.file.allow=never",
+        "-c",
+        "protocol.ext.allow=never",
+        "-c",
+        "submodule.recurse=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "clone",
+        "--depth=1",
+        "--no-tags",
+        "--no-recurse-submodules",
+    ]
 
 
 def git_repo_root(start: Path | str | None = None) -> Path:

@@ -46,7 +46,7 @@ _SAMPLE = [
 
 
 @pytest.mark.parametrize("name,precise,broad", _SAMPLE)
-def test_the_two_policies_keep_their_recorded_answers(name: str, precise: bool, broad: bool) -> None:
+def test_precise_and_broad_keep_their_recorded_answers(name: str, precise: bool, broad: bool) -> None:
     assert is_credential_field(name, MatchPolicy.PRECISE) is precise
     assert is_credential_field(name, MatchPolicy.BROAD) is broad
 
@@ -191,7 +191,7 @@ def test_on_the_export_path_a_quantity_name_is_exempt_only_when_its_value_is_a_n
     name, value, masked, policy
 ) -> None:
     if masked is None:  # ``secret_sizes``: not a quantity name; BROAD masks it, PRECISE has no noun suffix
-        masked = policy is MatchPolicy.BROAD
+        masked = policy in (MatchPolicy.BROAD, MatchPolicy.CONFIG_VALUE)  # the substring policies
     assert is_credential_entry(name, value, policy, exempt_counts=True) is masked
     # Everywhere else a number is judged by the vocabulary alone; a non-number is masked as above.
     is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
@@ -240,7 +240,7 @@ def test_a_name_outside_the_vocabulary_is_never_a_credential_for_any_value(polic
         "user_pins",
     ],
 )
-def test_pin_and_passcode_are_credentials_as_whole_tokens_under_both_policies(name, policy) -> None:
+def test_pin_and_passcode_are_credentials_as_whole_tokens_under_every_policy(name, policy) -> None:
     """#18194 owner decision: a PIN is a credential. Mask direction."""
     assert is_credential_entry(name, "0000", policy) is True
     assert is_credential_entry(name, 1234, policy) is True
@@ -317,11 +317,15 @@ _RETIRED_CREDENTIAL_SUFFIXES = (
     "salt dsn signature pem cert seed"
 ).split()
 _LOCATIONS = ("_path", "_file", "_dir", "_id")
-_NOUNS = "secret|secrets|key|keys|token|tokens|password|passwords|passwd|pass|passphrase|credential|credentials|salt|dsn|signature|pem|cert|seed"
+_NOUNS = (
+    "secret|secrets|key|keys|token|tokens|password|passwords|passwd|pass|passphrase|credential|credentials"
+    "|salt|dsn|signature|pem|cert|seed"
+)
 # The closed shape of "a count or limit of a credential noun", written without
 # importing is_quantity_field so it is an independent oracle for it.
 _QUANTITY_SHAPE = re.compile(
-    r"(?:(?:max|min|num|total|input|output|prompt|completion|cached)_(?:[a-z0-9_]*_)?(?:secrets|keys|tokens|passwords|credentials))"
+    r"(?:(?:max|min|num|total|input|output|prompt|completion|cached)_"
+    r"(?:[a-z0-9_]*_)?(?:secrets|keys|tokens|passwords|credentials))"
     rf"|(?:[a-z0-9_]*?(?:^|_)(?:{_NOUNS})_(?:count|limit|len|length|size))"
 )
 
@@ -408,8 +412,9 @@ def test_a_bool_under_a_credential_noun_is_masked_at_every_caller_of_the_canonic
     # The bool/None round-trip rule belongs to the template export (llc portability_export_names),
     # not to the canonical module: nothing here changes for any caller (#17336, #17337 AC2).
     for policy in MatchPolicy:
-        assert is_credential_entry("verify_cert", True, policy) is True
-        assert is_credential_entry("verify_cert", True, policy, exempt_counts=True) is True
+        # ``token`` is in every policy's vocabulary (``cert`` is not in CONFIG_VALUE, as the retired list lacked it).
+        assert is_credential_entry("verify_token", True, policy) is True
+        assert is_credential_entry("verify_token", True, policy, exempt_counts=True) is True
     assert redact_value("verify_cert", True) == "**********"
     assert redact_mapping({"verify_cert": True}) == {"verify_cert": "***"}
 
@@ -432,3 +437,21 @@ def test_redact_text_masks_the_json_quoted_spelling_19963():
     assert "pw-1" not in redact_text('{"password": "pw-1"}')  # pragma: allowlist secret
     assert "abc" not in redact_text('"Authorization": "Bearer abc"')
     assert redact_text("password_hash_algorithm=bcrypt") == "password_hash_algorithm=bcrypt"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        # the retired private lists of the audit logger (#18169) and the config cache filter
+        "password", "token", "secret", "api_key", "private_key", "session_token", "jwt", "authorization", "cookie",
+        "passwd", "pwd", "apikey", "credential", "auth",
+        # and the template scrub check
+        "db.password", "apiKey",
+    ],
+)  # fmt: skip
+def test_every_key_of_the_retired_private_lists_is_broad_masked_18169(name: str) -> None:
+    assert sr.is_credential_field(name, sr.MatchPolicy.BROAD) is True
+
+
+def test_the_added_stems_do_not_widen_the_precise_policy_18169() -> None:
+    assert not any(sr.is_credential_field(n) for n in ("cookie_policy", "jwt_ttl_secs", "pwd_len_hint"))

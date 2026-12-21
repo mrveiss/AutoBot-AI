@@ -18,25 +18,29 @@ import json
 import logging
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, NamedTuple
 from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from api.chat_citations import retrieve_citations
+from api.chat_response_metadata import ai_stack_reply_metadata, reply_metadata_of, thinking_metadata_of
 from api.chat_sessions import delete_session as _canonical_delete_session
 from api.chat_sessions import list_user_sessions, log_request_context, resolve_company_scope
 from api.chat_sessions import router as sessions_router
 from api.chat_sessions_thinking import effective_thinking
 from api.chat_streaming import (
+    SSE_HEADERS,
     _stream_chat_workflow_messages,
     _stream_direct_response,
     _stream_graph_resume,
     attach_scope,
+    parse_stream_format,
     principal_scope,
     resume_attachment_verdict,
     resume_decision,
+    stream_chat_response,
 )
 from api.schemas_chat import (
     ChatCapabilitiesData,
@@ -71,7 +75,7 @@ from chat_history.message_schema import llm_role, message_text, message_type
 # Import context overflow protection (#9043)
 from chat_history.overflow_integration import create_summary_message, handle_message_completion
 from chat_history.session_merge import dropped_keys
-from chat_workflow.reasoning_kwargs import hosted_request_extras, resolve_reasoning_effort
+from chat_workflow.reasoning_kwargs import chat_turn_request_kwargs, resolve_reasoning_effort
 from chat_workflow.session_work_item import SessionWorkItemService
 from chat_workflow.stall_pending import guarded_resume
 from constants.threshold_constants import TimingConstants
@@ -618,7 +622,7 @@ async def _generate_ai_response(
         # #11585: conversation_id lets the registry apply the per-conversation
         # provider pin; explicit model_name/provider_name (per-request override)
         # take priority over it. request_id flows through **kwargs for tracing.
-        extra_kwargs = hosted_request_extras(reasoning_effort, *thinking)  # #20922: thinking reaches the provider
+        extra_kwargs = chat_turn_request_kwargs(reasoning_effort, *thinking)  # #20922 thinking, #23428 CHAT tier
         response = await llm_service.chat(
             messages=llm_context,
             conversation_id=session_id,
@@ -635,7 +639,7 @@ async def _generate_ai_response(
                 "content": "I encountered an error processing your message. Please try again.",
                 "role": "assistant",
             }, None
-        return {"content": response.content, "role": "assistant"}, response
+        return {"content": response.content, "role": "assistant", "metadata": reply_metadata_of(response)}, response
     except Exception as e:
         logger.error("LLM generation failed: %s", e)
         return {
@@ -771,6 +775,38 @@ async def _apply_context_overflow(chat_history_manager, session_id, model_name, 
     return overflow_status
 
 
+class _Turn(NamedTuple):
+    """What a chat turn needs before the model is asked: shared by ``/chat`` and ``/chat/stream`` (#23416)."""
+
+    model_name: str | None
+    chat_context: List[Dict]
+    llm_context: List[Dict]
+    reasoning_effort: str
+    thinking: tuple[bool, int]
+
+
+async def _prepare_turn(message: ChatMessage, chat_history_manager, author_id: str | None = None) -> _Turn:
+    """Validate the session and provider, store the user message, and build the turn's LLM context."""
+    _validate_session_id(message.session_id)
+    session_id = message.session_id
+    # #11585: Per-request provider override — validate (422 on unknown) and pin
+    # to the conversation so later messages in this session inherit it.
+    _validate_and_pin_provider(message.provider, session_id)
+    await _store_and_log_user_message(message, session_id, chat_history_manager, author_id)  # #281, #3282
+    # #11585: prefer the explicit per-request model field over legacy metadata.model.
+    model_name = message.model or (message.metadata.get("model") if message.metadata else None)
+    chat_context = await _get_chat_context(chat_history_manager, session_id, model_name)
+    llm_context = _build_llm_context(chat_context, message, chat_history_manager, model_name)
+    # #9017: reasoning effort: per-message > user-default > 'auto' (inert).
+    effort = await _resolve_chat_reasoning_effort(message, author_id)
+    # #20922: the toggle and budget of this request, else the conversation's stored ones.
+    stored_session = await chat_history_manager.get_session(session_id)
+    thinking = effective_thinking(
+        message.thinking_mode_enabled, message.thinking_budget_tokens, (stored_session or {}).get("metadata")
+    )
+    return _Turn(model_name, chat_context, llm_context, effort, thinking)
+
+
 async def process_chat_message(
     message: ChatMessage,
     chat_history_manager,
@@ -784,44 +820,20 @@ async def process_chat_message(
     """Process a chat message and generate response (Issue #398: refactored,
     Issue #3282: author_id for multi-user attribution, Issue #6502: typed return,
     Issue #9043: context overflow protection)."""
-    _validate_session_id(message.session_id)
-
     session_id = message.session_id
-
-    # #11585: Per-request provider override — validate (422 on unknown) and pin
-    # to the conversation so later messages in this session inherit it.
-    _validate_and_pin_provider(message.provider, session_id)
-
-    # Store user message (Issue #281: uses helper, Issue #3282: author_id)
-    await _store_and_log_user_message(message, session_id, chat_history_manager, author_id)
-
-    # Get chat context (Issue #281: uses helper)
-    # #11585: prefer the explicit per-request model field over legacy metadata.model.
-    model_name = message.model or (message.metadata.get("model") if message.metadata else None)
-    chat_context = await _get_chat_context(chat_history_manager, session_id, model_name)
-
-    # Build LLM context (Issue #281: uses helper)
-    llm_context = _build_llm_context(chat_context, message, chat_history_manager, model_name)
-
-    # #9017: Resolve reasoning effort: per-message > user-default > 'auto' (inert).
-    resolved_effort = await _resolve_chat_reasoning_effort(message, author_id)
-
-    # #20922: the toggle and budget of this request, else the conversation's stored ones.
-    stored_session = await chat_history_manager.get_session(session_id)
-    thinking = effective_thinking(
-        message.thinking_mode_enabled, message.thinking_budget_tokens, (stored_session or {}).get("metadata")
-    )
+    turn = await _prepare_turn(message, chat_history_manager, author_id)
+    model_name, chat_context = turn.model_name, turn.chat_context
 
     # Generate AI response (Issue #281: uses helper, Issue #9043: returns LLMResponse for token tracking)
     ai_response, llm_response = await _generate_ai_response(
         llm_service,
-        llm_context,
+        turn.llm_context,
         session_id,
         request_id,
-        reasoning_effort=resolved_effort,
+        reasoning_effort=turn.reasoning_effort,
         model=message.model,
         provider=message.provider,
-        thinking=thinking,
+        thinking=turn.thinking,
     )
 
     # Store AI response (Issue #281: uses helper)
@@ -833,7 +845,7 @@ async def process_chat_message(
     )
 
     # Add overflow warning to metadata if triggered
-    metadata = ai_response.get("metadata", {})
+    metadata = dict(ai_response.get("metadata") or {})
     if overflow_status.get("warning_triggered"):
         metadata["context_warning"] = _context_warning(overflow_status)
 
@@ -845,8 +857,6 @@ async def process_chat_message(
     # (ChatMessageContent.vue reads message.metadata.citations).
     if citations:
         metadata = {**(metadata or {}), "citations": [c.model_dump() for c in citations]}
-
-    from api.chat_response_metadata import thinking_metadata_of
 
     thinking_metadata = thinking_metadata_of(llm_response)  # MVA-3090
 
@@ -860,75 +870,6 @@ async def process_chat_message(
         thinking_metadata=thinking_metadata,
         citations=citations,
         grounding=grounding,
-    )
-
-
-# ====================================================================
-# Streaming Response Functions
-# ====================================================================
-
-
-async def _generate_llm_stream(
-    message: ChatMessage,
-    chat_history_manager,
-    llm_service,
-    request_id: str,
-):
-    """Generate LLM streaming response chunks (Issue #398: extracted, MVA-3090: thinking metadata).
-
-    Note: thinking_metadata is included in non-streaming responses via process_chat_message.
-    For streaming responses, thinking_metadata would need to be extracted from the LLM stream's
-    final usage information and included in the 'end' event. Currently not implemented for
-    the streaming path due to llm_service.stream_response() only yielding text chunks.
-    """
-    try:
-        session_id = message.session_id
-        yield f"data: {json.dumps({'type': 'start', 'session_id': session_id})}\n\n"
-
-        if hasattr(llm_service, "stream_response"):
-            # MVA-3090: Streaming path - thinking_metadata not yet extracted from stream
-            # TODO: Extract usage/thinking_metadata from stream final message and include in end event
-            async for chunk in llm_service.stream_response(message.content, session_id):  # scanned in stream_message()
-                chunk_data = {
-                    "type": "chunk",
-                    "content": chunk.get("content", ""),
-                    "session_id": session_id,
-                    "timestamp": utc_timestamp(),
-                }
-                yield f"data: {json.dumps(chunk_data)}\n\n"
-        else:
-            # Non-streaming path - thinking_metadata included via process_chat_message
-            response_data = await process_chat_message(
-                message, chat_history_manager, llm_service, None, None, {}, request_id
-            )
-            yield f"data: {json.dumps({'type': 'complete', **response_data.model_dump()})}\n\n"
-
-        # MVA-3090: End event could include thinking_metadata here for streaming responses
-        yield f"data: {json.dumps({'type': 'end'})}\n\n"
-
-    except Exception as e:
-        logger.error("Streaming error: %s", e)
-        error_data = {
-            "type": "error",
-            "content": "Error generating response",
-            "timestamp": utc_timestamp(),
-        }
-        yield f"data: {json.dumps(error_data)}\n\n"
-
-
-async def stream_chat_response(
-    message: ChatMessage, chat_history_manager, llm_service, request_id: str
-) -> StreamingResponse:
-    """Stream chat response for real-time communication (Issue #398: refactored)."""
-    return StreamingResponse(
-        _generate_llm_stream(message, chat_history_manager, llm_service, request_id),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Headers": "Cache-Control",
-        },
     )
 
 
@@ -989,7 +930,7 @@ async def send_message(
     current_user: dict = Depends(get_current_user),
     message: ChatMessage = None,
     request: Request = None,
-    config=Depends(provide_config_manager),
+    config_manager=Depends(provide_config_manager),
     knowledge_base=Depends(provide_knowledge_base),
 ):
     """
@@ -1020,7 +961,7 @@ async def send_message(
     author_id = current_user.get("user_id") if current_user else None
 
     # Process the chat message with a configurable timeout (Issue #1907).
-    # Override via AUTOBOT_CHAT_TIMEOUT env var (seconds, float). Default: 30.0.
+    # Override via AUTOBOT_CHAT_TIMEOUT env var (seconds). Default 30, from the SSOT config.
     chat_timeout = float(config.chat_timeout)
     try:
         with llm_principal_scope_for(current_user):  # the budget gate and spend attribution name this user (#16845)
@@ -1031,7 +972,7 @@ async def send_message(
                     llm_service,
                     memory_interface,
                     knowledge_base,
-                    config,
+                    config_manager,
                     request_id,
                     author_id=author_id,
                 ),
@@ -1098,8 +1039,8 @@ async def stream_message(
     chat_history_manager = get_chat_history_manager(request)
     llm_service, message.content = get_llm_service(), scan_chat_message(message.content, message.session_id)
 
-    # Return streaming response
-    return await stream_chat_response(message, chat_history_manager, llm_service, request_id)
+    author_id = current_user.get("user_id") if current_user else None
+    return await stream_chat_response(message, chat_history_manager, llm_service, request_id, author_id)
 
 
 # ====================================================================
@@ -1450,11 +1391,7 @@ def _create_streaming_response(generator):
     return StreamingResponse(
         generator,
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
+        headers=dict(SSE_HEADERS),
     )
 
 
@@ -1540,6 +1477,7 @@ async def send_chat_message_by_id(
             # explicitly not trusted for this.
             auth_role=(current_user or {}).get("role"),
             auth_scope=await attach_scope(current_user, chat_id, request, context),  # #18430/#20195: verified
+            stream_format=parse_stream_format(request_data),  # #23257: "delta" opts in; default is cumulative
         )
     )
 
@@ -1995,14 +1933,7 @@ async def _generate_ai_stack_chat_response(
         return {
             "content": ai_stack_response.get("response", ai_stack_response.get("content", "")),
             "role": "assistant",
-            "metadata": {
-                "source": "ai_stack",
-                "agent_used": ai_stack_response.get("agent", "chat"),
-                "confidence": ai_stack_response.get("confidence", 0.8),
-                "reasoning": (
-                    ai_stack_response.get("reasoning") if preferences and preferences.include_reasoning else None
-                ),
-            },
+            "metadata": ai_stack_reply_metadata(ai_stack_response, bool(preferences and preferences.include_reasoning)),
         }
 
     except AIStackError as e:
@@ -2374,8 +2305,7 @@ async def stream_ai_stack_chat(
         _generate_ai_stack_stream(message, request, request_id, preferences),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
+            **SSE_HEADERS,  # #23259: the one set, X-Accel-Buffering included
             "Access-Control-Allow-Origin": "*",
             "Access-Control-Allow-Headers": "Cache-Control",
         },

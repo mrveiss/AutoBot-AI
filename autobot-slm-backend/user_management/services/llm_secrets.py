@@ -2,19 +2,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""LLM provider api_key storage via the unified-secrets System vault (#10503).
+"""LLM provider api_key storage in the SLM's own vault (#10503, #22630).
 
-Mirrors the pattern from ``sso_secrets.py``: sensitive fields are extracted from
-LLM provider config before persistence, stored in the unified vault, and
-replaced with a ``{field}_vault_id`` reference.  A backward-compatible read path
-falls back to the legacy inline-encrypted value (``services.encryption``) during
-the rollout window.
+Sensitive fields are extracted from LLM provider config before persistence and sealed into the SLM
+vault (``services.slm_vault``) under a canonical name; the persisted provider keeps only an
+``api_key_ref`` naming it. Writes go to the vault and nowhere else: when the vault cannot be used the
+save fails (a ``VaultClientError``, answered 503) instead of falling back to an inline encryption.
+
+Reads resolve the key on every use, vault first. Only until a provider's key is re-entered or migrated,
+the read falls back to what an earlier version stored: a copy in the main backend's System vault
+(``api_key_vault_id``, read through ``vault_client``), then the inline-encrypted ``api_key``.
 
 Secret naming in the vault:
     ``llm:provider:{provider_name}:api_key``
-
-The vault ``secret_id`` (UUID) is cached as ``api_key_vault_id`` in the provider
-dict so subsequent reads and rotations address the secret directly.
 
 Never log secret values.  Never expose them in exception messages.
 """
@@ -23,16 +23,24 @@ from __future__ import annotations
 
 import logging
 import re
+import uuid
 from typing import Any
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from autobot_shared.secret_redaction import LEGACY_PLACEHOLDERS, LOG_MASK, REDACTED_PLACEHOLDER
+from services import slm_vault
+from user_management.services import vault_client
 
 logger = logging.getLogger(__name__)
+
 
 # The only sensitive field in an LLM provider config entry.
 _SENSITIVE_FIELD = "api_key"
 _SECRET_TYPE = "llm-api-key"  # nosec B105  # type label, not a hardcoded secret
 _VAULT_ID_KEY = "api_key_vault_id"
+_REF_KEY = "api_key_ref"
+_REF_PREFIX = "llm:provider:"  # every entry this module seals is named under it (see _vault_name)
 
 
 def _vault_name(provider_name: str) -> str:
@@ -43,12 +51,6 @@ def _vault_name(provider_name: str) -> str:
 # ---------------------------------------------------------------------------
 # Legacy fallback helpers (inline AES-GCM encrypted value)
 # ---------------------------------------------------------------------------
-
-
-def _encrypt(value: str) -> str:
-    from services.encryption import encrypt_data
-
-    return encrypt_data(value)
 
 
 def _decrypt(encrypted: str) -> str:
@@ -62,137 +64,168 @@ def _decrypt(encrypted: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-async def store_provider_api_key(provider_name: str, provider_dict: dict[str, Any]) -> dict[str, Any]:
-    """Extract ``api_key`` from *provider_dict*, write to vault, return sanitized copy.
+async def store_provider_api_key(
+    provider_name: str, provider_dict: dict[str, Any], *, actor: str | None = None, db: AsyncSession | None = None
+) -> dict[str, Any]:
+    """Extract ``api_key`` from *provider_dict*, seal it in the SLM vault, return a sanitized copy.
 
-    The returned dict has ``api_key`` removed, ``api_key_vault_id`` set to the
-    vault UUID string, and ``api_key_ref`` set to the canonical vault name.
-    Idempotent: rotates an existing vault entry when ``api_key_vault_id`` is
-    already present.
-
-    Falls back to legacy inline encryption when the vault is not configured.
+    The returned dict has ``api_key`` removed and ``api_key_ref`` set to the canonical vault name.
+    Idempotent: a stored key is rotated in place. With *db* (the request's session) the write commits or rolls
+    back with the caller's save, so a save that fails later leaves no earlier provider's key replaced.
+    Raises ``VaultClientError`` (a subclass) when the vault cannot be used; nothing is written inline.
     """
-    from user_management.services.vault_client import VaultClientError, is_configured
-
     api_key = provider_dict.get(_SENSITIVE_FIELD)
     if not api_key:
         return provider_dict
 
-    sanitized = provider_dict.copy()
-
-    if not is_configured():
-        # Rollout fallback: encrypt inline as before.
-        if not api_key.startswith("gAAA"):
-            sanitized[_SENSITIVE_FIELD] = _encrypt(api_key)
-        return sanitized
-
     name = _vault_name(provider_name)
-    existing_vault_id = provider_dict.get(_VAULT_ID_KEY)
+    if len(name) > slm_vault.NAME_MAX_LENGTH:  # the entry could not be stored: refuse before any write, and say why
+        raise ProviderNameTooLong(
+            f"provider name is too long: its vault entry name exceeds {slm_vault.NAME_MAX_LENGTH} characters"
+        )
     try:
-        existing_vault_id = await _rotate_or_create(name, provider_name, existing_vault_id, api_key)
-    except VaultClientError as exc:
-        logger.error("unified-vault: failed to store LLM api_key provider=%s: %s", provider_name, type(exc).__name__)
+        await slm_vault.set_secret(db, name, api_key, secret_type=_SECRET_TYPE, actor=actor or slm_vault.SERVICE_ACTOR)
+    except slm_vault.SlmVaultError as exc:
+        logger.error("slm-vault: failed to store LLM api_key provider=%s: %s", provider_name, type(exc).__name__)
         raise
+    logger.info("slm-vault: stored LLM api_key for provider=%s", provider_name)  # the vault audits set vs rotate
 
-    sanitized[_VAULT_ID_KEY] = existing_vault_id
+    # The earlier backend copy's id stays as cleanup metadata: a later delete of the provider removes that copy too.
+    sanitized = {k: v for k, v in provider_dict.items() if k != _SENSITIVE_FIELD}
     sanitized["api_key_ref"] = name
-    sanitized.pop(_SENSITIVE_FIELD, None)
     return sanitized
 
 
-async def _rotate_or_create(name: str, provider_name: str, vault_id: str | None, api_key: str) -> str:
-    """Rotate the stored secret, or create one when there is none -- or it is gone.
-
-    A stored id whose secret no longer exists is treated as absent (#17826):
-    rotating it would fail every save for that provider, permanently.
-    """
-    from user_management.services.vault_client import VaultSecretNotFound, vault_create, vault_rotate
-
-    if vault_id:
-        import uuid
-
-        try:
-            await vault_rotate(uuid.UUID(vault_id), api_key)
-            logger.info("unified-vault: rotated LLM api_key for provider=%s", provider_name)
-            return vault_id
-        except VaultSecretNotFound:
-            logger.warning("unified-vault: stored LLM api_key id is gone, creating provider=%s", provider_name)
-    meta = await vault_create(name, _SECRET_TYPE, api_key)
-    logger.info("unified-vault: stored LLM api_key for provider=%s", provider_name)
-    return str(meta["id"])
-
-
 async def retrieve_provider_api_key(provider_name: str, provider_dict: dict[str, Any]) -> str:
-    """Return plaintext api_key for a provider.
+    """Return plaintext api_key for a provider, resolved on every call.
 
-    Primary: vault (via ``api_key_vault_id``).
-    Fallback: legacy inline-encrypted value during migration window.
-    Returns ``""`` when no key is stored.
+    Primary: the SLM vault entry the provider's stored ``api_key_ref`` names (never one found by the provider's
+    name, which the generic Secrets API lets another row share), so a rotation is served at once with no restart.
+    Fallback, until the key is re-entered or migrated, or with no reference: the earlier main-backend vault copy,
+    then the inline-encrypted value. Returns ``""`` when no key is stored.
     """
-    from user_management.services.vault_client import (
-        VaultClientError,
-        VaultSecretNotFound,
-        is_configured,
-        vault_list,
-        vault_read,
-    )
+    ref = _valid_ref(provider_dict)
+    if ref and await slm_vault.readable_or_refuse(None, ref):  # raises when an entry exists the key cannot open
+        value = await _llm_vault_value(ref)
+        if value is not None:
+            return value
+    return await _legacy_retrieve(provider_name, provider_dict)
 
-    if not is_configured():
-        raw = provider_dict.get(_SENSITIVE_FIELD, "")
-        return _decrypt(raw) if raw else ""
 
-    vault_id_str = provider_dict.get(_VAULT_ID_KEY)
-    if vault_id_str:
-        import uuid
+async def _llm_vault_value(ref: str) -> str | None:
+    """The value of the entry *ref* names, only when that entry is an LLM credential; else None."""
+    entry = await slm_vault.get_entry(None, ref)
+    if entry is None or entry.secret_type != _SECRET_TYPE:
+        return None
+    return await slm_vault.get_secret(None, ref)
 
+
+async def _legacy_retrieve(provider_name: str, provider_dict: dict[str, Any]) -> str:
+    """Read what an earlier version stored: a main-backend System vault copy, then the inline value."""
+
+    copy_id = vault_client.copy_id_or_none(provider_dict.get(_VAULT_ID_KEY), label=f"provider={provider_name}")
+    if copy_id and vault_client.is_configured():
         try:
-            return await vault_read(uuid.UUID(vault_id_str))
-        except VaultSecretNotFound:
-            logger.warning("unified-vault: LLM api_key not found provider=%s, falling back", provider_name)
-        except VaultClientError as exc:
-            logger.error("unified-vault: read failed provider=%s: %s; falling back", provider_name, type(exc).__name__)
-    else:
-        # Scan vault by name (slow path for entries that predate vault_id caching).
-        target = _vault_name(provider_name)
-        try:
-            entries = await vault_list()
-            for entry in entries:
-                if entry.get("name") == target:
-                    import uuid
-
-                    return await vault_read(uuid.UUID(entry["id"]))
-        except VaultClientError:
-            pass
-
-    # Legacy inline fallback.
+            return await vault_client.vault_read(copy_id)
+        except vault_client.VaultSecretNotFound:
+            logger.warning("legacy LLM api_key copy not found provider=%s, falling back", provider_name)
+        except vault_client.VaultClientError as exc:
+            logger.error(
+                "legacy LLM api_key read failed provider=%s: %s; falling back", provider_name, type(exc).__name__
+            )
     raw = provider_dict.get(_SENSITIVE_FIELD, "")
     return _decrypt(raw) if raw else ""
 
 
-async def delete_provider_api_key(provider_name: str, provider_dict: dict[str, Any]) -> None:
-    """Delete the vault secret for a provider's api_key (best-effort, no-op if absent)."""
-    from user_management.services.vault_client import (
-        VaultClientError,
-        VaultSecretNotFound,
-        is_configured,
-        vault_delete,
-    )
+def has_stored_key(provider_dict: dict[str, Any]) -> bool:
+    """Whether a stored provider entry holds or references an api_key (any storage shape)."""
+    return any(provider_dict.get(field) for field in _SECRET_REF_FIELDS)
 
-    if not is_configured():
-        return
 
-    vault_id_str = provider_dict.get(_VAULT_ID_KEY)
-    if not vault_id_str:
-        return
-    import uuid
+def _valid_ref(provider_dict: dict[str, Any]) -> str | None:
+    """The entry's ``api_key_ref`` when it is a well-formed SLM vault reference, else None."""
+    ref = provider_dict.get(_REF_KEY)
+    return ref if isinstance(ref, str) and ref.startswith(_REF_PREFIX) else None
 
-    try:
-        await vault_delete(uuid.UUID(vault_id_str))
-        logger.info("unified-vault: deleted LLM api_key for provider=%s", provider_name)
-    except VaultSecretNotFound:
-        pass
-    except VaultClientError as exc:
-        logger.warning("unified-vault: delete failed provider=%s: %s", provider_name, type(exc).__name__)
+
+async def delete_provider_vault_row(
+    provider_name: str,
+    provider_dict: dict[str, Any],
+    *,
+    actor: str | None = None,
+    db: AsyncSession | None = None,
+) -> bool:
+    """Phase 1 of a key delete: the SLM vault entry named by the entry's ``api_key_ref`` (audited).
+
+    Never resolved from the provider's name. With *db* (the request's session) the delete commits or rolls
+    back with the caller's save. A delete needs no key: it works even when the root key is unusable.
+    Returns whether a vault entry or its staged value was removed.
+    """
+    ref = _valid_ref(provider_dict)
+    removed = bool(ref) and await slm_vault.delete_secret(db, ref, actor=actor or slm_vault.SERVICE_ACTOR)
+    if removed:
+        logger.info("slm-vault: deleted LLM api_key for provider=%s", provider_name)
+    return removed
+
+
+async def _audit_dropped_copy(name: str, actor: str, *, scheduled: bool, wrote_entry: bool) -> None:
+    """Audit a dropped earlier copy: ``delete-scheduled`` when its delete runs after the commit, else a ``delete``.
+
+    A plain ``delete`` is written only when the vault wrote no entry of its own for this delete (*wrote_entry*).
+    """
+    if scheduled:
+        await slm_vault.record_legacy_delete(name, actor, operation=slm_vault.OP_DELETE_SCHEDULED, store="main-backend")
+    elif wrote_entry:
+        await slm_vault.record_legacy_delete(name, actor)
+
+
+async def delete_provider_legacy_copy(
+    provider_name: str,
+    provider_dict: dict[str, Any],
+    *,
+    vault_row_removed: bool,
+    actor: str | None = None,
+    deferred: list[uuid.UUID] | None = None,
+) -> None:
+    """Phase 2 of a key delete: the earlier main-backend copy and the inline value and references.
+
+    *provider_dict* is edited in place so the caller persists it without them. The main-backend delete is an
+    external call a rollback cannot undo. With *deferred* it is NOT made: the copy's id is appended and the caller
+    records it durably with its own commit, then deletes after it (#23200), audited ``delete-scheduled`` here and
+    ``delete`` when it runs. Without it the copy is deleted here (a 404 counts as removed). Leaving a copy would
+    let the key resurrect through the fallback read (#10337).
+    """
+    removed = bool(provider_dict.get(_SENSITIVE_FIELD))
+    copy_id = vault_client.copy_id_or_none(provider_dict.get(_VAULT_ID_KEY), label=f"provider={provider_name}")
+    scheduled = bool(copy_id) and deferred is not None
+    if copy_id:
+        if not vault_client.is_configured():  # a recorded copy that cannot be reached must not be dropped silently
+            raise slm_vault.EarlierCopyUnreachable("a recorded backend copy cannot be removed: no credentials")
+        if scheduled:
+            deferred.append(copy_id)
+        else:
+            removed = await vault_client.delete_backend_copy(copy_id) or removed
+    name, who = _valid_ref(provider_dict) or _vault_name(provider_name), actor or slm_vault.SERVICE_ACTOR
+    await _audit_dropped_copy(name, who, scheduled=scheduled, wrote_entry=removed and not vault_row_removed)
+    for field in _SECRET_REF_FIELDS:
+        provider_dict.pop(field, None)
+
+
+async def delete_provider_api_key(
+    provider_name: str,
+    provider_dict: dict[str, Any],
+    *,
+    actor: str | None = None,
+    db: AsyncSession | None = None,
+) -> None:
+    """Delete every copy of a provider's api_key because an admin asked: same rule as an SSO delete.
+
+    Exactly what the stored entry references and nothing else: the vault entry (``delete_provider_vault_row``)
+    then the earlier copy and inline value (``delete_provider_legacy_copy``). Never resolved from the
+    provider's name, so another row that shares it is never touched.
+    """
+    removed = await delete_provider_vault_row(provider_name, provider_dict, actor=actor, db=db)
+    await delete_provider_legacy_copy(provider_name, provider_dict, vault_row_removed=removed, actor=actor)
 
 
 # ---------------------------------------------------------------------------
@@ -213,6 +246,10 @@ _DISPLAY_MASK = re.compile(r"^(\*{4}|.{4}\.\.\..{4})$")
 _REDACTED_VALUES = frozenset({REDACTED_PLACEHOLDER, LOG_MASK, *LEGACY_PLACEHOLDERS})
 
 
+class ProviderNameTooLong(ValueError):
+    """A provider name whose vault entry name would not fit the vault's name column (a client error, not an outage)."""
+
+
 class MaskedKeySubmitted(ValueError):
     """A submitted api_key is a display mask, not a key (#17826)."""
 
@@ -227,14 +264,19 @@ def public_provider_view(provider_dict: dict[str, Any]) -> dict[str, Any]:
 
 
 async def merge_provider_secret(
-    provider_name: str, incoming: dict[str, Any], stored: dict[str, Any] | None
+    provider_name: str,
+    incoming: dict[str, Any],
+    stored: dict[str, Any] | None,
+    *,
+    actor: str | None = None,
+    db: AsyncSession | None = None,
 ) -> dict[str, Any]:
     """Resolve a client-submitted provider entry against what is stored.
 
-    No ``api_key`` submitted: the stored secret reference is carried forward
-    unchanged -- the vault is not touched. A new key: stored under the existing
-    vault id, so it rotates that secret rather than creating a second one.
-    Raises :class:`MaskedKeySubmitted` for a display mask.
+    No ``api_key`` submitted: the stored secret reference is carried forward unchanged -- the vault is
+    not touched. A new key: sealed into the SLM vault, which rotates the entry of that name in place;
+    the earlier backend copy's id is kept so a later delete can remove that copy. Raises
+    :class:`MaskedKeySubmitted` for a display mask. *db* is the request's session (see :func:`store_provider_api_key`).
     """
     merged = public_provider_view(incoming)
     prior = {k: v for k, v in (stored or {}).items() if k in _SECRET_REF_FIELDS}
@@ -243,10 +285,7 @@ async def merge_provider_secret(
         return {**merged, **prior}
     if _DISPLAY_MASK.fullmatch(new_key) or new_key in _REDACTED_VALUES:
         raise MaskedKeySubmitted(f"api_key for provider {provider_name!r} is a display mask; reload and re-enter it")
-    from user_management.services.vault_client import is_configured
-
-    # A vault id is only meaningful while the vault is configured; carried into an
-    # inline write it would later shadow the new key with the old one.
-    if prior.get(_VAULT_ID_KEY) and is_configured():
-        merged[_VAULT_ID_KEY] = prior[_VAULT_ID_KEY]
-    return await store_provider_api_key(provider_name, {**merged, _SENSITIVE_FIELD: new_key})
+    earlier_copy = {k: v for k, v in prior.items() if k == _VAULT_ID_KEY}
+    return await store_provider_api_key(
+        provider_name, {**merged, **earlier_copy, _SENSITIVE_FIELD: new_key}, actor=actor, db=db
+    )

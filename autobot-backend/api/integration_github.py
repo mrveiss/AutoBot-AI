@@ -11,8 +11,9 @@ context — as HTTP endpoints that agents can call via the integration layer.
 
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
+from api.integration_credential_headers import HEADER_PAT
 from api.schemas_system import (
     GitHubCommitResponse,
     GitHubCommitsResponse,
@@ -109,7 +110,7 @@ async def test_connection(
 async def list_pull_requests(
     owner: str,
     repo: str,
-    token: str = Query(..., description="GitHub Personal Access Token"),
+    token: str = Header(..., alias=HEADER_PAT, description="GitHub Personal Access Token"),
     state: str | None = Query("open", description="PR state: open, closed, all"),
     base: str | None = Query(None, description="Filter by base branch"),
     head: str | None = Query(None, description="Filter by head branch"),
@@ -144,7 +145,7 @@ async def get_pull_request(
     owner: str,
     repo: str,
     pull_number: int,
-    token: str = Query(..., description="GitHub Personal Access Token"),
+    token: str = Header(..., alias=HEADER_PAT, description="GitHub Personal Access Token"),
 ) -> Dict[str, Any]:
     """Fetch a single pull request with full metadata.
 
@@ -173,7 +174,7 @@ async def get_pull_request_diff(
     owner: str,
     repo: str,
     pull_number: int,
-    token: str = Query(..., description="GitHub Personal Access Token"),
+    token: str = Header(..., alias=HEADER_PAT, description="GitHub Personal Access Token"),
 ) -> Dict[str, Any]:
     """Fetch the unified diff of a pull request.
 
@@ -202,7 +203,7 @@ async def list_pr_review_comments(
     owner: str,
     repo: str,
     pull_number: int,
-    token: str = Query(..., description="GitHub Personal Access Token"),
+    token: str = Header(..., alias=HEADER_PAT, description="GitHub Personal Access Token"),
 ) -> Dict[str, Any]:
     """List inline review comments on a pull request.
 
@@ -302,7 +303,7 @@ async def submit_pr_review(request: GitHubReviewRequest) -> Dict[str, Any]:
 async def list_issues(
     owner: str,
     repo: str,
-    token: str = Query(..., description="GitHub Personal Access Token"),
+    token: str = Header(..., alias=HEADER_PAT, description="GitHub Personal Access Token"),
     state: str | None = Query("open", description="Issue state: open, closed, all"),
     labels: str | None = Query(None, description="Comma-separated label names"),
     assignee: str | None = Query(None, description="Filter by assignee login"),
@@ -337,7 +338,7 @@ async def get_issue(
     owner: str,
     repo: str,
     issue_number: int,
-    token: str = Query(..., description="GitHub Personal Access Token"),
+    token: str = Header(..., alias=HEADER_PAT, description="GitHub Personal Access Token"),
 ) -> Dict[str, Any]:
     """Fetch a single GitHub issue.
 
@@ -365,7 +366,7 @@ async def get_issue(
 async def get_repository(
     owner: str,
     repo: str,
-    token: str = Query(..., description="GitHub Personal Access Token"),
+    token: str = Header(..., alias=HEADER_PAT, description="GitHub Personal Access Token"),
 ) -> Dict[str, Any]:
     """Fetch repository metadata.
 
@@ -390,7 +391,7 @@ async def get_repository(
 async def list_commits(
     owner: str,
     repo: str,
-    token: str = Query(..., description="GitHub Personal Access Token"),
+    token: str = Header(..., alias=HEADER_PAT, description="GitHub Personal Access Token"),
     sha: str | None = Query(None, description="Branch, tag, or commit SHA"),
     per_page: int = Query(30, ge=1, le=100, description="Number of commits to return"),
 ) -> Dict[str, Any]:
@@ -422,7 +423,7 @@ async def get_commit(
     owner: str,
     repo: str,
     ref: str,
-    token: str = Query(..., description="GitHub Personal Access Token"),
+    token: str = Header(..., alias=HEADER_PAT, description="GitHub Personal Access Token"),
 ) -> Dict[str, Any]:
     """Fetch a single commit including files changed.
 
@@ -448,7 +449,7 @@ async def get_repository_tree(
     owner: str,
     repo: str,
     tree_sha: str,
-    token: str = Query(..., description="GitHub Personal Access Token"),
+    token: str = Header(..., alias=HEADER_PAT, description="GitHub Personal Access Token"),
     recursive: bool = Query(False, description="Fetch tree recursively"),
 ) -> Dict[str, Any]:
     """Fetch the file tree of a repository at a given ref.
@@ -478,7 +479,7 @@ async def get_file_contents(
     owner: str,
     repo: str,
     path: str,
-    token: str = Query(..., description="GitHub Personal Access Token"),
+    token: str = Header(..., alias=HEADER_PAT, description="GitHub Personal Access Token"),
     ref: str | None = Query(None, description="Branch, tag, or commit SHA"),
 ) -> Dict[str, Any]:
     """Fetch the contents of a single file.

@@ -23,7 +23,7 @@ Closes GH#7081.
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 
 register_env_var(
@@ -129,7 +129,7 @@ register_env_var(
             "provenance lookups make. Raising it tolerates a slower git "
             "history walk on a large repo; lowering it fails a stalled git "
             "call faster, at the risk of a false timeout on a legitimately "
-            "slow repo (services/knowledge/code_indexer.py)."
+            "slow repo (services/knowledge/code_graph_provenance.py)."
         ),
         component="knowledge",
     )
@@ -596,4 +596,5 @@ register_env_var(
 
 from autobot_shared import env_registry_chat_attachments  # noqa: E402,F401 -- registers #20195 vars; see its docstring
 from autobot_shared import env_registry_rate_limit  # noqa: E402,F401 -- registers #18087 vars; see its docstring
+from autobot_shared import env_registry_sqlite  # noqa: E402,F401 -- registers #22328 SQLite vars
 from autobot_shared import env_registry_vnc  # noqa: E402,F401 -- registers #22144 VNC vars; see its docstring

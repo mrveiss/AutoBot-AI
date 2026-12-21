@@ -20,12 +20,22 @@ from autobot_shared.audit_chain_writer import require_chain_key
 from autobot_shared.ssot_config import config as config_ssot
 from config import settings
 from models.auth_revocation import PasswordEpoch, RevokedToken
+from models.backend_copy_tombstone import BackendCopyTombstone
 from models.database import Base, Setting
+from models.pending_backend_copy_delete import PendingBackendCopyDelete
 from models.post_sync_action_run import PostSyncActionRun
+from models.slm_vault_secret import SlmVaultSecret
 
 # Tables whose models live outside models/database.py (its file-size ceiling). Imported
 # here so they are on Base.metadata before create_all runs (#17455).
-_EXTRA_MODELS = (PostSyncActionRun, RevokedToken, PasswordEpoch)  # auth revocation: #18663
+_EXTRA_MODELS = (  # revocation #18663; vault #22630; pending backend copy deletes #23200
+    PostSyncActionRun,
+    RevokedToken,
+    PasswordEpoch,
+    SlmVaultSecret,
+    PendingBackendCopyDelete,
+    BackendCopyTombstone,  # #23199
+)
 
 # SSOT-derived seed defaults — env vars match PortConfig/VMConfig aliases
 _BACKEND_HOST = config_ssot.vm.main

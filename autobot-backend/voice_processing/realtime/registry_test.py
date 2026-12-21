@@ -153,9 +153,12 @@ async def test_seam_provider_refuses_with_503():
     assert exc.value.status == 503
 
 
-def test_seam_provider_configured_reflects_env():
-    provider = GeminiLiveProvider()
-    with patch.dict("os.environ", {"GEMINI_API_KEY": "k"}, clear=False):
-        assert provider.is_configured is True
-    with patch.dict("os.environ", {}, clear=True):
-        assert GeminiLiveProvider().is_configured is False
+def test_seam_provider_configured_reflects_the_vault(monkeypatch):
+    """The seam reads its credential from the System vault, not os.environ (#23169)."""
+    import services.provider_key_vault as vault
+
+    monkeypatch.setattr(vault, "_vault_state", vault.VAULT_REACHABLE)
+    monkeypatch.setattr(vault, "_hydrated_keys", {"GEMINI_API_KEY": "k"})
+    assert GeminiLiveProvider().is_configured is True
+    monkeypatch.setattr(vault, "_hydrated_keys", {})
+    assert GeminiLiveProvider().is_configured is False

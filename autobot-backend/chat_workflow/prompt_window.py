@@ -15,9 +15,10 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
+import chat_workflow.limits as limits
 from autobot_shared.chat_model_context import chat_context_options, sent_num_ctx
 from autobot_shared.logging_manager import get_logger
-from chat_workflow import limits
+from autobot_shared.ssot_config import config
 
 logger = get_logger(__name__)
 
@@ -48,8 +49,8 @@ def chat_request_options(model_name: str | None) -> Dict[str, Any]:
     from context_window_manager import get_context_window_manager
 
     return {
-        "temperature": 0.7,
-        "top_p": 0.9,
+        "temperature": config.llm_temperature,  # the chat sampling home: AUTOBOT_LLM_TEMPERATURE (#23428)
+        "top_p": config.llm_top_p,  # AUTOBOT_LLM_TOP_P (#23428)
         "num_ctx": sent_num_ctx(),
         **chat_context_options(
             model_name, reuses_chat=True

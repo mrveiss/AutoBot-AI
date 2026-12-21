@@ -21,15 +21,10 @@
       <h3 class="setup-guide-title">{{ t('security.threatDashboard.setupTitle') }}</h3>
       <p class="setup-guide-desc">{{ t('security.threatDashboard.setupDesc') }}</p>
 
-      <h4 class="setup-steps-heading">{{ t('security.threatDashboard.setupStepsHeading') }}</h4>
-      <ol class="setup-steps">
-        <li>{{ t('security.threatDashboard.setupStepVirusTotal') }}</li>
-        <li>{{ t('security.threatDashboard.setupStepUrlVoid') }}</li>
-        <li>{{ t('security.threatDashboard.setupStepRestart') }}</li>
-      </ol>
+      <p class="setup-guide-desc">{{ t('security.threatSettings.keyLocationInfo') }}</p>
 
-      <router-link :to="{ name: 'analytics-security-settings' }" class="setup-guide-btn">
-        {{ t('security.threatDashboard.openSettings') }}
+      <router-link to="/secrets" class="setup-guide-btn">
+        {{ t('security.threatSettings.manageKey') }}
       </router-link>
     </div>
 
@@ -141,11 +136,11 @@
           </div>
           <div class="source-scores">
             <div v-if="checkResult.virustotal_score !== null" class="source-score">
-              <span class="source-name">VirusTotal:</span>
+              <span class="source-name">{{ t('security.threatDashboard.virusTotal') }}:</span>
               <span class="source-value">{{ (checkResult.virustotal_score * 100).toFixed(0) }}%</span>
             </div>
             <div v-if="checkResult.urlvoid_score !== null" class="source-score">
-              <span class="source-name">URLVoid:</span>
+              <span class="source-name">{{ t('security.threatDashboard.urlVoid') }}:</span>
               <span class="source-value">{{ (checkResult.urlvoid_score * 100).toFixed(0) }}%</span>
             </div>
             <div class="source-score">
@@ -400,25 +395,6 @@ onMounted(() => {
   color: var(--text-secondary);
   font-size: var(--text-sm);
   margin: var(--spacing-2) 0 var(--spacing-6);
-}
-
-.setup-steps-heading {
-  font-size: var(--text-sm);
-  font-weight: var(--font-semibold);
-  color: var(--text-primary);
-  text-align: left;
-  margin: var(--spacing-0) 0 var(--spacing-2);
-}
-
-.setup-steps {
-  text-align: left;
-  margin: var(--spacing-0) 0 var(--spacing-6);
-  padding-left: var(--spacing-6);
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-2);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
 }
 
 .setup-guide-btn {

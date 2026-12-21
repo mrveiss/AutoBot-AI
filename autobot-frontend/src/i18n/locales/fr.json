@@ -557,7 +557,9 @@
       "hintResponding": "AutoBot répond...",
       "hintRespondingShort": "Répondre...",
       "hintAutoStart": "L'écoute démarrera automatiquement",
-      "hintTapToSpeak": "Appuyez pour parler"
+      "hintTapToSpeak": "Appuyez pour parler",
+      "micRequired": "L'accès au micro est requis pour le mode « {mode} ».",
+      "micUnavailable": "Accès au micro indisponible pour le mode « {mode} ». Votre navigateur exige un certificat HTTPS de confiance. Solution : installez le certificat de l'AC AutoBot comme racine de confiance, ou dans Chrome/Edge ouvrez chrome://flags/#unsafely-treat-insecure-origin-as-secure et ajoutez {origin}."
     },
     "typing": {
       "aiAssistant": "Assistant IA",
@@ -588,7 +590,8 @@
       "sendFailed": "Impossible d'envoyer le message : {error}",
       "sendFailedAfterRetries": "Impossible d'envoyer le message après {attempts} tentatives : {error}. Veuillez vérifier votre connexion et réessayer.",
       "invalidFormatDetail": "Format de message invalide : {error}. Veuillez vérifier votre saisie et réessayer.",
-      "networkFailedRetry": "Échec de la connexion réseau. Veuillez vérifier votre connexion Internet et réessayer."
+      "networkFailedRetry": "Échec de la connexion réseau. Veuillez vérifier votre connexion Internet et réessayer.",
+      "otherCompany": "Ce chat appartient à une autre entreprise et a été fermé. Passez à cette entreprise pour l'ouvrir."
     },
     "tabs": {
       "chat": "Discussion",
@@ -763,6 +766,21 @@
     "speech": {
       "url": "un lien",
       "path": "un chemin de fichier"
+    },
+    "errors": {
+      "inUse": "Cette voix est en cours d'utilisation par une synthèse. Réessayez de la supprimer dans un instant.",
+      "consentRequired": "Cloner une voix exige le consentement de la personne qui parle. Confirmez qu'il s'agit de votre propre voix, ou indiquez le nom de la personne qui a donné son accord."
+    },
+    "micProcessing": {
+      "label": "Nettoyer l'audio du micro",
+      "hint": "Annulation d'écho, réduction du bruit et gain automatique, pour que la voix de l'assistant dans vos haut-parleurs ne soit pas entendue comme la vôtre. Désactivez-le avec un casque ou un micro de studio."
+    },
+    "consent": {
+      "title": "Consentement de la personne enregistrée",
+      "self": "C'est ma propre voix",
+      "speakerLabel": "Nom de la personne qui a accepté que sa voix soit clonée",
+      "hint": "Une voix n'est clonée qu'avec le consentement de la personne qui parle. Votre attestation est enregistrée avec la voix.",
+      "notRecorded": "Consentement non enregistré"
     }
   },
   "analytics": {
@@ -4119,10 +4137,12 @@
       "goalsUnit": "{count} objectifs",
       "workItemsUnit": "{count} éléments de travail",
       "kbCollectionsUnit": "{count} collections de connaissances",
-      "createFailed": "Échec de la création de l'entreprise"
+      "createFailed": "Échec de la création de l'entreprise",
+      "tooLarge": "Les informations de l'entreprise sont trop volumineuses pour être envoyées. Raccourcissez la mission et réessayez."
     },
     "ceoChat": {
-      "selectCompany": "Sélectionnez une entreprise pour afficher les fils."
+      "selectCompany": "Sélectionnez une entreprise pour afficher les fils.",
+      "sessionTitle": "Chat du PDG · {company}"
     },
     "dashboard": {
       "title": "Tableau de bord de l'entreprise",
@@ -4826,6 +4846,30 @@
         "by_hand": "À la main"
       },
       "gate": {
+        "blockers": {
+          "g1_handoffs_mismatch": "Les transferts ne correspondent pas : ils doivent être exactement les liens entre couloirs",
+          "g2_step_no_metric": "L'étape « {step_key} » n'a pas de métrique",
+          "g2_no_one_number": "Le propriétaire n'a pas choisi un chiffre avec une valeur de départ",
+          "g3_no_one_number": "Aucun chiffre, donc aucune étape choisie à détailler",
+          "g3_no_current_sub_step": "L'étape « {step_key} » n'a pas de sous-étape actuelle",
+          "g3_no_proposed_sub_step": "L'étape « {step_key} » n'a pas de sous-étape proposée",
+          "g3_replaces_not_current": "La sous-étape « {sub_step} » remplace « {replaced} », qui n'est pas actuelle",
+          "g4_no_one_number": "Aucun chiffre, donc aucune étape choisie à étiqueter",
+          "g4_sub_step_no_label": "La sous-étape proposée « {sub_step} » n'a pas d'étiquette",
+          "g4_edge_case_no_handling": "Le cas limite « {edge_case} » n'a pas de traitement",
+          "g5_by_hand_not_acknowledged": "Le propriétaire n'a pas pris connaissance des sous-étapes « À la main »",
+          "g5_ai_sub_step_no_policy": "La sous-étape d'IA « {sub_step} » n'est couverte par aucune politique d'approbation workflow_gate",
+          "g6_no_preview": "Aucun aperçu de la conversion n'existe encore : demandez-en un",
+          "g6_preview_stale": "L'aperçu est périmé : demandez-en un nouveau",
+          "g6_preview_mismatch": "L'aperçu approuvé ne correspond plus à cette entreprise : demandez-en un nouveau et approuvez-le",
+          "g6_not_a_process_node": "La sous-étape {label} « {sub_step} » n'est pas un nœud de processus",
+          "g6_by_hand_unplaced": "La sous-étape « À la main » « {sub_step} » n'est ni un nœud tenu par une personne ni documentée",
+          "g6_by_hand_agent_executed": "La sous-étape « À la main » « {sub_step} » ne doit pas être exécutée par un agent",
+          "g6_handoff_no_treatment": "Le transfert « {handoff} » n'a pas de traitement",
+          "g6_edge_case_no_treatment": "Le cas limite « {edge_case} » n'a pas de traitement",
+          "g7_not_approved": "Un propriétaire ou un administrateur n'a pas approuvé cet aperçu",
+          "converted_not_committed": "La conversion n'a pas été validée"
+        },
         "missing": "Il manque encore",
         "title": "Prêt à créer ?",
         "unknown": "Autre contrôle",
@@ -5137,6 +5181,9 @@
   "chat.modelPicker.label": "Modèle",
   "chat.modelPicker.auto": "Auto (modèle par défaut)",
   "chat.modelPicker.title": "Choisir le modèle et le fournisseur pour cette conversation",
+  "chat.modelPicker.unavailable": "indisponible",
+  "chat.modelPicker.error": "Liste des modèles indisponible",
+  "chat.modelPicker.notApplied": "Votre choix de modèle n'est pas appliqué : la liste des modèles n'a pas pu être chargée ; les messages utilisent le modèle par défaut.",
   "budgetPolicies": {
     "title": "Politiques de budget",
     "subtitle": "Gérez les seuils de dépenses et les règles de pause automatique des agents",
@@ -5636,5 +5683,10 @@
     "spoken": "Prononcé :",
     "speakToInteractWith": "Parlez et écoutez la lecture à voix haute",
     "voiceId": "ID de voix"
+  },
+  "sandboxFileTree": {
+    "label": "Arborescence des fichiers du bac à sable",
+    "empty": "Le bac à sable est vide",
+    "loading": "Chargement…"
   }
 }

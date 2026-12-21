@@ -1,39 +1,63 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""Registry for AUTOBOT_* environment variables.
-
-Discovery and type-safe access; ``check_env_var_registry`` requires every var to be registered. New vars go in an
-``env_registry_<component>.py`` sibling imported below (#14236, #18391); this file is at its ceiling. Closes GH#7081."""
+"""AUTOBOT_* env registry (GH#7081): new vars go in an ``env_registry_<component>.py`` sibling imported above."""
 
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
 from typing import Any
 
 from autobot_shared import deployment_profile as _profile  # #19315: env/mode defaults live there
-
-
-@dataclass(frozen=True)
-class EnvVarSpec:
-    """Specification for a single AUTOBOT_* environment variable."""
-
-    name: str  # e.g. "AUTOBOT_REDIS_HOST"
-    type: type  # int, float, str, bool
-    default: Any  # default value when not set
-    description: str  # human-readable description
-    component: str  # "redis", "auth", "otel", etc.
-    range: tuple | None = None  # (min, max) for numeric vars
-    deprecated_since: str | None = None
-    replaces: list = field(default_factory=list)
-
-
-REGISTRY: dict[str, EnvVarSpec] = {}
-
-
-def register_env_var(spec: EnvVarSpec) -> None:
-    """Add a spec to the global registry."""
-    REGISTRY[spec.name] = spec
+from autobot_shared import env_registry_agent_runtime  # noqa: F401
+from autobot_shared import env_registry_ai_stack  # noqa: F401
+from autobot_shared import env_registry_backend  # noqa: F401
+from autobot_shared import env_registry_backend_services  # noqa: F401
+from autobot_shared import env_registry_events  # noqa: F401
+from autobot_shared import env_registry_host_binding  # noqa: F401
+from autobot_shared import env_registry_knowledge  # noqa: F401
+from autobot_shared import env_registry_llm_fallback  # noqa: F401
+from autobot_shared import (  # noqa: F401
+    env_registry_admin_files,
+    env_registry_agent_tools,
+    env_registry_ai,
+    env_registry_analytics,
+    env_registry_approvals,
+    env_registry_audit_chain,
+    env_registry_batch,
+    env_registry_chat_attachments,
+    env_registry_chat_history,
+    env_registry_chat_lease,
+    env_registry_gateway,
+    env_registry_kb_graph,
+    env_registry_ledger,
+    env_registry_llc,
+    env_registry_logging,
+    env_registry_mcp_bridges,
+    env_registry_memory,
+    env_registry_mesh_reembed,
+    env_registry_npu,
+    env_registry_postgres,
+    env_registry_rag,
+    env_registry_rate_limit,
+    env_registry_restart,
+    env_registry_security,
+    env_registry_self_model,
+    env_registry_slm,
+    env_registry_slm_client,
+    env_registry_slm_health,
+    env_registry_slm_rollback,
+    env_registry_sqlite,
+    env_registry_task_workspace,
+    env_registry_terminal,
+    env_registry_testing,
+    env_registry_tls,
+    env_registry_transcriber,
+    env_registry_vnc,
+    env_registry_voice,
+    env_registry_worker_loop,
+    env_registry_workspaces,
+)
+from autobot_shared.env_registry_core import REGISTRY, EnvVarSpec, register_env_var
 
 
 def env(name: str, default: Any = None) -> Any:
@@ -52,97 +76,6 @@ def env(name: str, default: Any = None) -> Any:
 
     return value if within_range(name, value, spec.range) else fallback
 
-
-from autobot_shared import env_registry_agent_runtime  # noqa: E402,F401
-from autobot_shared import env_registry_ai_stack  # noqa: E402,F401
-from autobot_shared import env_registry_backend  # noqa: E402,F401
-from autobot_shared import env_registry_backend_services  # noqa: E402,F401
-from autobot_shared import env_registry_host_binding  # noqa: E402,F401
-from autobot_shared import env_registry_knowledge  # noqa: E402,F401
-from autobot_shared import env_registry_llm_fallback  # noqa: E402,F401
-from autobot_shared import (  # noqa: E402,F401
-    env_registry_admin_files,
-    env_registry_agent_tools,
-    env_registry_ai,
-    env_registry_analytics,
-    env_registry_approvals,
-    env_registry_audit_chain,
-    env_registry_batch,
-    env_registry_chat_attachments,
-    env_registry_chat_history,
-    env_registry_chat_lease,
-    env_registry_gateway,
-    env_registry_kb_graph,
-    env_registry_ledger,
-    env_registry_llc,
-    env_registry_logging,
-    env_registry_memory,
-    env_registry_mesh_reembed,
-    env_registry_npu,
-    env_registry_postgres,
-    env_registry_rag,
-    env_registry_rate_limit,
-    env_registry_security,
-    env_registry_self_model,
-    env_registry_slm,
-    env_registry_slm_client,
-    env_registry_slm_health,
-    env_registry_slm_rollback,
-    env_registry_terminal,
-    env_registry_testing,
-    env_registry_tls,
-    env_registry_transcriber,
-    env_registry_vnc,
-    env_registry_voice,
-    env_registry_worker_loop,
-)
-
-# --- events (#14817, #14818) -------------------------------------------------
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CHANNEL_SEQ_KEY_PREFIX",
-        type=str,
-        default="autobot:events:seq:",
-        description=("Redis key prefix for per-channel live-event sequence counters."),
-        component="events",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CHANNEL_STREAM_KEY_PREFIX",
-        type=str,
-        default="autobot:events:channel:",
-        description=("Redis key prefix for per-channel live-event replay streams."),
-        component="events",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CHANNEL_STREAM_MAX_ENTRIES",
-        type=int,
-        default=1000,
-        description=(
-            "Events retained per channel for reconnect replay. A client whose "
-            "last_event_id has fallen outside this window is told to resync "
-            "rather than handed a partial history."
-        ),
-        component="events",
-        range=(1, 1000000),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CHANNEL_STREAM_TTL_SECONDS",
-        type=int,
-        default=86400,
-        description=("Idle expiry for a per-channel replay stream, so session and chat channels do not accumulate."),
-        component="events",
-        range=(60, 2592000),
-    )
-)
 
 # --- backend: env_registry_backend.py (#22030: folded to make room for the slm_client import) --- chat ---
 register_env_var(
@@ -260,17 +193,7 @@ register_env_var(
     )
 )
 
-# --- auth -------------------------------------------------------------------
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_INTERNAL_API_KEY",
-        type=str,
-        default="",
-        description="Shared secret used to authenticate internal service-to-service calls.",
-        component="auth",
-    )
-)
+# --- auth: env_registry_security.py ---
 
 # --- kb (knowledge base) ----------------------------------------------------
 
@@ -437,8 +360,7 @@ register_env_var(
     )
 )
 
-# --- tls, network: env_registry_tls.py (#18765; one line to make room for the mesh sibling import) ---
-# --- voice / speech-to-text: env_registry_voice.py (#22280) ---
+# --- tls, network: env_registry_tls.py (#18765); voice / speech-to-text: env_registry_voice.py (#22280) ---
 
 # --- provider OAuth / device-code flow (#14223) ------------------------------
 
@@ -775,8 +697,8 @@ register_env_var(
         type=int,
         default=86400,
         description=(
-            "How long a remotely delivered approval stays correlatable with its reply. "
-            "After this the reply can no longer be tied to a request and resolves nothing."
+            "How long a remotely delivered approval stays correlatable with its reply, capped by "
+            "AUTOBOT_APPROVAL_POLL_MAX_WAIT_SECONDS; after that the reply resolves nothing."
         ),
         component="approvals",
     )

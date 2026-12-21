@@ -362,13 +362,12 @@ export function useOverseerAgent(options: UseOverseerAgentOptions) {
   }
 
   /**
-   * Submit a query to the overseer
+   * Submit a query to the overseer. False when not connected, so the caller can send another way (#23167)
    */
-  const submitQuery = (query: string, context?: Record<string, unknown>): void => {
+  const submitQuery = (query: string, context?: Record<string, unknown>): boolean => {
     if (!isConnected.value) {
-      error.value = 'Not connected to overseer'
-      onError?.('Not connected to overseer')
-      return
+      error.value = 'Not connected to overseer' // no onError toast: the caller sends another way, so nothing failed
+      return false
     }
 
     // Reset state
@@ -388,6 +387,7 @@ export function useOverseerAgent(options: UseOverseerAgentOptions) {
     })
 
     logger.info('Submitted query to overseer:', query.substring(0, 100))
+    return true
   }
 
   /**

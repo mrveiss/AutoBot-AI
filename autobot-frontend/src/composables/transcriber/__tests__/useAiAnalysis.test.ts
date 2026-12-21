@@ -37,6 +37,12 @@ function sseResponse(chunks: string[]): Response {
             }
             return Promise.resolve({ done: true, value: undefined })
           },
+          // A real ReadableStreamDefaultReader always has these; readSseLines cancels on [DONE].
+          cancel() {
+            i = chunks.length
+            return Promise.resolve()
+          },
+          releaseLock() {},
         }
       },
     },

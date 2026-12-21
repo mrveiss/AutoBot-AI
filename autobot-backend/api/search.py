@@ -485,7 +485,7 @@ def _generate_system_recommendations(statistics: Metadata, hardware_status: Meta
     return recommendations
 
 
-register_singleton_probe("search", get_npu_search_engine, async_getter=True)
+register_singleton_probe("search", get_npu_search_engine.peek)
 
 
 # Health check endpoint

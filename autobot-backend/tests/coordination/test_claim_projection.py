@@ -153,6 +153,7 @@ async def test_a_global_subscriber_sees_an_agent_scoped_claim(live_manager):
     await live_manager.subscribe(dashboard, "global")
 
     await live_manager.publish("agent:agent-1", ACQUIRED, {"scope": "path:a/b.py"})
+    await live_manager.drain()
 
     assert [m["event_type"] for m in dashboard.messages] == [ACQUIRED]
     assert dashboard.messages[0]["channel"] == "agent:agent-1", "the origin channel is preserved"
@@ -177,9 +178,11 @@ async def test_the_dashboard_is_not_told_twice(live_manager):
     await live_manager.subscribe(dashboard, "global")
 
     await live_manager.publish("agent:agent-1", ACQUIRED, {"scope": "path:a/b.py"})
+    await live_manager.drain()
     assert len(dashboard.messages) == 1
 
     await live_manager.publish("global", ACQUIRED, {"scope": "path:a/b.py"})
+    await live_manager.drain()
     assert len(dashboard.messages) == 2, "a second publish is a second delivery, not a no-op"
     assert dashboard.messages[0]["event_id"] == dashboard.messages[1]["event_id"], (
         "per-channel counters collide across channels: both deliveries are id 1, "

@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Collection
 
+import chat_workflow.limits as limits
+import chat_workflow.verifier_flag as verifier_flag
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.ai_lines import (
     CONVERSATION_TOOLS,
@@ -28,10 +30,8 @@ from autobot_shared.ai_lines import (
     resolve_scope,
 )
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.tool_catalogue import SENSITIVE_TOOLS, match_tool_name, tool_effect
-from chat_workflow import limits
+from autobot_shared.tool_catalogue import tool_effect
 from llc.agent_tools import LLC_TOOL_NAMES
-from services.verifier_audit import audit_verifier_degraded
 
 if TYPE_CHECKING:
     from .models import LLMIterationContext
@@ -168,88 +168,12 @@ async def enforce_pre_action_verifier(
 ) -> WorkflowMessage | None:
     """Run the adversarial pre-action verifier on a sensitive tool call (#14031).
 
-    ``PreActionVerifier`` (#10547) existed only inside the dormant ``AgentLoop``
-    (no production caller — #13587/#14031); this is its first production
-    caller. Scope matches the original: only tools in the canonical
-    ``SENSITIVE_TOOLS`` set are verified, the same set ``AgentLoop._sensitive_tool_name``
-    gated on. Gated on ``pre_action_verifier_enabled``, resolved through the
-    guard profile (defaults ``True`` — ``agent_loop/types.py:266``).
-
-    A BLOCK verdict with ``VERIFIER_HARD_BLOCK=1`` hard-blocks the call,
-    preserving the original semantics exactly. Without hard-block, the call
-    is held pending approval with the verifier's rationale attached — the
-    same ``pending_approval`` shape ``enforce_ai_line`` already
-    uses at this seam. A broken or unavailable verifier fails open
-    (SKIP/PASS via ``PreActionVerifier.verify``) and never blocks the loop.
+    Only tools in the canonical ``SENSITIVE_TOOLS`` set are verified, gated on ``pre_action_verifier_enabled``.
+    A broken or unavailable verifier fails open (SKIP/PASS via ``PreActionVerifier.verify``) and never blocks.
+    The BLOCK handling lives in ``chat_workflow.verifier_flag`` (#21843): a hard block is refused, a flag a
+    person's yes already saw runs once, and any other flag is held on a card that carries the verifier's reason.
     """
-    from autobot_shared.pre_action_verifier_guard import (
-        HARD_BLOCK,
-        PreActionVerifier,
-        VerifierVerdict,
-        pre_action_verifier_enabled,
-    )
-
-    tool_name = tool_call.get("name", "")
-    if match_tool_name(tool_name, SENSITIVE_TOOLS) is None:
-        return None
-    if not pre_action_verifier_enabled():
-        return None
-
-    args = tool_call.get("params") or tool_call.get("arguments") or {}
-    if not isinstance(args, dict):
-        args = {"value": repr(args)}
-    reason = tool_call.get("reason", "")
-    # `session_id` is only used as an opaque trajectory/log identifier here —
-    # optional like `requires_approval_before` above, so a ctx double missing
-    # it (as several existing seam tests use) must not crash the guard.
-    task_id = getattr(ctx, "session_id", None) if ctx is not None else None
-
-    result = await PreActionVerifier().verify(tool_name, args, reason, task_id=task_id)
-    verified_user = (getattr(ctx, "context", None) or {}).get(VERIFIED_USER_KEY)
-    await audit_verifier_degraded(result, task_id, user_id=verified_user)  # #21844: no reading is an audit event
-    if result.verdict != VerifierVerdict.BLOCK:
-        return None
-
-    if HARD_BLOCK:
-        error = (
-            f"Tool '{tool_name}' was hard-blocked by the adversarial verifier "
-            f"({result.evidence_label()}): {result.rationale}"
-        )
-        logger.warning("[#14031] verifier hard-blocked tool '%s' — %s", tool_name, result.rationale[:120])
-        execution_results.append({"tool": tool_name, "status": "error", "error": error, "verifier_hard_block": True})
-        return WorkflowMessage(
-            type="error",
-            content=error,
-            metadata={"tool": tool_name, "error": True, "verifier_hard_block": True},
-        )
-
-    # #17306: `evidence_label` says `degradation=call_failed` rather than
-    # `prob=0.00` when the block came from the degraded-response policy — a
-    # fail-closed block is not a verifier reading of zero.
-    msg = (
-        f"Action '{tool_name}' requires approval before proceeding — the adversarial "
-        f"verifier flagged it ({result.evidence_label()}): {result.rationale}"
-    )
-    logger.warning("[#14031] verifier held tool '%s' pending approval — %s", tool_name, result.rationale[:120])
-    execution_results.append(
-        {
-            "tool": tool_name,
-            "status": "pending_approval",
-            "reason": msg,
-            "verifier_rationale": result.rationale,
-            "verifier_refutation_probability": result.refutation_probability,
-            "verifier_degradation": result.degradation.value,
-        }
-    )
-    return WorkflowMessage(
-        type="approval_required",
-        content=msg,
-        metadata={
-            "tool": tool_name,
-            "approval_required": True,
-            "verifier_rationale": result.rationale,
-        },
-    )
+    return await verifier_flag.enforce(tool_call, ctx, execution_results)
 
 
 def enforce_repetition(
@@ -336,6 +260,8 @@ def _is_granted_repeat(tool_call: dict[str, Any], ctx: "LLMIterationContext | No
     return False
 
 
+#: The stated result of a call the AI line holds at dispatch with no card to answer (#23111): it did not run.
+NOT_RUN_NEEDS_APPROVAL = "It was not run: it needs your approval. Ask again and answer the approval card."
 #: Set on a held ``execute_command`` call: the terminal queues it whatever its own rules say (#19951).
 COMMAND_FORCE_APPROVAL_KEY = "force_approval"
 #: Set on an ``execute_command`` call a person already said yes to in the graph's interrupt (#21959): the
@@ -407,8 +333,10 @@ async def enforce_ai_line(
 
     Lines, approval baseline (#18294), ``requires_approval_before`` (GH#11160), learned rules (#16840): one
     decision in ``services.ai_line_enforcement`` -- this seam adds none.
-    Line 1 -> ``None`` (the call runs; the point reports it). Line 2 -> held with a pending approval. Line 3 ->
-    refused. A missing ``ctx`` still enforces, with no company and no declared categories.
+    Line 1 -> ``None`` (the call runs; the point reports it). Line 2 -> a call a person already approved in the
+    chat card runs; any other ends as a stated "not run, needs approval" result, never a queue row (#23111).
+    Line 3 -> refused.
+    A missing ``ctx`` still enforces, with no company and no declared categories.
     """
     from services.ai_line_enforcement import TERMINAL_TOOL, Outcome, enforce_line, turn_requires_approval
 
@@ -428,7 +356,6 @@ async def enforce_ai_line(
         role_requires_approval=turn_requires_approval(tool_name, ctx),  # #20195: an attachment turn gates every call
         learned_rules_apply=not turn_requires_approval(tool_name, ctx),  # a learned rule never lifts it (#16840)
         approved_fingerprints=getattr(ctx, "approved_fingerprints", frozenset()),
-        hold_in_approvals=not is_command,
         floor_waived=bool(getattr(ctx, "attachment_floor_waived", False)),  # #20195: the trail names the setting
     )
     if verdict.outcome is Outcome.RUN:
@@ -444,17 +371,15 @@ async def enforce_ai_line(
         "tool": tool_name,
         "line": verdict.resolution.line.value,
         "category": verdict.resolution.floor_category,
-        "approval_id": verdict.approval_id,
         "work_item_id": getattr(ctx, "work_item_id", None),
     }
     logger.warning("[#18430] %s tool '%s' on line %s", verdict.outcome.value, tool_name, verdict.resolution.line.rank)
-    execution_results.append(
-        {"tool": tool_name, "status": "error" if refused else "pending_approval", "reason": verdict.message, **meta}
-    )
+    content = verdict.message if refused else f"{verdict.message}. {NOT_RUN_NEEDS_APPROVAL}"
+    execution_results.append({"tool": tool_name, "status": "error", "reason": content, **meta})
     return WorkflowMessage(
-        type="error" if refused else "approval_required",
-        content=verdict.message,
-        metadata={**meta, "error": refused, "approval_required": not refused},
+        type="error",
+        content=content,
+        metadata={**meta, "error": True, "approval_required": False, "needs_approval": not refused},
     )
 
 

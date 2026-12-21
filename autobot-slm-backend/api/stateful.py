@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
 from autobot_shared.async_compat import fire_and_forget
-from autobot_shared.ssot_ssh import effective_ssh_port
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from models.database import Backup, BackupServiceType, BackupStatus, Node, Replication, ReplicationStatus
 from models.schemas import (
     ActionResponse,
@@ -83,10 +83,7 @@ async def list_backups(
     result = await db.execute(query)
     backups = result.scalars().all()
 
-    return BackupListResponse(
-        backups=[BackupResponse.model_validate(b) for b in backups],
-        total=total,
-    )
+    return BackupListResponse(backups=[BackupResponse.model_validate(b) for b in backups], total=total)
 
 
 @router.get("/backups/{backup_id}", response_model=BackupResponse)
@@ -419,7 +416,7 @@ async def _run_replication_verify(source_node, target_node) -> dict:
     return await replication_service.verify_sync(
         source_node.ip_address,
         target_node.ip_address,
-        source_node.ssh_user or "autobot",
+        effective_ssh_user(source_node.ssh_user),
         effective_ssh_port(source_node.ssh_port),
         redis_password,
     )
@@ -604,7 +601,7 @@ async def _run_redis_ssh_check(host: str):
     cmd = [
         "ssh",
         *ssh_options("StrictHostKeyChecking=accept-new", "ConnectTimeout=10"),
-        *ssh_destination_args("autobot", host),
+        *ssh_destination_args(effective_ssh_user(), host),
         "redis-cli PING && redis-cli INFO keyspace && redis-cli DBSIZE",
     ]
     process = await asyncio.create_subprocess_exec(

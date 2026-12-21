@@ -24,8 +24,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
+from autobot_shared.paths import project_root
 from autobot_shared.service_registry_core import shared_endpoint as _shared_endpoint
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_ssh import effective_ssh_user
 from autobot_shared.time_utils import utc_timestamp
 from models.database import Node, Service, SystemdState
 from services.orchestrator_ssh import report_ssh, spawn_ssh, ssh_base_cmd, systemctl_sudo_call, systemctl_user_cmd
@@ -328,15 +330,14 @@ class ServiceDefinitionRegistry:
 
     def _load_env(self) -> None:
         """Load environment variables from .env file."""
-        env_path = Path(__file__).parent.parent.parent / ".env"
+        env_path = project_root() / ".env"
         if env_path.exists():
             with open(env_path, encoding="utf-8") as f:
                 for line in f:
                     line = line.strip()
                     if line and not line.startswith("#") and "=" in line:
-                        key, value = line.split("=", 1)
-                        key = key.strip()
-                        value = value.strip().strip('"').strip("'")
+                        key, value = (part.strip() for part in line.split("=", 1))
+                        value = value.strip('"').strip("'")
                         if key not in os.environ:
                             os.environ[key] = value
 
@@ -388,7 +389,6 @@ class ServiceOrchestrator:
     def __init__(self):
         self.registry = ServiceDefinitionRegistry()
         self.ssh_key = Path(config.path.ssh_key_path)  # canonical inter-node key (#12429)
-        self.ssh_user = "autobot"
         self._ssh_semaphore = asyncio.Semaphore(self._SSH_MAX_CONCURRENT)
 
     async def _resolve_target_node(
@@ -807,7 +807,7 @@ class ServiceOrchestrator:
         """Execute SSH subprocess (#788: split from _run_ssh_command)."""
         if requires_sudo:
             command = f"sudo -n {command}"
-        return await report_ssh(spawn_ssh([*ssh_base_cmd(self.ssh_user, self.ssh_key, host), command]))
+        return await report_ssh(spawn_ssh([*ssh_base_cmd(effective_ssh_user(), self.ssh_key, host), command]))
 
     async def _systemctl_action(
         self, host: str, service: str, action: str, requires_sudo: bool = True
@@ -816,7 +816,7 @@ class ServiceOrchestrator:
         if not requires_sudo:
             return await self._run_ssh_command(host, systemctl_user_cmd(action, service), requires_sudo=False)
         async with self._ssh_semaphore:
-            base = ssh_base_cmd(self.ssh_user, self.ssh_key, host)
+            base = ssh_base_cmd(effective_ssh_user(), self.ssh_key, host)
             return await report_ssh(systemctl_sudo_call(base, action, service))
 
     async def _check_service_health(
@@ -880,7 +880,7 @@ class ServiceOrchestrator:
             *ssh_options("StrictHostKeyChecking=accept-new", "ConnectTimeout=3", "BatchMode=yes"),
             "-i",
             str(self.ssh_key),
-            *ssh_destination_args(self.ssh_user, host),
+            *ssh_destination_args(effective_ssh_user(), host),
             "echo ok",
         ]
         process = await asyncio.create_subprocess_exec(

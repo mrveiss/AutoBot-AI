@@ -25,7 +25,7 @@ from api.analytics_quality_runtime import runtime_risk_for_source
 from api.analytics_shared import no_data_response
 from api.analytics_shared import resolve_source_root_or_404 as _resolve_source_root_or_404
 from api.codebase_analytics.endpoints.shared import authorize_source_access, require_source_access
-from api.codebase_analytics.problem_query import problem_where
+from api.codebase_analytics.problem_query import source_problem_metadatas
 from api.schemas_analytics import (
     AnalyticsQualityExportData,
     HealthScore,
@@ -154,10 +154,10 @@ async def get_quality_data_from_storage(
     """
     cache_key = f"code_quality:latest:{require_source_id(source_id, 'quality cache key')}"
 
+    from autobot_shared.redis_client import get_redis_client  # noqa: PLC0415 - imported once, not per attempt
+
     # First try Redis cache for pre-calculated metrics
     try:
-        from autobot_shared.redis_client import get_redis_client
-
         redis = get_redis_client(async_client=False, database="analytics")
         if redis:
             # Issue #361 - avoid blocking
@@ -175,8 +175,6 @@ async def get_quality_data_from_storage(
     if real_data:
         # Cache the calculated data
         try:
-            from autobot_shared.redis_client import get_redis_client
-
             redis = get_redis_client(async_client=False, database="analytics")
             if redis:
                 real_data["source"] = "calculated"
@@ -232,29 +230,23 @@ async def _get_problems_from_chromadb(
         if not collection:
             return problems, stats
 
-        # Fetch all problems
-        results = await collection.get(
-            where=problem_where(source_id, None, None),
-            include=["metadatas"],
-        )
-        if results and results.get("metadatas"):
-            for metadata in results["metadatas"]:
-                file_path = metadata.get("file_path", "")
-                # Issue #3441: filter to source_root when provided
-                if file_path:
-                    candidate = (source_root / file_path).resolve()
-                    try:
-                        candidate.relative_to(source_root.resolve())
-                    except ValueError:
-                        continue
-                problems.append(
-                    {
-                        "type": metadata.get("problem_type", "unknown"),
-                        "severity": metadata.get("severity", "low"),
-                        "file_path": file_path,
-                        "description": metadata.get("description", ""),
-                    }
-                )
+        for metadata in await source_problem_metadatas(collection, source_id):
+            file_path = metadata.get("file_path", "")
+            # Issue #3441: filter to source_root when provided
+            if file_path:
+                candidate = (source_root / file_path).resolve()
+                try:
+                    candidate.relative_to(source_root.resolve())
+                except ValueError:
+                    continue
+            problems.append(
+                {
+                    "type": metadata.get("problem_type", "unknown"),
+                    "severity": metadata.get("severity", "low"),
+                    "file_path": file_path,
+                    "description": metadata.get("description", ""),
+                }
+            )
 
         stats_id = f"codebase_stats_{source_id}"
         stats_results = await collection.get(ids=[stats_id], include=["metadatas"])

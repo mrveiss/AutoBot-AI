@@ -221,6 +221,7 @@ class NetworkConstants(metaclass=_LazyConfigMeta):
 
     # === External service URLs (static) ===
     GOOGLE_SEARCH_BASE_URL: str = "https://www.google.com/search"
+    APIVOID_DOMAIN_REPUTATION_URL: str = "https://api.apivoid.com/v2/domain-reputation"  # URLVoid moved here (#23063)
 
     # === Docker user/group IDs (static) ===
     DEFAULT_UID: str = "1000"
@@ -309,22 +310,23 @@ class NetworkConstants(metaclass=_LazyConfigMeta):
         return config.websocket_url
 
 
-# #12773: these URLs were composed in the class body from NetworkConstants
-# values, so importing this module resolved every one of them — which is how the
-# import-time ConfigRegistry lookups survived making NetworkConstants itself
-# lazy. Each entry is now built on access, from whatever the constants resolve
-# to at that moment, so an SSOT change reaches a running process.
-_LAZY_SERVICE_URLS: dict = {
+def _vnc_page_url(host: str) -> str:
+    from autobot_shared.ssot_value import ssot_value  # lazy; section-scoped like VNC_PORT, built on access (#12773)
+
+    return f"http://{host}:{NetworkConstants.VNC_PORT}{ssot_value('port.vnc_client_path')}"
+
+
+_LAZY_SERVICE_URLS: dict = {  # #12773: each URL is built on access, never at import, so SSOT changes reach a process
     "BACKEND_API": lambda: f"http://{NetworkConstants.MAIN_MACHINE_IP}:{NetworkConstants.BACKEND_PORT}",
     "BACKEND_LOCAL": lambda: f"http://{NetworkConstants.LOCALHOST_NAME}:{NetworkConstants.BACKEND_PORT}",
     "FRONTEND_VM": _profile.served_frontend_url,
     "FRONTEND_LOCAL": lambda: _profile.served_frontend_url(NetworkConstants.LOCALHOST_NAME),
     "OLLAMA_LOCAL": lambda: f"http://{NetworkConstants.LOCALHOST_NAME}:{NetworkConstants.OLLAMA_PORT}",
-    "VNC_DESKTOP": lambda: f"http://{NetworkConstants.MAIN_MACHINE_IP}:{NetworkConstants.VNC_PORT}/vnc.html",
+    "VNC_DESKTOP": lambda: _vnc_page_url(NetworkConstants.MAIN_MACHINE_IP),
     "CHROME_DEBUGGER_LOCAL": lambda: (
         f"http://{NetworkConstants.LOCALHOST_NAME}:{NetworkConstants.CHROME_DEBUGGER_PORT}"
     ),
-    "VNC_LOCAL": lambda: f"http://{NetworkConstants.LOCALHOST_NAME}:{NetworkConstants.VNC_PORT}/vnc.html",
+    "VNC_LOCAL": lambda: _vnc_page_url(NetworkConstants.LOCALHOST_NAME),
     "BROWSER_SERVICE": lambda: f"http://{NetworkConstants.BROWSER_VM_IP}:{NetworkConstants.BROWSER_SERVICE_PORT}",
     "AI_STACK_SERVICE": lambda: f"http://{NetworkConstants.AI_STACK_VM_IP}:{NetworkConstants.AI_STACK_PORT}",
     "NPU_WORKER_SERVICE": lambda: f"http://{NetworkConstants.NPU_WORKER_VM_IP}:{NetworkConstants.NPU_WORKER_PORT}",

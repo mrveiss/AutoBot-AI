@@ -24,6 +24,30 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "Configs and generators that proxy a public /api location: a small set, so a share of any file count "
         "means nothing.",
     ),
+    "ci-sidepiece-every-job-workflows": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflow files are a subset of tracked YAML; compose, ansible and filter files grow at their "
+        "own rate, so a share of all YAML would sink with nothing wrong.",
+    ),
+    "ci-trusted-sidepiece-all-workflows": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflow files are a subset of tracked YAML (#22975); compose, ansible and filter files grow at "
+        "their own rate, so a share of all YAML would sink with nothing wrong.",
+    ),
+    "ci-sparse-checkout-cone-mode": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflows plus composite actions are a subset of tracked YAML (#22975); the rest grows at its own "
+        "rate, so a share of all YAML would sink with nothing wrong.",
+    ),
+    "ci-pool-setup-action-builtin-cache": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflows and composites that carry a setup-node or setup-python cache are a subset of tracked "
+        "YAML (#22975); the rest grows at its own rate, so a share of all YAML would sink with nothing wrong.",
+    ),
     "ci-requirements-one-install-workflows": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -211,6 +235,11 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Non-test knowledge_*.py route modules are a subset of tracked api files; the test-file share drifts.",
     ),
+    "exception-text-to-client-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test source is a subset of tracked .py under one root; the test-file share drifts.",
+    ),
     "extraction-registry-sweep": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -320,6 +349,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         ABSOLUTE,
         "SUBSET_DRIFTS",
         "Non-test source is a subset of tracked .py under three roots; the test-file share drifts.",
+    ),
+    "double-load-static-sources": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test source is a subset of tracked .py under three roots (#22946); the test-file share drifts, so a "
+        "share of all tracked Python would sink as tests are added.",
     ),
     "import-hermeticity": (
         ABSOLUTE,

@@ -113,8 +113,11 @@ def base_text(root: Path, rel: str, sha: str | None = None) -> str | None:
     out = _git(root, "show", f"{sha}:{rel}")
     if out.returncode == 0:
         return out.stdout
-    # git's two phrasings for "this path is not in that commit"; anything else is a read failure.
+    # git's two phrasings for "this path is not in that commit"; anything else is a read failure. Some git
+    # versions use the same phrasing for a sha that names no commit at all (2.34: "path 'x' does not exist in
+    # '000...0'"), so absence only counts once the sha is proven to be a commit here (#22742).
     if "does not exist in" in out.stderr or "exists on disk, but not in" in out.stderr:
+        _commit(root, sha, "the base")
         return None
     raise BaseUnavailable(f"cannot read {rel} at the base {sha[:10]}: {out.stderr.strip()}")
 
@@ -190,6 +193,21 @@ def base_table(root: Path, rels: tuple[str, ...], name: str, *, absent_as_empty:
 def added_entries(current: frozenset[str], base: Any) -> list[str]:
     """Exemption-list members the base does not have; ``{}`` from `base_table` makes them all additions."""
     return sorted(current - set(base))
+
+
+def keys_added_over_base(root: Path, rel: str, name: str, current: Any) -> list[str]:
+    """Keys of *current* that *rel*'s ``name`` table at the base lacks (#18101).
+
+    A base without the file or without the table is that ledger being introduced, so nothing counts as
+    added; a base that has the table, even empty, freezes it: every new key is an addition.
+    """
+    if base_text(root, rel) is None:
+        return []
+    try:
+        base = base_table(root, (rel,), name)
+    except BaseHasNoTable:
+        return []
+    return sorted(set(current) - set(base))
 
 
 def raised_known_entries(now: dict[str, int], base: dict[str, int]) -> dict[str, tuple[int, int]]:

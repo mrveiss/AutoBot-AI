@@ -6,10 +6,11 @@
 
 Two halves, one mechanism (the reach registry's own ``staleness`` rule, never a second one):
 
-* B -- main's own CI run enforces it. ``ci.yml`` enables the audit (``pipeline-scripts/reach_audit_scope.py``, shared with the
-  pre-board lane, #22147) on a push to main and on a merge group, so the merge that crossed the line is the one that goes red.
-* A -- ``repin-reach-floors.yml`` runs ``scripts/repin_reach_floors.py`` on main and opens, or
-  updates, ONE pull request.
+* B -- the landing stack enforces it. ``ci.yml`` enables the audit (``pipeline-scripts/reach_audit_scope.py``, shared with
+  #22147) on a stack tip and on a merge group (a push to main starts no CI), so the merge that
+  crossed the line is the one whose stack goes red.
+* A -- ``repin-reach-floors.yml`` runs ``scripts/repin_reach_floors.py`` on main and opens ONE pull
+  request; with one already open it only comments (#22203, ``reach_floor_bot_workflow_test.py``).
 
 The detector is proved by contrast: a floor in the band is refused, one just above it is not.
 """
@@ -96,7 +97,7 @@ def test_the_entry_names_the_variable_the_reach_registry_reads() -> None:
         ("pull_request", "issue-1-feature", "refs/pull/1/merge", False),
         ("pull_request", "train-t1", "refs/pull/2/merge", True),
         ("merge_group", "", "refs/heads/gh-readonly-queue/main/pr-1", True),
-        ("push", "", "refs/heads/main", True),
+        ("push", "", "refs/heads/main", False),  # no CI on a push to main (owner rule 2026-12-09)
         ("push", "", "refs/heads/issue-1-feature", False),
         ("workflow_dispatch", "", "refs/heads/issue-1-feature", False),
         ("workflow_dispatch", "", "refs/heads/train-t1", True),
@@ -112,7 +113,7 @@ def test_ci_and_the_lane_enforce_the_audit_only_where_main_is_judged(event, head
 def test_the_entry_writes_the_variable_only_where_it_applies(tmp_path: Path) -> None:
     for env, expected in (
         ({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_HEAD_REF": "issue-1-x", "GITHUB_REF": "refs/pull/1/merge"}, ""),
-        ({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}, f"{REACH_AUDIT_ENV}=1\n"),
+        ({"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/stack/1"}, f"{REACH_AUDIT_ENV}=1\n"),
     ):
         target = tmp_path / f"env-{bool(expected)}"
         target.write_text("", encoding="utf-8")
@@ -122,12 +123,12 @@ def test_the_entry_writes_the_variable_only_where_it_applies(tmp_path: Path) -> 
 
 def test_an_audit_with_nowhere_to_write_fails_and_a_warn_only_one_does_not() -> None:
     """Without ``GITHUB_ENV`` the audit cannot be enabled: that fails, never a silent warn-only (#22147)."""
-    assert _scope().main({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}) == 1
+    assert _scope().main({"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/stack/1"}) == 1
     assert _scope().main({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/release"}) == 0
 
 
-def test_both_workflows_call_the_one_entry_and_nothing_else_sets_the_audit() -> None:
-    for name in ("ci.yml", "dispatch-preboard-guards.yml"):
+def test_the_workflow_calls_the_one_entry_and_nothing_else_sets_the_audit() -> None:
+    for name in ("ci.yml",):
         assert _entry_steps(_workflow(name)), f"{name} does not call the shared entry"
         text = (_WORKFLOWS / name).read_text(encoding="utf-8")
         code = code_text(text, name=name)
@@ -139,8 +140,11 @@ def _evaluate(expr: str, **context: str) -> bool:
     for name in ("head_ref", "event_name", "ref"):
         expr = expr.replace(f"github.{name}", name)
     expr = re.sub(r"steps\.repin\.outputs\.(\w+)", r"out_\1", expr)
+    # Main is still the measured commit here; reach_floor_bot_workflow_test holds the moved case (#23280).
+    expr = expr.replace("steps.tip.outputs.current", "tip_current")
     expr = expr.replace("&&", " and ").replace("||", " or ")
     values = {"head_ref": "", "event_name": "", "ref": "", "out_changed": "", "out_stale_left": ""}
+    values["tip_current"] = "true"
     functions = {"startsWith": lambda text, prefix: text.startswith(prefix), "always": lambda: True}
     return bool(
         eval(expr, {"__builtins__": {}}, {**values, **functions, **context})
@@ -174,14 +178,14 @@ def test_the_repin_workflow_pushes_only_the_bot_branch_and_looks_up_open_prs() -
     for step in _repin()["jobs"]["repin"]["steps"]:
         assert "BRANCH" not in step.get("env", {}), "BRANCH is declared once, at the workflow level"
     assert 'gh pr list --head "$BRANCH" --state open' in text, "gh pr view matches closed PRs too (#20057)"
-    assert "gh pr view" not in _step("Open or update")["run"]
+    assert "gh pr view" not in _step("Open the re-pin PR")["run"]
     assert "gh pr close" not in text, "no PR is closed without a merge"
     assert "gh pr comment" in _step("no longer needed")["run"], "an obsolete re-pin PR gets a comment, never a close"
     assert "secrets.GITHUB_TOKEN" not in text
 
 
 def test_the_bot_pr_carries_the_milestone_label_and_a_proof_table() -> None:
-    run = _step("Open or update")["run"]
+    run = _step("Open the re-pin PR")["run"]
     assert '--milestone "$PR_MILESTONE" --label "$PR_PHASE_LABEL"' in run
     env = _repin()["env"]
     assert env["PR_MILESTONE"].startswith("M5") and env["PR_PHASE_LABEL"] == "phase:M5.7"

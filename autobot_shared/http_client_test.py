@@ -8,6 +8,7 @@ Genuine outbound-call failures must log at ERROR by default; only callers that
 opt in (health probes) get the DEBUG downgrade.
 """
 
+import asyncio
 import logging
 from contextlib import contextmanager
 from unittest.mock import AsyncMock, patch
@@ -102,6 +103,69 @@ async def test_tracked_session_defers_pool_recreation_while_in_flight():
             orig_pending,
             orig_pool_size,
         )
+
+
+@pytest.fixture(autouse=True)
+def _private_class_lock():
+    """Each test gets its own class-level lock: one contended on this test's loop would break the next test's."""
+    saved = HTTPClientManager._lock
+    HTTPClientManager._lock = asyncio.Lock()
+    try:
+        yield
+    finally:
+        HTTPClientManager._lock = saved
+
+
+@pytest.mark.asyncio
+async def test_close_while_recreation_waits_on_the_lock_leaves_no_open_session():
+    """#23031: close() holds the lock; a recreation and a get_session() queued behind it must not
+    build a session after it finishes (nothing would ever close it)."""
+    client = HTTPClientManager()
+    parked, release = asyncio.Event(), asyncio.Event()
+
+    async def _slow_close() -> None:
+        fake_session.closed = True  # a session mid-close reports closed, so get_session() must queue on the lock
+        parked.set()
+        await release.wait()
+
+    fake_session = AsyncMock()
+    fake_session.closed = False
+    fake_session.close = _slow_close
+    saved = (client._session, client._closed, client._active_requests)
+    client._session, client._closed, client._active_requests = fake_session, False, 0
+    try:
+        with patch.object(client, "_create_session", AsyncMock()) as mock_create:
+            closer = asyncio.create_task(client.close())
+            await parked.wait()  # close() holds the lock
+            recreate = asyncio.create_task(client._handle_pool_recreation())
+            getter = asyncio.create_task(client.get_session())
+            await asyncio.sleep(0)  # both are queued on the lock
+            release.set()
+            await closer
+            await recreate
+            with pytest.raises(RuntimeError):
+                await getter
+            mock_create.assert_not_called()
+            assert client._session is None
+    finally:
+        client._session, client._closed, client._active_requests = saved
+
+
+@pytest.mark.asyncio
+async def test_close_before_deferred_recreation_skips_it():
+    """#23031: the deferred recreation in decrement_active() also stops once close() has run."""
+    client = HTTPClientManager()
+    fake_session = AsyncMock()
+    fake_session.closed = False
+    saved = (client._session, client._closed, client._active_requests, client._pending_pool_recreation)
+    client._session, client._active_requests, client._pending_pool_recreation = fake_session, 1, True
+    client._closed = True
+    try:
+        with patch.object(client, "_create_session", AsyncMock()) as mock_create:
+            await client.decrement_active()
+            mock_create.assert_not_called()
+    finally:
+        client._session, client._closed, client._active_requests, client._pending_pool_recreation = saved
 
 
 @pytest.mark.asyncio
@@ -281,6 +345,54 @@ async def test_a_malformed_header_pair_still_releases_the_active_slot():
         with pytest.raises(Exception):
             await client.request("GET", "http://svc/x", headers=[("X-Test",)], suppress_error_log=True)
         assert client._active_requests == baseline
+
+
+@pytest.mark.asyncio
+async def test_a_request_cancelled_by_a_deadline_leaves_the_active_counter_unchanged():
+    """A cancellation is a BaseException: the slot taken for the request must still be released (#23307)."""
+    client = HTTPClientManager()
+    never = asyncio.Event()  # never set: the request is pending until the deadline cancels it
+
+    async def pending_request(*_args, **_kwargs):
+        await never.wait()
+
+    fake_session = AsyncMock()
+    fake_session.request = pending_request
+    with (
+        patch.object(client, "get_session", AsyncMock(return_value=fake_session)),
+        patch.object(client, "_adjust_pool_size", AsyncMock(return_value=None)),
+    ):
+        baseline = client._active_requests
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.01):
+                await client.request("GET", "http://svc/x", suppress_error_log=True)
+        assert client._active_requests == baseline
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_request_releases_its_slot_even_while_the_counter_lock_is_held_elsewhere():
+    """The cancel path must not await the lock: a second cancellation there would skip the release (#23307)."""
+    client = HTTPClientManager()
+    never = asyncio.Event()
+
+    async def pending_request(*_args, **_kwargs):
+        await client._counter_lock.acquire()  # another holder: any awaiting release would now block
+        await never.wait()
+
+    fake_session = AsyncMock()
+    fake_session.request = pending_request
+    with (
+        patch.object(client, "get_session", AsyncMock(return_value=fake_session)),
+        patch.object(client, "_adjust_pool_size", AsyncMock(return_value=None)),
+    ):
+        baseline = client._active_requests
+        try:
+            with pytest.raises(TimeoutError):
+                async with asyncio.timeout(0.01):
+                    await client.request("GET", "http://svc/x", suppress_error_log=True)
+            assert client._active_requests == baseline
+        finally:
+            client._counter_lock.release()
 
 
 def test_trace_headers_keep_repeated_values_and_do_not_mutate_the_caller():

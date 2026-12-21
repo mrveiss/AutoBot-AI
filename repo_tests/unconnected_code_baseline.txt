@@ -11,6 +11,7 @@
 # A second, #21428: following a router included through a package router unmasked twelve routes, added once and frozen.
 # A third, #21651 (2026-11-15/16): judging SLM routes at their real mount unmasked seven routes, added once and frozen.
 # A fourth, #21927 (owner ruling 2026-11-21, recorded on #10603): the collection-wide bulk-delete route, added once and frozen.
+# A fifth, #21366 (owner ruling 2026-12-19, via coordinator): prose mentions stopped counting as callers; five routes (re-derived), frozen.
 #
 # What it cannot see: a function nobody calls inside a module somebody imports; a module imported
 # only by another unused module; callers that build a path or key at runtime; plugins and
@@ -23,10 +24,8 @@
 # Format: <key><TAB>#<issue>
 
 module:autobot-backend/agents/ac_verification_run.py	#10603
-module:autobot-backend/agents/browser/captcha_solver.py	#10603
 module:autobot-backend/agents/dev_loop_issue_gate.py	#10603
 module:autobot-backend/agents/knowledge_retrieval_agent.py	#10603
-module:autobot-backend/code_analysis/auto-tools/tool_base.py	#10603
 module:autobot-backend/code_analysis/setup.py	#10603
 module:autobot-backend/code_analysis/src/performance_analyzer.py	#10603
 module:autobot-backend/code_analysis/src/remediation_loop.py	#10603
@@ -53,7 +52,6 @@ module:autobot-backend/services/claim_classifier.py	#10603
 module:autobot-backend/services/command_extraction_service.py	#10603
 module:autobot-backend/services/conflict_resolver.py	#10603
 module:autobot-backend/services/json_secrets_importer.py	#10603
-module:autobot-backend/services/legacy_secrets_migrator.py	#10603
 module:autobot-backend/services/llc_secrets_importer.py	#10603
 module:autobot-backend/services/load_balancer.py	#10603
 module:autobot-backend/services/mesh_brain/agent_evolution.py	#10603
@@ -67,7 +65,6 @@ module:autobot-backend/services/notification_suppression.py	#10603
 module:autobot-backend/services/npu_pipeline/dispatcher.py	#10603
 module:autobot-backend/services/npu_pipeline/npu_client.py	#10603
 module:autobot-backend/services/slack_approval_integration.py	#10603
-module:autobot-backend/services/sqlite_secrets_importer.py	#10603
 module:autobot-backend/services/task_decomposition_service.py	#10603
 module:autobot-backend/services/terminal_history_service.py	#10603
 module:autobot-backend/services/url_validator.py	#10603
@@ -304,7 +301,7 @@ route:autobot-backend/api/codebase_analytics/endpoints/duplicates.py:GET /duplic
 route:autobot-backend/api/codebase_analytics/endpoints/duplicates.py:POST /duplicates/analyze	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/import_tree.py:GET /analytics/import-tree/status/{task_id}	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/import_tree.py:POST /analytics/import-tree/analyze	#10603
-route:autobot-backend/api/codebase_analytics/endpoints/indexing.py:GET /index/status/{task_id}	#10603
+route:autobot-backend/api/codebase_analytics/endpoints/indexing.py:GET /index/status/{task_id}	#23402
 route:autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py:DELETE /patterns/task/{task_id}	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py:GET /patterns/cached-patterns	#10603
 route:autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py:GET /patterns/result/{task_id}	#10603
@@ -506,7 +503,6 @@ route:autobot-backend/api/knowledge_metadata.py:PUT /metadata/templates/{templat
 route:autobot-backend/api/knowledge_ownership.py:GET /facts/mine	#10603
 route:autobot-backend/api/knowledge_ownership.py:GET /facts/shared-with-me	#10603
 route:autobot-backend/api/knowledge_ownership.py:PUT /facts/{fact_id}/visibility	#10603
-route:autobot-backend/api/knowledge_population.py:GET /index/code/status/{task_id}	#10603
 route:autobot-backend/api/knowledge_population.py:GET /populate_autobot_docs/status/{task_id}	#10603
 route:autobot-backend/api/knowledge_rag.py:GET /config/rag	#10603
 route:autobot-backend/api/knowledge_rag.py:GET /entity/{entity_id}/history	#10603
@@ -802,7 +798,6 @@ route:autobot-slm-backend/api/blue_green.py:POST /{bg_deployment_id}/stop-monito
 route:autobot-slm-backend/api/capability_profile.py:GET /{node_id}/capability-profile	#10603
 route:autobot-slm-backend/api/code_sync.py:POST /nodes/{node_id}/mark-synced	#10603
 route:autobot-slm-backend/api/discovery.py:GET /{service_name}/all	#10603
-route:autobot-slm-backend/api/full_tree_drift.py:GET /drift/full	#10603
 route:autobot-slm-backend/api/infrastructure.py:GET /playbooks/{playbook_id}	#10603
 route:autobot-slm-backend/api/node_post_sync.py:POST /{node_id}/sync	#10603
 route:autobot-slm-backend/api/nodes.py:DELETE /{node_id}/dependencies/{dep_name}	#10603
@@ -1428,7 +1423,6 @@ frontend:autobot-frontend/src/composables/useConnectionTester.ts	#21629
 frontend:autobot-frontend/src/composables/useDebouncedSearch.ts	#21629
 frontend:autobot-frontend/src/composables/useFakeProgress.ts	#21629
 frontend:autobot-frontend/src/composables/useHostInventory.ts	#21629
-frontend:autobot-frontend/src/composables/useKnowledgeBase.ts	#21629
 frontend:autobot-frontend/src/composables/useKnowledgeCollaboration.ts	#21629
 frontend:autobot-frontend/src/composables/useLocalStorage.ts	#21629
 frontend:autobot-frontend/src/composables/useServiceDiscovery.ts	#21629
@@ -1436,7 +1430,6 @@ frontend:autobot-frontend/src/composables/useSessionSync.ts	#21629
 frontend:autobot-frontend/src/composables/useSettingsHandlers.ts	#21629
 frontend:autobot-frontend/src/composables/useSvgIcons.ts	#21629
 frontend:autobot-frontend/src/composables/useTLSCredentials.ts	#21629
-frontend:autobot-frontend/src/composables/useTerminalHistory.ts	#21629
 frontend:autobot-frontend/src/composables/useVideoGeneration.ts	#21629
 frontend:autobot-frontend/src/utils/StoreMonitor.js	#21629
 frontend:autobot-frontend/src/utils/WebSocketMonitor.js	#21629
@@ -1452,3 +1445,10 @@ frontend:autobot-slm-frontend/src/composables/useNodeHealth.ts	#21629
 # The one-time addition of #21927 (frozen in unconnected_code_remeasure_21927.txt; owner ruling 2026-11-21 on #10603): the approval-gated
 # collection-wide delete from #21885 has no frontend caller because no collections UI exists yet. It is wired in when that UI is built (#10603).
 route:autobot-backend/api/knowledge_collections.py:POST /collections/{collection_id}/bulk-delete	#10603
+# The one-time addition of #21366 (frozen in unconnected_code_remeasure_21366.txt; owner ruling 2026-12-19, via coordinator): routes
+# only a prose mention connected. Wired in by #23185 (envelope_secrets), #23397 (clone-voice) and #23402 (index/status).
+# The workflow approve route is not here: a served JS template calls it.
+route:autobot-backend/api/envelope_secrets.py:DELETE /{secret_id}/share/{grantee}	#23185
+route:autobot-backend/api/envelope_secrets.py:GET 	#23185
+route:autobot-backend/api/envelope_secrets.py:POST 	#23185
+route:autobot-backend/api/voice.py:POST /clone-voice	#23397

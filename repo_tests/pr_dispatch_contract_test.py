@@ -13,7 +13,8 @@ same three. A rename on either side makes every dispatch answer HTTP 422, so the
 * every satellite declares them (optional: ten of them keep a manual ``workflow_dispatch`` of their own);
 * the keys of ``.github/filters/satellite-paths*.yml`` are exactly the satellite workflow files;
 * a dispatched run validates its pins (``pr-context``) before any step reads a fact it looked up, and keys its
-  concurrency group on the pull request number, cancelling superseded runs in PR mode (and, #22981, a main push superseding an older main push) only.
+  concurrency group on the pull request number, cancelling superseded runs in PR mode only (no `push` trigger exists on a
+  check, owner rule 2026-12-09).
 """
 
 from __future__ import annotations
@@ -32,8 +33,8 @@ from repo_tests._pr_dispatch import (
     filter_files,
     load,
     satellite_keys,
-    workflow_files,
 )
+from scheduled_failure_report import workflow_files
 
 #: Pins a coordinator-dispatched workflow keeps optional on purpose (#22843: ci.yml runs on a stack tip, no pull request).
 STACK_OPTIONAL = {"ci.yml": {"pr_number"}}
@@ -47,7 +48,7 @@ FANOUT_BASE_LISTS = re.compile(r'(main_only|main_or_release|release_only)="([^"]
 
 
 def _declaring_pins() -> Set[str]:
-    return {p.name for p in workflow_files() if set(PINS) <= set(dispatch_inputs(load(p)))}
+    return {p.name for p in workflow_files(WORKFLOWS) if set(PINS) <= set(dispatch_inputs(load(p)))}
 
 
 def pin_problems(doc: Dict[Any, Any], *, required: bool, optional: Set[str] = frozenset()) -> List[str]:
@@ -70,12 +71,6 @@ def unvalidated_reads(job: Dict[str, Any]) -> List[str]:
     return [str(i) for i in reads if defined is None or i < defined]
 
 
-# #22981: a newer push to main supersedes the older main-push run; a PR dispatch never cancels a base-branch run.
-MAIN_PUSH_SUPERSEDE_CANCEL = (
-    "${{ inputs.pr_number != '' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"
-)
-
-
 def test_the_coordinator_dispatches_six_workflows_with_required_pins() -> None:
     assert len(COORDINATOR_DISPATCHED) == 6
     # #22843: ci.yml's `pr_number` is optional (a stack run has none); head_sha and base_sha stay required.
@@ -89,7 +84,7 @@ def test_the_coordinator_dispatches_six_workflows_with_required_pins() -> None:
 def test_every_satellite_declares_the_pins_and_the_filter_keys_are_the_satellite_files() -> None:
     keys = satellite_keys()
     assert len(keys) >= 25, f"the filter files hold {len(keys)} keys; the parse found almost nothing"
-    files = {p.stem: p for p in workflow_files()}
+    files = {p.stem: p for p in workflow_files(WORKFLOWS)}
     assert not (keys - set(files)), f"filter keys with no workflow file: {sorted(keys - set(files))}"
     assert {
         n: pin_problems(load(files[k]), required=False)
@@ -148,21 +143,16 @@ def test_a_dispatched_workflow_calls_pr_context_and_keys_its_group_on_the_pull_r
         cancel = doc["concurrency"].get("cancel-in-progress")
         assert cancel in (
             "${{ inputs.pr_number != '' }}",
-            MAIN_PUSH_SUPERSEDE_CANCEL,
             False,
-        ), f"{name}: cancel-in-progress {cancel!r} must cancel in PR mode, on a main push, or never"
-
-
-def test_main_push_supersede_form_is_pr_mode_or_main_push_only() -> None:
-    """#22981: the one accepted extension cancels a dispatched PR run or a superseded main-push run, nothing else."""
-    assert MAIN_PUSH_SUPERSEDE_CANCEL.startswith("${{ inputs.pr_number != '' || ")
-    assert MAIN_PUSH_SUPERSEDE_CANCEL.endswith("github.event_name == 'push' && github.ref == 'refs/heads/main') }}")
+        ), f"{name}: cancel-in-progress {cancel!r} must cancel in PR mode or never"
 
 
 def test_ci_is_dispatched_and_the_other_events_keep_their_groups() -> None:
     ci = load(WORKFLOWS / "ci.yml")
     group = ci["concurrency"]["group"]
-    assert "github.event_name == 'push' && github.sha" in group, "a push run keys on its own commit (#19283)"
+    assert "push" not in group, "ci.yml has no push trigger: CI runs only on the landing stack"
+    assert "github.event_name" not in group and "github.sha" not in group, "no push run, so no per-commit arm (#23060)"
+    assert "github.ref" in group, "a stack run keys on its own ref"
     assert ci["concurrency"]["cancel-in-progress"] == "${{ inputs.pr_number != '' }}"
     assert "run-name" in ci and "inputs.head_sha" in ci["run-name"]
 
@@ -175,7 +165,7 @@ def test_ci_runs_on_a_stack_tip_without_a_pull_request_number() -> None:
     assert inputs["head_sha"]["required"] is True and inputs["base_sha"]["required"] is True
     assert "stack/" in ci["run-name"] and "inputs.head_sha" in ci["run-name"], "a stack run is named by ref and sha"
     action = load(ACTIONS / "pr-context" / "action.yml")
-    env = action["runs"]["steps"][0]["env"]
+    env = next(s for s in action["runs"]["steps"] if s.get("id") == "ctx")["env"]  # #22975: setup-gh runs first
     assert env["EVENT_NAME"].startswith("${{ github.event_name }}") and env["RUN_REF"] == "${{ github.ref }}"
     outputs = ci["jobs"]["changes"]["outputs"]
     assert outputs["is_stack"] == "${{ steps.pr.outputs.is-stack }}"
@@ -278,7 +268,7 @@ def test_control_a_step_reading_the_context_before_pr_context_is_caught() -> Non
 
 def test_control_a_filter_key_without_a_file_and_a_file_without_a_key_are_both_visible() -> None:
     keys = satellite_keys()
-    files = {p.stem for p in workflow_files()}
+    files = {p.stem for p in workflow_files(WORKFLOWS)}
     assert "no-such-workflow" not in files and ("no-such-workflow" in (keys | {"no-such-workflow"}) - files)
     assert (
         files - keys

@@ -5,12 +5,13 @@
 """The python-suite shards reach the self-hosted runner only on a trusted run (#22910).
 
 The repository is public, so code from a fork must never run on the self-hosted host. The
-shard job picks ``[self-hosted, autobot-heavy]`` only when ``changes.outputs.heavy_runner`` is
-``'true'``, and that output is true only for a push to main, a merge group or a dispatch, only
+shard job picks ``[self-hosted, autobot-heavy]`` only from a ``pool`` route entry (#23081), and the
+route step's trust expression behind it is true only for a push to main, a merge group or a dispatch, only
 while the repository variable ``HEAVY_RUNNER`` is ``on`` (the off switch), and never for a
 ``pull_request`` / ``pull_request_target`` event. Several runners share one host, so the Redis
-service must not claim a fixed host port there. ``provision-packages`` and ``short-check`` follow the
-shards through the same output (#22912).
+service must not claim a fixed host port there. EVERY other pooled job follows the one ``runner`` output (#22975, owner
+rule 2026-12-09). #23081 (owner 2026-12-12): the shards alone route per shard, and only through the ``route`` step's
+``shard_routes`` -- shards beyond HEAVY_RUNNER_CAPACITY overflow to hosted (ci_shard_overflow_23081_test.py).
 """
 
 from __future__ import annotations
@@ -27,16 +28,44 @@ def _jobs() -> dict:
     return ci_document()["jobs"]
 
 
+def _route() -> dict:
+    (step,) = [s for s in _jobs()["changes"]["steps"] if s.get("id") == "route"]
+    return step
+
+
 def _gate() -> str:
-    return _jobs()["changes"]["outputs"]["heavy_runner"]
+    """The trust expression: the `HEAVY` env of the one `route` step, the only place the decision is made."""
+    return _route()["env"]["HEAVY"]
 
 
-def test_shard_runs_on_heavy_runner_only_through_the_gate_output() -> None:
-    runs_on = _jobs()["python-shard"]["runs-on"]
-    assert "needs.changes.outputs.heavy_runner == 'true'" in runs_on
-    assert "matrix.shard <= fromJSON(needs.changes.outputs.heavy_slots)" in runs_on
-    assert 'fromJSON(\'["self-hosted","autobot-heavy"]\')' in runs_on
-    assert runs_on.rstrip("} ").endswith("|| 'ubuntu-latest'")
+_RUNNER = "${{ fromJSON(needs.changes.outputs.runner) }}"
+
+
+def test_the_route_step_is_the_one_source_of_both_outputs() -> None:
+    outputs = _jobs()["changes"]["outputs"]
+    assert "heavy_runner" not in outputs, "#23081: routed jobs read their matrix.pool entry, no run-wide boolean"
+    assert outputs["runner"] == "${{ steps.route.outputs.runner }}"
+    assert "heavy_slots" not in outputs, "no slot count: a trusted run queues every job on the pool"
+    run = _route()["run"]
+    lines = [line.strip() for line in run.splitlines()]
+    # #22945: hosted by default; the pool only on a trusted run while a heavy-labelled runner is online.
+    assert "runner='\"ubuntu-latest\"'" in lines
+    pooled = (
+        'if [ "${HEAVY}" = "true" ] && [ "${POOL_ONLINE}" -gt 0 ]; then runner=\'["self-hosted","autobot-heavy"]\'; fi'
+    )
+    assert pooled in lines
+    assert 'echo "runner=${runner}" >> "$GITHUB_OUTPUT"' in lines
+
+
+#: #23081: the jobs routed per matrix entry, each from its own list of the one route step.
+_ROUTED = {"python-shard": "shard_routes", "provision-packages": "provision_routes"}
+
+
+@pytest.mark.parametrize("name", sorted(_ROUTED))
+def test_routed_job_runs_on_its_entry_from_the_one_route_step(name: str) -> None:
+    job = _jobs()[name]
+    assert job["runs-on"] == "${{ matrix.runner }}"
+    assert job["strategy"]["matrix"]["include"] == f"${{{{ fromJSON(needs.changes.outputs.{_ROUTED[name]}) }}}}"
 
 
 #: #22912: the jobs that may run on the host, each through the same gate output. short-check holds no secret;
@@ -44,23 +73,18 @@ def test_shard_runs_on_heavy_runner_only_through_the_gate_output() -> None:
 _HEAVY_JOBS = {"python-shard", "provision-packages", "short-check"}
 
 
-def test_only_the_gated_jobs_select_self_hosted() -> None:
+def test_no_job_has_a_routing_expression_of_its_own() -> None:
     for name, job in _jobs().items():
-        if name not in _HEAVY_JOBS:
-            assert "self-hosted" not in str(job.get("runs-on")), f"{name} must not select self-hosted"
+        runs_on = str(job.get("runs-on"))
+        assert "heavy_slots" not in runs_on and "matrix.shard <=" not in runs_on, f"{name} routes per shard"
+        if name not in _HEAVY_JOBS and "self-hosted" in runs_on:
+            assert name == "changes", f"{name} names the pool by hand"
 
 
-@pytest.mark.parametrize("name", sorted(_HEAVY_JOBS))
-def test_every_self_hosted_job_selects_it_through_the_same_gate(name: str) -> None:
-    runs_on = _jobs()[name]["runs-on"]
-    if name == "python-shard":
-        assert "needs.changes.outputs.heavy_runner == 'true'" in runs_on
-    elif name == "provision-packages":
-        # a mixed run needs the hosted actions/cache and apt .debs saves, so only a fully pooled run moves it
-        assert "heavy_runner == 'true' && needs.changes.outputs.heavy_slots == '8'" in runs_on
-    else:
-        # short-check follows the pool whenever it takes any shard: heavy_runner and a non-zero share
-        assert "heavy_runner == 'true' && needs.changes.outputs.heavy_slots != '0'" in runs_on
+@pytest.mark.parametrize("name", sorted(_HEAVY_JOBS - set(_ROUTED)))
+def test_every_self_hosted_job_selects_it_through_the_same_output(name: str) -> None:
+    """The per-entry routes (#23081) are test_routed_job_runs_on_its_entry_from_the_one_route_step."""
+    assert _jobs()[name]["runs-on"] == _RUNNER
     assert "changes" in _jobs()[name]["needs"]
 
 
@@ -135,36 +159,49 @@ def evaluate(expr: str, ctx: dict[str, str]) -> bool:
     return bool(result)
 
 
-def _gate_for(event: str, ref: str, is_pr: str, same_repo: str, var: str) -> bool:
-    ctx = {
+def _ctx(event: str, ref: str, is_pr: str, same_repo: str, var: str, author: str, is_stack: str, ours: str) -> dict:
+    return {
         "github.event_name": event,
         "github.ref": ref,
+        "github.repository_owner": "owner",
         "steps.pr.outputs.is-pr": is_pr,
         "steps.pr.outputs.same-repo": same_repo,
+        "steps.pr.outputs.author": author,
+        "steps.pr.outputs.is-stack": is_stack,
+        "inputs.ours": ours,
         "vars.HEAVY_RUNNER": var,
     }
-    return evaluate(_gate(), ctx)
 
 
-@pytest.mark.parametrize(
-    ("event", "ref", "is_pr", "same_repo", "var", "expected"),
-    [
-        ("pull_request", "refs/heads/main", "false", "true", "on", False),
-        ("pull_request", "refs/pull/1/merge", "true", "true", "on", False),
-        ("pull_request_target", "refs/heads/main", "true", "true", "on", False),
-        ("workflow_dispatch", "refs/heads/ci/pr-5", "true", "false", "on", False),
-        ("merge_group", "refs/heads/gh-readonly-queue/main/x", "true", "false", "on", False),
-        ("push", "refs/heads/feature", "false", "false", "on", False),
-        ("push", "refs/heads/main", "false", "false", "off", False),
-        ("push", "refs/heads/main", "false", "false", "", False),
-        ("workflow_dispatch", "refs/heads/ci/pr-5", "true", "true", "on", True),
-        ("workflow_dispatch", "refs/heads/stack/x", "false", "false", "on", True),
-        ("merge_group", "refs/heads/gh-readonly-queue/main/x", "false", "false", "on", True),
-        ("push", "refs/heads/main", "false", "false", "on", True),
-    ],
-)
-def test_gate_truth_table(event: str, ref: str, is_pr: str, same_repo: str, var: str, expected: bool) -> None:
-    assert _gate_for(event, ref, is_pr, same_repo, var) is expected
+# (event, ref, is_pr, same_repo, var, author, is_stack, ours, expected). `ours` = code WE worked on (#22975).
+_ROWS = [
+    ("pull_request", "refs/heads/main", "false", "true", "on", "", "false", "", False),
+    ("pull_request", "refs/pull/1/merge", "true", "true", "on", "owner", "false", "", False),
+    ("pull_request_target", "refs/heads/main", "true", "true", "on", "owner", "false", "", False),
+    ("workflow_dispatch", "refs/heads/ci/pr-5", "true", "false", "on", "owner", "false", "", False),
+    ("merge_group", "refs/heads/gh-readonly-queue/main/x", "true", "false", "on", "owner", "false", "", False),
+    ("merge_group", "refs/heads/gh-readonly-queue/main/x", "false", "false", "on", "", "false", "", False),
+    ("push", "refs/heads/feature", "false", "false", "on", "", "false", "", False),
+    ("push", "refs/heads/main", "false", "false", "off", "", "false", "", False),
+    ("push", "refs/heads/main", "false", "false", "", "", "false", "", False),
+    # an external author on a same-repository branch is hosted; so is an unknown (empty) author
+    ("workflow_dispatch", "refs/heads/feat", "true", "true", "on", "external", "false", "true", False),
+    ("workflow_dispatch", "refs/heads/feat", "true", "true", "on", "", "false", "true", False),
+    # a stack is hosted unless the coordinator marked every PR in it ours; unknown/empty is hosted
+    ("workflow_dispatch", "refs/heads/stack/x", "false", "false", "on", "", "true", "", False),
+    ("workflow_dispatch", "refs/heads/stack/x", "false", "false", "on", "", "true", "false", False),
+    ("workflow_dispatch", "refs/heads/stack/x", "false", "false", "on", "", "false", "true", False),
+    ("workflow_dispatch", "refs/heads/stack/x", "false", "false", "on", "", "true", "true", True),
+    ("workflow_dispatch", "refs/heads/feat", "true", "true", "on", "owner", "false", "", True),
+    # a push to main starts no CI (owner rule 2026-12-09); the gate has no push clause, so it is hosted
+    ("push", "refs/heads/main", "false", "false", "on", "", "false", "", False),
+]
+
+
+@pytest.mark.parametrize("row", _ROWS)
+def test_gate_truth_table(row: tuple) -> None:
+    *args, expected = row
+    assert evaluate(_gate(), _ctx(*args)) is expected
 
 
 def test_pr_context_step_has_no_if_so_it_fails_the_job_instead_of_skipping() -> None:
@@ -192,12 +229,9 @@ def test_workflow_has_no_fork_code_trigger() -> None:
 def test_redis_service_port_is_ephemeral_on_self_hosted_and_6379_on_hosted() -> None:
     job = _jobs()["python-shard"]
     (port,) = job["services"]["redis"]["ports"]
-    gate = (
-        "needs.changes.outputs.heavy_runner == 'true' " "&& matrix.shard <= fromJSON(needs.changes.outputs.heavy_slots)"
-    )
-    assert f"{gate} && '6379' || '6379:6379'" in port
-    # the port mapping and the runner label key on the same per-shard condition, so they can never disagree
-    assert gate in _jobs()["python-shard"]["runs-on"]
+    assert port == "${{ matrix.pool && '6379' || '6379:6379' }}"
+    # the port mapping and the runner label both come from the shard's one route entry, so they can never disagree
+    assert job["runs-on"] == "${{ matrix.runner }}"
 
 
 def test_suite_reads_the_mapped_port_from_the_ssot_env_override() -> None:
@@ -208,29 +242,3 @@ def test_suite_reads_the_mapped_port_from_the_ssot_env_override() -> None:
     assert 'AUTOBOT_REDIS_PORT=${REDIS_HOST_PORT}" >> "$GITHUB_ENV"' in step["run"]
     names = [s.get("name") or s.get("uses") for s in steps]
     assert names.index(step["name"]) < names.index("./.github/actions/setup-python-suite")
-
-
-def test_slots_step_is_zero_when_off_and_reads_the_pool_script_when_on() -> None:
-    step = next(s for s in _jobs()["changes"]["steps"] if s.get("id") == "heavy")
-    assert "pipeline-scripts/ci_heavy_slots.py" in step["run"]
-    assert 'echo "slots=0"' in step["run"] and '"${TRUSTED}" = "true"' in step["run"]
-    assert step["env"]["HEAVY_RUNNER"] == "${{ vars.HEAVY_RUNNER }}"
-    assert _jobs()["changes"]["outputs"]["heavy_slots"] == "${{ steps.heavy.outputs.slots }}"
-
-
-def _lands_on_pool(heavy: str, shard: int, slots: int, key: str) -> bool:
-    job = _jobs()["python-shard"]
-    expr = job["runs-on"] if key == "runs-on" else job["services"]["redis"]["ports"][0]
-    cut = " && fromJSON('[" if key == "runs-on" else " && '6379'"
-    cond = expr.strip()[3:-2].split(cut)[0]
-    cond = cond.replace("fromJSON(needs.changes.outputs.heavy_slots)", str(slots))
-    cond = cond.replace("needs.changes.outputs.heavy_runner", repr(heavy)).replace("matrix.shard", str(shard))
-    return bool(eval(cond.replace("&&", "and"), {"__builtins__": {}}))  # noqa: S307 - repo-owned expression
-
-
-@pytest.mark.parametrize("key", ["runs-on", "ports"])
-@pytest.mark.parametrize("heavy", ["true", "false"])
-@pytest.mark.parametrize("shard", [1, 2, 3, 8])
-@pytest.mark.parametrize("slots", [0, 1, 2])
-def test_pool_slots_truth_table(heavy: str, shard: int, slots: int, key: str) -> None:
-    assert _lands_on_pool(heavy, shard, slots, key) is (heavy == "true" and shard <= slots)

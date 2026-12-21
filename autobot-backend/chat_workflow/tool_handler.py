@@ -16,12 +16,14 @@ import html
 import inspect
 import json
 import re
+import time
 import uuid
 from typing import TYPE_CHECKING, Any, AsyncIterator
 
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY, VERIFIED_USER_KEY
 from autobot_shared.auth.permissions import Permission
+from autobot_shared.browser.index_binding import index_tool_schema
 from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.tool_catalogue import APPROVAL_CATEGORY_TOOLS, BROWSER_TOOLS
@@ -84,7 +86,15 @@ from chat_workflow.tool_dispatch_guards import (
     unknown_tool_error,
 )
 from chat_workflow.tool_permission_gate import caller_identity, permission_denial
+from chat_workflow.web_search_results import WEB_SEARCH_MAX_RESULTS as _SEARCH_MAX
+from chat_workflow.web_search_results import (
+    cap_entries,
+    format_search_entries,
+    page_text_fallback,
+    parse_search_entries,
+)
 from llc.agent_tools import LLC_TOOL_NAMES, LLC_TOOL_SCHEMAS, LLCToolError, dispatch_llc_tool
+from services.remote_approval import APPROVAL_LIFETIME_SECONDS, APPROVAL_MISMATCH_GRACE_SECONDS
 from services.remote_approval_sender import mirror_approval_request
 from tools.code_interpreter import CODE_INTERPRETER_SCHEMA
 from tools.tool_records import permission_value_for, tool_names_in_category
@@ -441,62 +451,30 @@ WAIT_FOR_SELECTOR_SCHEMA: dict = {
 # of inventing a CSS selector — the index below is resolved to a concrete
 # element server-side (autobot-browser-worker/element-index.js).
 #
-# `expected_element_count` (optional, from a prior browser_state's
-# `element_count`) is the stale-index guard: if the live element count no
-# longer matches, the worker rejects the call instead of silently acting on
-# whatever now sits at that index (review #11538 MINOR 3).
-_EXPECTED_ELEMENT_COUNT_FIELD = {
-    "type": "integer",
-    "description": (
-        "Optional: element_count from the browser_state call this index was chosen against. "
-        "If the live page's element count no longer matches, the action is rejected instead of "
-        "silently acting on the wrong element — re-fetch browser_state and retry."
-    ),
-}
+# Issue #23348: an index is a position, not an identity, so every call also carries the element's `role` and `name`
+# (from the browser_state menu) and the menu's `expected_element_count`, all REQUIRED. They are params, so the
+# approval card shows them and `shown_call_fingerprint` binds them; the worker refuses on any mismatch.
+# One declaration: autobot_shared/browser/index_binding.py.
+_INDEX_TIMEOUT_FIELD = {"type": "integer", "description": "Timeout in milliseconds", "default": 10000}
 
-CLICK_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Click an interactive element by its numbered index from the page's element menu.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "timeout": {"type": "integer", "description": "Timeout in milliseconds", "default": 10000},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index"],
-}
+CLICK_INDEX_SCHEMA: dict = index_tool_schema(
+    "Click an interactive element by its numbered index from the page's element menu.",
+    {"timeout": _INDEX_TIMEOUT_FIELD},
+)
 
-FILL_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Fill an interactive element by its numbered index from the page's element menu.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "value": {"type": "string", "description": "Value to fill into the element."},
-        "timeout": {"type": "integer", "description": "Timeout in milliseconds", "default": 10000},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index", "value"],
-}
+FILL_INDEX_SCHEMA: dict = index_tool_schema(
+    "Fill an interactive element by its numbered index from the page's element menu.",
+    {"value": {"type": "string", "description": "Value to fill into the element."}, "timeout": _INDEX_TIMEOUT_FIELD},
+    ["value"],
+)
 
-SELECT_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Select a dropdown option on an element identified by its numbered index.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "value": {"type": "string", "description": "Value to select."},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index", "value"],
-}
+SELECT_INDEX_SCHEMA: dict = index_tool_schema(
+    "Select a dropdown option on an element identified by its numbered index.",
+    {"value": {"type": "string", "description": "Value to select."}},
+    ["value"],
+)
 
-HOVER_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Hover over an interactive element by its numbered index.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index"],
-}
+HOVER_INDEX_SCHEMA: dict = index_tool_schema("Hover over an interactive element by its numbered index.")
 
 BROWSER_STATE_SCHEMA: dict = {
     "type": "object",
@@ -1349,8 +1327,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             force_approval=force_approval,
             person_approved=person_approved,
         )
-
-        return result
+        return {**result, COMMAND_APPROVED_KEY: person_approved}  # the record of the run says who approved it (#22018)
 
     async def _persist_approval_request(
         self, approval_msg: WorkflowMessage, session_id: str, terminal_session_id: str
@@ -1388,13 +1365,12 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         command: str,
         last_command: dict[str, Any],
         elapsed_time: float,
-        max_wait_time: float,
     ) -> tuple | None:
         """Check for command mismatch in history. Issue #620."""
         if last_command.get("command") == command:
             return None  # Command matched, continue processing
 
-        if elapsed_time > max_wait_time - 3590:
+        if elapsed_time > APPROVAL_MISMATCH_GRACE_SECONDS:
             logger.warning(
                 "Timeout: pending_approval is None but command not found. "
                 "Expected: '%s', Last: '%s'. Breaking after %.1fs.",
@@ -1430,7 +1406,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             return self._check_empty_command_history(elapsed_time)
 
         last_command = command_history[-1]
-        mismatch_result = self._check_command_mismatch(command, last_command, elapsed_time, max_wait_time)
+        mismatch_result = self._check_command_mismatch(command, last_command, elapsed_time)
         if mismatch_result is not None:
             return mismatch_result
 
@@ -1494,7 +1470,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         self,
         terminal_session_id: str,
         command: str,
-        max_wait_time: int = 3600,
+        max_wait_time: int = APPROVAL_LIFETIME_SECONDS,
         poll_interval: float = 0.5,
         command_id: str | None = None,
     ):
@@ -1792,7 +1768,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             WorkflowMessage for interpretation
             Tuple of (exec_result, additional_text) as final item
         """
-        exec_result = _create_execution_result(command, host, result, approved=False)
+        exec_result = _create_execution_result(command, host, result, approved=bool(result.get(COMMAND_APPROVED_KEY)))
 
         interpretation = ""
         async for msg in self._interpret_command_results(
@@ -2370,7 +2346,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         params = tool_call.get("params", {})
         query = params.get("query", "").strip()
         fetch_full: bool = bool(params.get("fetch_full", False))
-        max_pages: int = min(max(int(params.get("max_pages", 5)), 1), 10)
+        max_pages: int = min(max(int(params.get("max_pages", _SEARCH_MAX)), 1), 10)
         description = tool_call.get("description", f"Web search: {query}")
 
         if not query:
@@ -2779,7 +2755,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         text = extract_page(html_content, IngestProfile.DOCUMENT, base_url=url or "").text
         return await self._answer_goal_from_markdown(text, url, goal)
 
-    async def _execute_web_search(self, query: str, max_pages: int = 5, session_id: str = "") -> str:
+    async def _execute_web_search(self, query: str, max_pages: int = _SEARCH_MAX, session_id: str = "") -> str:
         """Run a web search and return formatted results. Issue #2306.
 
         Tries the existing Playwright search service first (structured results),
@@ -2798,10 +2774,10 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             if result:
                 return result
         except Exception as e:
-            logger.debug("[Issue #2306] Playwright search unavailable: %s", e)
+            logger.warning("web_search path=playwright-text failed: %s", e)
 
         # Fallback: browser VM with DuckDuckGo HTML
-        return await self._web_search_final_fallback(query, session_id)
+        return await self._web_search_final_fallback(query, session_id, max_pages)
 
     async def _execute_web_search_full(self, query: str, max_pages: int, session_id: str = "") -> str:
         """Search + full-page fetch mode. Issue #7404.
@@ -2821,7 +2797,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         """
         entries = await self._web_search_structured_entries(query, max_pages)
         if not entries:
-            return await self._web_search_final_fallback(query, session_id)
+            return await self._web_search_final_fallback(query, session_id, max_pages)
         enriched = await _fetch_pages_concurrent(entries, max_pages)
         return _format_full_search_results(query, enriched)
 
@@ -2836,29 +2812,35 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         provider_entries = await self._web_search_via_registry(query, max_pages)
         if provider_entries:
             return provider_entries
+        started = time.monotonic()
         try:
             from services.playwright_service import search_web_embedded
 
             result = await search_web_embedded(query, max_results=max_pages)
-            if not result.get("success", False):
-                return []
-            return result.get("results", [])[:max_pages]
+            entries = result.get("results", [])[:max_pages] if result.get("success", False) else []
+            if not entries:
+                reason = result.get("error") or "0 entries"
+                logger.warning("web_search path=playwright failed: %s (%.1fs)", reason, time.monotonic() - started)
+            return entries
         except Exception as exc:
-            logger.debug("[Issue #7404] Playwright structured search unavailable: %s", exc)
+            logger.warning("web_search path=playwright failed: %s (%.1fs)", exc, time.monotonic() - started)
             return []
 
     async def _web_search_via_registry(self, query: str, max_pages: int) -> list[dict]:
         """Search via the provider registry. Returns [] when none configured. #9022/#9023."""
+        started = time.monotonic()
         try:
             from agent_loop.search import registry_search
 
             results = await registry_search(query, count=max_pages)
+            if not results:
+                logger.info("web_search path=registry: 0 entries (%.1fs)", time.monotonic() - started)
             return [r.to_dict() for r in results]
         except Exception as exc:
-            logger.debug("[#9022/#9023] Search provider registry unavailable: %s", exc)
+            logger.warning("web_search path=registry failed: %s (%.1fs)", exc, time.monotonic() - started)
             return []
 
-    async def _web_search_via_playwright(self, query: str, max_results: int = 5) -> str:
+    async def _web_search_via_playwright(self, query: str, max_results: int = _SEARCH_MAX) -> str:
         """Search via the provider registry / Playwright service. Issue #2306.
 
         ``max_results`` (#7479): caller-requested result count. Now sourced from
@@ -2870,15 +2852,9 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         if not entries:
             return ""
 
-        lines = [f'Web search results for "{query}":\n']
-        for i, entry in enumerate(entries[:max_results], 1):
-            title = entry.get("title", "No title")
-            url = entry.get("url", "")
-            snippet = entry.get("snippet", entry.get("description", ""))
-            lines.append(f"{i}. **{title}**\n   {url}\n   {snippet}\n")
-        return "\n".join(lines)
+        return format_search_entries(query, entries, max_results)
 
-    async def _web_search_final_fallback(self, query: str, session_id: str = "") -> str:
+    async def _web_search_final_fallback(self, query: str, session_id: str = "", max_pages: int = _SEARCH_MAX) -> str:
         """Browser-VM last resort with actionable guidance instead of silence (#11665).
 
         When the registry and Playwright yielded nothing and even the browser
@@ -2887,49 +2863,31 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         configuration that unlocks topic search.
         """
         try:
-            result = await self._web_search_via_browser_vm(query, session_id)
+            result = await self._web_search_via_browser_vm(query, session_id, max_pages)
             if result:
                 return result
         except Exception as exc:
-            logger.debug("[#11665] Browser VM search fallback unavailable: %s", exc)
+            logger.warning("web_search path=browser-vm failed: %s", exc)
         return _search_unavailable_message(query)
 
-    async def _web_search_via_browser_vm(self, query: str, session_id: str = "") -> str:
-        """Fallback: search via browser VM DuckDuckGo HTML page. Issue #2306."""
-        from urllib.parse import (  # stdlib — lazy to match surrounding pattern
-            quote_plus,
-        )
+    async def _web_search_via_browser_vm(self, query: str, session_id: str = "", max_pages: int = _SEARCH_MAX) -> str:
+        """Fallback: browser VM DuckDuckGo HTML page; entries, else flagged page text. #2306, #23512."""
+        from urllib.parse import quote_plus  # stdlib — lazy to match surrounding pattern
 
-        from api.browser_mcp import (  # lazy to avoid circular import
-            DEFAULT_BROWSER_SESSION_ID,
-            send_to_browser_vm,
-        )
+        from api.browser_mcp import DEFAULT_BROWSER_SESSION_ID, send_to_browser_vm  # lazy: circular import
 
         search_url = f"https://html.duckduckgo.com/html/?q={quote_plus(query)}"
         # #11539: route through this conversation's isolated browser context.
         vm_session_id = session_id or DEFAULT_BROWSER_SESSION_ID
-
         nav_result = await send_to_browser_vm("navigate", {"url": search_url}, session_id=vm_session_id)
         if not nav_result.get("success", True):
             raise RuntimeError(f"Failed to navigate to search page: {nav_result.get('error', 'unknown')}")
 
-        # Try results div first, then fall back to body
-        for selector in ("div.results", "body"):
-            text_result = await send_to_browser_vm(
-                "get_text",
-                {"selector": selector},
-                session_id=vm_session_id,
-            )
-            inner = text_result.get("result", text_result)
-            raw_text = inner.get("text", "")
-            if raw_text:
-                max_len = 3000
-                truncated = raw_text[:max_len]
-                if len(raw_text) > max_len:
-                    truncated += "\n\n... [results truncated]"
-                return f'Web search results for "{query}":\n\n{truncated}'
-
-        return f"No search results found for: {query}"
+        html_content, _ = await self._capture_live_page_snapshot(vm_session_id)
+        capped = cap_entries(parse_search_entries(html_content, max_pages))
+        if capped:
+            return format_search_entries(query, capped, max_pages)
+        return await page_text_fallback(query, vm_session_id)
 
     def _build_execution_summary(self, execution_results: list[dict[str, Any]]) -> WorkflowMessage:
         """Build execution summary message from results. Issue #620."""

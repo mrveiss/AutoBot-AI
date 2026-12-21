@@ -13,6 +13,7 @@ import pytest
 
 from api import analytics_quality as mod
 from api.codebase_analytics.endpoints import shared
+from tests.fixtures.paged_collection import PagedCollection
 
 #: Not about one source: the remediation loop's own history (written with no source).
 _NOT_SOURCE_SCOPED = {"/remediation-deltas"}
@@ -108,11 +109,10 @@ async def test_health_history_is_kept_per_source():
 
 @pytest.mark.asyncio
 async def test_the_problem_query_names_the_source():
-    collection = MagicMock()
-    collection.get = AsyncMock(return_value={"metadatas": []})
+    collection = PagedCollection([], is_async=True)  # limit/offset asserted on every get (#23426)
     with patch("api.codebase_analytics.storage.get_code_collection_async", AsyncMock(return_value=collection)):
         await mod._get_problems_from_chromadb(Path("/tmp/p"), "src-1")
-    where = collection.get.await_args_list[0].kwargs["where"]
+    where = collection.calls[0]["where"]
     assert {"source_id": "src-1"} in where["$and"] and {"type": "problem"} in where["$and"]
 
 

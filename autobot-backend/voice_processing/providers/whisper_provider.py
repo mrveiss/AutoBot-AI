@@ -16,9 +16,15 @@ from typing import List, Optional
 from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.logging_manager import get_logger
 from media.audio.decode import decode_audio_bytes
-from media.audio.pipeline import WhisperTranscription, get_whisper_pipeline, transcribe_path, whisper_loadable
+from media.audio.pipeline import (
+    WhisperTranscription,
+    get_whisper_pipeline,
+    transcribe_path,
+    whisper_dependency_failed,
+    whisper_loadable,
+)
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
-from voice_processing.providers import SpeechProvider, TranscriptSegment
+from voice_processing.providers import AUTO_LANGUAGE, ProviderUnavailable, SpeechProvider, TranscriptSegment
 from voice_processing.providers.generic_provider import GENERIC_LANGUAGES
 
 logger = get_logger(__name__)
@@ -71,11 +77,14 @@ class WhisperProvider(SpeechProvider):
         The model load and the inference both run in a worker thread, so a caller's
         ``asyncio.wait_for`` can time out instead of being stuck behind them.
         """
-        return await asyncio.to_thread(self._transcribe_blocking, audio_path, language or "")
+        hint = "" if language == AUTO_LANGUAGE else (language or "")  # #22302: auto = no hint, Whisper detects
+        return await asyncio.to_thread(self._transcribe_blocking, audio_path, hint)
 
     def _transcribe_blocking(self, audio_path: str, language: str) -> List[TranscriptSegment]:
         """Load (first use) and run Whisper with ``return_timestamps=True`` (any length)."""
         pipe = get_whisper_pipeline()
+        if pipe is None and whisper_dependency_failed():
+            raise ProviderUnavailable("Whisper's transformers dependency failed to import")
         if pipe is None:
             raise WhisperUnavailableError("Whisper pipeline could not be loaded")
         result = transcribe_path(pipe, audio_path, language=language, timestamps=True)

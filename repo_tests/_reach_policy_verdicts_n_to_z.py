@@ -63,15 +63,15 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "Workflow files are a subset of tracked YAML; compose, ansible and filter files grow at "
         "their own rate, so a share of all YAML would sink with nothing wrong.",
     ),
-    "provider-key-env-read-scan": (
-        ABSOLUTE,
-        "SUBSET_DRIFTS",
-        "Non-test source is a subset of tracked .py under three roots; the test-file share drifts.",
-    ),
     "parse-cache-direct-parse-scan": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
         "Guard modules under repo_tests are a subset of tracked .py; the guard share of the tree drifts.",
+    ),
+    "ollama-single-payload-builder-23416-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test modules outside the builder and URL home are a subset of tracked Python under five roots.",
     ),
     "one-internal-api-key-reader-scan": (
         ABSOLUTE,
@@ -97,6 +97,18 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         ABSOLUTE,
         "SUBSET_DRIFTS",
         "All tracked Python under seven roots, against all tracked Python in the repository.",
+    ),
+    "root-constant-depth-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test Python under six roots (test filenames left out; tests/ and testkit/ helpers stay in), "
+        "against all tracked Python.",
+    ),
+    "root-unswallowed-handler-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test Python under six roots (test filenames left out), against all tracked Python; the test share "
+        "and the other roots grow at their own rate.",
     ),
     "optimization-taxonomy-scan": (
         ABSOLUTE,
@@ -228,6 +240,12 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         ABSOLUTE,
         "SUBSET_DRIFTS",
         "Backend Python with tests excluded, against all tracked Python.",
+    ),
+    "no-literal-chat-num-ctx": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test Python under five named component roots, a subset of all tracked Python (#23217); the test share "
+        "grows at its own rate, so a share of all tracked Python would sink with nothing wrong.",
     ),
     "npm-audit-workspace-coverage": (ABSOLUTE, "FIXED_INVENTORY", "Workspaces, not files; a named, single-digit set."),
     "one-claim-registry": (ABSOLUTE, "SUBSET_DRIFTS", "Python under five named trees, against all tracked Python."),
@@ -373,5 +391,25 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Tracked non-test .py, a subset of tracked Python; the test share grows at its own rate, so a "
         "share of all Python would sink with nothing wrong.",
+    ),
+    "hook-dispatch-sites-23162": (
+        ABSOLUTE,
+        "NOT_PATHS",
+        "call_hook dispatch sites (file:line), not files; no file enumeration counts them (#23162).",
+    ),
+    "hook-subscriber-sites-23162": (
+        ABSOLUTE,
+        "NOT_PATHS",
+        "register_hook subscriber sites (file:line), not files; no file enumeration counts them (#23162).",
+    ),
+    "probe-singleton-peek-only-23426": (
+        ABSOLUTE,
+        "NOT_PATHS",
+        "Probe registration call sites (file:line), not files; no file enumeration counts them (#23426).",
+    ),
+    "chroma-get-bounded-23426": (
+        ABSOLUTE,
+        "NOT_PATHS",
+        "Collection get call sites (file:line), not files; no file enumeration counts them (#23426).",
     ),
 }

@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -104,6 +104,62 @@ register_env_var(
         default=0.25,
         description=(
             "How often the worker waiting for a live chat turn re-reads the interpretation ownership key (#21202)."
+        ),
+        component="approvals",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_APPROVAL_POLL_MAX_WAIT_SECONDS",
+        type=int,
+        default=3600,
+        description=(
+            "How long the in-app approval gate waits for a decision before denying. A remote "
+            "approval reply is correlatable for no longer than this (#14677)."
+        ),
+        component="approvals",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_APPROVAL_MISMATCH_GRACE_SECONDS",
+        type=int,
+        default=10,
+        description=(
+            "Seconds the in-app approval gate waits for a command missing from the terminal history "
+            "to appear before giving the approval up as mismatched."
+        ),
+        component="approvals",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SLACK_IDENTITY_TTL_SECONDS",
+        type=int,
+        default=300,
+        description=(
+            "How long a verified Slack identity (the user id Slack's auth.test returns for a person's own "
+            "stored user token) is cached before Slack is asked again. Each use of a Slack remote approval "
+            "target re-confirms its sender through that cache, so a token revoked at Slack stops admitting "
+            "that person, and the target is dropped, within this many seconds. Deleting or rotating the "
+            "stored secret takes effect at once, not after this delay (#23307)."
+        ),
+        component="approvals",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SLACK_AUTH_TEST_TIMEOUT_SECONDS",
+        type=float,
+        default=15.0,
+        description=(
+            "How long one Slack auth.test call (verifying a person's stored user token for a remote approval "
+            "target) may take before Slack counts as unreachable. An unreachable Slack keeps an existing target "
+            "and refuses a new registration with a retryable error (#23307)."
         ),
         component="approvals",
     )

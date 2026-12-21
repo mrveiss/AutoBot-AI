@@ -56,7 +56,7 @@ async def test_service_availability():
 
     # Language detection degrades to None for a missing audio file.
     result = await detect_audio_language(audio_path="/nonexistent/sample_lv.wav", filename_hint="sample_lv.wav")
-    assert result in ["lv", "en", None]
+    assert result is None  # #22302: a missing file has no decision (DetectedLanguage otherwise)
 
 
 @pytest.mark.asyncio

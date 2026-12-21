@@ -539,8 +539,8 @@
     "voice": {
       "title": "Bate-papo por voz",
       "conversationMode": "Modo de conversa",
-      "walkieTalkie": "Walkietalkie",
-      "handsFree": "Viva-voz",
+      "walkieTalkie": "Intercomunicador",
+      "handsFree": "Mãos livres",
       "connected": "Conectado",
       "disconnected": "Desconectado",
       "languageLabel": "Idioma de voz",
@@ -567,7 +567,10 @@
       "hintResponding": "O AutoBot está respondendo...",
       "hintRespondingShort": "Respondendo...",
       "hintAutoStart": "A escuta começará automaticamente",
-      "hintTapToSpeak": "Toque para falar"
+      "hintTapToSpeak": "Toque para falar",
+      "fullDuplex": "Duplex completo",
+      "micRequired": "O acesso ao microfone é necessário para o modo “{mode}”.",
+      "micUnavailable": "O acesso ao microfone não está disponível para o modo “{mode}”. Seu navegador exige um certificado HTTPS confiável. Solução: instale o certificado da CA do AutoBot como raiz confiável ou, no Chrome/Edge, abra chrome://flags/#unsafely-treat-insecure-origin-as-secure e adicione {origin}."
     },
     "typing": {
       "aiAssistant": "Assistente de IA",
@@ -598,7 +601,8 @@
       "sendFailed": "Não foi possível enviar a mensagem: {error}",
       "sendFailedAfterRetries": "Não foi possível enviar a mensagem após {attempts} tentativas: {error}. Verifique sua conexão e tente novamente.",
       "invalidFormatDetail": "Formato de mensagem inválido: {error}. Verifique sua entrada e tente novamente.",
-      "networkFailedRetry": "Falha na conexão de rede. Verifique sua conexão com a internet e tente novamente."
+      "networkFailedRetry": "Falha na conexão de rede. Verifique sua conexão com a internet e tente novamente.",
+      "otherCompany": "Este chat pertence a outra empresa e foi fechado. Mude para essa empresa para abri-lo."
     },
     "tabs": {
       "chat": "Conversa",
@@ -780,6 +784,21 @@
     "speech": {
       "url": "um link",
       "path": "um caminho de arquivo"
+    },
+    "errors": {
+      "inUse": "Esta voz está a ser usada numa síntese neste momento. Tente eliminá-la novamente daqui a pouco.",
+      "consentRequired": "Clonar uma voz exige o consentimento de quem fala. Confirme que é a sua própria voz ou informe o nome da pessoa que concordou."
+    },
+    "micProcessing": {
+      "label": "Limpar o áudio do microfone",
+      "hint": "Cancelamento de eco, supressão de ruído e ganho automático, para que a voz do assistente nos seus alto-falantes não seja ouvida como a sua. Desative com fones de ouvido ou um microfone de estúdio."
+    },
+    "consent": {
+      "title": "Consentimento de quem fala",
+      "self": "Esta é a minha própria voz",
+      "speakerLabel": "Nome da pessoa que concordou com a clonagem da voz",
+      "hint": "Uma voz só é clonada com o consentimento de quem fala. Sua declaração fica guardada com a voz.",
+      "notRecorded": "Consentimento não registrado"
     }
   },
   "analytics": {
@@ -3785,10 +3804,12 @@
       "goalsUnit": "{count} objetivos",
       "workItemsUnit": "{count} itens de trabalho",
       "kbCollectionsUnit": "{count} coleções de conhecimento",
-      "createFailed": "Falha ao criar a empresa"
+      "createFailed": "Falha ao criar a empresa",
+      "tooLarge": "Os dados da empresa são grandes demais para enviar. Encurte a missão e tente novamente."
     },
     "ceoChat": {
-      "selectCompany": "Selecione uma empresa para ver os tópicos."
+      "selectCompany": "Selecione uma empresa para ver os tópicos.",
+      "sessionTitle": "Chat do CEO · {company}"
     },
     "dashboard": {
       "title": "Painel da empresa",
@@ -4514,6 +4535,30 @@
         "by_hand": "Manual"
       },
       "gate": {
+        "blockers": {
+          "g1_handoffs_mismatch": "As passagens não coincidem: têm de ser exatamente as ligações entre faixas",
+          "g2_step_no_metric": "O passo «{step_key}» não tem métrica",
+          "g2_no_one_number": "O proprietário não escolheu um número com valor de partida",
+          "g3_no_one_number": "Nenhum número, logo não há passo escolhido para detalhar",
+          "g3_no_current_sub_step": "O passo «{step_key}» não tem subpasso atual",
+          "g3_no_proposed_sub_step": "O passo «{step_key}» não tem subpasso proposto",
+          "g3_replaces_not_current": "O subpasso «{sub_step}» substitui «{replaced}», que não é atual",
+          "g4_no_one_number": "Nenhum número, logo não há passo escolhido para etiquetar",
+          "g4_sub_step_no_label": "O subpasso proposto «{sub_step}» não tem etiqueta",
+          "g4_edge_case_no_handling": "O caso extremo «{edge_case}» não tem tratamento",
+          "g5_by_hand_not_acknowledged": "O proprietário não confirmou os subpassos «À mão»",
+          "g5_ai_sub_step_no_policy": "O subpasso de IA «{sub_step}» não está coberto por uma política de aprovação workflow_gate",
+          "g6_no_preview": "Ainda não existe pré-visualização da conversão: peça uma",
+          "g6_preview_stale": "A pré-visualização está desatualizada: peça uma nova",
+          "g6_preview_mismatch": "A pré-visualização aprovada já não corresponde a esta empresa: peça e aprove uma nova",
+          "g6_not_a_process_node": "O subpasso {label} «{sub_step}» não é um nó de processo",
+          "g6_by_hand_unplaced": "O subpasso «À mão» «{sub_step}» não é um nó atribuído a uma pessoa nem está documentado",
+          "g6_by_hand_agent_executed": "O subpasso «À mão» «{sub_step}» não pode ser executado por um agente",
+          "g6_handoff_no_treatment": "A passagem «{handoff}» não tem tratamento",
+          "g6_edge_case_no_treatment": "O caso extremo «{edge_case}» não tem tratamento",
+          "g7_not_approved": "Um proprietário ou administrador não aprovou esta pré-visualização",
+          "converted_not_committed": "A conversão não foi confirmada"
+        },
         "missing": "Ainda falta",
         "title": "Pronto para criar?",
         "unknown": "Outra verificação",
@@ -4827,6 +4872,9 @@
   "chat.modelPicker.label": "Modelo",
   "chat.modelPicker.auto": "Automático (modelo padrão)",
   "chat.modelPicker.title": "Escolha o modelo e o provedor para esta conversa",
+  "chat.modelPicker.unavailable": "indisponível",
+  "chat.modelPicker.error": "Lista de modelos indisponível",
+  "chat.modelPicker.notApplied": "A sua escolha de modelo não é aplicada — não foi possível carregar a lista de modelos; as mensagens usam o modelo predefinido.",
   "budgetPolicies": {
     "title": "Políticas de orçamento",
     "subtitle": "Gerencie limites de gastos e regras de pausa automática para agentes",
@@ -5338,5 +5386,10 @@
     "spoken": "Falado:",
     "speakToInteractWith": "Fale e ouça a leitura em voz alta",
     "voiceId": "ID da voz"
+  },
+  "sandboxFileTree": {
+    "label": "Árvore de arquivos do sandbox",
+    "empty": "O sandbox está vazio",
+    "loading": "Carregando…"
   }
 }

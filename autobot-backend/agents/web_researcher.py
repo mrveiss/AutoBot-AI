@@ -24,8 +24,10 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel
 
+from agents.browser.captcha_page_actions import inject_recaptcha_token
 from agents.browser_fingerprint import BrowserFingerprint
 from autobot_shared.circuit_breaker import CircuitBreaker, CircuitBreakerConfig
+from autobot_shared.env_utils import parse_int_or_default
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter as _SharedRateLimiter
 from autobot_shared.url_safety import host_matches
@@ -262,7 +264,6 @@ class WebResearcher:
         # the retired local RateLimiter's per-instance semantics exactly.
         self._rl_key = f"researcher:{id(self)}"
         self.rate_limiter = _SharedRateLimiter(scope_prefix="web_researcher")
-
         # Cache (TTL-based)
         self._cache: Dict[str, Dict[str, Any]] = {}
         self._cache_ttl = self.config.get("cache_ttl", 3600)
@@ -277,7 +278,7 @@ class WebResearcher:
         self.enabled = self.config.get("enabled", False)
         self.timeout_seconds = self.config.get("timeout_seconds", 30)
         self.max_results_default = self.config.get("max_results", 5)
-        self._rl_max_requests = self.config.get("rate_limit_requests", 5)
+        self._rl_max_requests = max(1, parse_int_or_default("rate_limit", self.config.get("rate_limit_requests"), 5))
         self._rl_window_seconds = self.config.get("rate_limit_window", 60)
 
     # -------------------------------------------------------------------
@@ -650,8 +651,7 @@ class WebResearcher:
         solution = await self.captcha_solver.solve_recaptcha(site_key, page.url)
         if not solution:
             return False
-        await page.evaluate("document.getElementById('g-recaptcha-response')" f'.innerHTML="{solution}";')
-        await page.evaluate("if(window.captchaCallback) window.captchaCallback();")
+        await inject_recaptcha_token(page, solution)
         await page.wait_for_timeout(2000)
         return True
 

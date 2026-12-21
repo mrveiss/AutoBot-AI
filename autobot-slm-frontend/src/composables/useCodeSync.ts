@@ -27,6 +27,7 @@ import { useRoles, type Role, type RoleSyncResult } from './useRoles'
 import { formatCommitHash } from '@/utils/commitHashUtils'
 import slmApiClient from '@/utils/ApiClient'
 import type { components } from '@/types/generated/api'
+import type { UpdateInfo } from '@/types/slm'
 
 // =============================================================================
 // Type Definitions
@@ -37,11 +38,8 @@ import type { components } from '@/types/generated/api'
 // backend SLM_ROLES set used for self-identification.
 const SLM_ROLE_NAMES = ['slm-backend', 'slm-frontend', 'slm-database', 'slm-monitoring']
 
-export interface CodeSyncStatus {
-  latest_version: string | null
-  local_version: string | null
+export interface CodeSyncStatus extends UpdateInfo {
   last_fetch: string | null
-  has_update: boolean
   outdated_nodes: number
   total_nodes: number
 }

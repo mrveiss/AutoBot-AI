@@ -30,6 +30,11 @@ _ON_HOST = "runner.environment == 'self-hosted'"
 _OFF_HOST = "runner.environment != 'self-hosted'"
 # Literal globs on purpose: the tree sweep reads these two and no other (the only workflow and action YAML that
 # carries a cache step), and `repo_tests/_glob_declared_uncovered.py` can only record a read it can see (#22948).
+# #22975: no GitHub cache upload from the pool, so setup-python/setup-node take `cache:` on hosted runners only; on
+# the pool pip/npm reuse their own download cache on the host disk (it persists between jobs there). Both spellings are
+# the same "hosted pip cache" site; any other value (or none) is not.
+_HOSTED_ONLY_PIP = "${{ runner.environment != 'self-hosted' && 'pip' || '' }}"
+_PIP_CACHE_VALUES = ("pip", _HOSTED_ONLY_PIP)
 _YAML_FILES = sorted([*_ROOT.glob(".github/workflows/*.yml"), *_ROOT.glob(".github/actions/*/action.yml")])
 
 
@@ -66,7 +71,7 @@ def _uses(step: dict, prefix: str) -> bool:
 def _pip_cached(steps: list) -> bool:
     """A hosted pip download cache: setup-python with cache pip, or setup-python-ci left at its default."""
     for step in steps:
-        if _uses(step, "actions/setup-python@") and step.get("with", {}).get("cache") == "pip":
+        if _uses(step, "actions/setup-python@") and step.get("with", {}).get("cache") in _PIP_CACHE_VALUES:
             return True
         if _uses(step, "./.github/actions/setup-python-ci"):
             if step.get("with", {}).get("pip-cache") != "false":
@@ -126,6 +131,7 @@ def test_the_converted_jobs_are_exactly_the_expected_ones() -> None:
         "_gate-startup-import-smoke.yml": 1,
         "company-os-workflow-e2e.yml": 1,
         "import-hermeticity-sweep.yml": 1,
+        "cache-warm.yml": 1,  # #23497: warms the venv caches from main
     }
 
 
@@ -186,7 +192,10 @@ def test_the_autofix_action_uses_the_venv_cache_not_a_pip_directory() -> None:
 def test_the_shared_python_action_caches_pip_on_hosted_and_uses_the_host_cache() -> None:
     steps = _steps(".github/actions/setup-python-ci/action.yml")
     (hosted,) = [s for s in steps if _uses(s, "actions/setup-python@")]
-    assert hosted["with"]["cache"] == "${{ inputs.pip-cache == 'true' && 'pip' || '' }}"
+    assert (
+        hosted["with"]["cache"]
+        == "${{ inputs.pip-cache == 'true' && runner.environment != 'self-hosted' && 'pip' || '' }}"
+    )
     host = _step(steps, "Host pip download cache (self-hosted)")
     assert host["if"] == _ON_HOST and "host_venv_cache.sh" in host["run"] and "pip-cache" in host["run"]
 
@@ -198,9 +207,19 @@ def test_the_suite_can_skip_the_system_packages() -> None:
     assert "SYSTEM_PACKAGES:-true" in apt["run"]
 
 
+_APT_KEY_ACTION = ".github/actions/apt-archive-key/action.yml"  # the one computation of the key (#23497)
+
+
+def _apt_key_run() -> str:
+    """The script that computes the apt archive key; ci.yml and cache-warm.yml both call its action."""
+    (step,) = _steps(_APT_KEY_ACTION)
+    return step["run"]
+
+
 def test_the_apt_archive_key_is_content_addressed_and_saves_nothing_on_a_hit() -> None:
     steps = _steps(".github/workflows/ci.yml", "provision-packages")
-    image = _step(steps, "Runner image for the apt cache key (#19308)")
+    image = {"run": _apt_key_run()}
+    assert _step(steps, "Runner image for the apt cache key (#19308)")["uses"] == "./.github/actions/apt-archive-key"
     restore = _step(steps, "Restore the apt archive cache (#18102)")
     save = _step(steps, "Save the apt archive cache (#18102)")
     stage = _step(steps, "Stage the apt archive for the cache (#18102)")
@@ -223,8 +242,7 @@ def test_the_apt_key_hashes_the_install_lines_and_nothing_else_in_the_action() -
     lines = _APT_LINES.findall(text)
     assert len(lines) >= 4, "the population (apt-get install lines) must not read as empty"
     assert all("ffmpeg" in line or "tesseract-ocr" in line for line in lines)
-    steps = _steps(".github/workflows/ci.yml", "provision-packages")
-    run = _step(steps, "Runner image for the apt cache key (#19308)")["run"]
+    run = _apt_key_run()
     assert "grep -ohE 'apt-get install -y[^\\\\]*' \"$suite\"" in run
     assert "setup-python-suite/action.yml" in run
 
@@ -364,8 +382,9 @@ def test_a_trusted_run_publishes_and_the_host_pip_cache_serves_every_build() -> 
         if _on_venv_cache([step])
     ]
     assert len(callers) == 2, "the two self-hosted callers of the suite"
-    for step in callers:
-        assert step["with"]["trusted"] == "${{ needs.changes.outputs.heavy_runner }}"
+    # #23081: each publishes only when its own route entry put it on the pool.
+    trust = [step["with"]["trusted"] for step in callers]
+    assert trust == ["${{ matrix.pool }}", "${{ matrix.pool }}"]
     # The lookup runs before the install on the host and exports PIP_CACHE_DIR, so a miss reuses downloaded wheels.
     names = [s.get("id") or s.get("name") for s in steps]
     assert names.index("host-venv") < names.index("Install Python dependencies")

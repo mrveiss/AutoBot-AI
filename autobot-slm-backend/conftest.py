@@ -23,317 +23,49 @@ needed for modules that those test files import directly.
 Issue: #3499
 """
 
-import ast
-import importlib
-
 # #19878: the class every module stub is built from; loaded by path (`tests/` is not a package root).
 import importlib.util as _ilu  # noqa: E402
 import sys
-import types
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
 
-_ms_spec = _ilu.spec_from_file_location("_slm_module_stub", Path(__file__).parent / "tests" / "_module_stub.py")
-_ms_mod = _ilu.module_from_spec(_ms_spec)
-_ms_spec.loader.exec_module(_ms_mod)
-sys.modules["_slm_module_stub"] = _ms_mod
+from testkit.module_stubs import StubSet  # noqa: E402
+
+#: Every ``sys.modules`` key this file writes at import goes through it, so the session end takes them back out.
+_STUBS = StubSet()
+
+
+def pytest_unconfigure(config) -> None:
+    """Take back every module this file installed, so none outlives the session that needed it."""
+    _STUBS.restore()
+
+
+_ms_mod = _STUBS.real_load("_slm_module_stub", Path(__file__).parent / "tests" / "_module_stub.py")
 ModuleStub = _ms_mod.ModuleStub
 
-# ---------------------------------------------------------------------------
-# Hollow api package — prevents api/__init__.py from executing
-# ---------------------------------------------------------------------------
 _SLM_ROOT = Path(__file__).resolve().parent
 
-#: name -> the object THIS file put in ``sys.modules``; see the lifetime
-#: manager at the foot of this file (#16069).
-_INSTALLED_STUBS: dict = {}
 
-_API_DIR = str(Path(__file__).parent / "api")
+def _load_sibling(name: str, path: Path):
+    """Load the sibling file *path* as module *name* and return it (registered before it runs).
 
-_api_mod = types.ModuleType("api")
-_api_mod.__path__ = [_API_DIR]  # type: ignore[assignment]
-_api_mod.__package__ = "api"
-_api_mod.__spec__ = None  # type: ignore[assignment]
-_api_was_absent = "api" not in sys.modules
-sys.modules.setdefault("api", _api_mod)
-if _api_was_absent:
-    _INSTALLED_STUBS["api"] = _api_mod
-
-
-# ---------------------------------------------------------------------------
-# Warning modules the xdist controller must still be able to import (#13312)
-# ---------------------------------------------------------------------------
-# pytest-xdist rebuilds every worker warning in the CONTROLLER process by
-# importing the warning class's module
-# (xdist.workermanage.unserialize_warning_message).  The controller loads this
-# conftest too, so the stubs above make ``sqlalchemy`` a non-package there and
-# ``import sqlalchemy.exc`` — home of SAWarning — raises ModuleNotFoundError.
-# xdist has no guard for that: the node goes down and the whole session ends in
-# an INTERNALERROR, losing every result.
-#
-# Whether it fires is pure scheduling luck (``--dist loadscope`` hands scopes to
-# whichever worker is free), which is why it stayed latent until the code-sync
-# tests stopped spending ~780s on dead health-poll wait and changed the
-# distribution.  Keep the REAL warning module in sys.modules so the import
-# resolves, while the stub still shadows the package for the tests.
-#
-# This is a whitelist of exactly one: any other warning module under a stubbed
-# package — ``sqlalchemy.orm.exc`` is the obvious next one — still raises the
-# identical ModuleNotFoundError in the controller.  Add it here when a worker
-# starts emitting from it rather than rediscovering the INTERNALERROR.
-_REAL_WARNING_MODULES = ("sqlalchemy.exc",)
-
-
-def _import_real_module(name: str):
-    """Import *name* for real, leaving the surrounding stub tree untouched."""
-    root = name.split(".")[0]
-    saved = {m: mod for m, mod in sys.modules.items() if m == root or m.startswith(f"{root}.")}
-    for stale in saved:
-        del sys.modules[stale]
-    try:
-        return importlib.import_module(name)
-    except Exception:
-        # Deliberately broad: this runs at conftest import, so anything escaping
-        # here (a C-extension load failure, a version guard, an env assertion)
-        # takes the entire session down — strictly worse than skipping the
-        # preload and leaving the original xdist crash possible.
-        return None
-    finally:
-        for m in [m for m in sys.modules if m == root or m.startswith(f"{root}.")]:
-            del sys.modules[m]
-        sys.modules.update(saved)
-
-
-def _preserve_real_warning_modules() -> None:
-    """Re-register the real warning modules on top of the stubbed parents."""
-    for name in _REAL_WARNING_MODULES:
-        real = _import_real_module(name)
-        if real is None:
-            continue
-        sys.modules[name] = real
-        # Bind onto the stub parent too: ``from sqlalchemy.exc import X`` reads
-        # sys.modules while ``patch("sqlalchemy.exc.X")`` resolves via
-        # getattr(sys.modules["sqlalchemy"], "exc").  Without this the two see
-        # different objects — the divergence _stub()'s own docstring (#9780)
-        # exists to prevent.
-        parent, _, child = name.rpartition(".")
-        if parent in sys.modules:
-            setattr(sys.modules[parent], child, real)
-
-
-# ---------------------------------------------------------------------------
-# Helper
-# ---------------------------------------------------------------------------
-
-
-def _stub(name: str) -> MagicMock:
-    """Return (or create) a MagicMock stub for *name* in sys.modules.
-
-    Also binds the stub onto its parent package stub as an attribute so the two
-    ways of reaching a submodule converge on the SAME object (#9780):
-
-    - ``from services.encryption import encrypt_data`` reads
-      ``sys.modules["services.encryption"]``.
-    - ``unittest.mock.patch("services.encryption.encrypt_data")`` resolves the
-      target via ``getattr(sys.modules["services"], "encryption")``.
-
-    Without the parent binding the latter auto-creates a *different* child mock,
-    so ``patch("services.encryption.x")`` silently patches an object the code
-    under test never reads (a false-green / confusing-failure trap). Use
-    ``patch.object(sys.modules["services.encryption"], ...)`` if you must target
-    a stubbed submodule on an older conftest.
+    Loaded by path: this directory is not on ``sys.path`` when pytest configures, so a plain import raises.
     """
-    if name not in sys.modules:
-        # unsafe=True: module stubs must expose arbitrary names, including
-        # ones starting with `assert` (e.g. services.fleet_sync_guard.
-        # assert_no_running_sync) which safe mocks block as typo-protection
-        # and turn into collection-time ImportError (#10023).
-        mod = ModuleStub(unsafe=True)
-        mod.__name__ = name
-        mod.__package__ = name.split(".")[0]
-        mod.__spec__ = None
-        sys.modules[name] = mod
-        _INSTALLED_STUBS[name] = mod  # #16069: so it can be taken back out
-    mod = sys.modules[name]
-    parent_name, _, child = name.rpartition(".")
-    if parent_name and parent_name in sys.modules:
-        setattr(sys.modules[parent_name], child, mod)
-    return mod  # type: ignore[return-value]
+    spec = _ilu.spec_from_file_location(name, path)
+    mod = _ilu.module_from_spec(spec)
+    sys.modules.setdefault(name, mod)
+    spec.loader.exec_module(mod)
+    return mod
 
 
-# ── config ───────────────────────────────────────────────────────────────────
-# Settings() reads /etc/autobot/db-credentials.env at instantiation.
-# ModuleStub: monkeypatch undo of raising=False delattr()s, which a bare MagicMock keeps as "deleted" (#19878).
-_stub("config").settings = ModuleStub()
+#: Every stub THIS file puts in ``sys.modules`` goes in through ``_LIFETIME.install`` so the manager can take it
+#: back out (#16069). Loaded by path: this directory is not on ``sys.path`` when pytest configures.
+_lt_mod = _load_sibling("_slm_stub_lifetime", _SLM_ROOT / "_slm_stub_lifetime.py")
+_LIFETIME = _lt_mod.StubLifetime(_SLM_ROOT)
 
-# ── sqlalchemy ────────────────────────────────────────────────────────────────
-for _m in [
-    "sqlalchemy",
-    "sqlalchemy.ext",
-    "sqlalchemy.ext.asyncio",
-    "sqlalchemy.orm",
-]:
-    _stub(_m)
-
-_preserve_real_warning_modules()
-
-# ── models ────────────────────────────────────────────────────────────────────
-# Both the parent package and each submodule must be in sys.modules so that
-# "from models.database import Foo" resolves without hitting the real package.
-for _m in [
-    "models",
-    "models.database",
-    "models.schemas",
-    "models.self_model",  # #22277: Core tables; api/self_model.py and the store read it
-]:
-    _stub(_m)
-
-# #16025: role_registry.seed_default_roles() now filters each DEFAULT_ROLES
-# entry through `Role.__table__.columns` before writing it. `__table__` is a
-# dunder-shaped name Mock's __getattr__ refuses to auto-vivify (it raises
-# AttributeError rather than fake a magic method it does not implement), so
-# a bare MagicMock cannot even reach that attribute, let alone stand in for
-# it. Set `__table__` directly -- a plain attribute assignment, not a nested
-# get-then-set through the Mock -- to a real object carrying the real Role
-# model's column names, so the filter is exercised against something that
-# behaves like the real table would. Registered under sys.modules (not just
-# a local variable) so test_role_registry.py's own, separately-built Role
-# stub -- it evicts this whole models.database stub and builds a fresh one,
-# see its module docstring -- can reuse the same column set instead of a
-# second literal that can drift from this one.
-_role_columns_mod = types.ModuleType("_role_cols")
-_role_columns_mod.COLUMNS = frozenset(
-    {
-        "id",
-        "name",
-        "display_name",
-        "sync_type",
-        "source_paths",
-        "target_path",
-        "systemd_service",
-        "auto_restart",
-        "health_check_port",
-        "health_check_path",
-        "pre_sync_cmd",
-        "post_sync_cmd",
-        "required",
-        "degraded_without",
-        "ansible_playbook",
-        "created_at",
-        "updated_at",
-    }
-)
-sys.modules["_role_cols"] = _role_columns_mod
-sys.modules["models.database"].Role.__table__ = types.SimpleNamespace(columns=_role_columns_mod.COLUMNS)
-
-# Real-loaded model schemas (#13139, #16281, #15495) live in `testkit/slm_real_models.py`
-# (#21026: split out for the 600-line cap); loaded by path, this dir is not on sys.path.
-_rm_spec = _ilu.spec_from_file_location("_slm_real_models", _SLM_ROOT / "testkit" / "slm_real_models.py")
-_rm_mod = _ilu.module_from_spec(_rm_spec)
-_rm_spec.loader.exec_module(_rm_mod)
-_rm_mod.load_real_model_schemas()
-del _rm_spec, _rm_mod
-
-
-# ── services ──────────────────────────────────────────────────────────────────
-# The services.* modules api/code_sync.py and api/setup_wizard.py import are
-# AST-derived from their sources (#11575, #11794) — a hand-maintained list rots
-# the moment either module gains a new `from services.X import ...` (exactly
-# how #11481 broke, and the same anti-pattern behind the #11461 schema-list
-# rot).  Pattern mirrors the schema-name derivation in
-# tests/api/test_collect_outdated_node_ids.py.  Both files are stubbed because
-# their test modules (tests/api/*, api/setup_wizard_sanitize_test.py,
-# tests/api/test_setup_wizard_node_roles.py) import them at collection time.
-_CODE_SYNC_SERVICE_MODULES: frozenset = frozenset()
-for _src in ("code_sync.py", "setup_wizard.py"):
-    _src_ast = ast.parse((Path(__file__).parent / "api" / _src).read_text(encoding="utf-8"))
-    _CODE_SYNC_SERVICE_MODULES |= {
-        _node.module
-        for _node in ast.walk(_src_ast)
-        if isinstance(_node, ast.ImportFrom) and _node.module and _node.module.startswith("services.")
-    } | {
-        _alias.name
-        for _node in ast.walk(_src_ast)
-        if isinstance(_node, ast.Import)
-        for _alias in _node.names
-        if _alias.name.startswith("services.")
-    }
-del _src_ast
-
-# services.* modules NOT imported by code_sync.py but stubbed for other api/*
-# modules under test.  These have their own consumers and are not exposed to
-# the code_sync rot source above.
-_EXTRA_SERVICE_MODULES = (
-    "services.blue_green",
-    "services.code_status",
-    "services.deployment",
-    "services.encryption",
-    "services.reconciler",
-    "services.replication",
-    "services.replication_jobs",
-    "services.role_registry",
-    "services.service_categorizer",
-    "services.service_orchestrator",
-    "services.service_restart",
-    "services.tls_credentials",
-    "services.vnc_credentials",
-    # #16310: api/full_tree_drift.py imports this at module scope, and
-    # api/code_sync.py imports api/full_tree_drift.py unconditionally at the
-    # bottom of the file to register its route -- so every test collecting
-    # api.code_sync needs services.full_tree_drift resolvable, even though the
-    # AST scan above (which only reads code_sync.py/setup_wizard.py directly)
-    # never sees it. Its own real coroutines are exercised by
-    # tests/services/full_tree_drift_test.py's self-contained real-load
-    # (#16310 review round 10: moved out of services/ itself, see that
-    # file's module docstring), not here.
-    "services.full_tree_drift",
-    # #22277: reconciler.py and api/self_model.py import it at module scope; its own
-    # test real-loads it by path, and its pure decisions are self_model_reconcile.
-    "services.self_model_store",
-)
-
-# #16722: the parent is a hollow package over the real directory, not a MagicMock.
-# In importlib mode pytest imports a test module's parent first and re-imports it
-# from disk when the object in sys.modules has no __path__
-# (_pytest.pathlib._import_module_using_spec), so a bare MagicMock let collecting
-# ANY test under services/ run the real services/__init__.py over it, and the
-# leak guard blamed whichever such test came first. A MagicMock given a __path__
-# is no better: it invents attributes, so Package.setup read a mock
-# pytest_plugins and `from services import x` bound a mock instead of the real
-# submodule. A hollow package -- the shape tests/services/conftest.py already
-# uses -- invents nothing: stubbed children are bound onto it below, and every
-# other submodule imports from its real file.
-if "services" not in sys.modules:
-    _services_pkg = types.ModuleType("services")
-    _services_pkg.__path__ = [str(Path(__file__).parent / "services")]
-    _services_pkg.__package__ = "services"
-    _services_pkg.__spec__ = None
-    sys.modules["services"] = _services_pkg
-    _INSTALLED_STUBS["services"] = _services_pkg  # #16069: not via _stub(), record it here
-
-# Each child stub binds onto the parent as it is created (see _stub docstring).
-for _m in sorted(_CODE_SYNC_SERVICE_MODULES | set(_EXTRA_SERVICE_MODULES)):
-    _stub(_m)
-
-# #22277: every binding the API and the heartbeat path await needs an AsyncMock; a plain MagicMock child is
-# not awaitable. The inventory ack is a response field, so it resolves to None (nothing acknowledged).
-_AWAITED = "apply_heartbeat_extra_data apply_observations revision sweep_stale load_rows load_page"
-for _awaited in _AWAITED.split():
-    setattr(sys.modules["services.self_model_store"], _awaited, AsyncMock())
-sys.modules["services.self_model_store"].acknowledged_inventory_hash = AsyncMock(return_value=None)
-
-# #16712/#16722 (#17133 review): pytest.ini's --import-mode=importlib collects a
-# services/*_test.py file as the dotted module services.<name>, and
-# _pytest.python.Package.setup() reads the parent's xunit-style
-# setUpModule/setup_module/tearDownModule/teardown_module and pytest_plugins.
-# The earlier MagicMock-based stub needed those pinned to None/() by hand,
-# because a MagicMock invents every attribute it is asked for instead of
-# leaving them absent. The hollow types.ModuleType above has neither problem:
-# it genuinely lacks them, exactly like the real (nearly empty)
-# services/__init__.py, so pytest reads "not defined" on its own. Assigning
-# them here would UNDO that -- #17133 CI caught exactly this, via
-# tests/test_services_stub_is_a_package_16722.py asserting the stub carries
-# no invented pytest_plugins.
+#: The stub machinery (the ``_stub`` helper and every stub list) lives in ``testkit/slm_conftest_stubs.py`` (#23141,
+#: split out for the 600-line cap); loaded the same way, and every stub still goes through ``_LIFETIME``.
+_stubs_mod = _load_sibling("_slm_conftest_stubs", _SLM_ROOT / "testkit" / "slm_conftest_stubs.py")
+_stubs_mod.install_stubs_before_real_load(_LIFETIME, Path(__file__).parent, _SLM_ROOT)
 
 # ── services.* modules that must be REAL, not stubs ──────────────────────────
 # ``services`` itself is a hollow package, not the real one (#16722) — each of
@@ -389,9 +121,7 @@ import importlib.util as _importlib_util  # noqa: E402
 # module with no NodeStatus. Production resolves the SLM's own; so does the suite.
 # service_status (#16019) is not on the suite's path at all (#20796).
 for _top in ("status_enums", "service_status"):
-    _top_spec = _importlib_util.spec_from_file_location(_top, Path(__file__).parent / f"{_top}.py")
-    sys.modules[_top] = _importlib_util.module_from_spec(_top_spec)
-    _top_spec.loader.exec_module(sys.modules[_top])
+    _STUBS.real_load(_top, Path(__file__).parent / f"{_top}.py")
 
 _REAL_SERVICE_MODULES = (
     # #22211: code_sync's update paths run through it; a MagicMock here cannot be awaited.
@@ -465,6 +195,7 @@ _REAL_SERVICE_MODULES = (
     # #22277: the pure self-model reconcile; its co-located test imports it directly.
     "self_model_reconcile",
     "slm_locale_inputs",  # #22744: code_sync awaits it in the self-sync path; its test imports it
+    "background_tasks",  # #23200: lifespan cancel-all-then-await; its co-located test awaits the real coroutines
 )
 
 # The placeholder a failed real-load falls back to (#15563). Loaded by path for
@@ -485,11 +216,8 @@ for _name in _REAL_SERVICE_MODULES:
     _path = Path(__file__).parent / "services" / f"{_name}.py"
     if not _path.is_file():
         raise RuntimeError(f"conftest: services/{_name}.py is named here but does not exist")
-    _spec = _importlib_util.spec_from_file_location(f"services.{_name}", _path)
-    _mod = _importlib_util.module_from_spec(_spec)
-    sys.modules[f"services.{_name}"] = _mod
     try:
-        _spec.loader.exec_module(_mod)
+        _mod = _STUBS.real_load(f"services.{_name}", _path)
     except ImportError as _exc:
         # A third-party dependency this module needs is absent here (#14326).
         # Bind a placeholder that raises ImportError naming BOTH this module and
@@ -519,64 +247,14 @@ for _name in _REAL_SERVICE_MODULES:
         # and then `aiohttp` (a2a_card_fetcher), taking down tests unrelated to
         # either.
         _mod = _unavailable_module(f"services.{_name}", _exc)
-        sys.modules[f"services.{_name}"] = _mod
+        _STUBS.install_module(f"services.{_name}", _mod)
         print(f"conftest: services.{_name} not real-loaded ({_exc}) — bound as an unavailable-module placeholder")
     # Bound for BOTH paths: the placeholder has to be reachable through the
     # parent, or the MagicMock parent fabricates a child mock over it.
     setattr(sys.modules["services"], _name, _mod)
 
-# ── python-multipart ─────────────────────────────────────────────────────────
-# FastAPI's ensure_multipart_is_installed() is called when any route uses
-# UploadFile or Form parameters.  It checks for python_multipart.__version__
-# at route-registration time (import time for the router module).  Stub it
-# so that code_source_test.py can import code_source.py without the package
-# being installed in the dev environment.  Issue: #3525
-#
-# #15531: probe for the real package FIRST. This stub carries only
-# ``__version__``/``__all__`` — it has no ``.multipart`` submodule — so
-# inserting it where the real ``python_multipart`` IS installed shadows the
-# working package for the whole session and breaks starlette's
-# ``from python_multipart.multipart import parse_options_header``. ``setdefault``
-# does not protect against that: nothing has imported the real package this
-# early, so the key is absent and the crippled stub always won. Only the import
-# probe can tell "absent" from "not yet imported".
-try:
-    import python_multipart as _real_python_multipart  # noqa: F401
-except Exception:  # noqa: BLE001 — any import failure means "genuinely absent"
-    _pm_mod = types.ModuleType("python_multipart")
-    # High sentinel version, immune to future FastAPI threshold bumps.
-    _pm_mod.__version__ = "9.9.99"  # type: ignore[attr-defined]
-    # Legacy `multipart` shim re-exports `from python_multipart import __all__` (#10023).
-    _pm_mod.__all__ = []  # type: ignore[attr-defined]
-    sys.modules.setdefault("python_multipart", _pm_mod)
-
-# ── user_management ───────────────────────────────────────────────────────────
-for _m in [
-    "user_management",
-    "user_management.database",
-    "user_management.models",
-    "user_management.models.api_key",
-    "user_management.models.user",
-    "user_management.schemas",
-    "user_management.schemas.api_key",
-    "user_management.schemas.mfa",
-    "user_management.schemas.sso",
-    "user_management.schemas.user",
-    "user_management.services",
-    "user_management.services.api_key_service",
-    "user_management.services.base_service",
-    "user_management.services.mfa_service",
-    "user_management.services.sso_service",
-    # user_management/services/__init__.py is executed for real when pytest
-    # imports test modules inside that package (user_management/services/
-    # sso_e2e_test.py, sso_secrets_test.py); its from-imports must resolve via
-    # sys.modules or the whole package fails to collect (#11794).
-    "user_management.services.organization_service",
-    "user_management.services.team_service",
-    "user_management.services.user_service",
-]:
-    _stub(_m)
-
+# Stubs that go in after the real-load above (python_multipart, user_management, vault_client).
+_stubs_mod.install_stubs_after_real_load(_LIFETIME, _SLM_ROOT)
 
 # ── stub lifetime (#16069) ───────────────────────────────────────────────────
 # Held for the whole process, these stubs made a later `import sqlalchemy` (or
@@ -591,10 +269,4 @@ def pytest_configure(config) -> None:
     Loaded by path: this directory is not on ``sys.path`` when pytest configures,
     so a plain import raises and takes the session down with an INTERNALERROR.
     """
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("_slm_stub_lifetime", _SLM_ROOT / "_slm_stub_lifetime.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault("_slm_stub_lifetime", module)
-    spec.loader.exec_module(module)
-    module.register_stub_lifetime(config, _SLM_ROOT, _INSTALLED_STUBS)
+    _lt_mod.register_stub_lifetime(config, _SLM_ROOT, lifetime=_LIFETIME)

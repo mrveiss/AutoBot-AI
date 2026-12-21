@@ -25,7 +25,8 @@ bound twice or to a computation, a name shared by several declarations, a consta
 reported as a ``NOTE`` and left for a human; it fails the job only when that floor is stale.
 
 An existing comment on the floor line is kept, except the measurement of a ``# mid-window: ...`` comment,
-which is refreshed; a note after its first ``; `` is kept (#22197).
+which is refreshed (a note after its first ``; `` is kept, #22197), and a free-form comment that states a
+population (``measured 1525``), which is replaced by the stamp so no comment keeps the old number (#22108).
 
 Usage:
     python scripts/repin_reach_floors.py           # re-pin every stale floor
@@ -132,6 +133,31 @@ def _int_literal(source: str, name: str) -> tuple[ast.Constant | None, str]:
     return stmt.value, ""
 
 
+_STAMP = re.compile(r"#\s*mid-window:[^;\n]*")
+_REFERENCE = re.compile(r"#\d+|\d{4}-\d{2}-\d{2}")
+
+
+def states_population(comment: str) -> bool:
+    """True when a free-form floor comment carries a number that is not an issue reference or a date (#22108)."""
+    return bool(re.search(r"\d", _REFERENCE.sub("", comment)))
+
+
+def _with_stamp(tail: str, stamp: str) -> str:
+    """*tail* (the floor value to end of line) with its comment's population refreshed to *stamp* (#22108).
+
+    A ``# mid-window:`` measurement is refreshed and the note after its first ``; `` kept (#22197). A free-form
+    comment that states a population would go stale, so it is replaced by the stamp; one that states none is kept.
+    """
+    if _STAMP.search(tail):
+        return _STAMP.sub(stamp, tail, count=1)
+    hash_at = tail.find("#")
+    if hash_at < 0:
+        return tail.rstrip("\n") + f"  {stamp}\n"
+    if not states_population(tail[hash_at:]):
+        return tail
+    return tail[:hash_at] + stamp + ("\n" if tail.endswith("\n") else "")
+
+
 def repin_source(source: str, name: str, mid: int, count: int, low: int, high: int) -> tuple[str, str]:
     """*source* with *name*'s floor integer (the literal, or its constant's value) set to *mid*; (source, status)."""
     node, why = _int_literal(source, name)
@@ -143,10 +169,7 @@ def repin_source(source: str, name: str, mid: int, count: int, low: int, high: i
     head = lines[row][: node.col_offset].decode("utf-8")
     new_line = head + str(mid) + lines[row][node.end_col_offset :].decode("utf-8")
     stamp = f"# mid-window: population {count}, window ({low}, {high})"
-    # Notes follow the measurement after "; " (#22197): refresh the measurement, keep the note.
-    new_line = re.sub(r"#\s*mid-window:[^;\n]*", stamp, new_line, count=1)
-    if "#" not in new_line[len(head) :]:
-        new_line = new_line.rstrip("\n") + f"  {stamp}\n"
+    new_line = head + _with_stamp(new_line[len(head) :], stamp)
     lines[row] = new_line.encode("utf-8")
     return b"".join(lines).decode("utf-8"), "re-pinned"
 

@@ -8,6 +8,7 @@ Root-Level API Endpoints
 Registers root-level endpoints that frontend expects directly under /api
 """
 
+import asyncio
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict
@@ -17,6 +18,7 @@ from fastapi import FastAPI, Request
 from autobot_shared.circuit_breaker import get_circuit_breaker_manager
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.release_info import get_release_info
 from autobot_shared.status_enums import ConnectionStatus
 
 logger = get_logger(__name__)
@@ -270,10 +272,13 @@ def _register_version_route(app: FastAPI) -> None:
     @app.get("/api/version")
     @with_error_handling(category=ErrorCategory.SYSTEM)
     async def root_version():
-        """Version endpoint."""
+        """Release version and commit of this tree (#23171): ``unreleased`` when no release tag is at HEAD."""
+        release = await asyncio.to_thread(get_release_info)
         return {
-            "version": "0.0.1",
-            "build": "dev",
+            "version": release.label,
+            "released": release.version is not None,
+            "commit": release.commit,
+            "build": release.commit or "unknown",
             "timestamp": datetime.now(tz=timezone.utc).isoformat(),
         }
 

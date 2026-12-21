@@ -716,7 +716,12 @@
       }
     },
     "voice": {
-      "title": "Voice Chat"
+      "title": "Voice Chat",
+      "walkieTalkie": "מכשיר קשר",
+      "handsFree": "ללא ידיים",
+      "fullDuplex": "דו-כיווני מלא",
+      "micRequired": "נדרשת גישה למיקרופון עבור מצב {mode}.",
+      "micUnavailable": "הגישה למיקרופון אינה זמינה במצב {mode}. הדפדפן שלך דורש אישור HTTPS מהימן. פתרון: התקן את אישור ה-CA של AutoBot כשורש מהימן, או ב-Chrome/Edge פתח את chrome://flags/#unsafely-treat-insecure-origin-as-secure והוסף את {origin}."
     },
     "filePanel": {
       "aiGenerated": "AI Generated",
@@ -768,7 +773,8 @@
       "sendFailed": "לא ניתן היה לשלוח את ההודעה: {error}",
       "sendFailedAfterRetries": "לא ניתן היה לשלוח את ההודעה לאחר {attempts} ניסיונות: {error}. אנא בדוק את החיבור ונסה שוב.",
       "invalidFormatDetail": "פורמט הודעה לא חוקי: {error}. אנא בדוק את הקלט ונסה שוב.",
-      "networkFailedRetry": "החיבור לרשת נכשל. אנא בדוק את חיבור האינטרנט שלך ונסה שוב."
+      "networkFailedRetry": "החיבור לרשת נכשל. אנא בדוק את חיבור האינטרנט שלך ונסה שוב.",
+      "otherCompany": "הצ'אט הזה שייך לחברה אחרת ונסגר. עבור לחברה הזו כדי לפתוח אותו."
     },
     "tabs": {
       "chat": "צ׳אט",
@@ -1051,6 +1057,21 @@
     "speech": {
       "url": "קישור",
       "path": "נתיב קובץ"
+    },
+    "errors": {
+      "inUse": "הקול הזה נמצא כרגע בשימוש בהפקת דיבור. נסו למחוק אותו שוב בעוד רגע.",
+      "consentRequired": "שכפול קול מחייב את הסכמת הדובר. אשרו שזה הקול שלכם, או ציינו את שם הדובר שהסכים."
+    },
+    "micProcessing": {
+      "label": "ניקוי שמע המיקרופון",
+      "hint": "ביטול הד, דיכוי רעשים ובקרת עוצמה אוטומטית, כדי שקול העוזר מהרמקולים לא יישמע כקולך. כבו אם אתם משתמשים באוזניות או במיקרופון אולפן."
+    },
+    "consent": {
+      "title": "הסכמת הדובר",
+      "self": "זה הקול שלי",
+      "speakerLabel": "שם הדובר שהסכים לשכפול קולו",
+      "hint": "קול משוכפל רק בהסכמת הדובר. ההצהרה שלכם נשמרת יחד עם הקול.",
+      "notRecorded": "הסכמה לא תועדה"
     }
   },
   "knowledge.webResearch.banner.disabled": "מחקר אינטרנט כבוי. הפעילו אותו בהגדרות מחקר האינטרנט כדי להריץ אחזור דפים, סריקות וחילוץ נתונים.",
@@ -1095,6 +1116,9 @@
     }
   },
   "llc": {
+    "ceoChat": {
+      "sessionTitle": "צ׳אט המנכ״ל · {company}"
+    },
     "cost": {
       "noDatedEvents": "ההוצאות נרשמות כסכומים לכל סוכן ולא כאירועים מתוארכים, ולכן אין עדיין היסטוריה יומית.",
       "stepRollup": "עלות התפעול הממופה",
@@ -1493,6 +1517,30 @@
         "by_hand": "ידני"
       },
       "gate": {
+        "blockers": {
+          "g1_handoffs_mismatch": "ההעברות אינן תואמות: הן חייבות להיות בדיוק הקשרים בין המסלולים",
+          "g2_step_no_metric": "לשלב \"{step_key}\" אין מדד",
+          "g2_no_one_number": "הבעלים לא בחר מספר אחד עם ערך בסיס",
+          "g3_no_one_number": "אין מספר אחד, ולכן אין שלב נבחר לפירוק",
+          "g3_no_current_sub_step": "לשלב \"{step_key}\" אין תת-שלב נוכחי",
+          "g3_no_proposed_sub_step": "לשלב \"{step_key}\" אין תת-שלב מוצע",
+          "g3_replaces_not_current": "תת-שלב \"{sub_step}\" מחליף את \"{replaced}\", שאינו נוכחי",
+          "g4_no_one_number": "אין מספר אחד, ולכן אין שלב נבחר לתיוג",
+          "g4_sub_step_no_label": "לתת-השלב המוצע \"{sub_step}\" אין תווית",
+          "g4_edge_case_no_handling": "למקרה הקצה \"{edge_case}\" אין טיפול",
+          "g5_by_hand_not_acknowledged": "הבעלים לא אישר את תתי-השלבים \"ידני\"",
+          "g5_ai_sub_step_no_policy": "תת-שלב הבינה המלאכותית \"{sub_step}\" אינו מכוסה במדיניות אישורים של workflow_gate",
+          "g6_no_preview": "עדיין אין תצוגה מקדימה של ההמרה: בקשו אחת",
+          "g6_preview_stale": "התצוגה המקדימה אינה עדכנית: בקשו חדשה",
+          "g6_preview_mismatch": "התצוגה המקדימה שאושרה כבר אינה תואמת לחברה זו: בקשו ואשרו חדשה",
+          "g6_not_a_process_node": "תת-שלב {label} \"{sub_step}\" אינו צומת תהליך",
+          "g6_by_hand_unplaced": "תת-שלב \"ידני\" \"{sub_step}\" אינו צומת שמוחזק על ידי אדם ואינו מתועד",
+          "g6_by_hand_agent_executed": "תת-שלב \"ידני\" \"{sub_step}\" אסור שיבוצע על ידי סוכן",
+          "g6_handoff_no_treatment": "להעברה \"{handoff}\" אין טיפול",
+          "g6_edge_case_no_treatment": "למקרה הקצה \"{edge_case}\" אין טיפול",
+          "g7_not_approved": "בעלים או מנהל מערכת לא אישרו את התצוגה המקדימה הזו",
+          "converted_not_committed": "ההמרה לא נשמרה"
+        },
         "missing": "עדיין חסר",
         "title": "מוכנים ליצור?",
         "unknown": "בדיקה נוספת",
@@ -1747,6 +1795,9 @@
   "chat.modelPicker.label": "מודל",
   "chat.modelPicker.auto": "אוטומטי (מודל ברירת מחדל)",
   "chat.modelPicker.title": "בחרו מודל וספק לשיחה זו",
+  "chat.modelPicker.unavailable": "לא זמין",
+  "chat.modelPicker.error": "רשימת הדגמים אינה זמינה",
+  "chat.modelPicker.notApplied": "בחירת הדגם שלך לא הופעלה — לא ניתן היה לטעון את רשימת הדגמים; ההודעות ישתמשו בדגם ברירת המחדל.",
   "advancedControl": {
     "title": "בקרה מתקדמת",
     "subtitle": "אשר בקשות השתלטות ונהל הפעלות בקרה אנושית פעילות",
@@ -2144,5 +2195,10 @@
     "spoken": "הוקרא:",
     "speakToInteractWith": "דברו ושמעו את ההקראה",
     "voiceId": "מזהה קול"
+  },
+  "sandboxFileTree": {
+    "label": "עץ קבצי ארגז החול",
+    "empty": "ארגז החול ריק",
+    "loading": "טוען…"
   }
 }
