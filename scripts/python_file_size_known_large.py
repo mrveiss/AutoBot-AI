@@ -104,7 +104,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/knowledge_search.py": 808,  # #16665: analytics endpoints moved out
     "autobot-backend/api/knowledge_search_aggregator.py": 899,  # #16665: doc-search moved out
     "autobot-backend/api/knowledge_tags.py": 887,
-    "autobot-backend/api/knowledge_vectorization.py": 1690,
+    "autobot-backend/api/knowledge_vectorization.py": 1679,
     "autobot-backend/api/knowledge_vectorization_test.py": 601,
     "autobot-backend/api/llm.py": 1016,
     "autobot-backend/api/llm_optimization.py": 725,

@@ -26,7 +26,7 @@ from autobot_shared.testfile_names import is_test_filename
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOT = repo_root()
-_ROOTS = ("autobot-backend", "autobot_shared")
+_ROOTS = ("autobot-backend", "autobot-infrastructure", "autobot_shared")
 
 
 def _is_test_path(rel: str) -> bool:
@@ -53,11 +53,11 @@ def _discover(root: Path) -> list[str]:
     return sites
 
 
-#: 26 resolved collection reads when this guard landed (#23426); growth leaves room for new ones.
+#: 27 resolved collection reads when this guard landed (#23426); growth leaves room for new ones.
 GET_SITES = declare(
     "chroma-get-bounded-23426",
     discover=_discover,
-    floor=26,
+    floor=27,
     growth=20,
     what="production Chroma collection .get call sites (path:line, #23426)",
 )
@@ -75,6 +75,17 @@ def test_control_strings_are_detected():
         "def f(c: Collection):\n    return c.get(where=w)",
         'self._c = await client.get_collection("c")\nawait self._c.get(where=w)',
         "col = get_code_collection()\ncol.get(where=w, include=['metadatas'])",
+        # aliases, loops and chains: one level of rebinding must not hide a read
+        "c = kb.vector_store._collection\nc.get(where=w)",
+        "def f(collection):\n    c2 = collection\n    return c2.get(include=['documents'])",
+        "a = client.get_collection('a')\nb = client.get_collection('b')\nfor c in [a, b]:\n    c.get(where=w)",
+        "self.store.coll = client.get_collection('c')\nself.store.coll.get(where=w)",
+        "class A:\n    def __init__(self, client):\n        self.coll = client.get_collection('c')\n"
+        "    def f(self, other):\n        return other.coll.get(where=w)",
+        # a bare **kwargs proves no bound, and limit=None is no limit
+        "def f(collection, **kw):\n    return collection.get(**kw)",
+        "col = client.get_collection('c')\ncol.get(where=w, limit=None)",
+        "col = client.get_collection('c')\ncol.get(where=w, limit=None, offset=0)",
     ]
     for source in flagged:
         assert unbounded_gets(source), source
@@ -90,6 +101,10 @@ def test_bounded_and_non_collection_reads_are_not_flagged():
         "redis.get(key)",
         "def f(settings):\n    return settings.get(where=1)",
         "col = client.list_things()\ncol.get(where=w)",
+        "c = client.list_things()\nd = c\nd.get(where=w)",
+        "def f(collection, n):\n    c2 = collection\n    return c2.get(where=w, limit=n)",
+        "def f(collection, **kw):\n    return collection.get(ids=['a'], **kw)",
+        "other.coll.get(where=w)",
     ]
     for source in clean:
         assert unbounded_gets(source) == [], source
