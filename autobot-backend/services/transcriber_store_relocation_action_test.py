@@ -292,3 +292,22 @@ def test_a_staging_without_the_marker_is_never_applied_at_startup(stores):
     (staging / "partial.wav").write_bytes(b"half")
     assert apply_staged_store(stores.new) is False
     assert not stores.new.exists() and (staging / "partial.wav").exists()
+
+
+def test_a_database_read_failure_is_not_an_empty_store(stores, monkeypatch):
+    """A locked destination DB must refuse the swap (CodeRabbit on #23538), not read as zero rows and be set aside."""
+    _live_empty_store(stores.new)
+    stage_store(stores.old, stores.new)
+    before_new, before_staging = _tree(stores.new), _tree(_staging(stores))
+
+    class _Locked:
+        def execute(self, *_args):
+            raise sqlite3.OperationalError("database is locked")
+
+        def close(self):
+            return None
+
+    with monkeypatch.context() as patched, pytest.raises(sqlite3.OperationalError, match="locked"):
+        patched.setattr(transfer.sqlite3, "connect", lambda *_a, **_k: _Locked())
+        apply_staged_store(stores.new)
+    assert _tree(stores.new) == before_new and _tree(_staging(stores)) == before_staging

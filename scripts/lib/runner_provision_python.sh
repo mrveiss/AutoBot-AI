@@ -25,7 +25,7 @@ check_python() {
 # create() runs, so a host missing ensurepip would pass it and fail the first real venv.
 python_can_create_venv() {
   local probe rc=0
-  probe="$(mktemp -d)"
+  probe="$(mktemp -d)" || return 1  # in a conditional `set -e` is off: an empty probe would create /v
   "$PY_BIN" -m venv "$probe/v" >/dev/null 2>&1 || rc=$?
   rm -rf "$probe"
   return "$rc"

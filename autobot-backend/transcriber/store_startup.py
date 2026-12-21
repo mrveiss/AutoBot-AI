@@ -11,10 +11,37 @@ before the store is opened, because a swap under an open database would split th
 """
 
 import asyncio
+import fcntl
+import os
+from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
+
+#: The open descriptor of this process's hold on the store; closing it would release the hold (#23526).
+_held_fd: int | None = None
+
+
+def claim_store(store: Path) -> bool:
+    """Take this process's hold on the store; True only when no other process held it, so a swap is safe.
+
+    The backend runs several workers and restarts a dead one itself, so every worker's lifespan reaches the swap. A
+    worker holds the lock for as long as it lives (shared after its swap step). Only one that gets it exclusively,
+    with every other worker gone, may swap; a replacement worker cannot, because the survivors hold it, and it
+    leaves the staged copy for the next full start. On False the shared hold is already taken, after waiting for a
+    worker that is mid-swap. The lock file sits NEXT to the store directory: the swap renames the directory.
+    """
+    global _held_fd
+    if _held_fd is None:
+        store.parent.mkdir(parents=True, exist_ok=True)
+        _held_fd = os.open(store.with_name(store.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(_held_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        fcntl.flock(_held_fd, fcntl.LOCK_SH)
+        return False
+    return True
 
 
 async def _open_store(app) -> None:
@@ -42,7 +69,13 @@ def _apply_staged_relocation() -> bool:
 
     if store_location_overridden():
         return False  # an explicit location was chosen; no relocation was ever staged for it
-    return apply_staged_store(transcriber_data_dir())
+    store = transcriber_data_dir()
+    if not claim_store(store):
+        return False  # another worker has the store open (a replacement worker): the swap waits for a full start
+    try:
+        return apply_staged_store(store)
+    finally:
+        fcntl.flock(_held_fd, fcntl.LOCK_SH)  # the swap step is over: later workers see the store in use
 
 
 async def init_transcriber_store(app) -> None:

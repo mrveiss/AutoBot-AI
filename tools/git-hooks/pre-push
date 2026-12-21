@@ -882,8 +882,14 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     # Only an OPEN PR counts (#23078, #23513, #20057): `gh pr view <branch>` falls back to the newest CLOSED or
     # MERGED PR, whose body nobody is going to fix, and judging it blocked a bot push. The state filter prints
     # nothing for a non-open PR, and `gh` exits 0, so "no open PR" is an empty answer, not an error.
-    gh_view_output=$(gh pr view "$branch_name" --json number,state --jq 'select(.state == "OPEN") | .number' 2>&1)
+    # stdout alone is the PR number: with GH_DEBUG=api `gh` writes request diagnostics to stderr, and merged into the
+    # number they made the body lookup fail and blocked a push whose body was valid. stderr is kept for the
+    # lookup-error report below.
+    gh_view_err_file=$(mktemp) || gh_view_err_file=/dev/null
+    gh_view_output=$(gh pr view "$branch_name" --json number,state --jq 'select(.state == "OPEN") | .number' 2>"$gh_view_err_file")
     gh_view_exit=$?
+    gh_view_err=$(cat "$gh_view_err_file" 2>/dev/null)
+    [ "$gh_view_err_file" = /dev/null ] || rm -f "$gh_view_err_file"
     if [ "$gh_view_exit" = "0" ] && [ -n "$gh_view_output" ]; then
       pr_number="$gh_view_output"
       log "PR #$pr_number exists for $branch_name — checking its body (#16859)"
@@ -901,7 +907,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
         echo "$body_check_output" | sed 's/^/  /' >&2
         EXIT_CODE=1
       fi
-    elif [ "$gh_view_exit" = "0" ] || grep -qi "no pull requests found" <<<"$gh_view_output"; then
+    elif [ "$gh_view_exit" = "0" ] || grep -qi "no pull requests found" <<<"$gh_view_output$gh_view_err"; then
       # #16859: stated rather than silent. A hook cannot see a body that has
       # no PR yet, so this is the limit of what pre-push can cover -- not a
       # skip that looks identical to "nothing to check".
@@ -914,7 +920,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       # the branch may have a PR with a broken body, and the true answer is
       # this check did not run, not that it found nothing wrong.
       warn "gh pr view failed (not the 'no PR' case) — PR body NOT checked (#16859):"
-      echo "$gh_view_output" | sed 's/^/  /' >&2
+      printf '%s\n%s\n' "$gh_view_output" "$gh_view_err" | sed 's/^/  /' >&2
     fi
   fi
 

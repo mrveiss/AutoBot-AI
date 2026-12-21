@@ -118,6 +118,14 @@ def test_control_the_report_names_the_exception_that_aborted_the_first_run() -> 
     assert "aborted by RuntimeError: first import fails part-way" in detail, detail
 
 
+def test_control_an_exception_whose_str_raises_still_reaches_the_importer() -> None:
+    """A hostile ``__str__`` must not replace the error the hook records (#23538)."""
+    odd = "class Odd(Exception):\n    def __str__(self):\n        raise ValueError('str broke')\n" "raise Odd()\n"
+    driver = "try:\n    import planted_odd\nexcept Exception as exc:\n    assert type(exc).__name__ == 'Odd', exc\n"
+    ok, detail = _run_planted({"planted_odd.py": odd, "planted_driver.py": driver}, "planted_driver")
+    assert ok, detail
+
+
 def test_control_one_file_under_two_names_is_caught() -> None:
     driver = (
         "import os, sys\nimport planted_pkg.inner\n"

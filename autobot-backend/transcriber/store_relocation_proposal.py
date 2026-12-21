@@ -5,7 +5,8 @@
 """Proposes, once at startup, copying an existing transcriber store into the data dir (#23526, #17038).
 
 ``upload_security._warn_if_legacy_store_unmoved`` only logs. This raises the ``destructive_action`` approval a
-human decides on; nothing is copied here. Idempotent: a pending proposal is reused, never duplicated, and a
+human decides on; nothing is copied here. Idempotent: a pending proposal is reused, never duplicated (a partial
+unique index makes the second of two racing workers' inserts fail, and it returns the winner), and a
 rejected one is never raised again for the same pair.
 Importing the module registers the handler, so it is in place before any approval can reach it.
 """
@@ -15,6 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from autobot_shared.logging_manager import get_logger
 from services.transcriber_store_relocation_action import (
@@ -75,6 +77,11 @@ async def propose_store_relocation() -> str | None:
         if prior := await _prior_proposal(db, *plan):
             gate_id, status = prior
             return gate_id if status == ApprovalStatus.PENDING.value else None
-        gate_id = await _create_proposal(db, *plan)
+        try:
+            gate_id = await _create_proposal(db, *plan)
+        except IntegrityError:
+            await db.rollback()  # uq_approvals_pending_transcriber_store_relocate: another worker's proposal won
+            winner = await _prior_proposal(db, *plan)
+            return winner[0] if winner and winner[1] == ApprovalStatus.PENDING.value else None
     logger.warning("Proposed relocation of the transcriber store (approval %s, #23526)", gate_id)
     return gate_id

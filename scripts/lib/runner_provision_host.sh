@@ -30,7 +30,16 @@ apply_packages() {
 # The tool-cache interpreter must import pip as a job sees it (no LD_LIBRARY_PATH). When the
 # OS ships the same libpython3.14, an interpreter that resolves the OS copy loads a
 # mismatched stdlib and loses pip, so installation runs with its OWN lib first.
-toolcache_pythons() { ls -d "$(tool_cache_dir)"/Python/*/x64 2>/dev/null || true; }
+# When RUNNER_TOOLCACHE_PYTHON_VERSION names the required version, only that version's cache counts (another cached
+# python does not satisfy it, and stays in place); without it, every cached python is judged.
+toolcache_pythons() {
+  local want="${RUNNER_TOOLCACHE_PYTHON_VERSION:-}"
+  if [ -n "$want" ]; then
+    [ -d "$(tool_cache_dir)/Python/$want/x64" ] && echo "$(tool_cache_dir)/Python/$want/x64"
+    return 0
+  fi
+  ls -d "$(tool_cache_dir)"/Python/*/x64 2>/dev/null || true
+}
 
 check_toolcache_python() {
   local x64 found=0
@@ -39,7 +48,7 @@ check_toolcache_python() {
     if "$x64/bin/python" -c 'import pip' >/dev/null 2>&1; then ok "tool-cache python $x64 imports pip"
     else gap "tool-cache python $x64 cannot import pip (libpython resolved from the OS?)"; fi
   done
-  [ "$found" -eq 1 ] || gap "no tool-cache python under $(tool_cache_dir)/Python/*/x64"
+  [ "$found" -eq 1 ] || gap "no tool-cache python ${RUNNER_TOOLCACHE_PYTHON_VERSION:-*} under $(tool_cache_dir)/Python"
 }
 
 # True when every tool-cache python imports pip as a job sees it (and at least one exists).

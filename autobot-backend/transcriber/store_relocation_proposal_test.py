@@ -95,3 +95,35 @@ class _Scope:
 
     async def __aexit__(self, *_exc):
         return False
+
+
+@pytest.mark.asyncio
+async def test_a_racing_worker_that_loses_the_unique_index_returns_the_winner(monkeypatch):
+    """CodeRabbit on #23538: the second of two concurrent proposers hits the partial unique index, not a duplicate."""
+    from sqlalchemy.exc import IntegrityError
+
+    session = FakeAsyncSession(results=[FakeResult([]), FakeResult([("gate-winner", "pending")])])
+    _wire(monkeypatch, session)
+
+    class _Losing:
+        def __init__(self, _db):
+            pass
+
+        async def create_approval(self, **_kwargs):
+            raise IntegrityError("INSERT", {}, Exception("uq_approvals_pending_transcriber_store_relocate"))
+
+    monkeypatch.setattr("services.approval_gate_service.ApprovalGateService", _Losing)
+    assert await proposal.propose_store_relocation() == "gate-winner"
+    assert session.rollbacks == 1
+
+
+def test_the_pair_index_is_in_a_migration_and_its_adoption_marker():
+    from migrations import baseline
+
+    migration = (
+        pathlib.Path(__file__).resolve().parents[1]
+        / "migrations/versions/20261221_135_approvals_pending_transcriber_store_relocate_unique.py"
+    ).read_text(encoding="utf-8")
+    index = "uq_approvals_pending_transcriber_store_relocate"
+    assert index in migration and action.ACTION in migration and "context ->> 'old'" in migration
+    assert ("approvals", index) in baseline.INDEX_MARKERS["20261221_135"]

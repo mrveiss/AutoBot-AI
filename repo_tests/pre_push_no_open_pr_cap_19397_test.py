@@ -88,6 +88,12 @@ if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
     # `--jq 'select(.state == "OPEN")'` filter turns that into an empty line (#23078).
     exit 0
   fi
+  if [ "${GH_PR_VIEW_MODE:-none}" = "open_with_debug" ]; then
+    # GH_DEBUG=api: request diagnostics go to stderr; stdout stays the bare PR number (#23538 review).
+    echo "* Request at 2026-01-01 --> GET api" >&2
+    echo 4242
+    exit 0
+  fi
   # Real gh's message for a branch with no open PR yet -- Phase 7 (#16859).
   echo "no pull requests found for branch \\"$3\\"" >&2
   exit 1
@@ -230,3 +236,11 @@ def test_a_closed_pr_is_not_the_branchs_pr(tmp_path: Path) -> None:
     assert "exists for" not in result.stdout + result.stderr
     view_args = (tmp_path / "state" / "gh_view_args").read_text(encoding="utf-8")
     assert "state" in view_args and "OPEN" in view_args, f"the lookup must ask for the state, got: {view_args}"
+
+
+def test_gh_diagnostics_on_stderr_never_enter_the_pr_number(tmp_path: Path) -> None:
+    """#23538 review: stderr noise (GH_DEBUG=api) must not be passed to the body validator as part of the number."""
+    result, _ = _run_hook(tmp_path, pr_view_mode="open_with_debug")
+    text = result.stdout + result.stderr
+    assert "PR #4242 exists for" in text, text
+    assert "Request at" not in text.split("PR #", 1)[1].split("exists for", 1)[0], text

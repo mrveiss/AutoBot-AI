@@ -59,8 +59,12 @@ fi
 # workflow token cannot list self-hosted runners, so the check lives where a token can.
 INVENTORY="${RUNNER_INVENTORY:-$(dirname "$0")/runner-watchdog-inventory.yaml}"
 
+# A `name:` key anywhere in an entry (not only first), with or without quotes or a trailing comment: all of them
+# are the same value under the YAML loader the schedule check uses (#23538 review). jq is the host's only
+# declared tool, so there is no YAML parser here; the comment and quote strip is what yaml.safe_load agrees on.
 inventory_names() {
-  sed -n 's/^[[:space:]]*-[[:space:]]*name:[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$INVENTORY" | sort -u
+  sed -n -E 's/^[[:space:]]*(-[[:space:]]+)?name:[[:space:]]*//p' "$INVENTORY" \
+    | sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]*$//' | tr -d "\"'" | sort -u
 }
 
 # Print every name present on only one side; return non-zero when any exists.

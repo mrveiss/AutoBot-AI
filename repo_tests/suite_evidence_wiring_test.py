@@ -76,3 +76,17 @@ def test_the_dedicated_steps_the_allowlist_leans_on_fail_on_a_skip(jobs) -> None
     for name in ("Run the real-ChromaDB tests in their own session", "Run the git-history guards with full history"):
         step = _step(jobs["python-shard"], name)
         assert step["if"] == "matrix.shard == 1" and "grep -q SKIPPED" in step["run"], name
+
+
+def test_the_history_step_runs_exactly_the_tests_the_allowlist_says_skip_in_a_shard(jobs) -> None:
+    """#23520: the dedicated step names the two skipping tests; whole files would re-run every other test twice."""
+    run = _step(jobs["python-shard"], "Run the git-history guards with full history")["run"]
+    nodes = {
+        "scripts/lint_conventions_test.py::test_every_sha_exemption_names_a_commit_that_exists",
+        "repo_tests/python_filter_covers_its_guards_test.py::test_the_ceiling_may_not_rise_above_the_base_revision",
+    }
+    assert all(node in run for node in nodes)
+    assert "pytest scripts/lint_conventions_test.py repo_tests" not in run
+    for node in nodes:
+        path, name = node.split("::")
+        assert f"def {name}(" in (repo_root() / path).read_text(encoding="utf-8"), node

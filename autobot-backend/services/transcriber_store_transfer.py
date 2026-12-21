@@ -70,7 +70,7 @@ def _db_has_rows(db_file: Path) -> bool:
 
 
 def _row_counts(db_file: Path) -> dict[str, int]:
-    """Rows per user table; a table that does not exist counts as zero."""
+    """Rows per user table; only a missing table counts as zero, any other database error propagates."""
     conn = sqlite3.connect(str(db_file))
     counts: dict[str, int] = {}
     try:
@@ -78,7 +78,9 @@ def _row_counts(db_file: Path) -> dict[str, int]:
         for table in _USER_TABLES:
             try:
                 counts[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # nosec B608 -- fixed names
-            except sqlite3.OperationalError:
+            except sqlite3.OperationalError as exc:
+                if "no such table" not in str(exc):
+                    raise  # a locked or unreadable DB is not an empty one: the swap must not read it as unused
                 counts[table] = 0  # no such table: the store was never used
     finally:
         conn.close()

@@ -62,6 +62,14 @@ def _record(name, origin):
         _DOUBLE.append("%s executed twice, first as %r then as %r%s" % (origin, names[0], names[1], tail))
 
 
+def _describe(exc):
+    # An exception whose __str__ raises must still reach the caller as itself (#23538 review): fall back to its type.
+    try:
+        return "%s: %s" % (type(exc).__name__, str(exc)[:300])
+    except Exception:
+        return type(exc).__name__
+
+
 def _watch(spec):
     loader = spec.loader
     origin = _os.path.realpath(spec.origin) if spec.origin else spec.origin  # a symlink alias is the same file
@@ -74,7 +82,7 @@ def _watch(spec):
         try:
             return _run(module)
         except BaseException as exc:
-            _ABORTED.setdefault(_origin, "%s: %s" % (type(exc).__name__, str(exc)[:300]))
+            _ABORTED.setdefault(_origin, _describe(exc))
             raise
 
     try:

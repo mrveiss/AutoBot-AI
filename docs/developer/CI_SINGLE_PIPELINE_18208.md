@@ -13,7 +13,6 @@ one workflow that runs on a pull request, a merge group and a push to a base bra
 ```
 changes (Detect changed paths)           one job, one dorny/paths-filter step per .github/filters/ file
  |-- provision-packages -- python-shard x8 -- python-suite        gate
- |-- frontend-tests
  |-- run-code-quality            (_gate-code-quality.yml)    --  code-quality               gate
  |-- run-startup-import-smoke    (_gate-startup-import-smoke.yml) -- startup-import-smoke   gate
  |-- run-frontend-test           (_gate-frontend-test.yml)   --  Unit & Integration Tests   gate
@@ -76,7 +75,7 @@ protection holds (it cannot be read offline); a change to the protected set must
 
 ## Check names that change (for landing tools and anything that reads check runs)
 
-Unchanged: `python-suite shard N/8`, `provision-packages`, `frontend-tests`, `deployment-check`, `notify`,
+Unchanged: `python-suite shard N/8`, `provision-packages`, `deployment-check`, `notify`,
 `autofix-types` (own workflow), `Company OS workflow end-to-end`, `No commit trailers`, the 11 gate names above,
 and `Detect changed paths` (bare, from `ci.yml`).
 

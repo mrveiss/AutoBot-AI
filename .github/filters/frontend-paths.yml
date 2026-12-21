@@ -2,15 +2,11 @@
 #
 # SINGLE SOURCE OF TRUTH -- do not inline a copy back into a workflow.
 #
-# Read once, by ci.yml's `changes` job, and published as two outputs of the same
-# set: `run_unit_tests` (the REQUIRED `Unit & Integration Tests` context, also
-# forced on merge_group) and `run_frontend_tests` (ci.yml's own `frontend-tests`
-# job). Before #18208 ci.yml carried a second, narrower inline `frontend` set
-# (autobot-frontend/**, ci.yml, the terminal plugin) under the same name; that
-# was a defined-twice defect, and its three patterns are all inside this file.
-# The consequence of unifying them is that `frontend-tests` now also runs when
-# only the shared kit, ssot_config.py or the npm audit gate changes -- the safe
-# direction.
+# Read once, by ci.yml's `changes` job, and published as `run_unit_tests` (the REQUIRED
+# `Unit & Integration Tests` context, also forced on merge_group). Before #18208 ci.yml carried a
+# second, narrower inline `frontend` set under the same name, and a second job (`frontend-tests`)
+# that ran lint, i18n, vue-tsc, build and coverage on this same tree; #23520 removed that job,
+# so `_gate-frontend-test.yml` is the one home of those checks.
 #
 # The list used to be mirrored in frontend-test.yml's `on.push.paths`; that
 # trigger went away with the workflow (#18208), so there is no copy to keep in

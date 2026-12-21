@@ -9,6 +9,7 @@
 import configparser
 import re
 
+import yaml
 from repo_tests._paths import repo_root
 
 _ROOT = repo_root()
@@ -32,8 +33,25 @@ def test_both_sessions_derive_cov_targets_from_testpaths() -> None:
     assert _SLM in _testpaths()
 
 
+def _run_text(workflow_text: str) -> str:
+    """The executable ``run`` content of every step: a YAML comment that names ``|| echo`` is not a command."""
+    jobs = yaml.safe_load(workflow_text)["jobs"]
+    return "\n".join(s["run"] for job in jobs.values() for s in job.get("steps", []) if "run" in s)
+
+
+def _swallows_exit_status(workflow_text: str) -> bool:
+    return "|| echo" in _run_text(workflow_text)
+
+
 def test_a_failing_test_step_fails_the_job() -> None:
-    assert "|| echo" not in _COVERAGE
+    assert not _swallows_exit_status(_COVERAGE)
+
+
+def test_the_exit_status_detector_reads_commands_not_comments() -> None:
+    swallowing = "jobs:\n  j:\n    steps:\n      - run: pytest || echo ignored\n"
+    only_a_comment = "jobs:\n  j:\n    steps:\n      # no `|| echo` here\n      - run: pytest\n"
+    assert _swallows_exit_status(swallowing), "a swallowed exit status must trip the detector"
+    assert not _swallows_exit_status(only_a_comment), "a comment must not"
 
 
 def test_after_n_builds_equals_the_upload_count() -> None:
@@ -55,7 +73,30 @@ def _job(name: str) -> str:
 def test_frontend_coverage_runs_only_on_the_nightly_and_a_bare_manual_dispatch() -> None:
     """A stack run (dispatched with a head SHA) gets its frontend upload from ci.yml; a second one would make three."""
     condition = re.search(r"^    if: (.+)$", _job("frontend-coverage"), re.M)[1]
-    assert "github.event_name == 'schedule'" in condition and "inputs.head_sha == ''" in condition
+    assert _runs_for_every_contract_case(condition)
+
+
+def _runs(condition: str, event: str, head_sha: str) -> bool:
+    expr = condition.replace("${{", " ").replace("}}", " ").replace("&&", " and ").replace("||", " or ")
+    expr = expr.replace("github.event_name", repr(event)).replace("inputs.head_sha", repr(head_sha))
+    return bool(eval(expr, {"__builtins__": {}}))  # noqa: S307 -- a fixed, repo-owned expression
+
+
+def _runs_for_every_contract_case(condition: str) -> bool:
+    """Nightly and a bare manual dispatch run; a dispatch carrying a stack head SHA does not."""
+    return (
+        _runs(condition, "schedule", "")
+        and _runs(condition, "workflow_dispatch", "")
+        and not _runs(condition, "workflow_dispatch", "0123abc")
+    )
+
+
+def test_the_frontend_coverage_condition_check_rejects_a_condition_that_skips_a_bare_dispatch() -> None:
+    narrowed = "${{ github.event_name == 'schedule' && inputs.head_sha == '' }}"
+    always = "${{ true }}"
+    assert not _runs_for_every_contract_case(narrowed), "schedule-only would skip a bare manual dispatch"
+    assert not _runs_for_every_contract_case(always), "a condition that also runs for a stack head SHA is wrong"
+    assert _runs_for_every_contract_case("${{ github.event_name == 'schedule' || inputs.head_sha == '' }}")
 
 
 def test_frontend_coverage_gets_the_frontend_gates_node_heap() -> None:

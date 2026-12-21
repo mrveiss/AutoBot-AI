@@ -186,6 +186,17 @@ def test_apply_installs_an_archive_that_matches_its_pinned_digest(host: dict[str
     assert (_x64(host).parent / "x64.complete").exists()
 
 
+def test_another_cached_python_does_not_satisfy_the_required_version(host: dict[str, str], tmp_path: Path) -> None:
+    """A healthy 3.13 cache must not stop `--apply` from installing the required 3.14.0, and it stays in place."""
+    other = _x64(host).parent.parent / "3.13.0" / "x64" / "bin"
+    other.mkdir(parents=True)
+    _write_stub(other / "python", "exit 0\n")
+    archive, sha = _toolcache_archive(tmp_path)
+    result = _run(_with_archive(host, archive, sha), "--apply")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (_x64(host) / "bin" / "python").is_file() and (other / "python").is_file()
+
+
 def test_a_tool_cache_python_that_cannot_import_pip_is_reinstalled(host: dict[str, str], tmp_path: Path) -> None:
     broken = _x64(host) / "bin"
     broken.mkdir(parents=True)

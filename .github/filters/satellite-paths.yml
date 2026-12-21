@@ -233,12 +233,8 @@ frontend-codegen-drift:
   - '.github/workflows/frontend-codegen-drift.yml'
   - 'requirements-ci/framework.txt'
   - 'constraints/shared.txt'
-frontend-typecheck-regression:
-  - 'autobot-frontend/src/**/*.ts'
-  - 'autobot-frontend/src/**/*.vue'
-  - 'autobot-frontend/tsconfig*.json'
-  - 'autobot-frontend/package*.json'
-  - '.github/workflows/frontend-typecheck-regression.yml'
+# #23520: the frontend-typecheck-regression key is gone with its workflow (the same check at zero tolerance is
+# `npm run type-check` in _gate-frontend-test.yml); a key with no workflow file would 404 the fan-out dispatch.
 import-hermeticity-sweep:
   - 'autobot-backend/**'
   - 'autobot-slm-backend/**'
