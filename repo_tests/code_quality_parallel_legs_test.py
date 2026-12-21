@@ -22,6 +22,7 @@ from repo_tests._paths import repo_root
 _ROOT = repo_root()
 _BODY = _ROOT / ".github/workflows/_gate-code-quality.yml"
 _CI = _ROOT / ".github/workflows/ci.yml"
+_TOOLS_ACTION = _ROOT / ".github/actions/quality-tools-venv/action.yml"
 
 AGGREGATE_ID = "audit"
 AGGREGATE_NAME = "Code Quality Audit"
@@ -142,8 +143,8 @@ def test_the_mypy_cache_is_restored_with_a_content_key_and_a_warm_fallback() -> 
     mypy_cache = [s for s in _cache_steps("type-check") if s["with"]["path"] == ".mypy_cache"]
     assert len(mypy_cache) == 1
     assert mypy_cache[0].get("if") == "runner.environment != 'self-hosted'", (
-        "the cache restores on every GitHub-hosted run and stays on the host for the pool, whose uplink cannot "
-        "upload it (#22975)"
+        "the Actions cache restores on every GitHub-hosted run; the self-hosted pool, whose uplink cannot upload "
+        "it (#22975), has the host cache below"
     )
     assert mypy_cache[0]["with"]["restore-keys"], "restore-keys give a warm partial cache"
     key_step = _step("type-check", "Compute the mypy cache key")
@@ -151,9 +152,29 @@ def test_the_mypy_cache_is_restored_with_a_content_key_and_a_warm_fallback() -> 
     assert "hashFiles('.github/workflows/_gate-code-quality.yml')" in str(key_step["env"]), "and the mypy pin"
 
 
+def test_issue_22918_the_mypy_cache_also_hits_on_the_self_hosted_pool() -> None:
+    """Hosted and host caches share one key and one restore prefix; the host one copies in before mypy and back out after."""
+    steps = _jobs()["type-check"]["steps"]
+    names = [s.get("name", "") for s in steps]
+    restore = _step("type-check", "Restore the mypy incremental cache (host)")
+    save = _step("type-check", "Keep the mypy incremental cache on the host")
+    assert restore["if"] == "runner.environment == 'self-hosted'"
+    assert restore["env"] == {
+        "MYPY_KEY": "${{ steps.mypy-key.outputs.key }}",
+        "MYPY_PREFIX": "${{ steps.mypy-key.outputs.prefix }}",
+    }, "the same key and prefix the hosted cache uses"
+    assert 'host_venv_cache.sh mypy-restore "$MYPY_KEY" "$MYPY_PREFIX" .mypy_cache' in restore["run"]
+    assert 'host_venv_cache.sh mypy-save "$MYPY_KEY" .mypy_cache' in save["run"]
+    assert save["if"] == "${{ !cancelled() && runner.environment == 'self-hosted' }}"
+    first_mypy = names.index("Type-check autobot_shared (required)")
+    assert names.index(restore["name"]) < first_mypy < names.index(save["name"]), "restore, then mypy, then save"
+
+
 def test_every_cache_key_is_content_only() -> None:
     steps = [s for leg in LEGS for s in _jobs()[leg]["steps"] if str(s.get("id", "")).endswith("key")]
-    assert len(steps) >= 4, "the population (key-computing steps) must not read as empty"
+    tools = yaml.safe_load(_TOOLS_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+    steps += [s for s in tools if str(s.get("id", "")).endswith("key")]
+    assert len(steps) >= 2, "the population (key-computing steps) must not read as empty"
     assert [s["name"] for s in steps if UNSTABLE_KEY.search(str(s["run"]) + str(s.get("env", "")))] == []
 
 
@@ -163,5 +184,27 @@ def test_tools_come_from_the_cached_virtualenv_never_a_bare_install_per_run() ->
         for step in _jobs()[leg]["steps"]:
             if "pip install" in str(step.get("run", "")):
                 installs += 1
-                assert step["if"] == "steps.tools.outputs.cache-hit != 'true'", f"{leg}: {step['name']}"
+                assert step["if"] == "steps.tools.outputs.hit != 'true'", f"{leg}: {step['name']}"
     assert installs >= 3, "the population (tool install steps) must not read as empty"
+
+
+def test_issue_22918_every_tool_venv_comes_from_the_one_action_on_hosted_and_self_hosted_runners() -> None:
+    """The legs restore through quality-tools-venv (Actions cache hosted, host venv cache self-hosted) and publish."""
+    action = yaml.safe_load(_TOOLS_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+    by_name = {s["name"]: s for s in action}
+    host = by_name["Look up the host virtualenv cache (self-hosted)"]
+    assert host["if"] == "inputs.mode == 'restore' && runner.environment == 'self-hosted'"
+    assert "host_venv_cache.sh" in host["env"]["HOST_CACHE"] and "lookup quality-tools" in host["run"]
+    hosted = by_name["Restore the tool virtualenv (hosted)"]
+    assert hosted["if"] == "inputs.mode == 'restore' && runner.environment != 'self-hosted'"
+    publish = by_name["Publish the built virtualenv to the host cache (self-hosted miss)"]
+    assert publish["if"] == "inputs.mode == 'publish' && runner.environment == 'self-hosted'"
+    assert publish["env"]["NEEDED"] == "${{ inputs.hit != 'true' }}", "a hit publishes nothing"
+    users = 0
+    for leg in ("format-lint", "type-check", "audits"):
+        uses = [s for s in _jobs()[leg]["steps"] if s.get("uses") == "./.github/actions/quality-tools-venv"]
+        assert [s.get("with", {}).get("mode", "restore") for s in uses] == ["restore", "publish"], leg
+        users += 1
+        restore_id = next(s["id"] for s in uses if "id" in s)
+        assert uses[1]["with"]["hit"] == f"${{{{ steps.{restore_id}.outputs.hit }}}}", leg
+    assert users == 3

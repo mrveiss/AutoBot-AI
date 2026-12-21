@@ -199,3 +199,60 @@ def test_a_path_outside_the_cache_is_refused(tmp_path: Path) -> None:
 def test_a_key_with_a_path_separator_is_refused(tmp_path: Path) -> None:
     result, _, _ = _run(tmp_path, "lookup", "backend", "../k1")
     assert result.returncode == 2
+
+
+# --- the host mypy incremental cache (#22918) ----------------------------------------------------------------------
+
+
+def _mypy_cache(root: Path, name: str, content: str) -> Path:
+    """A job's `.mypy_cache`: one entry file holding `content`."""
+    cache = root / name
+    cache.mkdir(parents=True)
+    (cache / "meta.json").write_text(content, encoding="utf-8")
+    return cache
+
+
+def test_a_cold_host_mypy_cache_is_a_miss_that_copies_nothing(tmp_path: Path) -> None:
+    result, out, _ = _run(tmp_path, "mypy-restore", "mypy-k1", "mypy-", str(tmp_path / "dest"))
+    assert result.returncode == 0, result.stderr
+    assert out["hit"] == "miss" and not (tmp_path / "dest").exists()
+
+
+def test_a_saved_mypy_cache_is_an_exact_hit_with_its_content(tmp_path: Path) -> None:
+    src = _mypy_cache(tmp_path, "job1", "first")
+    assert _run(tmp_path, "mypy-save", "mypy-k1", str(src))[0].returncode == 0
+    result, out, _ = _run(tmp_path, "mypy-restore", "mypy-k1", "mypy-", str(tmp_path / "dest"))
+    assert out["hit"] == "exact", result.stdout
+    assert (tmp_path / "dest/meta.json").read_text(encoding="utf-8") == "first"
+
+
+def test_a_changed_key_seeds_from_the_newest_key_with_the_prefix_only(tmp_path: Path) -> None:
+    _run(tmp_path, "mypy-save", "mypy-linux-a", str(_mypy_cache(tmp_path, "j1", "old")), CI_HOST_CACHE_MIN_AGE_S="0")
+    _run(tmp_path, "mypy-save", "other-b", str(_mypy_cache(tmp_path, "j2", "unrelated")), CI_HOST_CACHE_MIN_AGE_S="0")
+    result, out, _ = _run(tmp_path, "mypy-restore", "mypy-linux-b", "mypy-linux-", str(tmp_path / "dest"))
+    assert out["hit"] == "partial", result.stdout
+    assert (tmp_path / "dest/meta.json").read_text(encoding="utf-8") == "old", "the prefix match, not the newest dir"
+    miss = _run(tmp_path, "mypy-restore", "mypy-win-b", "mypy-win-", str(tmp_path / "dest2"))[1]
+    assert miss["hit"] == "miss"
+
+
+def test_a_second_save_of_one_key_keeps_the_first_publication(tmp_path: Path) -> None:
+    _run(tmp_path, "mypy-save", "mypy-k1", str(_mypy_cache(tmp_path, "j1", "first")))
+    result, _, _ = _run(tmp_path, "mypy-save", "mypy-k1", str(_mypy_cache(tmp_path, "j2", "second")))
+    assert "published by a concurrent job" in result.stdout
+    assert (tmp_path / "cache/mypy/mypy-k1/meta.json").read_text(encoding="utf-8") == "first"
+
+
+def test_saving_a_missing_cache_directory_fails_loudly(tmp_path: Path) -> None:
+    result, _, _ = _run(tmp_path, "mypy-save", "mypy-k1", str(tmp_path / "absent"))
+    assert result.returncode == 1 and "::error title=mypy cache" in result.stderr
+
+
+def test_mypy_cache_eviction_keeps_the_newest_keys(tmp_path: Path) -> None:
+    for age, key in enumerate(("k1", "k2", "k3", "k4")):
+        src = _mypy_cache(tmp_path, f"job-{key}", key)
+        _run(tmp_path, "mypy-save", f"mypy-{key}", str(src), CI_HOST_CACHE_MIN_AGE_S="0")
+        os.utime(tmp_path / "cache/mypy" / f"mypy-{key}", (1_000_000 + age, 1_000_000 + age))
+    _run(tmp_path, "mypy-save", "mypy-k5", str(_mypy_cache(tmp_path, "job-k5", "k5")), CI_HOST_CACHE_MIN_AGE_S="0")
+    kept = sorted(p.name for p in (tmp_path / "cache/mypy").iterdir() if not p.name.startswith("."))
+    assert kept == ["mypy-k3", "mypy-k4", "mypy-k5"], kept

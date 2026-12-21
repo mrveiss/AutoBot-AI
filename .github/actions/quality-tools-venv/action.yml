@@ -1,0 +1,108 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Code Quality legs' tool virtualenv, restored by content on EVERY runner (#22918).
+#
+# Hosted runner: the Actions cache, saved by the cache action's own post step. Self-hosted runner: the host's sealed
+# venv cache (scripts/ci/host_venv_cache.sh, #22912), so a run whose pins did not change downloads 0 bytes there too.
+# The caller installs the tools into `venv` when `hit` is not 'true', then calls this action again with
+# `mode: publish`, which seals and links the build in on a self-hosted miss (a hosted miss is saved by the post step).
+# Only a trusted run reaches the host: `run-code-quality` in ci.yml is gated on `trusted == 'true'`.
+name: Quality tools venv
+description: Restore (or publish) the Code Quality tool virtualenv, hosted by Actions cache and self-hosted by the host cache.
+
+inputs:
+  flavor:
+    description: "'lint' or 'mypy': which tool set the venv holds (part of the key)."
+    required: true
+  python-version:
+    description: The interpreter version the venv is built for (setup-python-ci output).
+    required: true
+  pins-hash:
+    description: "hashFiles of the workflow file that carries the pins and the install commands."
+    required: true
+  mode:
+    description: "'restore' (default) or 'publish' (after the caller's install step)."
+    required: false
+    default: restore
+  venv:
+    description: "publish mode: the restore step's `venv` output."
+    required: false
+    default: ''
+  key:
+    description: "publish mode: the restore step's `key` output."
+    required: false
+    default: ''
+  hit:
+    description: "publish mode: the restore step's `hit` output."
+    required: false
+    default: ''
+
+outputs:
+  key:
+    description: The cache key (pass it back to publish mode).
+    value: ${{ steps.key.outputs.key }}
+  venv:
+    description: Where the venv is, or must be built on a miss.
+    value: ${{ steps.resolve.outputs.venv }}
+  hit:
+    description: "'true' when the venv came from a cache and needs no install."
+    value: ${{ steps.resolve.outputs.hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Compute the tool cache key
+      id: key
+      if: inputs.mode == 'restore'
+      shell: bash
+      env:
+        PYTHON_VERSION: ${{ inputs.python-version }}
+        FLAVOR: ${{ inputs.flavor }}
+        PINS_HASH: ${{ inputs.pins-hash }}
+      run: echo "key=quality-tools-$RUNNER_OS-py$PYTHON_VERSION-$FLAVOR-$PINS_HASH" >> "$GITHUB_OUTPUT"
+
+    - name: Look up the host virtualenv cache (self-hosted)
+      id: host
+      if: inputs.mode == 'restore' && runner.environment == 'self-hosted'
+      shell: bash
+      env:
+        HOST_CACHE: ${{ github.action_path }}/../../../scripts/ci/host_venv_cache.sh
+        KEY: ${{ steps.key.outputs.key }}
+      run: bash "$HOST_CACHE" lookup quality-tools "$KEY"
+
+    - name: Restore the tool virtualenv (hosted)
+      id: cache
+      if: inputs.mode == 'restore' && runner.environment != 'self-hosted'
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/quality-venv
+        key: ${{ steps.key.outputs.key }}
+
+    - name: Resolve the virtualenv and put it on PATH
+      id: resolve
+      if: inputs.mode == 'restore'
+      shell: bash
+      env:
+        HOST_VENV: ${{ steps.host.outputs.venv }}
+        HOST_HIT: ${{ steps.host.outputs.hit }}
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+      run: |
+        venv="${HOST_VENV:-$RUNNER_TEMP/quality-venv}"
+        hit=false
+        if [ "$HOST_HIT" = true ] || [ "$CACHE_HIT" = true ]; then hit=true; fi
+        echo "venv=$venv" >> "$GITHUB_OUTPUT"
+        echo "hit=$hit" >> "$GITHUB_OUTPUT"
+        echo "$venv/bin" >> "$GITHUB_PATH"
+
+    - name: Publish the built virtualenv to the host cache (self-hosted miss)
+      if: inputs.mode == 'publish' && runner.environment == 'self-hosted'
+      shell: bash
+      env:
+        HOST_CACHE: ${{ github.action_path }}/../../../scripts/ci/host_venv_cache.sh
+        BUILD: ${{ inputs.venv }}
+        KEY: ${{ inputs.key }}
+        NEEDED: ${{ inputs.hit != 'true' }}
+      run: |
+        [ "$NEEDED" = true ] || { echo "tool venv came from the host cache; nothing to publish"; exit 0; }
+        bash "$HOST_CACHE" publish quality-tools "$KEY" "$BUILD"

@@ -12,6 +12,9 @@
 #        host_venv_cache.sh npm-cache               GITHUB_ENV gets npm_config_cache (#22924)
 #        host_venv_cache.sh pre-commit-cache        GITHUB_ENV gets PRE_COMMIT_HOME, the host's hook environments
 #        host_venv_cache.sh tool-dir NAME VERSION   GITHUB_OUTPUT gets dir and hit; dir joins PATH
+#        host_venv_cache.sh mypy-restore KEY PREFIX DEST   copy the host's mypy cache KEY (else the newest key
+#                                                   starting PREFIX) into DEST; GITHUB_OUTPUT gets hit=exact|partial|miss
+#        host_venv_cache.sh mypy-save KEY SRC       keep SRC as the host's mypy cache KEY, evict old keys (#22918)
 #
 # Layout under $CI_HOST_CACHE_ROOT/venvs/KIND: KEY is a symlink to KEY.d-<build id>, the venv itself.
 # A venv records absolute paths (console-script shebangs), so it is built at its final path and never
@@ -47,7 +50,7 @@ readonly CONTENT_FILE=.autobot-content.sha256
 
 usage() {
   echo "usage: $0 lookup KIND KEY | publish KIND KEY VENV | pip-cache | npm-cache | pre-commit-cache" \
-    "| tool-dir NAME VERSION" >&2
+    "| tool-dir NAME VERSION | mypy-restore KEY PREFIX DEST | mypy-save KEY SRC" >&2
   exit 2
 }
 emit() { printf '%s=%s\n' "$1" "$2" >> "${GITHUB_OUTPUT:-/dev/null}"; }
@@ -143,6 +146,80 @@ tool_dir() {
   if [ -x "$dir/$1" ]; then emit hit true; else emit hit false; fi
 }
 
+# --- mypy incremental cache (#22918) -----------------------------------------------------------------------------
+# The self-hosted counterpart of the hosted `.mypy_cache` actions/cache: KEY is a directory under $CACHE_ROOT/mypy.
+# A job never runs mypy ON the shared copy (two runner services share the host and mypy does not promise concurrent
+# writers): restore copies a key into the workspace, save copies the job's cache back under the lock as a new
+# directory renamed onto KEY, so a reader sees no key or a complete one. The restore-keys behaviour is PREFIX: the
+# newest key beginning with it seeds a miss, which is safe because mypy re-checks any file whose own hash changed.
+mypy_dir() { echo "$CACHE_ROOT/mypy"; }
+
+# newest_mypy_key DIR PREFIX: the most recently used key under DIR whose name starts with PREFIX, or nothing.
+newest_mypy_key() {
+  local dir=$1 prefix=$2 key
+  while IFS= read -r key; do
+    case "$(basename "$key")" in "$prefix"*) printf '%s' "$key"; return 0 ;; esac
+  done < <(ls -1dt "$dir"/*/ 2>/dev/null | sed 's|/$||' || true)
+  return 0
+}
+
+mypy_restore() {
+  local key=$1 prefix=$2 dest=$3 dir src verdict=miss
+  dir=$(mypy_dir)
+  mkdir -p "$dir"
+  if [ -d "$dir/$key" ]; then
+    src="$dir/$key" verdict=exact
+  else
+    src=$(newest_mypy_key "$dir" "$prefix")
+    [ -z "$src" ] || verdict=partial
+  fi
+  if [ "$verdict" != miss ]; then
+    mkdir -p "$dest"
+    cp -a "$src/." "$dest/"
+    touch "$src"
+  fi
+  echo "mypy cache verdict: $verdict (host) key=$key -- $( [ "$verdict" = miss ] && echo 'a cold run' || echo "seeded from $(basename "$src")")"
+  emit hit "$verdict"
+}
+
+# mypy_keep DIR: keep the KEEP most recently used keys; drop older ones not used within MIN_AGE_S, and stale temps.
+mypy_keep() {
+  local dir=$1 key n=0
+  while IFS= read -r key; do
+    n=$((n + 1))
+    [ "$n" -gt "$KEEP" ] && [ "$(age_s "$key")" -ge "$MIN_AGE_S" ] || continue
+    rm -rf "$key"
+    echo "mypy cache: evicted key=$(basename "$key")"
+  done < <(ls -1dt "$dir"/*/ 2>/dev/null | sed 's|/$||' || true)
+}
+
+mypy_publish() {
+  local dir=$1 key=$2 src=$3 tmp
+  if [ -d "$dir/$key" ]; then
+    echo "mypy cache: key=$key was published by a concurrent job; this job's copy is dropped"
+    touch "$dir/$key"
+  else
+    tmp="$dir/.tmp-$key-$$"
+    rm -rf "$tmp"
+    cp -a "$src" "$tmp"
+    mv -T "$tmp" "$dir/$key"
+    touch "$dir/$key"
+    echo "mypy cache: published (host) key=$key"
+  fi
+  mypy_keep "$dir"
+}
+
+mypy_save() {
+  local key=$1 src=$2 dir
+  dir=$(mypy_dir)
+  mkdir -p "$dir"
+  if [ ! -d "$src" ]; then
+    echo "::error title=mypy cache::$src does not exist, so there is no cache to keep (#22918)" >&2
+    exit 1
+  fi
+  locked "$dir" mypy_publish "$dir" "$key" "$src"
+}
+
 lookup() {
   local kind=$1 key=$2 dir target
   dir="$CACHE_ROOT/venvs/$kind"
@@ -229,6 +306,8 @@ main() {
     pip-cache) [ $# -eq 1 ] || usage; pip_cache ;;
     npm-cache) [ $# -eq 1 ] || usage; npm_cache ;;
     pre-commit-cache) [ $# -eq 1 ] || usage; pre_commit_cache ;;
+    mypy-restore) [ $# -eq 4 ] || usage; valid "$2"; valid "$3"; mypy_restore "$2" "$3" "$4" ;;
+    mypy-save) [ $# -eq 3 ] || usage; valid "$2"; mypy_save "$2" "$3" ;;
     tool-dir) [ $# -eq 3 ] || usage; valid "$2"; valid "$3"; tool_dir "$2" "$3" ;;
     *) usage ;;
   esac

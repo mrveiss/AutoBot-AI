@@ -76,28 +76,21 @@ jobs:
         pip-cache: 'false'
 
     # #22918: the tools live in a virtualenv restored by CONTENT -- the key is the interpreter plus the hash of this
-    # file, where the pins are -- so a run whose pins did not change downloads nothing. It sits in runner.temp, not the
-    # workspace, so the whole-tree sweeps below never walk its site-packages. A hosted runner is the only place this
-    # gate runs (#15395), so the Actions cache is the cache; there is no host disk to use.
-    - name: Compute the lint tool cache key
-      id: tools-key
-      env:
-        PYTHON_VERSION: ${{ steps.py.outputs.python-version }}
-        PINS_HASH: ${{ hashFiles('.github/workflows/_gate-code-quality.yml') }}
-      run: echo "key=quality-tools-$RUNNER_OS-py$PYTHON_VERSION-lint-$PINS_HASH" >> "$GITHUB_OUTPUT"
-
+    # file, where the pins are -- so a run whose pins did not change downloads nothing. It sits outside the
+    # workspace, so the whole-tree sweeps below never walk its site-packages. Hosted: the Actions cache. Self-hosted
+    # (where the stacks run): the host's sealed venv cache, so a hit there downloads 0 bytes too.
     - name: Restore the lint tool virtualenv
       id: tools
-      if: runner.environment != 'self-hosted'
-      uses: actions/cache@v6
+      uses: ./.github/actions/quality-tools-venv
       with:
-        path: ${{ runner.temp }}/quality-venv
-        key: ${{ steps.tools-key.outputs.key }}
+        flavor: lint
+        python-version: ${{ steps.py.outputs.python-version }}
+        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml') }}
 
     - name: Install the lint tools (cache miss only)
-      if: steps.tools.outputs.cache-hit != 'true'
+      if: steps.tools.outputs.hit != 'true'
       env:
-        QUALITY_VENV: ${{ runner.temp }}/quality-venv
+        QUALITY_VENV: ${{ steps.tools.outputs.venv }}
       run: |
         python -m venv "$QUALITY_VENV"
         # Pin versions to match .pre-commit-config.yaml (Issue #2128)
@@ -113,8 +106,16 @@ jobs:
         # .pre-commit-config.yaml with it (#22600).
         "$QUALITY_VENV/bin/python" -m pip install -c constraints/shared.txt packaging pyyaml
 
-    - name: Put the tool virtualenv on PATH
-      run: echo "$RUNNER_TEMP/quality-venv/bin" >> "$GITHUB_PATH"
+    - name: Publish the tool virtualenv to the host cache (self-hosted miss)
+      uses: ./.github/actions/quality-tools-venv
+      with:
+        mode: publish
+        flavor: lint
+        python-version: ${{ steps.py.outputs.python-version }}
+        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml') }}
+        venv: ${{ steps.tools.outputs.venv }}
+        key: ${{ steps.tools.outputs.key }}
+        hit: ${{ steps.tools.outputs.hit }}
 
     - name: Check code formatting with Black
       run: |
@@ -208,28 +209,21 @@ jobs:
         pip-cache: 'false'
 
     # #22918: the tools live in a virtualenv restored by CONTENT -- the key is the interpreter plus the hash of this
-    # file, where the pins are -- so a run whose pins did not change downloads nothing. It sits in runner.temp, not the
-    # workspace, so the whole-tree sweeps below never walk its site-packages. A hosted runner is the only place this
-    # gate runs (#15395), so the Actions cache is the cache; there is no host disk to use.
-    - name: Compute the mypy tool cache key
-      id: tools-key
-      env:
-        PYTHON_VERSION: ${{ steps.py.outputs.python-version }}
-        PINS_HASH: ${{ hashFiles('.github/workflows/_gate-code-quality.yml') }}
-      run: echo "key=quality-tools-$RUNNER_OS-py$PYTHON_VERSION-mypy-$PINS_HASH" >> "$GITHUB_OUTPUT"
-
+    # file, where the pins are -- so a run whose pins did not change downloads nothing. It sits outside the
+    # workspace, so the whole-tree sweeps below never walk its site-packages. Hosted: the Actions cache. Self-hosted
+    # (where the stacks run): the host's sealed venv cache, so a hit there downloads 0 bytes too.
     - name: Restore the mypy tool virtualenv
       id: tools
-      if: runner.environment != 'self-hosted'
-      uses: actions/cache@v6
+      uses: ./.github/actions/quality-tools-venv
       with:
-        path: ${{ runner.temp }}/quality-venv
-        key: ${{ steps.tools-key.outputs.key }}
+        flavor: mypy
+        python-version: ${{ steps.py.outputs.python-version }}
+        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml') }}
 
     - name: Install the mypy tools (cache miss only)
-      if: steps.tools.outputs.cache-hit != 'true'
+      if: steps.tools.outputs.hit != 'true'
       env:
-        QUALITY_VENV: ${{ runner.temp }}/quality-venv
+        QUALITY_VENV: ${{ steps.tools.outputs.venv }}
       run: |
         python -m venv "$QUALITY_VENV"
         "$QUALITY_VENV/bin/python" -m pip install --upgrade pip
@@ -258,8 +252,16 @@ jobs:
           opentelemetry-api \
           opentelemetry-sdk
 
-    - name: Put the tool virtualenv on PATH
-      run: echo "$RUNNER_TEMP/quality-venv/bin" >> "$GITHUB_PATH"
+    - name: Publish the tool virtualenv to the host cache (self-hosted miss)
+      uses: ./.github/actions/quality-tools-venv
+      with:
+        mode: publish
+        flavor: mypy
+        python-version: ${{ steps.py.outputs.python-version }}
+        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml') }}
+        venv: ${{ steps.tools.outputs.venv }}
+        key: ${{ steps.tools.outputs.key }}
+        hit: ${{ steps.tools.outputs.hit }}
 
     - name: Compute the mypy cache key
       id: mypy-key
@@ -283,6 +285,17 @@ jobs:
         key: ${{ steps.mypy-key.outputs.key }}
         restore-keys: ${{ steps.mypy-key.outputs.prefix }}
 
+    # Self-hosted (where the stacks run): the same key and restore prefix against the host's own disk, copied in
+    # and out under a lock (scripts/ci/host_venv_cache.sh mypy-restore / mypy-save). The verdict line names exact,
+    # partial or miss, so the hit is read off the step log.
+    - name: Restore the mypy incremental cache (host)
+      id: mypy-host
+      if: runner.environment == 'self-hosted'
+      env:
+        MYPY_KEY: ${{ steps.mypy-key.outputs.key }}
+        MYPY_PREFIX: ${{ steps.mypy-key.outputs.prefix }}
+      run: bash scripts/ci/host_venv_cache.sh mypy-restore "$MYPY_KEY" "$MYPY_PREFIX" .mypy_cache
+
     - name: Type-check autobot_shared (required)
       run: |
         # autobot_shared is the shared library and must be strictly typed.
@@ -304,6 +317,12 @@ jobs:
       run: |
         # Non-blocking: 1281 SQLAlchemy Column[T] errors tracked in GH#15345 (#7105 is closed).
         python3 -m mypy autobot-slm-backend/ 2>&1 | tail -5 || true
+
+    - name: Keep the mypy incremental cache on the host
+      if: ${{ !cancelled() && runner.environment == 'self-hosted' }}
+      env:
+        MYPY_KEY: ${{ steps.mypy-key.outputs.key }}
+      run: bash scripts/ci/host_venv_cache.sh mypy-save "$MYPY_KEY" .mypy_cache
 
   audits:
     name: Code Quality - convention audits
@@ -329,28 +348,21 @@ jobs:
         pip-cache: 'false'
 
     # #22918: the tools live in a virtualenv restored by CONTENT -- the key is the interpreter plus the hash of this
-    # file, where the pins are -- so a run whose pins did not change downloads nothing. It sits in runner.temp, not the
-    # workspace, so the whole-tree sweeps below never walk its site-packages. A hosted runner is the only place this
-    # gate runs (#15395), so the Actions cache is the cache; there is no host disk to use.
-    - name: Compute the lint tool cache key
-      id: tools-key
-      env:
-        PYTHON_VERSION: ${{ steps.py.outputs.python-version }}
-        PINS_HASH: ${{ hashFiles('.github/workflows/_gate-code-quality.yml') }}
-      run: echo "key=quality-tools-$RUNNER_OS-py$PYTHON_VERSION-lint-$PINS_HASH" >> "$GITHUB_OUTPUT"
-
+    # file, where the pins are -- so a run whose pins did not change downloads nothing. It sits outside the
+    # workspace, so the whole-tree sweeps below never walk its site-packages. Hosted: the Actions cache. Self-hosted
+    # (where the stacks run): the host's sealed venv cache, so a hit there downloads 0 bytes too.
     - name: Restore the lint tool virtualenv
       id: tools
-      if: runner.environment != 'self-hosted'
-      uses: actions/cache@v6
+      uses: ./.github/actions/quality-tools-venv
       with:
-        path: ${{ runner.temp }}/quality-venv
-        key: ${{ steps.tools-key.outputs.key }}
+        flavor: lint
+        python-version: ${{ steps.py.outputs.python-version }}
+        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml') }}
 
     - name: Install the lint tools (cache miss only)
-      if: steps.tools.outputs.cache-hit != 'true'
+      if: steps.tools.outputs.hit != 'true'
       env:
-        QUALITY_VENV: ${{ runner.temp }}/quality-venv
+        QUALITY_VENV: ${{ steps.tools.outputs.venv }}
       run: |
         python -m venv "$QUALITY_VENV"
         # Pin versions to match .pre-commit-config.yaml (Issue #2128)
@@ -366,8 +378,16 @@ jobs:
         # .pre-commit-config.yaml with it (#22600).
         "$QUALITY_VENV/bin/python" -m pip install -c constraints/shared.txt packaging pyyaml
 
-    - name: Put the tool virtualenv on PATH
-      run: echo "$RUNNER_TEMP/quality-venv/bin" >> "$GITHUB_PATH"
+    - name: Publish the tool virtualenv to the host cache (self-hosted miss)
+      uses: ./.github/actions/quality-tools-venv
+      with:
+        mode: publish
+        flavor: lint
+        python-version: ${{ steps.py.outputs.python-version }}
+        pins-hash: ${{ hashFiles('.github/workflows/_gate-code-quality.yml') }}
+        venv: ${{ steps.tools.outputs.venv }}
+        key: ${{ steps.tools.outputs.key }}
+        hit: ${{ steps.tools.outputs.hit }}
 
     - name: Block datetime.utcnow().isoformat() regressions (#5178 #5238 #5268)
       env:
