@@ -77,7 +77,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/code_search.py": 736,
     "autobot-backend/api/codebase_analytics/analyzers.py": 1645,
     "autobot-backend/api/codebase_analytics/api_endpoint_scanner.py": 1444,
-    "autobot-backend/api/codebase_analytics/chromadb_storage.py": 1362,  # #18055: split to problem_storage.py
+    "autobot-backend/api/codebase_analytics/chromadb_storage.py": 1086,  # #18055: split to problem_storage.py
     "autobot-backend/api/codebase_analytics/duplicate_detector.py": 954,
     "autobot-backend/api/codebase_analytics/endpoints/call_graph.py": 733,  # #20945: 744 -> 742
     "autobot-backend/api/codebase_analytics/endpoints/environment.py": 695,  # #13602: sanitised traversal log
@@ -320,7 +320,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/services/graph_rag_service.py": 647,
     "autobot-backend/services/graph_rag_service_test.py": 890,
     "autobot-backend/services/knowledge/autonomous_loop.py": 798,
-    "autobot-backend/services/knowledge/code_indexer.py": 1063,
+    "autobot-backend/services/knowledge/code_indexer.py": 1060,
     "autobot-backend/services/knowledge/doc_indexer.py": 1098,
     "autobot-backend/services/knowledge/service.py": 849,  # train 48: #18935 merged onto #18945
     "autobot-backend/services/knowledge/test_autonomous_loop.py": 708,
@@ -408,7 +408,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/code_sync.py": 5736,  # #19352, #19367, #20743, #21334 (was 5779)
     "autobot-slm-backend/api/errors.py": 866,
     "autobot-slm-backend/api/infrastructure.py": 700,
-    "autobot-slm-backend/api/monitoring.py": 1087,
+    "autobot-slm-backend/api/monitoring.py": 1081,
     "autobot-slm-backend/api/nodes.py": 2838,
     "autobot-slm-backend/api/nodes_execution.py": 698,
     "autobot-slm-backend/api/nodes_execution_test.py": 756,
@@ -417,29 +417,29 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/roles.py": 680,
     "autobot-slm-backend/api/security.py": 962,
     "autobot-slm-backend/api/services.py": 1012,
-    "autobot-slm-backend/api/setup_wizard.py": 1327,
-    "autobot-slm-backend/api/stateful.py": 685,
+    "autobot-slm-backend/api/setup_wizard.py": 1325,
+    "autobot-slm-backend/api/stateful.py": 683,
     "autobot-slm-backend/api/tls.py": 992,
     "autobot-slm-backend/api/updates.py": 1107,
     "autobot-slm-backend/main.py": 725,  # #22946: startup reconcile -> services/startup_reconcile.py (was 772, #19368)
-    "autobot-slm-backend/models/database.py": 1140,
+    "autobot-slm-backend/models/database.py": 1137,
     "autobot-slm-backend/models/schemas.py": 2108,
     "autobot-slm-backend/monitoring/business_intelligence_dashboard.py": 1159,
     "autobot-slm-backend/monitoring/performance_benchmark.py": 1071,
     "autobot-slm-backend/monitoring/performance_monitor.py": 719,
     "autobot-slm-backend/monitoring/performance_optimizer.py": 771,
-    "autobot-slm-backend/services/backup.py": 774,
-    "autobot-slm-backend/services/blue_green.py": 1243,
+    "autobot-slm-backend/services/backup.py": 769,
+    "autobot-slm-backend/services/blue_green.py": 1239,
     "autobot-slm-backend/services/deployment.py": 698,
     "autobot-slm-backend/services/drift_checker.py": 838,
     "autobot-slm-backend/services/drift_checker_test.py": 1351,
-    "autobot-slm-backend/services/inventory_builder.py": 633,
-    "autobot-slm-backend/services/playbook_executor.py": 1303,  # #17150: ansible_dir self-heal, re-detect before sync
+    "autobot-slm-backend/services/inventory_builder.py": 630,
+    "autobot-slm-backend/services/playbook_executor.py": 1302,  # #17150: ansible_dir self-heal, re-detect before sync
     "autobot-slm-backend/services/reconciler.py": 2180,
     # Not legacy debt: created after this guard existed (#14465/#14548). Tracked
     # as a live violation, not #5060 backlog -- see #14630.
     "autobot-slm-backend/services/reconciler_remediation_tracker_expiry_14465_test.py": 783,
-    "autobot-slm-backend/services/replication.py": 785,
+    "autobot-slm-backend/services/replication.py": 783,
     "autobot-slm-backend/services/role_registry.py": 616,
     "autobot-slm-backend/services/service_orchestrator.py": 909,
     "autobot-slm-backend/slm/agent/agent.py": 630,
