@@ -11,24 +11,26 @@ registry source (``graph_where``), never its provenance record, and never the le
 owned by ``code_graph_unscoped_cleanup`` behind an approval.
 """
 
+import asyncio
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_config import config
 from services.knowledge.code_graph_records import WriteFenced, call_collection, edge_id
 from services.knowledge.code_graph_scope import graph_where
 
 logger = get_logger(__name__)
 
-#: Ids per ``delete`` call: ChromaDB's SQLite backend rejects a delete naming too many ids at once.
-PRUNE_BATCH_SIZE = max(100, min(config.codebase_index_batch_size, 50000))  # the index writes use the same bound
+#: Ids per ``delete`` call: the SQLite-safe limit ``chromadb_storage._delete_source_documents`` already deletes by.
+DELETE_BATCH_SIZE = 5000
 _PRUNABLE_KINDS = ("node", "edge")
 #: Provenance metadata that changes on every run without the graph changing.
 _VOLATILE_PROVENANCE_KEYS = ("indexed_at",)
 
 Read = Callable[..., Awaitable[Any]]
 Write = Callable[..., Awaitable[None]]
+Stored = list[tuple[str, dict]]
 
 
 def produced_ids(extracted: dict) -> set[str]:
@@ -47,8 +49,8 @@ async def _stored_records(read: Read, source_id: str, *clauses: dict) -> list[tu
 async def _delete_records(write: Write, delete: Callable[..., Any], stale: list[tuple[str, dict]]) -> dict[str, int]:
     """Delete *stale* in batches and return how many nodes and edges went."""
     ids = [rid for rid, _ in stale]
-    for start in range(0, len(ids), PRUNE_BATCH_SIZE):
-        await write(delete, ids=ids[start : start + PRUNE_BATCH_SIZE])
+    for start in range(0, len(ids), DELETE_BATCH_SIZE):
+        await write(delete, ids=ids[start : start + DELETE_BATCH_SIZE])
     return {kind: sum(1 for _, meta in stale if meta["record_type"] == kind) for kind in _PRUNABLE_KINDS}
 
 
@@ -85,29 +87,35 @@ class GraphPruner:
         retries it; it never fails the file's own indexing.
         """
         keep = produced_ids(extracted)
-        where = {"source_path": {"$eq": rel_path}}
-        await self._guarded(result, rel_path, where, lambda rid, meta: rid not in keep, f"file {rel_path}")
 
-    async def prune_missing_files(self, live_paths: set[str], result: Any) -> None:
+        async def pick(stored: Stored) -> Stored:
+            return [(rid, meta) for rid, meta in stored if rid not in keep]
+
+        await self._guarded(result, rel_path, {"source_path": {"$eq": rel_path}}, pick, f"file {rel_path}")
+
+    async def prune_missing_files(self, root_dir: str, live_paths: set[str], result: Any) -> None:
         """Remove the records of files that are no longer in the tree.
 
-        An empty tree prunes nothing: an unreadable or missing checkout looks the same as a source with no
-        code, and wiping the graph on that evidence is not recoverable without a full re-embed.
+        The walk that built *live_paths* skips a directory it cannot read, so a path missing from it is only a
+        candidate: a record goes only when its file is also absent on disk. An empty walk prunes nothing: an
+        unreadable or missing checkout looks the same as a source with no code, and wiping the graph on that
+        evidence is not recoverable without a full re-embed.
         """
         if not live_paths:
             logger.warning("code graph prune: source %s has no indexable files, keeping its records", self._source_id)
             return
 
-        def gone(_rid: str, meta: dict) -> bool:
-            return meta.get("source_path") not in live_paths
+        async def pick(stored: Stored) -> Stored:
+            candidates = {m.get("source_path") for _, m in stored if m.get("source_path") not in live_paths}
+            missing = await asyncio.to_thread(_missing_on_disk, Path(root_dir), {c for c in candidates if c})
+            return [(rid, meta) for rid, meta in stored if meta.get("source_path") in missing]
 
-        await self._guarded(result, "the source", None, gone, "deleted files")
+        await self._guarded(result, "the source", None, pick, "deleted files")
 
-    async def _guarded(self, result: Any, label: str, where: dict | None, is_stale: Callable, what: str) -> None:
+    async def _guarded(self, result: Any, label: str, where: dict | None, pick: Callable, what: str) -> None:
         try:
-            clauses = (where,) if where else ()
-            stored = await _stored_records(self._read, self._source_id, *clauses)
-            await self._remove([(rid, meta) for rid, meta in stored if is_stale(rid, meta)], what)
+            stored = await _stored_records(self._read, self._source_id, *((where,) if where else ()))
+            await self._remove(await pick(stored), what)
         except WriteFenced:
             raise
         except Exception as exc:
@@ -115,16 +123,27 @@ class GraphPruner:
             result.errors.append(f"{label}: stale graph records not pruned: {exc}")
 
 
-async def delete_source_graph(collection: Any, source_id: str) -> int:
+def _missing_on_disk(root: Path, rel_paths: set[str]) -> set[str]:
+    """The *rel_paths* with no file under *root*: the exact check the directory walk only approximates."""
+    return {rel for rel in rel_paths if not (root / rel).exists()}
+
+
+async def _direct(call: Callable[[], Awaitable[Any]]) -> Any:
+    return await call()
+
+
+async def delete_source_graph(collection: Any, source_id: str, write: Callable[..., Awaitable[Any]] = _direct) -> int:
     """Delete every code-graph record (node, edge, provenance) of *source_id*; returns how many went.
 
     Called when the source itself is deleted: that user action is the approval (#23514). Other sources'
-    records and the legacy unscoped rows do not match ``graph_where`` and are never named.
+    records and the legacy unscoped rows do not match ``graph_where`` and are never named. *write* wraps each
+    delete: the api layer passes ``fenced_write`` so it is marked in flight like ``_delete_source_documents``.
     """
     found = await call_collection(collection.get, where=graph_where(source_id), include=[])
     ids = list(found.get("ids") or [])
-    for start in range(0, len(ids), PRUNE_BATCH_SIZE):
-        await call_collection(collection.delete, ids=ids[start : start + PRUNE_BATCH_SIZE])
+    for start in range(0, len(ids), DELETE_BATCH_SIZE):
+        batch = ids[start : start + DELETE_BATCH_SIZE]
+        await write(lambda: call_collection(collection.delete, ids=batch))
     logger.info("code graph prune: deleted %d record(s) of deleted source %s", len(ids), source_id)
     return len(ids)
 

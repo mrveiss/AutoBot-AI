@@ -6,12 +6,15 @@
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from services.knowledge import code_graph_prune, code_indexer
 from services.knowledge.code_graph_provenance import provenance_id
-from services.knowledge.code_graph_prune import delete_source_graph
+from services.knowledge.code_graph_prune import GraphPruner, delete_source_graph, refresh_stored_provenance
+from services.knowledge.code_graph_records import WriteFenced, call_collection
 from services.knowledge.code_indexer import CodeIndexer
 
 pytest.importorskip("tree_sitter_python", reason="tree-sitter-python not installed")
@@ -34,12 +37,15 @@ class _Store:
 
     def __init__(self) -> None:
         self.records: dict[str, tuple[str | None, dict]] = {}
+        self.refuse_upsert: set[str] = set()
 
     def count(self) -> int:
         return len(self.records)
 
     def upsert(self, ids, embeddings, documents, metadatas) -> None:
         for rid, doc, meta in zip(ids, documents, metadatas):
+            if rid in self.refuse_upsert:
+                raise RuntimeError(f"upsert of {rid} refused")
             self.records[rid] = (doc, meta)
 
     def update(self, ids, metadatas, documents=None) -> None:
@@ -152,3 +158,157 @@ async def test_deleting_a_source_removes_its_graph_and_leaves_the_other_sources_
     assert removed > 0
     assert store.ids_of(SOURCE) == set()
     assert store.ids_of(OTHER) == other_before
+
+
+def _pruner(store: _Store, write=None) -> GraphPruner:
+    async def read(**kwargs):
+        return await call_collection(store.get, **kwargs)
+
+    async def direct_write(method, **kwargs):
+        await call_collection(method, **kwargs)
+
+    return GraphPruner(read, write or direct_write, store, SOURCE)
+
+
+def _stale_node(store: _Store, rid: str = f"{SOURCE}:a.old") -> None:
+    store.records[rid] = (None, {"record_type": "node", "source_id": SOURCE, "source_path": "a.py"})
+
+
+async def test_a_failed_prune_is_reported_and_the_file_is_retried(tmp_path) -> None:
+    store = _Store()
+    root = await _tree(tmp_path, {"a.py": "def old_name():\n    pass\n"})
+    indexer = _indexer(store, tmp_path)
+    await indexer.index_directory(str(root))
+
+    def refuse(ids) -> None:
+        raise RuntimeError("store down")
+
+    store.delete = refuse
+    await asyncio.to_thread(_write, root, {"a.py": "def new_name():\n    pass\n"})
+    result = await indexer.index_file(str(root / "a.py"), str(root))
+
+    assert any("stale graph records not pruned: store down" in error for error in result.errors)
+    assert indexer._cache_key("a.py") not in indexer._hash_cache, "the file must be retried next run"
+
+
+async def test_a_source_with_no_files_on_the_walk_keeps_every_record(tmp_path) -> None:
+    store = _Store()
+    root = await _tree(tmp_path, {"a.py": "def keep():\n    pass\n"})
+    indexer = _indexer(store, tmp_path)
+    await indexer.index_directory(str(root))
+    before = dict(store.records)
+
+    await asyncio.to_thread((root / "a.py").unlink)
+    await indexer.index_directory(str(root))
+
+    assert set(store.records) == set(before)
+
+
+async def test_a_lost_write_claim_stops_the_prune_instead_of_being_reported(tmp_path) -> None:
+    store = _Store()
+    _stale_node(store)
+
+    async def fenced(method, **kwargs):
+        raise WriteFenced()
+
+    result = SimpleNamespace(errors=[])
+    with pytest.raises(WriteFenced):
+        await _pruner(store, fenced).prune_file("a.py", {"nodes": [], "edges": []}, result)
+    assert result.errors == []
+    assert f"{SOURCE}:a.old" in store.records
+
+
+async def test_a_skipped_or_unextractable_file_keeps_its_records(tmp_path, monkeypatch) -> None:
+    store = _Store()
+    root = await _tree(tmp_path, {"a.py": "def keep():\n    pass\n", "b.py": "def other():\n    pass\n"})
+    indexer = _indexer(store, tmp_path)
+    await indexer.index_directory(str(root))
+    before = set(store.records)
+
+    await indexer.index_directory(str(root))  # every file is hash-skipped
+    assert set(store.records) == before
+
+    def no_grammar(rel_path, content, source_id):
+        return {"dep_error": "grammar missing", "nodes": [], "edges": []}
+
+    monkeypatch.setitem(code_indexer._EXTRACTORS, ".py", no_grammar)
+    await asyncio.to_thread(_write, root, {"a.py": "def keep():\n    return 1\n"})
+    result = await indexer.index_directory(str(root))
+    assert result.failed == 1
+    assert set(store.records) == before
+
+
+async def test_a_node_whose_write_failed_keeps_the_records_the_file_still_produces(tmp_path) -> None:
+    store = _Store()
+    root = await _tree(tmp_path, {"a.py": "def f():\n    pass\n\n\ndef g():\n    pass\n"})
+    indexer = _indexer(store, tmp_path)
+    await indexer.index_directory(str(root))
+    store.refuse_upsert.add(f"{SOURCE}:a.f")
+    await asyncio.to_thread(
+        _write, root, {"a.py": "def f():\n    pass\n\n\ndef g():\n    pass\n\n\ndef h():\n    pass\n"}
+    )
+
+    result = await indexer.index_file(str(root / "a.py"), str(root))
+
+    assert result.failed == 1
+    assert f"{SOURCE}:a.f" in store.records, "f is still produced: its failed rewrite must not cost the old record"
+    assert f"{SOURCE}:a.g" in store.records
+
+
+async def test_stored_provenance_is_reused_unless_its_document_or_metadata_changed() -> None:
+    store = _Store()
+    store.records["pid"] = ("doc", {"nodes": 1, "indexed_at": "t1"})
+    updates: list[dict] = []
+
+    async def read(**kwargs):
+        return store.get(**kwargs)
+
+    async def write(method, **kwargs):
+        updates.append(kwargs)
+
+    assert await refresh_stored_provenance(read, write, None, "missing", "doc", {}) is False
+    assert await refresh_stored_provenance(read, write, None, "pid", "other doc", {"nodes": 1}) is False
+    assert await refresh_stored_provenance(read, write, None, "pid", "doc", {"nodes": 1, "indexed_at": "t2"}) is True
+    assert updates == [], "only indexed_at differs: nothing is written"
+    assert await refresh_stored_provenance(read, write, None, "pid", "doc", {"nodes": 2, "indexed_at": "t2"}) is True
+    assert updates == [{"ids": ["pid"], "metadatas": [{"nodes": 2, "indexed_at": "t2"}]}]
+
+
+async def test_deleting_a_source_graph_deletes_in_batches(monkeypatch) -> None:
+    store = _Store()
+    for i in range(5):
+        store.records[f"{SOURCE}:n{i}"] = (None, {"record_type": "node", "source_id": SOURCE})
+    store.records[f"{OTHER}:n"] = (None, {"record_type": "node", "source_id": OTHER})
+    monkeypatch.setattr(code_graph_prune, "DELETE_BATCH_SIZE", 2)
+    sizes: list[int] = []
+    real_delete = store.delete
+    store.delete = lambda ids: (sizes.append(len(ids)), real_delete(ids))
+    fenced_calls: list[int] = []
+
+    async def fenced(call):
+        fenced_calls.append(1)
+        return await call()
+
+    assert await delete_source_graph(store, SOURCE, write=fenced) == 5
+
+    assert sizes == [2, 2, 1]
+    assert len(fenced_calls) == 3, "every delete batch goes through the write fence"
+    assert set(store.records) == {f"{OTHER}:n"}
+
+
+async def test_a_file_missing_from_the_walk_but_present_on_disk_is_not_pruned(tmp_path) -> None:
+    store = _Store()
+    root = await _tree(tmp_path, {"a.py": "def keep():\n    pass\n", "b.py": "def gone():\n    pass\n"})
+    await _indexer(store, tmp_path).index_directory(str(root))
+    store.records[f"{SOURCE}:orphan"] = (None, {"record_type": "node", "source_id": SOURCE})
+    before = set(store.records)
+    pruner, result = _pruner(store), SimpleNamespace(errors=[])
+
+    await pruner.prune_missing_files(str(root), {"a.py"}, result)  # a walk that skipped an unreadable b.py
+    assert set(store.records) == before
+
+    await asyncio.to_thread((root / "b.py").unlink)
+    await pruner.prune_missing_files(str(root), {"a.py"}, result)
+    assert f"{SOURCE}:b.gone" not in store.records
+    assert {f"{SOURCE}:a.keep", f"{SOURCE}:orphan", provenance_id(SOURCE)} <= set(store.records)
+    assert result.errors == []

@@ -1,6 +1,7 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
 import shutil
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -82,8 +83,82 @@ class TestDeleteSourceAndCleanupReportsAFailedRemoval:
             return True
 
         monkeypatch.setattr(source_storage, "delete_source", fake_delete_source)
+        monkeypatch.setattr(source_service, "_purge_source_index", AsyncMock())
+        monkeypatch.setattr(source_service, "_purge_source_graph", AsyncMock())
 
         result = await source_service.delete_source_and_cleanup("src-2", source=source)
 
         assert result is True
         assert not clone_dir.exists()
+
+
+class _GraphStore:
+    """A sync collection holding two sources' graph records, with ChromaDB's get(where=)/delete(ids=)."""
+
+    def __init__(self) -> None:
+        self.records = {f"{sid}:n{i}": sid for sid in ("src-a", "src-b") for i in range(3)}
+
+    def get(self, where=None, include=None) -> dict:
+        wanted = where["source_id"]["$eq"]
+        return {"ids": [rid for rid, sid in self.records.items() if sid == wanted]}
+
+    def delete(self, ids) -> None:
+        for rid in ids:
+            self.records.pop(rid, None)
+
+
+class TestDeletingASourceDeletesItsCodeGraph:
+    """#23514: the user's delete is the approval; a failed purge is proposed, never only logged."""
+
+    @staticmethod
+    def _use(monkeypatch, collection) -> None:
+        from api.codebase_analytics import storage
+
+        async def get_collection():
+            if isinstance(collection, Exception):
+                raise collection
+            return collection
+
+        monkeypatch.setattr(storage, "get_code_graph_collection_async", get_collection)
+
+    @pytest.mark.asyncio
+    async def test_the_purge_removes_only_that_sources_records(self, monkeypatch):
+        store = _GraphStore()
+        self._use(monkeypatch, store)
+
+        await source_service._purge_source_graph("src-a")
+
+        assert set(store.records.values()) == {"src-b"}
+
+    @pytest.mark.asyncio
+    async def test_deleting_the_source_runs_the_graph_purge(self, monkeypatch, tmp_path):
+        (tmp_path / "clone-3").mkdir()
+        source = CodeSource(name="z", clone_path=str(tmp_path / "clone-3"))
+        monkeypatch.setattr(source_paths, "CODE_SOURCES_BASE", tmp_path)
+        purge = AsyncMock()
+
+        async def fake_delete_source(_source_id):
+            return True
+
+        monkeypatch.setattr(source_storage, "delete_source", fake_delete_source)
+        monkeypatch.setattr(source_service, "_purge_source_index", AsyncMock())
+        monkeypatch.setattr(source_service, "_purge_source_graph", purge)
+        monkeypatch.setattr(source_service, "_propose_run_record_removal", AsyncMock())
+
+        assert await source_service.delete_source_and_cleanup("src-3", source=source) is True
+
+        purge.assert_awaited_once_with("src-3", "z")
+
+    @pytest.mark.asyncio
+    async def test_a_failed_purge_is_logged_at_error_and_proposed_for_removal(self, monkeypatch, caplog):
+        import services.source_code_graph_cleanup_proposals as proposals
+
+        propose = AsyncMock()
+        monkeypatch.setattr(proposals, "propose_graph_removal_logged", propose)
+        self._use(monkeypatch, RuntimeError("store down"))
+
+        with caplog.at_level("ERROR"):
+            await source_service._purge_source_graph("src-a", "Atlas")
+
+        propose.assert_awaited_once_with("src-a", "Atlas")
+        assert any(r.levelname == "ERROR" and "src-a" in r.getMessage() for r in caplog.records)

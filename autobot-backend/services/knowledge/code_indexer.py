@@ -54,6 +54,7 @@ from services.knowledge.code_graph_records import (
     _node_document,
     _node_metadata,
     call_collection,
+    edge_id,
 )
 from services.knowledge.code_graph_scope import NODE_NAMESPACE_SEP, graph_where, scoped_module_path
 from services.knowledge.code_index_versioning import (  # noqa: F401  (EXTRACTOR_VERSION re-exported)
@@ -570,12 +571,10 @@ class CodeIndexer:
         caller's own shape settled, silently under-reporting ``find_callers``.
         Re-resolving here costs no embedding.
         """
-        ids: list[str] = []
-        documents: list[str] = []
-        metadatas: list[dict] = []
+        ids, documents, metadatas = [], [], []
         for caller_id, calls in resolved_by_source.items():
             for edge, resolved in calls:
-                ids.append(f"edge::{caller_id}::{edge['target_name']}")
+                ids.append(edge_id(caller_id, edge["target_name"]))
                 documents.append(f"CALLS {edge['target_name']}")
                 metadatas.append(_build_edge_metadata(caller_id, edge, resolved, rel_path, self._source_id))
         return ids, documents, metadatas
@@ -730,7 +729,7 @@ class CodeIndexer:
             paths, unsupported = await self._collect_source_files(root_dir)
             self._record_unsupported(aggregate, unsupported)
             await self._index_paths(paths, root_dir, force, aggregate)
-            await self._pruner.prune_missing_files({str(p.relative_to(root_dir)) for p in paths}, aggregate)
+            await self._pruner.prune_missing_files(root_dir, {str(p.relative_to(root_dir)) for p in paths}, aggregate)
             aggregate.files_with_extractor = len(paths)
             aggregate.files_total = len(paths) + len(unsupported)
             await self._write_provenance(root_dir, aggregate)
