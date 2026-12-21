@@ -30,6 +30,7 @@ from knowledge.category_quarantine import (
     remove_from_category,
     servable_fact_ids,
 )
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.quarantine import drop_quarantined_hashes
 
 logger = get_logger(__name__)
@@ -560,15 +561,14 @@ class CategoriesMixin:
     async def _validate_fact_and_category(self, fact_id: str, category_id: str) -> tuple[Dict | None, str | None]:
         """Validate fact and category exist (Issue #398: extracted).
 
-        Returns: (category_data, error_message)
+        Returns: (category_data, error_message); a missing fact's message is exactly ``FACT_NOT_FOUND``.
         """
         category = await self._get_category_data(category_id)
         if not category:
             return None, f"Category not found: {category_id}"
 
-        fact_exists = await self.redis().exists(f"fact:{fact_id}")
-        if not fact_exists:
-            return None, f"Fact not found: {fact_id}"
+        if not await self.redis().exists(f"fact:{fact_id}"):
+            return None, FACT_NOT_FOUND
 
         return category, None
 
@@ -587,7 +587,7 @@ class CategoriesMixin:
         try:
             category, error = await self._validate_fact_and_category(fact_id, category_id)
             if error:
-                return {"success": False, "message": error}
+                return {"success": False, "message": error, **({"fact_id": fact_id} if error == FACT_NOT_FOUND else {})}
 
             await self._remove_from_old_category(fact_id, category_id)
             await self._assign_fact_to_category(fact_id, category_id)

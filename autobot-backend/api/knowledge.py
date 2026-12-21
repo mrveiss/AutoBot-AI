@@ -72,6 +72,7 @@ from autobot_shared.ssot_constants import SecurityConstants
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from exceptions import InternalError
 from knowledge.fact_aggregate import fact_rows
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
 from knowledge.kb_ingest_result import ingest_in_kb, partial_note
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
@@ -2443,9 +2444,8 @@ async def get_fact_by_key(
 
     kb = await get_or_create_knowledge_base(req.app)
     fact_data = await asyncio.to_thread(kb.redis_client.hgetall, fact_key)
-
     if not fact_data:
-        raise HTTPException(status_code=404, detail=f"Fact not found: {fact_key}")
+        raise HTTPException(status_code=404, detail=FACT_NOT_FOUND)
 
     return {
         "key": fact_key,

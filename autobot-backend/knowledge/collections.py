@@ -21,6 +21,7 @@ from autobot_shared.fact_key_families import FACT_COLLECTIONS_PREFIX
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
 from knowledge.fact_aggregate import invalidates_fact_rows
+from knowledge.fact_delete import FACT_NOT_FOUND
 
 if TYPE_CHECKING:
     import aioredis
@@ -515,9 +516,8 @@ class CollectionsMixin:
 
         try:
             # Verify fact exists
-            fact_exists = await self.redis().exists(f"fact:{fact_id}")
-            if not fact_exists:
-                return {"success": False, "message": f"Fact not found: {fact_id}"}
+            if not await self.redis().exists(f"fact:{fact_id}"):
+                return {"success": False, "message": FACT_NOT_FOUND, "fact_id": fact_id}
 
             # Get collection IDs
             collection_ids = await self.redis().smembers(f"{FACT_COLLECTIONS_PREFIX}{fact_id}")

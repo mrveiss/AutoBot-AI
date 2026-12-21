@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Dict, List
 from autobot_shared.fact_key_families import FACT_VERSION_META_PREFIX, FACT_VERSIONS_PREFIX
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.time_utils import utc_timestamp
+from knowledge.fact_delete import FACT_NOT_FOUND
 
 if TYPE_CHECKING:
     import aioredis
@@ -234,7 +235,7 @@ class VersioningMixin:
 
             target_version = result["version"]
             if not await self._apply_version_to_fact(fact_id, target_version):
-                return {"status": "error", "message": "Fact not found"}
+                return {"status": "error", "message": FACT_NOT_FOUND}
 
             revert_summary = f"Reverted to version {version}"
             if target_version.get("change_summary"):

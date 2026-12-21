@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     import aioredis
     import redis
 from autobot_shared.logging_manager import get_logger
+from knowledge.fact_delete import FACT_NOT_FOUND
 
 logger = get_logger(__name__)
 
@@ -71,7 +72,7 @@ class TagsMixin:
 
             exists, metadata = await self._get_fact_metadata(fact_id)
             if not exists:
-                return {"status": "error", "message": "Fact not found"}
+                return {"status": "error", "message": FACT_NOT_FOUND}
 
             current_tags = set(metadata.get("tags", []))
             current_tags.update(normalized_tags)
@@ -98,7 +99,7 @@ class TagsMixin:
 
             exists, metadata = await self._get_fact_metadata(fact_id)
             if not exists:
-                return {"status": "error", "message": "Fact not found"}
+                return {"status": "error", "message": FACT_NOT_FOUND}
 
             current_tags = set(metadata.get("tags", []))
             current_tags.difference_update(normalized_tags)
@@ -129,9 +130,8 @@ class TagsMixin:
         try:
             fact_key = f"fact:{fact_id}"
             metadata_json = await asyncio.to_thread(self.redis_client.hget, fact_key, "metadata")
-
             if not metadata_json:
-                return {"status": "error", "message": "Fact not found"}
+                return {"status": "error", "message": FACT_NOT_FOUND}
 
             metadata = json.loads(metadata_json)
             tags = metadata.get("tags", [])
