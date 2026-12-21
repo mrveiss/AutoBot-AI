@@ -28,7 +28,7 @@
         <span class="detail-label">{{ $t('chat.approval.command') }}:</span>
         <code class="detail-value">{{ meta.command }}</code>
       </div>
-      <div v-if="callLines.length > 1" class="approval-detail-item">
+      <div v-if="callLines.length > 0" class="approval-detail-item">
         <span class="detail-label">{{ $t('chat.approval.calls') }} ({{ callLines.length }}):</span>
         <ul class="approval-calls detail-value">
           <li v-for="(line, idx) in callLines" :key="idx"><code>{{ line }}</code></li>
@@ -200,7 +200,7 @@ const callLines = computed(() =>
   (Array.isArray(meta.value.calls) ? meta.value.calls : []).map((call) => {
     const params = call.params && Object.keys(call.params).length > 0 ? ` ${JSON.stringify(call.params)}` : ''
     return `${call.tool ?? ''}${params}`.trim()
-  }),
+  }).filter((line) => line.length > 0),
 )
 const sessionId = computed(() => meta.value.terminal_session_id as string)
 const locked = computed(() => processingApproval.value || showCommentInput.value)
@@ -245,6 +245,7 @@ function submitComment() {
 .detail-label { min-inline-size: 6rem; color: var(--aui-color-text-muted); font-weight: var(--aui-font-weight-medium); }
 .detail-value { flex: 1; min-inline-size: 0; }
 .approval-calls { margin: 0; padding-inline-start: var(--aui-space-4); }
+.approval-calls code { overflow-wrap: anywhere; white-space: pre-wrap; }
 .detail-value:is(code) {
   padding: var(--aui-space-1) var(--aui-space-2);
   overflow-x: auto;
