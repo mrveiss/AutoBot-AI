@@ -102,10 +102,11 @@ def test_a_language_hint_is_forwarded_as_generate_kwargs() -> None:
     assert asr.seen[0]["generate_kwargs"] == {"language": "en"}
 
 
-def test_no_language_hint_sends_no_generate_kwargs() -> None:
+def test_no_language_hint_sends_empty_generate_kwargs() -> None:
+    """Empty, never ``None``: the ASR pipeline ``update``s a dict with it (#23518)."""
     asr = RecordingAsr()
     transcribe_bytes(asr.mock, b"A", mime="audio/wav", language="")
-    assert asr.seen[0]["generate_kwargs"] is None
+    assert asr.seen[0]["generate_kwargs"] == {}
 
 
 def test_timestamps_are_never_requested() -> None:
