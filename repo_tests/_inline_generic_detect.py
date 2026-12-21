@@ -19,9 +19,21 @@ from anywhere else: a shape that cannot be traced to the contract here fails clo
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
+from pathlib import Path
 
+from tools.lint._comment_syntax import code_text, strip_html_comments
+
+#: The call sites: `api.get<`, `apiClient.call<`... up to the opening angle bracket. A bare
+#: `api.get<T>(...)` is an assertion TypeScript cannot check (#14062, #13993); counted apart from hand-typed
+#: interfaces because the fix is different: import the generated contract instead.
+INLINE_GENERIC_RE = re.compile(r"\b\w*[aA]pi\w*\.(?:get|post|put|patch|delete|call)\s*<")
 _GENERATED_IMPORT = re.compile(r"""import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+['"][^'"]*generated/api['"]""")
-_ALIAS = re.compile(r"^[ \t]*(?:export\s+)?type\s+(\w+)\s*=\s*([^;\n]+)", re.MULTILINE)
+#: `type A = <target>`; the target runs to the `;`, and across a newline when the line ends in `|`/`&` or the
+#: next one starts with one, so `| { extra: string }` on a continuation line is part of it (#18798 review).
+_ALIAS = re.compile(
+    r"^[ \t]*(?:export\s+)?type\s+(\w+)\s*=\s*((?:[^;\n]|(?<=[|&])\n|(?<=[|&] )\n|\n(?=\s*[|&]))+)", re.MULTILINE
+)
 _IDENT = re.compile(r"[A-Za-z_]\w*")
 _STRING = re.compile(r"""'[^']*'|"[^"]*"|`[^`]*`""")
 #: Standard utility types and literals that carry a traceable type without naming a shape of their own.
@@ -91,3 +103,17 @@ def untraceable_generic_count(text: str, call: re.Pattern[str]) -> int:
         argument = generic_argument(text, match.end())
         count += argument is None or not is_traceable(argument, names)
     return count
+
+
+def inline_generic_count(paths: Iterable[Path]) -> int:
+    """Unverified response-shape assertions at the call site, counted in code only (#15771, #18798).
+
+    Prose that explains a removal must not count, so comments are stripped first (shared stripper,
+    #17941; a `.vue` file's HTML comments first, since the code stripper does not know them).
+    """
+    total = 0
+    for path in paths:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        text = strip_html_comments(text) if path.suffix == ".vue" else text
+        total += untraceable_generic_count(code_text(text, name=path.name, strip_trailing=True), INLINE_GENERIC_RE)
+    return total

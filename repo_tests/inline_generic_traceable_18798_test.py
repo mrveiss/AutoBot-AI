@@ -11,8 +11,7 @@ locally declared shape is still counted, so the detector cannot degrade into "co
 from __future__ import annotations
 
 import pytest
-from repo_tests._inline_generic_detect import untraceable_generic_count
-from repo_tests.frontend_api_contract_ratchet_test import _INLINE_GENERIC_RE
+from repo_tests._inline_generic_detect import INLINE_GENERIC_RE, untraceable_generic_count
 
 _IMPORT = "import type { components } from '@/types/generated/api'\n"
 _ALIAS = _IMPORT + "type Step = components['schemas']['StepRollupResponse']\n"
@@ -20,7 +19,7 @@ _CALL = "const d = await api.get<{}>('/api/x')\n"
 
 
 def _count(source: str) -> int:
-    return untraceable_generic_count(source, _INLINE_GENERIC_RE)
+    return untraceable_generic_count(source, INLINE_GENERIC_RE)
 
 
 @pytest.mark.parametrize(
@@ -78,3 +77,21 @@ def test_each_call_is_judged_on_its_own_argument() -> None:
 
 def test_an_arrow_in_the_argument_does_not_close_the_generic() -> None:
     assert _count(_IMPORT + _CALL.format("() => components['schemas']['X']")) == 1
+
+
+@pytest.mark.parametrize(
+    ("label", "alias", "counted"),
+    [
+        ("a single-line alias of a contract type", "type A = components['schemas']['X']\n", 0),
+        ("a union continued on the next line", "type A = components['schemas']['X']\n  | { extra: string }\n", 1),
+        ("an intersection continued on the next line", "type A = components['schemas']['X']\n  & Foo\n", 1),
+        ("an operator ending the line", "type A = components['schemas']['X'] |\n  { extra: string }\n", 1),
+        (
+            "a continuation that is itself traceable",
+            "type A = components['schemas']['X']\n  | components['schemas']['Y']\n",
+            0,
+        ),
+    ],
+)
+def test_an_alias_is_read_to_the_end_of_its_statement(label: str, alias: str, counted: int) -> None:
+    assert _count(_IMPORT + alias + _CALL.format("A")) == counted, label
