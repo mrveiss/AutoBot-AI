@@ -422,3 +422,65 @@ describe('ApiClientBase.contractPath: the final request URL (#12363)', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('/api/apiary/x')
   })
 })
+
+describe('ApiClientBase body deadline (#23071)', () => {
+  // Headers arrive, then the body sends a fragment and never closes: the shape that hung callers forever.
+  const stalled = () =>
+    new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('{"bridges":[')) }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  let fetchMock: ReturnType<typeof vi.fn>
+  beforeEach(() => {
+    fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('a GET whose body never completes rejects with RequestTimeoutError', async () => {
+    fetchMock.mockImplementation(async () => stalled())
+    const error = await new TestClient().get('/x', { timeout: 5, maxRetries: 1 }).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(RequestTimeoutError)
+    expect((error as RequestTimeoutError).timeoutMs).toBe(5)
+  })
+
+  it('a POST whose body never completes rejects with RequestTimeoutError', async () => {
+    fetchMock.mockImplementation(async () => stalled())
+    await expect(new TestClient().post('/x', { a: 1 }, { timeout: 5 })).rejects.toBeInstanceOf(RequestTimeoutError)
+  })
+
+  it('clears the deadline after a successful body read: no timer is left behind', async () => {
+    vi.useFakeTimers()
+    fetchMock.mockResolvedValue(json({ ok: 1 }))
+    await expect(new TestClient().get('/x')).resolves.toEqual({ ok: 1 })
+    await expect(new TestClient().post('/x', {})).resolves.toEqual({ ok: 1 })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('rawRequest keeps its streaming contract: the deadline ends at the headers, the caller owns the body', async () => {
+    vi.useFakeTimers()
+    fetchMock.mockImplementation(async () => stalled())
+    const response = await new TestClient().rawRequest('/x', { timeout: 5 })
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(response.bodyUsed).toBe(false)
+    await response.body!.cancel()
+  })
+
+  it('every verb still funnels through rawRequest, so a subclass override sees each request', async () => {
+    const seen: string[] = []
+    class Funnel extends TestClient {
+      rawRequest(endpoint: string, options: Parameters<TestClient['rawRequest']>[1] = {}) {
+        seen.push(`${options.method ?? 'GET'} ${endpoint}`)
+        return super.rawRequest(endpoint, options)
+      }
+    }
+    fetchMock.mockImplementation(async () => json({ ok: 1 }))
+    await new Funnel().get('/a')
+    await new Funnel().post('/b', {})
+    expect(seen).toEqual(['GET /a', 'POST /b'])
+  })
+})

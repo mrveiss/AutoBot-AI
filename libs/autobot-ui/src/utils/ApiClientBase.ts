@@ -111,6 +111,14 @@ function armAbort(timeout: number, external?: AbortSignal) {
       clearTimeout(timeoutId)
       external?.removeEventListener('abort', onExternalAbort)
     },
+    /** `work`, rejected with an `AbortError` the moment this request aborts: a body read that never ends still ends (#23071). */
+    guard: <T>(work: Promise<T>): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        const onAbort = () => reject(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' }))
+        if (controller.signal.aborted) return onAbort()
+        controller.signal.addEventListener('abort', onAbort, { once: true })
+        work.then(resolve, reject).finally(() => controller.signal.removeEventListener('abort', onAbort))
+      }),
     /** A timeout surfaces as a `RequestTimeoutError`; any other error passes through unchanged. */
     translate: (error: unknown): unknown =>
       timedOut && error instanceof Error && error.name === 'AbortError' ? new RequestTimeoutError(timeout) : error,
@@ -295,7 +303,13 @@ export abstract class ApiClientBase<O extends TransportRequestOptions = Transpor
     this.onResponse(response, endpoint)
   }
 
-  /** The Response itself, for streaming and blobs. Non-2xx is NOT thrown here. */
+  /**
+   * The Response itself, for streaming and blobs. Non-2xx is NOT thrown here.
+   *
+   * The deadline covers the headers only: it is disarmed when this resolves, so a caller that reads the body owns
+   * that read's deadline (its `signal` still cancels the read). `get`/`post`/`call` read the body under the deadline
+   * instead (#23071). Every verb still funnels through here, so a subclass's override sees each request.
+   */
   async rawRequest(endpoint: string, options: RawRequestOptions<O> = {} as RawRequestOptions<O>): Promise<Response> {
     this.assertEndpointAllowed(endpoint)
     const baseUrl = await this.resolveBaseUrl()
@@ -313,15 +327,32 @@ export abstract class ApiClientBase<O extends TransportRequestOptions = Transpor
     }
   }
 
+  /**
+   * One request whose deadline stays armed until `consume` has read the body (#23071). The budget is one, headers
+   * and body together. This deadline is armed before `rawRequest`'s and feeds it as the signal, so it fires first.
+   */
+  private async exchange<T>(endpoint: string, options: RawRequestOptions<O>, consume: (r: Response) => Promise<T>): Promise<T> {
+    const abort = armAbort(options.timeout || this.defaultTimeout, options.signal)
+    try {
+      const response = await this.rawRequest(endpoint, { ...options, signal: abort.signal })
+      return await abort.guard(consume(response))
+    } catch (error) {
+      throw abort.translate(error)
+    } finally {
+      abort.cleanup()
+    }
+  }
+
   private async attemptGet<T>(endpoint: string, options: O, read?: BodyReader): Promise<GetAttempt<T>> {
     let retryAfterMs = 0
     try {
-      const response = await this.rawRequest(endpoint, { method: 'GET', ...options })
-      if (!response.ok) {
-        if (response.status === SERVICE_UNAVAILABLE_STATUS) retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'))
-        throw await httpErrorFrom(response)
-      }
-      const value = read ? await read(response, endpoint) : options.responseType === 'text' ? await response.text() : await response.json()
+      const value = await this.exchange(endpoint, { method: 'GET', ...options }, async (response) => {
+        if (!response.ok) {
+          if (response.status === SERVICE_UNAVAILABLE_STATUS) retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'))
+          throw await httpErrorFrom(response)
+        }
+        return read ? read(response, endpoint) : options.responseType === 'text' ? response.text() : response.json()
+      })
       return { ok: true, value: value as T }
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error : new Error(String(error)), retryAfterMs }
@@ -359,9 +390,10 @@ export abstract class ApiClientBase<O extends TransportRequestOptions = Transpor
   }
 
   private async send<T>(method: string, endpoint: string, body: unknown, options: O, read?: BodyReader): Promise<T> {
-    const response = await this.rawRequest(endpoint, { method, body, ...options })
-    if (!response.ok) throw await httpErrorFrom(response)
-    return read ? ((await read(response, endpoint)) as T) : parseJsonBody<T>(response)
+    return this.exchange(endpoint, { method, body, ...options }, async (response) => {
+      if (!response.ok) throw await httpErrorFrom(response)
+      return read ? ((await read(response, endpoint)) as T) : parseJsonBody<T>(response)
+    })
   }
 
   post<T = unknown>(endpoint: string, data?: unknown, options: O = {} as O): Promise<T> {
