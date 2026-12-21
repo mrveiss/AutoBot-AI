@@ -122,8 +122,10 @@ function guardBy<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
 function armAbort(timeout: number, external?: AbortSignal) {
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(new RequestTimeoutError(timeout)), timeout)
-  const onExternalAbort = () => controller.abort(external?.reason)
-  if (external?.aborted) controller.abort(external.reason)
+  // Only an outer deadline's reason is carried in; a caller's own reason stays an `AbortError`, as fetch reports it.
+  const inherited = () => (external?.reason instanceof RequestTimeoutError ? external.reason : undefined)
+  const onExternalAbort = () => controller.abort(inherited())
+  if (external?.aborted) controller.abort(inherited())
   else external?.addEventListener('abort', onExternalAbort)
   return {
     signal: controller.signal,

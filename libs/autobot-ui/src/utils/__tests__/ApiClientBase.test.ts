@@ -432,15 +432,18 @@ describe('ApiClientBase body deadline (#23071)', () => {
     return new Response(body, { status, headers: { 'content-type': 'application/json' } })
   }
   const abortErr = () => Object.assign(new Error('aborted'), { name: 'AbortError' })
-  // A transport that honours its signal while the headers are pending, as fetch does.
+  // A transport that honours its signal while the headers are pending, rejecting with its reason as fetch does.
   const pendingHeaders = (_u: string, init: RequestInit) =>
-    new Promise<Response>((_r, reject) => init.signal!.addEventListener('abort', () => reject(abortErr())))
+    new Promise<Response>((_r, reject) =>
+      init.signal!.addEventListener('abort', () => reject(init.signal!.reason ?? abortErr())))
   let fetchMock: ReturnType<typeof vi.fn>
   beforeEach(() => {
     vi.useFakeTimers()
     fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
   })
+  // The synthetic streams are not wired to the signal, so "cancels the transport" asserts the fetch signal aborted
+  // (what real fetch cancels on) rather than a stream cancel; leftover streams are closed here.
   afterEach(async () => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
@@ -484,6 +487,26 @@ describe('ApiClientBase body deadline (#23071)', () => {
     expect(error).not.toBeInstanceOf(RequestTimeoutError)
     expect((error as Error).name).toBe('AbortError')
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('a caller abort with its own reason is still the AbortError, never that reason', async () => {
+    fetchMock.mockImplementation(pendingHeaders)
+    const controller = new AbortController()
+    const pending = new TestClient().rawRequest('/x', { signal: controller.signal }).catch((e: unknown) => e)
+    controller.abort('unmounted')
+    expect(((await pending) as Error).name).toBe('AbortError')
+  })
+
+  it('an override that rebuilds the options (dropping the deadline marker) still yields RequestTimeoutError', async () => {
+    class Dropping extends TestClient {
+      async rawRequest(endpoint: string, options: Parameters<TestClient['rawRequest']>[1] = {}) {
+        const { method, body, headers, params, signal, timeout } = options
+        return super.rawRequest(endpoint, { method, body, headers, params, signal, timeout })
+      }
+    }
+    fetchMock.mockImplementation(pendingHeaders)
+    const { error } = (await after(5, () => new Dropping().get('/x', { timeout: 5, maxRetries: 1 }))) as { error: unknown }
+    expect(error).toBeInstanceOf(RequestTimeoutError)
   })
 
   it('a body timeout is retried with a fresh deadline', async () => {
