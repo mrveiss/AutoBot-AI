@@ -102,12 +102,7 @@ class BlueGreenService:
     # =========================================================================
     # Public Methods
     # =========================================================================
-    async def create_deployment(
-        self,
-        db: AsyncSession,
-        data: BlueGreenCreate,
-        triggered_by: str,
-    ) -> BlueGreenResponse:
+    async def create_deployment(self, db: AsyncSession, data: BlueGreenCreate, triggered_by: str) -> BlueGreenResponse:
         """Create a new blue-green deployment."""
         # Validate nodes and roles
         blue_node, green_node = await self._validate_deployment_nodes(db, data)

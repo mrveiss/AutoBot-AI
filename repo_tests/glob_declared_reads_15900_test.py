@@ -48,6 +48,7 @@ import yaml
 #: rather than at an arbitrary line, and appends now land in a small data file
 #: instead of colliding inside a long test.
 from repo_tests._glob_declared_uncovered import GLOB_DECLARED_UNCOVERED, GLOB_RUN_BY_A_DEDICATED_WORKFLOW
+from repo_tests._glob_temp_roots import temp_dir_glob_patterns
 
 from tools.lint import _parse_cache as parse_cache
 
@@ -124,7 +125,8 @@ def _is_path_like(candidate: str) -> bool:
 
 #: The characters a pathspec is made of, and at most one path component's length (#18800). Prose
 #: with a `*` and a `/` (an error message naming `autobot-*` and `--color-error/-success`) otherwise
-#: reached `Path.is_dir()`, which raises ENAMETOOLONG before Python 3.12 and silently says no after.
+#: reached `Path.is_dir()`, which raises ENAMETOOLONG on Python 3.12 and earlier (ENAMETOOLONG is not in
+#: pathlib's ignored errnos) and silently says no on 3.14 (`pathlib/_os.py` stats with ignore_errors=True).
 _PATHSPEC = re.compile(r"[A-Za-z0-9_.*?\[\]/-]{1,255}")
 
 #: `*.yml`, `?.min.js`, `*requirements*.txt` — a leading glob and a dotted suffix.
@@ -158,8 +160,9 @@ def glob_declarations_in(source: str) -> set[str]:
     except SyntaxError:
         return set()
     found = set()
+    temp_walks = temp_dir_glob_patterns(tree)
     for node in ast.walk(tree):
-        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or id(node) in temp_walks:
             continue
         value = node.value
         if "\n" in value or '"' in value or "'" in value:
@@ -503,3 +506,95 @@ def test_an_absolute_or_url_fragment_is_not_a_declaration(source: str) -> None:
     shape as `".."` resolving to the parent, one character shorter.
     """
     assert glob_declarations_in(source) == set()
+
+
+def test_a_glob_walked_from_a_temporary_directory_is_not_a_declaration() -> None:
+    """A tree the test built under `tmp_path` is not the repository, directly or through a local alias."""
+    direct = 'def test_x(tmp_path):\n    assert not list(tmp_path.rglob("*.yaml"))\n'
+    aliased = (
+        'def test_x(tmp_path):\n    repo = tmp_path / "checkout"\n    sub = repo / "config"\n'
+        '    assert not list(sub.glob("*.sh"))\n'
+    )
+    assert glob_declarations_in(direct) == set()
+    assert glob_declarations_in(aliased) == set()
+
+
+def test_a_parents_index_of_zero_or_one_stays_temp_rooted() -> None:
+    """The only subscripts followed are `parents[0]` and `parents[1]` (#22684 review N4)."""
+    for index in ("0", "1"):
+        source = f'def test_x(tmp_path):\n    tmp_path.parents[{index}].rglob("*.yaml")\n'
+        assert glob_declarations_in(source) == set(), index
+
+
+def test_a_repo_glob_beside_a_temporary_directory_is_still_a_declaration() -> None:
+    """The contrast: taking `tmp_path` does not excuse a walk rooted at the repository."""
+    source = (
+        'def test_x(tmp_path):\n    work = tmp_path / "w"\n    found = list(REPO_ROOT.rglob("*.yaml"))\n'
+        '    assert not list(work.rglob("*.sh"))\n'
+    )
+    assert glob_declarations_in(source) == {"*.yaml"}
+
+
+@pytest.mark.parametrize(
+    ("label", "source"),
+    [
+        (
+            "a reassigned alias",
+            'def test_x(tmp_path):\n    r = tmp_path / "a"\n    r = REPO_ROOT\n    r.rglob("*.yaml")\n',
+        ),
+        (
+            "a loop variable",
+            'def test_x(tmp_path):\n    r = tmp_path / "a"\n    for r in ROOTS:\n        r.rglob("*.yaml")\n',
+        ),
+        (
+            "a with target",
+            'def test_x(tmp_path):\n    r = tmp_path / "a"\n    with ctx() as r:\n        r.rglob("*.yaml")\n',
+        ),
+        (
+            "a nested function's own parameter",
+            'def test_x(tmp_path):\n    r = tmp_path / "a"\n    def g(r):\n        r.rglob("*.yaml")\n',
+        ),
+        (
+            "a fixture name that is not a parameter",
+            'def test_x():\n    tmp_path = REPO_ROOT\n    tmp_path.rglob("*.yaml")\n',
+        ),
+        ("an absolute right-hand side", 'def test_x(tmp_path):\n    (tmp_path / REPO_ROOT).rglob("*.yaml")\n'),
+        ("a joinpath of a non-literal", 'def test_x(tmp_path):\n    tmp_path.joinpath(REPO_ROOT).rglob("*.yaml")\n'),
+        ("a method that leaves the tree", 'def test_x(tmp_path):\n    tmp_path.cwd().rglob("*.yaml")\n'),
+        ("an absolute literal segment", 'def test_x(tmp_path):\n    (tmp_path / "/etc").rglob("*.yaml")\n'),
+        ("a parent-directory segment", 'def test_x(tmp_path):\n    (tmp_path / "../..").rglob("*.yaml")\n'),
+        ("a negative parents index", 'def test_x(tmp_path):\n    tmp_path.parents[-1].rglob("*.yaml")\n'),
+        ("a non-constant parents index", 'def test_x(tmp_path):\n    tmp_path.parents[n].rglob("*.yaml")\n'),
+        ("a parents index past the temp tree", 'def test_x(tmp_path):\n    tmp_path.parents[2].rglob("*.yaml")\n'),
+        ("a bool parents index", 'def test_x(tmp_path):\n    tmp_path.parents[True].rglob("*.yaml")\n'),
+        ("a sliced parents", 'def test_x(tmp_path):\n    tmp_path.parents[0:1].rglob("*.yaml")\n'),
+        ("a subscript of another attribute", 'def test_x(tmp_path):\n    tmp_path.parent[0].rglob("*.yaml")\n'),
+        (
+            "a case capture rebinding the alias",
+            'def test_x(tmp_path):\n    r = tmp_path / "a"\n    match v:\n        case r:\n            r.rglob("*.yaml")\n',
+        ),
+        (
+            "a climb summed past the temp tree",
+            'def test_x(tmp_path):\n    (tmp_path.parents[1].parent / "r").rglob("*.yaml")\n',
+        ),
+        (
+            "a climb summed through an alias",
+            'def test_x(tmp_path):\n    base = tmp_path.parents[1]\n    up = base.parent\n    up.rglob("*.yaml")\n',
+        ),
+        (
+            "an alias rebound by a nested nonlocal",
+            'def test_x(tmp_path):\n r = tmp_path / "a"\n def sw():\n  nonlocal r\n  r = REPO_ROOT\n sw()\n r.rglob("*.yaml")\n',
+        ),
+        (
+            "a helper parameter named like a fixture",
+            'def read_tree(tmp_path):\n    return list(tmp_path.rglob("*.yaml"))\n',
+        ),
+        (
+            "a link out of the temp tree",
+            'def test_x(tmp_path):\n    link = tmp_path / "c"\n    link.symlink_to(REPO_ROOT)\n    link.resolve().rglob("*.yaml")\n',
+        ),
+    ],
+)
+def test_a_name_that_may_not_be_temp_rooted_still_declares(label: str, source: str) -> None:
+    """Fail closed (#22684 review): only a single binding rooted at a fixture parameter is exempt."""
+    assert glob_declarations_in(source) == {"*.yaml"}, label
