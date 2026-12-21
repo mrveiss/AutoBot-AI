@@ -2091,7 +2091,14 @@ jobs:
           export AUTOBOT_TEST_BACKEND_URL
           AUTOBOT_TEST_BACKEND_URL="$(cat "$url_file")"
           export AUTOBOT_LIVE_TESTS=1
-          bash ../scripts/ci/pytest_no_skips.sh "live backend" api/file_upload_comprehensive_test.py -v --tb=short
+          bash ../scripts/ci/pytest_no_skips.sh "live backend" \
+            api/file_upload_comprehensive_test.py \
+            services/settings_debug_test.py \
+            utils/monitoring_alerts_test.py \
+            metrics/metrics_system_e2e_test.py \
+            workflow_scheduler_e2e_test.py \
+            workflow_templates/workflow_templates_e2e_test.py \
+            -v --tb=short
 
       - name: Upload server and stub logs
         if: ${{ always() }}

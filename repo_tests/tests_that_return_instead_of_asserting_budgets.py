@@ -137,7 +137,10 @@ _KNOWN_OFFENDERS = {
     # rule above, since a test with a LIVE assertion is no longer counted.
     # 86 -> 75 with #15189 (continued): config_consolidation_p2_test.py's ten
     # swallowing sections are now ten real tests; all 11 counted returns gone.
-    "autobot-backend": (75, 18000),
+    # 75 -> 39 with #23563: the live-backend e2e files (live_workflow, simple_terminal's sessions API,
+    # workflow_api, control_panel, playwright_integration, settings_debug, monitoring_alerts) assert on the live
+    # result instead of returning a verdict pytest discards; 36 counted returns gone (5 + 3 + 5 + 8 + 3 + 8 + 4).
+    "autobot-backend": (39, 18000),
     # 121 -> 118 with #15255: three more swallowing drivers in
     # shared/scripts/test_configuration.py lost their `except Exception:
     # return False` wrappers, so their assertions propagate and stop being

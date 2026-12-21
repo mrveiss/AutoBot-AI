@@ -11,6 +11,7 @@ tree, so a new importer of the helpers cannot be left out of docs/developer/LIVE
 
 from __future__ import annotations
 
+import ast
 import os
 import re
 import shutil
@@ -77,6 +78,16 @@ def test_the_endpoints_are_read_from_the_jobs_own_mapped_ports() -> None:
         assert name in step["run"], name
 
 
+_LIVE_FILES = (
+    "api/file_upload_comprehensive_test.py",
+    "services/settings_debug_test.py",
+    "utils/monitoring_alerts_test.py",
+    "metrics/metrics_system_e2e_test.py",
+    "workflow_scheduler_e2e_test.py",
+    "workflow_templates/workflow_templates_e2e_test.py",
+)
+
+
 def test_each_group_runs_through_the_skip_is_failure_script() -> None:
     commands = _run_commands()
     groups = re.findall(r'pytest_no_skips\.sh "([^"]+)"', commands)
@@ -86,7 +97,7 @@ def test_each_group_runs_through_the_skip_is_failure_script() -> None:
         "tests/company_os_e2e",
         "test_get_or_create_entity_real_redis_18417.py",
         "entity_extractor_test.py",
-        "api/file_upload_comprehensive_test.py",
+        *_LIVE_FILES,
     ):
         assert target in commands, target
     assert "python -m pytest" not in commands, "a group that does not go through the script could skip silently"
@@ -152,3 +163,32 @@ def test_every_importer_of_the_live_backend_helpers_is_in_the_inventory() -> Non
     assert len(importers) == 18, f"the population (importers) changed: {sorted(importers)}"
     doc = _DOC.read_text(encoding="utf-8")
     assert [rel for rel in sorted(importers) if f"`{rel}`" not in doc] == []
+
+
+def test_the_inventory_names_the_job_for_exactly_the_files_it_runs() -> None:
+    """A row marked **runs** is in the live-backend command, and no file in the command is marked otherwise (#23563)."""
+    doc = _DOC.read_text(encoding="utf-8")
+    marked = {
+        match.group(1)
+        for line in doc.splitlines()
+        if "**runs**" in line
+        for match in [re.match(r"\| `([^`]+)`", line)]
+        if match
+    }
+    assert marked == set(_LIVE_FILES)
+    command = _run_commands()
+    assert [rel for rel in marked if rel not in command] == []
+
+
+def test_no_live_backend_test_is_left_unable_to_fail() -> None:
+    """No importer returns a value from a test, prints a verdict instead of asserting, or skips on a refused connection."""
+    for path in (_ROOT / "autobot-backend").rglob("*_test.py"):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if not re.search(r"from tests\.test_helpers import[^\n]*live_backend_url", text):
+            continue
+        assert 'skipTest(f"Backend not accessible' not in text, f"{path.name} skips on a refused connection"
+        tree = ast.parse(text)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                returns = [n for n in ast.walk(node) if isinstance(n, ast.Return) and n.value is not None]
+                assert not returns, f"{path.name}:{node.name} returns a value pytest discards"

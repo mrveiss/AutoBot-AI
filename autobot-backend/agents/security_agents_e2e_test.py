@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""
-Test the new security scanning agent implementations
+"""The security scanning and network discovery agents, asserted on their own results (#23563).
+
+A scan result is either a success carrying the fields its task promises, or a failure carrying a message that says
+why (a host without nmap fails that way). Anything else, or a scan of an external target that succeeds, fails here.
 """
 
-import asyncio
 import sys
+
+import aiohttp
 
 from autobot_shared.ssot_config import config
 
@@ -17,188 +20,74 @@ from agents.security_scanner_agent import security_scanner_agent
 from tests.test_helpers import live_backend_url
 
 
-async def test_security_scanner():
-    """Test security scanner agent"""
-    print("🔒 TESTING SECURITY SCANNER AGENT")  # noqa: print
-    print("=" * 60)  # noqa: print
-
-    # Test 1: Port scan on localhost
-    print("\n📝 Test 1: Port Scan on Localhost...")  # noqa: print
-    port_scan_result = await security_scanner_agent.execute(
-        "Scan localhost for open ports",
-        {"scan_type": "port_scan", "target": "127.0.0.1", "ports": "1-1000"},
-    )
-
-    print(f"Status: {port_scan_result.get('status')}")  # noqa: print
-    if port_scan_result.get("status") == "success":
-        open_ports = port_scan_result.get("open_ports", [])
-        print(f"Open ports found: {len(open_ports)}")  # noqa: print
-        for port in open_ports[:5]:  # Show first 5
-            print(f"  - Port {port.get('port')}: {port.get('service', 'unknown')}")  # noqa: print  # noqa: print
+def _assert_outcome(result: dict, success_keys: tuple[str, ...]) -> None:
+    """A success carries every key in success_keys; a failure carries a message."""
+    assert isinstance(result, dict) and result.get("status"), f"the agent returned no status: {result}"
+    if result["status"] == "success":
+        missing = [key for key in success_keys if key not in result]
+        assert not missing, f"a successful result is missing {missing}: {sorted(result)}"
     else:
-        print(f"Error: {port_scan_result.get('message')}")  # noqa: print
+        assert result.get("message"), f"a failed result explains nothing: {result}"
 
-    # Test 2: Service detection
-    print("\n📝 Test 2: Service Detection...")  # noqa: print
-    service_result = await security_scanner_agent.execute(
+
+async def test_security_scanner_port_scan():
+    """A localhost port scan returns its open-port list on success."""
+    result = await security_scanner_agent.execute(
+        "Scan localhost for open ports", {"scan_type": "port_scan", "target": "127.0.0.1", "ports": "1-1000"}
+    )
+    _assert_outcome(result, ("open_ports",))
+    if result["status"] == "success":
+        assert isinstance(result["open_ports"], list)
+
+
+async def test_security_scanner_service_detection():
+    """Service detection on localhost returns its service list on success."""
+    result = await security_scanner_agent.execute(
         "Detect services on localhost",
-        {
-            "scan_type": "service_detection",
-            "target": "127.0.0.1",
-            "ports": "22,80,443,8001",
-        },
+        {"scan_type": "service_detection", "target": "127.0.0.1", "ports": "22,80,443,8001"},
     )
-
-    print(f"Status: {service_result.get('status')}")  # noqa: print
-    if service_result.get("status") == "success":
-        services = service_result.get("services", [])
-        print(f"Services detected: {len(services)}")  # noqa: print
-        for svc in services:
-            print(f"  - Port {svc.get('port')}: {svc.get('service')} {svc.get('version', '')}")  # noqa: print
-
-    # Test 3: Target validation (should fail for external)
-    print("\n📝 Test 3: Target Validation...")  # noqa: print
-    validation_result = await security_scanner_agent.execute(
-        "Scan google.com", {"scan_type": "port_scan", "target": "google.com"}
-    )
-
-    print(f"Status: {validation_result.get('status')}")  # noqa: print
-    print(f"Message: {validation_result.get('message')}")  # noqa: print
-
-    return
+    _assert_outcome(result, ("services",))
 
 
-async def test_network_discovery():
-    """Test network discovery agent"""
-    print("\n\n🌐 TESTING NETWORK DISCOVERY AGENT")  # noqa: print
-    print("=" * 60)  # noqa: print
+async def test_security_scanner_refuses_external_targets():
+    """A scan of an external host is refused with a reason, never run."""
+    result = await security_scanner_agent.execute("Scan google.com", {"scan_type": "port_scan", "target": "google.com"})
+    assert result.get("status") != "success", f"an external target was scanned: {result}"
+    assert result.get("message"), "the refusal carries no reason"
 
-    # Test 1: Host discovery on local network
-    print("\n📝 Test 1: Local Host Discovery...")  # noqa: print
-    discovery_result = await network_discovery_agent.execute(
+
+async def test_network_discovery_host_discovery():
+    """Host discovery on the loopback range returns its hosts on success."""
+    result = await network_discovery_agent.execute(
         "Discover hosts on local network",
         {"task_type": "host_discovery", "network": "127.0.0.0/24", "methods": ["ping"]},
     )
+    _assert_outcome(result, ("hosts", "hosts_found"))
+    if result["status"] == "success":
+        assert result["hosts_found"] == len(result["hosts"])
 
-    print(f"Status: {discovery_result.get('status')}")  # noqa: print
-    if discovery_result.get("status") == "success":
-        hosts = discovery_result.get("hosts", [])
-        print(f"Hosts found: {discovery_result.get('hosts_found', 0)}")  # noqa: print
-        for host in hosts[:3]:  # Show first 3
-            print(f"  - {host.get('ip')} ({host.get('hostname', 'unknown')})")  # noqa: print  # noqa: print
 
-    # Test 2: Network map
-    print("\n📝 Test 2: Network Mapping...")  # noqa: print
-    map_result = await network_discovery_agent.execute(
+async def test_network_discovery_network_map():
+    """A network map of the loopback range carries its map and host total on success."""
+    result = await network_discovery_agent.execute(
         "Create network map", {"task_type": "network_map", "network": "127.0.0.0/24"}
     )
+    _assert_outcome(result, ("network_map", "total_hosts"))
 
-    print(f"Status: {map_result.get('status')}")  # noqa: print
-    if map_result.get("status") == "success":
-        network_map = map_result.get("network_map", {})
-        print(f"Total hosts: {map_result.get('total_hosts', 0)}")  # noqa: print
-        print(f"Network segments: {map_result.get('segments', 0)}")  # noqa: print
-        if network_map.get("gateway"):
-            print(f"Gateway: {network_map['gateway'].get('ip')}")  # noqa: print
 
-    # Test 3: Asset inventory
-    print("\n📝 Test 3: Asset Inventory...")  # noqa: print
-    inventory_result = await network_discovery_agent.execute(
-        "Create asset inventory",
-        {"task_type": "asset_inventory", "network": "127.0.0.0/24"},
+async def test_network_discovery_asset_inventory():
+    """An asset inventory of the loopback range carries its categories and total on success."""
+    result = await network_discovery_agent.execute(
+        "Create asset inventory", {"task_type": "asset_inventory", "network": "127.0.0.0/24"}
     )
-
-    print(f"Status: {inventory_result.get('status')}")  # noqa: print
-    if inventory_result.get("status") == "success":
-        inventory_result.get("assets", [])
-        categories = inventory_result.get("categories", {})
-        print(f"Total assets: {inventory_result.get('total_assets', 0)}")  # noqa: print
-        print("Asset categories:")  # noqa: print
-        for category, items in categories.items():
-            if items:
-                print(f"  - {category}: {len(items)} assets")  # noqa: print
-
-    return
+    _assert_outcome(result, ("categories", "total_assets"))
 
 
 async def test_workflow_integration():
-    """Test workflow integration"""
-    print("\n\n🔄 TESTING WORKFLOW INTEGRATION")  # noqa: print
-    print("=" * 60)  # noqa: print
-
-    # Test workflow execution request
-    print("\n📝 Testing Security Scan Workflow Request...")  # noqa: print
-
-    import aiohttp
-
+    """A security scan request to the workflow endpoint answers 200 with a workflow id."""
+    request = {"message": "scan localhost for open ports and vulnerabilities", "chat_id": "test_security_scan"}
     async with aiohttp.ClientSession() as session:
-        try:
-            # Create a workflow execution request
-            workflow_data = {
-                "message": "scan localhost for open ports and vulnerabilities",
-                "chat_id": "test_security_scan",
-            }
-
-            async with session.post(live_backend_url() + "/api/workflow/execute", json=workflow_data) as response:
-                if response.status == 200:
-                    result = await response.json()
-                    print("✅ Workflow created successfully")  # noqa: print
-                    print(f"Workflow ID: {result.get('workflow_id')}")  # noqa: print
-                    print(f"Total steps: {result.get('total_steps', 0)}")  # noqa: print
-                    print(f"Complexity: {result.get('complexity', 'unknown')}")  # noqa: print  # noqa: print
-                else:
-                    print(f"❌ Workflow creation failed: {response.status}")  # noqa: print  # noqa: print
-
-        except Exception as e:
-            print(f"⚠️  Workflow test skipped (API not available): {e}")  # noqa: print
-
-    return
-
-
-async def main():
-    """Run all tests"""
-    print("🚀 TESTING NEW SECURITY SCANNING AGENTS")  # noqa: print
-    print("=" * 70)  # noqa: print
-
-    try:
-        # Test individual agents
-        await test_security_scanner()
-        await test_network_discovery()
-
-        # Test workflow integration
-        await test_workflow_integration()
-
-        print("\n" + "=" * 70)  # noqa: print
-        print("✅ SECURITY AGENT TESTING COMPLETED")  # noqa: print
-        print("=" * 70)  # noqa: print
-
-        print("\n📊 SUMMARY:")  # noqa: print
-        print("✅ Security Scanner Agent: Functional")  # noqa: print
-        print("✅ Network Discovery Agent: Functional")  # noqa: print
-        print("✅ Target Validation: Working (localhost only)")  # noqa: print
-        print("✅ Service Detection: Available")  # noqa: print
-        print("✅ Workflow Integration: Ready")  # noqa: print
-
-        print("\n🛡️ SECURITY FEATURES:")  # noqa: print
-        print("• Port scanning with nmap")  # noqa: print
-        print("• Service version detection")  # noqa: print
-        print("• Network discovery and mapping")  # noqa: print
-        print("• Asset inventory creation")  # noqa: print
-        print("• Target validation (prevents external scans)")  # noqa: print
-        print("• Vulnerability assessment capabilities")  # noqa: print
-
-        print("\n🎯 NEXT STEPS:")  # noqa: print
-        print("• Test with real security scan requests")  # noqa: print
-        print("• Verify workflow approval process")  # noqa: print
-        print("• Check report generation")  # noqa: print
-        print("• Test knowledge base storage")  # noqa: print
-
-    except Exception as e:
-        print(f"\n❌ Test failed: {e}")  # noqa: print
-        import traceback
-
-        traceback.print_exc()
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
+        async with session.post(live_backend_url() + "/api/workflow/execute", json=request) as response:
+            assert response.status == 200, f"execute answered {response.status}: {await response.text()}"
+            result = await response.json()
+    assert result.get("workflow_id") or result.get("workflow_response"), f"no workflow came back: {result}"

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""
-Live AutoBot Workflow Test
-Tests the complete system with a running backend
+"""The workflow system against a live backend, asserted on what it returns (#23563).
+
+The chat turn needs an LLM provider behind the backend; without one that test fails, it does not skip. The research
+agent probe that used to follow the workflow checks dialed the open internet through an in-process agent and printed
+its failure; the agent is covered by its own tests, not here.
 """
 
 import asyncio
@@ -15,243 +17,58 @@ import aiohttp
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from tests.test_helpers import live_backend_url
 
+MONITOR_CHECKS = 10
+MONITOR_INTERVAL_SECONDS = 2
+FINAL_STATES = ("completed", "failed", "cancelled")
+
+
+async def _monitor_workflow(session, base_url, workflow_id) -> str:
+    """Poll the workflow status until it is final or the checks run out; return the last state seen."""
+    state = "unknown"
+    for attempt in range(MONITOR_CHECKS):
+        async with session.get(f"{base_url}/api/workflow/workflow/{workflow_id}/status") as response:
+            assert response.status == 200, f"the status check answered {response.status}"
+            state = (await response.json()).get("status", "unknown")
+        if state in FINAL_STATES:
+            break
+        if attempt < MONITOR_CHECKS - 1:
+            await asyncio.sleep(MONITOR_INTERVAL_SECONDS)
+    return state
+
 
 async def test_live_workflow_system():
-    """Test the complete workflow system with live backend."""
-
-    print("🚀 Testing Live AutoBot Workflow Orchestration")  # noqa: print
-    print("=" * 60)  # noqa: print
-
+    """The backend answers, lists workflows, and a submitted workflow is planned and tracked to a state."""
     base_url = live_backend_url()
-
     async with aiohttp.ClientSession() as session:
-        # Step 1: Test basic connectivity
-        print("1. Testing Backend Connectivity")  # noqa: print
-        print("-" * 40)  # noqa: print
+        async with session.get(f"{base_url}/api/hello") as response:
+            assert response.status == 200, f"/api/hello answered {response.status}"
+            assert await response.json()
 
-        try:
-            async with session.get(f"{base_url}/api/hello") as response:
-                if response.status == 200:
-                    result = await response.json()
-                    print(f"✅ Backend connected: {result.get('message', 'OK')}")  # noqa: print  # noqa: print
-                else:
-                    print(f"❌ Backend connection failed: {response.status}")  # noqa: print  # noqa: print
-                    return False
-        except Exception as e:
-            print(f"❌ Cannot connect to backend: {e}")  # noqa: print
-            print("   Make sure backend is running with: python main.py")  # noqa: print
-            return False
+        async with session.get(f"{base_url}/api/workflow/workflows") as response:
+            assert response.status == 200, f"/api/workflow/workflows answered {response.status}"
+            assert "active_workflows" in await response.json()
 
-        # Step 2: Test workflow endpoints
-        print("\n2. Testing Workflow Endpoints")  # noqa: print
-        print("-" * 40)  # noqa: print
+        request = {"user_message": "find tools that would require to do network scan", "auto_approve": True}
+        async with session.post(f"{base_url}/api/workflow/execute", json=request) as response:
+            assert response.status == 200, f"execute answered {response.status}: {await response.text()}"
+            result = await response.json()
 
-        # Test workflow list
-        try:
-            async with session.get(f"{base_url}/api/workflow/workflows") as response:
-                if response.status == 200:
-                    result = await response.json()
-                    print("✅ Workflows endpoint working")  # noqa: print
-                    print(f"   Active workflows: {result.get('active_workflows', 0)}")  # noqa: print  # noqa: print
-                else:
-                    print(f"❌ Workflows endpoint failed: {response.status}")  # noqa: print  # noqa: print
-                    return False
-        except Exception as e:
-            print(f"❌ Workflow endpoint error: {e}")  # noqa: print
-            return False
-
-        # Step 3: Execute a workflow
-        print("\n3. Executing Network Scanning Workflow")  # noqa: print
-        print("-" * 40)  # noqa: print
-
-        workflow_request = {
-            "user_message": "find tools that would require to do network scan",
-            "auto_approve": True,  # Auto-approve for testing
-        }
-
-        try:
-            async with session.post(f"{base_url}/api/workflow/execute", json=workflow_request) as response:
-                if response.status == 200:
-                    result = await response.json()
-                    print("✅ Workflow execution started")  # noqa: print
-                    print(f"   Type: {result.get('type', 'unknown')}")  # noqa: print
-                    print(f"   Success: {result.get('success', False)}")  # noqa: print
-
-                    if result.get("workflow_id"):
-                        workflow_id = result["workflow_id"]
-                        print(f"   Workflow ID: {workflow_id}")  # noqa: print
-
-                        # Monitor workflow progress
-                        await monitor_workflow_progress(session, base_url, workflow_id)
-
-                    elif result.get("type") == "workflow_orchestration":
-                        print("   🎯 Workflow Response Generated:")  # noqa: print
-                        workflow_response = result.get("workflow_response", {})
-                        print(  # noqa: print
-                            f"      Classification: {workflow_response.get('message_classification', 'unknown')}"
-                        )
-                        print(f"      Agents: {', '.join(workflow_response.get('agents_involved', []))}")  # noqa: print
-                        print(f"      Steps: {workflow_response.get('planned_steps', 0)}")  # noqa: print
-                        print(  # noqa: print
-                            f"      Duration: {workflow_response.get('estimated_duration', 'unknown')}"
-                        )
-
-                else:
-                    error_text = await response.text()
-                    print(f"❌ Workflow execution failed: {response.status}")  # noqa: print  # noqa: print
-                    print(f"   Error: {error_text}")  # noqa: print
-
-        except Exception as e:
-            print(f"❌ Workflow execution error: {e}")  # noqa: print
-
-        # Step 4: Test research agent integration
-        print("\n4. Testing Research Agent Integration")  # noqa: print
-        print("-" * 40)  # noqa: print
-
-        try:
-            # Test if research agent endpoint exists (if running)
-            research_request = {
-                "query": "network scanning tools",
-                "focus": "installation_usage",
-                "max_results": 3,
-            }
-
-            # Try to test research agent (might not be running as separate service)
-            print("   Testing research agent capabilities...")  # noqa: print
-
-            # Import and test directly
-            import os
-            import sys
-
-            sys.path.insert(0, os.path.join(os.path.dirname(__file__), "src"))
-
-            from agents.web_researcher import WebResearchRequest, get_web_researcher
-
-            research_agent = get_web_researcher()
-
-            request = WebResearchRequest(**research_request)
-            result = await research_agent.research_specific_tools(request)
-
-            print("✅ Research agent working")  # noqa: print
-            print(f"   Tools found: {result.get('tools_found', [])}")  # noqa: print
-            print(f"   Recommendation: {result.get('recommendation', 'N/A')}")  # noqa: print  # noqa: print
-
-        except Exception as e:
-            print(f"⚠️  Research agent test: {e}")  # noqa: print
-            print("   Research agent can be tested independently")  # noqa: print
-
-    return True
-
-
-async def monitor_workflow_progress(session, base_url, workflow_id):
-    """Monitor workflow execution progress."""
-    print("\n   📊 Monitoring Workflow Progress:")  # noqa: print
-    print("   " + "-" * 35)  # noqa: print
-
-    max_checks = 10
-    check_interval = 2
-
-    for i in range(max_checks):
-        try:
-            async with session.get(f"{base_url}/api/workflow/workflow/{workflow_id}/status") as response:
-                if response.status == 200:
-                    status = await response.json()
-                    current_step = status.get("current_step", 0)
-                    total_steps = status.get("total_steps", 0)
-                    progress = status.get("progress", 0) * 100
-                    workflow_status = status.get("status", "unknown")
-
-                    print(  # noqa: print
-                        f"   Step {current_step + 1}/{total_steps} - {progress:.0f}% - {workflow_status}"
-                    )
-
-                    if workflow_status in ["completed", "failed", "cancelled"]:
-                        print(f"   🏁 Workflow {workflow_status}")  # noqa: print
-                        break
-
-                else:
-                    print(f"   ❌ Status check failed: {response.status}")  # noqa: print
-                    break
-
-        except Exception as e:
-            print(f"   ❌ Status check error: {e}")  # noqa: print
-            break
-
-        if i < max_checks - 1:  # Don't sleep on last iteration
-            await asyncio.sleep(check_interval)
+        assert result.get("type"), f"the execute result carries no type: {result}"
+        if result.get("workflow_id"):
+            state = await _monitor_workflow(session, base_url, result["workflow_id"])
+            assert state != "failed", f"workflow {result['workflow_id']} failed"
+        else:
+            assert result.get("type") == "workflow_orchestration", f"neither an id nor a plan came back: {result}"
+            plan = result.get("workflow_response", {})
+            assert plan.get("message_classification"), f"the plan is unclassified: {plan}"
+            assert plan.get("agents_involved"), f"the plan names no agents: {plan}"
 
 
 async def test_chat_integration():
-    """Test workflow integration with chat endpoint."""
-    print("\n5. Testing Chat Integration")  # noqa: print
-    print("-" * 40)  # noqa: print
-
-    base_url = live_backend_url()
-
+    """The chat endpoint answers 200 with a non-empty response."""
+    request = {"message": "find tools that would require to do network scan"}
     async with aiohttp.ClientSession() as session:
-        try:
-            # Send a complex request through the chat endpoint
-            chat_request = {"message": "find tools that would require to do network scan"}
-
-            async with session.post(f"{base_url}/api/chat", json=chat_request) as response:
-                if response.status == 200:
-                    result = await response.json()
-                    print("✅ Chat endpoint integration working")  # noqa: print
-
-                    # Check if the response indicates workflow orchestration
-                    response_text = result.get("response", "")
-                    if "workflow" in response_text.lower() or "orchestration" in response_text.lower():
-                        print("   🎯 Workflow orchestration detected in chat response")  # noqa: print  # noqa: print
-                        print(f"   Response preview: {response_text[:100]}...")  # noqa: print  # noqa: print
-                    else:
-                        print("   💬 Standard chat response received")  # noqa: print
-                        print(f"   Response: {response_text[:100]}...")  # noqa: print
-
-                else:
-                    print(f"❌ Chat endpoint failed: {response.status}")  # noqa: print
-                    error_text = await response.text()
-                    print(f"   Error: {error_text}")  # noqa: print
-
-        except Exception as e:
-            print(f"❌ Chat integration test error: {e}")  # noqa: print
-
-
-async def main():
-    """Run all live tests."""
-
-    success = await test_live_workflow_system()
-
-    if success:
-        await test_chat_integration()
-
-        print("\n" + "=" * 60)  # noqa: print
-        print("🎉 Live AutoBot Workflow System Test Complete!")  # noqa: print
-        print()  # noqa: print
-        print("📊 System Verification:")  # noqa: print
-        print("   ✅ Backend connectivity confirmed")  # noqa: print
-        print("   ✅ Workflow endpoints operational")  # noqa: print
-        print("   ✅ Multi-agent orchestration active")  # noqa: print
-        print("   ✅ Research capabilities available")  # noqa: print
-        print()  # noqa: print
-        print("🎯 Ready for Production Use!")  # noqa: print
-        print()  # noqa: print
-        print("🔧 How to Use:")  # noqa: print
-        print(
-            "   1. Open frontend: http://localhost:5173"
-        )  # noqa: print  # canonical: ignore py-hardcoded-url — test fixture/mock URL, not an executable default
-        print("   2. Navigate to 'Workflows' tab")  # noqa: print
-        print("   3. Try complex requests:")  # noqa: print
-        print("      • 'find tools for network scanning'")  # noqa: print
-        print("      • 'how to install Docker'")  # noqa: print
-        print("      • 'research Python frameworks'")  # noqa: print
-        print()  # noqa: print
-        print("💡 The system will now coordinate multiple agents")  # noqa: print
-        print("   instead of giving generic responses!")  # noqa: print
-
-    else:
-        print("\n" + "=" * 60)  # noqa: print
-        print("❌ System test failed - check backend status")  # noqa: print
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
+        async with session.post(f"{live_backend_url()}/api/chat", json=request) as response:
+            assert response.status == 200, f"/api/chat answered {response.status}: {await response.text()}"
+            result = await response.json()
+    assert (result.get("response") or "").strip(), f"the chat turn returned no response: {result}"

@@ -83,7 +83,7 @@ class FileUploadAPITests(unittest.TestCase):
                 self.assertGreater(file_info["size"], 0)
 
             except requests.RequestException as e:
-                self.skipTest(f"Backend not accessible: {e}")
+                self.fail(f"Backend not accessible: {e}")
 
     def test_file_type_validation(self):
         """Test file type validation and security"""
@@ -110,7 +110,7 @@ class FileUploadAPITests(unittest.TestCase):
                 self.assertIn("File type not allowed", result.get("detail", ""))
 
             except requests.RequestException as e:
-                self.skipTest(f"Backend not accessible: {e}")
+                self.fail(f"Backend not accessible: {e}")
 
     def test_multiple_file_formats(self):
         """Test various allowed file formats"""
@@ -152,7 +152,7 @@ class FileUploadAPITests(unittest.TestCase):
                         self.assertTrue(result.get("success"))
 
                     except requests.RequestException as e:
-                        self.skipTest(f"Backend not accessible: {e}")
+                        self.fail(f"Backend not accessible: {e}")
 
     def test_file_listing(self):
         """Test file listing API"""
@@ -183,7 +183,7 @@ class FileUploadAPITests(unittest.TestCase):
                     self.assertIn(field, file_info)
 
         except requests.RequestException as e:
-            self.skipTest(f"Backend not accessible: {e}")
+            self.fail(f"Backend not accessible: {e}")
 
     def test_file_statistics(self):
         """Test file statistics API"""
@@ -217,7 +217,7 @@ class FileUploadAPITests(unittest.TestCase):
                 self.assertIn(ext, allowed_extensions)
 
         except requests.RequestException as e:
-            self.skipTest(f"Backend not accessible: {e}")
+            self.fail(f"Backend not accessible: {e}")
 
     def test_path_traversal_protection(self):
         """Test protection against path traversal attacks"""
@@ -260,7 +260,7 @@ class FileUploadAPITests(unittest.TestCase):
                             self.assertIn(response.status_code, [400, 403])
 
                     except requests.RequestException as e:
-                        self.skipTest(f"Backend not accessible: {e}")
+                        self.fail(f"Backend not accessible: {e}")
 
     def test_subdirectory_upload(self):
         """Test uploading files to subdirectories"""
@@ -303,7 +303,7 @@ class FileUploadAPITests(unittest.TestCase):
                 self.assertGreater(len(list_result["files"]), 0)
 
             except requests.RequestException as e:
-                self.skipTest(f"Backend not accessible: {e}")
+                self.fail(f"Backend not accessible: {e}")
 
     def test_file_download(self):
         """Test file download functionality"""
@@ -337,7 +337,7 @@ class FileUploadAPITests(unittest.TestCase):
                 self.assertEqual(download_response.text.strip(), test_content)
 
             except requests.RequestException as e:
-                self.skipTest(f"Backend not accessible: {e}")
+                self.fail(f"Backend not accessible: {e}")
 
 
 class FileUploadIntegrationTests(unittest.TestCase):
@@ -345,51 +345,34 @@ class FileUploadIntegrationTests(unittest.TestCase):
 
     def test_knowledge_base_integration(self):
         """Test file upload integration with knowledge base"""
-        # This would test if uploaded files can be processed by the knowledge base
-        # For now, just verify the integration points exist
+        # The integration points must exist: the knowledge base imports and the upload area is there.
+        from knowledge_base import KnowledgeBase
 
-        try:
-            from knowledge_base import KnowledgeBase
-
-            KnowledgeBase()
-            # Verify KB can access uploaded files area
-            upload_path = Path("data/file_manager_root")
-            self.assertTrue(upload_path.exists())
-
-        except ImportError:
-            self.skipTest("Knowledge base not available for integration test")
+        KnowledgeBase()
+        upload_path = Path("data/file_manager_root")
+        self.assertTrue(upload_path.exists())
 
     def test_security_layer_integration(self):
         """Test file upload integration with security layer"""
-        try:
-            from security_layer import SecurityLayer
+        from security_layer import SecurityLayer
 
-            security = SecurityLayer()
+        security = SecurityLayer()
 
-            # Test permission checking
-            # Note: In development mode, permissions might be permissive
-            has_upload_permission = security.check_permission(
-                user_role="admin",
-                action_type="files.upload",
-                resource="file_operation:upload",
-            )
+        # Admin must have upload permission
+        has_upload_permission = security.check_permission(
+            user_role="admin",
+            action_type="files.upload",
+            resource="file_operation:upload",
+        )
+        self.assertTrue(has_upload_permission)
 
-            # Admin should have upload permission
-            self.assertTrue(has_upload_permission)
-
-            # Guest should not have upload permission (in production)
-            has_guest_permission = security.check_permission(
-                user_role="guest",
-                action_type="files.upload",
-                resource="file_operation:upload",
-            )
-
-            # In development, this might be True due to permissive mode
-            # In production, it should be False
-            self.assertIsInstance(has_guest_permission, bool)
-
-        except ImportError:
-            self.skipTest("Security layer not available for integration test")
+        # Guest permission is permissive in development and denied in production; either way it is a boolean
+        has_guest_permission = security.check_permission(
+            user_role="guest",
+            action_type="files.upload",
+            resource="file_operation:upload",
+        )
+        self.assertIsInstance(has_guest_permission, bool)
 
 
 def run_comprehensive_tests():
