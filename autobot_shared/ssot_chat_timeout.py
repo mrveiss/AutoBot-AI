@@ -24,10 +24,14 @@ _ENV_FILE: ContextVar[Any] = ContextVar("chat_timeout_env_file", default=ENV_FIL
 
 def _default_chat_timeout() -> int:
     """``TimeoutConfig.llm_long`` under the dotenv selection of the settings object being built."""
-    from autobot_shared.ssot_config import TimeoutConfig  # lazy: ssot_config imports this module
+    from autobot_shared.ssot_config import (  # lazy: ssot_config imports this module
+        MIN_LLM_TIMEOUT_SECONDS,
+        TimeoutConfig,
+    )
 
     # ``_env_file`` is a BaseSettings init option the generated signature does not declare, hence the mapping.
-    return int(TimeoutConfig(**{"_env_file": _ENV_FILE.get()}).llm_long)
+    llm_long = TimeoutConfig(**{"_env_file": _ENV_FILE.get()}).llm_long
+    return max(MIN_LLM_TIMEOUT_SECONDS, int(llm_long))  # a sub-second llm_long must not become a 0s turn
 
 
 class ChatTimeoutSettings(BaseSettings):

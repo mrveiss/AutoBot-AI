@@ -52,6 +52,12 @@ class TestMemoryAndCacheDefaultsRestored13264:
         with patch.dict(os.environ, {"AUTOBOT_CHAT_TIMEOUT": "45"}, clear=True):
             assert MiscConfig(_env_file=None).chat_timeout == 45
 
+    def test_a_sub_second_llm_long_does_not_give_a_zero_chat_timeout(self) -> None:
+        from autobot_shared.ssot_config import MIN_LLM_TIMEOUT_SECONDS, MiscConfig
+
+        with patch.dict(os.environ, {"AUTOBOT_TIMEOUT_LLM_LONG": "0.5"}, clear=True):
+            assert MiscConfig(_env_file=None).chat_timeout == MIN_LLM_TIMEOUT_SECONDS
+
     def test_chat_timeout_reads_the_dotenv_selection_of_its_own_config(self, tmp_path) -> None:
         from autobot_shared.ssot_config import MiscConfig
 
