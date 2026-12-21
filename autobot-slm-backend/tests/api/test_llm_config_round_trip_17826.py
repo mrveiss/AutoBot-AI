@@ -42,6 +42,8 @@ import pytest
 
 pytest.importorskip("fastapi")
 
+from _service_stubs import load_role_settings  # noqa: E402
+from _service_stubs import stub_module as _module  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -100,15 +102,6 @@ class _Db(FakeAsyncSession):
         super().add(row, _warn)
 
 
-def _module(monkeypatch, name: str, **attrs) -> types.ModuleType:
-    mod = types.ModuleType(name)
-    mod.__path__ = []  # type: ignore[attr-defined]  # importable as a package parent
-    for attr, value in attrs.items():
-        setattr(mod, attr, value)
-    monkeypatch.setitem(sys.modules, name, mod)
-    return mod
-
-
 def _load_abs(monkeypatch, alias: str, path: Path) -> types.ModuleType:
     spec = importlib.util.spec_from_file_location(alias, path)
     mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
@@ -147,6 +140,7 @@ def _install_stubs(monkeypatch, vault: SimpleNamespace) -> types.ModuleType:
     _module(monkeypatch, "autobot_shared.auth")
     permission = SimpleNamespace(ADMIN_CONFIG_READ="admin:config:read", ADMIN_CONFIG_WRITE="admin:config:write")
     _module(monkeypatch, "autobot_shared.auth.permissions", Permission=permission)
+    load_role_settings(monkeypatch)  # #23461: the real shared upsert and Apply helper
     # The real URL rule, loaded by path: the stubbed package above has an empty
     # __path__, so `autobot_shared.ollama_urls` is not otherwise importable.
     _load_abs(monkeypatch, "autobot_shared.ollama_urls", _BACKEND.parent / "autobot_shared" / "ollama_urls.py")

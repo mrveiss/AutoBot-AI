@@ -15,10 +15,12 @@ import json
 import sys
 import types
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _service_stubs import stub_module
 
 from autobot_shared.slm_stale_file_actions import MAX_FILES_PER_PROPOSAL
 from services import stale_sync_audit as audit
@@ -28,6 +30,9 @@ _BACKEND = Path(__file__).resolve().parents[2]
 _WHEN = datetime(2026, 1, 2, tzinfo=timezone.utc)
 _APPROVAL = "00000000-0000-4000-8000-000000000044"
 _ROOT = "/srv/node"
+
+
+_module = partial(stub_module, package=False)  # these stubs are plain modules, never package parents
 
 
 def _file(path: str, blob: str = "a" * 40, old: str = _ROOT) -> StaleFile:
@@ -42,14 +47,6 @@ class _Unavailable(Exception):
     def __init__(self, status_code: int = 503, detail: str = "down", reason: str = "x"):
         super().__init__(detail)
         self.status_code, self.detail = status_code, detail
-
-
-def _module(monkeypatch, name: str, **attrs) -> types.ModuleType:
-    mod = types.ModuleType(name)
-    for key, value in attrs.items():
-        setattr(mod, key, value)
-    monkeypatch.setitem(sys.modules, name, mod)
-    return mod
 
 
 def _state() -> SimpleNamespace:

@@ -20292,6 +20292,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/remote-approval/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_remote_approval_accounts_api_chat_remote_approval_accounts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{session_id}/remote-approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_remote_approval_api_chat_sessions__session_id__remote_approval_get"];
+        put: operations["register_remote_approval_api_chat_sessions__session_id__remote_approval_put"];
+        post?: never;
+        delete: operations["clear_remote_approval_api_chat_sessions__session_id__remote_approval_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/integrations/version-control/test-connection": {
         parameters: {
             query?: never;
@@ -20830,6 +20862,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["propose_provider_key_migration_api_admin_provider_keys_migration_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/log-env-override-purge/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["scan_logs_api_admin_log_env_override_purge_scan_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/log-env-override-purge/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_log_purge_api_admin_log_env_override_purge_requests_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -52033,6 +52097,36 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** DataResponse[RemoteApprovalAccounts] */
+        DataResponse_RemoteApprovalAccounts_: {
+            /**
+             * Success
+             * @default true
+             */
+            success: boolean;
+            data?: components["schemas"]["RemoteApprovalAccounts"] | null;
+            /** Message */
+            message?: string | null;
+            /** Timestamp */
+            timestamp?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** DataResponse[RemoteApprovalData] */
+        DataResponse_RemoteApprovalData_: {
+            /**
+             * Success
+             * @default true
+             */
+            success: boolean;
+            data?: components["schemas"]["RemoteApprovalData"] | null;
+            /** Message */
+            message?: string | null;
+            /** Timestamp */
+            timestamp?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /** DataResponse[SavedReportResponse] */
         DataResponse_SavedReportResponse_: {
             /**
@@ -55940,6 +56034,15 @@ export interface components {
          * @enum {string}
          */
         FileAssociationType: "reference" | "upload" | "generated" | "modified";
+        /** FileCount */
+        FileCount: {
+            /** Name */
+            name: string;
+            /** Matches */
+            matches: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** FileDeleteResponse */
         FileDeleteResponse: {
             /** Message */
@@ -69141,6 +69244,17 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** PurgeRequestResponse */
+        PurgeRequestResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** QRChallengeResponse */
         QRChallengeResponse: {
             /** Challenge Token */
@@ -70178,6 +70292,56 @@ export interface components {
             require_approval_for_hires?: boolean | null;
             /** Require Approval For Budget Raises */
             require_approval_for_budget_raises?: boolean | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RemoteApprovalAccount */
+        RemoteApprovalAccount: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Created At */
+            created_at?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RemoteApprovalAccounts */
+        RemoteApprovalAccounts: {
+            /** Accounts */
+            accounts: components["schemas"]["RemoteApprovalAccount"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** RemoteApprovalData */
+        RemoteApprovalData: {
+            /** Session Id */
+            session_id: string;
+            /** Registered */
+            registered: boolean;
+            /**
+             * Unverified
+             * @default false
+             */
+            unverified: boolean;
+            /**
+             * Revoked
+             * @default false
+             */
+            revoked: boolean;
+            /** Platform */
+            platform?: string | null;
+            /** Channel Id */
+            channel_id?: string | null;
+            /** Answer Authority */
+            answer_authority?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RemoteApprovalRegister */
+        RemoteApprovalRegister: {
+            /** Secret Id */
+            secret_id: string;
         } & {
             [key: string]: unknown;
         };
@@ -71702,6 +71866,19 @@ export interface components {
             items_failed?: number | null;
             /** Total Scanned */
             total_scanned?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ScanResponse */
+        ScanResponse: {
+            /** Files */
+            files: components["schemas"]["FileCount"][];
+            /** Total Matches */
+            total_matches: number;
+            /** Skipped */
+            skipped: string[];
+            /** Out Of Scope */
+            out_of_scope: string[];
         } & {
             [key: string]: unknown;
         };
@@ -119928,6 +120105,116 @@ export interface operations {
             };
         };
     };
+    list_remote_approval_accounts_api_chat_remote_approval_accounts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_RemoteApprovalAccounts_"];
+                };
+            };
+        };
+    };
+    get_remote_approval_api_chat_sessions__session_id__remote_approval_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_RemoteApprovalData_"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    register_remote_approval_api_chat_sessions__session_id__remote_approval_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteApprovalRegister"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_RemoteApprovalData_"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_remote_approval_api_chat_sessions__session_id__remote_approval_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_RemoteApprovalData_"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     test_connection_api_integrations_version_control_test_connection_post: {
         parameters: {
             query?: never;
@@ -121056,6 +121343,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KeyMigrationResponse"];
+                };
+            };
+        };
+    };
+    scan_logs_api_admin_log_env_override_purge_scan_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanResponse"];
+                };
+            };
+        };
+    };
+    propose_log_purge_api_admin_log_env_override_purge_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurgeRequestResponse"];
                 };
             };
         };

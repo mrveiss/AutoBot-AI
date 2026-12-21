@@ -346,6 +346,7 @@ export abstract class ApiClientBase<O extends TransportRequestOptions = Transpor
       // Per-attempt failures are debug-level; one summary WARN is logged below.
       this.logger.debug(`GET attempt ${attempt} failed for ${endpoint}: ${lastError.message}`)
       if (this.isNonRetryable(lastError)) break
+      if (options.signal?.aborted) break // the caller gave up: a retry would only send again (#23455)
       if (attempt < maxRetries) {
         const delay = Math.min(Math.max(backoffDelay(attempt - 1, RETRY_BACKOFF), result.retryAfterMs), RETRY_BACKOFF.max)
         await new Promise((resolve) => setTimeout(resolve, delay))
