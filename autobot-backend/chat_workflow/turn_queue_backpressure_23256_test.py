@@ -207,6 +207,7 @@ async def test_graph_progress_still_drops_the_oldest_when_the_consumer_is_stalle
                 await config["configurable"]["stream_callback"]({"type": "thought", "content": str(n)})
             return {}
 
+    # Deterministic: the progress branch is put_droppable, which never awaits, so the consumer cannot read in between.
     got = [m.content async for m in turn_control.stream_graph_turn(object(), _ThoughtGraph(), "s-23269-p", "resume")]
 
     assert got == ["7", "8", "9"]  # progress is the droppable class: the bound held and the newest were kept
