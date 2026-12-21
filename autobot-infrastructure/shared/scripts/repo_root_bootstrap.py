@@ -23,7 +23,11 @@ from pathlib import Path
 
 # Found by marker, not by counting directory levels, so moving this file cannot silently point
 # the bootstrap at the wrong directory.
-REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "autobot_shared" / "__init__.py").is_file())
+_MARKER = Path("autobot_shared") / "__init__.py"
+_found = next((p for p in Path(__file__).resolve().parents if (p / _MARKER).is_file()), None)
+if _found is None:
+    raise RuntimeError(f"{__file__}: no parent directory holds {_MARKER}; cannot locate the repo root")
+REPO_ROOT = _found
 
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -32,9 +36,13 @@ if str(REPO_ROOT) not in sys.path:
 def add_backend_to_path(*, ahead_of_root: bool = False) -> None:
     """Also put ``autobot-backend`` on ``sys.path``, for scripts that import backend modules.
 
-    It lands right behind the repo root by default; ``ahead_of_root=True`` puts it first, for the
-    scripts that need a backend module to win a name that the root also has.
+    It lands right behind the repo root by default (where the old
+    ``for p in (backend, root): sys.path.insert(0, p)`` loop left it); ``ahead_of_root=True`` puts it
+    right before the root (the ``(root, backend)`` loop order). Placement is relative to wherever the
+    root actually sits on ``sys.path``, so a root that came in earlier via PYTHONPATH is respected.
     """
     backend = str(REPO_ROOT / "autobot-backend")
-    if backend not in sys.path:
-        sys.path.insert(0 if ahead_of_root or sys.path[:1] != [str(REPO_ROOT)] else 1, backend)
+    if backend in sys.path:
+        return
+    root_at = sys.path.index(str(REPO_ROOT))
+    sys.path.insert(root_at if ahead_of_root else root_at + 1, backend)

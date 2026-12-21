@@ -79,3 +79,37 @@ def test_frozen_copies_only_shrink():
 def test_the_guard_detects_a_planted_copy():
     planted = "import sys\nfrom pathlib import Path\n_REPO_ROOT = Path(__file__).resolve().parents[3]\n"
     assert _own_root_bootstraps(planted) == [3]
+
+
+def _load_helper():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("repo_root_bootstrap_under_test", _SCRIPTS / _HELPER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    "ahead, root_index, expected_backend_index",
+    [(False, 0, 1), (True, 0, 0), (False, 2, 3), (True, 2, 2)],
+)
+def test_add_backend_to_path_is_placed_relative_to_where_the_root_sits(
+    monkeypatch, ahead, root_index, expected_backend_index
+):
+    helper = _load_helper()
+    root, backend = str(helper.REPO_ROOT), str(helper.REPO_ROOT / "autobot-backend")
+    monkeypatch.setattr(sys, "path", ["/x0", "/x1", "/x2", "/x3"])
+    sys.path.insert(root_index, root)
+    assert sys.path.index(root) == root_index
+    helper.add_backend_to_path(ahead_of_root=ahead)
+    assert sys.path.index(backend) == expected_backend_index
+    assert sys.path.count(backend) == 1
+
+
+def test_add_backend_to_path_is_idempotent(monkeypatch):
+    helper = _load_helper()
+    helper.add_backend_to_path()
+    before = list(sys.path)
+    helper.add_backend_to_path(ahead_of_root=True)
+    assert sys.path == before

@@ -19,7 +19,7 @@ from pathlib import Path
 # points in this tree do (#14129).
 import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
-repo_root_bootstrap.add_backend_to_path(ahead_of_root=True)
+repo_root_bootstrap.add_backend_to_path()
 
 from autobot_shared.api_routing.router_routes import effective_route_count  # noqa: E402
 
