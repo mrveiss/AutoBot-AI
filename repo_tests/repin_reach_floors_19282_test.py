@@ -329,7 +329,8 @@ def test_unpin_keeps_a_pin_the_base_cannot_compute_19676(monkeypatch) -> None:
 
 
 def test_unpin_keeps_a_pin_whose_computed_floor_is_zero_or_less_19676(monkeypatch, tmp_path) -> None:
-    """base 3 - skips 0 - growth 3 = 0: the source IS found and unpinnable, so only the <=0 check keeps it."""
+    """base 3 - skips 0 - growth 3 = 0: the source is found and unpinnable, yet the pin is kept; a computed floor of zero
+    or less never unpins. The second half is the equal-to-pin boundary: base 12 computes 9, the pin, so it unpins."""
     from repo_tests import _reach_base
     from repo_tests._reach import Reach
 
@@ -344,7 +345,9 @@ def test_unpin_keeps_a_pin_whose_computed_floor_is_zero_or_less_19676(monkeypatc
     monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 3)
     assert reach.skips == 0 and 3 - reach.skips - reach.growth == 0
     assert repin._unpin(reach) is None, "a computed floor of zero keeps the pin"
-    assert found == ["new-guard"], "the source was found, so the pin was kept by the <=0 check alone"
+    assert found == [
+        "new-guard"
+    ], "the source was found, yet the pin was kept: a computed floor of zero or less never unpins"
     assert guard.read_text(encoding="utf-8") == text
     monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 12)
     assert repin._unpin(reach).startswith("UNPIN new-guard"), "a computed floor of 9 reaches the pin of 9"
