@@ -573,6 +573,26 @@ def test_a_repo_glob_beside_a_temporary_directory_is_still_a_declaration() -> No
             "a case capture rebinding the alias",
             'def test_x(tmp_path):\n    r = tmp_path / "a"\n    match v:\n        case r:\n            r.rglob("*.yaml")\n',
         ),
+        (
+            "a climb summed past the temp tree",
+            'def test_x(tmp_path):\n    (tmp_path.parents[1].parent / "r").rglob("*.yaml")\n',
+        ),
+        (
+            "a climb summed through an alias",
+            'def test_x(tmp_path):\n    base = tmp_path.parents[1]\n    up = base.parent\n    up.rglob("*.yaml")\n',
+        ),
+        (
+            "an alias rebound by a nested nonlocal",
+            'def test_x(tmp_path):\n r = tmp_path / "a"\n def sw():\n  nonlocal r\n  r = REPO_ROOT\n sw()\n r.rglob("*.yaml")\n',
+        ),
+        (
+            "a helper parameter named like a fixture",
+            'def read_tree(tmp_path):\n    return list(tmp_path.rglob("*.yaml"))\n',
+        ),
+        (
+            "a link out of the temp tree",
+            'def test_x(tmp_path):\n    link = tmp_path / "c"\n    link.symlink_to(REPO_ROOT)\n    link.resolve().rglob("*.yaml")\n',
+        ),
     ],
 )
 def test_a_name_that_may_not_be_temp_rooted_still_declares(label: str, source: str) -> None:

@@ -51,8 +51,13 @@ if isinstance(_schemas_stub, MagicMock):
 
 # The stub is needed only while api.code_sync imports; afterwards the module object is cached. Take the
 # keys back out in the same try/finally and put back what was there, so nothing leaks past this file.
+# The shared helper installs the Pydantic schema stand-ins (the module is cached, so a bare import here
+# would pin dict schema types for every later file); the multipart stub above is still needed for it.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _code_sync_import import import_code_sync  # noqa: E402
+
 try:
-    import api.code_sync  # noqa: E402, F401
+    import_code_sync()
 finally:
     for _k in _MP_KEYS:
         sys.modules.pop(_k, None)

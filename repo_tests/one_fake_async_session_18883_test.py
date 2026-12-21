@@ -126,13 +126,45 @@ def _canonical_bindings(tree: ast.AST) -> _Bindings:
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module == CANONICAL_MODULE:
             classes.update(a.asname or a.name for a in node.names if a.name == CANONICAL_NAME)
-        elif isinstance(node, ast.ImportFrom) and node.module in NON_SESSION_BASES:
+        elif isinstance(node, ast.ImportFrom) and node.module in NON_SESSION_BASES and node.level == 0:
             tools.update(a.asname or a.name for a in node.names if a.name == NON_SESSION_BASES[node.module])
         elif isinstance(node, ast.ImportFrom) and node.module == CANONICAL_MODULE.rsplit(".", 1)[0]:
             modules.update(a.asname or a.name for a in node.names if a.name == module_stem)
         elif isinstance(node, ast.Import):
             modules.update(a.asname or a.name for a in node.names if a.name == CANONICAL_MODULE)
-    return _Bindings(classes, modules, tools)
+    return _Bindings(classes, modules, tools - _ambiguous_names(tree, tools))
+
+
+def _binding_names(node: ast.AST) -> list[str]:
+    """Every name *node* binds, in any scope: stores, defs, classes, imports, parameters, `except ... as`."""
+    if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+        return [node.id]
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return [node.name]
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return [(a.asname or a.name).split(".")[0] for a in node.names]
+    if isinstance(node, ast.arg):
+        return [node.arg]
+    return [node.name] if isinstance(node, ast.ExceptHandler) and node.name else []
+
+
+def _ambiguous_names(tree: ast.AST, names: set[str]) -> set[str]:
+    """Names bound more than once anywhere in the file, or by an import inside a function.
+
+    Without scope resolution a rebound `BaseTool` (a local class, a second import) may not be the SDK
+    base at the class that uses it, and a function-local import grants nothing elsewhere (fail closed).
+    """
+    counts = {name: 0 for name in names}
+    funcs = [f for f in ast.walk(tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    local = {id(n) for f in funcs for n in ast.walk(f)}
+    ambiguous: set[str] = set()
+    for node in ast.walk(tree):
+        for name in _binding_names(node):
+            if name in counts:
+                counts[name] += 1
+                if isinstance(node, (ast.Import, ast.ImportFrom)) and id(node) in local:
+                    ambiguous.add(name)
+    return ambiguous | {name for name, count in counts.items() if count > 1}
 
 
 def _is_canonical_base(base: ast.AST, classes: set[str], modules: set[str]) -> bool:
@@ -261,6 +293,15 @@ _TOOL_QUALIFIED = (
     "import autobot_shared.tool_sdk.base as sdk\nclass T(sdk.BaseTool):\n    async def execute(self):\n        pass\n"
 )
 _TOOL_RELATIVE = "from .base import BaseTool\nclass T(BaseTool):\n    async def execute(self):\n        pass\n"
+_TOOL_RELATIVE_SDK = "from .autobot_shared.tool_sdk.base import BaseTool\nclass T(BaseTool):\n    async def execute(self):\n        pass\n"
+_TOOL_REBOUND = (
+    "from autobot_shared.tool_sdk.base import BaseTool\nclass BaseTool:\n    pass\n"
+    "class T(BaseTool):\n    async def execute(self):\n        pass\n"
+)
+_TOOL_FUNCTION_IMPORT = (
+    "def f():\n    from autobot_shared.tool_sdk.base import BaseTool\n"
+    "class T(BaseTool):\n    async def execute(self):\n        pass\n"
+)
 _TOOL_LOCAL = "class BaseTool:\n    pass\nclass T(BaseTool):\n    async def execute(self):\n        pass\n"
 _PLAIN_EXECUTE = "class C:\n    async def execute(self):\n        pass\n"
 _CANONICAL_IMPORT = "from testkit.fake_async_session import FakeAsyncSession\n"
@@ -283,6 +324,9 @@ _FACTORY_CLASS = "def factory():\n    class _S:\n        def add(self, o): ...\n
         ("a qualified sdk.BaseTool base is not resolved", _TOOL_QUALIFIED, [("<module>", "T")]),
         ("a relative-import BaseTool is not resolved", _TOOL_RELATIVE, [("<module>", "T")]),
         ("a same-named local BaseTool is not the SDK one", _TOOL_LOCAL, [("<module>", "T")]),
+        ("a relative import of the SDK module is not resolved", _TOOL_RELATIVE_SDK, [("<module>", "T")]),
+        ("an SDK import rebound by a local class", _TOOL_REBOUND, [("<module>", "T")]),
+        ("an SDK import inside an unrelated function", _TOOL_FUNCTION_IMPORT, [("<module>", "T")]),
         ("a plain class with execute is still flagged", _PLAIN_EXECUTE, [("<module>", "C")]),
         ("an unresolved lookalike base stays flagged", _PLAIN_EXECUTE.replace("C:", "C(Base):"), [("<module>", "C")]),
         ("a qualified canonical base", _QUALIFIED, []),

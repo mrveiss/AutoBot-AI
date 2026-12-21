@@ -51,17 +51,27 @@ def _is_near_parents_index(expr: ast.Subscript) -> bool:
     return isinstance(index, ast.Constant) and type(index.value) is int and index.value in (0, 1)
 
 
-def _root_name(expr: ast.expr) -> str | None:
-    """The name a path expression starts from: `repo / "x"`, `repo.parent`, `tmp_path.joinpath("a")`.
+#: How many directories above the fixture a path may climb and still count as temporary. pytest's layout is
+#: `<base>/pytest-of-<user>/pytest-<n>/<test>`, so two steps stay inside it and a third reaches the shared base,
+#: which holds other trees (a sibling checkout). The climb is summed over the whole expression and through aliases.
+_MAX_ASCENT = 2
+
+
+def _root_and_ascent(expr: ast.expr) -> tuple[str, int] | None:
+    """The name a path expression starts from and how far up it climbs: `repo / "x"`, `repo.parent`.
 
     A `/` or a method call is followed only when every argument is a string constant: an absolute
     right-hand side (`tmp_path / REPO_ROOT`) replaces the left one, so it never counts as staying put.
+    Each `.parent` / `.parents[i]` adds its steps to the climb (`parents[i]` is `i + 1` steps).
     """
+    ascent = 0
     while not isinstance(expr, ast.Name):
         if isinstance(expr, ast.Attribute) and expr.attr in _PATH_PRESERVING_ATTRS:
+            ascent += expr.attr == "parent"
             expr = expr.value
         elif isinstance(expr, ast.Subscript) and _is_near_parents_index(expr):
-            expr = expr.value  # `tmp_path.parents[0]`: the attribute is checked on the next turn
+            ascent += expr.slice.value + 1  # type: ignore[attr-defined]  # an int constant, per the check
+            expr = expr.value
         elif isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Div) and _is_literal_segment(expr.right):
             expr = expr.left
         elif isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute) and not expr.keywords:
@@ -70,7 +80,13 @@ def _root_name(expr: ast.expr) -> str | None:
             expr = expr.func.value
         else:
             return None
-    return expr.id
+    return expr.id, ascent
+
+
+def _is_temp_rooted(expr: ast.expr, temp: dict[str, int]) -> bool:
+    """Whether *expr* starts from a temp name and climbs no higher than `_MAX_ASCENT` in total."""
+    root = _root_and_ascent(expr)
+    return root is not None and root[0] in temp and temp[root[0]] + root[1] <= _MAX_ASCENT
 
 
 def _binding_counts(func: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, int]:
@@ -83,6 +99,10 @@ def _binding_counts(func: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, i
     for node in scope_nodes(func):
         for name in _other_bound_names(node):
             counts[name] = counts.get(name, 0) + 1
+    for node in ast.walk(func):  # a nested `nonlocal r` rebinds this scope's `r` from outside `scope_nodes`
+        if isinstance(node, ast.Nonlocal):
+            for name in node.names:
+                counts[name] = counts.get(name, 0) + 2
     return counts
 
 
@@ -107,25 +127,60 @@ def _other_bound_names(node: ast.AST) -> list[str]:
     return []
 
 
-def _temp_dir_names(func: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
-    """Names in *func* that can only hold a directory under a temporary-directory fixture.
+def _is_pytest_entry(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """A test or a fixture: the only functions pytest itself calls, so its fixture parameters are injected.
 
-    A fixture counts only as a parameter of *func*; an alias only when it is bound exactly once, by a
-    plain assignment rooted at a temp name. Any second binding (reassignment, loop, `with`, import)
-    makes the name untrusted, so a glob through it stays a declaration (fail closed).
+    A helper that merely names a parameter `tmp_path` gets whatever its caller passes, which may be the repo.
+    """
+    if func.name.startswith("test"):
+        return True
+    return any("fixture" in ast.unparse(d) for d in func.decorator_list)
+
+
+def _temp_dir_names(func: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, int]:
+    """Names in *func* that can only hold a directory under a temporary-directory fixture, with their climb.
+
+    A fixture counts only as a parameter of a pytest test or fixture; an alias only when it is bound exactly
+    once, by a plain assignment rooted at a temp name. Any second binding (reassignment, loop, `with`, import,
+    a nested `nonlocal`) makes the name untrusted, so a glob through it stays a declaration (fail closed).
     """
     counts = _binding_counts(func)
     params = {a.arg for a in [*func.args.posonlyargs, *func.args.args, *func.args.kwonlyargs]}
-    names = {n for n in _TEMP_DIR_ROOTS & params if counts.get(n) == 1}
+    fixtures = _TEMP_DIR_ROOTS & params if _is_pytest_entry(func) else set()
+    names = {n: 0 for n in fixtures if counts.get(n) == 1}
     binds = [n for n in scope_nodes(func) if isinstance(n, ast.Assign) and len(n.targets) == 1]
     binds = [(n.targets[0].id, n.value) for n in binds if isinstance(n.targets[0], ast.Name)]
     grew = True
     while grew:
-        added = {name for name, value in binds if name not in names and counts.get(name) == 1}
-        added = {name for name in added if _root_name(dict(binds)[name]) in names}
-        names |= added
-        grew = bool(added)
+        grew = False
+        for name, value in binds:
+            root = _root_and_ascent(value)
+            if name in names or counts.get(name) != 1 or root is None or root[0] not in names:
+                continue
+            if names[root[0]] + root[1] <= _MAX_ASCENT:
+                names[name] = names[root[0]] + root[1]
+                grew = True
     return names
+
+
+_LINK_METHODS = frozenset({"symlink_to", "hardlink_to", "link_to"})
+_LINK_FUNCTIONS = frozenset({"symlink", "link"})
+
+
+def _links_out_of_temp(func: ast.FunctionDef | ast.AsyncFunctionDef, temp: dict[str, int]) -> bool:
+    """Whether *func* (nested defs included) makes a link whose target is not provably under a temp directory.
+
+    Such a link makes a walk through the temp tree read the target (`link.symlink_to(REPO_ROOT)`), so no
+    temp name in *func* is trusted then (fail closed).
+    """
+    for call in ast.walk(func):
+        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.args):
+            continue
+        is_method = call.func.attr in _LINK_METHODS
+        is_function = call.func.attr in _LINK_FUNCTIONS and isinstance(call.func.value, ast.Name)
+        if (is_method or is_function) and not _is_temp_rooted(call.args[0], temp):
+            return True
+    return False
 
 
 def temp_dir_glob_patterns(tree: ast.AST) -> set[int]:
@@ -135,9 +190,11 @@ def temp_dir_glob_patterns(tree: ast.AST) -> set[int]:
         if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         temp = _temp_dir_names(func)
+        if not temp or _links_out_of_temp(func, temp):
+            continue
         for call in scope_nodes(func):
             if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.args):
                 continue
-            if call.func.attr in {"glob", "rglob"} and _root_name(call.func.value) in temp:
+            if call.func.attr in {"glob", "rglob"} and _is_temp_rooted(call.func.value, temp):
                 patterns.add(id(call.args[0]))
     return patterns

@@ -97,3 +97,29 @@ def test_an_arrow_in_the_argument_does_not_close_the_generic() -> None:
 )
 def test_an_alias_is_read_to_the_end_of_its_statement(label: str, alias: str, counted: int) -> None:
     assert _count(_IMPORT + alias + _CALL.format("A")) == counted, label
+
+
+@pytest.mark.parametrize(
+    ("label", "source", "counted"),
+    [
+        (
+            "an import named inside a string",
+            "const d = \"import type { components } from './generated/api'\"\ntype components = { a: 1 }\n"
+            + _CALL.format("components['schemas']['X']"),
+            1,
+        ),
+        ("a string literal branch beside a generated name", _ALIAS + _CALL.format("Step | 'offline'"), 1),
+        ("a number literal branch beside a generated name", _ALIAS + _CALL.format("Step | 42"), 1),
+        ("a numeric indexed-access key", _IMPORT + _CALL.format("components['responses'][201]"), 0),
+        (
+            "an alias shadowed by a local one of the same name",
+            _ALIAS + "function f() {\n  type Step = { extra: string }\n  return " + _CALL.format("Step") + "}\n",
+            1,
+        ),
+    ],
+)
+def test_declarations_are_read_in_code_and_the_whole_type_expression_is_judged(
+    label: str, source: str, counted: int
+) -> None:
+    """#22684 review: strings declare nothing, a literal branch is not contract, an ambiguous name is counted."""
+    assert _count(source) == counted, label

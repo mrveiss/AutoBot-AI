@@ -18,6 +18,7 @@ from anywhere else: a shape that cannot be traced to the contract here fails clo
 
 from __future__ import annotations
 
+import bisect
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -44,35 +45,83 @@ _WRAPPERS = frozenset(
 )
 
 
-def _imported_generated_names(text: str) -> set[str]:
-    """Local names bound by an import from the generated contract (`type X as Y` binds `Y`)."""
-    names: set[str] = set()
+#: A declaration of a type-level name in this file: `type X`, `interface X`, `class X`, `enum X`.
+_DECLARATION = re.compile(r"^[ \t]*(?:export\s+)?(?:declare\s+)?(?:type|interface|class|enum)\s+(\w+)", re.MULTILINE)
+#: A string or number used as an indexed-access key (`components['schemas']`, `Responses[201]`): the only
+#: literals a generated type may contain.
+_INDEX_KEY = re.compile(r"""\[\s*(?:'[^'\n]*'|"[^"\n]*"|`[^`]*`|\d+)\s*\]""")
+#: A numeric literal not part of an identifier.
+_NUMBER = re.compile(r"(?<![\w$])\d")
+
+
+def _string_spans(text: str) -> list[tuple[int, int]]:
+    """`(start, end)` of each string literal: `'`/`"` end at their closer or the line, `` ` `` at its closer."""
+    spans: list[tuple[int, int]] = []
+    index = 0
+    while index < len(text):
+        quote = text[index]
+        if quote not in "'\"`":
+            index += 1
+            continue
+        end = index + 1
+        while end < len(text) and text[end] != quote and (quote == "`" or text[end] != "\n"):
+            end += 2 if text[end] == "\\" else 1
+        spans.append((index, end))
+        index = end + 1
+    return spans
+
+
+def _in_code(spans: list[tuple[int, int]], position: int) -> bool:
+    """Whether *position* lies outside every string span (a declaration inside a string declares nothing)."""
+    at = bisect.bisect_right([start for start, _ in spans], position) - 1
+    return at < 0 or not spans[at][0] < position <= spans[at][1]
+
+
+def _imported_generated_names(text: str, spans: list[tuple[int, int]] | None = None) -> list[str]:
+    """Local names bound by an import from the generated contract (`type X as Y` binds `Y`), in code only."""
+    spans = _string_spans(text) if spans is None else spans
+    names: list[str] = []
     for match in _GENERATED_IMPORT.finditer(text):
+        if not _in_code(spans, match.start()):
+            continue
         for item in match.group(1).split(","):
             words = item.replace("type ", " ", 1).split()
             if words:
-                names.add(words[-1])
+                names.append(words[-1])
     return names
 
 
 def is_traceable(argument: str, names: set[str]) -> bool:
-    """Whether *argument* is made only of generated names and wrappers, with at least one generated name."""
-    bare = _STRING.sub("", argument)
-    if "{" in bare or "(" in bare:
+    """Whether *argument* is made only of generated names and wrappers, with at least one generated name.
+
+    The whole type expression is checked: a string is allowed only as an indexed-access key, so a literal
+    branch (`Step | 'offline'`, `Step | 42`) is not traceable.
+    """
+    bare = _INDEX_KEY.sub("[]", argument)
+    if "{" in bare or "(" in bare or _STRING.search(bare) or _NUMBER.search(bare):
         return False
     idents = set(_IDENT.findall(bare))
     return bool(idents & names) and idents <= names | _WRAPPERS
 
 
 def generated_names(text: str) -> set[str]:
-    """Imported contract names plus every same-file alias that resolves to them, to a fixed point."""
-    names = _imported_generated_names(text)
-    aliases = _ALIAS.findall(text)
+    """Imported contract names plus every same-file alias that resolves to them, to a fixed point.
+
+    A name declared more than once in the file (a module alias and a function-local one, say) is ambiguous
+    without scope resolution, so it is never treated as generated (fail closed).
+    """
+    spans = _string_spans(text)
+    imported = _imported_generated_names(text, spans)
+    declared = [m.group(1) for m in _DECLARATION.finditer(text) if _in_code(spans, m.start())]
+    seen = [*imported, *declared]
+    ambiguous = {name for name in seen if seen.count(name) > 1}
+    names = set(imported) - ambiguous
+    aliases = [(m.group(1), m.group(2)) for m in _ALIAS.finditer(text) if _in_code(spans, m.start())]
     changed = True
     while changed:
         changed = False
         for alias, target in aliases:
-            if alias not in names and is_traceable(target, names):
+            if alias not in names | ambiguous and is_traceable(target, names):
                 names.add(alias)
                 changed = True
     return names
