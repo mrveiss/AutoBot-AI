@@ -66,7 +66,7 @@ async def test_a_stream_with_no_counts_leaves_the_sink_empty():
 
 
 def _executor() -> OllamaRequestExecutor:
-    return OllamaRequestExecutor(settings=LLMSettings(), streaming_manager=MagicMock())
+    return OllamaRequestExecutor(settings=LLMSettings(_env_file=None), streaming_manager=MagicMock())
 
 
 def test_the_stored_llm_response_carries_usage_for_a_streamed_and_a_non_streamed_body():
