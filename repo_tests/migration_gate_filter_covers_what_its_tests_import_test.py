@@ -409,4 +409,11 @@ def test_the_jobs_named_in_the_allowlist_still_run_their_files() -> None:
             assert f"{_TEST_DIR.as_posix()}/{name}" in gate, f"{_WORKFLOW.name} no longer names {name}"
         else:
             assert "requires_postgres" not in unmarked[name], f"{name} needs Postgres: mark it migration_gate"
-            assert re.search(r"^\s+autobot-backend autobot_shared ", ci, re.M), "python-suite lost autobot-backend"
+            # the python-suite's roots are the `targets=(...)` array; a stack run may swap it for the selected tests
+            # (#23551), and the full-run default is what keeps autobot-backend collected
+            assert re.search(
+                r"^\s+targets=\(autobot-backend autobot_shared ", ci, re.M
+            ), "python-suite lost autobot-backend"
+            assert re.search(
+                r'^\s+"\$\{targets\[@\]\}" \\$', ci, re.M
+            ), "python-suite pytest no longer runs the targets array"
