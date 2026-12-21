@@ -23,6 +23,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
+from api.errors import _get_node_hostname_map  # one home for the node-id -> hostname map (#23534)
 from api.nodes_execution import _is_local_ip, _require_online_node, _run_command, _run_via_ssh
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.secret_redaction import redact_text
@@ -438,14 +439,6 @@ async def get_node_metrics(
 # Alerts constants (Issue #729 - avoid magic numbers)
 MAX_ALERTS_RETURNED = 100
 MAX_RECENT_ERRORS = 20
-
-
-async def _get_node_hostname_map(db: AsyncSession, node_ids: List[str]) -> Dict[str, str]:
-    """Get mapping of node_id to hostname. Related to Issue #729."""
-    if not node_ids:
-        return {}
-    nodes_result = await db.execute(select(Node).where(Node.node_id.in_(node_ids)))
-    return {n.node_id: n.hostname for n in nodes_result.scalars().all()}
 
 
 def _get_hostname(nodes: Dict[str, Any], node_id: str) -> str:
