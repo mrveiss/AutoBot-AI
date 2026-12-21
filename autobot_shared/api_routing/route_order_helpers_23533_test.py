@@ -124,3 +124,30 @@ def test_an_uncalled_nested_function_in_a_helper_mounts_nothing(tmp_path):
         rb=_ROUTER.format(p="b"),
     )
     assert _paths(order) == ["/api/b/{x}"] and not order.unresolved
+
+
+def test_a_router_parameter_include_outside_a_mount_helper_is_reported_not_skipped(tmp_path):
+    order = _tree(
+        tmp_path,
+        "from mounts import mount\n\nmount(app)\n",
+        mounts=(
+            "from rb import router as rb\n\n\ndef mount(app):\n    app.include_router(rb, prefix='/api')\n\n\n"
+            "def attach(router):\n    router.include_router(rb)\n"
+        ),
+        rb=_ROUTER.format(p="b"),
+    )
+    assert _paths(order) == ["/api/b/{x}"]
+    assert any("include_router(rb) unresolved" in line for line in order.unresolved)
+
+
+def test_a_called_closure_in_a_helper_keeps_its_mount(tmp_path):
+    order = _tree(
+        tmp_path,
+        "from mounts import mount\n\nmount(app)\n",
+        mounts=(
+            "from rb import router as rb\n\n\ndef mount(app):\n"
+            "    def inner():\n        app.include_router(rb, prefix='/api')\n    inner()\n"
+        ),
+        rb=_ROUTER.format(p="b"),
+    )
+    assert _paths(order) == ["/api/b/{x}"] and not order.unresolved
