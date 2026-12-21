@@ -366,7 +366,42 @@ runs:
         # scripts/ci/apt_network_config.sh, which the Clean install workflow runs too (#21325).
         sudo "$BASH" "$APT_NETWORK_CONFIG_SCRIPT"
 
-        APT_ADVISORY=1 apt_retry "update" timeout "$APT_TIMEOUT_S" sudo apt-get update -qq
+        # #23030: not `-qq`: the index lines (Hit / Get / Ign / Err) are the evidence when a package cannot be located.
+        # The update itself stays advisory (a broken third-party source on the image must not fail a shard whose
+        # packages come from the Ubuntu archive), so what decides is the candidate check right below, which is loud.
+        APT_ADVISORY=1 apt_retry "update" timeout "$APT_TIMEOUT_S" sudo apt-get update -q
+
+        # #23030: "Unable to locate package ffmpeg" on a hosted image meant apt had no candidate for it: no index
+        # carried the package. Say so HERE, with the index state, instead of three installs later after a mirror
+        # swap. ffmpeg and tesseract-ocr live in `universe`; when NO configured source lists that component, the
+        # image's own sources cannot ever serve them, so it is enabled (only on that evidence) and the index
+        # refreshed once. A candidate still missing after that fails the step with the state printed.
+        apt_has_candidate() {
+          local pkg
+          for pkg in "$@"; do
+            apt-cache policy "$pkg" | grep -Eq '^[[:space:]]+Candidate: [^(]' || return 1
+          done
+        }
+        apt_no_source_lists_universe() {
+          ! grep -Eqs '(^|[[:space:]])universe([[:space:]]|$)' /etc/apt/sources.list /etc/apt/sources.list.d/*
+        }
+        if ! apt_has_candidate ffmpeg tesseract-ocr; then
+          echo "::warning title=apt has no candidate for ffmpeg or tesseract-ocr::the index after apt-get update does not carry them (#23030)" >&2
+          apt_index_report "candidate check" "n/a"
+          if apt_no_source_lists_universe; then
+            echo "::warning title=universe not enabled::no apt source lists the universe component; enabling it (#23030)" >&2
+            sudo add-apt-repository -y universe || {
+              echo "::error title=universe could not be enabled::add-apt-repository failed (exit $?) (#23030)" >&2
+              exit 1
+            }
+            APT_ADVISORY=1 apt_retry "update (universe)" timeout "$APT_TIMEOUT_S" sudo apt-get update -q
+          fi
+          if ! apt_has_candidate ffmpeg tesseract-ocr; then
+            apt_index_report "candidate check (after repair)" "n/a"
+            echo "::error title=CI toolchain provisioning failed (no tests ran)::apt has no candidate for ffmpeg or tesseract-ocr after apt-get update; the sources and index state are printed above (#23030)" >&2
+            exit 1
+          fi
+        fi
 
         # #18102: install from prefetched .debs when a caller supplied them, touching the
         # network not at all.
@@ -418,13 +453,13 @@ runs:
         # review): three would add up to 15 minutes to a worst case already near the 30-minute provision job limit.
         apt_use_fallback_mirror() {
           local rc=0
-          sudo bash "$APT_FALLBACK_SCRIPT" /etc/apt "$APT_FALLBACK_MIRROR" --primary-known-bad >/dev/null || rc=$?
+          sudo bash "$APT_FALLBACK_SCRIPT" /etc/apt "$APT_FALLBACK_MIRROR" --primary-known-bad || rc=$?
           case "$rc" in
             0) ;;
             3) echo "::warning title=apt fallback mirror not applied::see the apt fallback lines above; the retry uses the same mirror (#19308)" >&2 ;;
             *) echo "::warning title=apt fallback mirror script failed::exit ${rc}; the retry uses whatever apt is configured with (#19308)" >&2 ;;
           esac
-          APT_TRIES=1 APT_ADVISORY=1 apt_retry "update (fallback mirror)" timeout "$APT_TIMEOUT_S" sudo apt-get update -qq
+          APT_TRIES=1 APT_ADVISORY=1 apt_retry "update (fallback mirror)" timeout "$APT_TIMEOUT_S" sudo apt-get update -q
         }
         # At least one try on the primary mirror, however APT_DOWNLOAD_ATTEMPTS is set.
         readonly APT_PRIMARY_TRIES=$(( APT_DOWNLOAD_ATTEMPTS > 1 ? APT_DOWNLOAD_ATTEMPTS - 1 : 1 ))
