@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Revision 20261221_135 allows one pending code-graph cleanup proposal per source, and refuses to hide duplicates."""
+"""Revision 20261221_136 allows one pending code-graph cleanup proposal per source, and refuses to hide duplicates."""
 
 import importlib.util
 import re
@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 import pytest
 import sqlalchemy as sa
 
-_NAME = "20261221_135_approvals_pending_source_code_graph_cleanup_unique.py"
+_NAME = "20261221_136_approvals_pending_source_code_graph_cleanup_unique.py"
 _INDEX = "uq_approvals_pending_source_code_graph_cleanup"
 
 
@@ -57,13 +57,13 @@ def _run_upgrade(mod, monkeypatch, source_ids):
 def test_the_index_is_named_and_chained_after_the_current_head() -> None:
     mod = _migration()
     assert mod._INDEX == _INDEX
-    assert (mod.revision, mod.down_revision) == ("20261221_135", "20261220_134")
+    assert (mod.revision, mod.down_revision) == ("20261221_136", "20261221_135")
 
 
 def test_the_index_is_a_baseline_marker_of_its_revision() -> None:
     from migrations.baseline import INDEX_MARKERS
 
-    assert INDEX_MARKERS["20261221_135"] == (("approvals", _INDEX),)
+    assert INDEX_MARKERS["20261221_136"] == (("approvals", _INDEX),)
 
 
 def test_the_upgrade_fails_naming_duplicates_and_creates_nothing(monkeypatch) -> None:

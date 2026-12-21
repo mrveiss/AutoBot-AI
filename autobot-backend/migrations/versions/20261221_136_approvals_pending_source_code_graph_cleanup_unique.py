@@ -8,8 +8,7 @@ The proposer reads for an open proposal and then creates one, so two source dele
 unique index on the proposal's ``source_id`` makes the second insert fail; the proposer reads that failure as
 "already proposed".
 
-Chain: descends from ``20261220_134``. A single head is required, so this one is re-parented if another revision
-lands first.
+Chain: descends from ``20261221_135`` (the transcriber-relocation index, #23538), so the chain keeps a single head.
 
 ``NO DATA REWRITE``: this adds one partial index only. If a source already has several pending proposals an index
 cannot be built over them, and the migration FAILS naming them. It does not skip and it does not delete (no agent
@@ -23,8 +22,8 @@ from alembic import op
 
 from migrations.guards import has_index, has_table
 
-revision: str = "20261221_135"
-down_revision: Union[str, None] = "20261220_134"
+revision: str = "20261221_136"
+down_revision: Union[str, None] = "20261221_135"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

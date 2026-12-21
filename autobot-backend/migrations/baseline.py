@@ -134,7 +134,7 @@ INDEX_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
     # Out of id order on purpose: every reader looks a revision up by key, none iterates this dict in order.
     "20261216_133": (("approvals", "uq_approvals_pending_code_graph_unscoped_delete"),),
     "20261220_134": (("approvals", "uq_approvals_pending_log_env_override_purge"),),
-    "20261221_135": (("approvals", "uq_approvals_pending_source_code_graph_cleanup"),),
+    "20261221_136": (("approvals", "uq_approvals_pending_source_code_graph_cleanup"),),
     "20261205_129": (("approvals", "uq_approvals_pending_kb_sync_removal"),),
     "20261208_130": (
         ("secrets", "ix_secrets_owner_scope"),
