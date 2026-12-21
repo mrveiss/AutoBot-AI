@@ -133,6 +133,7 @@ INDEX_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
     # renumbered from 20261124_127 onto 20261215_132 (#23230); left in its old slot so the two PRs merge cleanly.
     # Out of id order on purpose: every reader looks a revision up by key, none iterates this dict in order.
     "20261216_133": (("approvals", "uq_approvals_pending_code_graph_unscoped_delete"),),
+    "20261220_134": (("approvals", "uq_approvals_pending_log_env_override_purge"),),
     "20261205_129": (("approvals", "uq_approvals_pending_kb_sync_removal"),),
     "20261208_130": (
         ("secrets", "ix_secrets_owner_scope"),
