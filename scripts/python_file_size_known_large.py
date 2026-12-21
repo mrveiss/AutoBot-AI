@@ -388,7 +388,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/utils/claude_api_integration.py": 917,
     "autobot-backend/utils/error_catalog.py": 773,
     "autobot-backend/utils/file_categorization.py": 724,
-    "autobot-backend/utils/gpu_vector_search.py": 1176,
+    "autobot-backend/utils/gpu_vector_search.py": 1174,
     "autobot-backend/utils/hardware_metrics.py": 1267,
     "autobot-backend/utils/monitoring_alerts.py": 858,
     "autobot-backend/utils/operation_timeout_integration.py": 729,

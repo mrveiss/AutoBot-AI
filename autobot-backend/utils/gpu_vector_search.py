@@ -1064,10 +1064,7 @@ class HybridVectorSearch(AsyncInitializable):
         return matches_where(metadata, filter_dict)
 
     async def _sync_page(self, page: Dict[str, Any]) -> int:
-        """Add one page of ChromaDB embeddings to the FAISS index; returns the number added.
-
-        Ids the index already holds are skipped: a sync retried after a mid-scan failure resumes (#23426).
-        """
+        """Add one page of ChromaDB embeddings to the FAISS index (known ids skipped); returns the number added."""
         embeddings = page.get("embeddings")
         if embeddings is None or len(embeddings) == 0:
             return 0
@@ -1081,7 +1078,8 @@ class HybridVectorSearch(AsyncInitializable):
         """
         Sync FAISS index from ChromaDB collection.
 
-        Useful for rebuilding GPU index from persistent ChromaDB data.
+        Useful for rebuilding GPU index from persistent ChromaDB data. A failure mid-scan is raised, never
+        reported as a count: the vectors already added stay, and a retry skips them (#23426).
         """
         if self.chromadb is None:
             logger.warning("ChromaDB not available for sync")
@@ -1100,7 +1098,7 @@ class HybridVectorSearch(AsyncInitializable):
             return added
         except Exception as e:
             logger.error("ChromaDB sync failed after adding %d vectors (a retry skips them): %s", added, e)
-            return added
+            raise
 
     def get_stats(self) -> Dict[str, Any]:
         """Get combined statistics."""

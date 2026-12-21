@@ -5,6 +5,7 @@
 """#23426: the IVFPQ build never runs inside ``initialize``, reads only bounded pages, persists, skips the code graph."""
 
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -58,7 +59,7 @@ class _FakeBuilder(FAISSIVFPQBuilder):
         entry = self.store.get(self.collection_name)
         return SimpleNamespace(ntotal=entry[0]) if entry else None
 
-    async def load_ids(self):
+    async def load_ids(self, index_fingerprint=None):
         entry = self.store.get(self.collection_name)
         return entry[1] if entry else None
 
@@ -189,7 +190,7 @@ def test_a_stale_index_far_from_the_live_count_is_rebuilt(search):
 
 
 def test_a_corrupt_sidecar_is_rebuilt_not_raised(search, monkeypatch):
-    async def corrupt(self):
+    async def corrupt(self, index_fingerprint=None):
         raise ValueError("bad json")
 
     monkeypatch.setattr(_FakeBuilder, "load_ids", corrupt)
@@ -257,6 +258,39 @@ def test_an_old_format_ids_sidecar_is_not_trusted_and_does_not_crash(tmp_path):
     assert asyncio.run(builder.load_ids()) is None
 
 
+def test_a_sidecar_record_without_ids_is_rebuilt_not_raised(tmp_path):
+    from utils.faiss_ivfpq_builder import FAISSIVFPQBuilder, _atomic_write
+
+    builder = FAISSIVFPQBuilder(dim=DIM, index_dir=str(tmp_path), collection_name="kb")
+    fingerprint = _atomic_write(builder._index_path(), lambda tmp: tmp.write_bytes(b"index"))
+    for body in ({"index": fingerprint}, {"index": fingerprint, "ids": "not-a-list"}):
+        builder._ids_path().write_text(json.dumps(body), encoding="utf-8")
+        assert asyncio.run(builder.load_ids()) is None
+
+
+def _publish_build(builder, index_bytes, ids):
+    """Write an index file and the ids sidecar bound to it (blocking; run in a thread from async code)."""
+    from utils.faiss_ivfpq_builder import _atomic_write
+
+    fingerprint = _atomic_write(builder._index_path(), lambda tmp: tmp.write_bytes(index_bytes))
+    builder._persist_ids_sync(ids, fingerprint)
+
+
+def test_load_verified_pairs_the_sidecar_with_the_index_it_fingerprinted_before_loading(tmp_path):
+    """An index replaced between the fingerprint and ``load()`` must not be paired with the new build's ids."""
+    from utils.faiss_ivfpq_builder import FAISSIVFPQBuilder, _atomic_write
+
+    class _Replaced(FAISSIVFPQBuilder):
+        async def load(self):
+            await asyncio.to_thread(_publish_build, self, b"index B", ["b1", "b2"])
+            return SimpleNamespace(ntotal=2)
+
+    builder = _Replaced(dim=DIM, index_dir=str(tmp_path), collection_name="kb")
+    fp_a = _atomic_write(builder._index_path(), lambda tmp: tmp.write_bytes(b"index A"))
+    builder._persist_ids_sync(["a1", "a2"], fp_a)
+    assert asyncio.run(builder.load_verified(2)) is None
+
+
 def test_sync_from_chromadb_pages_the_embeddings(monkeypatch):
     col = _Col(25)
     hybrid = HybridVectorSearch(chromadb_client=_Client({"c": col}), config=VectorSearchConfig(embedding_dim=DIM))
@@ -268,7 +302,7 @@ def test_sync_from_chromadb_pages_the_embeddings(monkeypatch):
     assert all(c["limit"] == 10 for c in col.calls)
 
 
-def test_a_failed_sync_reports_what_it_kept_and_a_retry_never_adds_the_prefix_twice(monkeypatch):
+def test_a_failed_sync_raises_and_a_retry_never_adds_the_prefix_twice(monkeypatch):
     col = _Col(25)
     real_get, outage = col.get, {"on": True}
 
@@ -287,7 +321,9 @@ def test_a_failed_sync_reports_what_it_kept_and_a_retry_never_adds_the_prefix_tw
 
     add = AsyncMock(side_effect=fake_add)
     monkeypatch.setattr(hybrid.gpu_index, "add_vectors", add)
-    assert asyncio.run(hybrid.sync_from_chromadb("c")) == 10, "the 10 kept vectors are reported, not 0"
+    with pytest.raises(ConnectionError):
+        asyncio.run(hybrid.sync_from_chromadb("c"))
+    assert add.await_count == 1, "the first page was added before the failure"
     outage["on"] = False
     assert asyncio.run(hybrid.sync_from_chromadb("c")) == 15
     added_ids = [i for call in add.await_args_list for i in call.args[1]]

@@ -94,6 +94,7 @@ def test_control_strings_are_detected():
         # a local that is definitely None is no bound, constant or not
         "def f(collection):\n    n = None\n    return collection.get(where=w, limit=n)",
         "def f(collection):\n    n = None\n    n = None\n    return collection.get(where=w, ids=n)",
+        "def f(collection):\n    n: int = None\n    return collection.get(where=w, limit=n)",
         # a read handed to an execution wrapper keeps its arguments' meaning
         "async def f(collection):\n    return await asyncio.to_thread(collection.get, where=w)",
         "async def f(collection):\n    return await to_thread(collection.get, include=['metadatas'], limit=None)",
@@ -120,6 +121,11 @@ def test_bounded_and_non_collection_reads_are_not_flagged():
         "def f(collection, n=None):\n    return collection.get(where=w, limit=n)",
         "def f(collection, m):\n    n = None\n    if m:\n        n = 5\n    return collection.get(where=w, limit=n)",
         "def f(collection):\n    n = 5\n    return collection.get(where=w, limit=n)",
+        "def f(collection):\n    def n(): ...\n    n = None\n    return collection.get(where=w, limit=n)",
+        "def f(collection):\n    class n: ...\n    n = None\n    return collection.get(where=w, limit=n)",
+        "def f(collection, m):\n    n = None\n    match m:\n        case {**n}:\n            pass\n"
+        "    return collection.get(where=w, limit=n)",
+        "def f(collection):\n    n: int = None\n    n: int = 5\n    return collection.get(where=w, limit=n)",
         # a positional ``ids`` that is present is a point lookup; a paging helper supplies its own limit/offset
         "async def f(client, ids):\n    col = await client.get_collection('c')\n    await col.get(ids, where=w)",
         "async def f(collection):\n    return await gather_pages(collection.get, where=w)",

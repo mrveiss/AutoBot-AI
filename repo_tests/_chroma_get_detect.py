@@ -32,7 +32,10 @@ so ``col.get(None, where=w)`` and ``col.get(*args)`` are reads that carry no bou
 a bounded point lookup and is not listed.  A read is bounded only by a ``limit=`` or ``ids=`` that is not the
 constant ``None``; ``**kwargs`` alone proves nothing.
 A bound that is a local name every assignment of which, in the enclosing function, is ``None`` (``n = None``;
-``col.get(where=w, limit=n)``) is the constant ``None`` too; a name with any other binding is trusted as a bound.
+``col.get(where=w, limit=n)``; ``n: int = None`` counts as ``n = None``) is the constant ``None`` too; a name with
+any other binding is trusted as a bound.  Not tracked: aliases of the method (``g = col.get``), other wrappers
+(``executor.submit(col.get, ...)``) and a ``None`` bound in an enclosing scope (a name is resolved in the call's own
+function only).
 Pure ``ast``; imports nothing from the repo.
 """
 
@@ -184,16 +187,21 @@ def _other_bindings(scope: ast.AST, nodes: list[ast.AST], none_targets: set[ast.
             bound.update(node.names)
         elif isinstance(node, ast.alias):
             bound.add((node.asname or node.name).split(".")[0])
-        elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and node.name:
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.ExceptHandler)):
             bound.add(node.name)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            bound.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            bound.add(node.rest)
     return bound
 
 
 def _none_names(scope: ast.AST) -> set[str]:
     """Local names of *scope* that are definitely ``None``: assigned ``None`` and bound nowhere else."""
     nodes = list(_own_nodes(scope))
-    assigns = [n for n in nodes if isinstance(n, ast.Assign) and _is_none(n.value)]
-    none_targets = {t for n in assigns for t in n.targets if isinstance(t, ast.Name)}
+    assigns = [n for n in nodes if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value and _is_none(n.value)]
+    targets = [t for n in assigns for t in (n.targets if isinstance(n, ast.Assign) else [n.target])]
+    none_targets = {t for t in targets if isinstance(t, ast.Name)}
     return {t.id for t in none_targets} - _other_bindings(scope, nodes, none_targets)
 
 

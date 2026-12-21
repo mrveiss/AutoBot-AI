@@ -43,9 +43,13 @@ def _page_vectors(page: Mapping[str, Any]) -> np.ndarray:
 
 
 def _fingerprint(path: Path) -> list[int]:
-    """``[size, mtime_ns]`` of ``path``: names one written file, and survives ``os.replace`` of it."""
+    """``[size, mtime_ns, inode]`` of ``path``: names one written file, and survives ``os.replace`` of it.
+
+    A copy or restore of the index (new inode and mtime) no longer matches its sidecar and forces one rebuild:
+    fail-closed, never a pairing of ids with an index they were not built with.
+    """
     stat = path.stat()
-    return [stat.st_size, stat.st_mtime_ns]
+    return [stat.st_size, stat.st_mtime_ns, stat.st_ino]
 
 
 def _atomic_write(path: Path, write: Callable[[Path], None]) -> list[int]:
@@ -159,8 +163,18 @@ class FAISSIVFPQBuilder:
         payload = json.dumps({"index": index_fingerprint, "ids": ids})
         _atomic_write(self._ids_path(), lambda tmp: tmp.write_text(payload, encoding="utf-8"))
 
-    async def load_ids(self) -> Optional[list[str]]:
-        """Ids in index add order, or ``None`` when no sidecar was persisted or it belongs to another index file."""
+    async def _index_fingerprint(self) -> Optional[list[int]]:
+        """Fingerprint of the persisted index file, or ``None`` when there is none."""
+        try:
+            return await asyncio.to_thread(_fingerprint, self._index_path())
+        except OSError:
+            return None
+
+    async def load_ids(self, index_fingerprint: Optional[list[int]] = None) -> Optional[list[str]]:
+        """Ids in index add order, or ``None`` when no sidecar was persisted or it belongs to another index file.
+
+        ``index_fingerprint`` is the index file as the caller loaded it (default: the file now on disk).
+        """
         path = self._ids_path()
         if not await asyncio.to_thread(lambda: path.exists() and self._index_path().exists()):
             return None
@@ -168,9 +182,10 @@ class FAISSIVFPQBuilder:
         payload = json.loads(text)
         if not isinstance(payload, dict):
             return None  # an older sidecar (a bare list of ids) names no index file: never trusted, so rebuilt
-        if payload.get("index") != await asyncio.to_thread(_fingerprint, self._index_path()):
+        if payload.get("index") != (index_fingerprint or await self._index_fingerprint()):
             return None
-        return payload["ids"]
+        ids = payload.get("ids")
+        return ids if isinstance(ids, list) else None
 
     async def load_verified(self, collection_count: int) -> Optional[Any]:
         """Load the persisted index only if it is consistent and current, else ``None`` (the caller rebuilds).
@@ -178,11 +193,12 @@ class FAISSIVFPQBuilder:
         Consistent: the ids sidecar exists, parses, and ``index.ntotal == len(ids)`` (a torn or half-replaced pair
         fails). Current: ``ntotal`` is within ``IVFPQ_COUNT_TOLERANCE_PCT`` of ``collection_count``.
         """
+        fingerprint = await self._index_fingerprint()  # before load(): a replace in between must not pair new ids
         index = await self.load()
         if index is None:
             return None
         try:
-            ids = await self.load_ids()
+            ids = await self.load_ids(fingerprint)
         except (OSError, ValueError) as exc:
             logger.warning("FAISSIVFPQBuilder: ids sidecar of %s unreadable (%s): rebuild", self.collection_name, exc)
             return None
