@@ -59,6 +59,7 @@ from .stale_sync_files import router as stale_sync_files_router
 from .stale_sync_files_internal import router as stale_sync_files_internal_router
 from .stateful import router as stateful_router
 from .tls import node_tls_router, tls_router
+from .tts_worker_config import router as tts_worker_config_router
 from .update_report import router as update_report_router
 from .updates import router as updates_router
 from .vnc import node_vnc_router, vnc_router
@@ -140,6 +141,7 @@ __all__ = [
     "vnc_router",
     "node_tls_router",
     "tls_router",
+    "tts_worker_config_router",
     "security_router",
     "code_sync_router",
     "orchestration_router",

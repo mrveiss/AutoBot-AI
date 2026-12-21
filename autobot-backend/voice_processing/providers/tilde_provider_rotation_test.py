@@ -82,3 +82,9 @@ async def test_the_chain_checks_availability_off_the_event_loop(audio) -> None:
         status, _segments = await SpeechProviderRegistry._attempt(provider, "/missing.wav", "lv", [])
     assert seen and loop_thread not in seen
     assert status != "unavailable"  # the key resolved, so the chain went on to transcribe
+
+
+def test_the_environment_never_serves_the_tilde_key(empty_reachable_provider_key_vault, monkeypatch) -> None:
+    """Env is only a migration source via the env-keys import (#23409): the provider never reads it."""
+    monkeypatch.setenv("TILDE_API_KEY", "from-env")
+    assert _provider().api_key is None

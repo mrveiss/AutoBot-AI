@@ -11,6 +11,7 @@ PATCH /api/transcriber/providers — set the active provider (in-process; doc'd 
 Privacy note: never returns API keys or credentials.
 """
 
+import asyncio
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -52,7 +53,7 @@ async def list_providers() -> Dict[str, Any]:
 
     Only shows metadata (id, name, configured, languages) — never returns keys.
     """
-    providers = list_available_providers()
+    providers = await asyncio.to_thread(list_available_providers)  # #23409: is_configured reads the vault
     return {
         "selected": get_active_asr_provider_id(),
         "providers": providers,
@@ -76,7 +77,7 @@ async def set_provider(body: SetProviderRequest) -> Dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     logger.info("Cloud ASR provider updated to: %s", body.provider)
-    providers = list_available_providers()
+    providers = await asyncio.to_thread(list_available_providers)  # #23409: is_configured reads the vault
     return {
         "selected": get_active_asr_provider_id(),
         "providers": providers,

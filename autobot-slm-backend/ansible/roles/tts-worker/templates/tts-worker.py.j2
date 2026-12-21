@@ -10,6 +10,7 @@ Voice profiles are .safetensors files stored in VOICES_DIR.
 """
 
 import asyncio
+import importlib.util
 import io
 import json
 import logging
@@ -38,6 +39,8 @@ TTS_HOST = os.getenv("TTS_HOST", "{{ tts_host }}")
 TTS_PORT = int(os.getenv("TTS_PORT", "{{ tts_port }}"))
 VOICES_DIR = Path(os.getenv("TTS_VOICES_DIR", "{{ tts_voices_dir }}"))
 MODELS_DIR = Path(os.getenv("TTS_MODELS_DIR", "{{ tts_models_dir }}"))
+# AudioSeal watermark on every synthesized sample (#23316); off unless the admin switch renders "true".
+TTS_WATERMARK = os.getenv("TTS_WATERMARK", "false").strip().lower() == "true"
 
 # Built-in Pocket TTS voices
 BUILTIN_VOICES = [
@@ -104,6 +107,7 @@ async def lifespan(app: FastAPI):
     """Load Pocket TTS model and pre-warm DEFAULT_VOICE on startup."""
     global _model_loaded, _model_error
     loop = asyncio.get_event_loop()
+    await loop.run_in_executor(None, _preload_watermark)  # #23316: raises, so a broken watermark stops startup
     success, err = await loop.run_in_executor(None, _load_model)
     _model_loaded = success
     _model_error = err
@@ -288,6 +292,24 @@ def _prewarm_default_voice() -> None:
         logger.warning("Failed to pre-warm default voice %s: %s", DEFAULT_VOICE, e)
 
 
+def _preload_watermark() -> None:
+    """With ``TTS_WATERMARK`` on, fetch and verify the weights and load the generator before serving (#23316).
+
+    A failure is logged with its cause and re-raised, so the worker fails startup loudly instead of failing
+    every synthesis (a node without audioseal) or downloading weights under the first request's lock.
+    """
+    if not TTS_WATERMARK:
+        return
+    try:
+        module = _load_watermark_module()
+        module.ensure_weights((module.GENERATOR_FILE,))  # the detector is diagnostic-only
+        module.load_watermarker()
+    except Exception:
+        logger.exception("TTS_WATERMARK is on but the AudioSeal watermark cannot load; refusing to start")
+        raise
+    logger.info("AudioSeal watermark preloaded")
+
+
 def _get_metadata_path() -> Path:
     """Path to voice profiles metadata file."""
     return VOICES_DIR / "metadata.json"
@@ -312,6 +334,33 @@ def _save_metadata(meta: dict) -> None:
     os.replace(staged, path)
 
 
+_watermark_lock = threading.Lock()
+_watermark_module = None
+
+
+def _load_watermark_module():
+    """The standalone ``tts-watermark.py`` deployed beside this file, imported once (its name is not an identifier)."""
+    global _watermark_module
+    with _watermark_lock:
+        if _watermark_module is None:
+            path = Path(__file__).with_name("tts-watermark.py")
+            spec = importlib.util.spec_from_file_location("tts_watermark", path)
+            if spec is None or spec.loader is None:
+                raise RuntimeError(f"cannot load the watermark module from {path}; was tts-watermark.py deployed?")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _watermark_module = module
+    return _watermark_module
+
+
+def _watermarked(audio_np, sample_rate: int, mode: str):
+    """Watermark one render's samples and log its cost; a failure raises, never serving unmarked audio (#23316)."""
+    marked, elapsed_ms = _load_watermark_module().watermark(audio_np, sample_rate)
+    audio_ms = 1000.0 * audio_np.shape[0] / sample_rate
+    logger.info("watermark_ms=%.1f audio_ms=%.0f mode=%s", elapsed_ms, audio_ms, mode)
+    return np.clip(marked, -1.0, 1.0)
+
+
 def _to_wav_bytes(audio_tensor, sample_rate: int, fixed_scale: Optional[float] = None) -> bytes:
     """Convert torch audio tensor to normalized 16-bit WAV bytes.
 
@@ -333,6 +382,8 @@ def _to_wav_bytes(audio_tensor, sample_rate: int, fixed_scale: Optional[float] =
         audio_np = audio_np * (0.9 / peak)
     else:
         audio_np = np.clip(audio_np * fixed_scale, -1.0, 1.0)
+    if TTS_WATERMARK:
+        audio_np = _watermarked(audio_np, sample_rate, "blocking" if fixed_scale is None else "chunk")
     buf = io.BytesIO()
     sf.write(buf, audio_np, sample_rate, format="WAV", subtype="PCM_16")
     buf.seek(0)

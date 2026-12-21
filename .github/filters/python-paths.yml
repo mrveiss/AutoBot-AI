@@ -76,6 +76,7 @@ python:
   - 'docker/nginx/nginx-common.conf'
   - 'docker/nginx/nginx-locations.conf'
   - 'docker/nginx/nginx-slm-locations.conf'
+  - 'docker/nginx/nginx.conf'  # #23479: colocated_ws_probe_23479_test.py reads its catch-all server
   - '.github/workflows/co-located-smoke.yml'
   # #19368: compose_file_secret_has_reader_test.py reads the smoke compose overlay for `*_FILE` variables.
   - '.github/smoke/**'
@@ -98,6 +99,7 @@ python:
   - '.github/workflows/unwired-tracker-audit.yml'
   - '.github/workflows/hardened-smoke-test.yml'
   - '.github/actions/setup-python-suite/action.yml'
+  - '.github/actions/apt-archive-key/action.yml'  # #23497: ci_download_caches reads the apt key from it
   - 'scripts/ci/apt_fallback_mirror.sh'
   - 'scripts/ci/apt_network_config.sh'
   - 'scripts/ci/overlay_venv.sh'  # #22943: repo_tests/ci_shared_suite_venv_is_never_mutated_test.py reads it
