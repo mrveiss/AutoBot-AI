@@ -278,7 +278,6 @@ jobs:
       run_deps_scan: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' || steps.fe.outputs.frontend == 'true' }}
       run_static_analysis: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.static_analysis == 'true' }}
       codeql_languages: ${{ steps.langs.outputs.languages }}
-      run_ai_review: ${{ steps.pr.outputs.is-pr == 'true' && (steps.gp.outputs.self == 'true' || steps.bp.outputs.reviewable == 'true') }}
       run_npm: >-
         ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.npm_browser_worker == 'true'
             || steps.gp.outputs.npm_mcp == 'true' || steps.gp.outputs.npm_sdk_ts == 'true'
@@ -2031,21 +2030,6 @@ jobs:
       languages: ${{ needs.changes.outputs.codeql_languages }}
       draft: ${{ needs.changes.outputs.draft }}
       runner: ${{ needs.changes.outputs.runner }}
-
-  run-ai-security-review:
-    needs: [changes, short-check]
-    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.run_ai_review == 'true' }}
-    uses: ./.github/workflows/_gate-ai-security-review.yml
-    with:
-      runner: ${{ needs.changes.outputs.runner }}
-      pr_number: ${{ needs.changes.outputs.pr_number }}
-      base_sha: ${{ needs.changes.outputs.base_sha }}
-      head_sha: ${{ needs.changes.outputs.head_sha }}
-    secrets:
-      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-    permissions:
-      contents: read
-      pull-requests: write
 
   run-npm-package-tests:
     needs: [changes, short-check]

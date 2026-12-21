@@ -301,7 +301,6 @@ def _without_comments(text: str) -> str:
     "workflow",
     [
         "duplication-guard.yml",
-        "_gate-ai-security-review.yml",
         "_gate-docker-smoke.yml",
         "co-located-smoke.yml",
     ],

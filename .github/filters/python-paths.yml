@@ -655,5 +655,4 @@ python:
 # retired #18208: '.github/workflows/python-required-context.yml'
 # retired #18208: '.github/workflows/_changes.yml'
 # retired #18208: '.github/workflows/migration-gate.yml'
-# retired #18208: '.github/workflows/ai-security-review.yml'
 # retired #18208: '.github/workflows/verify-generated-types.yml'

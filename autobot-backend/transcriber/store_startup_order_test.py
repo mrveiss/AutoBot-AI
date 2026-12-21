@@ -81,6 +81,7 @@ def test_a_process_that_only_opens_the_database_still_holds_the_store_shared(tmp
     import os
 
     store = tmp_path / "transcriber"
+    monkeypatch.setattr("transcriber.upload_security.store_location_overridden", lambda: False)
     monkeypatch.setattr(store_startup, "_held_fd", None)
     store_startup.hold_store_shared(store)
     probe = os.open(tmp_path / "transcriber.lock", os.O_RDWR)
@@ -92,3 +93,41 @@ def test_a_process_that_only_opens_the_database_still_holds_the_store_shared(tmp
         fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)  # contrast: with no hold the swapper succeeds
     finally:
         os.close(probe)
+
+
+def test_the_shared_hold_gives_up_on_a_swapper_that_never_lets_go(tmp_path, monkeypatch):
+    """#23538 review: a hung swapper must fail the open with a clear error, not hang every caller."""
+    import fcntl
+    import os
+
+    store = tmp_path / "transcriber"
+    monkeypatch.setattr("transcriber.upload_security.store_location_overridden", lambda: False)
+    monkeypatch.setattr(store_startup, "_held_fd", None)
+    monkeypatch.setattr(store_startup, "HOLD_WAIT_SECONDS", 0.3)
+    monkeypatch.setattr(store_startup, "HOLD_RETRY_SECONDS", 0.01)
+    swapper = os.open(tmp_path / "transcriber.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(swapper, fcntl.LOCK_EX)
+    try:
+        with pytest.raises(TimeoutError, match="still locked"):
+            store_startup.hold_store_shared(store)
+        fcntl.flock(swapper, fcntl.LOCK_UN)
+        store_startup.hold_store_shared(store)  # contrast: once the swapper lets go the hold is taken
+    finally:
+        os.close(swapper)
+        if store_startup._held_fd is not None:
+            os.close(store_startup._held_fd)
+
+
+def test_an_explicit_store_location_takes_no_shared_hold(tmp_path, monkeypatch):
+    """#23538 review: the database is outside the data directory then, so no lock file is made or held."""
+    store = tmp_path / "transcriber"
+    monkeypatch.setattr(store_startup, "_held_fd", None)
+    monkeypatch.setattr("transcriber.upload_security.store_location_overridden", lambda: True)
+    store_startup.hold_store_shared(store)
+    assert store_startup._held_fd is None and not (tmp_path / "transcriber.lock").exists()
+    monkeypatch.setattr("transcriber.upload_security.store_location_overridden", lambda: False)
+    store_startup.hold_store_shared(store)  # contrast: the default location is held
+    assert store_startup._held_fd is not None
+    import os
+
+    os.close(store_startup._held_fd)

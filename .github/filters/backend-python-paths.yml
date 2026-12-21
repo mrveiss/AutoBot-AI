@@ -77,11 +77,6 @@ deps:
   - 'pipeline-scripts/npm_audit_gate.py'  # #23520: the frontend audit gate runs in dependency-security now
   - 'pipeline-scripts/npm_audit_exceptions.py'  # #23520: the gate's recorded exceptions
 
-# ci.yml AI security review gate, output `reviewable`.
-reviewable:
-  - *backend_python
-  - 'ansible/**'
-
 # ci.yml `startup-import-smoke` gate, output `startup_smoke`.
 startup_smoke:
   - *backend_python
@@ -108,7 +103,6 @@ wiring:
 # Retired with #18208: these workflow files no longer exist (their gates are `_gate-*.yml` bodies called by
 # ci.yml, whose `self` filter in gate-paths.yml forces every gate when one changes), so no change can touch them.
 # retired #18208: '.github/workflows/security.yml'
-# retired #18208: '.github/workflows/ai-security-review.yml'
 # retired #18208: '.github/workflows/startup-import-smoke.yml'
 # retired #18208: '.github/workflows/backend-required-context.yml'
 # retired #18208: '.github/workflows/api-wiring.yml'

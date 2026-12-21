@@ -13,11 +13,18 @@ before the store is opened, because a swap under an open database would split th
 import asyncio
 import fcntl
 import os
+import time
 from pathlib import Path
 
+from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
+
+#: How long a shared hold waits for a worker that is mid-swap before giving up, in seconds (#23538).
+HOLD_WAIT_SECONDS = float(env("AUTOBOT_TRANSCRIBER_STORE_HOLD_WAIT_SECONDS"))
+#: Pause between non-blocking attempts at the shared hold, in seconds.
+HOLD_RETRY_SECONDS = float(env("AUTOBOT_TRANSCRIBER_STORE_HOLD_RETRY_SECONDS"))
 
 #: The open descriptor of this process's hold on the store; closing it would release the hold (#23526).
 _held_fd: int | None = None
@@ -45,16 +52,35 @@ def claim_store(store: Path) -> bool:
 
 
 def hold_store_shared(store: Path) -> None:
-    """Take this process's shared hold on the store without trying to swap; waits for a worker that is mid-swap.
+    """Take this process's shared hold on the store without trying to swap; waits a bounded time for a mid-swap worker.
 
     A process that opens the database file without ``claim_store`` (the Celery worker) must still be visible to a
     backend that is deciding whether the store is in use, or that backend could rename the directory under it.
+    Nothing to hold when an explicit location pins the database outside the data directory. A swapper that never
+    lets go raises ``TimeoutError`` after ``HOLD_WAIT_SECONDS`` instead of hanging every caller.
     """
     global _held_fd
+    from transcriber.upload_security import store_location_overridden
+
+    if store_location_overridden():
+        return  # the database is not under the data directory, so a swap of it cannot move this file
     if _held_fd is None:
         store.parent.mkdir(parents=True, exist_ok=True)
         _held_fd = os.open(store.with_name(store.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
-    fcntl.flock(_held_fd, fcntl.LOCK_SH)
+    deadline = time.monotonic() + HOLD_WAIT_SECONDS
+    while True:
+        try:
+            fcntl.flock(_held_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                logger.warning(
+                    "Timed out after %.1fs waiting for the transcriber store swap to finish", HOLD_WAIT_SECONDS
+                )
+                raise TimeoutError(
+                    f"transcriber store still locked for a swap after {HOLD_WAIT_SECONDS:g}s; not opening the database"
+                ) from None
+            time.sleep(HOLD_RETRY_SECONDS)
 
 
 async def _open_store(app) -> None:
