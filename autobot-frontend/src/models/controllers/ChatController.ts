@@ -16,7 +16,7 @@ import { importLoadedSessions } from './loadedSessions'
 import { currentSurfaceKey } from '@/stores/chatSurfaceSession'
 import { ActiveStreams } from './activeStreams'
 import { StreamThrottle } from './streamThrottle'
-import { mapMessageType } from './streamFormat'
+import { mapMessageType, streamMetadata } from './streamFormat'
 import { DeltaAssembler } from './deltaFrames'
 import { readSseLines } from '@/utils/sseReader'
 import { closeOnCompanyRefusal, CompanyRefusalHandled } from './companyRefusal'
@@ -485,7 +485,7 @@ export class ChatController {
       }
 
       // Issue #1312: throttle store updates to ~12fps instead of per chunk (200+ re-renders -> ~20 per response)
-      this._throttle.schedule({ sessionId: sid, messageId: frontendMessageId, content, type: messageType, metadata: data.metadata || {} })
+      this._throttle.schedule({ sessionId: sid, messageId: frontendMessageId, content, type: messageType, metadata: streamMetadata(data.type, data.metadata) })
 
       // Issue #1312: Throttle preview extraction to max every 200ms
       if (content && this.chatStore.isTyping && this.isOpenChat(sid)) {

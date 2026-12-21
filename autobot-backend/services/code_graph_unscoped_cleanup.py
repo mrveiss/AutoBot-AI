@@ -22,6 +22,7 @@ from autobot_shared.logging_manager import get_logger
 from services.approval_execution import ActionRefused, register_post_approval_action
 from services.kb_cleanup_proposals import record_cleanup_outcome, require_context
 from services.knowledge.code_graph_scope import is_graph_record, is_scoped_record
+from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages_sync
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,7 +36,7 @@ ACTION = "code_graph_unscoped_delete"
 #: The production module that PROPOSES this action (#17315).
 PROPOSED_BY = "api.knowledge_code_graph_cleanup"
 #: Records read or deleted per store call, so a large graph is paged rather than held whole.
-PAGE_SIZE = 2000
+PAGE_SIZE = METADATA_PAGE_SIZE
 #: The reason of a delete that found nothing to remove: an explicit no-op, not a failure.
 NOTHING_UNSCOPED = "no unscoped rows remain"
 
@@ -62,21 +63,13 @@ class UnscopedReport:
     ids: list[str] = field(default_factory=list)
 
 
-def _page(collection: Any, offset: int) -> tuple[list[str], list[dict]]:
-    found = collection.get(limit=PAGE_SIZE, offset=offset, include=["metadatas"])
-    return list(found.get("ids") or []), list(found.get("metadatas") or [])
-
-
 def _scan_sync(collection: Any) -> list[str]:
     """Every graph record id whose metadata names no registry source, paging the whole collection."""
     unscoped: list[str] = []
-    offset = 0
-    while True:
-        ids, metas = _page(collection, offset)
+    for page in iter_collection_pages_sync(collection.get, page_size=PAGE_SIZE, include=["metadatas"]):
+        ids, metas = list(page.get("ids") or []), list(page.get("metadatas") or [])
         unscoped += [i for i, m in zip(ids, metas) if is_graph_record(m) and not is_scoped_record(m)]
-        if len(ids) < PAGE_SIZE:
-            return unscoped
-        offset += PAGE_SIZE
+    return unscoped
 
 
 async def scan_unscoped_records() -> UnscopedReport:

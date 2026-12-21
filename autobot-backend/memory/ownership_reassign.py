@@ -45,6 +45,7 @@ from autobot_shared.logging_manager import get_logger
 from knowledge.acl_epoch import ACL_EPOCH_DATABASE, AclEpochBumpError, bump_acl_epoch_async
 from memory._redis_util import redis_scan as _redis_scan
 from memory.working_memory import is_working_memory_key
+from utils.chroma_paging import gather_pages
 
 logger = get_logger(__name__)
 
@@ -94,10 +95,7 @@ async def _reassign_chroma_store(store_name: str, get_store_fn: Any, field: str,
     store = await get_store_fn()
     collection = await store._get_collection()
 
-    raw = await collection.get(
-        where={field: {"$eq": old_id}},
-        include=["metadatas"],
-    )
+    raw = await gather_pages(collection.get, where={field: {"$eq": old_id}}, include=["metadatas"])
     ids: List[str] = raw.get("ids") or []
     metas: List[Dict] = raw.get("metadatas") or []
 
@@ -199,10 +197,7 @@ async def _reassign_kb_facts_chroma(collection: Any, field: str, old_id: str, ne
     Returns count of records updated.  Shared by the ``owner_id`` and
     ``user_id`` passes inside ``_reassign_kb_facts``.
     """
-    raw = await collection.get(
-        where={field: {"$eq": old_id}},
-        include=["metadatas"],
-    )
+    raw = await gather_pages(collection.get, where={field: {"$eq": old_id}}, include=["metadatas"])
     ids: List[str] = raw.get("ids") or []
     metas: List[Dict] = raw.get("metadatas") or []
 

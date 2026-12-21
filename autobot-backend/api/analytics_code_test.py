@@ -9,16 +9,47 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 from api import analytics_code as mod
+from tests.fixtures.paged_collection import PagedCollection
+from utils import chroma_paging
 
 
 def test_the_security_read_names_the_source_and_the_problem_types():
-    collection = MagicMock()
-    collection.get.return_value = {"metadatas": [{}, {}]}
+    collection = PagedCollection([("p1", {}, ""), ("p2", {}, "")], filter_where=False)
     with patch("api.codebase_analytics.storage.get_code_collection", return_value=collection):
         score = mod._calculate_security_score({"codebase_metrics": {"total_files": 10}}, "src-1")
-    where = collection.get.call_args.kwargs["where"]
+    where = collection.calls[0]["where"]
     assert {"source_id": "src-1"} in where["$and"] and {"type": "problem"} in where["$and"]
     assert score == 80.0
+
+
+def _count(rows, monkeypatch, page=2):
+    monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", page)
+    monkeypatch.setattr(mod, "METADATA_PAGE_SIZE", page)
+    collection = PagedCollection([(f"p{i}", {}, "") for i in range(rows)], filter_where=False)
+    with patch("api.codebase_analytics.storage.get_code_collection", return_value=collection):
+        return mod._security_issue_count("src-1"), collection
+
+
+def test_the_security_count_pages_a_collection_larger_than_one_page(monkeypatch):
+    count, collection = _count(5, monkeypatch)
+    assert count == 5 and collection.offsets() == [0, 2, 4]
+
+
+def test_the_security_count_of_an_exact_page_multiple_ends_on_an_empty_read(monkeypatch):
+    count, collection = _count(4, monkeypatch)
+    assert count == 4 and collection.offsets() == [0, 2, 4]
+
+
+def test_the_security_count_of_an_empty_collection_is_zero_not_none(monkeypatch):
+    assert _count(0, monkeypatch)[0] == 0
+
+
+def test_a_failure_mid_scan_leaves_no_score_factor(monkeypatch):
+    monkeypatch.setattr(mod, "METADATA_PAGE_SIZE", 2)
+    collection = PagedCollection([(f"p{i}", {}, "") for i in range(6)], filter_where=False, fail_at_call=2)
+    with patch("api.codebase_analytics.storage.get_code_collection", return_value=collection):
+        score = mod._calculate_security_score({"codebase_metrics": {"total_files": 10}}, "src-1")
+    assert score == 0.0  # the unknown-score answer, exactly as when the single read failed
 
 
 def test_the_quality_score_route_requires_a_source():
