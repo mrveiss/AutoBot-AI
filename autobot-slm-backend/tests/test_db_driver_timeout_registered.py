@@ -2,20 +2,31 @@
 # SPDX-License-Identifier: Apache-2.0
 """The SLM engine bounds the asyncpg driver with the one registered setting, not a literal (#23391)."""
 
-import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
 
-_DATABASE_PATH = Path(__file__).resolve().parents[1] / "services" / "database.py"
+sys.path.insert(0, str(Path(__file__).resolve().parent / "api"))
+from _real_orm_import import SLM_ROOT, import_modules_with_real_orm  # noqa: E402
 
+_LOAD_BY_PATH = (
+    "models.auth_revocation",
+    "models.backend_copy_tombstone",
+    "models.pending_backend_copy_delete",
+    "models.slm_vault_secret",
+    "services.database",
+)
 
-def _load_real_database_service():
-    """The real services/database.py by path: the suite's root conftest binds ``services.database`` to a MagicMock."""
-    spec = importlib.util.spec_from_file_location("_slm_database_under_test", _DATABASE_PATH)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+# The root conftest binds ``services`` and ``sqlalchemy`` to stubs; the shared helper loads the real
+# services/database.py against the real ORM and puts ``sys.modules`` back exactly as it found it.
+*_, slm_database = import_modules_with_real_orm(
+    import_names=(),
+    path_loaded={
+        name: SLM_ROOT.joinpath(*name.split(".")).with_suffix(".py")
+        for name in _LOAD_BY_PATH  # ``models`` is a stub, not a package: its submodules load by file
+    },
+)
 
 
 class _Stop(Exception):
@@ -24,7 +35,6 @@ class _Stop(Exception):
 
 @pytest.mark.asyncio
 async def test_slm_engine_uses_the_registered_driver_timeout(monkeypatch):
-    slm_database = _load_real_database_service()
     seen = {}
 
     def _fake_create(url, **kwargs):
