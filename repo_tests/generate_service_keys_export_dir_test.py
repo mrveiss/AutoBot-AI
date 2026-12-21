@@ -95,8 +95,7 @@ def test_refuses_to_write_inside_a_git_work_tree(module, tmp_path):
         module._save_backup(_fake_generated_keys(), "127.0.0.1", "6379", str(target))
 
     assert not target.exists(), "no export must be written once the checkout is detected"
-    # A walk of the temp checkout, not a repo-tree glob: the suffix is tested per path.
-    assert not [p for p in repo.rglob("*") if p.suffix == ".yaml"], "nothing at all must land inside the checkout"
+    assert not list(repo.rglob("*.yaml")), "nothing at all must land inside the checkout"
 
 
 def test_a_directory_with_no_git_ancestor_is_accepted(module, tmp_path):
