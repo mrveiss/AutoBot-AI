@@ -86,3 +86,38 @@ def app_mounts(tree: ast.AST, param: str = "app", closures: Iterable[str] = ()) 
         if mounts or helper or closure:
             calls.append(n)
     return sorted(calls, key=lambda c: c.lineno)
+
+
+def local_defs(fn: ast.AST) -> Dict[str, ast.AST]:
+    """Every def nested directly in *fn*, by name (a closure, or a def that takes its own app parameter)."""
+    return {n.name: n for n in scope(fn) if isinstance(n, FUNCS) and n is not fn}  # type: ignore[attr-defined]
+
+
+def _mounts_on(node: ast.AST, param: str) -> bool:
+    """Whether anything inside *node*, nested bodies included, includes a router on *param*."""
+    return any(
+        isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "include_router"
+        and isinstance(n.func.value, ast.Name)
+        and n.func.value.id == param
+        for n in ast.walk(node)
+    )
+
+
+def unfollowed_mounts(fn: ast.AST, param: str, defs: Dict[str, ast.AST]) -> List[int]:
+    """Lines of mounts on *param* in *fn* that the call-order read cannot follow.
+
+    A lambda that mounts, and a closure that mounts but is referenced other than by being called (passed on,
+    assigned), are reported by the caller, never dropped.
+    """
+    called = {id(n.func) for n in scope(fn) if isinstance(n, ast.Call)}
+    lines = []
+    for n in scope(fn):
+        if isinstance(n, ast.Lambda) and param not in {a.arg for a in n.args.args} and _mounts_on(n, param):
+            lines.append(n.lineno)
+        elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and id(n) not in called:
+            target = defs.get(n.id)
+            if target is not None and not rebinds(target, param) and _mounts_on(target, param):
+                lines.append(target.lineno)  # type: ignore[attr-defined]
+    return lines

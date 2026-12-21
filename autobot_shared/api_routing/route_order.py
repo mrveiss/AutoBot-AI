@@ -378,7 +378,16 @@ def _function_key(order: RouteOrder, dotted: str, func: ast.expr) -> Optional[Ke
         if imported:
             target = (".".join(p for p in imported if p), func.attr)
     found = _find_function(order, *target) if target else None
+    if found is None and isinstance(func, ast.Name):
+        return _nested_key(order, dotted, func.id)
     return (found[0], found[1].name) if found else None  # type: ignore[attr-defined]
+
+
+def _nested_key(order: RouteOrder, dotted: str, name: str) -> Optional[Key]:
+    """``(module, name)`` when *name* is a def nested somewhere in *dotted*: a local helper the app is handed to."""
+    parsed = _tree_of(order, dotted)
+    nested = parsed is not None and any(isinstance(n, _FUNCS) and n.name == name for n in ast.walk(parsed[0]))
+    return (dotted, name) if nested else None
 
 
 def _tree_of(order: RouteOrder, dotted: str) -> Optional[Tuple[ast.Module, bool]]:
@@ -449,20 +458,39 @@ def _helper_mounts(order: RouteOrder, module: str, call: ast.Call, depth: int = 
 
 
 def _expand(order: RouteOrder, module: str, fn: ast.AST, param: str, depth: int) -> List[Tuple[Key, str]]:
-    """*fn*'s mounts in call order: a local closure expands where it is called, an uncalled one mounts nothing."""
-    closures = reads.closures(fn, param)
+    """*fn*'s mounts in call order: a local def expands where it is called, an uncalled one mounts nothing.
+
+    A mount that cannot be followed (a lambda, a def passed on) is reported in ``order.unresolved``.
+    """
+    defs = reads.local_defs(fn)
+    closures = {n: d for n, d in defs.items() if not reads.rebinds(d, param)}
+    for line in reads.unfollowed_mounts(fn, param, defs):
+        order.unresolved.append(f"{module}:{line} mount inside nested def/lambda not followed")
     out: List[Tuple[Key, str]] = []
     for inner in reads.app_mounts(fn, param, closures):
-        if isinstance(inner.func, ast.Name) and inner.func.id in closures:
-            if depth >= _MAX_HELPER_DEPTH:
-                order.unresolved.append(
-                    f"{module}:{inner.lineno} closure {inner.func.id} nested deeper than {_MAX_HELPER_DEPTH}"
-                )
-            else:
-                out.extend(_expand(order, module, closures[inner.func.id], param, depth + 1))
-        else:
+        target = defs.get(inner.func.id) if isinstance(inner.func, ast.Name) else None
+        if target is None:
             out.extend(_helper_step(order, module, inner, depth))
+        else:
+            out.extend(_expand_local(order, module, inner, target, param, depth))
     return out
+
+
+def _expand_local(
+    order: RouteOrder, module: str, call: ast.Call, target: ast.AST, param: str, depth: int
+) -> List[Tuple[Key, str]]:
+    """Follow a call to a def nested in the current scope: a closure, or one the app is handed to."""
+    name = call.func.id  # type: ignore[attr-defined]
+    if depth >= _MAX_HELPER_DEPTH:
+        order.unresolved.append(f"{module}:{call.lineno} {name} nested deeper than {_MAX_HELPER_DEPTH}")
+        return []
+    args = target.args.args  # type: ignore[attr-defined]
+    if call.args and isinstance(call.args[0], ast.Name) and call.args[0].id == param and args:
+        return _expand(order, module, target, args[0].arg, depth + 1)  # the app is handed on
+    if not reads.rebinds(target, param):
+        return _expand(order, module, target, param, depth + 1)  # a closure over the app
+    order.unresolved.append(f"{module}:{call.lineno} mount inside nested def/lambda not followed")
+    return []
 
 
 def _helper_step(order: RouteOrder, module: str, call: ast.Call, depth: int) -> List[Tuple[Key, str]]:
@@ -487,17 +515,10 @@ def slm_routes(order: RouteOrder) -> List[OrderedRoute]:
     if path is None:
         order.unresolved.append("main: missing")
         return []
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     out: List[OrderedRoute] = []
-    for call in reads.app_mounts(ast.parse(path.read_text(encoding="utf-8"))):
-        if isinstance(call.func, ast.Name):
-            mounts = _helper_mounts(order, "main", call)
-        else:
-            key = order.canon("main", call.args[0].id) if isinstance(call.args[0], ast.Name) else None
-            mounts = [(key, _const_str(_kwarg(call, "prefix")) or "")] if key else []
-            if key is None:
-                order.unresolved.append(f"main:{call.lineno} include_router unresolved")
-        for key, prefix in mounts:
-            out.extend(order.mount(key, prefix))
+    for key, prefix in _expand(order, "main", tree, "app", 0):
+        out.extend(order.mount(key, prefix))
     return out
 
 
