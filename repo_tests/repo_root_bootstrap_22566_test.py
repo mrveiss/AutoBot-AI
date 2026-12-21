@@ -12,6 +12,7 @@ pinned by name, and the directory sweep catches the same shape in any other top-
 from __future__ import annotations
 
 import ast
+import re
 import subprocess
 import sys
 
@@ -74,6 +75,23 @@ def test_no_new_script_carries_its_own_copy():
 def test_frozen_copies_only_shrink():
     stale = _FROZEN_COPIES - _offenders()
     assert not stale, f"converted already; delete from _FROZEN_COPIES: {sorted(stale)}"
+
+
+def _base_frozen_copies() -> frozenset[str] | None:
+    """The ``_FROZEN_COPIES`` set on ``origin/main``, or None when that ref is not available."""
+    rel = "repo_tests/repo_root_bootstrap_22566_test.py"
+    shown = subprocess.run(
+        ["git", "show", f"origin/main:{rel}"], cwd=repo_root(), capture_output=True, text=True, check=False
+    )
+    match = re.search(r"^_FROZEN_COPIES = (frozenset\(.*\))$", shown.stdout, re.MULTILINE)
+    return eval(match.group(1), {"frozenset": frozenset}) if shown.returncode == 0 and match else None  # noqa: S307
+
+
+def test_frozen_copies_never_grow_past_main():
+    base = _base_frozen_copies()
+    if base is None:
+        pytest.skip("origin/main (or its frozen set) is not available in this checkout")
+    assert _FROZEN_COPIES <= base, f"the frozen set may only shrink; added: {sorted(_FROZEN_COPIES - base)}"
 
 
 def test_the_guard_detects_a_planted_copy():
