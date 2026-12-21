@@ -15,6 +15,7 @@ import uuid
 
 import pytest
 
+from autobot_shared.testfile_names import is_test_filename
 from models.approval import ApprovalComment
 from services import transcriber_store_relocation_action as action
 from services import transcriber_store_transfer as transfer
@@ -97,7 +98,7 @@ def test_only_the_approved_handler_stages_a_store():
     callers = {
         p.name
         for p in _BACKEND.rglob("*.py")
-        if re.search(r"\bstage_store\b", p.read_text(encoding="utf-8")) and not p.name.endswith("_test.py")
+        if re.search(r"\bstage_store\b", p.read_text(encoding="utf-8")) and not is_test_filename(p.name)
     }
     assert callers == {"transcriber_store_transfer.py", "transcriber_store_relocation_action.py"}
 

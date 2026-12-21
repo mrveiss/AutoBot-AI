@@ -45,14 +45,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-# The registered-env reader lives in autobot_shared; the repo root is not on sys.path when a hook runs this script.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from check_pr_issue_batching import check as check_batching  # noqa: E402
 from check_pr_template_sections import report as check_template_sections  # noqa: E402
 from gh_retry import run_gh  # noqa: E402
-
-from autobot_shared.env_utils import env_registered  # noqa: E402
 
 #: Distinct from 1 (a bad body): the lookup itself failed, so the body was NOT judged (#23513).
 EXIT_LOOKUP_FAILED = 2
@@ -63,6 +59,13 @@ def gh_timeout_seconds() -> int:
 
     Read at the point of use so a slow runner can raise it without a code change.
     """
+    # Imported here, not at module level: only the ``--pr`` lookup needs the registry, and the repo root is not on
+    # sys.path when a hook or ``python3 scripts/validate_pr_body.py --title-only`` (CI) runs this script bare.
+    root = str(Path(__file__).resolve().parent.parent)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from autobot_shared.env_utils import env_registered
+
     return env_registered("AUTOBOT_PR_BODY_GH_TIMEOUT_SECONDS")
 
 

@@ -7,7 +7,11 @@
 import re
 from pathlib import Path
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
+from repo_tests._paths import repo_root
+
+from tools.lint._comment_syntax import strip_trailing_comment
+
+_REPO_ROOT = repo_root()
 _ROOTS = (".github/workflows", ".github/actions")
 
 #: Each way a CI file installs, invokes or authenticates Claude Code.
@@ -22,7 +26,7 @@ _CLAUDE_CLI = re.compile(
 def _code(line: str) -> str:
     """The line without a leading ``- run:`` / ``run:`` key and without a comment."""
     text = re.sub(r"^\s*(?:-\s+)?(?:run:\s*[|>]?-?\s*)?", "", line)
-    return "" if text.startswith("#") else re.sub(r"\s#.*$", "", text)
+    return strip_trailing_comment(text, ("#",))
 
 
 def _offenders(root: Path) -> list[str]:

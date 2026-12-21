@@ -84,9 +84,17 @@ def _steps() -> dict[str, dict]:
 
 
 def _scanned_trees(run: str) -> tuple[str, ...]:
-    """The positional paths between ``jscpd@...`` and the first flag."""
+    """The trees jscpd scans: the positional paths between ``jscpd@...`` and the first flag.
+
+    A scope is stated once, as the job-env value ``<NAME>_SCOPE_DIRS`` that the step reads into ``scope``
+    (#23125), so the positional is ``"${scope[@]}"`` and the trees are that env value.
+    """
     head = run.split('"jscpd@${JSCPD_VERSION}"', 1)[1].split(" -k ", 1)[0]
-    return tuple(head.replace("\\", " ").split())
+    positional = tuple(head.replace("\\", " ").split())
+    if positional != ('"${scope[@]}"',):
+        return positional
+    var = re.search(r'<<< "\$\{(\w+_SCOPE_DIRS)\}"', run).group(1)
+    return tuple(_document()["jobs"]["duplication-guard"]["env"][var].split())
 
 
 def _flags(run: str) -> str:

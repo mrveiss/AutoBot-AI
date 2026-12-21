@@ -556,7 +556,7 @@ def test_this_modules_own_reads_are_swept() -> None:
 
 def _shell_known_large() -> list[str]:
     """The keys of ``KNOWN_LARGE`` in the shell size gate, read as a literal (scripts/ is not importable)."""
-    tree = ast.parse((_REPO_ROOT / "scripts" / "check_shell_file_size.py").read_text(encoding="utf-8"))
+    tree = parse_cache.parse((_REPO_ROOT / "scripts" / "check_shell_file_size.py").read_text(encoding="utf-8"))
     table = next(n.value for n in ast.walk(tree) if isinstance(n, ast.AnnAssign) and n.target.id == "KNOWN_LARGE")
     return list(ast.literal_eval(table))
 

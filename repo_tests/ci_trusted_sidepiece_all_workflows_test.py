@@ -129,7 +129,7 @@ WORKFLOW_REACH = declare(
     discover=lambda root: sorted(p for p in root.glob(".github/workflows/*.yml") if p.name != "ci.yml"),
     what="workflow files (all but ci.yml) checked for the shared trust expression",
     roots=(".github/workflows",),
-    floor=80,  # was 81 (population 82, never lowered, owner #23154); lowered: #23575 removed the AI security review workflow
+    floor=80,  # mid-window: population 81; lowered: #23575 removed the AI security review workflow (owner, #23154)
     growth=10,
 )
 

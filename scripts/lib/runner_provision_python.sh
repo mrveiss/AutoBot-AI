@@ -46,7 +46,7 @@ apply_python() {
   # The same ensurepip-level probe as the check: `-m venv --help` exits before create() runs, so a host
   # missing python-venv would pass it and never be repaired.
   command -v "$PY_BIN" >/dev/null 2>&1 && python_can_create_venv && return 0
-  # Same PPA the rest of the platform uses (install.sh:398), added only when no
+  # Same PPA the rest of the platform uses (the deadsnakes step of install.sh), added only when no
   # deadsnakes source exists so a device-shipped repo is preserved.
   if grep -rqsE "deadsnakes" /etc/apt/sources.list.d/ 2>/dev/null; then
     ok "deadsnakes PPA already configured"

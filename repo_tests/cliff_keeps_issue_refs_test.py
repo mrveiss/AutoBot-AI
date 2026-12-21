@@ -8,9 +8,10 @@ matched. The owner chose to keep the references; this pins that no preprocessor 
 
 import re
 import tomllib
-from pathlib import Path
 
-CLIFF = Path(__file__).resolve().parent.parent / "cliff.toml"
+from repo_tests._paths import repo_root
+
+CLIFF = repo_root() / "cliff.toml"
 SUBJECT = "fix(scope): something broken (#123)"
 
 
