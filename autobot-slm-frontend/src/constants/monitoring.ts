@@ -1,0 +1,39 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+/**
+ * The one set of SLM monitoring thresholds and poll intervals (#22161).
+ *
+ * Every monitoring view colours a usage percentage and refreshes on a timer. They used to carry
+ * their own literals (CPU was 90/70 on four screens and 80/60 on the admin tab, so one value
+ * showed two colours). Each value is env-backed, so a deployment retunes it without a rebuild.
+ */
+import { getEnvPositiveInt } from '@autobot/ui'
+
+const env = import.meta.env
+
+/** A usage percentage (CPU, memory, disk, GPU) at or above this is a warning. */
+export const USAGE_WARN_PERCENT = getEnvPositiveInt(env, 'VITE_SLM_USAGE_WARN_PERCENT', 70)
+/** A usage percentage at or above this is critical. */
+export const USAGE_CRITICAL_PERCENT = getEnvPositiveInt(env, 'VITE_SLM_USAGE_CRITICAL_PERCENT', 90)
+
+/** Fleet health percentage at or above this is healthy; at or above the warn line is degraded. */
+export const FLEET_HEALTHY_PERCENT = getEnvPositiveInt(env, 'VITE_SLM_FLEET_HEALTHY_PERCENT', 90)
+export const FLEET_DEGRADED_PERCENT = getEnvPositiveInt(env, 'VITE_SLM_FLEET_DEGRADED_PERCENT', 70)
+
+/** Fleet metrics, system monitor, alerts and metrics-details refresh. */
+export const MONITORING_POLL_INTERVAL_MS = getEnvPositiveInt(env, 'VITE_SLM_MONITORING_POLL_MS', 30_000)
+/** Install-metrics refresh. */
+export const INSTALL_METRICS_POLL_INTERVAL_MS = getEnvPositiveInt(env, 'VITE_SLM_INSTALL_METRICS_POLL_MS', 15_000)
+/** Live log tail refresh. */
+export const LOG_POLL_INTERVAL_MS = getEnvPositiveInt(env, 'VITE_SLM_LOG_POLL_MS', 5_000)
+
+export type UsageLevel = 'ok' | 'warn' | 'critical'
+
+/** One usage value, one level, on every screen. */
+export function usageLevel(value: number): UsageLevel {
+  if (value >= USAGE_CRITICAL_PERCENT) return 'critical'
+  if (value >= USAGE_WARN_PERCENT) return 'warn'
+  return 'ok'
+}
