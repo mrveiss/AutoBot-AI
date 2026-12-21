@@ -60,12 +60,13 @@ from targeted_imports import (  # noqa: E402  # the importers rule (#23083), spl
 )
 from targeted_scope import (  # noqa: E402  # the stack-run rules (#23551), split out for the file-size ceiling
     FULL_SENTINEL,
+    conftest_reach,
     conftest_tests,
-    empty_for_python,
     full_suite_reason,
     path_ref_tests,
     shared_changes,
     shared_reason,
+    unexplained_empty,
 )
 
 from autobot_shared.paths import scrubbed_git_env  # noqa: E402  # GIT_DIR in a hook must not redirect git (#15783)
@@ -315,7 +316,8 @@ def changed_files(base: str, head: str, include_deleted: bool = False, dots: str
     (a stack run needs them: a removed module still breaks its importers). ``dots=".."`` for a base fetched alone
     (no history to find a merge base in); a stack is cut from its base commit, so the two forms agree there."""
     flags = [] if include_deleted else ["--diff-filter=d"]
-    return _git_paths("diff", "-z", "--name-only", *flags, f"{base}{dots}{head}")
+    # --no-renames: a rename is a delete plus an add, so the old module's importers are reached (#23551)
+    return _git_paths("diff", "-z", "--name-only", "--no-renames", *flags, f"{base}{dots}{head}")
 
 
 def load_tests() -> Dict[str, str]:
@@ -383,22 +385,28 @@ def stack_selection(
     reason = full_suite_reason(changed, ordinal)
     if reason:
         return None, reason
-    found = python_candidates(changed) + importer_tests(changed, tests, roots, sources)
-    found += path_ref_tests(changed, tests, is_test_file) + conftest_tests(changed, tests)
-    selected = [p for p in dict.fromkeys(found) if p in tests]
-    if empty_for_python(changed, selected):
-        return None, "selector returned nothing for a python diff"
-    shared = shared_changes(changed, is_test_file)
-    reason = shared_reason(reached_sources(shared, sources, roots), selected) if shared else ""
+    shared = bool(shared_changes(changed, is_test_file))
+    extra, reason = conftest_reach(reached_sources(changed, sources, roots), tests, shared)
     if reason:
         return None, reason
-    return sorted(p for p in selected if not p.startswith(ALWAYS_RUN_DIR)), ""
+    found = python_candidates(changed) + importer_tests(changed, tests, roots, sources)
+    found += path_ref_tests(changed, tests, is_test_file) + conftest_tests(changed, tests) + extra
+    selected = [p for p in dict.fromkeys(found) if p in tests]
+    if unexplained_empty(changed, selected, is_frontend_target):
+        return None, "selector returned nothing for a diff that is not only documentation or frontend code"
+    reason = shared_reason(selected) if shared else ""
+    return (None, reason) if reason else (sorted(p for p in selected if not p.startswith(ALWAYS_RUN_DIR)), "")
+
+
+def _read_listing(path: str) -> List[str]:
+    """Changed paths from a file, one per line or NUL-delimited: a name may hold a space."""
+    return [p for p in re.split(r"[\n\0]", Path(path).read_text(encoding="utf-8")) if p]
 
 
 def cmd_stack(args: argparse.Namespace) -> int:
     """Print the selected test paths one per line, or ``FULL`` (reason on stderr). Any failure is FULL, said loudly."""
     try:
-        changed = Path(args.files_from).read_text(encoding="utf-8").split() if args.files_from else []
+        changed = _read_listing(args.files_from) if args.files_from else []
         changed = changed or changed_files(args.base, args.head, include_deleted=True, dots="..")
         ini = Path("pytest.ini")
         roots = (pythonpath_roots(ini.read_text(encoding="utf-8")) if ini.is_file() else ["."]) + [SLM_BACKEND_DIR]

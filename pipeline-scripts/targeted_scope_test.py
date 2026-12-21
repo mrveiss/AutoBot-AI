@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -15,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import targeted_scope as ts  # noqa: E402
 import targeted_tests as tt  # noqa: E402
 from targeted_tests_test import ROOTS  # noqa: E402  # defined once, beside the other selection tests
+
+from autobot_shared.paths import scrubbed_git_env  # noqa: E402
 
 BACKEND = "autobot-backend/"
 
@@ -106,7 +109,7 @@ def test_an_unset_repo_variable_means_the_default_interval(monkeypatch: pytest.M
 
 def test_a_python_change_nothing_reaches_falls_back_and_says_so() -> None:
     paths, reason = _select([BACKEND + "services/island.py", "docs/guide.md"])
-    assert reason == "selector returned nothing for a python diff"
+    assert reason.startswith("selector returned nothing")
     assert paths is None
 
 
@@ -303,3 +306,63 @@ def test_an_import_graph_failure_prints_full(
     captured = capsys.readouterr()
     assert captured.out == "FULL\n"
     assert "selector failed: RuntimeError" in captured.err
+
+
+@pytest.mark.parametrize(
+    "path", ["scripts/ci/tool.sh", "autobot-backend/migrations/001.sql", "config/app.json", "templates/unit.service.j2"]
+)
+def test_a_non_doc_non_python_diff_that_selects_nothing_runs_the_full_suite(path: str) -> None:
+    paths, reason = _select([path])
+    assert paths is None
+    assert reason.startswith("selector returned nothing")
+
+
+@pytest.mark.parametrize("path", ["docs/a/b.txt", "README.md", "autobot-frontend/src/App.vue", "slm-frontend/x.ts"])
+def test_documentation_and_frontend_code_are_legitimately_empty(path: str) -> None:
+    assert _select([path]) == ([], "")
+
+
+def test_a_root_conftest_reached_by_a_source_change_runs_the_full_suite() -> None:
+    sources = {**_sources(), "conftest.py": "from services.leaf import VALUE\n"}
+    paths, reason = tt.stack_selection([BACKEND + "services/leaf.py"], _tests(), sources, ROOTS)
+    assert paths is None
+    assert "conftest.py" in reason
+
+
+def test_a_nested_conftest_reached_by_a_source_change_adds_its_subtree() -> None:
+    conftest = BACKEND + "tests/conftest.py"
+    tests = {**_tests(), BACKEND + "tests/test_unrelated_two.py": "import os\n", "elsewhere/test_x.py": "import os\n"}
+    sources = {**_sources(), conftest: "from services.island import X\n"}
+    paths, reason = tt.stack_selection([BACKEND + "services/island.py"], tests, sources, ROOTS)
+    assert reason == ""
+    assert paths == sorted(p for p in tests if p.startswith(BACKEND + "tests/"))
+
+
+def _git(*args: str) -> None:
+    subprocess.run(["git", *args], check=True, capture_output=True, env=scrubbed_git_env())
+
+
+def test_a_renamed_module_selects_the_importers_of_its_old_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _git("init", "-q")
+    _git("config", "user.email", "ci@example.invalid")
+    _git("config", "user.name", "ci")
+    (tmp_path / "old_module.py").write_text("VALUE = 1\n" * 20, encoding="utf-8")
+    _git("add", "-A")
+    _git("commit", "-q", "-m", "base")
+    _git("mv", "old_module.py", "new_module.py")
+    _git("commit", "-q", "-m", "rename")
+    changed = tt.changed_files("HEAD~1", "HEAD", include_deleted=True, dots="..")
+    assert sorted(changed) == ["new_module.py", "old_module.py"]
+    paths, reason = tt.stack_selection(
+        changed, {"test_user.py": "import old_module\n"}, {"old_module.py": "", "new_module.py": ""}, ["."]
+    )
+    assert (paths, reason) == (["test_user.py"], "")
+
+
+def test_a_changed_paths_listing_splits_on_newline_and_nul_not_whitespace(tmp_path: Path) -> None:
+    listing = tmp_path / "changed.txt"
+    listing.write_text("a dir/one.py\ntwo.py\0three.py\n", encoding="utf-8")
+    assert tt._read_listing(str(listing)) == ["a dir/one.py", "two.py", "three.py"]

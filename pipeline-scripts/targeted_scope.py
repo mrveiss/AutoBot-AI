@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
-from typing import Callable, Iterable, List, Mapping, Optional, Sequence
+from typing import Callable, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 #: Printed instead of a test list when the whole suite must run.
 FULL_SENTINEL = "FULL"
@@ -86,14 +86,22 @@ def shared_changes(changed: Iterable[str], is_test: Callable[[str], bool]) -> Li
     return [p for p in changed if p.startswith(SHARED_DIR) and p.endswith(".py") and not is_test(p)]
 
 
-def shared_reason(reached: Iterable[str], selected: Sequence[str]) -> str:
-    """Why a change to shared code cannot be a selection, or ``""``: a conftest reaches it (it shapes every test
-    beneath it), or the tests reaching it exceed the cap (a hub)."""
-    conftests = sorted(p for p in reached if p.rsplit("/", 1)[-1] == "conftest.py")
-    if conftests:
-        return f"shared code reaches a conftest: {conftests[0]}"
+def shared_reason(selected: Sequence[str]) -> str:
+    """Why a change to shared code cannot be a selection, or ``""``: the tests reaching it exceed the cap (a hub)."""
     cap = max_closure()
     return f"shared code reaches {len(selected)} test files (cap {cap})" if len(selected) > cap else ""
+
+
+def conftest_reach(reached: Iterable[str], tests: Mapping[str, str], shared_touched: bool) -> Tuple[List[str], str]:
+    """``(extra tests, reason)`` for the conftests a change reaches through imports. A conftest shapes every test
+    beneath it: the root one reaches the whole suite (full run), as does any conftest reaching shared code; another one
+    adds the tests of its own subtree."""
+    conftests = sorted(p for p in reached if p.rsplit("/", 1)[-1] == "conftest.py")
+    if not conftests:
+        return [], ""
+    if "conftest.py" in conftests or shared_touched:
+        return [], f"the change reaches a conftest: {conftests[0]}"
+    return conftest_tests(conftests, tests), ""
 
 
 def full_globs() -> List[str]:
@@ -125,9 +133,18 @@ def full_suite_reason(changed: Sequence[str], ordinal: Optional[int] = None) -> 
     return f"fallback path: {hits[0]}" if hits else ""
 
 
-def empty_for_python(changed: Sequence[str], selected: Sequence[str]) -> bool:
-    """A non-empty python diff that selected no test: the selector cannot be trusted, run everything."""
-    return not selected and any(p.endswith(PYTHON_SUFFIXES) for p in changed)
+DOC_PREFIXES = ("docs/",)
+DOC_SUFFIXES = (".md",)
+
+
+def unexplained_empty(changed: Sequence[str], selected: Sequence[str], is_frontend: Callable[[str], bool]) -> bool:
+    """A diff that selected no test although a path in it is neither documentation nor frontend code: python, a shell
+    script, a workflow-adjacent yml, json, SQL, a template. The selector cannot vouch for it, so run everything."""
+
+    def legit(path: str) -> bool:
+        return path.startswith(DOC_PREFIXES) or path.endswith(DOC_SUFFIXES) or is_frontend(path)
+
+    return not selected and not all(legit(p) for p in changed)
 
 
 def _name_needles(path: str) -> List[str]:
