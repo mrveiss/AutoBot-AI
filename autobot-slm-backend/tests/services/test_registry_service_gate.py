@@ -198,8 +198,76 @@ def test_a_wrong_or_missing_key_reads_nothing(monkeypatch) -> None:
         assert client.get("/roles/owners", headers=headers).status_code in (401, 403)
 
 
-def test_main_mounts_the_read_router_on_the_agent_gate_and_the_action_router_on_the_session_gate() -> None:
-    mounts = (_ROOT / "main.py").read_text(encoding="utf-8")
-    assert 'include_router(services_read_router, prefix="/api", dependencies=_SM_OR_AGENT)' in mounts
-    assert 'include_router(services_router, prefix="/api", dependencies=_SM)' in mounts
-    assert 'include_router(roles_router, prefix="/api", dependencies=_SM_OR_AGENT)' in mounts
+def test_main_mounts_the_real_routers_through_the_one_helper_with_those_gates() -> None:
+    main = (_ROOT / "main.py").read_text(encoding="utf-8")
+    assert "mount_backend_read_routers(app, _SM, _SM_OR_AGENT)" in main
+    assert "_SM = [Depends(require_service_management)]" in main
+    assert "_SM_OR_AGENT = [Depends(require_service_management_or_internal)]" in main
+
+
+def _real_router_app(monkeypatch):
+    """The REAL services and roles routers, mounted by the helper ``main.py`` uses, with the real gates.
+
+    ``services.auth`` is stubbed in this suite, so each auth callable the routers bound at import is overridden
+    with its real counterpart; the mounts and the route-level dependencies are the production ones.
+    """
+    import secrets as _secrets
+    import sys
+
+    import fastapi
+
+    sys.path.insert(0, str(_ROOT / "tests" / "api"))
+    from _real_auth_import import load_real_auth
+
+    import api.roles as roles_mod
+    import api.service_action_guard as guard_mod
+    import api.services as services_mod
+    from api.node_service_mounts import mount_backend_read_routers
+
+    auth = load_real_auth(_secrets.token_hex(32))
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", _KEY)
+    app = fastapi.FastAPI()
+    for module in (roles_mod, guard_mod, services_mod):
+        for name in (
+            "get_current_user",
+            "get_current_user_or_registry_service",
+            "require_service_management",
+            "require_service_management_or_internal",
+        ):
+            if hasattr(module, name):
+                app.dependency_overrides[getattr(module, name)] = getattr(auth, name)
+
+    async def _no_db():
+        yield None
+
+    app.dependency_overrides[services_mod.get_db] = _no_db
+    app.dependency_overrides[roles_mod.get_db] = _no_db
+    mount_backend_read_routers(
+        app,
+        [fastapi.Depends(auth.require_service_management)],
+        [fastapi.Depends(auth.require_service_management_or_internal)],
+    )
+    return app
+
+
+def test_the_real_routers_admit_a_key_only_read_and_refuse_a_key_only_action(monkeypatch) -> None:
+    """#23533 on the real routers: a wrong mount here is the defect, and a stand-in route cannot show it."""
+    from unittest.mock import AsyncMock, patch
+
+    from fastapi.testclient import TestClient
+
+    import api.roles as roles_mod
+    import api.services as services_mod
+
+    client = TestClient(_real_router_app(monkeypatch), raise_server_exceptions=False)
+    key = {"X-Internal-API-Key": _KEY}
+    listing = AsyncMock(return_value=None)
+    with (
+        patch.object(services_mod, "_get_node_or_404", listing),
+        patch.object(roles_mod, "get_role_owners", AsyncMock(return_value={})),
+    ):
+        # The handler may still fail past its gates on a stubbed database; what is asserted is that no gate refused.
+        assert client.get("/api/nodes/n1/services", headers=key).status_code not in (401, 403)
+        assert client.get("/api/roles/owners", headers=key).status_code not in (401, 403)
+    for action in ("start", "stop", "restart"):
+        assert client.post(f"/api/nodes/n1/services/redis-stack-server/{action}", headers=key).status_code in (401, 403)
