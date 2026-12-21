@@ -138,6 +138,11 @@ def is_frontend_target(path: str) -> bool:
     return path.endswith(FRONTEND_EXTENSIONS) and not FORCE_RERUN_CONFIG.match(path.rsplit("/", 1)[-1])
 
 
+def is_frontend_code(path: str) -> bool:
+    """A frontend code file inside a frontend package or the shared kit; ``scripts/x.js`` is not one."""
+    return is_frontend_target(path) and path.startswith(tuple(f"{d}/" for d in (*FRONTEND_PACKAGES, KIT_DIR)))
+
+
 def frontend_targets(changed: Sequence[str], root: str) -> Dict[str, List[str]]:
     """``{package: [file, ...]}`` for ``vitest related``: the package's own files relative to it, then kit files."""
     kit = [f"{root}/{p}" for p in changed if p.startswith(KIT_DIR + "/") and is_frontend_target(p)]
@@ -392,7 +397,7 @@ def stack_selection(
     found = python_candidates(changed) + importer_tests(changed, tests, roots, sources)
     found += path_ref_tests(changed, tests, is_test_file) + conftest_tests(changed, tests) + extra
     selected = [p for p in dict.fromkeys(found) if p in tests]
-    if unexplained_empty(changed, selected, is_frontend_target):
+    if unexplained_empty(changed, selected, is_frontend_code):
         return None, "selector returned nothing for a diff that is not only documentation or frontend code"
     reason = shared_reason(selected) if shared else ""
     return (None, reason) if reason else (sorted(p for p in selected if not p.startswith(ALWAYS_RUN_DIR)), "")

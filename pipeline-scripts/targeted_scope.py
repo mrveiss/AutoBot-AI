@@ -144,7 +144,7 @@ def unexplained_empty(changed: Sequence[str], selected: Sequence[str], is_fronte
     def legit(path: str) -> bool:
         return path.startswith(DOC_PREFIXES) or path.endswith(DOC_SUFFIXES) or is_frontend(path)
 
-    return not selected and not all(legit(p) for p in changed)
+    return not selected and (not changed or not all(legit(p) for p in changed))  # no paths at all is no evidence
 
 
 def _name_needles(path: str) -> List[str]:

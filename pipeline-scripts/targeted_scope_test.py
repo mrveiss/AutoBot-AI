@@ -309,7 +309,16 @@ def test_an_import_graph_failure_prints_full(
 
 
 @pytest.mark.parametrize(
-    "path", ["scripts/ci/tool.sh", "autobot-backend/migrations/001.sql", "config/app.json", "templates/unit.service.j2"]
+    "path",
+    [
+        "scripts/x.js",
+        "autobot-frontend/vite.config.ts",
+        "slm-frontend/x.ts",
+        "scripts/ci/tool.sh",
+        "autobot-backend/migrations/001.sql",
+        "config/app.json",
+        "templates/unit.service.j2",
+    ],
 )
 def test_a_non_doc_non_python_diff_that_selects_nothing_runs_the_full_suite(path: str) -> None:
     paths, reason = _select([path])
@@ -317,7 +326,9 @@ def test_a_non_doc_non_python_diff_that_selects_nothing_runs_the_full_suite(path
     assert reason.startswith("selector returned nothing")
 
 
-@pytest.mark.parametrize("path", ["docs/a/b.txt", "README.md", "autobot-frontend/src/App.vue", "slm-frontend/x.ts"])
+@pytest.mark.parametrize(
+    "path", ["docs/a/b.txt", "README.md", "autobot-frontend/src/App.vue", "autobot-frontend/src/x.ts"]
+)
 def test_documentation_and_frontend_code_are_legitimately_empty(path: str) -> None:
     assert _select([path]) == ([], "")
 
@@ -366,3 +377,9 @@ def test_a_changed_paths_listing_splits_on_newline_and_nul_not_whitespace(tmp_pa
     listing = tmp_path / "changed.txt"
     listing.write_text("a dir/one.py\ntwo.py\0three.py\n", encoding="utf-8")
     assert tt._read_listing(str(listing)) == ["a dir/one.py", "two.py", "three.py"]
+
+
+def test_an_empty_changed_list_runs_the_full_suite() -> None:
+    paths, reason = _select([])
+    assert paths is None
+    assert reason.startswith("selector returned nothing")
