@@ -22,6 +22,8 @@ from unittest.mock import MagicMock  # noqa: E402
 # Same shims as test_collect_outdated_node_ids.py (#10023): stub the
 # conflicting multipart package and swap benign dicts in for MagicMock schema
 # names so api.code_sync imports under the conftest stub regime.
+_MP_KEYS = ("multipart", "multipart.multipart")
+_MP_SAVED = {_k: sys.modules[_k] for _k in _MP_KEYS if _k in sys.modules}
 if "multipart" in sys.modules and not hasattr(sys.modules["multipart"], "multipart"):
     sys.modules.pop("multipart", None)
 _mp_stub = types.ModuleType("multipart")
@@ -45,6 +47,15 @@ _schemas_stub = sys.modules.get("models.schemas")
 if isinstance(_schemas_stub, MagicMock):
     for _name in _SCHEMA_NAMES:
         setattr(_schemas_stub, _name, dict)
+
+# The stub is needed only while api.code_sync imports; afterwards the module object is cached. Take the
+# keys back out in the same try/finally and put back what was there, so nothing leaks past this file.
+try:
+    import api.code_sync  # noqa: E402, F401
+finally:
+    for _k in _MP_KEYS:
+        sys.modules.pop(_k, None)
+    sys.modules.update(_MP_SAVED)
 
 
 def test_status_outdated_count_uses_version_signal_when_latest_known():
