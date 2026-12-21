@@ -94,14 +94,14 @@ def test_the_one_builder_floors_the_chat_model_and_the_callers_context_wins(llm_
     models = importlib.import_module("llm_shared.models")
     executor = importlib.import_module("llm_shared.providers.ollama").OllamaRequestExecutor
     streaming = importlib.import_module("llm_shared.streaming").StreamingManager
-    provider = executor(models.LLMSettings(), streaming())
+    provider = executor(models.LLMSettings(_env_file=None), streaming())
 
     def sent(model: str, **metadata):
         request = models.LLMRequest(messages=[{"role": "user", "content": "hi"}], model_name=model, metadata=metadata)
         return provider.build_request_data(request, model, False)["options"]["num_ctx"]
 
     assert sent(CHAT) == ModelConfig.CHAT_NUM_CTX  # the chat model's floor, with no caller asking
-    assert sent(OTHER) == models.LLMSettings().num_ctx  # contrast: a non-chat model is not floored
+    assert sent(OTHER) == models.LLMSettings(_env_file=None).num_ctx  # contrast: a non-chat model is not floored
     assert sent(CHAT, num_ctx=0) == 0  # an explicit value is kept, falsy or not
 
 
@@ -170,7 +170,8 @@ async def test_every_caller_path_sends_the_same_chat_options(monkeypatch, llm_sh
     executor = importlib.import_module("llm_shared.providers.ollama").OllamaRequestExecutor
     streaming = importlib.import_module("llm_shared.streaming").StreamingManager
     request = models.LLMRequest(messages=[{"role": "user", "content": "hi"}], model_name=CHAT, metadata=expected)
-    provider = executor(models.LLMSettings(), streaming()).build_request_data(request, CHAT, False)["options"]
+    built = executor(models.LLMSettings(_env_file=None), streaming())
+    provider = built.build_request_data(request, CHAT, False)["options"]
 
     for options in (sent["options"], interpretation, provider):
         assert {k: options[k] for k in expected} == expected
@@ -239,7 +240,7 @@ async def test_the_continuation_payload_interpretation_and_provider_agree_on_thi
     executor = importlib.import_module("llm_shared.providers.ollama").OllamaRequestExecutor
     streaming = importlib.import_module("llm_shared.streaming").StreamingManager
     request = models.LLMRequest(messages=[{"role": "user", "content": "hi"}], model_name=CHAT, metadata=kwargs)
-    provider = executor(models.LLMSettings(), streaming()).build_request_data(request, CHAT, False)
+    provider = executor(models.LLMSettings(_env_file=None), streaming()).build_request_data(request, CHAT, False)
     assert kwargs == interpretation == {"think": False} and provider["think"] is False
     assert "think" not in provider["options"]
 

@@ -10,6 +10,7 @@ MIGRATION (Issue #GH7440):
     Import directly from autobot_shared.ssot_constants for new code.
 """
 
+from autobot_shared.backoff import exponential_backoff_delay  # noqa: F401 -- moved out (#23428)
 from autobot_shared.ssot_constants import (  # noqa: F401,F403
     AgentThresholds,
     AnalyticsConfig,
@@ -34,5 +35,4 @@ from autobot_shared.ssot_constants import (  # noqa: F401,F403
     WorkflowConfig,
     WorkflowThresholds,
     WorkStealingConfig,
-    exponential_backoff_delay,
 )
