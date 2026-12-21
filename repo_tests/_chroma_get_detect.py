@@ -17,8 +17,8 @@ it is
   (``get_collection`` / ``get_or_create_collection`` / ``create_collection`` / ``_get_collection`` /
   ``get_code_collection[_async]`` / ``_get_or_create_collection``), awaited or not, or from
   ``asyncio.to_thread`` of one; an alias of a known receiver (``c = x._collection``, ``c2 = c``) and a loop
-  variable over known receivers (``for c in [a, b]``) are known too; so is ``obj.coll`` when this file assigns
-  ``self.coll`` from a factory;
+  variable over known receivers (``for c in [a, b]``) are known too; so is ``self.a.coll`` when this file
+  assigns ``self.coll`` from a factory (a receiver not rooted at ``self`` is never guessed at);
 * a function parameter whose name contains ``collection`` (a helper handed a collection) or that is
   annotated with a ``Collection`` type.
 
@@ -93,8 +93,9 @@ def _is_known_receiver(node: ast.AST, known: set[str]) -> bool:
         return False
     if key in known:
         return True
-    # ``self.store.coll``: the class that owns ``store`` assigned ``self.coll`` from a factory in this file.
-    return isinstance(node, ast.Attribute) and f"self.{node.attr}" in known
+    # ``self.store.coll``: rooted at ``self``, and this file assigns ``self.coll`` from a factory.  An unrelated
+    # root (``other.coll``) is not guessed at.
+    return isinstance(node, ast.Attribute) and key.startswith("self.") and f"self.{node.attr}" in known
 
 
 def _binding_pairs(tree: ast.AST):

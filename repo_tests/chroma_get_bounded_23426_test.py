@@ -81,7 +81,7 @@ def test_control_strings_are_detected():
         "a = client.get_collection('a')\nb = client.get_collection('b')\nfor c in [a, b]:\n    c.get(where=w)",
         "self.store.coll = client.get_collection('c')\nself.store.coll.get(where=w)",
         "class A:\n    def __init__(self, client):\n        self.coll = client.get_collection('c')\n"
-        "    def f(self, other):\n        return other.coll.get(where=w)",
+        "    def f(self):\n        return self.store.coll.get(where=w)",
         # a bare **kwargs proves no bound, and limit=None is no limit
         "def f(collection, **kw):\n    return collection.get(**kw)",
         "col = client.get_collection('c')\ncol.get(where=w, limit=None)",
@@ -105,6 +105,8 @@ def test_bounded_and_non_collection_reads_are_not_flagged():
         "def f(collection, n):\n    c2 = collection\n    return c2.get(where=w, limit=n)",
         "def f(collection, **kw):\n    return collection.get(ids=['a'], **kw)",
         "other.coll.get(where=w)",
+        "class A:\n    def __init__(self, client):\n        self.X = client.get_collection('c')\n"
+        "    def f(self, other):\n        return other.X.get(where=w)",
     ]
     for source in clean:
         assert unbounded_gets(source) == [], source
