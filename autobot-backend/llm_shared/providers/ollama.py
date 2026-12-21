@@ -539,7 +539,9 @@ class OllamaRequestExecutor:
         url = ollama_chat_url(self.ollama_host or self.get_host_from_env())  # the provider's base_url wins (#23416)
         headers = {"Content-Type": "application/json"}
 
-        model = request.model_name or self.settings.default_model
+        model = request.model_name
+        if not model:  # resolved by OllamaProvider._model_for, the one resolver (#23502)
+            raise ValueError("OllamaRequestExecutor needs a resolved model_name on the request")
         use_streaming = self.streaming_manager.should_use_streaming(model)
         # Streaming discards tool_call chunks; force non-streaming when tools active
         if request.tools and _model_supports_tools(model):
@@ -549,14 +551,12 @@ class OllamaRequestExecutor:
 
         return url, headers, model, use_streaming, data, span_attrs
 
-    # GH#11488: the "ollama_service" breaker decorator moved to the
-    # BaseProvider._guarded_completion seam (sole production caller is
-    # ollama_provider.py) — decorating here too double-counted every failure.
+    # GH#11488: the "ollama_service" breaker decorator moved to the BaseProvider._guarded_completion seam
+    # (sole production caller is ollama_provider.py) — decorating here too double-counted every failure.
     #
-    # Issue #14211: observer notification (notify_response/notify_error) also
-    # moved out of this delegate for the same reason — BaseProvider.chat_completion
-    # (the sole production caller, via ollama_provider.py) already notifies once
-    # per attempt. Notifying again here double-counted every LLM provider metric
+    # Issue #14211: observer notification (notify_response/notify_error) also moved out of this delegate for
+    # the same reason — BaseProvider.chat_completion (the sole production caller, via ollama_provider.py)
+    # already notifies once per attempt. Notifying again here double-counted every LLM provider metric
     # (requests_total, tokens_total, in-flight gauge, ...) for every Ollama call.
     async def chat_completion(self, request: LLMRequest) -> LLMResponse:
         """
