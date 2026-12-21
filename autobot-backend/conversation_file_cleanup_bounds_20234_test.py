@@ -187,3 +187,17 @@ async def test_a_successful_removal_is_never_counted(manager, engine, gate):
         (approval_id,) = await _sweep(manager, db)
         await ApprovalGateService(db).approve(uuid.UUID(approval_id), decided_by="alice", author_type="human")
     assert await _sql(manager, "SELECT 1 FROM file_cleanup_attempts") == []
+
+
+async def test_a_long_file_name_is_bounded_to_the_title_column():
+    """The shared helper cuts the title to the column; the proposal no longer overflows on a long name."""
+    created = {}
+
+    class _Gate:
+        async def create_approval(self, **kwargs):
+            created.update(kwargs)
+            return kwargs
+
+    item = {"original_filename": "x" * 400, "file_size": 1, "file_id": "f", "session_id": "s"}
+    await conversation_file_cleanup_proposals._propose_one(None, _Gate(), item)
+    assert len(created["title"]) == Approval.title.type.length and created["title"].endswith("\u2026")

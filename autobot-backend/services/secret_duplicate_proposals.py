@@ -28,7 +28,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.constant_time import secure_compare
 from models.approval import Approval, ApprovalStatus, ApprovalType
 from services.approval_gate_service import ApprovalGateService
-from services.kb_cleanup_proposals import BLOCKING_STATUSES, standing_contexts
+from services.kb_cleanup_proposals import BLOCKING_STATUSES, create_proposal_or_none, standing_contexts
 from services.secret_duplicate_cleanup_action import ACTION, register_secret_duplicate_cleanup_action
 from services.secret_duplicates import GroupVerification, Verdict, find_duplicate_groups, verify_group
 from services.secrets_maintenance import MaintenanceActor
@@ -139,13 +139,16 @@ async def propose_group(
     if await _already_proposed(db, context["group_digest"], re_raise):
         return ProposalResult(None, context["reason"], copies, skipped=True)
     title, description = _text(context)
-    approval = await ApprovalGateService(db).create_approval(
+    approval = await create_proposal_or_none(
+        db,
+        ApprovalGateService(db),
+        requested_by=f"{REQUESTED_BY}:{requester}",
         title=title,
-        approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
         description=description,
-        requested_by_agent=f"{REQUESTED_BY}:{requester}",
         context=context,
     )
+    if approval is None:  # a concurrent proposer's insert won
+        return ProposalResult(None, context["reason"], copies, skipped=True)
     return ProposalResult(str(approval.id), context["reason"], copies)
 
 
