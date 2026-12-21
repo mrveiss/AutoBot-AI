@@ -12,7 +12,9 @@ naming it or its module); (5) no earlier ``sys.modules`` pop/del/assignment of i
 Importing the name, ``isinstance(x, X)``, annotations, and passing ``X`` as a collaborator are not hits.
 
 Taint stops at a call whose func is not a source: ``svc = Service(Registry())`` makes ``svc`` real code's result and
-``Registry`` a collaborator. Only pure builtins (``all``, ``len``, ``sorted`` ...) pass taint through.
+``Registry`` a collaborator. Only pure builtins (``all``, ``len``, ``sorted``, ``getattr`` ...) pass taint through.
+A comprehension or ``for`` over a tainted iterable taints its target (``for r in results``), so the iterable is
+the carrier, not the loop body's calls.
 
 Limits, by design: no inter-module data flow, no ``ex.submit(X)`` callbacks, a helper's taint is per parameter,
 and only asserts inside a function are scanned (module- and class-scope asserts are not).
@@ -40,10 +42,12 @@ _CONFIG_ATTRS = frozenset({"return_value", "side_effect", "configure_mock"})
 _PATCH_LAST = frozenset({"patch", "setattr", "delattr", "setitem"})
 _PATCH_SUFFIXES = ("patch.object", "patch.multiple", "patch.dict")
 _MUTATORS = frozenset({"append", "add", "extend", "update", "put", "put_nowait", "insert", "appendleft", "setdefault"})
+_FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _SELF_NAMES = frozenset({"self", "cls"})
 _PURE_BUILTINS = frozenset(
     {"all", "any", "len", "sum", "min", "max", "sorted", "list", "tuple", "set", "frozenset", "dict", "bool", "str"}
-    | {"repr", "int", "float", "id", "type", "next", "iter", "reversed", "enumerate", "zip", "map", "filter", "abs"}
+    | {"repr", "int", "float", "id", "type", "next", "iter", "reversed", "enumerate", "zip", "map", "filter"}
+    | {"abs", "getattr"}
 )
 
 
@@ -320,9 +324,9 @@ def _touches_table(aliases: dict[str, list[tuple[str, int]]], table: Table) -> b
     return False
 
 
-def _direct_hits(tree: ast.AST, info: _FileInfo, live: set[Key]) -> dict[Key, int]:
+def _direct_hits(tree: ast.AST, info: _FileInfo, live: set[Key]) -> set[tuple[Key, int]]:
     funcs = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    hits: dict[Key, int] = {}
+    hits: set[tuple[Key, int]] = set()
     for key in live:
 
         def is_source(n: ast.Call, key=key) -> bool:
@@ -331,7 +335,7 @@ def _direct_hits(tree: ast.AST, info: _FileInfo, live: set[Key]) -> dict[Key, in
         for fn in funcs:
             line = _fed_assert_line(fn, is_source)
             if line is not None:
-                hits[key] = min(line, hits.get(key, line))
+                hits.add((key, line))
     return hits
 
 
@@ -348,10 +352,18 @@ def stub_symbols_named(source: str, table: Table) -> set[Key]:
     return set(_scan_keys(tree, _FileInfo(aliases, table)))
 
 
-def _is_displaced(key: Key, use_line: int, import_lines: set[int], displaced) -> bool:
-    """A pop of the module precedes the import that binds the name at *use_line* (the latest import before it)."""
-    before = [ln for ln in import_lines if ln <= use_line]
-    binding = max(before) if before else min(import_lines)
+def _in_scope(import_line: int, use_line: int, ranges: list[tuple[int, int]]) -> bool:
+    """The import is at module level, or inside a function that also encloses the use."""
+    inner = [r for r in ranges if r[0] <= import_line <= r[1]]
+    return not inner or any(r[0] <= use_line <= r[1] for r in inner)
+
+
+def _is_displaced(key: Key, use_line: int, import_lines: set[int], displaced, ranges) -> bool:
+    """A pop of the module precedes the import binding the name at *use_line*: the latest import before it that is
+    visible from there (module level, or in a function enclosing the use; another function's import does not count)."""
+    visible = {ln for ln in import_lines if _in_scope(ln, use_line, ranges)} or import_lines
+    before = [ln for ln in visible if ln <= use_line]
+    binding = max(before) if before else min(visible)
     return any(d < binding and key[0] in mods for d, mods in displaced)
 
 
@@ -368,11 +380,11 @@ def find_vacuous_usage(source: str, table: Table) -> list[tuple[int, str, str]]:
     hits = _direct_hits(tree, info, live)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            for key in _helper_hits(node, helpers, info) & live:
-                hits[key] = min(node.lineno, hits.get(key, node.lineno))
+            hits |= {(key, node.lineno) for key in _helper_hits(node, helpers, info) & live}
     displaced = _displacements(tree)
+    ranges = [(n.lineno, n.end_lineno or n.lineno) for n in ast.walk(tree) if isinstance(n, _FUNCS)]
     return sorted(
         (line, key[0], key[1])
-        for key, line in hits.items()
-        if not _is_displaced(key, line, import_lines[key], displaced)
+        for key, line in hits
+        if not _is_displaced(key, line, import_lines[key], displaced, ranges)
     )

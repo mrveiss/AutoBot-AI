@@ -259,7 +259,7 @@ def _make_redis_client_standin(real: types.ModuleType | None) -> types.ModuleTyp
     ):
         _genuine = getattr(real, _name, None) if real is not None else None
         setattr(mod, _name, _fn if _genuine is None else functools.update_wrapper(_fn, _genuine))
-    mark_catch_all(mod, _delegate)
+    mark_catch_all(mod, _delegate, delegate=real)
     return mod
 
 

@@ -51,13 +51,14 @@ def _test_files() -> list[Path]:
     return sorted(p for p in paths if not _SKIP_DIRS & set(p.relative_to(_BACKEND).parts))
 
 
-def _entry(mock_attrs=(), own_attrs=(), catch_all=False, real_dir=None) -> dict:
+def _entry(mock_attrs=(), own_attrs=(), catch_all=False, real_dir=None, delegated_real=()) -> dict:
     return {
         "all_mock": False,
         "mock_attrs": list(mock_attrs),
         "own_attrs": list({*own_attrs, *mock_attrs}),
         "catch_all": catch_all,
         "real_dir": real_dir,
+        "delegated_real": list(delegated_real),
     }
 
 
@@ -184,6 +185,23 @@ def test_pass_local_pop_and_real_reimport_after_top_level_mock_import(fake_table
         "    from stubpkg.reg import Registry\n    assert Registry().ok\n"
     )
     assert _hits(source, fake_table) == []
+
+
+def test_pass_import_in_another_function_does_not_exempt(fake_table) -> None:
+    source = (
+        "from stubpkg.reg import Registry\n\n"
+        "def test_a():\n    import sys\n    sys.modules.pop('stubpkg.reg', None)\n"
+        "    from stubpkg.reg import Registry\n    assert Registry().ok\n\n"
+        "def test_b():\n    assert Registry().ok\n"
+    )
+    assert _hits(source, fake_table) == [(10, "stubpkg.reg", "Registry")]
+
+
+def test_delegating_catch_all_is_real_for_names_the_delegate_has() -> None:
+    table = {"stubpkg.client": _entry(own_attrs=["get_redis_client"], catch_all=True, delegated_real=["Manager"])}
+    assert not is_mock_symbol(table, "stubpkg.client", "Manager")
+    assert is_mock_symbol(table, "stubpkg.client", "NotInTheRealModule")
+    assert not is_mock_symbol(table, "stubpkg.client", "get_redis_client")
 
 
 def test_pass_real_symbols_and_unrelated_modules(fake_table) -> None:

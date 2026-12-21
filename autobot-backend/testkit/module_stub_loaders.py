@@ -20,15 +20,19 @@ from typing import Any
 from unittest.mock import MagicMock
 
 
-def mark_catch_all(mod: types.ModuleType, getattr_fn: Any, real_dir: Path | None = None) -> None:
+def mark_catch_all(
+    mod: types.ModuleType, getattr_fn: Any, real_dir: Path | None = None, delegate: types.ModuleType | None = None
+) -> None:
     """Give *mod* a catch-all ``__getattr__`` and the marker the #23531 vacuity guard reads.
 
     ``__stub_real_dir__`` (None, or the str of the real package dir) lets ``testkit/stub_table.py`` decide
     statically, without importing anything, whether ``from <mod> import S`` binds a real submodule or the mock.
-    Every catch-all stub is installed through here so there is one way to mark one.
+    A *delegate* is the real module the catch-all answers from FIRST (the redis_client stand-in): its public
+    names are real, only names it lacks fall through to the mock. Every catch-all stub is marked through here.
     """
     mod.__getattr__ = getattr_fn  # type: ignore[attr-defined]
     mod.__stub_real_dir__ = None if real_dir is None else str(real_dir)  # type: ignore[attr-defined]
+    mod.__stub_delegate__ = delegate  # type: ignore[attr-defined]
 
 
 def make_pkg_stub(name: str, real_dir: Path | None = None) -> types.ModuleType:

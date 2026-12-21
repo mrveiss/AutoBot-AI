@@ -29,10 +29,20 @@ _MARK = "STUB_TABLE_JSON="
 _TIMEOUT_SECONDS = env_int("AUTOBOT_STUB_TABLE_TIMEOUT", default=600)
 
 
+_EMPTY_ENTRY: dict[str, Any] = {
+    "all_mock": False,
+    "mock_attrs": [],
+    "own_attrs": [],
+    "catch_all": False,
+    "real_dir": None,
+    "delegated_real": [],
+}
+
+
 def _entry(mod: object) -> dict[str, Any] | None:
     """Describe *mod* when it is a stand-in (whole-module mock, mock attributes, or a pkg-stub catch-all)."""
     if isinstance(mod, NonCallableMock):
-        return {"all_mock": True, "mock_attrs": [], "own_attrs": [], "catch_all": False, "real_dir": None}
+        return {**_EMPTY_ENTRY, "all_mock": True}
     if not isinstance(mod, types.ModuleType):
         return None
     attrs = vars(mod)
@@ -40,8 +50,10 @@ def _entry(mod: object) -> dict[str, Any] | None:
     catch_all = "__stub_real_dir__" in attrs
     if not (mocks or catch_all):
         return None
+    delegate = attrs.get("__stub_delegate__")
     return {
         "all_mock": False,
+        "delegated_real": [] if delegate is None else sorted(n for n in dir(delegate) if not n.startswith("__")),
         "mock_attrs": mocks,
         "own_attrs": sorted(attrs),
         "catch_all": catch_all,
@@ -94,7 +106,7 @@ def is_mock_symbol(table: dict[str, dict[str, Any]], module: str, symbol: str) -
         return False
     if entry["all_mock"] or symbol in entry["mock_attrs"]:
         return True
-    if symbol in entry["own_attrs"] or not entry["catch_all"]:
+    if symbol in entry["own_attrs"] or not entry["catch_all"] or symbol in entry["delegated_real"]:
         return False
     real_dir = entry["real_dir"]
     return real_dir is None or not (Path(real_dir) / f"{symbol}.py").is_file()
