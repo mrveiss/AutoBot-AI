@@ -126,26 +126,26 @@
     </div>
 
     <!-- Run history drawer -->
-    <div v-if="selectedRoutine" class="drawer-overlay" @click.self="selectedRoutine = null">
-      <div class="history-drawer" role="dialog" aria-modal="true">
-        <div class="drawer-header">
-          <h3>{{ $t('llc.routines.runHistoryTitle', { name: selectedRoutine.name }) }}</h3>
-          <button class="btn-close" :aria-label="$t('common.close')" @click="selectedRoutine = null">✕</button>
-        </div>
-        <div v-if="historyLoading" class="state-msg">{{ $t('llc.routines.loadingRuns') }}</div>
-        <div v-else-if="runHistory.length === 0" class="state-msg">{{ $t('llc.routines.noRuns') }}</div>
-        <div v-else class="run-list">
-          <div v-for="run in runHistory" :key="run.id" class="run-item">
-            <span class="status-badge" :class="`status-run-${run.status}`">{{ runStatusLabel(run.status) }}</span>
-            <span class="run-date">{{ displayDate(run.started_at ?? run.created_at) }}</span>
-            <span v-if="run.finished_at" class="run-duration">
-              {{ formatDuration(run.started_at, run.finished_at) }}
-            </span>
-            <span v-if="run.work_item_id" class="run-wi">{{ $t('llc.routines.producedWorkItem') }}</span>
-          </div>
+    <BaseDrawer
+      :model-value="selectedRoutine !== null"
+      :title="$t('llc.routines.runHistoryTitle', { name: selectedRoutine?.name ?? '' })"
+      width="28rem"
+      :close-label="$t('common.close')"
+      @update:model-value="selectedRoutine = null"
+    >
+      <div v-if="historyLoading" class="state-msg">{{ $t('llc.routines.loadingRuns') }}</div>
+      <div v-else-if="runHistory.length === 0" class="state-msg">{{ $t('llc.routines.noRuns') }}</div>
+      <div v-else class="run-list">
+        <div v-for="run in runHistory" :key="run.id" class="run-item">
+          <span class="status-badge" :class="`status-run-${run.status}`">{{ runStatusLabel(run.status) }}</span>
+          <span class="run-date">{{ displayDate(run.started_at ?? run.created_at) }}</span>
+          <span v-if="run.finished_at" class="run-duration">
+            {{ formatDuration(run.started_at, run.finished_at) }}
+          </span>
+          <span v-if="run.work_item_id" class="run-wi">{{ $t('llc.routines.producedWorkItem') }}</span>
         </div>
       </div>
-    </div>
+    </BaseDrawer>
   </div>
 </template>
 
@@ -155,7 +155,7 @@ import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { formatDateTime, formatDuration } from '@/utils/formatHelpers'
 import { useI18n } from 'vue-i18n'
-import { BaseModal, type ScheduleSpec } from '@autobot/ui'
+import { BaseDrawer, BaseModal, type ScheduleSpec } from '@autobot/ui'
 import SchedulePickerField from '@/components/schedule/SchedulePickerField.vue'
 import { agentLabelMap, agentOptionText, type LabelledAgent } from '@/composables/llc/agentLabels'
 import { ROUTINE_ZONES, routineSpec, schedulePayload, useScheduleSummary } from '@/composables/useSchedule'
@@ -551,30 +551,6 @@ onMounted(() => {
   border-color: var(--color-danger-subtle, var(--routines-danger-border));
 }
 
-.btn-close {
-  border: none;
-  background: none;
-  font-size: var(--text-base);
-  cursor: pointer;
-  color: var(--text-muted);
-}
-
-.drawer-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.4);
-  display: flex;
-  z-index: var(--z-50);
-}
-
-.drawer-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 1rem 1.25rem;
-  border-bottom: 1px solid var(--border-default);
-}
-
 .modal-body {
   display: flex;
   flex-direction: column;
@@ -612,15 +588,6 @@ onMounted(() => {
   justify-content: flex-end;
   gap: 0.5rem;
   margin-top: 0.5rem;
-}
-
-.history-drawer {
-  margin-left: auto;
-  width: min(28rem, 92vw);
-  height: 100%;
-  background: var(--bg-surface);
-  display: flex;
-  flex-direction: column;
 }
 
 .run-list {

@@ -1,46 +1,31 @@
 <!-- AutoBot - Knowledge Graph Pipeline (Issue #759) -->
 <template>
-  <div
-    class="entity-detail-overlay"
-    role="dialog"
-    aria-modal="true"
-    :aria-label="$t('knowledge.graph.entity.ariaLabel', { name: entity.name })"
-    @click.self="$emit('close')"
-    @keydown.escape="$emit('close')"
+  <BaseDrawer
+    :model-value="true"
+    :title="entity.name"
+    width="480px"
+    :close-label="$t('knowledge.graph.entity.closeAriaLabel')"
+    @update:model-value="$emit('close')"
   >
-    <div
-      ref="panelRef"
-      class="entity-detail"
-      tabindex="-1"
-      @keydown="onFocusTrapKeydown"
-    >
-      <!-- Header -->
-      <div class="detail-header">
-        <div class="header-left">
-          <span
-            class="type-indicator"
-            :style="{ backgroundColor: getTypeColor(entity.type) }"
-          />
-          <h4>{{ entity.name }}</h4>
-          <span
-            class="type-badge"
-            :style="{
-              backgroundColor: getTypeColor(entity.type),
-              color: 'white',
-            }"
-          >
-            {{ entity.type }}
-          </span>
-        </div>
-        <button
-          class="close-btn"
-          :aria-label="$t('knowledge.graph.entity.closeAriaLabel')"
-          @click="$emit('close')"
+    <template #title>
+      <div class="header-left">
+        <span
+          class="type-indicator"
+          :style="{ backgroundColor: getTypeColor(entity.type) }"
+        />
+        <h4>{{ entity.name }}</h4>
+        <span
+          class="type-badge"
+          :style="{
+            backgroundColor: getTypeColor(entity.type),
+            color: 'white',
+          }"
         >
-          <Icon name="times" />
-        </button>
+          {{ entity.type }}
+        </span>
       </div>
-
+    </template>
+    <div class="entity-detail">
       <!-- Confidence -->
       <div class="confidence-bar">
         <span class="confidence-label">{{ $t('knowledge.graph.entity.confidence') }}</span>
@@ -116,7 +101,7 @@
         </button>
       </div>
     </div>
-  </div>
+  </BaseDrawer>
 </template>
 
 <script setup lang="ts">
@@ -125,15 +110,11 @@
 // Author: mrveiss
 
 import Icon from '@/components/ui/Icon.vue'
-import {
-  computed,
-  onMounted,
-  ref,
-} from 'vue'
+import { computed } from 'vue'
 import {
   type Entity,
 } from '@/composables/useKnowledgeGraph'
-import { useFocusTrap, useFocusRestore, useInitialFocus, useBodyScrollLock } from '@autobot/ui'
+import { BaseDrawer } from '@autobot/ui'
 import { getEntityTypeColor as getTypeColor } from '../constants'
 import RelationshipViewer from './RelationshipViewer.vue'
 
@@ -146,13 +127,6 @@ defineEmits<{
   (e: 'view-timeline', entityName: string): void
 }>()
 
-const panelRef = ref<HTMLElement | null>(null)
-const { onKeydown: onFocusTrapKeydown } = useFocusTrap(panelRef)
-useFocusRestore()
-// Mount-lifecycle = always-active. Component is v-if'd by parent on open/close.
-useBodyScrollLock(ref(true))
-const { focusFirst } = useInitialFocus(panelRef)
-
 const propertyEntries = computed(() => {
   return Object.entries(props.entity.properties || {})
 })
@@ -163,39 +137,13 @@ function formatValue(value: unknown): string {
   return String(value)
 }
 
-onMounted(focusFirst)
 </script>
 
 <style scoped>
-.entity-detail-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  justify-content: flex-end;
-  z-index: var(--z-modal-backdrop);
-}
-
 .entity-detail {
-  width: 480px;
-  max-width: 100%;
-  height: 100%;
-  background: var(--bg-primary);
-  overflow-y: auto;
-  padding: var(--spacing-lg);
   display: flex;
   flex-direction: column;
   gap: var(--spacing-md);
-  box-shadow: var(--shadow-lg);
-}
-
-.detail-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
 }
 
 .header-left {
@@ -212,7 +160,7 @@ onMounted(focusFirst)
   flex-shrink: 0;
 }
 
-.detail-header h4 {
+.header-left h4 {
   font-size: var(--text-lg);
   font-weight: var(--font-bold);
   color: var(--text-primary);
@@ -227,19 +175,6 @@ onMounted(focusFirst)
   padding: 2px var(--spacing-sm);
   border-radius: var(--radius-full);
   flex-shrink: 0;
-}
-
-.close-btn {
-  background: none;
-  border: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-  padding: var(--spacing-xs);
-  font-size: var(--text-lg);
-}
-
-.close-btn:hover {
-  color: var(--text-primary);
 }
 
 /* Confidence */
