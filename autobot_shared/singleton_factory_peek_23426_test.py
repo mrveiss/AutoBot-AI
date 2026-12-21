@@ -59,10 +59,13 @@ class TestPeekNeverBuilds:
         assert get.peek() is built
 
     def test_every_factory_peek_is_marked_and_a_plain_callable_is_not(self):
-        assert is_peek(lazy_singleton(object).peek)
-        assert is_peek(lazy_optional_singleton(object).peek)
-        assert is_peek(async_lazy_singleton(object).peek)
-        assert not is_peek(lazy_singleton(object))
+        sync_get = lazy_singleton(object)
+        optional_get = lazy_optional_singleton(object)
+        async_get = async_lazy_singleton(object)
+        assert is_peek(sync_get.peek)
+        assert is_peek(optional_get.peek)
+        assert is_peek(async_get.peek)
+        assert not is_peek(sync_get)
         assert not is_peek(lambda: None)
 
     def test_reset_makes_peek_none_again(self):

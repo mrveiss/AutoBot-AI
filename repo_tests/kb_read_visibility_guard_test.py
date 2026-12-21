@@ -223,7 +223,12 @@ MIN_READS_FOUND = 40
 #: ``get_man_pages_summary``. A measured widening, not new debt.
 #: Then 70 -> 72 (#20028): knowledge_sync_removal_proposals live_fact_ids and _remove_one, both NOT_USER_FACING.
 #: Then 72 -> 73 (#22384): knowledge_sync_removal_proposals _set_mark, NOT_USER_FACING.
-UNFILTERED_READ_CEILING = 73
+#: Then 73 -> 66 (#23426): seven functions were paged through the one pager and no longer hold a read the detector sees:
+#: knowledge_lint_chunks ``_fetch_all_chunks._load``, knowledge_vectorization
+#: ``_fetch_unenriched_ids``, summary_search ``get_document_overview``, vector_repair ``scan_poisoned_rows``,
+#: ownership_reassign ``_reassign_chroma_store`` and ``_reassign_kb_facts_chroma``, semantic_query_cache ``clear``.
+#: The seven keys were derived by running the detector's own ``_scan`` over the branch (stdlib ``ast`` only, no pytest).
+UNFILTERED_READ_CEILING = 66
 
 _REASON_PREFIXES = ("TRACKED_GAP #", "SCOPED: ", "NOT_USER_FACING: ", "IMPL: ", "ADMIN_ONLY: ")
 _NESTED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)

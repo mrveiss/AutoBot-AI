@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import ast
 
+from tools.lint import _parse_cache as parse_cache
+
 #: Callee names that return a Chroma collection.
 FACTORIES = frozenset(
     {
@@ -162,7 +164,7 @@ def _bounded(call: ast.Call) -> bool:
 
 def collection_gets(source: str) -> list[tuple[int, bool]]:
     """Every ``<chroma collection>.get(...)`` read in *source* as ``(line, bounded)``."""
-    tree = ast.parse(source)
+    tree = parse_cache.parse(source)
     known = _assigned_collections(tree, _collection_params(tree))
     reads: list[tuple[int, bool]] = []
     for node in ast.walk(tree):

@@ -32,7 +32,7 @@ _ROOTS = ("autobot-backend", "autobot-infrastructure", "autobot_shared")
 def _is_test_path(rel: str) -> bool:
     base = rel.rsplit("/", 1)[-1]
     in_tests = any(part in rel.split("/") for part in ("tests", "testkit"))
-    return is_test_filename(base, include_js=False) or "test_support" in base or in_tests or base == "conftest.py"
+    return is_test_filename(base, include_js=False) or "test_support" in base or in_tests
 
 
 def _production_files(root: Path) -> list[str]:

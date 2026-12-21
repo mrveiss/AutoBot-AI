@@ -35,7 +35,7 @@ class _Source:
         }
 
 
-class _Destination:
+class _DestinationState:
     """A destination collection whose ``add`` mirrors the pinned chromadb (1.5.9, constraints/shared.txt).
 
     An id that already exists is skipped, never overwritten and not an error: ``chromadb/api/__init__.py:176`` and
@@ -54,7 +54,7 @@ class _Destination:
     async def get(self, ids, include):
         return {"ids": [i for i in ids if i in self.store]}
 
-    async def add(self, **kwargs):
+    async def write(self, **kwargs):
         self.calls += 1
         if self.fail_on_call == self.calls:
             raise RuntimeError("write failed")
@@ -64,6 +64,17 @@ class _Destination:
         for n, row_id in enumerate(kwargs["ids"]):
             row = (kwargs["documents"][n], kwargs["metadatas"][n], kwargs["embeddings"][n])
             self.store.setdefault(row_id, row)
+
+
+def _Destination(events, fail_on_call=None):
+    """The collection the code under test writes to: ``add`` is wired to the recording state, kept on ``.state``."""
+    state = _DestinationState(events, fail_on_call)
+    dst = MagicMock()
+    dst.state = state
+    dst.store, dst.added = state.store, state.added
+    dst.get = AsyncMock(side_effect=state.get)
+    dst.add = AsyncMock(side_effect=state.write)
+    return dst
 
 
 def _kb(src, dst, events):
@@ -100,6 +111,7 @@ async def test_archive_of_a_source_bigger_than_one_page_copies_everything_then_d
     assert _rows(dst) == [(f"d{i}", f"t{i}", {"n": i}, [float(i)]) for i in range(TOTAL)]
     assert [c["offset"] for c in src.calls] == [0, 2, 4]
     assert all(c["limit"] == 2 for c in src.calls)
+    assert dst.add.await_count == 3
     assert events == ["add", "add", "add", "delete"], "the delete comes after the last page, never before"
 
 
@@ -155,7 +167,7 @@ async def test_a_retry_after_a_mid_copy_failure_adds_only_the_missing_rows():
     with pytest.raises(RuntimeError, match="Failed to merge"):
         await _merge(kb)
     assert _added_ids(dst) == ["d0", "d1"], "page one landed before the failure"
-    dst.fail_on_call = None
+    dst.state.fail_on_call = None
     await _merge(kb)
     assert _added_ids(dst) == ["d0", "d1", "d2", "d3", "d4"], "the retry re-added nothing already copied"
     assert sorted(dst.store) == [f"d{i}" for i in range(TOTAL)]

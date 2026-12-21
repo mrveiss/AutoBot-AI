@@ -47,8 +47,9 @@ class TestRegistrationRejectsGetters:
             register_singleton_probe("toy", get)
 
     def test_the_async_getter_keyword_is_gone(self):
+        get = lazy_singleton(object)
         with pytest.raises(TypeError):
-            probe_singleton("toy", lazy_singleton(object).peek, async_getter=True)
+            probe_singleton("toy", get.peek, async_getter=True)
 
 
 class TestProbeStates:
