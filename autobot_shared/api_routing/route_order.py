@@ -326,30 +326,73 @@ def _mount_entry(order: RouteOrder, registry: str, head: ast.expr, attr: str, pr
     return order.mount(key, f"/api{prefix}")
 
 
+def _app_mounts(tree: ast.AST) -> List[ast.Call]:
+    """Calls in *tree* that mount a plain name on ``app``, or hand ``app`` to a mount helper, by line."""
+    calls = []
+    for n in ast.walk(tree):
+        if not (isinstance(n, ast.Call) and n.args):
+            continue
+        mounts = (
+            isinstance(n.func, ast.Attribute)
+            and n.func.attr == "include_router"
+            and isinstance(n.func.value, ast.Name)
+            and n.func.value.id == "app"
+            and isinstance(n.args[0], ast.Name)
+        )
+        helper = isinstance(n.func, ast.Name) and isinstance(n.args[0], ast.Name) and n.args[0].id == "app"
+        if mounts or helper:
+            calls.append(n)
+    return sorted(calls, key=lambda c: c.lineno)
+
+
+def _helper_mounts(order: RouteOrder, name: str) -> List[Tuple[Key, str]]:
+    """What a mount helper imported into ``main`` mounts, in its own line order: ``(router key, prefix)``.
+
+    The helper takes the app as its first parameter and includes plain imported names on it with a literal prefix
+    (``api/node_service_mounts.py``). A call that is not such a helper (``setup(app)``) mounts nothing; a mount inside
+    one that cannot be resolved is reported as unresolved, never read as empty.
+    """
+    mod = order.load("main")
+    target = mod.imports.get(name) if mod else None
+    if target is None:
+        return []
+    module, func = target
+    path = order.module_file(module)
+    if path is None:
+        return []
+    fn = next(
+        (n for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if getattr(n, "name", "") == func), None
+    )
+    if not isinstance(fn, ast.FunctionDef) or not fn.args.args:
+        return []
+    param, found = fn.args.args[0].arg, []
+    for call in _app_mounts(fn):
+        if isinstance(call.func, ast.Attribute) and call.func.value.id == param:  # type: ignore[attr-defined]
+            key = order.canon(module, call.args[0].id)  # type: ignore[attr-defined]
+            if key is None:
+                order.unresolved.append(f"{module}:{call.lineno} include_router unresolved")
+                continue
+            found.append((key, _const_str(_kwarg(call, "prefix")) or ""))
+    return found
+
+
 def slm_routes(order: RouteOrder) -> List[OrderedRoute]:
-    """The SLM app's routes, in ``main.py``'s ``app.include_router`` order."""
+    """The SLM app's routes, in ``main.py``'s ``app.include_router`` order (a mount helper expands in place)."""
     path = order.module_file("main")
     if path is None:
         order.unresolved.append("main: missing")
         return []
-    calls = [
-        n
-        for n in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-        if isinstance(n, ast.Call)
-        and isinstance(n.func, ast.Attribute)
-        and n.func.attr == "include_router"
-        and isinstance(n.func.value, ast.Name)
-        and n.func.value.id == "app"
-        and n.args
-        and isinstance(n.args[0], ast.Name)
-    ]
     out: List[OrderedRoute] = []
-    for call in sorted(calls, key=lambda c: c.lineno):
-        key = order.canon("main", call.args[0].id)  # type: ignore[attr-defined]
-        if key is None:
-            order.unresolved.append(f"main:{call.lineno} include_router unresolved")
-            continue
-        out.extend(order.mount(key, _const_str(_kwarg(call, "prefix")) or ""))
+    for call in _app_mounts(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(call.func, ast.Name):
+            mounts = _helper_mounts(order, call.func.id)
+        else:
+            key = order.canon("main", call.args[0].id)  # type: ignore[attr-defined]
+            mounts = [(key, _const_str(_kwarg(call, "prefix")) or "")] if key else []
+            if key is None:
+                order.unresolved.append(f"main:{call.lineno} include_router unresolved")
+        for key, prefix in mounts:
+            out.extend(order.mount(key, prefix))
     return out
 
 

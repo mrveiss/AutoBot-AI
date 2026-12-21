@@ -21,10 +21,8 @@ from api.services import read_router as services_read_router
 from api.services import router as services_router
 
 
-def mount_backend_read_routers(
-    app: FastAPI, human_gate: Sequence[Depends], agent_gate: Sequence[Depends], prefix: str = "/api"
-) -> None:
+def mount_backend_read_routers(app: FastAPI, human_gate: Sequence[Depends], agent_gate: Sequence[Depends]) -> None:
     """Mount the node-service routers: actions on *human_gate*, the key-or-session reads on *agent_gate*."""
-    app.include_router(services_router, prefix=prefix, dependencies=list(human_gate))
-    app.include_router(services_read_router, prefix=prefix, dependencies=list(agent_gate))
-    app.include_router(roles_router, prefix=prefix, dependencies=list(agent_gate))
+    app.include_router(services_router, prefix="/api", dependencies=list(human_gate))
+    app.include_router(services_read_router, prefix="/api", dependencies=list(agent_gate))
+    app.include_router(roles_router, prefix="/api", dependencies=list(agent_gate))
