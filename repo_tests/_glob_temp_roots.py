@@ -20,9 +20,23 @@ from repo_tests._nosec_b615_scan import scope_nodes
 _TEMP_DIR_ROOTS = frozenset({"tmp_path", "tmpdir", "tmp_path_factory"})
 
 
+#: Path methods and attributes whose result stays under the receiver's tree (`parent` stays under pytest's
+#: base temp dir). Anything else -- `cwd()`, `home()`, an unknown method -- may leave it, so it is not followed.
+_PATH_PRESERVING_METHODS = frozenset(
+    {"joinpath", "resolve", "absolute", "expanduser", "with_name", "with_suffix", "mktemp", "getbasetemp"}
+)
+_PATH_PRESERVING_ATTRS = frozenset({"parent", "parents"})
+
+
 def _is_literal_segment(expr: ast.expr) -> bool:
-    """A string constant: `tmp_path / "a"` stays under `tmp_path`; `tmp_path / REPO_ROOT` may not (fail closed)."""
-    return isinstance(expr, ast.Constant) and isinstance(expr.value, str)
+    """A relative string constant: `tmp_path / "a"` stays under `tmp_path`.
+
+    `tmp_path / REPO_ROOT`, an absolute `"/etc"` (pathlib replaces the left side) and a `..` segment may
+    leave the temp tree, so none of them counts as staying put (fail closed).
+    """
+    if not (isinstance(expr, ast.Constant) and isinstance(expr.value, str)):
+        return False
+    return not expr.value.startswith(("/", "~")) and ".." not in expr.value.split("/")
 
 
 def _root_name(expr: ast.expr) -> str | None:
@@ -32,12 +46,14 @@ def _root_name(expr: ast.expr) -> str | None:
     right-hand side (`tmp_path / REPO_ROOT`) replaces the left one, so it never counts as staying put.
     """
     while not isinstance(expr, ast.Name):
-        if isinstance(expr, ast.Attribute):
+        if isinstance(expr, ast.Attribute) and expr.attr in _PATH_PRESERVING_ATTRS:
             expr = expr.value
+        elif isinstance(expr, ast.Subscript) and isinstance(expr.value, ast.Attribute):
+            expr = expr.value  # `tmp_path.parents[0]`: the attribute is checked on the next turn
         elif isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Div) and _is_literal_segment(expr.right):
             expr = expr.left
         elif isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute) and not expr.keywords:
-            if not all(_is_literal_segment(a) for a in expr.args):
+            if expr.func.attr not in _PATH_PRESERVING_METHODS or not all(_is_literal_segment(a) for a in expr.args):
                 return None
             expr = expr.func.value
         else:
@@ -63,7 +79,7 @@ def _is_store(node: ast.AST) -> bool:
 
 
 def _other_bound_names(node: ast.AST) -> list[str]:
-    """Names bound without a `Name` store: imports, `except ... as`, `global`/`nonlocal`, nested defs."""
+    """Names bound without a `Name` store: imports, `except ... as`, `global`/`nonlocal`, defs, `case` captures."""
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         return [(a.asname or a.name).split(".")[0] for a in node.names]
     if isinstance(node, ast.ExceptHandler) and node.name:
@@ -72,6 +88,10 @@ def _other_bound_names(node: ast.AST) -> list[str]:
         return list(node.names)
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         return [node.name]
+    if isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+        return [node.name]
+    if isinstance(node, ast.MatchMapping) and node.rest:
+        return [node.rest]
     return []
 
 

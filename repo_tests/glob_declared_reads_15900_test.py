@@ -553,6 +553,13 @@ def test_a_repo_glob_beside_a_temporary_directory_is_still_a_declaration() -> No
         ),
         ("an absolute right-hand side", 'def test_x(tmp_path):\n    (tmp_path / REPO_ROOT).rglob("*.yaml")\n'),
         ("a joinpath of a non-literal", 'def test_x(tmp_path):\n    tmp_path.joinpath(REPO_ROOT).rglob("*.yaml")\n'),
+        ("a method that leaves the tree", 'def test_x(tmp_path):\n    tmp_path.cwd().rglob("*.yaml")\n'),
+        ("an absolute literal segment", 'def test_x(tmp_path):\n    (tmp_path / "/etc").rglob("*.yaml")\n'),
+        ("a parent-directory segment", 'def test_x(tmp_path):\n    (tmp_path / "../..").rglob("*.yaml")\n'),
+        (
+            "a case capture rebinding the alias",
+            'def test_x(tmp_path):\n    r = tmp_path / "a"\n    match v:\n        case r:\n            r.rglob("*.yaml")\n',
+        ),
     ],
 )
 def test_a_name_that_may_not_be_temp_rooted_still_declares(label: str, source: str) -> None:
