@@ -194,6 +194,7 @@
       "copy": "Copy message",
       "delete": "Delete message",
       "saveAsDocument": "Save as document",
+      "toolOutputToggle": "Show tool output ({count} characters)",
       "tokens": "{count} tokens",
       "thinking": {
         "badge": "🧠 Extended thinking ({count} tokens)",

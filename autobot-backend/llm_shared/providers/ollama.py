@@ -108,7 +108,7 @@ class OllamaRequestExecutor:
             "seed": 42,
             "temperature": request.temperature,  # Ollama /api/chat reads it from options only
             "top_k": self.settings.top_k,
-            "top_p": self.settings.top_p,
+            "top_p": self.settings.top_p if request.top_p is None else request.top_p,  # a supplied one wins (#23428)
             "repeat_penalty": self.settings.repeat_penalty,
             "num_ctx": self.settings.num_ctx,
         }

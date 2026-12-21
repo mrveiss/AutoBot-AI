@@ -30,17 +30,18 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.fixtures.paged_collection import PagedCollection
+
 # ---------------------------------------------------------------------------
 # Shared helpers
 # ---------------------------------------------------------------------------
 
 
 def _make_chroma_collection(ids=None, metas=None):
-    """Return a minimal ChromaDB collection AsyncMock."""
+    """Return a paged-contract ChromaDB collection: limit/offset asserted on every get (#23426)."""
     ids = ids or []
     metas = metas or [{} for _ in ids]
-    col = AsyncMock()
-    col.get = AsyncMock(return_value={"ids": ids, "metadatas": metas})
+    col = PagedCollection(list(zip(ids, metas, [""] * len(ids))), is_async=True, filter_where=False)
     col.update = AsyncMock()
     return col
 
@@ -430,16 +431,12 @@ def _make_kb_collection(owner_ids=None, user_ids=None):
 
     col = AsyncMock()
 
-    async def _get(where=None, include=None, **_kw):
+    async def _get(where=None, include=None, limit=None, offset=None, **_kw):
+        assert limit is not None and offset is not None, "unbounded read"
         field, value = next(iter(where.items())) if where else (None, None)
-        op_value = value.get("$eq") if isinstance(value, dict) else value
-        matched_ids = []
-        matched_metas = []
-        for rid, meta in records:
-            if field and meta.get(field) == op_value:
-                matched_ids.append(rid)
-                matched_metas.append(dict(meta))
-        return {"ids": matched_ids, "metadatas": matched_metas}
+        want = value.get("$eq") if isinstance(value, dict) else value
+        hits = [(rid, dict(m)) for rid, m in records if field and m.get(field) == want][offset : offset + limit]
+        return {"ids": [rid for rid, _ in hits], "metadatas": [m for _, m in hits]}
 
     col.get = AsyncMock(side_effect=_get)
     col.update = AsyncMock()

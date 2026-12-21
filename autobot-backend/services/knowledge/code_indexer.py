@@ -27,7 +27,7 @@ Supported languages: Python, JavaScript/TypeScript.
 import asyncio
 import hashlib
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -62,6 +62,8 @@ from services.knowledge.code_index_versioning import (  # noqa: F401  (EXTRACTOR
     installed_grammar_versions,
 )
 from services.knowledge.index_cache_paths import code_index_hashes
+from utils.chroma_paging import METADATA_PAGE_SIZE as PAGE
+from utils.chroma_paging import collect_ids_with, count_ids, fold_pages, tally_flagged
 from utils.file_categorization import (
     ALL_CODE_EXTENSIONS,
     JS_EXTENSIONS,
@@ -820,19 +822,19 @@ class CodeIndexer:
         with numbers this run could not verify.
         """
         try:
-            node_ids = await self._read(
-                where=graph_where(self._source_id, {"record_type": {"$eq": "node"}}), include=[]
-            )
-            edge_records = await self._read(
-                where=graph_where(self._source_id, {"record_type": {"$eq": "edge"}}),
-                include=["metadatas"],
-            )
+            nodes = await self._fold_graph("node", [], count_ids, 0)
+            edges, resolved = await self._fold_graph("edge", ["metadatas"], tally_flagged("resolved"), (0, 0))
         except Exception as exc:
             logger.warning("code_indexer: could not count graph records: %s (#13508)", exc)
             return None
-        edge_metadatas = (edge_records or {}).get("metadatas") or []
-        resolved = sum(1 for m in edge_metadatas if isinstance(m, dict) and str(m.get("resolved")).lower() == "true")
-        return len((node_ids or {}).get("ids") or []), len(edge_metadatas), resolved
+        return nodes, edges, resolved
+
+    def _fold_graph(
+        self, record_type: str, include: list[str], fold: Callable[[Any, Mapping[str, Any]], Any], initial: Any
+    ) -> Awaitable[Any]:
+        """Fold this source's ``record_type`` records page by page (#23426): no whole-collection read."""
+        where = graph_where(self._source_id, {"record_type": {"$eq": record_type}})
+        return fold_pages(self._read, page_size=PAGE, fold=fold, initial=initial, where=where, include=include)
 
     @staticmethod
     async def _collect_source_files(root_dir: str) -> "tuple[list[Path], list[Path]]":
@@ -883,13 +885,11 @@ class CodeIndexer:
         ``source_id`` and are not seeded; the client-side ``node_kind`` filter keeps edge documents out.
         """
         try:
-            existing = await self._read(
-                where=graph_where(self._source_id, {"source": {"$eq": "autobot_code"}}),
-                include=["metadatas"],
+            where = graph_where(self._source_id, {"source": {"$eq": "autobot_code"}})
+            fold = collect_ids_with("node_kind")
+            return await fold_pages(
+                self._read, page_size=PAGE, fold=fold, initial=set(), where=where, include=["metadatas"]
             )
-            ids = existing.get("ids") or []
-            metadatas = existing.get("metadatas") or []
-            return {nid for nid, meta in zip(ids, metadatas) if meta and meta.get("node_kind")}
         except Exception as e:
             logger.warning("Could not seed known code-graph node ids from collection: %s", e)
             return set()

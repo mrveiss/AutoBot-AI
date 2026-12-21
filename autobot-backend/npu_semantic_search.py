@@ -30,6 +30,7 @@ from autobot_shared.embedding_model import EmbeddingUnavailableError, raise_if_e
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.singleton_factory import async_lazy_singleton
 from autobot_shared.ssot_config import config
 from config import config_manager as cfg
 
@@ -275,13 +276,13 @@ class NPUSemanticSearch:
     async def _initialize_hybrid_search(self):
         """Issue #387: Initialize GPU-accelerated hybrid vector search."""
         try:
-            config = VectorSearchConfig(
+            vcfg = VectorSearchConfig(
                 embedding_dim=384,  # sentence-transformers default
                 use_gpu=True,
                 index_path="data/faiss_index",
             )
 
-            self.hybrid_search = await get_hybrid_vector_search(chromadb_client=self.chroma_client, config=config)
+            self.hybrid_search = await get_hybrid_vector_search(chromadb_client=self.chroma_client, config=vcfg)
 
             stats = self.hybrid_search.get_stats()
             backend = stats.get("faiss_index", {}).get("backend", "unknown")
@@ -953,55 +954,52 @@ class NPUSemanticSearch:
             "faiss_gpu_available": faiss_gpu_available(),
         }
 
+    def _get_or_create_collection(self, modality: str, collection_name: str, base_hnsw: Dict[str, Any]):
+        """Blocking Chroma get-or-create for one modality (run off the event loop)."""
+        try:
+            collection = self.chroma_client.get_collection(name=collection_name)
+            logger.info(f"✅ Loaded existing ChromaDB collection: {collection_name}")
+            return collection
+        except ValueError:
+            pass
+        # Create new collection if it doesn't exist
+        col_meta: Dict[str, Any] = {
+            "modality": modality,
+            "description": f"AutoBot {modality} embeddings",
+            **base_hnsw,
+        }
+        try:
+            collection = self.chroma_client.create_collection(name=collection_name, metadata=col_meta)
+        except Exception:
+            # Quantization key rejected by this ChromaDB version — retry without it.
+            fallback_meta = {k: v for k, v in col_meta.items() if k != "hnsw:quantization_type"}
+            collection = self.chroma_client.create_collection(name=collection_name, metadata=fallback_meta)
+        logger.info(f"✅ Created new ChromaDB collection: {collection_name}")
+        return collection
+
+    def _open_chroma_collections(self) -> None:
+        """Blocking Chroma client + collection setup (#23426: run via ``asyncio.to_thread``)."""
+        self.chroma_client = get_default_client(
+            db_path=str(self.chroma_db_path),
+            allow_reset=True,
+            anonymized_telemetry=False,
+        )
+        # Issue #8155: build collection metadata with hnsw:space + optional SQ8.
+        _quantization_type: str = config.misc.hnsw_quantization_type
+        _base_hnsw: Dict[str, Any] = {"hnsw:space": "cosine"}
+        if _quantization_type:
+            _base_hnsw["hnsw:quantization_type"] = _quantization_type
+        for modality, collection_name in self.collection_names.items():
+            self.collections[modality] = self._get_or_create_collection(modality, collection_name, _base_hnsw)
+
     async def _initialize_chromadb(self):
-        """Initialize ChromaDB client and multi-modal collections."""
+        """Initialize ChromaDB client and multi-modal collections (off the event loop, #23426)."""
         if not CHROMADB_AVAILABLE:
             logger.warning("ChromaDB not available. Multi-modal storage disabled.")
             return
 
         try:
-            # Initialize ChromaDB client using shared utility function
-            self.chroma_client = get_default_client(
-                db_path=str(self.chroma_db_path),
-                allow_reset=True,
-                anonymized_telemetry=False,
-            )
-
-            # Issue #8155: build collection metadata with hnsw:space + optional SQ8.
-            _quantization_type: str = config.misc.hnsw_quantization_type
-            _base_hnsw: Dict[str, Any] = {"hnsw:space": "cosine"}
-            if _quantization_type:
-                _base_hnsw["hnsw:quantization_type"] = _quantization_type
-
-            # Initialize collections for each modality
-            for modality, collection_name in self.collection_names.items():
-                try:
-                    # Try to get existing collection
-                    collection = self.chroma_client.get_collection(name=collection_name)
-                    logger.info(f"✅ Loaded existing ChromaDB collection: {collection_name}")
-                except ValueError:
-                    # Create new collection if it doesn't exist
-                    col_meta: Dict[str, Any] = {
-                        "modality": modality,
-                        "description": f"AutoBot {modality} embeddings",
-                        **_base_hnsw,
-                    }
-                    try:
-                        collection = self.chroma_client.create_collection(
-                            name=collection_name,
-                            metadata=col_meta,
-                        )
-                    except Exception:
-                        # Quantization key rejected by this ChromaDB version — retry without it.
-                        fallback_meta = {k: v for k, v in col_meta.items() if k != "hnsw:quantization_type"}
-                        collection = self.chroma_client.create_collection(
-                            name=collection_name,
-                            metadata=fallback_meta,
-                        )
-                    logger.info(f"✅ Created new ChromaDB collection: {collection_name}")
-
-                self.collections[modality] = collection
-
+            await asyncio.to_thread(self._open_chroma_collections)
             logger.info("✅ ChromaDB multi-modal collections initialized")
 
         except Exception as e:
@@ -1477,23 +1475,15 @@ class NPUSemanticSearch:
         return optimizations
 
 
-# Global instance (thread-safe)
-import asyncio as _asyncio_lock
+async def _build_npu_search_engine() -> NPUSemanticSearch:
+    """Construct and initialise the engine; a failure caches nothing (#19156)."""
+    engine = NPUSemanticSearch()
+    await engine.initialize()
+    return engine
 
-_npu_search_engine = None
-_npu_search_engine_lock = _asyncio_lock.Lock()
 
-
-async def get_npu_search_engine() -> NPUSemanticSearch:
-    """Get the global NPU semantic search engine instance (thread-safe)."""
-    global _npu_search_engine
-    if _npu_search_engine is None:
-        async with _npu_search_engine_lock:
-            if _npu_search_engine is None:  # double-check under the lock
-                engine = NPUSemanticSearch()
-                await engine.initialize()  # a failure leaves nothing cached: next call retries (#19156)
-                _npu_search_engine = engine
-    return _npu_search_engine
+# Single-flight, cancellation-safe singleton (#23426): one shielded build task.
+get_npu_search_engine = async_lazy_singleton(_build_npu_search_engine)
 
 
 # ---------------------------------------------------------------------------

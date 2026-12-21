@@ -63,6 +63,10 @@ on:
         description: Merge base of the head with the PR's base branch; change detection and ratchets diff from it
         required: true
         type: string
+      stack_ordinal:
+        description: "A stack run: this stack's number, counted by the dispatcher (every N-th stack runs the whole suite, #23551); empty falls back to the run number"
+        required: false
+        type: string
       # #22975: "trusted" for the self-hosted pool means code WE worked on. The coordinator sets it to `true` only when
       # every pull request in this run is ours (a stack's whole PR list); empty or `false` is hosted (fail closed).
       ours:
@@ -1204,6 +1208,17 @@ jobs:
         CI_WORKER_MB: ${{ env.PYTEST_WORKER_MB }}
       run: bash scripts/ci/cgroup_memory_budget.sh
 
+    # #23551: a stack run selects the python tests its diff can reach instead of running the suite; STACK_SELECTION
+    # (env, for the two steps below) is `false` for a full run. Every N-th stack (repo variable
+    # TEST_SELECTION_FULL_EVERY, default 5) is a full run, so a selector miss turns a later stack red.
+    - name: Select the stack's tests (#23551)
+      timeout-minutes: 35
+      if: ${{ needs.changes.outputs.is_stack == 'true' }}
+      env:
+        TEST_SELECTION_FULL_EVERY: ${{ vars.TEST_SELECTION_FULL_EVERY }}
+        STACK_ORDINAL: ${{ inputs.stack_ordinal || github.run_number }}  # env, never inlined in the script (#23551)
+      run: bash scripts/ci/stack_selection.sh "$AUTOBOT_RATCHET_BASE_SHA" "$STACK_ORDINAL" "$RUNNER_TEMP/stack-selection.txt"
+
     - name: Run unit tests — backend, shared, tts-worker, repo_tests
       timeout-minutes: 35
       env:
@@ -1290,8 +1305,20 @@ jobs:
         export PYTEST_INFLIGHT_DIR="$RUNNER_TEMP/pytest-inflight/backend"
         rm -rf "$PYTEST_INFLIGHT_DIR"  # a previous job's leftovers would read as hung tests
         set +e
+        targets=(autobot-backend autobot_shared autobot-tts-worker repo_tests tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit autobot-infrastructure/shared/tests libs plugins/core-plugins)
+        if [ "${STACK_SELECTION:-false}" = "true" ]; then  # #23551: the selected tests replace the directory list; repo_tests/ always runs
+          mapfile -t selected < <(bash scripts/ci/stack_selection_targets.sh "$RUNNER_TEMP/stack-selection.txt" "${targets[@]}")
+          slm_selected=$(bash scripts/ci/stack_selection_targets.sh "$RUNNER_TEMP/stack-selection.txt" autobot-slm-backend)
+          if [ -s "$RUNNER_TEMP/stack-selection.txt" ] && [ "${#selected[@]}" -eq 0 ] && [ -z "$slm_selected" ]; then
+            # tests were selected but none sits under a directory this job collects: that is no selection, run it all
+            echo "::warning::stack selection chose tests outside every collected directory: running the whole suite (#23551)"
+            echo "STACK_SELECTION=false" >> "$GITHUB_ENV"
+          else
+            targets=(repo_tests "${selected[@]}")
+          fi
+        fi
         python -m pytest \
-          autobot-backend autobot_shared autobot-tts-worker repo_tests tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit autobot-infrastructure/shared/tests libs plugins/core-plugins \
+          "${targets[@]}" \
           -n "${XDIST_WORKERS:-auto}" --dist loadscope \
           -p repo_tests.stable_shard -p repo_tests.inflight_test_watch \
           --shard-splits ${{ strategy.job-total }} --shard-group ${{ matrix.shard }} \
@@ -1349,8 +1376,16 @@ jobs:
         export PYTEST_INFLIGHT_DIR="$RUNNER_TEMP/pytest-inflight/slm"  # #23190
         rm -rf "$PYTEST_INFLIGHT_DIR"
         set +e
+        targets=(autobot-slm-backend)
+        if [ "${STACK_SELECTION:-false}" = "true" ]; then  # #23551: the selected SLM tests replace the directory
+          mapfile -t targets < <(bash scripts/ci/stack_selection_targets.sh "$RUNNER_TEMP/stack-selection.txt" autobot-slm-backend)
+          if [ "${#targets[@]}" -eq 0 ]; then
+            echo "::notice::stack selection chose no autobot-slm-backend tests (#23551)"
+            exit 0
+          fi
+        fi
         "$SLM_PYTHON" -m pytest \
-          autobot-slm-backend \
+          "${targets[@]}" \
           -n "${XDIST_WORKERS:-auto}" --dist loadscope \
           -p repo_tests.stable_shard -p repo_tests.inflight_test_watch \
           --shard-splits ${{ strategy.job-total }} --shard-group ${{ matrix.shard }} \

@@ -65,6 +65,8 @@ ERR_INVALID_TOKEN = "Invalid token"  # nosec B105  # user-facing error message s
 # MODEL CONSTANTS (imported from ssot_config)
 # ============================================================================
 
+from autobot_shared import ssot_llm_sampling  # leaf module: the sampling defaults live there (#23428)
+from autobot_shared.backoff import exponential_backoff_delay  # noqa: F401 -- a not-yet-updated backend imports it here
 from autobot_shared.category_defaults import CategoryDefaults  # noqa: F401 -- split out (#19335)
 from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.paths import infrastructure_dir  # #20578
@@ -186,8 +188,8 @@ class ModelConfig:
     MODEL_SIZE_MODERATE_THRESHOLD_MB: int = 3000
 
     # Generation parameters
-    DEFAULT_TEMPERATURE: float = 0.7
-    DEFAULT_TOP_P: float = 0.9
+    DEFAULT_TEMPERATURE: float = ssot_llm_sampling.DEFAULT_TEMPERATURE  # env: config.llm_temperature (#23428)
+    DEFAULT_TOP_P: float = ssot_llm_sampling.DEFAULT_TOP_P  # env: config.llm_top_p (#23428)
     DEFAULT_TOP_K: int = 40
     DEFAULT_REPEAT_PENALTY: float = 1.1
     DEFAULT_MAX_TOKENS: int = 2048
@@ -594,11 +596,6 @@ class TimingConstants:
     ERROR_RECOVERY_LONG_DELAY = 30.0
     SERVICE_STARTUP_DELAY = 2.0
     KB_INIT_DELAY = 3.0
-
-
-def exponential_backoff_delay(attempt: int, base: float = 2.0, cap: float = 60.0) -> float:
-    """Return capped exponential backoff delay in seconds."""
-    return min(base**attempt, cap)
 
 
 class RetryConfig:

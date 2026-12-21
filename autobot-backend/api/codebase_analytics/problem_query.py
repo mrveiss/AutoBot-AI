@@ -5,7 +5,9 @@
 """How `/problems` narrows what it reads (#20493)."""
 
 from enum import Enum
-from typing import Dict, List
+from typing import Any, Dict, List
+
+from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages
 
 FILE_CATEGORY_FIELD = "file_category"
 
@@ -43,3 +45,10 @@ def select_category(problems: List[Dict], category: str | None) -> List[Dict]:
     if not category or category == ProblemCategory.ALL.value:
         return problems
     return [p for p in problems if p.get(FILE_CATEGORY_FIELD, "code") == category]
+
+
+async def source_problem_metadatas(collection: Any, source_id: str) -> List[Dict]:
+    """Every problem row's metadata for ONE source, read a page at a time (#23426)."""
+    where = problem_where(source_id, None, None)
+    pages = iter_collection_pages(collection.get, page_size=METADATA_PAGE_SIZE, where=where, include=["metadatas"])
+    return [meta async for page in pages for meta in page.get("metadatas") or []]

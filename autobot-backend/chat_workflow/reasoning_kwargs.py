@@ -17,6 +17,7 @@ from autobot_shared.logging_manager import get_logger
 from chat_workflow.vision_capability import resolve_model_supports_thinking
 from llm_shared.providers.anthropic_request import thinking_request_kwargs
 from llm_shared.providers.reasoning_effort import map_effort_to_provider_params
+from llm_shared.types import LLMType
 
 logger = get_logger(__name__)
 
@@ -60,6 +61,15 @@ def hosted_request_extras(effort: str | None, thinking_enabled: bool, budget_tok
     if effort and effort != "auto":
         return {"metadata": {"api_kwargs": {"reasoning_effort": effort}}}
     return {}
+
+
+def chat_turn_request_kwargs(effort: str | None, thinking_enabled: bool, budget_tokens: int) -> Dict[str, Any]:
+    """The kwargs every user chat turn (``/api/chat``, ``/api/chat/stream``) passes to ``LLMService``.
+
+    The CHAT tier, as the GUI workflow path uses (``llm_failover``), so ``AUTOBOT_LLM_TEMPERATURE`` and the CHAT
+    max_tokens/top_p reach every chat route instead of the GENERAL fallback (#23428), plus the hosted extras.
+    """
+    return {"llm_type": LLMType.CHAT, **hosted_request_extras(effort, thinking_enabled, budget_tokens)}
 
 
 def _thinking_kwargs(model: str, budget_tokens: int) -> Dict[str, Any]:

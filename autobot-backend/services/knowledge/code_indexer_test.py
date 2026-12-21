@@ -482,8 +482,13 @@ class _FakeCollection:
         """ChromaDB's update: rewrites ids already stored and silently drops unknown ones (#22985 late pass)."""
         self._records.update({i: m for i, m in zip(ids, metadatas) if i in self._records})
 
-    def get(self, where: dict | None = None, include: list[str] | None = None) -> dict:
+    def get(
+        self, where: dict | None = None, include: list[str] | None = None, limit: int | None = None, offset: int = 0
+    ) -> dict:
+        """Paged ``get`` (#23426): refuses a ``where`` read without ``limit``, slices by ``offset``/``limit``."""
+        assert limit is not None, "unbounded collection.get"
         matched = [(nid, meta) for nid, meta in self._records.items() if _fake_where_matches(meta, where)]
+        matched = matched[offset : offset + limit]
         return {"ids": [nid for nid, _ in matched], "metadatas": [meta for _, meta in matched]}
 
 
