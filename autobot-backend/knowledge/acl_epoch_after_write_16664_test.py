@@ -34,7 +34,8 @@ async def test_the_async_bump_sets_a_fresh_token_and_fails_loudly():
 
 
 def _kb_with_one_owned_record(events: list) -> AsyncMock:
-    async def _get(where, include):
+    async def _get(where, include, limit, offset):  # #23426: every where read is paged (limit + offset)
+        assert limit > 0 and offset == 0, "a one-record collection is read as one page"
         field = next(iter(where))
         return {"ids": ["f1"], "metadatas": [{field: "user-A"}]} if field == "owner_id" else {"ids": []}
 

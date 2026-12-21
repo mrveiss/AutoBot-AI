@@ -36,6 +36,7 @@ async def test_archive_collection_omits_embeddings_when_none():
 
     archived_col = AsyncMock()
     archived_col.add = AsyncMock()
+    archived_col.get = AsyncMock(return_value={"ids": []})
 
     async_chroma_client = AsyncMock()
     async_chroma_client.get_collection = AsyncMock(return_value=original_col)

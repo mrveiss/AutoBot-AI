@@ -29,6 +29,7 @@ from fastapi import Request
 from pydantic import BaseModel
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import is_peek, peek_last_error
 
 logger = get_logger(__name__)
 
@@ -242,7 +243,7 @@ def _restore_probes_for_testing(previous: dict[str, ProbeFn]) -> None:
 # Inspecting the 38 probes registered after #6903 showed three patterns
 # accounting for ~40% of all probe bodies:
 #
-#   1. **singleton-resolve** — call a getter, ok if it returns non-None
+#   1. **singleton-resolve** — peek (never build) a singleton, ok if built
 #   2. **redis-ping**       — async-ping a named Redis database
 #   3. **app-state-attr**   — verify ``request.app.state.X`` is initialized
 #
@@ -250,58 +251,87 @@ def _restore_probes_for_testing(previous: dict[str, ProbeFn]) -> None:
 # ``register_health_probe(name)``; the ``register_*_probe`` convenience
 # wrappers do both in one line:
 #
-#   register_singleton_probe("vision", get_screen_analyzer)
+#   register_singleton_probe("vision", get_screen_analyzer.peek)
 #   register_redis_probe("redis", database="main")
 #   register_app_state_probe("memory", "memory_graph")
 #
 # Probes that need richer logic stay hand-written.
 
 
+def _require_peek(probe_name: str, peek: Callable) -> None:
+    """Reject anything that is not a marked, non-building, synchronous peek (#23426).
+
+    A health probe runs under a 2 s ``wait_for`` that cancels the waiter and
+    not the work, so a probe that BUILDS a singleton (a lazy getter) restarts
+    the build on every poll.  Probes read state only.
+    """
+    if inspect.iscoroutinefunction(peek) or not is_peek(peek):
+        raise TypeError(
+            f"probe_singleton({probe_name!r}): pass `<getter>.peek` or "
+            f"`peek_module_slot(...)` (a marked, non-building peek), not a getter — "
+            f"a probe must never build the singleton. See #23426."
+        )
+
+
+def _unbuilt_health(probe_name: str, peek: Callable, data: dict | None) -> ComponentHealth:
+    """Health for a peek that returned ``None``: ``degraded`` after a failed build, else ``idle``."""
+    failed = peek_last_error(peek)
+    if failed:
+        return ComponentHealth(
+            name=probe_name,
+            status="degraded",
+            detail=f"last build failed: {failed}",
+            data=data,
+        )
+    return ComponentHealth(name=probe_name, status="idle", detail="not yet initialised", data=data)
+
+
 def probe_singleton(
     probe_name: str,
-    getter: Callable,
+    peek: Callable,
     *,
-    async_getter: bool = False,
     data_callback: Callable[[Any], dict] | None = None,
 ) -> ProbeFn:
-    """Build a probe that resolves a singleton via ``getter`` and reports ok if non-None.
+    """Build a probe that reads a singleton via ``peek`` and reports ok if built.
 
-    Use ``async_getter=True`` when the getter is an async function that needs
-    to be awaited (e.g. ``get_async_redis_client`` style factories).
+    ``peek`` MUST be a marked non-building peek (``get_x.peek`` from
+    ``autobot_shared.singleton_factory`` or ``peek_module_slot(...)``); anything
+    else raises ``TypeError`` at registration (#23426).  ``None`` means the
+    singleton was never built: ``idle`` (excluded from the rollup, #12459), or
+    ``degraded`` with the error class only when the last build failed.
 
-    ``data_callback(instance)`` is called with the resolved instance (or
-    ``None`` on failure) and its return value is attached as ``data`` on the
+    ``data_callback(instance)`` is called with the instance (or ``None`` when
+    it is not built) and its return value is attached as ``data`` on the
     ``ComponentHealth`` — use this instead of hand-writing the probe when you
     need module-specific fields in ``probes[name].data`` (#6914).
     """
+    _require_peek(probe_name, peek)
 
     async def _probe(request: Request | None = None) -> ComponentHealth:
         try:
-            instance = await getter() if async_getter else getter()
+            instance = peek()
             if instance is None:
-                return ComponentHealth(
-                    name=probe_name,
-                    status="down",
-                    detail="singleton returned None",
-                    data=data_callback(None) if data_callback else None,
-                )
+                return _unbuilt_health(probe_name, peek, data_callback(None) if data_callback else None)
             return ComponentHealth(
                 name=probe_name,
                 status="ok",
                 data=data_callback(instance) if data_callback else None,
             )
         except Exception as exc:
-            # Issue #10460: include the message so the cause is visible
-            # (e.g. which import/arg failed), not just the exception type.
-            reason = str(exc).strip() or "no detail"
-            return ComponentHealth(
-                name=probe_name,
-                status="down",
-                detail=f"probe error: {type(exc).__name__}: {reason[:160]}",
-                data=data_callback(None) if data_callback else None,
-            )
+            return _error_health(probe_name, exc, data_callback)
 
     return _probe
+
+
+def _error_health(probe_name: str, exc: Exception, data_callback: Callable[[Any], dict] | None) -> ComponentHealth:
+    """``down`` with the exception class only; the message stays in the log (#14126)."""
+    logger.warning("Health probe %r raised %s: %s", probe_name, type(exc).__name__, exc)
+    return ComponentHealth(
+        name=probe_name,
+        status="down",
+        detail=f"probe error: {type(exc).__name__}",
+        data=data_callback(None) if data_callback else None,
+    )
 
 
 def probe_redis_db(
@@ -394,28 +424,19 @@ def probe_app_state(
                 data=data_callback(value) if data_callback else None,
             )
         except Exception as exc:
-            # Issue #10460: include the message so the cause is visible
-            # (e.g. which import/arg failed), not just the exception type.
-            reason = str(exc).strip() or "no detail"
-            return ComponentHealth(
-                name=probe_name,
-                status="down",
-                detail=f"probe error: {type(exc).__name__}: {reason[:160]}",
-                data=data_callback(None) if data_callback else None,
-            )
+            return _error_health(probe_name, exc, data_callback)
 
     return _probe
 
 
 def register_singleton_probe(
     name: str,
-    getter: Callable,
+    peek: Callable,
     *,
-    async_getter: bool = False,
     data_callback: Callable[[Any], dict] | None = None,
 ) -> None:
-    """One-line wrapper: build + register a singleton-resolve probe."""
-    register_health_probe(name)(probe_singleton(name, getter, async_getter=async_getter, data_callback=data_callback))
+    """One-line wrapper: build + register a singleton-state probe (``peek`` only, #23426)."""
+    register_health_probe(name)(probe_singleton(name, peek, data_callback=data_callback))
 
 
 def register_redis_probe(
