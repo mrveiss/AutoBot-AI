@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -15,6 +14,7 @@ import pytest
 from agents.browser import captcha_solve_first as sf
 from agents.browser.captcha_solver import CaptchaSolverPipeline
 from research_browser_interaction import JS_CAPTCHA_PRESENT, JS_CLEAR_INTERACTION_FLAG
+from research_browser_manager import ResearchBrowserSession
 from services.captcha_human_loop import CaptchaResolutionStatus
 from testkit.captcha_page_fakes import (
     MATH_HTML,
@@ -30,10 +30,12 @@ from testkit.captcha_page_fakes import (
 SID = "s-test"
 
 
-def _session(page: MagicMock, message: str = "m") -> SimpleNamespace:
-    return SimpleNamespace(
-        session_id=SID, page=page, interaction_required=True, interaction_message=message, status="waiting_for_user"
-    )
+def _session(page: MagicMock, message: str = "m") -> ResearchBrowserSession:
+    """The real session type: ``_escalate`` holds it by weak reference, which a namespace stand-in cannot take."""
+    session = ResearchBrowserSession(SID, "conv-test")
+    session.page, session.interaction_required, session.interaction_message = page, True, message
+    session.status = "waiting_for_user"
+    return session
 
 
 @pytest.fixture
