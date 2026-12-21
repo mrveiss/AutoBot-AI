@@ -251,7 +251,12 @@ _TOOL = "from autobot_shared.tool_sdk.base import BaseTool\nclass T(BaseTool):\n
 _TOOL_ALIASED = (
     "from autobot_shared.tool_sdk import BaseTool as B\nclass T(B):\n    async def execute(self):\n        pass\n"
 )
-_TOOL_COMMIT = "from autobot_shared.tool_sdk.base import BaseTool\nclass T(BaseTool):\n    async def execute(self):\n        pass\n    async def commit(self):\n        pass\n"
+_TOOL_COMMIT = (
+    "from autobot_shared.tool_sdk.base import BaseTool\n"
+    "class T(BaseTool):\n"
+    "    async def execute(self):\n        pass\n"
+    "    async def commit(self):\n        pass\n"
+)
 _TOOL_QUALIFIED = (
     "import autobot_shared.tool_sdk.base as sdk\nclass T(sdk.BaseTool):\n    async def execute(self):\n        pass\n"
 )

@@ -86,6 +86,8 @@ def test_an_arrow_in_the_argument_does_not_close_the_generic() -> None:
         ("a union continued on the next line", "type A = components['schemas']['X']\n  | { extra: string }\n", 1),
         ("an intersection continued on the next line", "type A = components['schemas']['X']\n  & Foo\n", 1),
         ("an operator ending the line", "type A = components['schemas']['X'] |\n  { extra: string }\n", 1),
+        ("an operator then trailing blanks", "type A = components['schemas']['X'] |   \n  { extra: string }\n", 1),
+        ("a generic opened on the line", "type A = Array<\n  { extra: string }\n>\n", 1),
         (
             "a continuation that is itself traceable",
             "type A = components['schemas']['X']\n  | components['schemas']['Y']\n",

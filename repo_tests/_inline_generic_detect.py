@@ -29,10 +29,11 @@ from tools.lint._comment_syntax import code_text, strip_html_comments
 #: interfaces because the fix is different: import the generated contract instead.
 INLINE_GENERIC_RE = re.compile(r"\b\w*[aA]pi\w*\.(?:get|post|put|patch|delete|call)\s*<")
 _GENERATED_IMPORT = re.compile(r"""import\s+(?:type\s+)?\{([^}]*)\}\s+from\s+['"][^'"]*generated/api['"]""")
-#: `type A = <target>`; the target runs to the `;`, and across a newline when the line ends in `|`/`&` or the
-#: next one starts with one, so `| { extra: string }` on a continuation line is part of it (#18798 review).
+#: `type A = <target>`; the target runs to the `;`, and across a newline when the line ends in an operator or
+#: opener (`| & < , ? : { ( [`, trailing blanks allowed) or the next one starts with `|`/`&`, so a continued
+#: `| { extra: string }` is part of it and an alias is never cut short into looking traceable (#18798 review).
 _ALIAS = re.compile(
-    r"^[ \t]*(?:export\s+)?type\s+(\w+)\s*=\s*((?:[^;\n]|(?<=[|&])\n|(?<=[|&] )\n|\n(?=\s*[|&]))+)", re.MULTILINE
+    r"^[ \t]*(?:export\s+)?type\s+(\w+)\s*=\s*((?:[|&<,?:{(\[][ \t]*\n|[^;\n]|\n(?=\s*[|&]))+)", re.MULTILINE
 )
 _IDENT = re.compile(r"[A-Za-z_]\w*")
 _STRING = re.compile(r"""'[^']*'|"[^"]*"|`[^`]*`""")
