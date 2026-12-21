@@ -38,26 +38,34 @@ def service(monkeypatch):
     return svc
 
 
-async def _ask(svc, temperature):
-    return await svc.chat_optimized("agent", "hello", "s1", temperature=temperature)
+async def _ask(svc, **llm_params):
+    return await svc.chat_optimized("agent", "hello", "s1", **llm_params)
 
 
-async def test_two_requests_differing_only_in_temperature_do_not_share_a_cached_response(service):
+@pytest.mark.parametrize(
+    "first,second",
+    [
+        ({"temperature": 0.2}, {"temperature": 0.8}),
+        ({"max_tokens": 64}, {"max_tokens": 1024}),
+        ({"structured_output": False}, {"structured_output": True}),
+    ],
+    ids=["temperature", "max_tokens", "structured_output"],
+)
+async def test_requests_differing_only_in_one_keyed_field_do_not_share_a_cached_response(service, first, second):
     keys = []
     store: dict = {}
 
     def generate(**kw):
-        keys.append(kw["temperature"])
-        return repr(
-            sorted(kw.items(), key=lambda item: item[0])
-        )  # conftest stubs the real keyer; same inputs, same key
+        key = repr(sorted(kw.items(), key=lambda item: item[0]))  # conftest stubs the real keyer: same inputs, same key
+        keys.append(key)
+        return key
 
     service._response_cache.generate_cache_key = generate
     service._response_cache.get = AsyncMock(side_effect=lambda key: store.get(key))
     service._response_cache.set = AsyncMock(side_effect=lambda key, value: store.__setitem__(key, value))
 
-    low = await _ask(service, 0.2)
-    high = await _ask(service, 0.8)
+    one = await _ask(service, **first)
+    two = await _ask(service, **second)
 
-    assert keys == [0.2, 0.8]
-    assert (low.content, high.content) == ("cold answer", "other answer")
+    assert keys[0] != keys[1]
+    assert (one.content, two.content) == ("cold answer", "other answer")

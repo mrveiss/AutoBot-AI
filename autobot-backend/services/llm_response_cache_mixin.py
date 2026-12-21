@@ -143,7 +143,10 @@ class LLMResponseCacheMixin:
         return None, cache_key
 
     async def _optimized_lookup(self, request: LLMRequest, messages: List[Dict[str, str]], start_time: float) -> tuple:
-        """``chat_optimized``'s cache lookup, keyed on the temperature inference will use (#23502), not a fixed 0.7.
+        """``chat_optimized``'s cache lookup, keyed like ``chat()``.
+
+        The key carries the temperature inference will use (#23502, not a fixed 0.7), ``max_tokens`` and
+        ``structured_output``, so requests differing only in those never share a reply.
 
         A streamed request is never cached: ``(None, None)``. Otherwise ``(LLMResponse, key)`` on a hit and
         ``(None, key)`` on a miss.
@@ -157,6 +160,8 @@ class LLMResponseCacheMixin:
             request.request_id,
             start_time,
             temperature=request.temperature,
+            max_tokens=request.max_tokens,
+            structured_output=request.structured_output,
             top_p=request.top_p,
         )
 
