@@ -232,9 +232,9 @@ async def _is_live(task_id: str) -> bool:
     local = _local_tasks.get(task_id)
     if local is not None:
         return not local.done()
-    from .progress_tracker import _load_task_from_redis  # noqa: PLC0415 (progress_tracker imports this module)
+    from .progress_tracker import load_task_from_redis  # noqa: PLC0415 (progress_tracker imports this module)
 
-    state = await _load_task_from_redis(task_id)
+    state = await load_task_from_redis(task_id)
     if state is None:
         return True
     if state.get("status") in TERMINAL_STATUSES:

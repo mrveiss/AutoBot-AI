@@ -24,6 +24,7 @@ from models.schemas import SettingResponse, SettingUpdate
 from services.auth import get_current_user, require_permission
 from services.database import get_db
 from services.playbook_executor import get_playbook_executor
+from services.role_settings import upsert_setting
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/settings", tags=["settings"])
@@ -121,19 +122,6 @@ async def get_time_config(
     )
 
 
-async def _upsert_setting(db: AsyncSession, key: str, value: str, desc: str) -> None:
-    """Insert or update a setting row.
-
-    Helper for put_time_config (Issue #955).
-    """
-    result = await db.execute(select(Setting).where(Setting.key == key))
-    row = result.scalar_one_or_none()
-    if row:
-        row.value = value
-    else:
-        db.add(Setting(key=key, value=value, description=desc))
-
-
 @router.put("/time/config", response_model=TimeConfig)
 async def put_time_config(
     config: TimeConfig,
@@ -141,8 +129,8 @@ async def put_time_config(
     _: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
 ) -> TimeConfig:
     """Save NTP and timezone configuration (admin only)."""
-    await _upsert_setting(db, "time_timezone", config.timezone, "Default system timezone")
-    await _upsert_setting(
+    await upsert_setting(db, "time_timezone", config.timezone, "Default system timezone")
+    await upsert_setting(
         db,
         "time_ntp_servers",
         json.dumps(config.ntp_servers),

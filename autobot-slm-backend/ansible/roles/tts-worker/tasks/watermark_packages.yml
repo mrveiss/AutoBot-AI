@@ -1,0 +1,95 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+---
+# The AudioSeal watermark packages (#23316). A provisioning step, kept OUT of code_only.yml: the builtin
+# updater runs code_only on every update, and the update path never installs packages (#12886, #12959).
+# Two callers include it, both with the switch on:
+#   - main.yml, after the worker's own packages, so a node provisioned with the switch on has them;
+#   - playbooks/update-tts-worker-config.yml (the settings Apply), before code_only renders the switch,
+#     so a node provisioned before the watermark existed gets them in the step that turns it on.
+# The worker refuses to start with TTS_WATERMARK on and no watermark, so a node that missed both (for
+# example offline at Apply) fails loudly at start, never serving unwatermarked speech.
+
+# Versions come from the component manifest, as torch's do.
+# main.yml has read them already on the provision path; the settings Apply reads them here.
+- name: "TTS Worker | Read the watermark package requirements (#23316)"
+  ansible.builtin.include_tasks: manifest_requirements.yml
+  when:
+    - tts_watermark_enabled | bool
+    - _tts_manifest_requirements is not defined
+  tags: ['tts', 'packages']
+
+# Constrained exactly as main.yml's pip tasks are, with `-c` on the constraints file a provision staged.
+# It is not re-staged here: the shared staging task also rewrites the root requirements and
+# .python-version from the controller's checkout, which a settings Apply must not do. A node with no
+# staged constraints fails closed below and needs a full provision first.
+- name: "TTS Worker | Find the staged constraints file (#23316)"
+  ansible.builtin.stat:
+    path: "{{ autobot.base_dir }}/constraints/shared.txt"
+  register: _tts_constraints_file
+  when: tts_watermark_enabled | bool
+  tags: ['tts', 'packages']
+
+# Fail closed: an unconstrained install could move numpy or torch under the running worker.
+- name: "TTS Worker | The shared constraints must exist before installing (#23316)"
+  ansible.builtin.assert:
+    that: _tts_constraints_file.stat.exists
+    fail_msg: >-
+      {{ autobot.base_dir }}/constraints/shared.txt is missing on {{ inventory_hostname }}, so the watermark
+      packages are not installed: they must never be installed without the shared version constraints.
+      Run a full provision of the tts-worker role to stage them.
+  when: tts_watermark_enabled | bool
+  tags: ['tts', 'packages']
+
+# Into the EXISTING venv only: the Apply must not create one, so a node a provision never reached fails
+# closed here rather than getting an empty venv. The pip module creates a venv only when its
+# bin/activate is missing, so with this assert passed its `virtualenv_command` is never run.
+- name: "TTS Worker | Find the worker venv (#23316)"
+  ansible.builtin.stat:
+    path: "{{ tts_install_dir }}/venv/bin/{{ item }}"
+  loop: [activate, python]
+  register: _tts_venv_files
+  when: tts_watermark_enabled | bool
+  tags: ['tts', 'packages']
+
+# Both: `activate` is what the pip module checks before creating a venv, `python` is what it installs with.
+- name: "TTS Worker | The worker venv must exist before installing (#23316)"
+  ansible.builtin.assert:
+    that: _tts_venv_files.results | map(attribute='stat.exists') | list | min
+    fail_msg: >-
+      {{ tts_install_dir }}/venv is missing or incomplete on {{ inventory_hostname }}, so the watermark packages are
+      not installed and no venv is created for them. Run a full provision of the tts-worker role first.
+  when: tts_watermark_enabled | bool
+  tags: ['tts', 'packages']
+
+# The settings Apply never runs the python_interpreter role, so the floor interpreter's name is resolved
+# here (no install), as every other role that names it does (#20932).
+- name: "TTS Worker | Resolve the floor interpreter (.python-version, #20932)"
+  ansible.builtin.include_role:
+    name: python_interpreter
+    tasks_from: resolve
+  when: tts_watermark_enabled | bool
+  tags: ['tts', 'packages']
+
+- name: "TTS Worker | Install the watermark packages into the worker venv (#23316)"
+  ansible.builtin.pip:
+    name:
+      - "{{ _tts_manifest_requirements['audioseal'] }}"
+      - "{{ _tts_manifest_requirements['huggingface_hub'] }}"
+    virtualenv: "{{ tts_install_dir }}/venv"
+    # #16641: named so pip cannot fall back to the standalone `virtualenv` executable; never run here (the
+    # venv was asserted above). The floor interpreter, resolved above, never a literal (#20932).
+    virtualenv_command: "{{ python_interpreter_binary }} -m venv"
+    state: present
+    extra_args: >-
+      --timeout 300
+      -c {{ autobot.base_dir }}/constraints/shared.txt
+  become_user: "{{ tts_user }}"
+  environment:
+    PIP_DEFAULT_TIMEOUT: "300"
+  timeout: 900  # AudioSeal pulls omegaconf and einops; cap it like the model downloads
+  when: tts_watermark_enabled | bool
+  notify: restart tts-worker
+  tags: ['tts', 'packages']
