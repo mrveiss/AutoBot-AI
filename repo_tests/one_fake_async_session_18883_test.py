@@ -14,7 +14,8 @@ WHAT MATCHES (syntax tree only, so a comment or string naming these is not a sit
     `async def`, a plain `def`, a class-level assignment (`commit = AsyncMock()`, annotated or not)
     or an instance assignment in one of its methods (`self.commit = AsyncMock()`) -- and which does
     not extend the canonical `FakeAsyncSession` (resolved through the import of
-    `testkit.fake_async_session`, so a same-named local base does not exempt it). Also the
+    `testkit.fake_async_session`, so a same-named local base does not exempt it) or a non-session
+    `BaseTool` (imported from `autobot_shared.tool_sdk`; its `execute` is the tool hook, #22684). Also the
     three-argument `type("Name", bases, {"commit": ...})` form whose dict literal has such a key
     (a factory function returning one is judged the same way: the call is the site). A nested class
     is judged on its own body. Each is keyed `path::enclosing_function::ClassName`
@@ -56,6 +57,8 @@ CANONICAL = "autobot-backend/testkit/fake_async_session.py"
 CANONICAL_PIPELINE = "autobot-backend/testkit/fake_redis_pipeline.py"
 CANONICAL_NAME = "FakeAsyncSession"
 CANONICAL_MODULE = "testkit.fake_async_session"
+#: A tool's `execute` is the tool hook, not a session call (#22684): a base imported from here is not a session.
+NON_SESSION_BASES = {"autobot_shared.tool_sdk": "BaseTool", "autobot_shared.tool_sdk.base": "BaseTool"}
 SCAN_ROOTS = ("autobot-backend", "autobot-slm-backend")
 _SESSION_METHODS = frozenset({"commit", "refresh", "flush", "execute", "add"})
 HELPER_DIRS = frozenset({"tests", "testkit"})
@@ -101,13 +104,19 @@ def _defines_session_method(cls: ast.ClassDef) -> bool:
 
 
 def _canonical_bindings(tree: ast.AST) -> tuple[set[str], set[str]]:
-    """Names bound to the canonical class, and names bound to the canonical module, by import."""
+    """Names bound to an exempt base class, and names bound to the canonical module, by import.
+
+    Exempt base classes are the canonical fake and the non-session `NON_SESSION_BASES`, each resolved
+    through its import so a same-named local class does not exempt anything.
+    """
     module_stem = CANONICAL_MODULE.rsplit(".", 1)[-1]
     classes: set[str] = set()
     modules: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module == CANONICAL_MODULE:
             classes.update(a.asname or a.name for a in node.names if a.name == CANONICAL_NAME)
+        elif isinstance(node, ast.ImportFrom) and node.module in NON_SESSION_BASES:
+            classes.update(a.asname or a.name for a in node.names if a.name == NON_SESSION_BASES[node.module])
         elif isinstance(node, ast.ImportFrom) and node.module == CANONICAL_MODULE.rsplit(".", 1)[0]:
             modules.update(a.asname or a.name for a in node.names if a.name == module_stem)
         elif isinstance(node, ast.Import):
@@ -225,6 +234,12 @@ _LOCAL_SAME_NAME = (
 )
 _ALIASED = "from testkit.fake_async_session import FakeAsyncSession as F\nclass S(F):\n    async def commit(self):\n        pass\n"
 _QUALIFIED = "import testkit.fake_async_session as t\nclass S(t.FakeAsyncSession):\n    async def refresh(self, o):\n        pass\n"
+_TOOL = "from autobot_shared.tool_sdk.base import BaseTool\nclass T(BaseTool):\n    async def execute(self):\n        pass\n"
+_TOOL_ALIASED = (
+    "from autobot_shared.tool_sdk import BaseTool as B\nclass T(B):\n    async def execute(self):\n        pass\n"
+)
+_TOOL_LOCAL = "class BaseTool:\n    pass\nclass T(BaseTool):\n    async def execute(self):\n        pass\n"
+_PLAIN_EXECUTE = "class C:\n    async def execute(self):\n        pass\n"
 _CANONICAL_IMPORT = "from testkit.fake_async_session import FakeAsyncSession\n"
 _TYPE_FAKE = "def make():\n    return type('_S', (), {'commit': None})\n"
 _TYPE_FACTORY = "def build():\n    cls = type('_S', (), {'execute': lambda self: None})\n    return cls\n"
@@ -239,6 +254,11 @@ _FACTORY_CLASS = "def factory():\n    class _S:\n        def add(self, o): ...\n
         ("same name, two functions", _TWO_IN_ONE_FILE, [("a", "_Session"), ("b", "_Session")]),
         ("module level", _MODULE_LEVEL, [("<module>", "Fake")]),
         ("a subclass of the canonical fake", _SUBCLASS, []),
+        ("a BaseTool subclass is a tool, not a session", _TOOL, []),
+        ("an aliased BaseTool import", _TOOL_ALIASED, []),
+        ("a same-named local BaseTool is not the SDK one", _TOOL_LOCAL, [("<module>", "T")]),
+        ("a plain class with execute is still flagged", _PLAIN_EXECUTE, [("<module>", "C")]),
+        ("an unresolved lookalike base stays flagged", _PLAIN_EXECUTE.replace("C:", "C(Base):"), [("<module>", "C")]),
         ("a qualified canonical base", _QUALIFIED, []),
         ("an aliased canonical import", _ALIASED, []),
         ("a same-named local base is not the canonical one", _LOCAL_SAME_NAME, [("<module>", "S")]),
