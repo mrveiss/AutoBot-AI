@@ -10,9 +10,7 @@ Demonstrates the functionality of the awareness injection system
 
 import asyncio
 import logging
-import sys
 
-from pathlib import Path
 
 logger = logging.getLogger(__name__)
 

@@ -10,7 +10,6 @@ Migrates data from database 0 to appropriate specialized databases
 
 import logging
 import sys
-from pathlib import Path
 
 # Runs from any directory with no PYTHONPATH: put the repository root on the path for
 # `autobot_shared` (#18289).

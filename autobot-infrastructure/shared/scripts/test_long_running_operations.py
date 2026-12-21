@@ -27,9 +27,7 @@ Usage:
 import argparse
 import asyncio
 import logging
-import sys
 from datetime import datetime
-from pathlib import Path
 
 # A backend tool (#18288): it demonstrates the backend's `utils.long_running_operations_framework`.
 # Before this, `autobot_shared` was imported before any path was set, and the framework import

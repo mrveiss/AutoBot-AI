@@ -12,7 +12,6 @@ and that the configuration system is working correctly.
 import logging
 import os
 import sys
-from pathlib import Path
 
 # Configure logging for validation script
 logging.basicConfig(level=logging.INFO, format="%(message)s")

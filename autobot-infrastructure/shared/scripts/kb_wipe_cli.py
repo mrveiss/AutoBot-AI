@@ -14,8 +14,6 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import sys
-from pathlib import Path
 
 # A backend tool (#18288): it drives the backend's wipe service, so it puts the backend and the repository
 # root (for `autobot_shared`) on its own path and runs from any directory with no PYTHONPATH.

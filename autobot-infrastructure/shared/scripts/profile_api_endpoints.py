@@ -10,9 +10,7 @@ Tests the actual API endpoints for response time analysis
 
 import asyncio
 import logging
-import sys
 import time
-from pathlib import Path
 
 import requests
 

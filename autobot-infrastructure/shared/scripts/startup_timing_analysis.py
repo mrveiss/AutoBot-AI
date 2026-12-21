@@ -8,9 +8,7 @@ Detailed startup timing analysis to identify bottlenecks
 """
 
 import os
-import sys
 import time
-from pathlib import Path
 
 # #14518: the first-party imports below carried a stale ``backend.`` package
 # prefix -- no ``backend`` package exists -- and autobot-backend was never on

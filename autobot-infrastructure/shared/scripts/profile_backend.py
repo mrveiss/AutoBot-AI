@@ -13,7 +13,6 @@ import io
 import os
 import pstats
 import sys
-from pathlib import Path
 from pstats import SortKey
 
 # Add the project root to Python path

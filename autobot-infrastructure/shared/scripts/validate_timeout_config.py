@@ -12,7 +12,6 @@ Part of KB-ASYNC-014: Timeout Configuration Centralization.
 
 import logging
 import sys
-from pathlib import Path
 from typing import Any, Dict
 
 logger = logging.getLogger(__name__)

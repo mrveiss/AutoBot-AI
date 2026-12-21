@@ -12,7 +12,6 @@ Validates that all migrated consumers are pushing to Prometheus.
 import asyncio
 import logging
 import sys
-from pathlib import Path
 
 logger = logging.getLogger(__name__)
 

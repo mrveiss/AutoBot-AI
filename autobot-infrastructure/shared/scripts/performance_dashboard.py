@@ -11,7 +11,6 @@ Issue #515: CSS extracted to templates/dashboards/styles/performance_dashboard.c
 """
 
 import logging
-import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict

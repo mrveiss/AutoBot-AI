@@ -22,7 +22,6 @@ import logging
 import os
 import sys
 from datetime import datetime
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 # A backend tool (#18288): it deliberately drives backend internals. It puts the backend and the

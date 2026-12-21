@@ -11,9 +11,7 @@ Profiles AutoBot backend startup to identify bottlenecks
 import cProfile
 import os
 import pstats
-import sys
 import time
-from pathlib import Path
 
 # #14518: the first-party imports below carried a stale ``backend.`` package
 # prefix -- no ``backend`` package exists -- and autobot-backend was never on
