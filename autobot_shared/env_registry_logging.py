@@ -96,3 +96,43 @@ register_env_var(
         component="logging",
     )
 )
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LOG_ENV_PURGE_MAX_FILES",
+        type=int,
+        default=50,
+        description="Most log files one env-override log purge scans or rewrites in a pass (#23456).",
+        component="logging",
+        range=(1, None),
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LOG_ENV_PURGE_MAX_FILE_BYTES",
+        type=int,
+        default=1073741824,
+        description="A log file larger than this many bytes is skipped, and named, by the env-override purge (#23456).",
+        component="logging",
+        range=(1, None),
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LOG_ENV_PURGE_MAX_CONTINUATION",
+        type=int,
+        default=20,
+        description="Most non-record continuation lines the env-override purge drops after one matched line (#23456).",
+        component="logging",
+        range=(0, None),
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LOG_ENV_PURGE_MAX_LINE_CHARS",
+        type=int,
+        default=65536,
+        description="Most characters the env-override purge reads at once; longer lines go in chunks (#23456).",
+        component="logging",
+        range=(256, None),  # a whole line prefix fits the first chunk
+    )
+)
