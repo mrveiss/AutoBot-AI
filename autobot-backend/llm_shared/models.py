@@ -181,6 +181,14 @@ UNSET_TOP_P = 1.0
 #: What a vLLM engine gets when the request supplied no ``top_p`` (vLLM's own sampling default).
 VLLM_UNSET_TOP_P = 0.95
 
+#: vLLM accepts ``top_p`` only in (0, 1]; the OpenAI-compatible schema also accepts 0, which becomes this floor.
+VLLM_MIN_TOP_P = 1e-5
+
+
+def vllm_top_p(value: float) -> float:
+    """*value* as a ``top_p`` vLLM accepts: anything at or below 0 is raised to :data:`VLLM_MIN_TOP_P`."""
+    return max(value, VLLM_MIN_TOP_P)
+
 
 @dataclass
 class LLMRequest:

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import pytest
 
-from llm_shared.models import VLLM_UNSET_TOP_P, LLMRequest
+from llm_shared.models import VLLM_MIN_TOP_P, VLLM_UNSET_TOP_P, LLMRequest
 from llm_shared.providers.anthropic import AnthropicProvider
 from llm_shared.providers.custom_openai import CustomOpenAIProvider
 from llm_shared.providers.groq import GroqProvider
@@ -194,6 +194,14 @@ class TestVLLM:
         kwargs = VLLMBaseProvider._inference_kwargs(req)
 
         assert (kwargs["temperature"], kwargs["top_p"]) == (0.9, 0.5)
+
+    def test_a_zero_top_p_from_the_request_or_api_kwargs_is_raised_to_the_minimum(self):
+        req = _request()
+        req.top_p = 0
+        assert VLLMBaseProvider._inference_kwargs(req)["top_p"] == VLLM_MIN_TOP_P > 0
+        req.top_p = 0.5
+        req.metadata["api_kwargs"] = {"top_p": 0}
+        assert VLLMBaseProvider._inference_kwargs(req)["top_p"] == VLLM_MIN_TOP_P
 
     def test_no_guided_json_without_a_schema(self):
         assert "guided_json" not in VLLMBaseProvider._inference_kwargs(_request())

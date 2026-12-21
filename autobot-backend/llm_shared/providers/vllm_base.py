@@ -16,7 +16,7 @@ import asyncio
 from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
-from llm_shared.models import VLLM_UNSET_TOP_P, LLMRequest, LLMResponse
+from llm_shared.models import VLLM_UNSET_TOP_P, LLMRequest, LLMResponse, vllm_top_p
 from llm_shared.structured_output import StructuredOutputMode, guided_json_schema
 from llm_shared.types import ProviderType
 
@@ -133,7 +133,7 @@ class VLLMBaseProvider(BaseProvider):
         kwargs: Dict[str, Any] = {
             "temperature": api_kwargs.get("temperature", request.temperature),
             "max_tokens": api_kwargs.get("max_tokens", 512),
-            "top_p": api_kwargs.get("top_p", request_top_p),
+            "top_p": vllm_top_p(api_kwargs.get("top_p", request_top_p)),
             "top_k": api_kwargs.get("top_k", -1),
             "frequency_penalty": api_kwargs.get("frequency_penalty", 0.0),
             "presence_penalty": api_kwargs.get("presence_penalty", 0.0),
