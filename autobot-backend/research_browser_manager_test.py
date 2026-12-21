@@ -24,13 +24,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from agents.browser import captcha_solve_first as sf
-from agents.browser.captcha_test_support import (
+from research_browser_manager import ResearchBrowserManager, ResearchBrowserSession
+from testkit.captcha_page_fakes import (
     TEXT_HTML,
     cancel_escalations,
     install_production_loop,
     wait_until,
 )
-from research_browser_manager import ResearchBrowserManager, ResearchBrowserSession
 
 # ---------------------------------------------------------------------------
 # Helpers

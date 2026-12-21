@@ -33,7 +33,7 @@ import pytest
 # chain only needs
 # agent_loop.think_tool / agent_loop.types, which the conftest already real-loads.
 # ---------------------------------------------------------------------------
-_CONFTEST_STUB_NAMES: tuple = ("orchestration.causal_error_analyzer", "agent_loop.think_tool")
+_CONFTEST_STUB_NAMES: tuple = ("orchestration.causal_error_analyzer",)
 _SAVED_STUBS: dict[str, object] = {name: sys.modules[name] for name in _CONFTEST_STUB_NAMES if name in sys.modules}
 for _name in _SAVED_STUBS:
     sys.modules.pop(_name, None)
@@ -69,6 +69,15 @@ from reasoning.causal_reasoning import (
     CausalReasoningContext,
     build_causal_reasoning_prompt,
 )
+
+
+def test_think_tool_is_the_real_class_not_a_conftest_stand_in():
+    """The conftest real-loads ``agent_loop.think_tool``; if that load ever falls back to its
+    stub, the ThinkTool tests below would assert over a MagicMock. Fail loudly instead (#23531).
+    Nothing here touches ``sys.modules``, so the leak guard sees no replaced key."""
+    assert isinstance(ThinkTool, type), f"ThinkTool is {type(ThinkTool).__name__}, a conftest stand-in"
+    assert ThinkTool.__module__ == "agent_loop.think_tool"
+
 
 # =============================================================================
 # Unit Tests for Think Tool CAUSAL_ANALYSIS

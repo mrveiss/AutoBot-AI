@@ -14,7 +14,9 @@ import pytest
 
 from agents.browser import captcha_solve_first as sf
 from agents.browser.captcha_solver import CaptchaSolverPipeline
-from agents.browser.captcha_test_support import (
+from research_browser_interaction import JS_CAPTCHA_PRESENT, JS_CLEAR_INTERACTION_FLAG
+from services.captcha_human_loop import CaptchaResolutionStatus
+from testkit.captcha_page_fakes import (
     MATH_HTML,
     PAGE_URL,
     TEXT_HTML,
@@ -24,8 +26,6 @@ from agents.browser.captcha_test_support import (
     make_page,
     wait_until,
 )
-from research_browser_interaction import JS_CAPTCHA_PRESENT, JS_CLEAR_INTERACTION_FLAG
-from services.captcha_human_loop import CaptchaResolutionStatus
 
 SID = "s-test"
 
