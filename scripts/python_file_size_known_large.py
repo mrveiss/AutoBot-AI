@@ -145,7 +145,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/chat_history/session.py": 758,
     "autobot-backend/chat_workflow/graph.py": 1287,  # #19715; #21023
     "autobot-backend/chat_workflow/llm_handler.py": 1139,  # #20852: model reaches the refresh
-    "autobot-backend/chat_workflow/manager.py": 3683,  # #17273: turn_control; #19753: reasoning_kwargs
+    "autobot-backend/chat_workflow/manager.py": 3675,  # #17273: turn_control; #19753: reasoning_kwargs
     "autobot-backend/chat_workflow/tool_handler.py": 3479,  # #11542 dispatch merge + #14068 mirror + #19950
     "autobot-backend/chat_workflow/wired_hooks_test.py": 653,
     "autobot-backend/chat_workflow/workflow_plan_approval_test.py": 624,

@@ -42,7 +42,15 @@ class TestMemoryAndCacheDefaultsRestored13264:
         from autobot_shared.ssot_config import MiscConfig
 
         with patch.dict(os.environ, {}, clear=True):
-            assert MiscConfig(_env_file=None).chat_timeout == 30
+            assert MiscConfig(_env_file=None).chat_timeout == 120  # TimeoutConfig.llm_long default (#23503)
+
+    def test_chat_timeout_follows_llm_long_and_env_override(self) -> None:
+        from autobot_shared.ssot_config import MiscConfig
+
+        with patch.dict(os.environ, {"AUTOBOT_TIMEOUT_LLM_LONG": "200"}, clear=True):
+            assert MiscConfig(_env_file=None).chat_timeout == 200
+        with patch.dict(os.environ, {"AUTOBOT_CHAT_TIMEOUT": "45"}, clear=True):
+            assert MiscConfig(_env_file=None).chat_timeout == 45
 
     def test_cache_and_vllm_bool_defaults(self) -> None:
         from autobot_shared.ssot_config import MiscConfig

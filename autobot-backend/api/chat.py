@@ -961,7 +961,7 @@ async def send_message(
     author_id = current_user.get("user_id") if current_user else None
 
     # Process the chat message with a configurable timeout (Issue #1907).
-    # Override via AUTOBOT_CHAT_TIMEOUT env var (seconds). Default 30, from the SSOT config.
+    # Override via AUTOBOT_CHAT_TIMEOUT env var (seconds). Default is the SSOT long-LLM timeout (#23503).
     chat_timeout = float(config.chat_timeout)
     try:
         with llm_principal_scope_for(current_user):  # the budget gate and spend attribution name this user (#16845)
