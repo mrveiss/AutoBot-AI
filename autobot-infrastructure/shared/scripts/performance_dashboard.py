@@ -20,10 +20,9 @@ from typing import Any, Dict
 # drives monitoring_system, which imports the backend's `config` and `constants`.
 # It puts the backend and the repository root (for `autobot_shared`) on its own path, so it runs
 # from any directory with no PYTHONPATH; the backend's Python dependencies must be installed.
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
-    if str(_root) not in sys.path:
-        sys.path.insert(0, str(_root))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
+
+repo_root_bootstrap.add_backend_to_path()
 
 from utils.html_dashboard_utils import create_dashboard_header, get_light_theme_css  # noqa: E402
 from utils.template_loader import load_css, template_exists  # noqa: E402

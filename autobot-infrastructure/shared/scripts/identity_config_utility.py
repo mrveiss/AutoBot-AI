@@ -17,10 +17,9 @@ from pathlib import Path
 
 # Runs from any directory with no PYTHONPATH: the repository root for `autobot_shared`, the
 # backend for `knowledge_factory` (#19310).
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-for _path in (_REPO_ROOT, _REPO_ROOT / "autobot-backend"):
-    if str(_path) not in sys.path:
-        sys.path.insert(0, str(_path))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
+
+repo_root_bootstrap.add_backend_to_path(ahead_of_root=True)
 
 from autobot_shared.system_knowledge_paths import system_knowledge_dirs  # noqa: E402
 from knowledge_factory import get_knowledge_base_async  # noqa: E402

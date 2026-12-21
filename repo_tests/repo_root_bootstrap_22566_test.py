@@ -35,43 +35,9 @@ def _own_root_bootstraps(source: str) -> list[int]:
     return hits
 
 
-# Scripts that still carry their own copy when #22566 landed. Shrink-only: convert one to
-# `import repo_root_bootstrap` and delete its line; a new name here is refused by review and by the
-# stale-entry check below.
-_FROZEN_COPIES = frozenset(
-    {
-        "apply_memory_optimizations.py",
-        "automated_testing_procedure.py",
-        "comprehensive_log_aggregator.py",
-        "diagnose_backend.py",
-        "generate-env-files.py",
-        "identity_config_utility.py",
-        "kb_dimension_utility.py",
-        "kb_wipe_cli.py",
-        "migrate_redis_databases.py",
-        "monitoring_system.py",
-        "performance_dashboard.py",
-        "post_install_self_check.py",
-        "profile_api_endpoints.py",
-        "profile_backend.py",
-        "profile_startup.py",
-        "seq_log_forwarder.py",
-        "startup_coordinator.py",
-        "startup_timing_analysis.py",
-        "test_configuration.py",
-        "test_llm_awareness.py",
-        "test_long_running_operations.py",
-        "test_phase2_migration.py",
-        "test_phase5_cleanup.py",
-        "test_real_startup.py",
-        "trace_backend.py",
-        "validate-env-files.py",
-        "validate_configuration.py",
-        "validate_timeout_config.py",
-        "validation_dashboard_generator.py",
-        "verify_knowledge_consistency.py",
-    }
-)
+# Scripts that still carry their own copy: only what an open PR owns (one file, one PR), so it
+# cannot be converted here. Shrink-only: convert it and delete its line; a new name is refused.
+_FROZEN_COPIES = frozenset({"validation_dashboard_generator.py"})
 
 
 def test_helper_puts_the_repo_root_on_sys_path_idempotently():

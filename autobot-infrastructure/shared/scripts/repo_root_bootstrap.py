@@ -27,3 +27,14 @@ REPO_ROOT = next(p for p in Path(__file__).resolve().parents if (p / "autobot_sh
 
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+
+def add_backend_to_path(*, ahead_of_root: bool = False) -> None:
+    """Also put ``autobot-backend`` on ``sys.path``, for scripts that import backend modules.
+
+    It lands right behind the repo root by default; ``ahead_of_root=True`` puts it first, for the
+    scripts that need a backend module to win a name that the root also has.
+    """
+    backend = str(REPO_ROOT / "autobot-backend")
+    if backend not in sys.path:
+        sys.path.insert(0 if ahead_of_root or sys.path[:1] != [str(REPO_ROOT)] else 1, backend)
