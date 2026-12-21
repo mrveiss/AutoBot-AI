@@ -95,7 +95,7 @@ apply_toolcache_python() {
   local archive="${RUNNER_TOOLCACHE_PYTHON_ARCHIVE:-}" ver="${RUNNER_TOOLCACHE_PYTHON_VERSION:-}"
   local sha="${RUNNER_TOOLCACHE_PYTHON_SHA256:-}"
   if [ -z "$archive" ] || [ -z "$ver" ] || [ -z "$sha" ]; then
-    bad "tool-cache python: set RUNNER_TOOLCACHE_PYTHON_ARCHIVE, _VERSION and _SHA256 (the pinned digest)"
+    bad "tool-cache python: set RUNNER_TOOLCACHE_PYTHON_ARCHIVE, RUNNER_TOOLCACHE_PYTHON_VERSION and RUNNER_TOOLCACHE_PYTHON_SHA256 (the pinned digest)"
     return 1
   fi
   local dest; dest="$(tool_cache_dir)/Python/$ver/x64"

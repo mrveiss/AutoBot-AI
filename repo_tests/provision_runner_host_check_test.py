@@ -36,6 +36,7 @@ _STUBS = {
     "add-apt-repository": "exit 0\n",
     "sudo": 'exec "$@"\n',
     "nproc": "echo 8\n",
+    "dconf": "exit 0\n",  # apply runs `dconf update` when dconf exists: unstubbed it rewrites the real /etc/dconf
     "python3.14": (
         'case "$*" in\n' '  "--version") echo "Python 3.14.0" ;;\n' '  "-m venv "*) mkdir -p "$3" ;;\n' "esac\n"
     ),

@@ -454,10 +454,14 @@ def test_the_module_detector_finds_a_real_module_once_its_importers_are_removed(
     """Known positive on real files: `autobot_shared/paths.py` is connected; alone, it is not."""
     root, name = repo_root(), "autobot_shared.paths"
     tree = _state(root)[0]
+    # A live-root importer (not a candidate): a candidate with no caller is dead (#23090), and so is what only it imports.
+    candidates = set(modules.candidates(tree))
     importer = next(
         rel
         for rel in tree.select(".py")
-        if rel != "autobot_shared/paths.py" and name in modules.import_refs(rel, tree.text(rel))
+        if rel != "autobot_shared/paths.py"
+        and rel not in candidates
+        and name in modules.import_refs(rel, tree.text(rel))
     )
     real = {rel: tree.text(rel) for rel in ("autobot_shared/paths.py", importer)}
     assert "autobot_shared/paths.py" not in modules.unconnected(Tree.of_files(real))
