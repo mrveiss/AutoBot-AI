@@ -368,8 +368,8 @@ class TestGetEntityHistory:
             raise RuntimeError("ChromaDB unavailable")
 
         svc = LineageService(log, broken_factory)
-        history = await svc.get_entity_history("e1")
-        assert history == []
+        with pytest.raises(RuntimeError, match="ChromaDB unavailable"):
+            await svc.get_entity_history("e1")
 
 
 # ---------------------------------------------------------------------------

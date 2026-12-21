@@ -174,13 +174,28 @@ async def test_entity_history_spans_pages_and_sorts_ascending(total):
 
 
 @pytest.mark.asyncio
-async def test_entity_history_failure_mid_scan_returns_empty():
+async def test_entity_history_failure_mid_scan_raises():
+    """A failed read is not an empty history (it would let a caller re-issue version 1)."""
     col = PagedCollection(_history_rows(7), is_async=True, fail_at_call=2)
 
     async def factory(name):
         return col
 
-    assert await LineageService(MagicMock(), factory).get_entity_history("e1") == []
+    with pytest.raises(ConnectionError):
+        await LineageService(MagicMock(), factory).get_entity_history("e1")
+
+
+@pytest.mark.asyncio
+async def test_stamp_entity_version_writes_nothing_when_the_history_read_fails():
+    col = PagedCollection(_history_rows(7), is_async=True, fail_at_call=2)
+    col.upsert = AsyncMock()
+
+    async def factory(name):
+        return col
+
+    await LineageService(MagicMock(), factory).stamp_entity_version("e1", "body", {}, "run-1", "live")
+
+    col.upsert.assert_not_awaited()
 
 
 # --- services/knowledge/doc_index_orphans.py: the file's ids ------------------------------------------------------

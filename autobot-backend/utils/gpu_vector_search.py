@@ -1064,12 +1064,18 @@ class HybridVectorSearch(AsyncInitializable):
         return matches_where(metadata, filter_dict)
 
     async def _sync_page(self, page: Dict[str, Any]) -> int:
-        """Add one page of ChromaDB embeddings to the FAISS index; returns the number added."""
+        """Add one page of ChromaDB embeddings to the FAISS index; returns the number added.
+
+        Ids the index already holds are skipped: a sync retried after a mid-scan failure resumes (#23426).
+        """
         embeddings = page.get("embeddings")
         if embeddings is None or len(embeddings) == 0:
             return 0
-        vectors = np.array(embeddings, dtype=np.float32)
-        return await self.gpu_index.add_vectors(vectors, list(page["ids"]), normalize=True)
+        keep = [i for i, doc_id in enumerate(page["ids"]) if doc_id not in self.gpu_index.reverse_id_map]
+        if not keep:
+            return 0
+        vectors = np.array([embeddings[i] for i in keep], dtype=np.float32)
+        return await self.gpu_index.add_vectors(vectors, [page["ids"][i] for i in keep], normalize=True)
 
     async def sync_from_chromadb(self, collection_name: str = "default") -> int:
         """
@@ -1081,28 +1087,20 @@ class HybridVectorSearch(AsyncInitializable):
             logger.warning("ChromaDB not available for sync")
             return 0
 
+        added = 0
         try:
             collection: BaseCollection = await asyncio.to_thread(self.chromadb.get_collection, collection_name)
-
             # Page the embeddings (#23426): a limit-less get materialises the whole collection at once
             pages = iter_collection_pages(
                 threaded_read(collection.get), page_size=EMBEDDING_PAGE_SIZE, include=["embeddings"]
             )
-            added = 0
-            seen = False
             async for page in pages:
-                seen = True
                 added += await self._sync_page(page)
-            if not seen:
-                logger.info("No data in ChromaDB collection to sync")
-                return 0
-
             logger.info("✅ Synced %s vectors from ChromaDB to FAISS index", added)
             return added
-
         except Exception as e:
-            logger.error("Failed to sync from ChromaDB: %s", e)
-            return 0
+            logger.error("ChromaDB sync failed after adding %d vectors (a retry skips them): %s", added, e)
+            return added
 
     def get_stats(self) -> Dict[str, Any]:
         """Get combined statistics."""

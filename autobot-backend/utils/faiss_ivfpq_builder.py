@@ -42,16 +42,25 @@ def _page_vectors(page: Mapping[str, Any]) -> np.ndarray:
     return np.ascontiguousarray(np.asarray(page["embeddings"], dtype=np.float32))
 
 
-def _atomic_write(path: Path, write: Callable[[Path], None]) -> None:
+def _fingerprint(path: Path) -> list[int]:
+    """``[size, mtime_ns]`` of ``path``: names one written file, and survives ``os.replace`` of it."""
+    stat = path.stat()
+    return [stat.st_size, stat.st_mtime_ns]
+
+
+def _atomic_write(path: Path, write: Callable[[Path], None]) -> list[int]:
     """``write`` to a temp file unique to this process and call (same directory), then ``os.replace`` it.
 
     A fixed temp name let two workers building the same collection overwrite each other's half-written file.
+    Returns the fingerprint of the file as written (taken before the rename, so a later writer cannot change it).
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
         write(tmp)
+        fingerprint = _fingerprint(tmp)
         os.replace(tmp, path)
+        return fingerprint
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -130,25 +139,38 @@ class FAISSIVFPQBuilder:
         index.nprobe = IVFPQ_NPROBE
         return index
 
-    def _persist_sync(self, index: Any, path: Path) -> None:
-        """Write index to disk atomically (unique temp, then ``os.replace``): a crash never leaves a torn index."""
-        _atomic_write(path, lambda tmp: faiss.write_index(index, str(tmp)))
+    def _persist_sync(self, index: Any, path: Path) -> list[int]:
+        """Write index to disk atomically (unique temp, then ``os.replace``): a crash never leaves a torn index.
+
+        Returns the fingerprint of the index file as written.
+        """
+        return _atomic_write(path, lambda tmp: faiss.write_index(index, str(tmp)))
 
     def _ids_path(self) -> Path:
         """Sidecar listing the collection ids in the order they were added to the index."""
         return self._index_path().with_name(self._index_path().name + ".ids.json")
 
-    def _persist_ids_sync(self, ids: list[str]) -> None:
-        """Write the ids sidecar atomically (before the index, which marks the build complete)."""
-        _atomic_write(self._ids_path(), lambda tmp: tmp.write_text(json.dumps(ids), encoding="utf-8"))
+    def _persist_ids_sync(self, ids: list[str], index_fingerprint: list[int]) -> None:
+        """Write the ids sidecar atomically, bound to the exact index file it was built with.
+
+        Written after the index: two workers finishing in crossed order leave an index and a sidecar of different
+        builds, and the fingerprint then fails to match, so the pair is rebuilt rather than trusted.
+        """
+        payload = json.dumps({"index": index_fingerprint, "ids": ids})
+        _atomic_write(self._ids_path(), lambda tmp: tmp.write_text(payload, encoding="utf-8"))
 
     async def load_ids(self) -> Optional[list[str]]:
-        """Ids in index add order, or ``None`` when no sidecar was persisted."""
+        """Ids in index add order, or ``None`` when no sidecar was persisted or it belongs to another index file."""
         path = self._ids_path()
-        if not await asyncio.to_thread(path.exists):
+        if not await asyncio.to_thread(lambda: path.exists() and self._index_path().exists()):
             return None
         text = await asyncio.to_thread(path.read_text, encoding="utf-8")
-        return json.loads(text)
+        payload = json.loads(text)
+        if not isinstance(payload, dict):
+            raise ValueError("ids sidecar is not a build record")
+        if payload.get("index") != await asyncio.to_thread(_fingerprint, self._index_path()):
+            return None
+        return payload["ids"]
 
     async def load_verified(self, collection_count: int) -> Optional[Any]:
         """Load the persisted index only if it is consistent and current, else ``None`` (the caller rebuilds).
@@ -198,8 +220,8 @@ class FAISSIVFPQBuilder:
         if index is None:
             return None
         ids = await self._add_pages(index, open_pages)
-        await asyncio.to_thread(self._persist_ids_sync, ids)
-        await asyncio.to_thread(self._persist_sync, index, self._index_path())
+        index_fingerprint = await asyncio.to_thread(self._persist_sync, index, self._index_path())
+        await asyncio.to_thread(self._persist_ids_sync, ids, index_fingerprint)
         logger.info("FAISSIVFPQBuilder: built %d vectors, persisted to %s", len(ids), self._index_path())
         return index
 

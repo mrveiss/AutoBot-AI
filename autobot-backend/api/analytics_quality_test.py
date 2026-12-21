@@ -200,11 +200,11 @@ class TestProblemScanIsPaged:
     @pytest.mark.parametrize("total", [5, 4, 0])
     async def test_problems_span_pages(self, monkeypatch, total):
         from api import analytics_quality as aq
+        from api.codebase_analytics import problem_query
         from api.codebase_analytics.problem_query import problem_where
         from tests.fixtures.paged_collection import PagedCollection
-        from utils import chroma_paging
 
-        monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 2)
+        monkeypatch.setattr(problem_query, "METADATA_PAGE_SIZE", 2)
         metas = [
             {"type": "problem", "source_id": "abc123", "problem_type": f"t{i}", "file_path": ""} for i in range(total)
         ]

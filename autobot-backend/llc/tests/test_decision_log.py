@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from llc.kb import decision_log
 from llc.kb.decision_log import (
     DecisionLogReader,
     DecisionLogWriter,
@@ -33,7 +34,6 @@ from llc.kb.decision_log import (
 from llc.models.enums import ApprovalStatus, ApprovalType
 from llc.services.approval import ApprovalService
 from tests.fixtures.paged_collection import PagedCollection
-from utils import chroma_paging
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -279,11 +279,17 @@ async def test_list_decisions_filters_by_type() -> None:
     assert results[0]["approval_type"] == "hire"
 
 
+@pytest.fixture
+def small_pages(monkeypatch) -> int:
+    """Shrink the page size of the binding ``decision_log`` actually reads (it imports the constant by name)."""
+    monkeypatch.setattr(decision_log, "METADATA_PAGE_SIZE", 3)
+    return 3
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("total", [7, 6, 0])
-async def test_list_decisions_pages_a_collection_larger_than_one_page(monkeypatch, total: int) -> None:
+async def test_list_decisions_pages_a_collection_larger_than_one_page(small_pages, total: int) -> None:
     """7 rows end on a short page, 6 on an exact multiple (trailing empty read), 0 on an empty collection."""
-    monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 3)
     client, _ = _make_chromadb_client(collection_exists=True)
     rows = [
         (f"decision:{i}", {"approval_type": "hire" if i % 2 else "ops", "decided_at": f"2026-05-{i + 1:02d}T00:00:00"})
@@ -301,7 +307,7 @@ async def test_list_decisions_pages_a_collection_larger_than_one_page(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_list_decisions_failure_mid_scan_returns_empty() -> None:
+async def test_list_decisions_failure_mid_scan_returns_empty(small_pages) -> None:
     client, _ = _make_chromadb_client(collection_exists=True)
     paged = PagedCollection([(f"d{i}", {"decided_at": "x"}, "t") for i in range(8)], is_async=True, fail_at_call=2)
     client.get_collection = AsyncMock(return_value=paged)

@@ -1458,7 +1458,7 @@ async def _fetch_unenriched_ids(collection, batch_size: int) -> list:
     Returns list of all unenriched chunk IDs. (#1513)
     """
     where = without_quarantine({"has_context": {"$ne": True}})  # #19163
-    found = await gather_pages(collection.get, page_size=batch_size, where=where, include=["metadatas"])
+    found = await gather_pages(collection.get, page_size=batch_size, where=where, include=[])  # ids only
     return found["ids"]
 
 

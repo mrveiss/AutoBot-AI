@@ -71,7 +71,7 @@ class TestDeleteSourceDocuments:
         """The scan pages the whole source first, then ``delete`` runs once per 5000-id batch."""
         monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 3000)
         ids = [f"id-{i}" for i in range(12_345)]  # 3 batches: 5000 + 5000 + 2345; 5 scan pages
-        collection = _source_collection(ids)
+        collection = _source_collection(ids, source_id="source-Z")
 
         await _delete_source_documents(collection, "task-3", "source-Z")
 

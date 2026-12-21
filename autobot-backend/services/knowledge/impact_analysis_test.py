@@ -61,8 +61,17 @@ class _FakeCollection:
         """ChromaDB's update: rewrites ids already stored and silently drops unknown ones (#22985 late pass)."""
         self._records.update({i: m for i, m in zip(ids, metadatas) if i in self._records})
 
-    def get(self, where: dict | None = None, include: list[str] | None = None) -> dict:
+    def get(
+        self,
+        where: dict | None = None,
+        include: list[str] | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> dict:
+        """``limit``/``offset`` page the matches like the real collection (#23426: every read is paged)."""
         matched = [(nid, meta) for nid, meta in self._records.items() if _fake_where_matches(meta, where)]
+        lo = offset or 0
+        matched = matched[lo : lo + limit] if limit is not None else matched[lo:]
         return {"ids": [nid for nid, _ in matched], "metadatas": [meta for _, meta in matched]}
 
 

@@ -50,7 +50,7 @@ async def test_unenriched_scan_pages_with_the_caller_batch_size(total):
 
     assert ids == [f"c{i}" for i in range(total)]
     assert collection.offsets() == [3 * k for k in range(total // 3 + 1)]
-    assert all(c["limit"] == 3 and c["include"] == ["metadatas"] for c in collection.calls)
+    assert all(c["limit"] == 3 and c["include"] == [] for c in collection.calls)
 
 
 @pytest.mark.asyncio

@@ -229,10 +229,22 @@ def test_each_atomic_write_uses_its_own_temp_name_and_cleans_up_on_failure(tmp_p
     assert [p.name for p in tmp_path.iterdir()] == ["kb.index"], "no temp file left behind"
 
 
-def test_the_default_index_dir_is_under_the_ssot_data_path_not_tmp():
-    index_dir = VectorSearchConfig().ivfpq_index_dir
-    assert index_dir == str(ssot_config.path.data_path / "faiss_indexes")
-    assert not index_dir.startswith("/tmp")
+def test_the_default_index_dir_follows_the_ssot_data_path():
+    """Equality only: the data root may legitimately live under a temp dir (the repo-wide isolation fixture)."""
+    assert VectorSearchConfig().ivfpq_index_dir == str(ssot_config.path.data_path / "faiss_indexes")
+
+
+def test_an_ids_sidecar_is_trusted_only_for_the_index_file_it_was_built_with(tmp_path):
+    """Two workers finishing in crossed order leave an index and a sidecar of different builds: reject the pair."""
+    from utils.faiss_ivfpq_builder import FAISSIVFPQBuilder, _atomic_write
+
+    builder = FAISSIVFPQBuilder(dim=DIM, index_dir=str(tmp_path), collection_name="kb")
+    path = builder._index_path()
+    fp_a = _atomic_write(path, lambda tmp: tmp.write_bytes(b"index A"))
+    builder._persist_ids_sync(["a1", "a2"], fp_a)
+    assert asyncio.run(builder.load_ids()) == ["a1", "a2"]
+    _atomic_write(path, lambda tmp: tmp.write_bytes(b"index B, same row count"))
+    assert asyncio.run(builder.load_ids()) is None
 
 
 def test_sync_from_chromadb_pages_the_embeddings(monkeypatch):
@@ -244,6 +256,32 @@ def test_sync_from_chromadb_pages_the_embeddings(monkeypatch):
     assert asyncio.run(hybrid.sync_from_chromadb("c")) == 25
     assert add.await_count == 3
     assert all(c["limit"] == 10 for c in col.calls)
+
+
+def test_a_failed_sync_reports_what_it_kept_and_a_retry_never_adds_the_prefix_twice(monkeypatch):
+    col = _Col(25)
+    real_get, outage = col.get, {"on": True}
+
+    def flaky_get(**kwargs):
+        if outage["on"] and kwargs["offset"] == 10:
+            raise ConnectionError("chroma went away")
+        return real_get(**kwargs)
+
+    col.get = flaky_get
+    hybrid = HybridVectorSearch(chromadb_client=_Client({"c": col}), config=VectorSearchConfig(embedding_dim=DIM))
+    monkeypatch.setattr(gpu_vector_search, "EMBEDDING_PAGE_SIZE", 10)
+
+    async def fake_add(vectors, ids, normalize):
+        hybrid.gpu_index.reverse_id_map.update({doc_id: len(hybrid.gpu_index.reverse_id_map) for doc_id in ids})
+        return len(ids)
+
+    add = AsyncMock(side_effect=fake_add)
+    monkeypatch.setattr(hybrid.gpu_index, "add_vectors", add)
+    assert asyncio.run(hybrid.sync_from_chromadb("c")) == 10, "the 10 kept vectors are reported, not 0"
+    outage["on"] = False
+    assert asyncio.run(hybrid.sync_from_chromadb("c")) == 15
+    added_ids = [i for call in add.await_args_list for i in call.args[1]]
+    assert sorted(added_ids) == sorted(f"id{i}" for i in range(25)), "every id added exactly once"
 
 
 def test_sync_from_chromadb_of_an_empty_collection_adds_nothing(monkeypatch):

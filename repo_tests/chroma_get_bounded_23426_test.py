@@ -48,16 +48,18 @@ def _discover(root: Path) -> list[str]:
     sites: list[str] = []
     for rel in _production_files(root):
         text = (root / rel).read_text(encoding="utf-8")
-        if ".get(" in text:
+        if ".get" in text:  # also `to_thread(col.get, ...)`: the call parenthesis does not follow `.get`
             sites.extend(f"{rel}:{line}" for line, _ in collection_gets(text))
     return sites
 
 
-#: 27 resolved collection reads when this guard landed (#23426); growth leaves room for new ones.
+#: 34 resolved collection reads once the detector also sees ``to_thread(col.get, ...)`` offloads (#23426): the 27
+#: keyword calls plus 7 offloaded point lookups and ``limit=`` reads (the 4 unbounded offloads it found are paged).
+#: Growth leaves room for new ones.
 GET_SITES = declare(
     "chroma-get-bounded-23426",
     discover=_discover,
-    floor=27,
+    floor=34,
     growth=20,
     what="production Chroma collection .get call sites (path:line, #23426)",
 )
@@ -86,6 +88,17 @@ def test_control_strings_are_detected():
         "def f(collection, **kw):\n    return collection.get(**kw)",
         "col = client.get_collection('c')\ncol.get(where=w, limit=None)",
         "col = client.get_collection('c')\ncol.get(where=w, limit=None, offset=0)",
+        # a positional ``ids`` is the first argument of a collection ``get``: None is no bound
+        "async def f(client):\n    col = await client.get_collection('c')\n    await col.get(None, where=w)",
+        "def f(collection, *a):\n    return collection.get(*a, where=w)",
+        # a local that is definitely None is no bound, constant or not
+        "def f(collection):\n    n = None\n    return collection.get(where=w, limit=n)",
+        "def f(collection):\n    n = None\n    n = None\n    return collection.get(where=w, ids=n)",
+        # a read handed to an execution wrapper keeps its arguments' meaning
+        "async def f(collection):\n    return await asyncio.to_thread(collection.get, where=w)",
+        "async def f(collection):\n    return await to_thread(collection.get, include=['metadatas'], limit=None)",
+        "async def f(collection, loop):\n    return await loop.run_in_executor(None, collection.get)",
+        "def f(collection):\n    return functools.partial(collection.get, where=w)()",
     ]
     for source in flagged:
         assert unbounded_gets(source), source
@@ -103,6 +116,16 @@ def test_bounded_and_non_collection_reads_are_not_flagged():
         "col = client.list_things()\ncol.get(where=w)",
         "c = client.list_things()\nd = c\nd.get(where=w)",
         "def f(collection, n):\n    c2 = collection\n    return c2.get(where=w, limit=n)",
+        # a name with any other binding is trusted as a bound (a parameter, a second assignment, a loop)
+        "def f(collection, n=None):\n    return collection.get(where=w, limit=n)",
+        "def f(collection, m):\n    n = None\n    if m:\n        n = 5\n    return collection.get(where=w, limit=n)",
+        "def f(collection):\n    n = 5\n    return collection.get(where=w, limit=n)",
+        # a positional ``ids`` that is present is a point lookup; a paging helper supplies its own limit/offset
+        "async def f(client, ids):\n    col = await client.get_collection('c')\n    await col.get(ids, where=w)",
+        "async def f(collection):\n    return await gather_pages(collection.get, where=w)",
+        "async def f(collection):\n    return await asyncio.to_thread(collection.get, where=w, limit=50, offset=0)",
+        "async def f(collection, ids):\n    return await asyncio.to_thread(collection.get, ids=ids)",
+        "async def f(collection):\n    return await asyncio.to_thread(redis.get, key)",
         "def f(collection, **kw):\n    return collection.get(ids=['a'], **kw)",
         "other.coll.get(where=w)",
         "class A:\n    def __init__(self, client):\n        self.X = client.get_collection('c')\n"

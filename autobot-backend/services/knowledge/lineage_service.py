@@ -167,16 +167,16 @@ class LineageService:
 
         Returns:
             List of version dicts with at minimum: entity_id, lineage_version,
-            lineage_source_run_id, score, timestamp.
+            lineage_source_run_id, score, timestamp. ``[]`` only when the history was read
+            and is empty.
+
+        Raises:
+            Exception: whatever the collection lookup or a page read raised. A failed read is
+                never reported as an empty history: ``stamp_entity_version`` would otherwise
+                re-issue version 1 over the stored snapshot (#23426).
         """
-        try:
-            collection = await self._collection_factory("kb_entity_history")
-            results = await gather_pages(
-                collection.get, where={"entity_id": entity_id}, include=["metadatas", "documents"]
-            )
-        except Exception:
-            logger.exception("get_entity_history: query failed for entity '%s'", entity_id)
-            return []
+        collection = await self._collection_factory("kb_entity_history")
+        results = await gather_pages(collection.get, where={"entity_id": entity_id}, include=["metadatas", "documents"])
 
         if not results or not results.get("ids"):
             return []
