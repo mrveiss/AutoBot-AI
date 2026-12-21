@@ -138,12 +138,6 @@ DECLARED_SCOPES = {
     ),
     "brand-mark-announcer-scan": ("libs/autobot-ui", "autobot-frontend/src", "autobot-slm-frontend/src"),
     "one-content-digest-scan": ("autobot-backend", "autobot_shared"),
-    "timeout-message-from-constant": (
-        "autobot-backend",
-        "autobot-slm-backend",
-        "autobot_shared",
-        "autobot-infrastructure",
-    ),
     "restated-literal-one-home": (
         "autobot-backend",
         "autobot-slm-backend",

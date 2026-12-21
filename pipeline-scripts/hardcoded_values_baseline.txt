@@ -1096,7 +1096,6 @@
 1|other|autobot-slm-backend/ansible/verify-backup-restore.yml|"/tmp/autobot-restore-verify-{{ ansible_facts[
 1|other|autobot-slm-backend/api/code_sync.py|100
 5|other|autobot-slm-backend/api/code_sync.py|120
-1|other|autobot-slm-backend/api/code_sync.py|300
 2|other|autobot-slm-backend/api/code_sync.py|60
 1|ssot|autobot-slm-backend/api/code_sync.py|:8001
 1|other|autobot-slm-backend/api/errors.py|50

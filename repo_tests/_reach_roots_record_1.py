@@ -267,12 +267,6 @@ REACH_ROOTS = {
         "scripts",
         "tools",
     ),
-    "repo_tests/timeout_message_from_constant_18056_test.py": (
-        "autobot-backend",
-        "autobot-infrastructure",
-        "autobot-slm-backend",
-        "autobot_shared",
-    ),
     "repo_tests/tool_effect_single_source_18294_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "repo_tests/torch_pair_one_home_19330_test.py": (
         ".github",
