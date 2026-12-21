@@ -18,21 +18,19 @@ import json
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from tests.fixtures.paged_collection import PagedCollection
+
 # ---------------------------------------------------------------------------
 # Helpers / stubs
 # ---------------------------------------------------------------------------
 
 
 def _make_chroma_stub(ids=None, docs=None, metas=None):
-    """Return a ChromaDB collection stub with a .get() that returns ``ids``."""
-    docs = docs or ["chunk text"] * len(ids or [])
-    metas = metas or [{}] * len(ids or [])
-    collection = AsyncMock()
-    collection.get.return_value = {
-        "ids": ids or [],
-        "documents": docs,
-        "metadatas": metas,
-    }
+    """Return a paged-contract ChromaDB collection (limit/offset asserted on every ``get``) holding ``ids`` (#23426)."""
+    ids = ids or []
+    docs = docs or ["chunk text"] * len(ids)
+    metas = metas or [{}] * len(ids)
+    collection = PagedCollection(list(zip(ids, metas, docs)), is_async=True, filter_where=False)
     collection.delete = AsyncMock()
     collection.add = AsyncMock()
     return collection

@@ -216,9 +216,13 @@ SHORT_FORM_SECONDS = 30.0
 
 
 def _call_pipe(pipe: Any, inputs: Any, *, timestamps: bool, generate_kwargs: dict | None) -> WhisperTranscription:
-    """One pipeline call; *timestamps* selects ``return_timestamps`` (True for long-form)."""
+    """One pipeline call; *timestamps* selects ``return_timestamps`` (True for long-form).
+
+    ``generate_kwargs`` is always a dict: the ASR pipeline runs ``forward_params.update(generate_kwargs)``, so an
+    explicit ``None`` (no language hint, nothing to tune) raised ``TypeError`` on every auto-detect call (#23518).
+    """
     with _whisper_inference_lock:
-        output = pipe(inputs, return_timestamps=timestamps, generate_kwargs=generate_kwargs)
+        output = pipe(inputs, return_timestamps=timestamps, generate_kwargs=generate_kwargs or {})
     return _as_transcription(output)
 
 
@@ -360,9 +364,9 @@ def transcribe_bytes(pipe: Any, audio_bytes: bytes, *, mime: str = "", language:
     what a failure means -- one returns empty text, the other an error result --
     and that decision belongs to them.
 
-    *language* is a BCP-47 hint; empty means auto-detect. Passed through
-    ``generate_kwargs`` only when set, preserving the voice route's behaviour
-    without imposing it on the pipeline's.
+    *language* is a BCP-47 hint; empty means auto-detect. A ``language`` entry is
+    added to ``generate_kwargs`` only when set, preserving the voice route's
+    behaviour without imposing it on the pipeline's (empty otherwise, #23518).
     """
     with tempfile.NamedTemporaryFile(suffix=suffix_for_mime(mime), delete=False) as tmp:
         tmp.write(audio_bytes)

@@ -28,7 +28,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/analytics/CodeGenerationDashboard.vue": 1108,
     "autobot-frontend/src/components/analytics/CodeQualityDashboard.vue": 1780,
     "autobot-frontend/src/components/analytics/CodeReviewDashboard.vue": 1216,
-    "autobot-frontend/src/components/analytics/CodebaseAnalytics.vue": 1126,
+    "autobot-frontend/src/components/analytics/CodebaseAnalytics.vue": 1124,
     "autobot-frontend/src/components/analytics/CodebaseAnalyticsLanding.vue": 756,
     "autobot-frontend/src/components/analytics/ConversationFlowDashboard.vue": 909,
     "autobot-frontend/src/components/analytics/LLMPatternDashboard.vue": 1078,
@@ -74,7 +74,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/knowledge/modals/CategoryEditModal.vue": 726,  # #18849: 727 -> 726
     "autobot-frontend/src/components/llc/TemplateBrowser.vue": 806,
     "autobot-frontend/src/components/manpage/ManPageManager.vue": 1213,  # #18849: 1214 -> 1213
-    "autobot-frontend/src/components/security/SecretsManager.vue": 2750,
+    "autobot-frontend/src/components/security/SecretsManager.vue": 2692,  # #23307: 2750 -> 2692 (stats bar extracted)
     "autobot-frontend/src/components/security/ThreatIntelligenceDashboard.vue": 752,
     "autobot-frontend/src/components/ui/HostSelectionDialog.vue": 761,  # #18225: 924 -> 761
     "autobot-frontend/src/components/vision/GUIAutomationControls.vue": 698,
@@ -97,12 +97,12 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/composables/__tests__/useModal.test.ts": 761,
     "autobot-frontend/src/composables/__tests__/usePagination.test.ts": 808,
     "autobot-frontend/src/composables/__tests__/useTimeout.test.ts": 1211,
-    "autobot-frontend/src/composables/analytics/useAnalyticsDataFetchers.ts": 669,
+    "autobot-frontend/src/composables/analytics/useAnalyticsDataFetchers.ts": 666,
     "autobot-frontend/src/composables/useKeyboard.ts": 650,
     "autobot-frontend/src/composables/useKnowledgeVectorization.ts": 676,
     "autobot-frontend/src/composables/usePatternAnalysis.ts": 829,
     "autobot-frontend/src/composables/useTimeout.ts": 749,
-    "autobot-frontend/src/composables/useVoiceConversation.ts": 986,
+    "autobot-frontend/src/composables/useVoiceConversation.ts": 978,
     "autobot-frontend/src/composables/useVoiceOutput.ts": 1089,
     "autobot-frontend/src/composables/useWorkflowBuilder.ts": 1269,  # #17677: 1293 -> 1292 -> 1284; #21033: -> 1278
     "autobot-frontend/src/config/__tests__/ssot-config.spec.ts": 626,

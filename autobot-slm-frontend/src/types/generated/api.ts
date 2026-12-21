@@ -4741,6 +4741,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/admin/tts-worker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_tts_worker_config_api_settings_admin_tts_worker_get"];
+        put: operations["save_tts_worker_config_api_settings_admin_tts_worker_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/admin/tts-worker/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["apply_tts_worker_config_api_settings_admin_tts_worker_apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/time/config": {
         parameters: {
             query?: never;
@@ -12150,6 +12182,44 @@ export interface components {
             total: number;
             /** Traces */
             traces: components["schemas"]["PerformanceTraceModel"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** TtsWorkerApplyRequest */
+        TtsWorkerApplyRequest: {
+            /** Node Ids */
+            node_ids?: string[] | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** TtsWorkerApplyResponse */
+        TtsWorkerApplyResponse: {
+            /** Message */
+            message: string;
+            /** Node Count */
+            node_count: number;
+            /** Output */
+            output?: string | null;
+            /** Success */
+            success: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** TtsWorkerConfig */
+        TtsWorkerConfig: {
+            /**
+             * Watermark Enabled
+             * @default false
+             */
+            watermark_enabled: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** TtsWorkerConfigResponse */
+        TtsWorkerConfigResponse: {
+            config: components["schemas"]["TtsWorkerConfig"];
+            /** Message */
+            message?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -23324,6 +23394,87 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LLMTestResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_tts_worker_config_api_settings_admin_tts_worker_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TtsWorkerConfigResponse"];
+                };
+            };
+        };
+    };
+    save_tts_worker_config_api_settings_admin_tts_worker_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TtsWorkerConfig"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TtsWorkerConfigResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_tts_worker_config_api_settings_admin_tts_worker_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TtsWorkerApplyRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TtsWorkerApplyResponse"];
                 };
             };
             422: {

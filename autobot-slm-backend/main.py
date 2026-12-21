@@ -59,6 +59,7 @@ from api import (
     sso_router,
     stateful_router,
     tls_router,
+    tts_worker_config_router,
     updates_router,
     vnc_router,
     websocket_router,
@@ -646,6 +647,7 @@ app.include_router(api_keys_router, prefix="/api", dependencies=_SM)
 app.include_router(setup_wizard_router, prefix="/api", dependencies=_SM)
 # LLM Configuration (Issue #2371)
 app.include_router(llm_config_router, prefix="/api", dependencies=_SM)
+app.include_router(tts_worker_config_router, prefix="/api", dependencies=_SM)
 # Redis service lifecycle control (Issue #11340)
 app.include_router(redis_service_router, prefix="/api", dependencies=_SM)
 

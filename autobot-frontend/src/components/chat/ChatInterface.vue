@@ -247,7 +247,7 @@
 
     <!-- Chat Settings Modal (MVA-2006) -->
     <ChatSettingsModal
-      :show="showChatSettings"
+      :show="showChatSettings" :session-id="store.currentSessionId || ''"
       @close="showChatSettings = false"
     />
   </ErrorBoundary>

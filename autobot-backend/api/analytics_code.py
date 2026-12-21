@@ -36,6 +36,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from code_intelligence.shared.scoring import get_grade_from_score
+from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages_sync
 
 # Import shared analytics controller from analytics module
 # This will be set after analytics.py is updated
@@ -443,11 +444,13 @@ def _security_issue_count(source_id: str) -> int | None:
     code_collection = get_code_collection()
     if not code_collection:
         return None
-    security_results = code_collection.get(
+    pages = iter_collection_pages_sync(
+        code_collection.get,
+        page_size=METADATA_PAGE_SIZE,
         where=security_problem_filter(source_id),
         include=["metadatas"],
     )
-    return len(security_results.get("metadatas", []))
+    return sum(len(page.get("metadatas") or []) for page in pages)
 
 
 def _calculate_security_score(cached_analysis: dict, source_id: str) -> float:

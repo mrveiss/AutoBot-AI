@@ -185,7 +185,7 @@ async def _run_watchdog(monkeypatch, states):
             proc.finish()
         return state
 
-    monkeypatch.setattr(subprocess_runner, "_load_task_from_redis", fake_load)
+    monkeypatch.setattr(subprocess_runner, "load_task_from_redis", fake_load)
     rc = await asyncio.wait_for(subprocess_runner._wait_with_watchdog(proc, "t1"), timeout=5)
     return rc, proc
 

@@ -33,10 +33,7 @@ from services.database import db_service
 from services.inventory_builder import _DECLARED_ONLY_GROUPS, _declared_roles, groups_for_role_tokens
 from services.llm_placement import llm_infra_vars
 from services.playbook_executor import get_playbook_executor
-from services.provision_progress import (
-    PROVISION_STALE_SECONDS,
-    handle_provision_result,
-)
+from services.provision_progress import PROVISION_STALE_SECONDS, handle_provision_result
 from services.provision_progress import is_stale as _provision_is_stale
 from services.provision_progress import mark_progress as _mark_provision_progress
 from services.provision_progress import write_provision_log as _write_provision_log

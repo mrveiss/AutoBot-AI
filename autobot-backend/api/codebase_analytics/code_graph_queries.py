@@ -27,6 +27,7 @@ from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import QueryDefaults
 from services.knowledge.code_graph_scope import SOURCE_KEY, graph_where
 from services.knowledge.impact_analysis import find_impact
+from utils.chroma_paging import gather_pages, threaded_read
 
 from .storage import get_existing_code_graph_collection
 
@@ -81,8 +82,8 @@ async def graphed_source_ids(*, complete_only: bool = False) -> set[str]:
     collection = await asyncio.to_thread(get_existing_code_graph_collection)
     if collection is None:
         return set()
-    found = await asyncio.to_thread(
-        collection.get, where={"record_type": {"$eq": "graph_provenance"}}, include=["metadatas"]
+    found = await gather_pages(
+        threaded_read(collection.get), where={"record_type": {"$eq": "graph_provenance"}}, include=["metadatas"]
     )
     return {
         m[SOURCE_KEY]
@@ -134,8 +135,8 @@ def _candidate_record(node_id: str, meta: dict) -> dict[str, Any]:
 
 
 async def _named_nodes(collection: Any, bare_name: str, source_id: str) -> list[tuple[str, dict]]:
-    found = await asyncio.to_thread(
-        collection.get,
+    found = await gather_pages(
+        threaded_read(collection.get),
         where=graph_where(source_id, {"record_type": {"$eq": "node"}}, {"node_name": {"$eq": bare_name}}),
         include=["metadatas"],
     )

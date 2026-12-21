@@ -30,6 +30,10 @@ actionlint:
   - 'repo_tests/workflow_rc_capture_test.py'  # #20825
   - 'repo_tests/ci_smoke_http_timeout_23391_test.py'  # #23391: run by actionlint.yml
   - 'repo_tests/bot_commit_installs_pre_commit_23424_test.py'  # #23424: run by actionlint.yml
+  - 'repo_tests/colocated_ws_probe_23479_test.py'  # #23479: run by actionlint.yml, with the probe's docker files
+  - 'docker/slm/Dockerfile'  # #23479: curl in the SLM image
+  - 'docker/nginx/nginx.conf'  # #23479: the catch-all server the probe reaches
+  - 'docker/nginx/nginx-slm-locations.conf'  # #23479: the /slm/api/ws/ location it tests
   - 'repo_tests/durations_cache_save_and_restore_test.py'  # #22743
   - '.github/actions/**'  # #22828: the gh-retry guard reads every composite action
   - 'repo_tests/gh_calls_go_through_retry_test.py'  # #22828
@@ -37,6 +41,7 @@ actionlint:
   - 'repo_tests/ci_shared_suite_venv_is_never_mutated_test.py'  # #22943
   - 'repo_tests/ci_venv_cache_trust_boundary_test.py'  # #22944
   - 'repo_tests/ci_download_caches_22924_test.py'  # #22948: the download-cache guard runs from here
+  - 'repo_tests/cache_saves_only_on_default_branch_test.py'  # #23497: the cache-save guard runs from here
   - 'repo_tests/ci_sidepiece_every_job_22975_test.py'  # #22975: the sidepiece-trust guard runs from here
   - 'repo_tests/ci_trusted_sidepiece_all_workflows_test.py'  # #22975: the trusted-sidepiece guard runs from here
   - 'scripts/lib/gh_retry.py'  # #22830: the helper that guard holds the workflow-run scripts to
