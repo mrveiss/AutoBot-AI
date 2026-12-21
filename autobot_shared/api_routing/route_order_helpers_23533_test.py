@@ -98,3 +98,29 @@ def test_a_non_literal_prefix_inside_a_helper_is_reported_not_blanked(tmp_path):
     )
     assert _paths(order) == []
     assert any("is not a literal" in line for line in order.unresolved)
+
+
+def test_a_helper_whose_app_parameter_is_not_named_app_mounts_without_unresolved(tmp_path):
+    order = _tree(
+        tmp_path,
+        "from mounts import mount\n\nmount(app)\n",
+        mounts="from rb import router as rb\n\n\ndef mount(application):\n    application.include_router(rb, prefix='/api')\n",
+        rb=_ROUTER.format(p="b"),
+    )
+    assert _paths(order) == ["/api/b/{x}"] and not order.unresolved
+
+
+def test_an_uncalled_nested_function_in_a_helper_mounts_nothing(tmp_path):
+    order = _tree(
+        tmp_path,
+        "from mounts import mount\n\nmount(app)\n",
+        mounts=(
+            "from ra import router as ra\nfrom rb import router as rb\n\n\n"
+            "def mount(app):\n"
+            "    def unused(app):\n        app.include_router(ra, prefix='/api')\n"
+            "    app.include_router(rb, prefix='/api')\n"
+        ),
+        ra=_ROUTER.format(p="a"),
+        rb=_ROUTER.format(p="b"),
+    )
+    assert _paths(order) == ["/api/b/{x}"] and not order.unresolved

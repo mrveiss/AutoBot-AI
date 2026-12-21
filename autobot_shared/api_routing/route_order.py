@@ -35,7 +35,7 @@ import ast
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 from autobot_shared.testfile_names import is_test_filename
 
@@ -157,11 +157,14 @@ class RouteOrder:
         if ".include_router(" not in text:
             return
         dotted = _dotted(path.relative_to(self.root))
-        calls = [n for n in ast.walk(ast.parse(text)) if isinstance(n, ast.Call) and _is_include(n)]
+        tree = ast.parse(text)
+        calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _is_include(n)]
+        # A mount helper's first parameter is the app it is handed (any name), mounted by the caller in order.
+        app_params = {n.args.args[0].arg for n in ast.walk(tree) if isinstance(n, _FUNCS) and n.args.args}
         for call in sorted(calls, key=lambda c: c.lineno):
             parent, child = call.func.value.id, call.args[0]  # type: ignore[attr-defined]
             pkey, ckey = self.canon(dotted, parent), self.canon_expr(dotted, child)
-            if parent == "app":  # the FastAPI app itself, mounted by the caller in registration order
+            if parent == "app" or (pkey is None and parent in app_params):  # the FastAPI app itself
                 continue
             if pkey is None or ckey is None:
                 self.unresolved.append(f"{dotted}:{call.lineno} include_router({ast.unparse(child)}) unresolved")
@@ -331,10 +334,21 @@ _FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _MAX_HELPER_DEPTH = 4
 
 
+def _own_scope(root: ast.AST) -> Iterator[ast.AST]:
+    """Nodes of *root*; a function's own body only, so a nested def that is never called mounts nothing."""
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        yield node
+        for child in ast.iter_child_nodes(node):
+            if not (isinstance(root, _FUNCS) and isinstance(child, (*_FUNCS, ast.Lambda, ast.ClassDef))):
+                stack.append(child)
+
+
 def _app_mounts(tree: ast.AST, param: str = "app") -> List[ast.Call]:
     """Calls in *tree* that include a router on *param*, or hand *param* to a helper, by line."""
     calls = []
-    for n in ast.walk(tree):
+    for n in _own_scope(tree):
         if not (isinstance(n, ast.Call) and n.args):
             continue
         mounts = (
