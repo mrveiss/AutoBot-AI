@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from api.chat import router as chat_router
 from auth_middleware import get_current_user
+from llm_shared.types import LLMType
 
 _USAGE = {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
 
@@ -80,6 +81,7 @@ def test_the_route_streams_a_chunk_event_per_text_chunk_and_stores_the_reply_wit
     assert events[-1]["message_id"] == "msg-1"
     assert llm.calls[0]["messages"] == [{"role": "user", "content": "hi"}]
     assert llm.calls[0]["conversation_id"] == "sess-001"
+    assert llm.calls[0]["llm_type"] is LLMType.CHAT  # #23428: the CHAT tier, as the GUI workflow path asks
 
 
 def test_the_callers_principal_reaches_the_stored_user_message():

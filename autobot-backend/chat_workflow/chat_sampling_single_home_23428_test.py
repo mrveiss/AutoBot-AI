@@ -155,3 +155,35 @@ def test_a_direct_llm_request_defaults_to_the_setting(monkeypatch):
     # An LLMRequest built outside LLMService reads the same home, not a constant (#23428).
     _set_env(monkeypatch, AUTOBOT_LLM_TEMPERATURE="0.33")
     assert LLMRequest(messages=_CHAT).temperature == 0.33
+
+
+def _route_request(entry: str) -> dict:
+    """The request ``LLMService.<entry>`` builds from the kwargs a ``/api/chat`` or ``/api/chat/stream`` turn passes."""
+    from chat_workflow.reasoning_kwargs import chat_turn_request_kwargs
+
+    seen: list = []
+
+    def _build(**kwargs):
+        seen.append(kwargs)
+        raise _Stop
+
+    async def _drive():
+        call = getattr(_llm_service_mod.LLMService(registry=MagicMock()), entry)
+        result = call(_CHAT, **chat_turn_request_kwargs(None, False, 0))
+        if entry == "stream":
+            async for _ in result:
+                pass
+        else:
+            await result
+
+    with patch.object(_llm_service_mod, "LLMRequest", side_effect=_build), pytest.raises(_Stop):
+        asyncio.run(_drive())
+    return seen[0]
+
+
+@pytest.mark.parametrize("entry", ["chat", "stream"], ids=["api_chat", "api_chat_stream"])
+def test_the_chat_routes_send_the_gui_paths_sampling_not_the_general_tier(monkeypatch, entry):
+    _set_env(monkeypatch, AUTOBOT_LLM_TEMPERATURE="0.15", AUTOBOT_LLM_TOP_P="0.45")
+    built, gui = _route_request(entry), _service_request(LLMType.CHAT)  # the GUI path asks for CHAT (llm_failover)
+    assert built["llm_type"] is LLMType.CHAT
+    assert _sampling(built) == _sampling(gui) == (0.15, 0.45)

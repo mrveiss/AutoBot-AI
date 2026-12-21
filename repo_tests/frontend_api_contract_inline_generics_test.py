@@ -12,7 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from repo_tests.frontend_api_contract_ratchet_test import _inline_generic_count
+from repo_tests.frontend_api_contract_ratchet_test import _measure
 
 
 @pytest.mark.parametrize(
@@ -45,5 +45,24 @@ def test_the_inline_generic_count_reads_code_and_not_prose(
     tmp_path: Path, label: str, name: str, source: str, expected: int
 ) -> None:
     """#15771: documenting a removal must not keep the removed construct counted; strings stay counted."""
-    (tmp_path / name).write_text(source, encoding="utf-8")
-    assert _inline_generic_count(tmp_path) == expected, label
+    assert _measured(tmp_path, {name: source}) == expected, label
+
+
+def _measured(repo: Path, files: dict[str, str]) -> int:
+    """`inline_generics` as the ratchet itself measures an app tree holding *files* (the real wiring)."""
+    src = repo / "app" / "src"
+    src.mkdir(parents=True, exist_ok=True)
+    for name, source in files.items():
+        (src / name).write_text(source, encoding="utf-8")
+    return _measure("app", repo, frozenset())["inline_generics"]
+
+
+_CONTRACT = "import type { components } from '@/types/generated/api'\n"
+
+
+def test_the_ratchet_counts_an_inline_shape_and_not_one_traced_to_the_contract(tmp_path: Path) -> None:
+    """#18798, through the ratchet's own measurement: both sides of the detector reach the count."""
+    traced = _CONTRACT + "const r = api.get<components['schemas']['X']>('/x')\n"
+    inline = _CONTRACT + "const r = api.get<{ a: string }>('/x')\n"
+    assert _measured(tmp_path / "traced", {"a.ts": traced}) == 0
+    assert _measured(tmp_path / "inline", {"a.ts": inline}) == 1

@@ -75,7 +75,7 @@ from chat_history.message_schema import llm_role, message_text, message_type
 # Import context overflow protection (#9043)
 from chat_history.overflow_integration import create_summary_message, handle_message_completion
 from chat_history.session_merge import dropped_keys
-from chat_workflow.reasoning_kwargs import hosted_request_extras, resolve_reasoning_effort
+from chat_workflow.reasoning_kwargs import chat_turn_request_kwargs, resolve_reasoning_effort
 from chat_workflow.session_work_item import SessionWorkItemService
 from chat_workflow.stall_pending import guarded_resume
 from constants.threshold_constants import TimingConstants
@@ -622,7 +622,7 @@ async def _generate_ai_response(
         # #11585: conversation_id lets the registry apply the per-conversation
         # provider pin; explicit model_name/provider_name (per-request override)
         # take priority over it. request_id flows through **kwargs for tracing.
-        extra_kwargs = hosted_request_extras(reasoning_effort, *thinking)  # #20922: thinking reaches the provider
+        extra_kwargs = chat_turn_request_kwargs(reasoning_effort, *thinking)  # #20922 thinking, #23428 CHAT tier
         response = await llm_service.chat(
             messages=llm_context,
             conversation_id=session_id,

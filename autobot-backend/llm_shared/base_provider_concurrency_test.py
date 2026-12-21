@@ -62,7 +62,7 @@ class TestConcurrencyCapConfig:
         """No settings override → LLMSettings.max_concurrent_requests (env
         LLM_MAX_CONCURRENT, default ModelConfig.DEFAULT_MAX_CONCURRENT_REQUESTS)."""
         provider = _GatedProvider("cctest-default")
-        expected = LLMSettings(_env_file=None).max_concurrent_requests
+        expected = LLMSettings().max_concurrent_requests  # the provider's own source, .env included
         assert provider._admission.available == expected
 
     def test_per_instance_override_via_settings(self):
