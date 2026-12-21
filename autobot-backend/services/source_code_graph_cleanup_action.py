@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 from autobot_shared.logging_manager import get_logger
 from services.approval_execution import register_post_approval_action
+from services.audit.taxonomy import AuditAction
 from services.kb_cleanup_proposals import record_cleanup_outcome, require_context
 
 if TYPE_CHECKING:
@@ -57,7 +58,7 @@ async def execute_source_code_graph_cleanup(approval: "Approval", session: "Asyn
     await record_cleanup_outcome(
         approval,
         session,
-        operation="code_graph.source_cleanup",
+        operation=AuditAction.CODE_SOURCE_GRAPH_CLEANUP.value,
         done=reason is None,
         resource=f"code_graph:{source_id}",
         summary=f"Code-graph cleanup of a deleted source ({removed} record(s))",

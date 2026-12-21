@@ -105,7 +105,7 @@ async def test_two_concurrent_proposers_create_one_pending_proposal(manager, eng
     async with engine.begin() as conn:
         await conn.execute(text(_SQLITE_UNIQUE_PENDING))
     # Both workers read "nothing proposed yet" before either inserts: only the database can stop the second.
-    monkeypatch.setattr(conversation_file_cleanup_proposals, "_already_proposed", AsyncMock(return_value=set()))
+    monkeypatch.setattr(conversation_file_cleanup_proposals, "proposed_values", AsyncMock(return_value=set()))
     factory = async_sessionmaker(engine, expire_on_commit=False)  # canonical: ignore py-adhoc-db-engine
 
     async def worker():

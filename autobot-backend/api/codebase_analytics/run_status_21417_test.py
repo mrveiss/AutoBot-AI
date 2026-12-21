@@ -193,10 +193,11 @@ class TestALateReportDoesNotBringTheRecordBack:
 class TestProposalHardening:
     def test_a_long_source_name_still_fits_the_title_column(self):
         from models.approval import Approval
+        from services.kb_cleanup_proposals import bounded_title
 
-        title = proposals_mod._title("x" * 1000)
+        title = bounded_title(proposals_mod.TITLE_PREFIX + "x" * 1000)
         assert len(title) <= Approval.title.type.length and title.endswith("…")
-        assert proposals_mod._title("atlas").endswith("atlas")
+        assert bounded_title(proposals_mod.TITLE_PREFIX + "atlas").endswith("atlas")
 
     @pytest.mark.asyncio
     async def test_an_unavailable_store_is_logged_and_nothing_is_raised(self, caplog):

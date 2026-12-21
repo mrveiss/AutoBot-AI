@@ -17,13 +17,14 @@ from pathlib import Path
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_codebase_index import DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE
 from services.knowledge.code_graph_records import WriteFenced, call_collection, edge_id
 from services.knowledge.code_graph_scope import graph_where
 
 logger = get_logger(__name__)
 
-#: Ids per ``delete`` call: the SQLite-safe limit ``chromadb_storage._delete_source_documents`` already deletes by.
-DELETE_BATCH_SIZE = 5000
+#: Ids per ``delete`` call; the one SQLite-safe limit, shared with ``chromadb_storage._delete_source_documents``.
+DELETE_BATCH_SIZE = DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE
 _PRUNABLE_KINDS = ("node", "edge")
 #: Provenance metadata that changes on every run without the graph changing.
 _VOLATILE_PROVENANCE_KEYS = ("indexed_at",)

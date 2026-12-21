@@ -18,6 +18,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.runtime_data_paths import chromadb_data_dir
+from autobot_shared.ssot_codebase_index import DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE
 from autobot_shared.ssot_config import config
 from utils.file_categorization import FILE_CATEGORY_CODE
 
@@ -278,7 +279,7 @@ async def _delete_source_documents(collection, task_id: str, source_id: str):
         )
         if existing and existing.get("ids"):
             ids_to_delete = existing["ids"]
-            batch_size = 5000
+            batch_size = DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE
             for i in range(0, len(ids_to_delete), batch_size):
                 batch = ids_to_delete[i : i + batch_size]
                 await fenced_write(lambda: collection.delete(ids=batch))  # marked in flight (#22435)

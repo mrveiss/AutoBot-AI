@@ -17,6 +17,7 @@ import uuid
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from autobot_shared.logging_manager import get_logger
@@ -198,3 +199,81 @@ async def _audit_outcome(
         )
     )
     await session.commit()
+
+
+# --- the proposal skeleton the per-action ``*_proposals`` modules share (#23552) ---------------------------------
+
+#: Proposal states that keep a target from being proposed again: a denial is a person's decision and stands.
+BLOCKING_STATUSES = (
+    ApprovalStatus.PENDING.value,
+    ApprovalStatus.REJECTED.value,
+    ApprovalStatus.REVISION_REQUESTED.value,
+)
+
+
+def bounded_title(title: str) -> str:
+    """*title* cut to ``Approval.title``'s length with an ellipsis; the full text belongs in the description."""
+    limit = Approval.title.type.length
+    return title if len(title) <= limit else title[: limit - 1] + "\u2026"
+
+
+async def standing_contexts(
+    db: "AsyncSession",
+    requested_by: str,
+    action: str,
+    *,
+    prefix: bool = False,
+    statuses: tuple[str, ...] = BLOCKING_STATUSES,
+) -> list[dict[str, Any]]:
+    """Contexts of *action*'s destructive-action proposals by *requested_by* (or that prefix) in *statuses*.
+
+    Plain columns only (the context filter is applied here), so it runs on any SQL dialect.
+    """
+    column = Approval.requested_by_agent
+    agent = column.like(f"{requested_by}%") if prefix else column == requested_by
+    query = select(Approval.context).where(
+        Approval.approval_type == ApprovalType.DESTRUCTIVE_ACTION.value, agent, Approval.status.in_(statuses)
+    )
+    return [c for c in (await db.execute(query)).scalars().all() if c and c.get("action") == action]
+
+
+async def proposed_values(db: "AsyncSession", requested_by: str, action: str, key: str) -> set[str]:
+    """The ``context[key]`` of every standing proposal of *action*: the targets that must not be proposed again."""
+    return {str(c[key]) for c in await standing_contexts(db, requested_by, action) if c.get(key)}
+
+
+async def create_proposal_or_none(
+    db: "AsyncSession",
+    service: "ApprovalGateService",
+    *,
+    requested_by: str,
+    title: str,
+    description: str,
+    context: dict[str, Any],
+) -> "Approval | None":
+    """Create a PENDING destructive-action proposal, or ``None`` when a concurrent one won the unique index.
+
+    The read-then-create can race; the partial unique index of the action (``uq_approvals_pending_*``) makes the
+    loser's insert fail, which is read as "already proposed" after the session is rolled back.
+    """
+    try:
+        return await service.create_approval(
+            title=bounded_title(title),
+            approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
+            description=description,
+            requested_by_agent=requested_by,
+            context=context,
+        )
+    except IntegrityError:
+        await db.rollback()
+        logger.info("Cleanup proposal %s already pending (raised concurrently)", context.get("action"))
+        return None
+
+
+async def propose_logged(proposal: Awaitable[Any], what: str, kept: str) -> Any:
+    """Await *proposal* for a caller that must not fail on it: a failure is logged at error, *kept* stays."""
+    try:
+        return await proposal
+    except Exception as exc:
+        logger.error("Could not raise %s (%s kept): %s", what, kept, exc)
+        return None
