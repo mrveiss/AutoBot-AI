@@ -25,7 +25,9 @@ function failingClient(error: Error) {
 }
 
 describe('BatchApiService logs an HttpError with its status (#23023)', () => {
-  beforeEach(() => warn.mockClear());
+  beforeEach(() => {
+    warn.mockClear();
+  });
 
   it('the batch-load failure keeps status and details in the warn call, not the user text', async () => {
     const error = new HttpError(500, 'boom', { detail: 'store down' });
