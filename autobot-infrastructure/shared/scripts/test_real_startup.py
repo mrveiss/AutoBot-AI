@@ -23,6 +23,26 @@ repo_root_bootstrap.add_backend_to_path()
 from autobot_shared.api_routing.router_routes import effective_route_count  # noqa: E402
 
 
+def _backend_main():
+    """Import ``autobot-backend/main.py``, not the deprecated repo-root ``main.py`` shim.
+
+    Both are the top-level name ``main``, and the repo root sits ahead of ``autobot-backend`` on
+    ``sys.path`` under pytest (``add_backend_to_path`` keeps an existing entry where it is), so a bare
+    ``import main`` got the shim, which has no ``app``. Backend goes first for the import only.
+    """
+    backend = os.fspath(repo_root_bootstrap.REPO_ROOT / "autobot-backend")
+    cached = sys.modules.get("main")
+    if cached is not None and os.path.dirname(getattr(cached, "__file__", "") or "") != backend:
+        del sys.modules["main"]
+    saved = list(sys.path)
+    sys.path.insert(0, backend)
+    try:
+        import main
+    finally:
+        sys.path[:] = saved
+    return main
+
+
 def test_backend_import():
     """Test just importing backend without creating app"""
     print("🔍 Testing AutoBot Backend Import Speed")
@@ -30,26 +50,24 @@ def test_backend_import():
 
     start_time = time.time()
 
-    # Add project root to path
-    sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
     print("📦 Importing backend main (with lazy loading)...")
     import_start = time.time()
-    import main
+    main = _backend_main()
 
     import_duration = time.time() - import_start
 
     print(f"✅ backend main imported in: {import_duration:.3f}s")
 
-    # Test that the app isn't created yet
+    # autobot-backend/main.py builds the app at import (``app = create_app()``), so the import time above
+    # already includes the creation; there is no lazy wrapper left to force (``_ensure_app`` is gone).
     print(f"📋 App type: {type(main.app)}")
     print(f"📋 App class: {main.app.__class__.__name__}")
 
-    # Now test app creation (this should be the heavy part)
-    print("\n🚀 Creating FastAPI app...")
+    print("\n🚀 Reading the FastAPI app...")
     app_start = time.time()
-    actual_app = main.app._ensure_app()  # Force app creation
+    actual_app = main.app
     app_duration = time.time() - app_start
+    assert hasattr(actual_app, "routes"), type(actual_app)
 
     print(f"✅ FastAPI app created in: {app_duration:.3f}s")
     print(f"📋 Actual app type: {type(actual_app)}")
@@ -73,7 +91,7 @@ def test_uvicorn_startup():
 
     # This is what uvicorn roughly does:
     # 1. Import the module
-    import main
+    main = _backend_main()
 
     import_time = time.time() - start_time
 

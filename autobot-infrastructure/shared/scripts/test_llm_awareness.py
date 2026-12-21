@@ -26,8 +26,13 @@ from llm_self_awareness import get_llm_self_awareness
 from middleware.llm_awareness_middleware import get_awareness_injector
 
 
-async def test_awareness_system():
+async def test_awareness_system(monkeypatch):
     """Test the LLM awareness system components"""
+    # The tracker starts an hourly fire_and_forget loop on construction; a test body must not return with
+    # it pending (#23031), and this test needs no snapshots. Same stub as project_state_tracking/tracker_test.py.
+    from project_state_tracking import tracker as tracker_module
+
+    monkeypatch.setattr(tracker_module.ProjectStateTracker, "_start_background_tracking", lambda self: None)
     logger.info("🤖 Testing AutoBot LLM Self-Awareness System\n")
 
     try:
