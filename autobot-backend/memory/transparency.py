@@ -40,6 +40,7 @@ from autobot_shared.time_utils import utc_timestamp
 from memory._redis_util import redis_scan as _redis_scan
 from memory.storage.general_storage import LEGACY_UNSCOPED_OWNER
 from memory.working_memory import is_working_memory_key
+from utils.chroma_paging import gather_pages
 
 logger = get_logger(__name__)
 
@@ -102,10 +103,8 @@ async def _list_verbatim(user_id: str) -> List[Dict[str, Any]]:
         _bootstrap()
         store = await get_verbatim_store()
         collection = await store._get_collection()
-        raw = await collection.get(
-            where={"user_id": {"$eq": user_id}},
-            include=["documents", "metadatas"],
-        )
+        where = {"user_id": {"$eq": user_id}}
+        raw = await gather_pages(collection.get, where=where, include=["documents", "metadatas"])
     except Exception as exc:
         logger.warning("_list_verbatim failed: %s", exc)
         return []
@@ -138,10 +137,8 @@ async def _list_trajectory(user_id: str) -> List[Dict[str, Any]]:
         _bootstrap()
         store = await get_trajectory_store()
         collection = await store._get_collection()
-        raw = await collection.get(
-            where={"agent_id": {"$eq": user_id}},
-            include=["documents", "metadatas"],
-        )
+        where = {"agent_id": {"$eq": user_id}}
+        raw = await gather_pages(collection.get, where=where, include=["documents", "metadatas"])
     except Exception as exc:
         logger.warning("_list_trajectory failed: %s", exc)
         return []

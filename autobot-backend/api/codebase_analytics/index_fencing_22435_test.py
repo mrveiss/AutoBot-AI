@@ -29,6 +29,7 @@ from api.source_scope import analysis_scope
 from autobot_shared.eventually import eventually
 from autobot_shared.redis_utils import decode_redis_value
 from constants.path_constants import PATH
+from tests.fixtures.paged_collection import PagedCollection
 
 KEY = "source:src-1"
 
@@ -46,8 +47,7 @@ class FakeRedis:
         """The guarded in-flight mark: refused (None) once another task owns the claim, like ``OWNER_GUARD_LUA``."""
         if script.startswith(index_dedup.OWNER_GUARD_LUA):
             owner, holder, last = args[numkeys], decode_redis_value(self.holder), decode_redis_value(self.last)
-            if holder not in (None, owner) or holder is None and last != owner:
-                return None
+            return None if holder not in (None, owner) or holder is None and last != owner else 1
         return 1
 
     async def zrem(self, *_args):
@@ -217,22 +217,22 @@ async def test_a_lost_claim_in_the_parallel_gather_ends_the_run(fenced, monkeypa
 
 
 async def test_source_document_deletion_stops_when_the_claim_is_lost(fenced, monkeypatch):
-    collection = MagicMock(get=AsyncMock(return_value={"ids": ["a", "b"]}), delete=AsyncMock())
+    collection = PagedCollection([("a", {}, ""), ("b", {}, "")], is_async=True, filter_where=False)
     _holder(monkeypatch, "newer")
     with pytest.raises(IndexLeaseLost):
         await _in(fenced, chromadb_storage._delete_source_documents, collection, "mine", "src-1")
-    collection.delete.assert_not_awaited()
+    assert collection.deleted == []
 
 
 async def test_a_lost_claim_during_collection_recreate_is_raised_not_a_failed_init(fenced, monkeypatch):
     """A lost claim inside _recreate_chromadb_collection ends the run superseded, never as None to retry."""
-    collection = MagicMock(get=AsyncMock(return_value={"ids": ["a"]}), delete=AsyncMock())
+    collection = PagedCollection([("a", {}, "")], is_async=True, filter_where=False)
     client = MagicMock(get_or_create_collection=AsyncMock(return_value=collection))
     monkeypatch.setattr("knowledge.backends.get_async_default_client", AsyncMock(return_value=client))
     _holder(monkeypatch, "newer")
     with pytest.raises(IndexLeaseLost):
         await _in(fenced, chromadb_storage._recreate_chromadb_collection, "mine", source_id="src-1")
-    collection.delete.assert_not_awaited()
+    assert collection.deleted == []
 
 
 async def test_hardcodes_are_not_stored_after_losing_the_claim(fenced, monkeypatch):

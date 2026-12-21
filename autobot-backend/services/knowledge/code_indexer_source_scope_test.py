@@ -45,8 +45,12 @@ class _FakeCollection:
         """ChromaDB's update: rewrites ids already stored and silently drops unknown ones (#22985 late pass)."""
         self._records.update({i: m for i, m in zip(ids, metadatas) if i in self._records})
 
-    def get(self, where=None, include=None, ids=None) -> dict:
+    def get(self, where=None, include=None, ids=None, limit=None, offset=0) -> dict:
+        """Paged ``get`` (#23426): a read without ``ids`` must carry ``limit``; rows are sliced by offset/limit."""
+        assert ids is not None or limit is not None, "unbounded collection.get"
         matched = [(i, m) for i, m in self._records.items() if _matches(m, where) and (ids is None or i in ids)]
+        if limit is not None:
+            matched = matched[offset : offset + limit]
         return {"ids": [i for i, _ in matched], "metadatas": [m for _, m in matched]}
 
 

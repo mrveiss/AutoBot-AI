@@ -43,7 +43,7 @@ logger = get_logger(__name__)
 config = get_config_manager()
 
 
-register_singleton_probe("llm_optimization", get_model_optimizer)
+register_singleton_probe("llm_optimization", get_model_optimizer.peek)
 
 
 @router.get("/models/available", response_model=LLMAvailableModelsResponse)

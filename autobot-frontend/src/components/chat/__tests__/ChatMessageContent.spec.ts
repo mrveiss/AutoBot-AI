@@ -56,6 +56,36 @@ describe('ChatMessageContent', () => {
     expect(w.find('details.summary-details .summary-content').html()).toContain('the gist')
   })
 
+  // #23512: scraped page text arrives padded with layout whitespace.
+  const padded = (n: number) => Array.from({ length: n }, (_, i) => `result ${i}` + ' '.repeat(25) + '\n\n\n').join('')
+
+  it('renders command_output with its padding collapsed', () => {
+    const w = render(msg({ type: 'command_output', content: padded(3) }))
+    const text = w.find('.message-text').html()
+    expect(text).not.toMatch(/ {8,}/)
+    expect(text).not.toMatch(/\n{3,}/)
+    expect(text).toContain('result 0\n\nresult 1')
+    expect(w.find('details').exists()).toBe(false)
+  })
+
+  it('puts long command_output inside a details element', () => {
+    const w = render(msg({ type: 'command_output', content: padded(71) }))
+    const body = w.find('details.summary-details .summary-content')
+    expect(body.exists()).toBe(true)
+    expect(body.html()).not.toMatch(/ {8,}/)
+    expect(w.find('summary').text()).toContain('characters')
+  })
+
+  it('compacts a streamed tool output, stored as response with its backend type in metadata', () => {
+    const w = render(msg({ type: 'response', metadata: { source_type: 'command_output' }, content: padded(71) }))
+    expect(w.find('details.summary-details .summary-content').exists()).toBe(true)
+  })
+
+  it('leaves other assistant messages untouched', () => {
+    const content = 'a' + ' '.repeat(30) + 'b'
+    expect(render(msg({ content })).find('.message-text').html()).toContain(content)
+  })
+
   it('shows the streaming dots only for the last assistant message while typing', () => {
     expect(render(msg(), { isTyping: true, isLast: true }).find('.typing-dots').exists()).toBe(true)
     expect(render(msg(), { isTyping: true, isLast: false }).find('.typing-dots').exists()).toBe(false)

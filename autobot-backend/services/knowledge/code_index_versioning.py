@@ -19,7 +19,14 @@ from importlib import metadata
 # previously-indexed records wrong rather than merely stale. A bump invalidates the whole hash
 # cache on the next run, so every file is re-extracted instead of skipped on an unchanged hash.
 # #21317: 2 — a call edge now carries every call-site line, not only the first.
-EXTRACTOR_VERSION = 2
+# #22985: 3 — a call into a file visited later in the run is resolved by the late pass; a graph written before
+# it holds those calls unresolved, and an unchanged caller would otherwise be hash-skipped past the repair.
+EXTRACTOR_VERSION = 3
+
+# #23514: bump when the hash cache's own meaning changes, i.e. when a stored hash stops proving its file was
+# indexed. 2 = a failed file's hash is never cached (#22435); every cache written before that is discarded once,
+# so the startup backfill can run unforced. Not EXTRACTOR_VERSION: that records "extractor output changed".
+HASH_CACHE_POLICY = 2
 
 # Distribution names of everything ``extract_python`` / ``extract_javascript`` import:
 # ``tree_sitter``, ``tree_sitter_python`` and ``tree_sitter_javascript`` (TS and Vue are parsed
@@ -45,6 +52,11 @@ def grammar_versions_json(versions: dict[str, str] | None = None) -> str:
     return json.dumps(installed_grammar_versions() if versions is None else versions, sort_keys=True)
 
 
-def cache_version(versions: dict[str, str] | None = None, extractor_version: int = EXTRACTOR_VERSION) -> str:
-    """``EXTRACTOR_VERSION`` combined with the grammar versions: equal only when none of them moved."""
-    return f"{extractor_version}|{grammar_versions_json(versions)}"
+def cache_version(
+    versions: dict[str, str] | None = None,
+    *,
+    extractor_version: int = EXTRACTOR_VERSION,
+    cache_policy: int = HASH_CACHE_POLICY,
+) -> str:
+    """Extractor version, grammar versions and hash-cache policy: equal only when none of them moved."""
+    return f"{extractor_version}|{grammar_versions_json(versions)}|policy={cache_policy}"

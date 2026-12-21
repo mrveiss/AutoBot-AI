@@ -50,6 +50,7 @@ from knowledge.search_filters import parse_fact_metadata
 from knowledge.vector_membership import vectorized_ids
 from knowledge_factory import get_or_create_knowledge_base
 from type_defs.common import Metadata
+from utils.chroma_paging import gather_pages
 
 # Set up logging
 logger = get_logger(__name__)
@@ -1456,21 +1457,9 @@ async def _fetch_unenriched_ids(collection, batch_size: int) -> list:
 
     Returns list of all unenriched chunk IDs. (#1513)
     """
-    all_ids = []
-    offset = 0
-    while True:
-        results = await collection.get(
-            where=without_quarantine({"has_context": {"$ne": True}}),  # #19163
-            limit=batch_size,
-            offset=offset,
-            include=["metadatas"],
-        )
-        ids = results.get("ids", [])
-        if not ids:
-            break
-        all_ids.extend(ids)
-        offset += len(ids)
-    return all_ids
+    where = without_quarantine({"has_context": {"$ne": True}})  # #19163
+    found = await gather_pages(collection.get, page_size=batch_size, where=where, include=[])  # ids only
+    return found["ids"]
 
 
 async def _fetch_chunks_by_ids(collection, chunk_ids: list) -> list:

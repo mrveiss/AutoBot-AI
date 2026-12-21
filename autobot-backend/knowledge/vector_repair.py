@@ -46,6 +46,7 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Mapping, Sequ
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from utils.chroma_paging import iter_collection_pages_sync
 
 logger = get_logger(__name__)
 
@@ -174,17 +175,9 @@ def scan_poisoned_rows(collection, page_size: int = SCAN_PAGE_SIZE) -> tuple[Lis
     """
     rows: List[PoisonedRow] = []
     scanned = 0
-    offset = 0
-    while True:
-        page = collection.get(include=["documents", "metadatas"], limit=page_size, offset=offset)
-        batch_size = len(page.get("ids") or [])
-        if not batch_size:
-            break
+    for page in iter_collection_pages_sync(collection.get, page_size=page_size, include=["documents", "metadatas"]):
         rows.extend(_poisoned_from_page(page))
-        scanned += batch_size
-        offset += batch_size
-        if batch_size < page_size:
-            break
+        scanned += len(page.get("ids") or [])
     logger.info("Vector index scan: %d rows examined, %d with an empty document", scanned, len(rows))
     return rows, scanned
 
@@ -216,8 +209,10 @@ def has_reachable_vector(collection, fact_id: str) -> bool:
     if any(not is_empty_document(doc) for doc in (by_id.get("documents") or [])):
         return True
     for key in ("document_id", "ref_doc_id"):
-        found = collection.get(where={key: fact_id}, include=["documents"])
-        if any(not is_empty_document(doc) for doc in (found.get("documents") or [])):
+        pages = iter_collection_pages_sync(
+            collection.get, page_size=SCAN_PAGE_SIZE, where={key: fact_id}, include=["documents"]
+        )
+        if any(not is_empty_document(doc) for page in pages for doc in (page.get("documents") or [])):
             return True
     return False
 

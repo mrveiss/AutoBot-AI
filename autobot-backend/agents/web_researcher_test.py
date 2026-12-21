@@ -107,3 +107,30 @@ class TestAcquireBeforeResearch:
             window_seconds=45,
             wait=True,
         )
+
+
+class TestRecaptchaTokenInjection:
+    """#23523: solver output reaches the page as an evaluate argument, never as script source."""
+
+    @pytest.mark.asyncio
+    async def test_hostile_token_passes_through_unchanged_with_constant_script(self):
+        from unittest.mock import MagicMock
+
+        hostile = '";alert(1);"'
+        researcher = WebResearcher()
+        researcher.captcha_solver = AsyncMock()
+        researcher.captcha_solver.solve_recaptcha = AsyncMock(return_value=hostile)
+        element = MagicMock()
+        element.get_attribute = AsyncMock(return_value="site-key")
+        page = MagicMock()
+        page.url = "https://example.com/"
+        page.query_selector = AsyncMock(return_value=element)
+        page.evaluate = AsyncMock()
+        page.wait_for_timeout = AsyncMock()
+
+        assert await researcher._try_automated_recaptcha(page) is True
+
+        first = page.evaluate.await_args_list[0]
+        assert first.args[1] == hostile
+        assert hostile not in first.args[0]
+        assert all(hostile not in call.args[0] for call in page.evaluate.await_args_list)
