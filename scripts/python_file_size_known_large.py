@@ -37,13 +37,13 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/agents/machine_aware_system_knowledge_manager.py": 847,
     "autobot-backend/agents/man_page_knowledge_integrator.py": 696,
     "autobot-backend/agents/npu_code_search_agent.py": 1331,  # #16173: extracted helpers
-    "autobot-backend/agents/overseer/step_executor_agent.py": 648,
+    "autobot-backend/agents/overseer/step_executor_agent.py": 646,
     "autobot-backend/agents/security_scanner_agent.py": 663,
     "autobot-backend/agents/system_command_agent.py": 883,
     "autobot-backend/agents/web_researcher.py": 1390,
     "autobot-backend/ai_hardware_accelerator.py": 1034,
     "autobot-backend/api/advanced_control.py": 615,
-    "autobot-backend/api/agent.py": 1328,
+    "autobot-backend/api/agent.py": 1311,
     "autobot-backend/api/agent_config.py": 1347,
     "autobot-backend/api/agent_terminal.py": 773,
     "autobot-backend/api/analytics.py": 1266,
@@ -63,7 +63,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/analytics_log_patterns.py": 1039,
     "autobot-backend/api/analytics_pattern_learning.py": 956,
     "autobot-backend/api/analytics_performance.py": 791,
-    "autobot-backend/api/analytics_precommit.py": 788,
+    "autobot-backend/api/analytics_precommit.py": 779,
     "autobot-backend/api/analytics_quality.py": 1711,
     "autobot-backend/api/analytics_root_cause_test.py": 628,
     "autobot-backend/api/api_endpoint_migrations_test.py": 22709,
@@ -77,7 +77,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/code_search.py": 736,
     "autobot-backend/api/codebase_analytics/analyzers.py": 1645,
     "autobot-backend/api/codebase_analytics/api_endpoint_scanner.py": 1444,
-    "autobot-backend/api/codebase_analytics/chromadb_storage.py": 1379,  # #18055: split to problem_storage.py
+    "autobot-backend/api/codebase_analytics/chromadb_storage.py": 1362,  # #18055: split to problem_storage.py
     "autobot-backend/api/codebase_analytics/duplicate_detector.py": 954,
     "autobot-backend/api/codebase_analytics/endpoints/call_graph.py": 733,  # #20945: 744 -> 742
     "autobot-backend/api/codebase_analytics/endpoints/environment.py": 695,  # #13602: sanitised traversal log
@@ -100,7 +100,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/knowledge_connectors.py": 900,
     "autobot-backend/api/knowledge_maintenance.py": 1957,
     "autobot-backend/api/knowledge_mcp.py": 1390,
-    "autobot-backend/api/knowledge_population.py": 1146,
+    "autobot-backend/api/knowledge_population.py": 1128,
     "autobot-backend/api/knowledge_search.py": 808,  # #16665: analytics endpoints moved out
     "autobot-backend/api/knowledge_search_aggregator.py": 899,  # #16665: doc-search moved out
     "autobot-backend/api/knowledge_tags.py": 881,
@@ -124,14 +124,14 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/schemas_chat.py": 702,
     "autobot-backend/api/schemas_code.py": 3242,
     "autobot-backend/api/schemas_knowledge.py": 5108,
-    "autobot-backend/api/schemas_system.py": 4091,  # #18734 -> 4176; #17731 -> 4175; #21136 -> 4117
+    "autobot-backend/api/schemas_system.py": 4065,  # #18734 -> 4176; #17731 -> 4175; #21136 -> 4117
     "autobot-backend/api/schemas_workflows.py": 2787,
     "autobot-backend/api/secrets.py": 1135,  # #20557 (was 1145); #19476; vault writes: secrets_system_vault.py; #21204
     "autobot-backend/api/security_assessment.py": 913,
     "autobot-backend/api/settings.py": 870,
     "autobot-backend/api/system.py": 993,
     "autobot-backend/api/terminal.py": 1278,
-    "autobot-backend/api/terminal_handlers.py": 1221,
+    "autobot-backend/api/terminal_handlers.py": 1219,
     "autobot-backend/api/validation_dashboard.py": 662,
     "autobot-backend/api/vnc_manager.py": 1506,
     "autobot-backend/api/vnc_mcp.py": 759,
@@ -143,10 +143,10 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/benchmarks/benchmark_belief_state.py": 725,
     "autobot-backend/chat_history/context_overflow.py": 679,
     "autobot-backend/chat_history/session.py": 758,
-    "autobot-backend/chat_workflow/graph.py": 1287,  # #19715; #21023
+    "autobot-backend/chat_workflow/graph.py": 1285,  # #19715; #21023
     "autobot-backend/chat_workflow/llm_handler.py": 1139,  # #20852: model reaches the refresh
-    "autobot-backend/chat_workflow/manager.py": 3683,  # #17273: turn_control; #19753: reasoning_kwargs
-    "autobot-backend/chat_workflow/tool_handler.py": 3479,  # #11542 dispatch merge + #14068 mirror + #19950
+    "autobot-backend/chat_workflow/manager.py": 3681,  # #17273: turn_control; #19753: reasoning_kwargs
+    "autobot-backend/chat_workflow/tool_handler.py": 3448,  # #11542 dispatch merge + #14068 mirror + #19950
     "autobot-backend/chat_workflow/wired_hooks_test.py": 653,
     "autobot-backend/chat_workflow/workflow_plan_approval_test.py": 624,
     "autobot-backend/code_intelligence/analytics_infrastructure.py": 801,
@@ -154,7 +154,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/code_intelligence/bug_predictor.py": 1501,
     "autobot-backend/code_intelligence/bug_predictor_test.py": 759,
     "autobot-backend/code_intelligence/co_change_test.py": 705,
-    "autobot-backend/code_intelligence/code_evolution_miner.py": 693,
+    "autobot-backend/code_intelligence/code_evolution_miner.py": 685,
     "autobot-backend/code_intelligence/code_fingerprinting_test.py": 896,
     "autobot-backend/code_intelligence/code_review_engine.py": 1219,
     "autobot-backend/code_intelligence/code_review_engine_test.py": 1010,
@@ -279,12 +279,12 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/plugin_manager.py": 654,
     "autobot-backend/project_state_manager.py": 998,
     "autobot-backend/prompt_manager.py": 1451,
-    "autobot-backend/protocols/agent_communication.py": 646,
+    "autobot-backend/protocols/agent_communication.py": 645,
     "autobot-backend/research_browser_manager.py": 704,
-    "autobot-backend/secure_command_executor.py": 947,
+    "autobot-backend/secure_command_executor.py": 943,
     "autobot-backend/secure_sandbox_executor.py": 1017,
-    "autobot-backend/security/command_patterns.py": 607,
-    "autobot-backend/security/domain_security.py": 713,
+    "autobot-backend/security/command_patterns.py": 606,
+    "autobot-backend/security/domain_security.py": 711,
     "autobot-backend/security/enterprise/compliance_manager.py": 892,
     "autobot-backend/security/enterprise/security_policy_manager.py": 955,
     "autobot-backend/security/enterprise/sso_integration.py": 916,
@@ -292,10 +292,10 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/security/input_validator.py": 607,
     # #16354: invisible-char table moved to security/unicode_normalization.py
     "autobot-backend/security/prompt_injection_detector.py": 702,
-    "autobot-backend/security/security_edge_cases_test.py": 609,
+    "autobot-backend/security/security_edge_cases_test.py": 605,
     "autobot-backend/security/session_ownership.py": 798,  # #21664: 813 -> 807
     "autobot-backend/security/threat_detection_refactor_test.py": 880,
-    "autobot-backend/security/threat_intelligence.py": 757,
+    "autobot-backend/security/threat_intelligence.py": 680,
     "autobot-backend/security_layer.py": 656,
     "autobot-backend/services/agent_analytics.py": 624,
     "autobot-backend/services/agent_terminal/service.py": 852,
@@ -320,7 +320,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/services/graph_rag_service.py": 647,
     "autobot-backend/services/graph_rag_service_test.py": 890,
     "autobot-backend/services/knowledge/autonomous_loop.py": 798,
-    "autobot-backend/services/knowledge/code_indexer.py": 1110,
+    "autobot-backend/services/knowledge/code_indexer.py": 1063,
     "autobot-backend/services/knowledge/doc_indexer.py": 1098,
     "autobot-backend/services/knowledge/service.py": 849,  # train 48: #18935 merged onto #18945
     "autobot-backend/services/knowledge/test_autonomous_loop.py": 708,
@@ -364,7 +364,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/tests/memory_graph/test_property_graph.py": 677,
     "autobot-backend/tests/middleware/test_service_auth_enforcement.py": 602,
     "autobot-backend/tests/orchestration/test_causal_error_recovery.py": 746,
-    "autobot-backend/tests/orchestration/test_execution_strategies.py": 603,
     "autobot-backend/tests/services/notification_service_test.py": 714,
     "autobot-backend/tests/services/rag_service_events_test.py": 1080,
     "autobot-backend/tests/services/test_causal_inference_engine.py": 807,
@@ -410,7 +409,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/errors.py": 866,
     "autobot-slm-backend/api/infrastructure.py": 700,
     "autobot-slm-backend/api/monitoring.py": 1087,
-    "autobot-slm-backend/api/nodes.py": 2840,
+    "autobot-slm-backend/api/nodes.py": 2838,
     "autobot-slm-backend/api/nodes_execution.py": 698,
     "autobot-slm-backend/api/nodes_execution_test.py": 756,
     "autobot-slm-backend/api/orchestration.py": 769,
@@ -422,7 +421,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/stateful.py": 685,
     "autobot-slm-backend/api/tls.py": 992,
     "autobot-slm-backend/api/updates.py": 1107,
-    "autobot-slm-backend/main.py": 727,  # #22946: startup reconcile -> services/startup_reconcile.py (was 772, #19368)
+    "autobot-slm-backend/main.py": 725,  # #22946: startup reconcile -> services/startup_reconcile.py (was 772, #19368)
     "autobot-slm-backend/models/database.py": 1140,
     "autobot-slm-backend/models/schemas.py": 2108,
     "autobot-slm-backend/monitoring/business_intelligence_dashboard.py": 1159,
@@ -467,7 +466,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot_shared/security/ssrf_guard_test.py": 633,
     "autobot_shared/ssot_config.py": 3162,  # splits: #19319, #15501, #19934, #18057
     "autobot_shared/ssot_config_test.py": 747,
-    "autobot_shared/ssot_constants.py": 859,
+    "autobot_shared/ssot_constants.py": 858,
     "autobot_shared/user_management/team_service.py": 659,
     "pipeline-scripts/check-pre-commit-hook-pr_test.py": 734,
     "pipeline-scripts/ci_dispatch_watchdog.py": 1225,  # #13439: supersession split to ci_run_supersession.py
