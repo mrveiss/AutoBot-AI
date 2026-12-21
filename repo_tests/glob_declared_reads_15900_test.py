@@ -159,8 +159,9 @@ def glob_declarations_in(source: str) -> set[str]:
     except SyntaxError:
         return set()
     found = set()
+    temp_walks = _temp_dir_glob_patterns(tree)
     for node in ast.walk(tree):
-        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or id(node) in temp_walks:
             continue
         value = node.value
         if "\n" in value or '"' in value or "'" in value:
@@ -168,6 +169,53 @@ def glob_declarations_in(source: str) -> set[str]:
         if _is_path_like(value):
             found.add(value)
     return found
+
+
+#: pytest's temporary-directory fixtures. A glob walked from one of them reads a tree the test built,
+#: never the repository, so it declares no repo read -- whatever its pattern says.
+_TEMP_DIR_ROOTS = frozenset({"tmp_path", "tmpdir", "tmp_path_factory"})
+
+
+def _root_name(expr: ast.expr) -> str | None:
+    """The name a path expression starts from: `repo / "x"`, `repo.parent`, `tmp_path.joinpath("a")`."""
+    while not isinstance(expr, ast.Name):
+        if isinstance(expr, ast.Attribute):
+            expr = expr.value
+        elif isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Div):
+            expr = expr.left
+        elif isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute):
+            expr = expr.func.value
+        else:
+            return None
+    return expr.id
+
+
+def _temp_dir_names(func: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Names bound inside *func* to a directory under a temporary-directory fixture, aliases included."""
+    names = set(_TEMP_DIR_ROOTS)
+    binds = [n for n in ast.walk(func) if isinstance(n, ast.Assign) and len(n.targets) == 1]
+    binds = [(n.targets[0].id, n.value) for n in binds if isinstance(n.targets[0], ast.Name)]
+    grew = True
+    while grew:
+        added = {name for name, value in binds if name not in names and _root_name(value) in names}
+        names |= added
+        grew = bool(added)
+    return names
+
+
+def _temp_dir_glob_patterns(tree: ast.AST) -> set[int]:
+    """`id()` of every pattern constant passed to a `.glob`/`.rglob` walked from a temporary directory."""
+    patterns: set[int] = set()
+    for func in ast.walk(tree):
+        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        temp = _temp_dir_names(func)
+        for call in ast.walk(func):
+            if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.args):
+                continue
+            if call.func.attr in {"glob", "rglob"} and _root_name(call.func.value) in temp:
+                patterns.add(id(call.args[0]))
+    return patterns
 
 
 def _probe_path(glob: str) -> str:
@@ -504,3 +552,23 @@ def test_an_absolute_or_url_fragment_is_not_a_declaration(source: str) -> None:
     shape as `".."` resolving to the parent, one character shorter.
     """
     assert glob_declarations_in(source) == set()
+
+
+def test_a_glob_walked_from_a_temporary_directory_is_not_a_declaration() -> None:
+    """A tree the test built under `tmp_path` is not the repository, directly or through a local alias."""
+    direct = 'def test_x(tmp_path):\n    assert not list(tmp_path.rglob("*.yaml"))\n'
+    aliased = (
+        'def test_x(tmp_path):\n    repo = tmp_path / "checkout"\n    sub = repo / "config"\n'
+        '    assert not list(sub.glob("*.sh"))\n'
+    )
+    assert glob_declarations_in(direct) == set()
+    assert glob_declarations_in(aliased) == set()
+
+
+def test_a_repo_glob_beside_a_temporary_directory_is_still_a_declaration() -> None:
+    """The contrast: taking `tmp_path` does not excuse a walk rooted at the repository."""
+    source = (
+        'def test_x(tmp_path):\n    work = tmp_path / "w"\n    found = list(REPO_ROOT.rglob("*.yaml"))\n'
+        '    assert not list(work.rglob("*.sh"))\n'
+    )
+    assert glob_declarations_in(source) == {"*.yaml"}
