@@ -278,7 +278,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/planner/planner.py": 877,
     "autobot-backend/plugin_manager.py": 654,
     "autobot-backend/project_state_manager.py": 998,
-    "autobot-backend/prompt_manager.py": 1457,
+    "autobot-backend/prompt_manager.py": 1451,
     "autobot-backend/protocols/agent_communication.py": 646,
     "autobot-backend/research_browser_manager.py": 704,
     "autobot-backend/secure_command_executor.py": 947,

@@ -22,7 +22,7 @@ from jinja2 import Environment, FileSystemLoader, Template
 import browser_tool_prompt
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
-from autobot_shared.prompt_files import TEXT_PROMPT_EXTENSIONS, YAML_PROMPT_EXTENSIONS, is_prompt_file
+from autobot_shared.prompt_files import YAML_PROMPT_EXTENSIONS, is_prompt_file
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.supported_languages import SUPPORTED_LANGUAGES
 from constants.ttl_constants import TTL_24_HOURS
@@ -586,13 +586,11 @@ class PromptManager:
         # Load from files (Issue #620: uses helper)
         # Issue #4484: also load YAML-sectioned prompts
         for file_path in self.prompts_dir.rglob("*"):
-            if not file_path.is_file():
-                continue
-            if file_path.name.startswith(".") or file_path.name.startswith("_"):
+            if not file_path.is_file() or not is_prompt_file(file_path.name):
                 continue
             if file_path.suffix in YAML_PROMPT_EXTENSIONS:
                 self._load_yaml_prompt_file(file_path)
-            elif file_path.suffix in TEXT_PROMPT_EXTENSIONS:
+            else:
                 self._load_prompt_file(file_path)
 
         # Cache and finalize
@@ -1077,10 +1075,6 @@ class PromptManager:
         # Issue #380: Use module-level constant for O(1) lookup
         for file_path in self.prompts_dir.rglob("*"):
             if file_path.is_file() and is_prompt_file(file_path.name):
-                # Skip hidden files and special files
-                if file_path.name.startswith(".") or file_path.name.startswith("_"):
-                    continue
-
                 try:
                     # Get file content hash
                     content = file_path.read_text(encoding="utf-8")
