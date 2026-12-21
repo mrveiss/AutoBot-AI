@@ -108,8 +108,8 @@ const FROZEN: FrozenEntry[] = [
  * plus dynamic-family calls (a verb, action or bridge held in a variable: `{p}` over literal siblings). */
 // 186 less 1: batch-jobs cancel is no longer a dynamic family (#22613); it resolves to the served
 // POST /api/batch-jobs/{id}/cancel (#18751), so the screen's Cancel adds no unresolved site.
-// Main's later shrink to 184 is adopted.
-const UNRESOLVED_COUNT = 184
+// Main's later shrink to 184 is adopted. 181: the cleanup cards name their routes as literals (#23456).
+const UNRESOLVED_COUNT = 181
 
 function only(modules: Record<string, string>, what: string): string {
   const text = Object.values(modules)[0]
