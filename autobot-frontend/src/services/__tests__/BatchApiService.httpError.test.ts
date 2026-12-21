@@ -18,6 +18,7 @@ function failingClient(error: Error) {
   return {
     call: vi.fn().mockRejectedValue(error),
     get: vi.fn().mockRejectedValue(error),
+    post: vi.fn().mockRejectedValue(error),
     put: vi.fn(),
     delete: vi.fn(),
   } as unknown as ApiClient;
