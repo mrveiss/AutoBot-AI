@@ -88,6 +88,33 @@ See `.github/workflows/frontend-test.yml` for the wired step. The contract is:
 
 This guarantees the repo always reflects the backend's real schema at HEAD.
 
+### A schema change costs one stack run, not two (#21350)
+
+The generated types can only be produced where the backend imports (Python 3.14 plus `openapi-typescript`), and
+repository code is not run locally on this project. Two parts keep a schema change from costing a second full
+stack run:
+
+1. **The verdict comes first.** In `ci.yml`, `run-generated-types` needs only `changes` and `short-check`. The
+   `types-stage` job reports its result, and `provision-packages` (so every python-suite shard) and
+   `run-frontend-test` need `types-stage`. A stale `api.ts` turns `verify-generated-types` red within minutes of
+   the run starting, and the hour-long suites never start. `python-suite` and `Unit & Integration Tests` then
+   report a failure (never a skip) and name `run-generated-types` in their detail.
+2. **The fix is obtainable without running the backend locally.** Dispatch `dispatch-generated-types.yml` on the
+   branch:
+
+   ```bash
+   gh workflow run dispatch-generated-types.yml --ref <your-branch>
+   ```
+
+   It runs the same `generated-types-autofix` composite action the gate uses. On drift it fails and uploads the
+   `generated-types-patch` artifact (kept 7 days) holding `generated-types.patch`. Download it from the run
+   (`gh run download <run-id> -n generated-types-patch`), apply it with `git apply generated-types.patch`, commit
+   `chore(types): regenerate api.ts (#NNNN)` and push once. The dispatch never pushes: the job has
+   `contents: read`, so no push can invalidate checks already in flight (#15362).
+
+Push the regenerated file with the schema change, or after the dispatch's patch, before the stack is cut: the
+stack run then passes the types verdict and the suites start without a second cycle.
+
 ### A generated `api.ts` is never hand-merged (#22821)
 
 Both `src/types/generated/api.ts` files carry `-merge` in `.gitattributes` (the built-in binary merge). When a

@@ -683,6 +683,28 @@ jobs:
           | grep -vE '^repo_tests/reach_(declarations|roots_record|scope_claim)' \
           | xargs python -m pytest -q -p no:cacheprovider -m "not reach_floor" --tb=short -n auto
 
+  # #21350: the generated-types verdict, as a stage the heavy suites can need. A job that needs a skipped
+  # `run-generated-types` (the types did not apply) would itself be skipped, and `!cancelled()` on every heavy job
+  # would hide a failed short check from the staging tests; this job always runs and fails ONLY when the types
+  # verdict is red, so the heavies keep their plain `if` and are skipped exactly as when the short check fails.
+  # It starts when the types job ends, which is minutes, not the suites' hour.
+  types-stage:
+    name: types-stage
+    needs: [changes, short-check, run-generated-types]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Hold the suites back when the generated types are stale
+        env:
+          TYPES_RESULT: ${{ needs.run-generated-types.result }}
+        run: |
+          if [ "$TYPES_RESULT" = failure ]; then
+            echo "::error title=generated types stale::run-generated-types failed, so the heavy suites do not start (#21350). Regenerate api.ts (docs/developer/frontend-type-generation.md) and push once."
+            exit 1
+          fi
+          echo "generated types verdict: ${TYPES_RESULT}"
+
   # #13316: the suite is split eight ways (#19527); `python-suite` below reports the combined verdict.
   # Sharding, not impact analysis: every test still runs, and impact analysis under-selects against this repo's
   # conftest stubs (PEP 562 `__getattr__` returns a MagicMock for ANY attribute). Shards run on ubuntu-latest,
@@ -693,7 +715,10 @@ jobs:
     name: >-
       provision-packages${{ matrix.pool &&
       (contains(toJSON(matrix.runner), 'autobot-kali') && ' (kali)' || ' (pool)') || '' }}
-    needs: [changes, short-check]
+    # #21350: staged behind the generated-types verdict as well (`types-stage`): a schema change that left api.ts
+    # stale turns that verdict red within minutes, and the hour-long shards never start. python-suite then reports
+    # the skipped shards as a failure, and verify-generated-types names the drift.
+    needs: [changes, short-check, types-stage]
     if: ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true' }}
     # #22912 / #23081: one entry per runner kind the shards route to. On the self-hosted host it builds the host
     # venv cache once before the pool shards start; the apt archive steps are skipped there (it carries the tools)
@@ -1729,7 +1754,8 @@ jobs:
           held: ${{ needs.changes.outputs.held }}
 
   run-frontend-test:
-    needs: [changes, short-check]
+    # #21350: the frontend suites type-check against api.ts, so they wait for the types verdict as well.
+    needs: [changes, short-check, types-stage]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.run_unit_tests == 'true' }}
     uses: ./.github/workflows/_gate-frontend-test.yml
     with:

@@ -238,3 +238,29 @@ def test_triage_structure_has_no_event_level_condition() -> None:
     """#21854 replaced the #20552 label filter: a skipped run still takes the single pending
     slot, so every run sweeps and the window (issue_structure.py) decides what is checked."""
     assert "if" not in _doc(_TRIAGE)["jobs"]["structure"]
+
+
+_TYPES_STAGED = ("provision-packages", "run-frontend-test")
+
+
+def test_issue_21350_the_heavy_suites_wait_for_the_generated_types_verdict() -> None:
+    """A red types verdict stops the hour-long suites: they need `types-stage`, which fails only on it."""
+    jobs = _jobs()
+    for name in _TYPES_STAGED:
+        assert "types-stage" in _needs(jobs[name]), name
+        assert "short-check" in _needs(jobs[name]), name
+    stage = jobs["types-stage"]
+    assert gate_always_runs(stage["if"]) and "run-generated-types" in _needs(stage)
+    assert _staged(jobs, "types-stage")
+    # The shards run behind provision-packages, so they are held back by closure; the staging stays plain
+    # (no status function), so a failed short check or types stage skips them as before.
+    assert "types-stage" in _needs(jobs["provision-packages"]) and "python-shard" not in _needs(stage)
+    for name in _TYPES_STAGED:
+        assert not any(fn in str(jobs[name].get("if", "")) for fn in _STATUS_FUNCTIONS), name
+
+
+def test_issue_21350_the_stage_fails_only_when_the_types_verdict_is_red() -> None:
+    step = _jobs()["types-stage"]["steps"][0]
+    assert step["env"]["TYPES_RESULT"] == "${{ needs.run-generated-types.result }}"
+    assert 'if [ "$TYPES_RESULT" = failure ]' in step["run"] and "exit 1" in step["run"]
+    assert "cancelled" not in step["run"] and "skipped" not in step["run"]
