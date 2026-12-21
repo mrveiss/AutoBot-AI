@@ -247,6 +247,16 @@ def test_an_ids_sidecar_is_trusted_only_for_the_index_file_it_was_built_with(tmp
     assert asyncio.run(builder.load_ids()) is None
 
 
+def test_an_old_format_ids_sidecar_is_not_trusted_and_does_not_crash(tmp_path):
+    """A bare list of ids names no index file: ``load_ids`` is None, so ``load_verified`` rebuilds."""
+    from utils.faiss_ivfpq_builder import FAISSIVFPQBuilder
+
+    builder = FAISSIVFPQBuilder(dim=DIM, index_dir=str(tmp_path), collection_name="kb")
+    builder._index_path().write_bytes(b"index")
+    builder._ids_path().write_text('["a1", "a2"]', encoding="utf-8")
+    assert asyncio.run(builder.load_ids()) is None
+
+
 def test_sync_from_chromadb_pages_the_embeddings(monkeypatch):
     col = _Col(25)
     hybrid = HybridVectorSearch(chromadb_client=_Client({"c": col}), config=VectorSearchConfig(embedding_dim=DIM))

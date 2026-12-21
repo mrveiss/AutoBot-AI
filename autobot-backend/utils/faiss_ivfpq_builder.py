@@ -167,7 +167,7 @@ class FAISSIVFPQBuilder:
         text = await asyncio.to_thread(path.read_text, encoding="utf-8")
         payload = json.loads(text)
         if not isinstance(payload, dict):
-            raise ValueError("ids sidecar is not a build record")
+            return None  # an older sidecar (a bare list of ids) names no index file: never trusted, so rebuilt
         if payload.get("index") != await asyncio.to_thread(_fingerprint, self._index_path()):
             return None
         return payload["ids"]

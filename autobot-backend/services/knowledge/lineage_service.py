@@ -178,9 +178,13 @@ class LineageService:
         collection = await self._collection_factory("kb_entity_history")
         results = await gather_pages(collection.get, where={"entity_id": entity_id}, include=["metadatas", "documents"])
 
+        return self._versions_from(results, entity_id)
+
+    @staticmethod
+    def _versions_from(results: Dict[str, Any], entity_id: str) -> List[Dict[str, Any]]:
+        """Version dicts of a ``get`` result, ascending by ``lineage_version``; ``[]`` for an empty result."""
         if not results or not results.get("ids"):
             return []
-
         versions: List[Dict[str, Any]] = []
         ids = results["ids"]
         metadatas = results.get("metadatas") or [{}] * len(ids)
