@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Rank the test modules that grew a pytest worker the most (#23051).
+
+Reads the ``rss-<worker>.json`` files ``repo_tests/worker_rss_growth.py`` wrote and prints, for one shard, the top N
+growers and the highest worker peak. Records whose meter could not be read are counted and named, never folded into
+the ranking as zero growth. Stdlib only: it runs on the bare runner after the suite.
+
+Usage: rss_growth_report.py RSS_DIR [--top N] [--label TEXT]   (markdown on stdout)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+TOP_DEFAULT = 20
+
+
+def load(directory: Path) -> list[dict]:
+    """Every record of every worker file; a missing directory or an unreadable file is an error, not an empty set."""
+    files = sorted(directory.rglob("rss-*.json"))  # one folder per pytest session (backend, slm)
+    if not files:
+        raise FileNotFoundError(f"no rss-*.json under {directory}: the plugin recorded nothing")
+    rows: list[dict] = []
+    for path in files:
+        rows.extend(json.loads(path.read_text(encoding="utf-8")))
+    return rows
+
+
+def render(rows: list[dict], top: int, label: str) -> str:
+    measured = [r for r in rows if r["delta_kb"] is not None]
+    unmeasured = len(rows) - len(measured)
+    ranked = sorted(measured, key=lambda r: r["delta_kb"], reverse=True)[:top]
+    peaks = [r["peak_kb"] for r in measured if r["peak_kb"] is not None]
+    lines = [
+        f"### Worker memory growth per test module: {label}",
+        "",
+        f"{len(measured)} module records measured, {unmeasured} with an unreadable meter; "
+        f"highest worker peak {max(peaks) // 1024 if peaks else 'unknown'} MiB.",
+        "",
+        "| # | module | worker | growth MiB | end MiB | tests |",
+        "|---|---|---|---|---|---|",
+    ]
+    for rank, r in enumerate(ranked, start=1):
+        cells = (rank, r["module"], r["worker"], r["delta_kb"] // 1024, r["end_kb"] // 1024, r["tests"])
+        lines.append("| " + " | ".join(str(cell) for cell in cells) + " |")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--top", type=int, default=TOP_DEFAULT)
+    parser.add_argument("--label", default="this shard")
+    args = parser.parse_args(argv)
+    try:
+        rows = load(args.directory)
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"::error title=rss growth report::{exc}\n")
+        return 1
+    sys.stdout.write(render(rows, args.top, args.label))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

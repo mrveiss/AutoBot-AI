@@ -1,0 +1,107 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Per-module worker RSS growth is recorded and reported on every python-suite shard (#23051)."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+from repo_tests._paths import repo_root
+from repo_tests.worker_rss_growth import GrowthTracker, module_of
+
+_ROOT = repo_root()
+sys.path.insert(0, str(_ROOT / "scripts" / "ci"))
+import rss_growth_report as report  # noqa: E402
+
+
+def _tracker(*readings: tuple[int, int] | None) -> GrowthTracker:
+    queue = list(readings)
+    return GrowthTracker("gw0", meter=lambda: queue.pop(0))
+
+
+def test_a_module_record_is_the_growth_between_its_first_test_and_its_last() -> None:
+    tracker = _tracker((1000, 1000), (1600, 1700), (1600, 1700), (1900, 2000))
+    for node in ("a_test.py::t1", "a_test.py::t2", "b_test.py::t1"):
+        tracker.test_started(node)
+    tracker.finish()
+    first, second = tracker.records
+    assert (first.module, first.delta_kb, first.tests, first.peak_kb) == ("a_test.py", 600, 2, 1700)
+    assert (second.module, second.delta_kb, second.tests) == ("b_test.py", 300, 1)
+
+
+def test_an_unreadable_meter_is_a_null_record_never_zero_growth() -> None:
+    tracker = _tracker(None, None)
+    tracker.test_started("a_test.py::t1")
+    tracker.finish()
+    (record,) = tracker.records
+    assert record.delta_kb is None and record.start_kb is None
+
+
+def test_finish_with_no_test_started_records_nothing() -> None:
+    tracker = _tracker()
+    tracker.finish()
+    assert tracker.records == []
+
+
+def test_module_of_takes_everything_before_the_first_separator() -> None:
+    assert module_of("pkg/a_test.py::Cls::test_x[1::2]") == "pkg/a_test.py"
+
+
+def test_the_dump_is_what_the_report_reads_and_ranks_the_biggest_grower_first(tmp_path: Path) -> None:
+    low, high = _tracker((0, 0), (100, 100)), _tracker((0, 0), (9000, 9500))
+    low.test_started("small_test.py::t")
+    low.finish()
+    high.test_started("big_test.py::t")
+    high.finish()
+    high.worker = "gw1"
+    low.dump(tmp_path)
+    high.dump(tmp_path)
+    text = report.render(report.load(tmp_path), top=1, label="shard 3")
+    assert "| 1 | big_test.py | gw1 |" in text and "small_test.py" not in text
+    assert "highest worker peak" in text and "shard 3" in text
+
+
+def test_the_report_names_unmeasured_records_instead_of_ranking_them(tmp_path: Path) -> None:
+    (tmp_path / "rss-gw0.json").write_text(
+        json.dumps(
+            [
+                {
+                    "module": "m.py",
+                    "worker": "gw0",
+                    "start_kb": None,
+                    "end_kb": None,
+                    "peak_kb": None,
+                    "tests": 1,
+                    "delta_kb": None,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    text = report.render(report.load(tmp_path), top=20, label="x")
+    assert "0 module records measured, 1 with an unreadable meter" in text and "| 1 |" not in text
+
+
+def test_an_empty_directory_fails_the_report_loudly(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        report.load(tmp_path)
+    assert report.main([str(tmp_path)]) == 1
+
+
+def test_every_python_suite_shard_loads_the_plugin_and_publishes_the_report() -> None:
+    text = (_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    invocations = re.findall(r"-p repo_tests\.stable_shard -p repo_tests\.inflight_test_watch([^\n]*)", text)
+    assert len(invocations) == 2, "backend and SLM sessions"
+    assert all("-p repo_tests.worker_rss_growth" in tail for tail in invocations)
+    shard = yaml.safe_load(text)["jobs"]["python-shard"]["steps"]
+    reports = [s for s in shard if "rss_growth_report.py" in str(s.get("run", ""))]
+    assert len(reports) == 1 and reports[0]["if"] == "${{ !cancelled() }}"
+    uploads = [s for s in shard if str(s.get("with", {}).get("name", "")).startswith("python-suite-rss-")]
+    assert len(uploads) == 1 and uploads[0]["if"] == "${{ !cancelled() }}"

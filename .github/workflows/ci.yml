@@ -1313,12 +1313,15 @@ jobs:
         pytest_log="$RUNNER_TEMP/pytest-backend.log"
         # #23190: the in-flight node id per worker, printed by the "Name the test" step below
         export PYTEST_INFLIGHT_DIR="$RUNNER_TEMP/pytest-inflight/backend"
+        # #23051: each worker's per-module RSS growth, ranked by the "Report worker memory growth" step below
+        export PYTEST_RSS_DIR="$RUNNER_TEMP/python-suite-rss/backend"
+        rm -rf "$PYTEST_RSS_DIR"
         rm -rf "$PYTEST_INFLIGHT_DIR"  # a previous job's leftovers would read as hung tests
         set +e
         python -m pytest \
           autobot-backend autobot_shared autobot-tts-worker repo_tests tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit autobot-infrastructure/shared/tests libs plugins/core-plugins \
           -n "${XDIST_WORKERS:-auto}" --dist loadscope \
-          -p repo_tests.stable_shard -p repo_tests.inflight_test_watch \
+          -p repo_tests.stable_shard -p repo_tests.inflight_test_watch -p repo_tests.worker_rss_growth \
           --shard-splits ${{ strategy.job-total }} --shard-group ${{ matrix.shard }} \
           --shard-durations .test_durations \
           -m "not integration and not slow and not distributed and not performance" \
@@ -1372,12 +1375,14 @@ jobs:
         # shard is printed, and 5 remains the only tolerated code.
         pytest_log="$RUNNER_TEMP/pytest-slm.log"
         export PYTEST_INFLIGHT_DIR="$RUNNER_TEMP/pytest-inflight/slm"  # #23190
+        export PYTEST_RSS_DIR="$RUNNER_TEMP/python-suite-rss/slm"  # #23051
+        rm -rf "$PYTEST_RSS_DIR"
         rm -rf "$PYTEST_INFLIGHT_DIR"
         set +e
         "$SLM_PYTHON" -m pytest \
           autobot-slm-backend \
           -n "${XDIST_WORKERS:-auto}" --dist loadscope \
-          -p repo_tests.stable_shard -p repo_tests.inflight_test_watch \
+          -p repo_tests.stable_shard -p repo_tests.inflight_test_watch -p repo_tests.worker_rss_growth \
           --shard-splits ${{ strategy.job-total }} --shard-group ${{ matrix.shard }} \
           --shard-durations .test_durations_slm \
           -m "not integration and not slow and not distributed and not performance" \
@@ -1404,6 +1409,26 @@ jobs:
       timeout-minutes: 35
       if: ${{ !cancelled() }}
       run: bash scripts/ci/pytest_inflight_report.sh "$RUNNER_TEMP/pytest-inflight"
+
+    # #23051: which test modules grow a worker the most, per shard. A worker that grows to ~2 GB caps how many
+    # workers and shards fit the host; this is the measurement the fix needs (the top growers, then PYTEST_WORKER_MB).
+    # Runs after a failed or crashed shard too: a worker killed for memory is exactly the one worth reading.
+    - name: Report worker memory growth (#23051)
+      timeout-minutes: 5
+      if: ${{ !cancelled() }}
+      run: |
+        python3 scripts/ci/rss_growth_report.py "$RUNNER_TEMP/python-suite-rss" --top 20 \
+          --label "python-suite shard ${{ matrix.shard }}/${{ strategy.job-total }}" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload the worker memory growth records (#23051)
+      timeout-minutes: 5
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v7.0.2
+      with:
+        name: python-suite-rss-${{ matrix.shard }}
+        path: ${{ runner.temp }}/python-suite-rss
+        retention-days: 7
+        if-no-files-found: error
 
     # #19647: autobot-backend/conftest.py leaves a hollow chromadb stub in sys.modules, so in a shared
     # session a test of the real library skips itself and reads as green. Its own session, and a skip fails.
