@@ -1796,7 +1796,6 @@
       "create": "Utwórz",
       "entityTypesLegend": "Typy encji",
       "entity": {
-        "ariaLabel": "Szczegóły encji: {name}",
         "closeAriaLabel": "Zamknij szczegóły encji",
         "confidence": "Pewność",
         "description": "Opis",

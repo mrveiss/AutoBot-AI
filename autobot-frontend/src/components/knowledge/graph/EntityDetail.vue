@@ -8,22 +8,24 @@
     @update:model-value="$emit('close')"
   >
     <template #title>
-      <div class="header-left">
+      <span class="header-left">
         <span
           class="type-indicator"
           :style="{ backgroundColor: getTypeColor(entity.type) }"
         />
-        <h4>{{ entity.name }}</h4>
-        <span
-          class="type-badge"
-          :style="{
-            backgroundColor: getTypeColor(entity.type),
-            color: 'white',
-          }"
-        >
-          {{ entity.type }}
-        </span>
-      </div>
+        <span class="entity-title">{{ entity.name }}</span>
+      </span>
+    </template>
+    <template #subtitle>
+      <span
+        class="type-badge"
+        :style="{
+          backgroundColor: getTypeColor(entity.type),
+          color: 'white',
+        }"
+      >
+        {{ entity.type }}
+      </span>
     </template>
     <div class="entity-detail">
       <!-- Confidence -->
@@ -147,7 +149,7 @@ function formatValue(value: unknown): string {
 }
 
 .header-left {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: var(--spacing-sm);
   min-width: 0;
@@ -160,7 +162,7 @@ function formatValue(value: unknown): string {
   flex-shrink: 0;
 }
 
-.header-left h4 {
+.header-left .entity-title {
   font-size: var(--text-lg);
   font-weight: var(--font-bold);
   color: var(--text-primary);

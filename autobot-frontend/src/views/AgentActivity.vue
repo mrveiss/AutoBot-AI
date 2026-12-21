@@ -46,6 +46,8 @@ const agents = ref<AgentSummary[]>([])
 const isLoading = ref(false)
 const error = ref<string | null>(null)
 const selectedAgent = ref<string | null>(null)
+// Kept after close so the modal title does not blank during the leave transition.
+const lastAgentName = ref('')
 const allEntries = ref<DiaryEntry[]>([])
 const isLoadingAll = ref(false)
 
@@ -66,6 +68,7 @@ async function fetchSummary() {
 
 async function viewAll(agentName: string) {
   selectedAgent.value = agentName
+  lastAgentName.value = agentName
   isLoadingAll.value = true
   allEntries.value = []
   try {
@@ -168,14 +171,15 @@ onMounted(fetchSummary)
     <!-- "View all" modal -->
     <BaseModal
       :model-value="selectedAgent !== null"
-      :title="`All entries — ${selectedAgent ?? ''}`"
+      :title="$t('agentDiary.allEntriesTitle', { agent: lastAgentName })"
+      :close-label="$t('common.close')"
       width="42rem"
       scrollable
       @update:model-value="closeModal"
     >
       <div class="space-y-3">
         <div v-if="isLoadingAll" class="flex justify-center py-8">
-          <span class="text-autobot-text-muted text-sm">Loading…</span>
+          <span class="text-autobot-text-muted text-sm">{{ $t('agentDiary.loading') }}</span>
         </div>
         <template v-else>
           <div
@@ -193,7 +197,7 @@ onMounted(fetchSummary)
             </p>
           </div>
           <p v-if="!allEntries.length" class="text-autobot-text-muted italic text-center py-8">
-            No entries found.
+            {{ $t('agentDiary.noEntries') }}
           </p>
         </template>
       </div>

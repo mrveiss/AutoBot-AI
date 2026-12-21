@@ -22,6 +22,16 @@ export const USAGE_CRITICAL_PERCENT = getEnvPositiveInt(env, 'VITE_SLM_USAGE_CRI
 export const FLEET_HEALTHY_PERCENT = getEnvPositiveInt(env, 'VITE_SLM_FLEET_HEALTHY_PERCENT', 90)
 export const FLEET_DEGRADED_PERCENT = getEnvPositiveInt(env, 'VITE_SLM_FLEET_DEGRADED_PERCENT', 70)
 
+/** A lower line at or above its upper line makes the middle band empty; refuse it at load. */
+export function assertOrderedThresholds(lower: number, upper: number, label: string): void {
+  if (lower >= upper) {
+    throw new Error(`${label}: lower threshold (${lower}) must be below upper threshold (${upper})`)
+  }
+}
+
+assertOrderedThresholds(USAGE_WARN_PERCENT, USAGE_CRITICAL_PERCENT, 'VITE_SLM_USAGE_WARN_PERCENT / VITE_SLM_USAGE_CRITICAL_PERCENT')
+assertOrderedThresholds(FLEET_DEGRADED_PERCENT, FLEET_HEALTHY_PERCENT, 'VITE_SLM_FLEET_DEGRADED_PERCENT / VITE_SLM_FLEET_HEALTHY_PERCENT')
+
 /** Fleet metrics, system monitor, alerts and metrics-details refresh. */
 export const MONITORING_POLL_INTERVAL_MS = getEnvPositiveInt(env, 'VITE_SLM_MONITORING_POLL_MS', 30_000)
 /** Install-metrics refresh. */

@@ -3761,7 +3761,6 @@
       "create": "Create",
       "entityTypesLegend": "Entity Types",
       "entity": {
-        "ariaLabel": "Entity details: {name}",
         "closeAriaLabel": "Close entity details",
         "confidence": "Confidence",
         "description": "Description",
@@ -11691,5 +11690,10 @@
     "label": "Sandbox file tree",
     "empty": "Sandbox is empty",
     "loading": "Loading…"
+  },
+  "agentDiary": {
+    "allEntriesTitle": "All entries — {agent}",
+    "loading": "Loading…",
+    "noEntries": "No entries found."
   }
 }

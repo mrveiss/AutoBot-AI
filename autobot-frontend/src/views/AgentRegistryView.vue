@@ -377,18 +377,18 @@ onMounted(async () => {
       @update:model-value="closeDetailModal"
     >
       <template #title>
-        <div v-if="selectedAgent" class="flex items-center gap-3">
-          <span
-            :class="[
-              'inline-flex items-center px-2.5 py-1 rounded-sm text-xs font-medium',
-              getColorClasses(selectedAgent.color)
-            ]"
-          >
-            {{ selectedAgent.model || $t('agent.registry.defaultModel') }}
-          </span>
-          <h3 class="text-lg font-semibold text-primary">{{ selectedAgent.name }}</h3>
-        </div>
-        <div v-else class="h-6 w-48 bg-autobot-bg-tertiary rounded animate-pulse"></div>
+        <span v-if="selectedAgent" class="text-lg font-semibold text-primary">{{ selectedAgent.name }}</span>
+        <span v-else class="inline-block h-6 w-48 bg-autobot-bg-tertiary rounded animate-pulse align-middle"></span>
+      </template>
+      <template v-if="selectedAgent" #subtitle>
+        <span
+          :class="[
+            'inline-flex items-center px-2.5 py-1 rounded-sm text-xs font-medium',
+            getColorClasses(selectedAgent.color)
+          ]"
+        >
+          {{ selectedAgent.model || $t('agent.registry.defaultModel') }}
+        </span>
       </template>
       <div v-if="isLoadingDetail" class="flex items-center justify-center py-12">
         <div class="animate-spin rounded-sm h-8 w-8 border-b-2 border-primary-600"></div>
