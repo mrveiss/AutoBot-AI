@@ -13,9 +13,10 @@ an unpaged caller and a paged one alike, so it proves nothing.  This one:
 * slices the matching rows by ``offset``/``limit``, so a result larger than one page really is paged;
 * records every call (``calls``) so a test can assert the page sequence;
 * can raise on the Nth ``get`` (``fail_at_call``) to model a mid-scan failure;
-* takes ``add`` with the pinned chromadb semantics (below), recording every call in ``added`` and, when an
+* takes ``add`` with the pinned chromadb semantics (below), recording every applied call in ``added`` and, when an
   ``events`` list is shared, appending ``"add"`` to it so a test can assert write/delete ordering;
-  ``fail_at_add`` raises on the Nth ``add`` call.
+  ``fail_at_add`` raises on the Nth ``add`` call, before anything is recorded or stored (a failed write
+  never happened).
 
 ``add`` mirrors the pinned chromadb (1.5.9, constraints/shared.txt): an id that already exists is skipped, never
 overwritten and not an error (``chromadb/api/__init__.py:176``, ``chromadb/api/async_api.py:129``: "If (some) ids
@@ -68,6 +69,7 @@ class PagedCollection:
         self.is_async = is_async
         self.filter_where = filter_where
         self.added: list[dict] = []
+        self.add_calls = 0
         self.fail_at_add = fail_at_add
         self.events = events
 
@@ -98,10 +100,11 @@ class PagedCollection:
         return out
 
     def _add(self, ids, documents=None, metadatas=None, embeddings=None, **_kw) -> None:
-        self.added.append({"ids": list(ids), "documents": documents, "metadatas": metadatas, "embeddings": embeddings})
-        if self.fail_at_add == len(self.added):
+        self.add_calls += 1
+        if self.fail_at_add == self.add_calls:
             raise RuntimeError("write failed")
         assert len(set(ids)) == len(ids), "DuplicateIDError: ids repeat within one add"
+        self.added.append({"ids": list(ids), "documents": documents, "metadatas": metadatas, "embeddings": embeddings})
         if self.events is not None:
             self.events.append("add")
         have = {r[0] for r in self.rows}

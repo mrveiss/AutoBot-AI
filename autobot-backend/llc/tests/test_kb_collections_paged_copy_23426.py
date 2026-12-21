@@ -62,7 +62,7 @@ async def test_archive_of_a_source_bigger_than_one_page_copies_everything_then_d
     assert _rows(dst) == [(f"d{i}", f"t{i}", {"n": i}, [float(i)]) for i in range(TOTAL)]
     assert src.offsets() == [0, 2, 4]
     assert all(c["limit"] == 2 for c in src.calls)
-    assert dst.add.await_count == 3
+    assert len(dst.added) == 3
     assert events == ["add", "add", "add", "delete"], "the delete comes after the last page, never before"
 
 
@@ -76,6 +76,7 @@ async def test_archive_never_deletes_the_original_when_a_page_fails():
             await KbCollectionManager().archive_collection("sprint", ENTITY)
     chroma.delete_collection.assert_not_called()
     assert events == ["add"]
+    assert len(dst.added) == 1, "the failed second page is not recorded as written"
 
 
 @pytest.mark.asyncio
