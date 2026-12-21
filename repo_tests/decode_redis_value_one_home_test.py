@@ -6,14 +6,14 @@
 
 ``autobot_shared/redis_utils.py`` owns ``decode_redis_value``: ``None`` stays ``None``, ``bytes`` are decoded
 as UTF-8, anything else passes through. Every inline ``x.decode("utf-8") if isinstance(x, bytes) else ...``
-is a private copy that can drift from it (and 170 of them had).
+is a private copy that can drift from it (179 in 87 files on main when they were converted, 2026-12-21).
 
 The tolerance is ZERO and there is no exemption list: the home file is the only place the spelling may
 appear. A site that cannot import ``autobot_shared`` is reported to the maintainers, never allowlisted here.
 
 Covered spelling, exactly: ``<x>.decode("utf-8")`` (or ``'utf-8'`` / ``"utf8"``) followed by
 ``if isinstance(<x>, bytes) else``, on one line or wrapped over several. NOT covered, and still present
-outside this PR's files (each is carried by a follow-up PR, not allowlisted here): the no-argument
+outside this PR's files (tracked as part B of #22825, not allowlisted here): the no-argument
 ``.decode() if isinstance(x, bytes) else x``; ``isinstance(x, (bytes, bytearray))`` (``decode_redis_value``
 passes a ``bytearray`` through, so it is not behaviour-identical); and the two-statement
 ``if isinstance(x, bytes): x = x.decode(...)``. Widening the regex to a spelling is done in the PR that
