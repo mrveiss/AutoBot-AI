@@ -1459,8 +1459,12 @@ jobs:
     - name: Record this shard's evidence
       timeout-minutes: 35
       run: |
+        # #23588: a stack run that selected tests collected only repo_tests/ plus the selection, so the required files
+        # and the floor are over that scope; STACK_SELECTION is already false after the whole-suite fallback above.
+        selection=""
+        [ "${STACK_SELECTION:-false}" = "true" ] && selection="$RUNNER_TEMP/stack-selection.txt"
         python3 pipeline-scripts/suite_evidence.py meta --shard "$SHARD" --splits "$SPLITS" \
-          --out "$RUNNER_TEMP/python-suite-evidence/shard-meta.json"
+          --selection "$selection" --out "$RUNNER_TEMP/python-suite-evidence/shard-meta.json"
       env:
         SHARD: ${{ matrix.shard }}
         SPLITS: ${{ strategy.job-total }}
