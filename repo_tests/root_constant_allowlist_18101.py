@@ -201,8 +201,6 @@ ROOTS_ALLOWLIST: dict[str, str] = {
     "autobot-infrastructure/shared/scripts/comprehensive_log_aggregator.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/debug/frontend_analysis_lib.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/demo/demo_codebase_indexing.py::_REPO_ROOT": _BOOT_ROOT,
-    "autobot-infrastructure/shared/scripts/deployment_registry.py::_REPO_ROOT": _BOOT_ROOT,
-    "autobot-infrastructure/shared/scripts/deployment_rollback.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/diagnose_backend.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/export_service_keys.py::_BACKEND_DIR": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/gen_frontend_types.py::_BOOTSTRAP_ROOT": _BOOT_ROOT,
@@ -226,7 +224,6 @@ ROOTS_ALLOWLIST: dict[str, str] = {
     "autobot-infrastructure/shared/scripts/profile_api_endpoints.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/profile_backend.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/profile_startup.py::_REPO_ROOT": _BOOT_ROOT,
-    "autobot-infrastructure/shared/scripts/secrets_manager.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/security/backfill_session_ownership.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/security/mtls-migrate.py::_REPO_ROOT": _BOOT_ROOT,
     "autobot-infrastructure/shared/scripts/security/seed_enforcement_mode.py::_REPO_ROOT": _BOOT_ROOT,
@@ -270,4 +267,4 @@ ROOTS_ALLOWLIST: dict[str, str] = {
 }
 
 #: Frozen size of `ROOTS_ALLOWLIST`, exactly. Lower it when an entry goes; never raise it.
-ROOTS_CEILING = 90
+ROOTS_CEILING = 87

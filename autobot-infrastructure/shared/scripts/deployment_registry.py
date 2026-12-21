@@ -55,15 +55,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 # The repo root goes on sys.path so autobot_shared is importable from this
-# standalone-script directory -- same bootstrap deployment_rollback.py already uses for
-# autobot_shared.paths (#11761).
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+# standalone-script directory (#22566: one bootstrap helper).
+import repo_root_bootstrap  # noqa: E402,F401
 
 from autobot_shared.logging_manager import get_logger  # noqa: E402
 from autobot_shared.service_registry_core import (  # noqa: E402 - follows the sys.path setup
