@@ -27,7 +27,9 @@ Selection (stdlib only, so a bare interpreter can run it):
 
 * Stack runs (#23551): ``stack`` prints the tests a landing stack's changes can reach (importers made transitive through
   source files, plus tests naming a changed file by path) or ``FULL``; the fallback rules and the periodic safety net
-  live in ``targeted_scope.py``. The pre-check keeps the direct rule until it adopts ``stack``.
+  live in ``targeted_scope.py``. The pre-check's ``select`` runs the same
+  ``stack_selection`` (no ordinal: it has no safety net), keeping the ``repo_tests/`` guards it selects since nothing
+  else runs them there; a FULL answer is ``too-broad``, never a pass.
 
 Subcommands: ``select`` (changed files -> selection JSON) and ``verdict`` (selection + run outputs -> the
 ``pr-precheck-result`` JSON, verdict ``pass`` | ``fail`` | ``conflict`` | ``nothing-to-check`` | ``too-broad``).
@@ -163,14 +165,22 @@ def select_tests(
     roots: Sequence[str] = (".",),
     cap: int = DEFAULT_MAX_TESTS,
     slm_cap: int = DEFAULT_MAX_SLM_TESTS,
+    selected: Optional[Sequence[str]] = None,
 ) -> Dict[str, object]:
     """The selection for a list of changed paths. ``exists`` answers whether a repo-relative path is a file.
+
+    ``selected`` (the pre-check's path, from ``stack_selection``) replaces the direct python rule below; only the
+    split, the caps and the frontend targets are then applied here.
 
     ``tests`` maps every test file's path to its text (enables the importers rule); ``roots`` are pytest's pythonpath.
     A pytest part (backend, SLM) over its cap is dropped and recorded in ``too_broad`` with its count and cap; the list
     is never cut and the frontend selection is unaffected.
     """
-    found = python_candidates(changed) + (importer_tests(changed, tests, roots) if tests else [])
+    found = (
+        list(selected)
+        if selected is not None
+        else python_candidates(changed) + (importer_tests(changed, tests, roots) if tests else [])
+    )
     parts = split_python([p for p in dict.fromkeys(found) if exists(p)])
     over = {k: {"count": len(parts[k]), "cap": c} for k, c in (("backend", cap), ("slm", slm_cap)) if len(parts[k]) > c}
     python = [p for kind in ("backend", "slm") if kind not in over for p in parts[kind]]
@@ -360,7 +370,16 @@ def cmd_select(args: argparse.Namespace) -> int:
     ini = Path("pytest.ini")
     roots = pythonpath_roots(ini.read_text(encoding="utf-8")) if ini.is_file() else ["."]
     roots += [SLM_BACKEND_DIR] * (SLM_BACKEND_DIR not in roots)  # the SLM session's root; not on pytest.ini's path
-    selection = select_tests(changed, lambda p: Path(p).is_file(), str(Path.cwd()), load_tests(), roots, cap, slm_cap)
+    tests = load_tests()
+    paths, reason = stack_selection(changed, tests, load_sources(), roots, keep_guards=True)
+    selection = select_tests(
+        changed, lambda p: Path(p).is_file(), str(Path.cwd()), tests, roots, cap, slm_cap, paths or []
+    )
+    if (
+        paths is None
+    ):  # the stack selector said FULL: the pre-check cannot run the suite, so it is too broad, not a pass
+        over: Dict[str, object] = dict(selection.get("too_broad", {}))  # type: ignore[call-overload]
+        selection["too_broad"] = {FULL_SENTINEL.lower(): {"reason": reason}, **over}
     python: List[str] = selection["python"]  # type: ignore[assignment]
     Path(args.out).write_text(json.dumps(selection, indent=2) + "\n", encoding="utf-8")
     for kind, files in split_python(python).items():
@@ -381,11 +400,13 @@ def stack_selection(
     sources: Mapping[str, str],
     roots: Sequence[str],
     ordinal: Optional[int] = None,
+    keep_guards: bool = False,
 ) -> Tuple[Optional[List[str]], str]:
     """``(test paths, "")`` for a stack's changes, or ``(None, reason)`` when the whole suite must run (#23551).
 
     ``repo_tests/`` guards run on every stack, so they are never listed. An empty list is a real answer for a diff
-    without python (docs, frontend); a python diff that selects nothing is not, and falls back.
+    without python (docs, frontend); a python diff that selects nothing is not, and falls back. ``keep_guards`` (the
+    pre-check, which runs nothing else) keeps the ``repo_tests/`` files the selection reaches.
     """
     reason = full_suite_reason(changed, ordinal)
     if reason:
@@ -400,7 +421,8 @@ def stack_selection(
     if unexplained_empty(changed, selected, is_frontend_code):
         return None, "selector returned nothing for a diff that is not only documentation or frontend code"
     reason = shared_reason(selected) if shared else ""
-    return (None, reason) if reason else (sorted(p for p in selected if not p.startswith(ALWAYS_RUN_DIR)), "")
+    keep = [p for p in selected if keep_guards or not p.startswith(ALWAYS_RUN_DIR)]
+    return (None, reason) if reason else (sorted(keep), "")
 
 
 def _read_listing(path: str) -> List[str]:

@@ -59,6 +59,8 @@ def _select(changed: list[str], ordinal: int | None = None):
         "pytest.ini",
         "pyproject.toml",
         "libs/x/pyproject.toml",
+        "setup.cfg",
+        "tox.ini",
         ".github/workflows/ci.yml",
         ".github/actions/setup-python-suite/action.yml",
         "pipeline-scripts/targeted_scope.py",
