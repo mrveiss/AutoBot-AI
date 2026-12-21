@@ -9,6 +9,7 @@ import types
 
 import pytest
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import IntegrityError
 
 from services import approval_execution
 from services import transcriber_store_relocation_action as action
@@ -100,21 +101,32 @@ class _Scope:
 @pytest.mark.asyncio
 async def test_a_racing_worker_that_loses_the_unique_index_returns_the_winner(monkeypatch):
     """CodeRabbit on #23538: the second of two concurrent proposers hits the partial unique index, not a duplicate."""
-    from sqlalchemy.exc import IntegrityError
-
     session = FakeAsyncSession(results=[FakeResult([]), FakeResult([("gate-winner", "pending")])])
     _wire(monkeypatch, session)
-
-    class _Losing:
-        def __init__(self, _db):
-            pass
-
-        async def create_approval(self, **_kwargs):
-            raise IntegrityError("INSERT", {}, Exception("uq_approvals_pending_transcriber_store_relocate"))
-
     monkeypatch.setattr("services.approval_gate_service.ApprovalGateService", _Losing)
     assert await proposal.propose_store_relocation() == "gate-winner"
     assert session.rollbacks == 1
+
+
+@pytest.mark.asyncio
+async def test_an_integrity_error_with_no_winner_is_raised_not_swallowed(monkeypatch):
+    """With no pending proposal after the rollback, the insert failed for another reason, which must surface."""
+    session = FakeAsyncSession(results=[FakeResult([]), FakeResult([])])
+    _wire(monkeypatch, session)
+    monkeypatch.setattr("services.approval_gate_service.ApprovalGateService", _Losing)
+    with pytest.raises(IntegrityError):
+        await proposal.propose_store_relocation()
+    assert session.rollbacks == 1
+
+
+class _Losing:
+    """An approval gate whose insert always violates a constraint."""
+
+    def __init__(self, _db):
+        pass
+
+    async def create_approval(self, **_kwargs):
+        raise IntegrityError("INSERT", {}, Exception("uq_approvals_pending_transcriber_store_relocate"))
 
 
 def test_the_pair_index_is_in_a_migration_and_its_adoption_marker():

@@ -82,6 +82,8 @@ async def propose_store_relocation() -> str | None:
         except IntegrityError:
             await db.rollback()  # uq_approvals_pending_transcriber_store_relocate: another worker's proposal won
             winner = await _prior_proposal(db, *plan)
-            return winner[0] if winner and winner[1] == ApprovalStatus.PENDING.value else None
+            if winner is None:
+                raise  # nothing won the index, so this is not that race: the error is real
+            return winner[0] if winner[1] == ApprovalStatus.PENDING.value else None
     logger.warning("Proposed relocation of the transcriber store (approval %s, #23526)", gate_id)
     return gate_id
