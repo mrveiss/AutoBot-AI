@@ -305,6 +305,7 @@
       "riskLevel": "Risikostufe",
       "purpose": "Zweck",
       "reasons": "Gründe",
+      "calls": "Aufrufe",
       "interactiveCommand": "Interaktiver Befehl",
       "interactiveInfo": "Dieser Befehl erfordert möglicherweise eine Benutzereingabe während der Ausführung. Es wird in einer interaktiven Terminalsitzung ausgeführt.",
       "inputRequired": "Eingabe erforderlich für",

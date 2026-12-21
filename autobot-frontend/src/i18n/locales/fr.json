@@ -307,6 +307,7 @@
       "riskLevel": "Niveau de risque",
       "purpose": "But",
       "reasons": "Raisons",
+      "calls": "Appels",
       "interactiveCommand": "Commande interactive",
       "interactiveInfo": "Cette commande peut nécessiter une intervention de l'utilisateur lors de l'exécution. Il s'exécutera dans une session de terminal interactif.",
       "inputRequired": "Entrée requise pour",

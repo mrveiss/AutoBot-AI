@@ -558,6 +558,7 @@
       "riskLevel": "Risk Level",
       "purpose": "Purpose",
       "reasons": "Reasons",
+      "calls": "Calls",
       "interactiveCommand": "Interactive Command",
       "interactiveInfo": "This command may require user input during execution. It will run in an interactive terminal session.",
       "inputRequired": "Input required for",

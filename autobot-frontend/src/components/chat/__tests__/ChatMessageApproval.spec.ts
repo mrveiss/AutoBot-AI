@@ -41,6 +41,20 @@ describe('ChatMessageApproval', () => {
     expect(w.text()).toContain('because')
   })
 
+  it('lists every call of a three-call graph approval before approving (#23376)', () => {
+    const calls = [
+      { tool: 'browser_click', params: { role: 'button', name: 'Save' } },
+      { tool: 'browser_fill', params: { role: 'textbox', name: 'Email' } },
+      { tool: 'run_command', params: { command: 'ls' } },
+    ]
+    const w = render({ ...pending, command: 'browser_click (+2 more)', calls })
+    const items = w.findAll('.approval-calls li')
+    expect(items).toHaveLength(3)
+    expect(w.text()).toContain('browser_fill')
+    expect(w.text()).toContain('"name":"Email"')
+    expect(w.text()).toContain('run_command')
+  })
+
   it('renders nothing without requires_approval, and nothing pending once decided', () => {
     expect(render({ command: 'ls' }).find('.approval-card').exists()).toBe(false)
     expect(render({ ...pending, approval_status: 'approved' }).find('.approval-request').exists()).toBe(false)

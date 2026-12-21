@@ -313,6 +313,7 @@
       "riskLevel": "Riska līmenis",
       "purpose": "Mērķis",
       "reasons": "Iemesli",
+      "calls": "Izsaukumi",
       "interactiveCommand": "Interaktīvā komanda",
       "interactiveInfo": "Šī komanda izpildes laikā var prasīt lietotāja ievadi. Tas darbosies interaktīvā termināļa sesijā.",
       "inputRequired": "Nepieciešama ievade",

@@ -28,6 +28,12 @@
         <span class="detail-label">{{ $t('chat.approval.command') }}:</span>
         <code class="detail-value">{{ meta.command }}</code>
       </div>
+      <div v-if="callLines.length > 1" class="approval-detail-item">
+        <span class="detail-label">{{ $t('chat.approval.calls') }} ({{ callLines.length }}):</span>
+        <ul class="approval-calls detail-value">
+          <li v-for="(line, idx) in callLines" :key="idx"><code>{{ line }}</code></li>
+        </ul>
+      </div>
       <div class="approval-detail-item">
         <span class="detail-label">{{ $t('chat.approval.riskLevel') }}:</span>
         <BaseBadge class="detail-value" :variant="riskBadgeVariant(meta.risk_level)" size="sm">
@@ -176,6 +182,8 @@ interface ApprovalMeta {
   reasons?: string[]
   is_interactive?: boolean
   interactive_reasons?: string[]
+  /** Every call the graph approval covers (backend `approval_card`, #23376). */
+  calls?: Array<{ tool?: string; params?: Record<string, unknown> }>
 }
 
 const CONFIRMED: Record<string, { icon: IconName; title: string; commentLabel: string }> = {
@@ -187,6 +195,13 @@ const CONFIRMED: Record<string, { icon: IconName; title: string; commentLabel: s
 const meta = computed(() => (props.message.metadata ?? {}) as ApprovalMeta)
 const confirmed = computed(() => CONFIRMED[meta.value.approval_status ?? ''])
 const statusClass = computed(() => (meta.value.approval_status ?? '').replace('_', '-'))
+/** One `tool {params}` line per call, so the human sees every call they approve (#23376). */
+const callLines = computed(() =>
+  (Array.isArray(meta.value.calls) ? meta.value.calls : []).map((call) => {
+    const params = call.params && Object.keys(call.params).length > 0 ? ` ${JSON.stringify(call.params)}` : ''
+    return `${call.tool ?? ''}${params}`.trim()
+  }),
+)
 const sessionId = computed(() => meta.value.terminal_session_id as string)
 const locked = computed(() => processingApproval.value || showCommentInput.value)
 const decisionWord = computed(() => (pendingApprovalDecision.value ? t('chat.approval.approval') : t('chat.approval.denial')))
@@ -229,6 +244,7 @@ function submitComment() {
 .approval-detail-item { display: flex; align-items: flex-start; gap: var(--aui-space-2); font-size: var(--aui-text-sm); }
 .detail-label { min-inline-size: 6rem; color: var(--aui-color-text-muted); font-weight: var(--aui-font-weight-medium); }
 .detail-value { flex: 1; min-inline-size: 0; }
+.approval-calls { margin: 0; padding-inline-start: var(--aui-space-4); }
 .detail-value:is(code) {
   padding: var(--aui-space-1) var(--aui-space-2);
   overflow-x: auto;
