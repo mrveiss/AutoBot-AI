@@ -405,6 +405,7 @@ def _helper_mounts(order: RouteOrder, module: str, call: ast.Call, depth: int = 
         return []
     site = f"{module}:{call.lineno} mount helper {name}"
     found = _find_function(order, *target)
+    # Deliberate: a callee from a module outside the repo is reported, not skipped (a false red beats a silent empty).
     if found is None or not found[1].args.args:  # type: ignore[attr-defined]
         order.unresolved.append(f"{site} unresolved")
         return []

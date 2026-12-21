@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The route-order reader follows a mount helper, and reports what it cannot read instead of reading it as empty (#23533)."""
+"""The route-order reader follows a mount helper (#23533).
+
+What it cannot read is reported in ``order.unresolved``, never read as empty.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +13,12 @@ from pathlib import Path
 
 from autobot_shared.api_routing.route_order import RouteOrder, slm_routes
 
-_ROUTER = 'from fastapi import APIRouter\n\nrouter = APIRouter(prefix="/{p}")\n\n\n@router.get("/{{x}}")\nasync def h(x): ...\n'
+_ROUTER = (
+    "from fastapi import APIRouter\n\n"
+    'router = APIRouter(prefix="/{p}")\n\n\n'
+    '@router.get("/{{x}}")\n'
+    "async def h(x): ...\n"
+)
 
 
 def _tree(root: Path, main: str, **modules: str) -> RouteOrder:
@@ -28,7 +36,10 @@ def test_a_helper_in_main_s_import_expands_in_place(tmp_path):
     order = _tree(
         tmp_path,
         "from mounts import mount\nfrom ra import router as ra\n\napp.include_router(ra, prefix='/api')\nmount(app)\n",
-        mounts="from ra import router as ra\nfrom rb import router as rb\n\n\nasync def mount(app):\n    app.include_router(rb, prefix='/api')\n",
+        mounts=(
+            "from ra import router as ra\nfrom rb import router as rb\n\n\n"
+            "async def mount(app):\n    app.include_router(rb, prefix='/api')\n"
+        ),
         ra=_ROUTER.format(p="a"),
         rb=_ROUTER.format(p="b"),
     )
@@ -43,7 +54,7 @@ def test_a_helper_in_a_missing_module_is_reported_not_empty(tmp_path):
 
 def test_a_helper_without_a_def_or_a_parameter_is_reported(tmp_path):
     order = _tree(tmp_path, "from mounts import gone, bare\n\ngone(app)\nbare(app)\n", mounts="def bare():\n    pass\n")
-    _paths(order)
+    assert _paths(order) == []
     assert len([line for line in order.unresolved if "mount helper" in line]) == 2
 
 
@@ -79,7 +90,10 @@ def test_a_non_literal_prefix_inside_a_helper_is_reported_not_blanked(tmp_path):
     order = _tree(
         tmp_path,
         "from mounts import mount\n\nmount(app)\n",
-        mounts="from ra import router as ra\nPREFIX = '/api'\n\n\ndef mount(app):\n    app.include_router(ra, prefix=PREFIX)\n",
+        mounts=(
+            "from ra import router as ra\nPREFIX = '/api'\n\n\n"
+            "def mount(app):\n    app.include_router(ra, prefix=PREFIX)\n"
+        ),
         ra=_ROUTER.format(p="a"),
     )
     assert _paths(order) == []
