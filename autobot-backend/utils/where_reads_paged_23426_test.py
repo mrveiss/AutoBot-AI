@@ -322,8 +322,8 @@ def test_get_all_paginated_merges_every_page_in_order(total):
     assert all(c["limit"] == GATHER_PAGE and c["where"] == {"k": "v"} for c in col.calls)
 
 
-def test_get_all_paginated_empty_shape_matches_the_old_loop_for_the_fields_callers_read():
-    """Old body: the empty page's own keys, as lists.  Callers read ids/metadatas/documents, all still lists."""
+def test_get_all_paginated_empty_shape_keeps_every_field_callers_read():
+    """Pins the new empty shape, ``ids`` plus each requested field as ``[]``, which every caller reads by key."""
     from utils.chromadb_client import get_all_paginated
 
     empty = PagedCollection([])
