@@ -52,6 +52,7 @@ from collections.abc import Collection
 from pathlib import Path
 
 import pytest
+from repo_tests._inline_generic_detect import untraceable_generic_count
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import base_text, base_tree_texts, literal_in
 
@@ -270,16 +271,12 @@ def _hand_typed_response_count(root: Path) -> int:
 def _inline_generic_count(root: Path) -> int:
     """Unverified response-shape assertions at the call site, counted in code only (#15771).
 
-    The pattern also matches the prose that explains a removal, so a correct change that
-    documents itself left the count unchanged and failed the build. The shared stripper
-    (#17941) reads each file with its own comment syntax and drops trailing `// ...` comments
-    too; it tracks quotes, so a generic inside a string literal is still counted. A `.vue` file's HTML
-    comments (outside `<script>`) are dropped first, since the code-comment stripper does not know them.
+    Prose that explains a removal must not count, so comments are stripped first (shared stripper,
+    #17941; HTML comments outside a `.vue` `<script>` first). A generic traceable to the generated
+    contract is not an assertion and is not counted (#18798, `_inline_generic_detect`).
     """
-    return sum(
-        len(_INLINE_GENERIC_RE.findall(code_text(_vue_markup_uncommented(path), name=path.name, strip_trailing=True)))
-        for path in _source_files(root)
-    )
+    texts = (code_text(_vue_markup_uncommented(p), name=p.name, strip_trailing=True) for p in _source_files(root))
+    return sum(untraceable_generic_count(text, _INLINE_GENERIC_RE) for text in texts)
 
 
 def _vue_markup_uncommented(path: Path) -> str:
