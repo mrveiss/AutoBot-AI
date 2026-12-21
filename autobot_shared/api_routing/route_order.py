@@ -326,8 +326,13 @@ def _mount_entry(order: RouteOrder, registry: str, head: ast.expr, attr: str, pr
     return order.mount(key, f"/api{prefix}")
 
 
-def _app_mounts(tree: ast.AST) -> List[ast.Call]:
-    """Calls in *tree* that mount a plain name on ``app``, or hand ``app`` to a mount helper, by line."""
+_FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
+#: How many helpers may hand the app to another helper before the chain is reported, not followed.
+_MAX_HELPER_DEPTH = 4
+
+
+def _app_mounts(tree: ast.AST, param: str = "app") -> List[ast.Call]:
+    """Calls in *tree* that include a router on *param*, or hand *param* to a helper, by line."""
     calls = []
     for n in ast.walk(tree):
         if not (isinstance(n, ast.Call) and n.args):
@@ -336,44 +341,97 @@ def _app_mounts(tree: ast.AST) -> List[ast.Call]:
             isinstance(n.func, ast.Attribute)
             and n.func.attr == "include_router"
             and isinstance(n.func.value, ast.Name)
-            and n.func.value.id == "app"
-            and isinstance(n.args[0], ast.Name)
+            and n.func.value.id == param
         )
-        helper = isinstance(n.func, ast.Name) and isinstance(n.args[0], ast.Name) and n.args[0].id == "app"
+        helper = isinstance(n.func, ast.Name) and isinstance(n.args[0], ast.Name) and n.args[0].id == param
         if mounts or helper:
             calls.append(n)
     return sorted(calls, key=lambda c: c.lineno)
 
 
-def _helper_mounts(order: RouteOrder, name: str) -> List[Tuple[Key, str]]:
-    """What a mount helper imported into ``main`` mounts, in its own line order: ``(router key, prefix)``.
+def _tree_of(order: RouteOrder, dotted: str) -> Optional[Tuple[ast.Module, bool]]:
+    """The parsed module and whether it is a package: from the SLM tree, else from the repo root beside it."""
+    path = order.module_file(dotted) or RouteOrder(order.root.parent).module_file(dotted)
+    if path is None:
+        return None
+    return ast.parse(path.read_text(encoding="utf-8")), path.name == "__init__.py"
+
+
+def _imports_of(tree: ast.Module, dotted: str, is_package: bool) -> Dict[str, Key]:
+    mod = _Module(is_package=is_package)
+    _collect_imports(tree, dotted, mod)
+    return mod.imports
+
+
+def _find_function(order: RouteOrder, module: str, func: str) -> Optional[Tuple[str, ast.AST]]:
+    """``(defining module, def)`` of *func*, following re-exports; None when it cannot be found."""
+    for _ in range(6):
+        parsed = _tree_of(order, module)
+        if parsed is None:
+            return None
+        tree, is_package = parsed
+        found = next((n for n in tree.body if isinstance(n, _FUNCS) and n.name == func), None)
+        if found is not None:
+            return module, found
+        target = _imports_of(tree, module, is_package).get(func)
+        if target is None:
+            return None
+        module, func = target
+    return None
+
+
+def _callee(order: RouteOrder, module: str, name: str) -> Optional[Key]:
+    """``(module, function name)`` a call to *name* from *module* means: imported, or defined there; None if neither."""
+    parsed = _tree_of(order, module)
+    if parsed is None:
+        return None
+    tree, is_package = parsed
+    if any(isinstance(n, _FUNCS) and n.name == name for n in tree.body):
+        return module, name
+    return _imports_of(tree, module, is_package).get(name)
+
+
+def _helper_mounts(order: RouteOrder, module: str, call: ast.Call, depth: int = 0) -> List[Tuple[Key, str]]:
+    """What the helper called by *call* (in *module*) mounts, in its own line order: ``(router key, prefix)``.
 
     The helper takes the app as its first parameter and includes plain imported names on it with a literal prefix
-    (``api/node_service_mounts.py``). A call that is not such a helper (``setup(app)``) mounts nothing; a mount inside
-    one that cannot be resolved is reported as unresolved, never read as empty.
+    (``api/node_service_mounts.py``); helpers it hands the app to are followed up to ``_MAX_HELPER_DEPTH``. A name
+    *module* neither imports nor defines mounts nothing. Everything else that cannot be read is reported in
+    ``order.unresolved``, never read as empty.
     """
-    mod = order.load("main")
-    target = mod.imports.get(name) if mod else None
+    name = call.func.id  # type: ignore[attr-defined]
+    target = _callee(order, module, name)
     if target is None:
         return []
-    module, func = target
-    path = order.module_file(module)
-    if path is None:
+    site = f"{module}:{call.lineno} mount helper {name}"
+    found = _find_function(order, *target)
+    if found is None or not found[1].args.args:  # type: ignore[attr-defined]
+        order.unresolved.append(f"{site} unresolved")
         return []
-    fn = next(
-        (n for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if getattr(n, "name", "") == func), None
-    )
-    if not isinstance(fn, ast.FunctionDef) or not fn.args.args:
+    fmodule, fn = found
+    if depth >= _MAX_HELPER_DEPTH:
+        order.unresolved.append(f"{site} nested deeper than {_MAX_HELPER_DEPTH}")
         return []
-    param, found = fn.args.args[0].arg, []
-    for call in _app_mounts(fn):
-        if isinstance(call.func, ast.Attribute) and call.func.value.id == param:  # type: ignore[attr-defined]
-            key = order.canon(module, call.args[0].id)  # type: ignore[attr-defined]
-            if key is None:
-                order.unresolved.append(f"{module}:{call.lineno} include_router unresolved")
-                continue
-            found.append((key, _const_str(_kwarg(call, "prefix")) or ""))
-    return found
+    out: List[Tuple[Key, str]] = []
+    for inner in _app_mounts(fn, fn.args.args[0].arg):  # type: ignore[attr-defined]
+        out.extend(_helper_step(order, fmodule, inner, depth))
+    return out
+
+
+def _helper_step(order: RouteOrder, module: str, call: ast.Call, depth: int) -> List[Tuple[Key, str]]:
+    """One statement of a helper: a nested helper call is followed; an ``include_router`` is read."""
+    if isinstance(call.func, ast.Name):
+        return _helper_mounts(order, module, call, depth + 1)
+    site = f"{module}:{call.lineno} include_router"
+    key = order.canon(module, call.args[0].id) if isinstance(call.args[0], ast.Name) else None
+    if key is None:
+        order.unresolved.append(f"{site} unresolved")
+        return []
+    prefix = _kwarg(call, "prefix")
+    if prefix is not None and _const_str(prefix) is None:
+        order.unresolved.append(f"{site} prefix {ast.unparse(prefix)} is not a literal")
+        return []
+    return [(key, _const_str(prefix) or "")]
 
 
 def slm_routes(order: RouteOrder) -> List[OrderedRoute]:
@@ -385,9 +443,9 @@ def slm_routes(order: RouteOrder) -> List[OrderedRoute]:
     out: List[OrderedRoute] = []
     for call in _app_mounts(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(call.func, ast.Name):
-            mounts = _helper_mounts(order, call.func.id)
+            mounts = _helper_mounts(order, "main", call)
         else:
-            key = order.canon("main", call.args[0].id)  # type: ignore[attr-defined]
+            key = order.canon("main", call.args[0].id) if isinstance(call.args[0], ast.Name) else None
             mounts = [(key, _const_str(_kwarg(call, "prefix")) or "")] if key else []
             if key is None:
                 order.unresolved.append(f"main:{call.lineno} include_router unresolved")
