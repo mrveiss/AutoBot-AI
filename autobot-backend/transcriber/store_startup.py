@@ -44,6 +44,19 @@ def claim_store(store: Path) -> bool:
     return True
 
 
+def hold_store_shared(store: Path) -> None:
+    """Take this process's shared hold on the store without trying to swap; waits for a worker that is mid-swap.
+
+    A process that opens the database file without ``claim_store`` (the Celery worker) must still be visible to a
+    backend that is deciding whether the store is in use, or that backend could rename the directory under it.
+    """
+    global _held_fd
+    if _held_fd is None:
+        store.parent.mkdir(parents=True, exist_ok=True)
+        _held_fd = os.open(store.with_name(store.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(_held_fd, fcntl.LOCK_SH)
+
+
 async def _open_store(app) -> None:
     """Open the one transcriber DB and publish its paths on ``app.state`` for the dependency layer."""
     from transcriber.database import Database

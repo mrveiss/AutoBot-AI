@@ -86,11 +86,24 @@ report_divergence() {
   return 1
 }
 
-# Fetch runner state from GitHub
-RUNNER_JSON=$(curl -fsSL \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Accept: application/vnd.github+json" \
-  "https://api.github.com/repos/${REPO}/actions/runners")
+# Fetch runner state from GitHub: every page, since the API returns one page at a time and a runner past the
+# first would otherwise read as "not registered". A short page is the last one.
+RUNNER_PAGE_SIZE=100
+fetch_runners() {
+  local page=1 body count all='{"runners":[]}'
+  while :; do
+    body=$(curl -fsSL \
+      -H "Authorization: Bearer $TOKEN" \
+      -H "Accept: application/vnd.github+json" \
+      "https://api.github.com/repos/${REPO}/actions/runners?per_page=${RUNNER_PAGE_SIZE}&page=${page}")
+    all=$(jq -n --argjson a "$all" --argjson b "$body" '{runners: ($a.runners + $b.runners)}')
+    count=$(echo "$body" | jq '.runners | length')
+    [[ "$count" -lt "$RUNNER_PAGE_SIZE" ]] && break
+    page=$((page + 1))
+  done
+  echo "$all"
+}
+RUNNER_JSON=$(fetch_runners)
 
 DIVERGED=0
 report_divergence "$RUNNER_JSON" || DIVERGED=1

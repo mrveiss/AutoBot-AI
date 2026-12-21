@@ -565,7 +565,7 @@ def test_a_change_to_a_shell_file_with_a_size_ceiling_runs_the_python_suite() ->
     """#23534: editing a capped shell file must run the ceiling guards; reads KNOWN_LARGE, so a new entry is checked."""
     patterns = _filter_patterns()
     names = _shell_known_large()
-    assert len(names) >= 10, "KNOWN_LARGE parsed almost empty"
+    assert all(isinstance(n, str) for n in names)  # discovery fails loudly above; shrink-only, so no minimum count
     assert [n for n in names if not _is_covered(n, patterns)] == []
     assert not _is_covered("scripts/not-a-capped-file.sh", patterns), "contrast: an unlisted shell file is not covered"
 

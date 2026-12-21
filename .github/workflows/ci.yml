@@ -271,10 +271,11 @@ jobs:
       run_security: >-
         ${{ steps.pr.outputs.is-stack == 'true'
             || github.event_name == 'merge_group'
+            || steps.fe.outputs.frontend == 'true'
             || (steps.pr.outputs.is-pr == 'true'
                 && (steps.gp.outputs.self == 'true' || steps.gp.outputs.security_scope == 'true')) }}
       # #23520: the frontend npm audit moved into this scan from the frontend suite, which ran it on frontend source.
-      run_deps_scan: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' || steps.fe.outputs.frontend == 'true' }}
+      run_deps_scan: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' || steps.fe.outputs.frontend == 'true' }}
       run_static_analysis: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.static_analysis == 'true' }}
       codeql_languages: ${{ steps.langs.outputs.languages }}
       run_ai_review: ${{ steps.pr.outputs.is-pr == 'true' && (steps.gp.outputs.self == 'true' || steps.bp.outputs.reviewable == 'true') }}

@@ -118,6 +118,15 @@ def test_control_the_report_names_the_exception_that_aborted_the_first_run() -> 
     assert "aborted by RuntimeError: first import fails part-way" in detail, detail
 
 
+def test_control_a_multiline_abort_message_keeps_the_double_load_on_the_last_line() -> None:
+    """CodeRabbit on #23538: the probe reads only a report's last line, so the abort cause must stay on one line."""
+    multi = _FLAKY.replace("'first import fails part-way'", "'first line\\nsecond line'")
+    driver = "try:\n    import planted_flaky\nexcept RuntimeError:\n    pass\nimport planted_flaky\n"
+    ok, detail = _run_planted({"planted_flaky.py": multi, "planted_driver.py": driver}, "planted_driver")
+    assert not ok and "double load" in detail, detail
+    assert "first line\\nsecond line" in detail, detail
+
+
 def test_control_an_exception_whose_str_raises_still_reaches_the_importer() -> None:
     """A hostile ``__str__`` must not replace the error the hook records (#23538)."""
     odd = "class Odd(Exception):\n    def __str__(self):\n        raise ValueError('str broke')\n" "raise Odd()\n"

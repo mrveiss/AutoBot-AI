@@ -26,13 +26,21 @@ def _inventory_names() -> list[str]:
     return [r["name"] for r in yaml.safe_load(_INVENTORY.read_text(encoding="utf-8"))["runners"]]
 
 
+_PAGE = 100  # the script's per_page; a stubbed API serves the runner list in pages of this size
+
+
 def _run(tmp_path: Path, live: list[str], inventory: Path = _INVENTORY) -> subprocess.CompletedProcess[str]:
-    body = {"runners": [{"name": n, "status": "online", "busy": False} for n in live]}
-    (tmp_path / "api.json").write_text(json.dumps(body), encoding="utf-8")
+    rows = [{"name": n, "status": "online", "busy": False} for n in live]
+    for number, start in enumerate(range(0, max(len(rows), 1), _PAGE), start=1):
+        (tmp_path / f"api{number}.json").write_text(json.dumps({"runners": rows[start : start + _PAGE]}), "utf-8")
+    if len(rows) % _PAGE == 0:  # a full last page is followed by an empty one
+        (tmp_path / f"api{len(rows) // _PAGE + 1}.json").write_text('{"runners": []}', encoding="utf-8")
     stubs = tmp_path / "bin"
     stubs.mkdir(exist_ok=True)
     curl = stubs / "curl"
-    curl.write_text(f'#!/usr/bin/env bash\ncat "{tmp_path}/api.json"\n', encoding="utf-8")
+    curl.write_text(
+        f'#!/usr/bin/env bash\nurl="${{@: -1}}"\ncat "{tmp_path}/api${{url##*page=}}.json"\n', encoding="utf-8"
+    )
     curl.chmod(curl.stat().st_mode | stat.S_IEXEC)
     env = {
         "PATH": f"{stubs}:{os.environ['PATH']}",
@@ -91,3 +99,15 @@ def test_an_unreadable_inventory_fails_rather_than_passing(tmp_path: Path) -> No
     result = _run(tmp_path, _inventory_names(), inventory=empty)
     assert result.returncode != 0
     assert "no runner names read" in result.stderr
+
+
+def test_a_runner_on_a_later_page_is_not_reported_as_unregistered(tmp_path: Path) -> None:
+    """CodeRabbit on #23538: more runners than one page holds must all be compared."""
+    names = [f"runner-{i:03d}" for i in range(_PAGE + 1)]
+    inventory = tmp_path / "inventory.yaml"
+    inventory.write_text("runners:\n" + "".join(f"  - name: {n}\n" for n in names), encoding="utf-8")
+    result = _run(tmp_path, names, inventory)
+    assert result.returncode == 0, result.stderr
+    assert "DIVERGENCE" not in result.stderr
+    absent = _run(tmp_path, names[:-1], inventory)  # contrast: a runner truly missing is still reported
+    assert "not registered: runner-100" in absent.stderr

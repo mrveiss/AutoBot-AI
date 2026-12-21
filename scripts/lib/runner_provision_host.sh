@@ -101,7 +101,7 @@ apply_toolcache_python() {
   local dest; dest="$(tool_cache_dir)/Python/$ver/x64"
   $SUDO mkdir -p "$dest"
   install_toolcache_archive "$archive" "$sha" "$dest" || return 1
-  $SUDO env "LD_LIBRARY_PATH=$dest/lib" "$dest/bin/python" -m ensurepip --upgrade
+  $SUDO env "LD_LIBRARY_PATH=$dest/lib" "$dest/bin/python" -m ensurepip --upgrade || return 1  # the marker below says the bootstrap worked
   $SUDO touch "$(tool_cache_dir)/Python/$ver/x64.complete"
 }
 

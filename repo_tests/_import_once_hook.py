@@ -65,7 +65,8 @@ def _record(name, origin):
 def _describe(exc):
     # An exception whose __str__ raises must still reach the caller as itself (#23538 review): fall back to its type.
     try:
-        return "%s: %s" % (type(exc).__name__, str(exc)[:300])
+        text = repr(str(exc)[:300])[1:-1]  # repr escapes line separators (probe reads last line)
+        return "%s: %s" % (type(exc).__name__, text)
     except Exception:
         return type(exc).__name__
 

@@ -73,3 +73,22 @@ def test_a_worker_that_finds_the_store_held_never_swaps(tmp_path, monkeypatch):
         if store_startup._held_fd is not None:
             os.close(store_startup._held_fd)
         os.close(survivor)
+
+
+def test_a_process_that_only_opens_the_database_still_holds_the_store_shared(tmp_path, monkeypatch):
+    """CodeRabbit on #23538: the Celery worker opens the file without claim_store, so a backend swap must see it."""
+    import fcntl
+    import os
+
+    store = tmp_path / "transcriber"
+    monkeypatch.setattr(store_startup, "_held_fd", None)
+    store_startup.hold_store_shared(store)
+    probe = os.open(tmp_path / "transcriber.lock", os.O_RDWR)
+    try:
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)  # a would-be swapper cannot take it exclusively
+        os.close(store_startup._held_fd)
+        monkeypatch.setattr(store_startup, "_held_fd", None)
+        fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)  # contrast: with no hold the swapper succeeds
+    finally:
+        os.close(probe)

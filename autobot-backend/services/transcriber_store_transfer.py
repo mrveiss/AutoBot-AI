@@ -13,10 +13,13 @@ approved gate.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shutil
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -178,21 +181,43 @@ def _refuse_if_blocked(old: Path, new: Path) -> None:
         raise StoreRelocationRefused("a set-aside store is already present; resolve it first")
 
 
+@contextmanager
+def _staging_lock(new: Path) -> Iterator[None]:
+    """Hold a cross-process lock for this destination's staging; a second stager is refused, never waited for.
+
+    An approved gate stays approved while its handler copies, so a second approved gate for the same destination
+    can run at once; without this lock it would remove the first handler's live staging directory. The lock file
+    sits beside the staging directory, which the swap renames.
+    """
+    new.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(new.with_name(new.name + STAGING_SUFFIX + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise StoreRelocationRefused("another copy to this location is in progress") from None
+        yield
+    finally:
+        os.close(fd)  # closing releases the lock
+
+
 def stage_store(old: Path, new: Path) -> CopyOutcome:
     """Stage a verified copy of *old* beside *new*; never touches *old* or *new*. Raises ``StoreRelocationRefused``.
 
-    A staging directory without the completion marker is a crashed earlier attempt: it is our own copy, so it is
-    removed (only it) and the copy is made again.
+    The whole step runs under the destination's staging lock. A staging directory without the completion marker
+    is then a crashed earlier attempt (no live stager holds the lock): it is our own copy, so it is removed (only
+    it) and the copy is made again.
     """
     staging = store_staging_dir(new)
-    _refuse_if_blocked(old, new)
-    if staging.exists():
-        shutil.rmtree(staging)  # incomplete (no marker): our own half-built copy, never the old store
-    try:
-        return _stage(old, staging, new)
-    except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)  # our own half-built copy; the old store is untouched
-        raise
+    with _staging_lock(new):
+        _refuse_if_blocked(old, new)
+        if staging.exists():
+            shutil.rmtree(staging)  # incomplete (no marker): our own half-built copy, never the old store
+        try:
+            return _stage(old, staging, new)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)  # our own half-built copy; the old store is untouched
+            raise
 
 
 def _verify_staged(staging: Path) -> None:

@@ -4,7 +4,9 @@
 # Author: mrveiss
 """An old transcriber store is staged only behind an approval and takes effect at the next start (#23526)."""
 
+import fcntl
 import logging
+import os
 import pathlib
 import re
 import sqlite3
@@ -229,6 +231,23 @@ def test_a_crashed_half_built_staging_is_rebuilt_and_only_it_is_removed(stores):
     stage_store(stores.old, stores.new)
     assert not (staging / "partial.wav").exists() and (staging / ".relocation-staged").is_file()
     assert _tree(stores.old) == before_old
+
+
+def test_a_second_stager_is_refused_and_leaves_the_first_ones_copy_alone(stores):
+    staging = _staging(stores)
+    staging.mkdir(parents=True)
+    (staging / "partial.wav").write_bytes(b"first handler is copying")  # no marker, but its owner is still alive
+    stores.new.parent.mkdir(parents=True, exist_ok=True)
+    held = os.open(stores.new.with_name(stores.new.name + transfer.STAGING_SUFFIX + ".lock"), os.O_RDWR | os.O_CREAT)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    try:
+        with pytest.raises(StoreRelocationRefused, match="in progress"):
+            stage_store(stores.old, stores.new)
+        assert (staging / "partial.wav").read_bytes() == b"first handler is copying"
+    finally:
+        os.close(held)
+    stage_store(stores.old, stores.new)  # contrast: once the first stager is gone its leftover is rebuilt
+    assert not (staging / "partial.wav").exists() and (staging / ".relocation-staged").is_file()
 
 
 def test_a_verified_staging_is_not_staged_twice(stores):
