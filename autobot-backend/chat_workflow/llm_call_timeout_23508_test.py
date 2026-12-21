@@ -101,6 +101,10 @@ class _Response:
 class _Http:
     def __init__(self, response=None, post_error=None):
         self.response, self.post_error, self.timeout = response, post_error, None
+        self.released = 0
+
+    async def decrement_active(self):
+        self.released += 1
 
     async def post(self, _url, json, timeout):  # noqa: A002
         self.timeout = timeout
@@ -169,3 +173,25 @@ async def test_cancelling_a_consumer_of_capped_llm_post_raises_cancelled():
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+async def test_the_slot_is_released_once_after_a_successful_post():
+    http = _Http(_Response(None))
+    async with turn_control.capped_llm_post(http, "http://llm", {}):
+        assert http.released == 0
+    assert http.released == 1
+
+
+async def test_a_failed_post_releases_nothing_here_because_post_released_its_own():
+    http = _Http(post_error=aiohttp.ClientConnectionError("down"))
+    with pytest.raises(aiohttp.ClientConnectionError):
+        await _drain(http)
+    assert http.released == 0
+
+
+async def test_the_slot_is_released_when_the_consumer_raises():
+    http = _Http(_Response(None))
+    with pytest.raises(ValueError):
+        async with turn_control.capped_llm_post(http, "http://llm", {}):
+            raise ValueError("consumer")
+    assert http.released == 1

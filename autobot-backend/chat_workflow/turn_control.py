@@ -91,10 +91,17 @@ async def llm_call_cap():
 
 @asynccontextmanager
 async def capped_llm_post(http_client: Any, endpoint: str, payload: Any):
-    """POST *payload* with the per-call cap and yield the response; a cap timeout is an :class:`LlmCallTimeout`."""
+    """POST *payload* with the per-call cap and yield the response; a cap timeout is an :class:`LlmCallTimeout`.
+
+    Owns the active-request slot ``post`` takes on success: released once when the scope exits, however it exits. A
+    failed ``post`` already released its own slot before raising, so nothing is released on that path.
+    """
     timeout = aiohttp.ClientTimeout(total=CHAT_LLM_CALL_TIMEOUT_SECONDS, connect=TIMEOUT_HTTP_DEFAULT)
     async with llm_call_cap(), await http_client.post(endpoint, json=payload, timeout=timeout) as response:
-        yield response
+        try:
+            yield response
+        finally:
+            await http_client.decrement_active()
 
 
 #: #23256: messages buffered between a turn and its SSE consumer. Full-queue policy per message class:

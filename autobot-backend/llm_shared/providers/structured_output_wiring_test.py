@@ -168,6 +168,22 @@ class TestVLLM:
 
         assert kwargs["guided_json"] == _SCHEMA
 
+    def test_request_sampling_fields_reach_the_engine_kwargs(self):
+        req = _request()
+        req.temperature, req.top_p = 0.25, 0.4
+        kwargs = VLLMBaseProvider._inference_kwargs(req)
+
+        assert (kwargs["temperature"], kwargs["top_p"]) == (0.25, 0.4)
+
+    def test_api_kwargs_override_the_request_and_unset_top_p_keeps_the_engine_default(self):
+        req = _request()
+        req.temperature, req.top_p = 0.25, None
+        assert VLLMBaseProvider._inference_kwargs(req)["top_p"] == 0.95
+        req.metadata["api_kwargs"] = {"temperature": 0.9, "top_p": 0.5}
+        kwargs = VLLMBaseProvider._inference_kwargs(req)
+
+        assert (kwargs["temperature"], kwargs["top_p"]) == (0.9, 0.5)
+
     def test_no_guided_json_without_a_schema(self):
         assert "guided_json" not in VLLMBaseProvider._inference_kwargs(_request())
 
