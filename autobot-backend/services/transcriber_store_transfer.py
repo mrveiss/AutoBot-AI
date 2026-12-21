@@ -37,7 +37,11 @@ _DB_FILES = frozenset({TRANSCRIBER_DB_NAME, f"{TRANSCRIBER_DB_NAME}-wal", f"{TRA
 #: Not copied file-by-file: the database comes through the sqlite backup API, which folds the WAL in. The marker is
 #: ours alone: one found in the old store must never make an unverified copy look staged.
 _NOT_COPIED_AT_TOP = _DB_FILES | {f"{TRANSCRIBER_DB_NAME}-journal", STAGED_MARKER}
-_USER_TABLES = ("recordings", "projects")
+# Fixed literal statements, never built from a name: nothing is interpolated into SQL (#23520)
+_COUNT_SQL = {
+    "recordings": "SELECT COUNT(*) FROM recordings",
+    "projects": "SELECT COUNT(*) FROM projects",
+}
 
 
 class StoreRelocationRefused(Exception):
@@ -78,9 +82,9 @@ def _row_counts(db_file: Path) -> dict[str, int]:
     counts: dict[str, int] = {}
     try:
         conn.execute("PRAGMA query_only=ON")  # read-only by intent; a plain open also works on a WAL database
-        for table in _USER_TABLES:
+        for table, count_sql in _COUNT_SQL.items():
             try:
-                counts[table] = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # nosec B608 -- fixed names
+                counts[table] = conn.execute(count_sql).fetchone()[0]
             except sqlite3.OperationalError as exc:
                 if "no such table" not in str(exc):
                     raise  # a locked or unreadable DB is not an empty one: the swap must not read it as unused
