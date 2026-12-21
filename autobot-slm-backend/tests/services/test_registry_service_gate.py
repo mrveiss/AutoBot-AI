@@ -139,63 +139,7 @@ def test_service_management_dependency_propagates_a_403_and_lets_the_key_through
     assert exc.value.status_code == 403
 
 
-# --- #23533: mounted-app behaviour, with the real services.auth gates ------------------------------------------
-
-
-def _mounted_app(monkeypatch):
-    """The three mounts that matter, wired as ``main.py`` wires them: the human-or-agent gate over the key-or-session
-    read routes, the human-session gate over the action route. The gates are the real ``services.auth`` ones."""
-    import secrets as _secrets
-    import sys
-
-    import fastapi
-
-    sys.path.insert(0, str(_ROOT / "tests" / "api"))
-    from _real_auth_import import load_real_auth
-
-    auth = load_real_auth(_secrets.token_hex(32))
-    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", _KEY)
-    read = fastapi.APIRouter()
-    roles = fastapi.APIRouter()
-    actions = fastapi.APIRouter()
-
-    @read.get("/nodes/{node_id}/services")
-    async def listing(node_id: str, _: dict = fastapi.Depends(auth.get_current_user_or_registry_service)):
-        return {"ok": True}
-
-    @roles.get("/roles/owners")
-    async def owners(_: dict = fastapi.Depends(auth.get_current_user_or_registry_service)):
-        return {"ok": True}
-
-    @actions.post("/nodes/{node_id}/services/{name}/{action}")
-    async def act(node_id: str, name: str, action: str):
-        return {"ok": True}
-
-    app = fastapi.FastAPI()
-    app.include_router(read, dependencies=[fastapi.Depends(auth.require_service_management_or_internal)])
-    app.include_router(roles, dependencies=[fastapi.Depends(auth.require_service_management_or_internal)])
-    app.include_router(actions, dependencies=[fastapi.Depends(auth.require_service_management)])
-    return app
-
-
-def test_a_key_only_request_reads_the_listing_and_owners_but_cannot_act(monkeypatch) -> None:
-    from fastapi.testclient import TestClient
-
-    client = TestClient(_mounted_app(monkeypatch))
-    key = {"X-Internal-API-Key": _KEY}
-    assert client.get("/nodes/n1/services", headers=key).status_code == 200
-    assert client.get("/roles/owners", headers=key).status_code == 200
-    for action in ("start", "stop", "restart"):
-        assert client.post(f"/nodes/n1/services/redis/{action}", headers=key).status_code in (401, 403)
-
-
-def test_a_wrong_or_missing_key_reads_nothing(monkeypatch) -> None:
-    from fastapi.testclient import TestClient
-
-    client = TestClient(_mounted_app(monkeypatch))
-    for headers in ({}, {"X-Internal-API-Key": "wrong"}):
-        assert client.get("/nodes/n1/services", headers=headers).status_code in (401, 403)
-        assert client.get("/roles/owners", headers=headers).status_code in (401, 403)
+# --- #23533: the real routers, mounted as main.py mounts them ---------------------------------------------------
 
 
 def test_main_mounts_the_real_routers_through_the_one_helper_with_those_gates() -> None:
@@ -237,11 +181,16 @@ def _real_router_app(monkeypatch):
             if hasattr(module, name):
                 app.dependency_overrides[getattr(module, name)] = getattr(auth, name)
 
-    async def _no_db():
-        yield None
+    async def _empty_db():
+        from unittest.mock import AsyncMock, MagicMock
 
-    app.dependency_overrides[services_mod.get_db] = _no_db
-    app.dependency_overrides[roles_mod.get_db] = _no_db
+        result = MagicMock()
+        result.scalar.return_value = 0
+        result.scalars.return_value.all.return_value = []
+        yield MagicMock(execute=AsyncMock(return_value=result))
+
+    app.dependency_overrides[services_mod.get_db] = _empty_db
+    app.dependency_overrides[roles_mod.get_db] = _empty_db
     mount_backend_read_routers(
         app,
         [fastapi.Depends(auth.require_service_management)],
@@ -266,8 +215,7 @@ def test_the_real_routers_admit_a_key_only_read_and_refuse_a_key_only_action(mon
         patch.object(services_mod, "_get_node_or_404", listing),
         patch.object(roles_mod, "get_role_owners", AsyncMock(return_value={})),
     ):
-        # The handler may still fail past its gates on a stubbed database; what is asserted is that no gate refused.
-        assert client.get("/api/nodes/n1/services", headers=key).status_code not in (401, 403)
-        assert client.get("/api/roles/owners", headers=key).status_code not in (401, 403)
+        assert client.get("/api/nodes/n1/services", headers=key).status_code == 200
+        assert client.get("/api/roles/owners", headers=key).status_code == 200
     for action in ("start", "stop", "restart"):
         assert client.post(f"/api/nodes/n1/services/redis-stack-server/{action}", headers=key).status_code in (401, 403)

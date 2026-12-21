@@ -106,8 +106,9 @@ def _auth_headers(method: str, path: str) -> dict[str, str]:
     Preference order: X-Internal-API-Key (Option A, #10492) when available; fall
     back to HMAC X-Service-* headers when only SLM_SERVICE_KEY is set.
     """
-    if _INTERNAL_API_KEY:
-        return {"X-Internal-API-Key": _INTERNAL_API_KEY}
+    key_headers = node_proxy.key_headers()  # {} when no key is set: never an empty header
+    if key_headers:
+        return key_headers
     return sign_request(_SERVICE_ID, _SERVICE_KEY, method, path, int(time.time()))
 
 
