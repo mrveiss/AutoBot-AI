@@ -102,76 +102,46 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseBadge, BaseButton, BaseCard, LedgerSectionState, type LedgerAskOutcome, type LedgerStateLabels } from '@autobot/ui'
+import { BaseBadge, BaseButton, BaseCard, LedgerSectionState, buildLedgerStateLabels, ledgerAskKey, readableCount, useLedgerAsk, useRovingTabs, type LedgerStateLabels } from '@autobot/ui'
 import { askHolderToRelease, useSlmAgentLedger } from '@/composables/useSlmAgentLedger'
 import LedgerBlindSpots from '@/components/monitoring/ledger/LedgerBlindSpots.vue'
 import LedgerDevLoop from '@/components/monitoring/ledger/LedgerDevLoop.vue'
 import LedgerLivePanel from '@/components/monitoring/ledger/LedgerLivePanel.vue'
 
 type TabId = 'now' | 'contention' | 'claims' | 'conflicts' | 'devLoop' | 'activity'
-type AskState = LedgerAskOutcome['state'] | 'sending'
 
 const CLAIM_COLUMNS = ['scope', 'agent', 'company', 'mode', 'intent', 'expires', 'renewals'] as const
-const ASK_TEXT_KEY = {
-  sending: 'sending', sent: 'sent', 'too-soon': 'tooSoon', 'not-found': 'notFound', unavailable: 'unavailable', error: 'error',
-} as const
 
 const { t } = useI18n()
 const ledger = useSlmAgentLedger()
 const active = ref<TabId>('now')
-const tabEls = ref<HTMLButtonElement[]>([])
 
-const labels = computed<LedgerStateLabels>(() => ({
-  loading: t('monitoring.agentLedger.state.loading'),
-  unavailableTitle: t('monitoring.agentLedger.state.unavailableTitle'),
-  unavailableBody: (source: string) => t('monitoring.agentLedger.state.unavailableBody', { source }),
-  errorTitle: t('monitoring.agentLedger.state.errorTitle'),
-}))
+const labels = computed<LedgerStateLabels>(() => buildLedgerStateLabels(t, 'monitoring.agentLedger'))
 
 /** Counts appear once a section is readable; an unread section never shows "(0)". */
 const tabs = computed(() => {
-  const count = (s: { state: string; rows: unknown[] }) => (s.state === 'ready' ? ` (${s.rows.length})` : '')
   const tab = (id: TabId, n = '') => ({ id, label: t(`monitoring.agentLedger.tabs.${id}`) + n })
   return [
     tab('now'),
-    tab('contention', count(ledger.contention.value)),
-    tab('claims', count(ledger.claims.value)),
-    tab('conflicts', count(ledger.conflicts.value)),
+    tab('contention', readableCount(ledger.contention.value)),
+    tab('claims', readableCount(ledger.claims.value)),
+    tab('conflicts', readableCount(ledger.conflicts.value)),
     tab('devLoop'),
     tab('activity'),
   ]
 })
+
+const { tabEls, onTabKey } = useRovingTabs(tabs, active)
 
 function companyOf(companyId: string | null | undefined): string {
   return companyId ?? t('monitoring.agentLedger.installWide')
 }
 
 /** One request per holder, its outcome announced; asking never releases anything. */
-const asks = reactive<Record<string, AskState>>({})
-const askKey = (scope: string, taskId: string) => `${scope}\u0000${taskId}`
-
-async function ask(scope: string, holderTaskId: string): Promise<void> {
-  const key = askKey(scope, holderTaskId)
-  asks[key] = 'sending'
-  asks[key] = (await askHolderToRelease(scope, holderTaskId)).state
-}
-
-function askText(state: AskState | undefined): string {
-  return state ? t(`monitoring.agentLedger.askState.${ASK_TEXT_KEY[state]}`) : ''
-}
-
-/** WAI-ARIA tabs: arrows move between tabs (wrapping), Home/End jump; focus follows selection. */
-function onTabKey(event: KeyboardEvent, index: number): void {
-  const count = tabs.value.length
-  const target = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: count - 1 }[event.key]
-  if (target === undefined) return
-  event.preventDefault()
-  const next = (target + count) % count
-  active.value = tabs.value[next].id
-  nextTick(() => tabEls.value[next]?.focus())
-}
+const { asks, ask, askText } = useLedgerAsk(askHolderToRelease, t, 'monitoring.agentLedger')
+const askKey = ledgerAskKey
 
 onMounted(() => ledger.refresh())
 </script>
