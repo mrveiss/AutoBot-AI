@@ -48,6 +48,7 @@ import yaml
 #: rather than at an arbitrary line, and appends now land in a small data file
 #: instead of colliding inside a long test.
 from repo_tests._glob_declared_uncovered import GLOB_DECLARED_UNCOVERED, GLOB_RUN_BY_A_DEDICATED_WORKFLOW
+from repo_tests._glob_temp_roots import temp_dir_glob_patterns
 
 from tools.lint import _parse_cache as parse_cache
 
@@ -159,7 +160,7 @@ def glob_declarations_in(source: str) -> set[str]:
     except SyntaxError:
         return set()
     found = set()
-    temp_walks = _temp_dir_glob_patterns(tree)
+    temp_walks = temp_dir_glob_patterns(tree)
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or id(node) in temp_walks:
             continue
@@ -169,53 +170,6 @@ def glob_declarations_in(source: str) -> set[str]:
         if _is_path_like(value):
             found.add(value)
     return found
-
-
-#: pytest's temporary-directory fixtures. A glob walked from one of them reads a tree the test built,
-#: never the repository, so it declares no repo read -- whatever its pattern says.
-_TEMP_DIR_ROOTS = frozenset({"tmp_path", "tmpdir", "tmp_path_factory"})
-
-
-def _root_name(expr: ast.expr) -> str | None:
-    """The name a path expression starts from: `repo / "x"`, `repo.parent`, `tmp_path.joinpath("a")`."""
-    while not isinstance(expr, ast.Name):
-        if isinstance(expr, ast.Attribute):
-            expr = expr.value
-        elif isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Div):
-            expr = expr.left
-        elif isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute):
-            expr = expr.func.value
-        else:
-            return None
-    return expr.id
-
-
-def _temp_dir_names(func: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
-    """Names bound inside *func* to a directory under a temporary-directory fixture, aliases included."""
-    names = set(_TEMP_DIR_ROOTS)
-    binds = [n for n in ast.walk(func) if isinstance(n, ast.Assign) and len(n.targets) == 1]
-    binds = [(n.targets[0].id, n.value) for n in binds if isinstance(n.targets[0], ast.Name)]
-    grew = True
-    while grew:
-        added = {name for name, value in binds if name not in names and _root_name(value) in names}
-        names |= added
-        grew = bool(added)
-    return names
-
-
-def _temp_dir_glob_patterns(tree: ast.AST) -> set[int]:
-    """`id()` of every pattern constant passed to a `.glob`/`.rglob` walked from a temporary directory."""
-    patterns: set[int] = set()
-    for func in ast.walk(tree):
-        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        temp = _temp_dir_names(func)
-        for call in ast.walk(func):
-            if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.args):
-                continue
-            if call.func.attr in {"glob", "rglob"} and _root_name(call.func.value) in temp:
-                patterns.add(id(call.args[0]))
-    return patterns
 
 
 def _probe_path(glob: str) -> str:
@@ -572,3 +526,35 @@ def test_a_repo_glob_beside_a_temporary_directory_is_still_a_declaration() -> No
         '    assert not list(work.rglob("*.sh"))\n'
     )
     assert glob_declarations_in(source) == {"*.yaml"}
+
+
+@pytest.mark.parametrize(
+    ("label", "source"),
+    [
+        (
+            "a reassigned alias",
+            'def test_x(tmp_path):\n    r = tmp_path / "a"\n    r = REPO_ROOT\n    r.rglob("*.yaml")\n',
+        ),
+        (
+            "a loop variable",
+            'def test_x(tmp_path):\n    r = tmp_path / "a"\n    for r in ROOTS:\n        r.rglob("*.yaml")\n',
+        ),
+        (
+            "a with target",
+            'def test_x(tmp_path):\n    r = tmp_path / "a"\n    with ctx() as r:\n        r.rglob("*.yaml")\n',
+        ),
+        (
+            "a nested function's own parameter",
+            'def test_x(tmp_path):\n    r = tmp_path / "a"\n    def g(r):\n        r.rglob("*.yaml")\n',
+        ),
+        (
+            "a fixture name that is not a parameter",
+            'def test_x():\n    tmp_path = REPO_ROOT\n    tmp_path.rglob("*.yaml")\n',
+        ),
+        ("an absolute right-hand side", 'def test_x(tmp_path):\n    (tmp_path / REPO_ROOT).rglob("*.yaml")\n'),
+        ("a joinpath of a non-literal", 'def test_x(tmp_path):\n    tmp_path.joinpath(REPO_ROOT).rglob("*.yaml")\n'),
+    ],
+)
+def test_a_name_that_may_not_be_temp_rooted_still_declares(label: str, source: str) -> None:
+    """Fail closed (#22684 review): only a single binding rooted at a fixture parameter is exempt."""
+    assert glob_declarations_in(source) == {"*.yaml"}, label
