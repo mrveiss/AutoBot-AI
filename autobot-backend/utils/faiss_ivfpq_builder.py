@@ -202,6 +202,7 @@ class FAISSIVFPQBuilder:
         """
         fingerprint = await self._index_fingerprint()  # before load(): a replace in between must not pair new ids
         if fingerprint is None:
+            logger.debug("FAISSIVFPQBuilder: no index file for %s: rebuild", self.collection_name)
             return None  # no index file when we looked: one that appears now is not the one we fingerprinted
         index = await self.load()
         if index is None:

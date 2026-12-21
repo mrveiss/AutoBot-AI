@@ -300,12 +300,21 @@ def test_an_index_that_appears_after_the_fingerprint_is_never_paired(tmp_path):
     from utils.faiss_ivfpq_builder import FAISSIVFPQBuilder
 
     class _Appeared(FAISSIVFPQBuilder):
+        loads = 0
+
+        async def _index_fingerprint(self):
+            fingerprint = await super()._index_fingerprint()  # no file yet: None
+            if self.loads == 0 and not self._ids_path().exists():
+                await asyncio.to_thread(_publish_build, self, b"index B", ["b1", "b2"])  # B lands right after
+            return fingerprint
+
         async def load(self):
-            await asyncio.to_thread(_publish_build, self, b"index B", ["b1", "b2"])
+            type(self).loads += 1
             return SimpleNamespace(ntotal=2)
 
     builder = _Appeared(dim=DIM, index_dir=str(tmp_path), collection_name="kb")
     assert asyncio.run(builder.load_verified(2)) is None
+    assert _Appeared.loads == 0, "with no index when it looked, load_verified never loads one that appeared later"
     assert asyncio.run(builder.load_ids(None)) is None, "a given None matches no sidecar"
     assert asyncio.run(builder.load_ids()) == ["b1", "b2"], "the default still reads the file on disk"
 
