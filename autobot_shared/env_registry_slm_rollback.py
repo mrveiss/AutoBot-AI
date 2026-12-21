@@ -1,7 +1,7 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""SLM rollback (#20214), role-provisioning (#22211), staged-frontend-publish (#22819) and code-sync
-subprocess-timeout (#18056) environment variable registrations.
+"""SLM rollback (#20214), role-provisioning (#22211) and staged-frontend-publish (#22819) environment
+variable registrations.
 
 A sibling of ``env_registry_slm.py``, which has no room left under the 600-line ceiling.
 """
@@ -124,32 +124,5 @@ register_env_var(
         ),
         component="slm",
         range=(1, 3600),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_PYTHON_PROVISION_TIMEOUT",
-        type=float,
-        default=600.0,
-        description=(
-            "Timeout, in seconds, for the interpreter-provisioning playbook run during a drift "
-            "resolve. Raising it tolerates a slow install; lowering it fails a stuck one sooner. "
-            "The timeout message reports this value (autobot-slm-backend/api/code_sync_paths.py, #18056)."
-        ),
-        component="slm",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_PG_DUMP_TIMEOUT",
-        type=float,
-        default=300.0,
-        description=(
-            "Timeout, in seconds, for the pre-update `pg_dump` backup of a component database. "
-            "The timeout message reports this value (autobot-slm-backend/api/code_sync_paths.py, #18056)."
-        ),
-        component="slm",
     )
 )
