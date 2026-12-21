@@ -39,9 +39,11 @@ class _Collection:
             return [i for i in ids if i in self.docs]
         return [i for i, m in self.docs.items() if all(m.get(k) == v for k, v in (where or {}).items())]
 
-    async def get(self, ids=None, where=None, include=None):
+    async def get(self, ids=None, where=None, include=None, limit=None, offset=None):
         self.reads += 1
-        found = self._matching(ids, where)
+        if ids is None:  # a ``where`` read holds the paged contract (#23426)
+            assert limit is not None and offset is not None, "unbounded read"
+        found = self._matching(ids, where)[offset or 0 :][:limit]
         return {"ids": found, "metadatas": [self.docs[i] for i in found]}
 
     async def upsert(self, ids, documents, metadatas):

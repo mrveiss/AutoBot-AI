@@ -152,3 +152,13 @@ def test_the_whole_reminder_has_no_hand_written_browser_tool():
 
     source = inspect.getsource(ChatWorkflowManager._build_tools_reminder)
     assert [t for t in tool_catalogue.BROWSER_PROMPT_TOOLS if re.search(rf"\b{t}\b", source)] == []
+
+
+def test_the_max_pages_default_the_model_reads_is_the_handler_default():
+    """The schema text states the env-backed default, never a hard-coded number (#23512)."""
+    from chat_workflow import web_search_results
+    from web_search_schema import WEB_SEARCH_MAX_RESULTS
+
+    description = WEB_SEARCH_SCHEMA["properties"]["max_pages"]["description"]
+    assert description.endswith(f"Default {WEB_SEARCH_MAX_RESULTS}.")
+    assert web_search_results.WEB_SEARCH_MAX_RESULTS is WEB_SEARCH_MAX_RESULTS

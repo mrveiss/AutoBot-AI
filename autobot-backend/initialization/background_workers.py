@@ -127,6 +127,9 @@ async def start_background_workers(app: FastAPI) -> None:
     from initialization.code_graph_backfill import start_code_graph_backfill
 
     start_code_graph_backfill(app)  # #21010: refill the per-source graph
+    from initialization.ivfpq_warmup import start_ivfpq_build
+
+    start_ivfpq_build(app)  # #23426: the one place the IVFPQ indexes are built, paged and persisted
 
 
 async def adopt_chat_shares() -> None:

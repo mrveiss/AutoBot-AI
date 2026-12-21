@@ -86,10 +86,10 @@ class _FakeCache:
         self.sets = 0
 
     def generate_cache_key(
-        self, messages, model, temperature, top_k=40, top_p=0.9, max_tokens=None, structured_output=False
+        self, messages, model, temperature, top_k=40, top_p=None, max_tokens=None, structured_output=False
     ) -> str:
         last = messages[-1]["content"] if messages else ""
-        return f"{model}|{temperature}|{max_tokens}|{structured_output}|{last}"
+        return f"{model}|{temperature}|{top_p}|{max_tokens}|{structured_output}|{last}"
 
     async def get(self, key):
         self.gets += 1

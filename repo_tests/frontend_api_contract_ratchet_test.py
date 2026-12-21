@@ -52,11 +52,11 @@ from collections.abc import Collection
 from pathlib import Path
 
 import pytest
+from repo_tests._inline_generic_detect import INLINE_GENERIC_RE, inline_generic_count
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import base_text, base_tree_texts, literal_in
 
 from autobot_shared.testfile_names import is_test_filename
-from tools.lint._comment_syntax import code_text, strip_html_comments
 
 _REPO_ROOT = repo_root()
 
@@ -134,16 +134,6 @@ _COMMENT_LINE_RE = re.compile(r"^\s*(?://|\*|/\*|<!--)")
 _RAW_FETCH_RE = re.compile(r"(?<![.\w])(?:window\.)?fetch\(")
 _AXIOS_IMPORT_RE = re.compile(r"""from\s+['"]axios['"]""")
 _RESPONSE_INTERFACE_RE = re.compile(r"^\s*(?:export\s+)?interface\s+\w+Response\b", re.MULTILINE)
-
-# `api.get<Shape>(...)` is an assertion, not a check — TypeScript takes the
-# caller's word for what the endpoint returns. #14062 is the case in point: a
-# view and its test fixture shared the same wrong shape for
-# `/api/llc/boards/{board_id}/items`, so the two layers that should have
-# disagreed agreed, three tests passed, and every board rendered zero rows
-# (#13993). Counted separately from hand-typed interfaces because the fix is
-# different: these become checked by importing the generated contract, which
-# for LLC already exists and simply is not imported.
-_INLINE_GENERIC_RE = re.compile(r"\b\w*[aA]pi\w*\.(?:get|post|put|patch|delete|call)\s*<")
 
 
 def _is_test(path: Path) -> bool:
@@ -267,26 +257,6 @@ def _hand_typed_response_count(root: Path) -> int:
     return sum(len(_RESPONSE_INTERFACE_RE.findall(_read(path))) for path in _source_files(root))
 
 
-def _inline_generic_count(root: Path) -> int:
-    """Unverified response-shape assertions at the call site, counted in code only (#15771).
-
-    The pattern also matches the prose that explains a removal, so a correct change that
-    documents itself left the count unchanged and failed the build. The shared stripper
-    (#17941) reads each file with its own comment syntax and drops trailing `// ...` comments
-    too; it tracks quotes, so a generic inside a string literal is still counted. A `.vue` file's HTML
-    comments (outside `<script>`) are dropped first, since the code-comment stripper does not know them.
-    """
-    return sum(
-        len(_INLINE_GENERIC_RE.findall(code_text(_vue_markup_uncommented(path), name=path.name, strip_trailing=True)))
-        for path in _source_files(root)
-    )
-
-
-def _vue_markup_uncommented(path: Path) -> str:
-    text = _read(path)
-    return strip_html_comments(text) if path.suffix == ".vue" else text
-
-
 # #17641: each parametrised case re-scanned both full trees, past the pre-push budget. The checkout and the
 # exported base never change in a run, so they are measured once; a tree a test builds itself is never cached.
 _STABLE_ROOTS: set[Path] = {_REPO_ROOT}
@@ -316,7 +286,7 @@ def _measure_uncached(app: str, repo: Path, exceptions: Collection[str] | None) 
         "raw_fetch": len(_unlisted_raw_fetch_files(root, repo, exceptions)),
         "axios": len(_axios_importers(root, repo)),
         "responses": _hand_typed_response_count(root),
-        "inline_generics": _inline_generic_count(root),
+        "inline_generics": inline_generic_count(_source_files(root)),
         "fetch_with_auth_importers": len(_fetch_with_auth_importers(root, repo)),
         "hand_built_urls": _hand_built_url_count(root),
     }
@@ -503,10 +473,10 @@ def test_a_class_extending_the_kit_base_is_not_counted_but_a_bare_service_is(tmp
 
 
 def test_the_inline_generic_detector_matches_the_typed_call_but_not_a_plain_call() -> None:
-    assert _INLINE_GENERIC_RE.search("await apiClient.call<Foo>('get', '/api/x')")
-    assert _INLINE_GENERIC_RE.search("await api.get<Foo>('/api/x')")
-    assert not _INLINE_GENERIC_RE.search("await apiClient.call('get', '/api/x')")
-    assert not _INLINE_GENERIC_RE.search("await recall<Foo>(x)")
+    assert INLINE_GENERIC_RE.search("await apiClient.call<Foo>('get', '/api/x')")
+    assert INLINE_GENERIC_RE.search("await api.get<Foo>('/api/x')")
+    assert not INLINE_GENERIC_RE.search("await apiClient.call('get', '/api/x')")
+    assert not INLINE_GENERIC_RE.search("await recall<Foo>(x)")
 
 
 def test_the_fetch_with_auth_importer_detector_matches_static_dynamic_and_require_imports_only(tmp_path: Path) -> None:
