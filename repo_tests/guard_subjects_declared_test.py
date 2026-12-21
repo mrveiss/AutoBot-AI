@@ -21,7 +21,7 @@ sys.path.insert(0, str(repo_root() / "pipeline-scripts"))
 import guard_subjects as gs  # noqa: E402
 
 _MIN_MODULES_PARSED = 800
-_MIN_DECLARED = 13  # 14 before #23575 deleted frontend_ts_delta_status_file_validation_test.py, the one declaration lost
+_MIN_DECLARED = 13  # was 14 until #23575 deleted the ts-delta status-file guard
 
 
 def test_every_declaration_is_supported_by_what_the_module_reads():
