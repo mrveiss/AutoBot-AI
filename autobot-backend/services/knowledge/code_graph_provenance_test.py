@@ -97,6 +97,9 @@ class _FakeCollection:
         """ChromaDB's update: rewrites ids already stored and drops unknown ones (#22985 late pass)."""
         self.records.update({i: m for i, m in zip(ids, metadatas) if i in self.records})
 
+    def delete(self, ids):  # ChromaDB's delete by id: the prune of records a re-index no longer produces (#23514)
+        self.records = {k: v for k, v in self.records.items() if k not in ids}
+
     def get(self, ids=None, where=None, include=None):
         if self.fail_on_get:
             raise RuntimeError("store unavailable")

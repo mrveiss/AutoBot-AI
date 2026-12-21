@@ -93,6 +93,11 @@ class _FakeCollection:
             new_meta = {**(metadata or {}), **(metadatas[idx] if metadatas else {})}
             self.records[rid] = (documents[idx] if documents else document, new_meta)
 
+    def delete(self, ids) -> None:
+        """ChromaDB's delete by id: the prune of records a re-index no longer produces (#23514)."""
+        for rid in ids:
+            self.records.pop(rid, None)
+
     def get(self, ids=None, where=None, include=None):
         if ids is not None:
             present = [rid for rid in ids if rid in self.records]

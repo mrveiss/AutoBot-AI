@@ -62,6 +62,7 @@ async def delete_source_and_cleanup(source_id: str, source: CodeSource | None = 
                 await save_source(source)
                 return False
     await _purge_source_index(source_id)
+    await _purge_source_graph(source_id)
     ok = await delete_source(source_id)
     logger.info("Deleted code source %s (clone+index+record)", source_id)
     if ok:
@@ -87,6 +88,20 @@ async def _purge_source_index(source_id: str) -> None:
             await _delete_source_documents(collection, task_id="dispose", source_id=source_id)
     except Exception as exc:  # noqa: BLE001 — index cleanup is best-effort
         logger.warning("ChromaDB purge for source %s failed: %s", source_id, exc)
+
+
+async def _purge_source_graph(source_id: str) -> None:
+    """Delete the source's code-graph records; the user's delete action is the approval (#23514). Never raises."""
+    try:
+        from services.knowledge.code_graph_prune import delete_source_graph  # noqa: PLC0415
+
+        from .storage import get_code_graph_collection_async  # noqa: PLC0415
+
+        collection = await get_code_graph_collection_async()
+        if collection is not None:
+            await delete_source_graph(collection, source_id)
+    except Exception as exc:  # noqa: BLE001 — a failed graph purge must not strand the source's deletion
+        logger.warning("Code-graph purge for source %s failed, its records remain: %s", source_id, exc)
 
 
 async def create_github_source(

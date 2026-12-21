@@ -60,6 +60,7 @@ async def _delete_source(source_id, propose):
     with (
         patch("api.codebase_analytics.source_storage.delete_source", AsyncMock(return_value=True)),
         patch.object(source_service, "_purge_source_index", AsyncMock()),
+        patch.object(source_service, "_purge_source_graph", AsyncMock()),
         patch.object(proposals_mod, "propose_run_record_removal", propose),
     ):
         return await source_service.delete_source_and_cleanup(source_id, source=_source())

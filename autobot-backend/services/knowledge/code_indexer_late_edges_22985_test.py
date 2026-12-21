@@ -37,6 +37,11 @@ class _Collection:
             raise self.update_error
         self.records.update({i: m for i, m in zip(ids, metadatas) if i in self.records})
 
+    def delete(self, ids) -> None:
+        """ChromaDB's delete by id: the prune of records a re-index no longer produces (#23514)."""
+        for rid in ids:
+            self.records.pop(rid, None)
+
     def get(self, where=None, include=None, ids=None) -> dict:
         wanted = (where or {}).get("$and", [where] if where else [])
         hits = [

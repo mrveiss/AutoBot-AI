@@ -46,6 +46,7 @@ from services.knowledge.code_graph_provenance import (  # noqa: F401  (re-export
     load_graph_provenance,
     provenance_id,
 )
+from services.knowledge.code_graph_prune import GraphPruner
 from services.knowledge.code_graph_records import (
     WriteFenced,
     _build_edge_batch,
@@ -440,10 +441,10 @@ class CodeIndexer:
         self._grammar_versions = installed_grammar_versions()
         self._cache_version = cache_version(self._grammar_versions)
         self._hash_cache: dict[str, str] = self._load_cache()
-        # Node ids known to the collection plus everything indexed so far this
-        # run; lazily seeded (#13469) so cross-file/cross-run call resolution
-        # does not require every source file to be reprocessed on every run.
+        # Node ids known to the collection plus everything indexed so far this run; lazily seeded (#13469) so
+        # cross-file/cross-run call resolution does not require reprocessing every source file on every run.
         self._known_ids: set[str] | None = None
+        self._pruner = GraphPruner(self._read, self._write, collection, self._source_id)  # #23514
         # #22985: during index_directory, file -> (caller id, edge, first resolution) of its unresolved calls
         self._late_edges: dict[str, list[tuple[str, dict, ResolvedCall]]] | None = None
         self._failed_node_ids: set[str] = set()  # this run's nodes whose store failed: their callers retry
@@ -486,6 +487,7 @@ class CodeIndexer:
         refreshed = extracted.get("shape_unchanged") and await self._refresh_line_ranges(rel_path, extracted, result)
         if not refreshed:
             await self._index_extraction(rel_path, extracted, result)
+            await self._pruner.prune_file(rel_path, extracted, result)  # #23514: records it no longer produces
         if result.failed or result.errors:
             self._forget_file(rel_path)  # a file with a failed write is not indexed: the next run retries it (#22435)
         else:
@@ -728,6 +730,7 @@ class CodeIndexer:
             paths, unsupported = await self._collect_source_files(root_dir)
             self._record_unsupported(aggregate, unsupported)
             await self._index_paths(paths, root_dir, force, aggregate)
+            await self._pruner.prune_missing_files({str(p.relative_to(root_dir)) for p in paths}, aggregate)
             aggregate.files_with_extractor = len(paths)
             aggregate.files_total = len(paths) + len(unsupported)
             await self._write_provenance(root_dir, aggregate)
@@ -748,23 +751,20 @@ class CodeIndexer:
     async def _write_provenance(self, root_dir: str, aggregate: CodeIndexResult) -> None:
         """Persist how this run built the graph (#13508).
 
-        Best-effort: a graph that indexed correctly must not be reported as failed because its provenance could
-        not be stored. A missing record already means "unknown" to every reader, which is the safe reading.
+        Best-effort: a store failure must not fail a graph that indexed correctly (a missing record reads "unknown").
         """
         provenance = await self._build_provenance(root_dir, aggregate)
         if provenance is None:
             return
         document = f"code graph built at {provenance.indexed_at_commit or 'unknown commit'} from {provenance.root_dir}"
-        if (embedding := await self._embed_provenance(document)) is None:
-            return
+        record, pid = {"record_type": _PROVENANCE_RECORD_TYPE, **asdict(provenance)}, provenance_id(self._source_id)
         try:
-            await self._write(
-                self._collection.upsert,
-                ids=[provenance_id(self._source_id)],
-                embeddings=[embedding],
-                documents=[document],
-                metadatas=[{"record_type": _PROVENANCE_RECORD_TYPE, **asdict(provenance)}],
-            )
+            if not await self._pruner.keep_stored_provenance(pid, document, record):
+                if (embedding := await self._embed_provenance(document)) is None:
+                    return
+                await self._write(
+                    self._collection.upsert, ids=[pid], embeddings=[embedding], documents=[document], metadatas=[record]
+                )
         except WriteFenced:
             raise
         except Exception as exc:

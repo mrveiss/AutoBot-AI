@@ -45,6 +45,11 @@ class _FakeCollection:
         """ChromaDB's update: rewrites ids already stored and silently drops unknown ones (#22985 late pass)."""
         self._records.update({i: m for i, m in zip(ids, metadatas) if i in self._records})
 
+    def delete(self, ids) -> None:
+        """ChromaDB's delete by id: the prune of records a re-index no longer produces (#23514)."""
+        for rid in ids:
+            self._records.pop(rid, None)
+
     def get(self, where=None, include=None, ids=None) -> dict:
         matched = [(i, m) for i, m in self._records.items() if _matches(m, where) and (ids is None or i in ids)]
         return {"ids": [i for i, _ in matched], "metadatas": [m for _, m in matched]}
