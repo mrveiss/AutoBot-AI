@@ -85,5 +85,5 @@ export function mapMessageType(
  * `response`, so that backend type is kept as `metadata.source_type` for the compact tool-output view (#23512).
  */
 export function streamMetadata(backendType?: string, metadata?: Record<string, unknown>): Record<string, unknown> {
-  return backendType === TOOL_OUTPUT_TYPE ? { ...(metadata || {}), source_type: backendType } : metadata || {}
+  return backendType === TOOL_OUTPUT_TYPE ? { ...metadata, source_type: backendType } : metadata || {}
 }
