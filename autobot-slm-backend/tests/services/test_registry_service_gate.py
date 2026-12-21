@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Awaitable, Callable
@@ -19,6 +20,16 @@ from typing import Awaitable, Callable
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(_ROOT / "tests" / "api"))
+from _real_auth_import import load_real_auth  # noqa: E402
+from _real_orm_import import import_modules_with_real_orm  # noqa: E402
+
+# The suite's root conftest stubs ``models.schemas`` and sqlalchemy, and a stubbed ``ServiceActionRequest`` is not a
+# valid FastAPI response field. The real routers are imported once, against the real ORM, and held here;
+# ``sys.modules`` is put back afterwards, so no stub leaks either way (#23533).
+roles_mod, guard_mod, services_mod, mounts_mod = import_modules_with_real_orm(
+    ("api.roles", "api.service_action_guard", "api.services", "api.node_service_mounts")
+)
 _KEY = "k" * 32
 
 
@@ -156,17 +167,8 @@ def _real_router_app(monkeypatch):
     with its real counterpart; the mounts and the route-level dependencies are the production ones.
     """
     import secrets as _secrets
-    import sys
 
     import fastapi
-
-    sys.path.insert(0, str(_ROOT / "tests" / "api"))
-    from _real_auth_import import load_real_auth
-
-    import api.roles as roles_mod
-    import api.service_action_guard as guard_mod
-    import api.services as services_mod
-    from api.node_service_mounts import mount_backend_read_routers
 
     auth = load_real_auth(_secrets.token_hex(32))
     monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", _KEY)
@@ -191,7 +193,7 @@ def _real_router_app(monkeypatch):
 
     app.dependency_overrides[services_mod.get_db] = _empty_db
     app.dependency_overrides[roles_mod.get_db] = _empty_db
-    mount_backend_read_routers(
+    mounts_mod.mount_backend_read_routers(
         app,
         [fastapi.Depends(auth.require_service_management)],
         [fastapi.Depends(auth.require_service_management_or_internal)],
@@ -204,9 +206,6 @@ def test_the_real_routers_admit_a_key_only_read_and_refuse_a_key_only_action(mon
     from unittest.mock import AsyncMock, patch
 
     from fastapi.testclient import TestClient
-
-    import api.roles as roles_mod
-    import api.services as services_mod
 
     client = TestClient(_real_router_app(monkeypatch), raise_server_exceptions=False)
     key = {"X-Internal-API-Key": _KEY}
