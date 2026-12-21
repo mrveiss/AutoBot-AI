@@ -39,6 +39,18 @@ def _is_literal_segment(expr: ast.expr) -> bool:
     return not expr.value.startswith(("/", "~")) and ".." not in expr.value.split("/")
 
 
+def _is_near_parents_index(expr: ast.Subscript) -> bool:
+    """`<x>.parents[0]` / `<x>.parents[1]` only: an int-constant index of 0 or 1.
+
+    A negative index (`parents[-1]` is the filesystem root), a larger one, a slice or a non-constant index
+    may leave the temp tree, so none of them counts as staying put (fail closed).
+    """
+    index = expr.slice
+    if not (isinstance(expr.value, ast.Attribute) and expr.value.attr == "parents"):
+        return False
+    return isinstance(index, ast.Constant) and type(index.value) is int and index.value in (0, 1)
+
+
 def _root_name(expr: ast.expr) -> str | None:
     """The name a path expression starts from: `repo / "x"`, `repo.parent`, `tmp_path.joinpath("a")`.
 
@@ -48,7 +60,7 @@ def _root_name(expr: ast.expr) -> str | None:
     while not isinstance(expr, ast.Name):
         if isinstance(expr, ast.Attribute) and expr.attr in _PATH_PRESERVING_ATTRS:
             expr = expr.value
-        elif isinstance(expr, ast.Subscript) and isinstance(expr.value, ast.Attribute):
+        elif isinstance(expr, ast.Subscript) and _is_near_parents_index(expr):
             expr = expr.value  # `tmp_path.parents[0]`: the attribute is checked on the next turn
         elif isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Div) and _is_literal_segment(expr.right):
             expr = expr.left

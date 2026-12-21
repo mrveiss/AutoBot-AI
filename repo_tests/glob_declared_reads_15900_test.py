@@ -519,6 +519,13 @@ def test_a_glob_walked_from_a_temporary_directory_is_not_a_declaration() -> None
     assert glob_declarations_in(aliased) == set()
 
 
+def test_a_parents_index_of_zero_or_one_stays_temp_rooted() -> None:
+    """The only subscripts followed are `parents[0]` and `parents[1]` (#22684 review N4)."""
+    for index in ("0", "1"):
+        source = f'def test_x(tmp_path):\n    tmp_path.parents[{index}].rglob("*.yaml")\n'
+        assert glob_declarations_in(source) == set(), index
+
+
 def test_a_repo_glob_beside_a_temporary_directory_is_still_a_declaration() -> None:
     """The contrast: taking `tmp_path` does not excuse a walk rooted at the repository."""
     source = (
@@ -556,6 +563,10 @@ def test_a_repo_glob_beside_a_temporary_directory_is_still_a_declaration() -> No
         ("a method that leaves the tree", 'def test_x(tmp_path):\n    tmp_path.cwd().rglob("*.yaml")\n'),
         ("an absolute literal segment", 'def test_x(tmp_path):\n    (tmp_path / "/etc").rglob("*.yaml")\n'),
         ("a parent-directory segment", 'def test_x(tmp_path):\n    (tmp_path / "../..").rglob("*.yaml")\n'),
+        ("a negative parents index", 'def test_x(tmp_path):\n    tmp_path.parents[-1].rglob("*.yaml")\n'),
+        ("a non-constant parents index", 'def test_x(tmp_path):\n    tmp_path.parents[n].rglob("*.yaml")\n'),
+        ("a parents index past the temp tree", 'def test_x(tmp_path):\n    tmp_path.parents[2].rglob("*.yaml")\n'),
+        ("a subscript of another attribute", 'def test_x(tmp_path):\n    tmp_path.parent[0].rglob("*.yaml")\n'),
         (
             "a case capture rebinding the alias",
             'def test_x(tmp_path):\n    r = tmp_path / "a"\n    match v:\n        case r:\n            r.rglob("*.yaml")\n',
