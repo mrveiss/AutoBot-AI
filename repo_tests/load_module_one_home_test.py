@@ -1,6 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
-"""A function named ``_load_module`` must call the shared loader or say why not; a new bare copy fails (#22192).
+"""A function named ``_load_module`` must say why it is its own loader; a new bare copy fails (#22192).
 
 Twenty-odd test files each carried their own ``def _load_module`` around ``spec_from_file_location``.
 They differed in four choices (register in ``sys.modules``, restore afterwards, source loader,
@@ -8,10 +8,11 @@ They differed in four choices (register in ``sys.modules``, restore afterwards, 
 
 A function named ``_load_module`` is allowed only when its docstring opens with ``Own loader:`` and
 gives the one-line reason it cannot call the shared one (it stubs imports around the load, or
-returns something other than the module). There is no baseline and no list: zero undocumented copies.
+returns something other than the module). A wrapper that only adds setup around the shared loader is
+named for what it adds, not ``_load_module``. There is no baseline and no list: zero undocumented copies.
 
 Scope: this checks the NAME ``_load_module`` only. Other by-path loaders under other names (``_load``,
-``_load_real_module``, ...) are a wider class tracked in their own issue and are not judged here.
+``_load_real_module``, ...) are a wider class tracked in #23510 and are not judged here.
 """
 
 from __future__ import annotations

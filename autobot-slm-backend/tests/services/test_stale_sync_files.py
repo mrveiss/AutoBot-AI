@@ -129,7 +129,7 @@ def _install_stubs(monkeypatch, state: SimpleNamespace) -> None:
     monkeypatch.setattr(audit, "record_cleanup_step", record)
 
 
-def _load_module(monkeypatch) -> types.ModuleType:
+def _load_registered(monkeypatch) -> types.ModuleType:
     """Load the module under test through the shared loader; monkeypatch removes its sys.modules entry at teardown."""
     name = "_stale_sync_files_under_test"
     monkeypatch.setitem(sys.modules, name, types.ModuleType(name))  # recorded first, so teardown deletes the key
@@ -140,7 +140,7 @@ def _load_module(monkeypatch) -> types.ModuleType:
 def env(monkeypatch):
     state = _state()
     _install_stubs(monkeypatch, state)
-    mod = _load_module(monkeypatch)
+    mod = _load_registered(monkeypatch)
 
     async def load_node(_db, _node_id):
         return state.node

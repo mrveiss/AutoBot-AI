@@ -67,8 +67,8 @@ class _ChatOnlyLLM:
 def _load_module(relative_path: str, module_alias: str):
     """Own loader: returns ``(spec, module)`` or ``(None, exc)`` instead of raising, so callers can skip.
 
-    Returns (None, None) if the module's dep chain is unavailable — callers
-    should call pytest.skip() in that case.
+    Returns (None, exc) if the module cannot be loaded, including a missing spec or loader —
+    callers should call pytest.skip() in that case.
     """
     try:
         mod = load_module_from_path(module_alias, relative_path, register=False)
