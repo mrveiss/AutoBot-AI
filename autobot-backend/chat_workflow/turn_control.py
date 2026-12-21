@@ -39,7 +39,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_TURN_PROGRESS_DROPPED
 from constants.ttl_constants import TIMEOUT_HTTP_DEFAULT
 
-from . import turn_cancel_bus
+from . import ollama_egress_origins, turn_cancel_bus  # noqa: F401  (registers the chat Ollama origins, #23502)
 
 logger = get_logger(__name__)
 

@@ -167,7 +167,8 @@ def _server_called_urls() -> list[str]:
     ``vm.browser`` on ``port.vnc``; the websockify call is ``wss://``, so both schemes), and
     ``api/monitoring.py`` Alertmanager queries (``ServiceURLs.ALERTMANAGER_API``), the SLM event websocket
     (``config.slm_url`` with the scheme mapped http->ws, https->wss), and the local LLM servers the provider
-    health probes call (``config.llm.lmstudio_host`` and ``config.vllm_host``, both full URLs).
+    health probes call (``config.llm.lmstudio_host`` and ``config.vllm_host``, both full URLs) and the GPU Ollama chat
+    routing target (``config.llm.ollama_gpu_endpoint``).
     Prometheus is deliberately absent: its host is derived two ways (``vm.main`` vs ``REDIS_VM_IP``), pending #18326.
     """
     from autobot_shared.deployment_profile import try_frontend_url
@@ -185,6 +186,7 @@ def _server_called_urls() -> list[str]:
         _ws_scheme(config.slm_url),
         config.llm.lmstudio_host,
         config.vllm_host,
+        config.llm.ollama_gpu_endpoint,  # GPU-routed chat Ollama (#1070); '' when unset is dropped
     ]
 
 
