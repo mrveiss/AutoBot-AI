@@ -47,7 +47,7 @@ class CopyOutcome:
     recordings_rewritten: int
 
 
-def staging_path(new: Path) -> Path:
+def store_staging_dir(new: Path) -> Path:
     """Where the verified copy waits for the next backend start."""
     return new.with_name(new.name + STAGING_SUFFIX)
 
@@ -59,7 +59,7 @@ def aside_path(new: Path) -> Path:
 
 def is_staged(new: Path) -> bool:
     """True when a verified copy (the completion marker is present) waits beside *new*."""
-    return (staging_path(new) / STAGED_MARKER).is_file()
+    return (store_staging_dir(new) / STAGED_MARKER).is_file()
 
 
 def _db_has_rows(db_file: Path) -> bool:
@@ -184,7 +184,7 @@ def stage_store(old: Path, new: Path) -> CopyOutcome:
     A staging directory without the completion marker is a crashed earlier attempt: it is our own copy, so it is
     removed (only it) and the copy is made again.
     """
-    staging = staging_path(new)
+    staging = store_staging_dir(new)
     _refuse_if_blocked(old, new)
     if staging.exists():
         shutil.rmtree(staging)  # incomplete (no marker): our own half-built copy, never the old store
@@ -225,7 +225,7 @@ def apply_staged_store(new: Path) -> bool:
     are left untouched and the error names both paths. Nothing is proposed again while the destination holds a
     used store (``pending_relocation`` is ``None`` then): a person decides what to do with the staged copy.
     """
-    staging, aside = staging_path(new), aside_path(new)
+    staging, aside = store_staging_dir(new), aside_path(new)
     if not is_staged(new):
         return False
     if not destination_is_unused(new) or (new.exists() and aside.exists()):
