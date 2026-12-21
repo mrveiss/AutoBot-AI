@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from autobot_shared.module_loader import load_module_stubbed
+from autobot_shared.testkit.module_loader import load_module_stubbed
 
 # ---------------------------------------------------------------------------
 # Path bootstrap (mirrors main_ensure_local_node_test.py's #11798 fix)

@@ -29,7 +29,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from autobot_shared.module_loader import load_module_from_path
+from autobot_shared.testkit.module_loader import load_module_from_path
 from testkit.fake_async_session import FakeAsyncSession
 
 _BACKEND = Path(__file__).resolve().parents[1]

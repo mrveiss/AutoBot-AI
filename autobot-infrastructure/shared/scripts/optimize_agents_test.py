@@ -22,7 +22,7 @@ import sys
 
 import pytest
 
-from autobot_shared.module_loader import load_module_from_path
+from autobot_shared.testkit.module_loader import load_module_from_path
 from autobot_shared.paths import scrubbed_git_env
 
 _MODULE_PATH = pathlib.Path(__file__).with_name("optimize_agents.py")

@@ -24,7 +24,7 @@ from typing import Any, Dict
 import pytest
 from repo_tests._paths import repo_root
 
-from autobot_shared.module_loader import load_module_from_path
+from autobot_shared.testkit.module_loader import load_module_from_path
 
 REPO_ROOT = repo_root()
 SCRIPT_PATH = REPO_ROOT / "autobot-infrastructure" / "shared" / "scripts" / "generate_service_keys.py"

@@ -27,7 +27,7 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _NAME = "_load_module"
 _OWN_LOADER_MARK = "Own loader:"
-_HOME = "autobot_shared/module_loader.py"
+_HOME = "autobot_shared/testkit/module_loader.py"
 
 
 def _live_paths(root) -> list[str]:
@@ -86,7 +86,7 @@ def test_no_undocumented_load_module_copy_exists() -> None:
     assert failures == [], "files the sweep could not judge:\n" + "\n".join(failures)
     assert offenders == {}, (
         f"`def {_NAME}` without an `{_OWN_LOADER_MARK} <reason>` docstring (file: lines): {offenders}. "
-        "Call `autobot_shared.module_loader.load_module_from_path` instead (#22192)."
+        "Call `autobot_shared.testkit.module_loader.load_module_from_path` instead (#22192)."
     )
 
 

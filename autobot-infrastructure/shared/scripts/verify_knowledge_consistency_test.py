@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from autobot_shared.module_loader import load_module_from_path
+from autobot_shared.testkit.module_loader import load_module_from_path
 
 _MODULE_PATH = pathlib.Path(__file__).with_name("verify_knowledge_consistency.py")
 

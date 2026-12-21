@@ -71,8 +71,8 @@ from _scan_helpers import (  # noqa: E402
     staged_paths,
 )
 
-from autobot_shared.module_loader import load_module_from_path  # noqa: E402
 from autobot_shared.testfile_names import is_test_filename  # noqa: E402
+from autobot_shared.testkit.module_loader import load_module_from_path  # noqa: E402
 
 HOOK_ID = "no-local-schemas"
 

@@ -21,8 +21,8 @@ from types import SimpleNamespace
 import pytest
 from _service_stubs import stub_module
 
-from autobot_shared.module_loader import load_module_from_path
 from autobot_shared.slm_stale_file_actions import MAX_FILES_PER_PROPOSAL
+from autobot_shared.testkit.module_loader import load_module_from_path
 from services import stale_sync_audit as audit
 from services.stale_sync_targets import StaleFile
 

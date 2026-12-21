@@ -75,7 +75,7 @@ for _name in [
 _repo_root = _slm_root.parent
 
 
-from autobot_shared.module_loader import load_module_from_path  # noqa: E402
+from autobot_shared.testkit.module_loader import load_module_from_path  # noqa: E402
 
 _base_mod = load_module_from_path(
     "autobot_shared.monitoring.metrics.base",

@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from autobot_shared.module_loader import load_module_from_path
+from autobot_shared.testkit.module_loader import load_module_from_path
 
 # Deliberately NOT co-located with the plugin: collecting a test from under
 # `plugins/` puts a real `plugins` module into sys.modules, which is precisely
