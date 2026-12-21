@@ -69,6 +69,10 @@ def _atomic_write(path: Path, write: Callable[[Path], None]) -> list[int]:
         tmp.unlink(missing_ok=True)
 
 
+#: ``load_ids``'s default: fingerprint the index file on disk now. Distinct from a given ``None`` (no file).
+_ON_DISK = object()
+
+
 class FAISSIVFPQBuilder:
     """Builds, trains, and persists a FAISS IndexIVFPQ index."""
 
@@ -170,10 +174,11 @@ class FAISSIVFPQBuilder:
         except OSError:
             return None
 
-    async def load_ids(self, index_fingerprint: Optional[list[int]] = None) -> Optional[list[str]]:
+    async def load_ids(self, index_fingerprint: Any = _ON_DISK) -> Optional[list[str]]:
         """Ids in index add order, or ``None`` when no sidecar was persisted or it belongs to another index file.
 
-        ``index_fingerprint`` is the index file as the caller loaded it (default: the file now on disk).
+        ``index_fingerprint`` is the index file as the caller loaded it (default: the file now on disk). A given
+        ``None`` (no index file when the caller looked) matches no sidecar, so it never pairs with a later file.
         """
         path = self._ids_path()
         if not await asyncio.to_thread(lambda: path.exists() and self._index_path().exists()):
@@ -182,7 +187,9 @@ class FAISSIVFPQBuilder:
         payload = json.loads(text)
         if not isinstance(payload, dict):
             return None  # an older sidecar (a bare list of ids) names no index file: never trusted, so rebuilt
-        if payload.get("index") != (index_fingerprint or await self._index_fingerprint()):
+        if index_fingerprint is _ON_DISK:
+            index_fingerprint = await self._index_fingerprint()
+        if index_fingerprint is None or payload.get("index") != index_fingerprint:
             return None
         ids = payload.get("ids")
         return ids if isinstance(ids, list) else None
@@ -194,6 +201,8 @@ class FAISSIVFPQBuilder:
         fails). Current: ``ntotal`` is within ``IVFPQ_COUNT_TOLERANCE_PCT`` of ``collection_count``.
         """
         fingerprint = await self._index_fingerprint()  # before load(): a replace in between must not pair new ids
+        if fingerprint is None:
+            return None  # no index file when we looked: one that appears now is not the one we fingerprinted
         index = await self.load()
         if index is None:
             return None

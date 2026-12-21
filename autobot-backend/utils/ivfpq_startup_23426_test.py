@@ -59,6 +59,10 @@ class _FakeBuilder(FAISSIVFPQBuilder):
         entry = self.store.get(self.collection_name)
         return SimpleNamespace(ntotal=entry[0]) if entry else None
 
+    async def _index_fingerprint(self):
+        """A stored entry stands for a persisted index file; ``load_verified`` fingerprints it before loading."""
+        return [0, 0, 0] if self.store.get(self.collection_name) else None
+
     async def load_ids(self, index_fingerprint=None):
         entry = self.store.get(self.collection_name)
         return entry[1] if entry else None
@@ -289,6 +293,21 @@ def test_load_verified_pairs_the_sidecar_with_the_index_it_fingerprinted_before_
     fp_a = _atomic_write(builder._index_path(), lambda tmp: tmp.write_bytes(b"index A"))
     builder._persist_ids_sync(["a1", "a2"], fp_a)
     assert asyncio.run(builder.load_verified(2)) is None
+
+
+def test_an_index_that_appears_after_the_fingerprint_is_never_paired(tmp_path):
+    """No index file when ``load_verified`` looked: a build published before ``load()`` is not trusted."""
+    from utils.faiss_ivfpq_builder import FAISSIVFPQBuilder
+
+    class _Appeared(FAISSIVFPQBuilder):
+        async def load(self):
+            await asyncio.to_thread(_publish_build, self, b"index B", ["b1", "b2"])
+            return SimpleNamespace(ntotal=2)
+
+    builder = _Appeared(dim=DIM, index_dir=str(tmp_path), collection_name="kb")
+    assert asyncio.run(builder.load_verified(2)) is None
+    assert asyncio.run(builder.load_ids(None)) is None, "a given None matches no sidecar"
+    assert asyncio.run(builder.load_ids()) == ["b1", "b2"], "the default still reads the file on disk"
 
 
 def test_sync_from_chromadb_pages_the_embeddings(monkeypatch):
