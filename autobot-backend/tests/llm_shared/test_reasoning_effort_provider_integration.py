@@ -20,6 +20,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.ssot_config import config
+
 # ---------------------------------------------------------------------------
 # Load real reasoning_effort module directly (bypasses conftest MagicMock stub)
 # ---------------------------------------------------------------------------
@@ -39,9 +41,9 @@ _VALID_EFFORT_LEVELS = _re_mod._VALID_EFFORT_LEVELS
 class _StubLLMRequest:
     messages: List[Dict[str, str]] = field(default_factory=list)
     model_name: str | None = None
-    temperature: float = 0.7
+    temperature: float = field(default_factory=lambda: config.llm_temperature)  # mirrors LLMRequest (#23428)
     max_tokens: int | None = None
-    top_p: float = 1.0
+    top_p: float | None = None  # mirrors LLMRequest: None = not supplied (#23428)
     metadata: Dict[str, Any] = field(default_factory=dict)
     request_id: str = "test-req-id"
     tools: Any = None

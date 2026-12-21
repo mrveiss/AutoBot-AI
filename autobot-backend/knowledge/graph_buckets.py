@@ -43,6 +43,7 @@ from knowledge.index_embedding_space import (
 )
 from knowledge.summary_visibility import resolve_sources
 from llc.kb.collections import KbCollectionManager
+from utils.chroma_paging import iter_collection_pages
 
 logger = get_logger(__name__)
 
@@ -159,16 +160,20 @@ async def _scan_collection(
     collection = await client.get_collection(name)
     kept: List[Dict[str, Any]] = []
     raw = 0
-    while len(kept) < GRAPH_SCAN_LIMIT:
-        if raw >= GRAPH_RAW_SCAN_BUDGET:
-            return kept, False, await collection.count() > raw
-        size = min(SCAN_BATCH, GRAPH_RAW_SCAN_BUDGET - raw)
-        window = _rows_of(await collection.get(limit=size, offset=raw, include=["metadatas"]))
+    pages = iter_collection_pages(
+        collection.get, page_size=SCAN_BATCH, max_rows=GRAPH_RAW_SCAN_BUDGET, include=["metadatas"]
+    )
+    async for page in pages:
+        window = _rows_of(page)
         kept.extend(await readable(window))
         raw += len(window)
-        if len(window) < size:
+        if len(window) < SCAN_BATCH and raw < GRAPH_RAW_SCAN_BUDGET:  # the collection ended
             return kept[:GRAPH_SCAN_LIMIT], len(kept) > GRAPH_SCAN_LIMIT, False
-    return kept[:GRAPH_SCAN_LIMIT], len(kept) > GRAPH_SCAN_LIMIT or await collection.count() > raw, False
+        if len(kept) >= GRAPH_SCAN_LIMIT:
+            return kept[:GRAPH_SCAN_LIMIT], len(kept) > GRAPH_SCAN_LIMIT or await collection.count() > raw, False
+    if raw < GRAPH_RAW_SCAN_BUDGET:  # the collection ended on an empty page
+        return kept, False, False
+    return kept, False, await collection.count() > raw
 
 
 async def _previews(client: Any, picked: List[Tuple[str, str]]) -> Dict[Tuple[str, str], str]:

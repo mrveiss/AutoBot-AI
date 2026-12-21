@@ -5,9 +5,11 @@
 """Chat ``temperature`` / ``top_p`` have one home: ``ModelConfig`` in ``autobot_shared/ssot_constants.py`` (#23428).
 
 The GUI chat payload (``chat_workflow/prompt_window.py::chat_request_options``) and the ``LLMService`` CHAT task
-default (``services/llm_service.py::_TASK_TYPE_DEFAULTS``) each wrote ``0.7`` / ``0.9`` as literals, and
+default (``services/llm_task_defaults.py::task_type_defaults``) each wrote ``0.7`` / ``0.9`` as literals, and
 ``LLMDefaults.DEFAULT_TOP_P`` repeated ``0.9`` beside ``ModelConfig.DEFAULT_TOP_P``. A change to one left the others
-behind. They now read ``ModelConfig.DEFAULT_TEMPERATURE`` / ``DEFAULT_TOP_P``.
+behind. The defaults are written once, in ``ssot_llm_sampling``, and ``ModelConfig`` re-exports them; the two chat
+paths read the env-backed ``config.llm_temperature`` / ``config.llm_top_p`` (``chat_workflow/
+chat_sampling_single_home_23428_test.py`` proves they send the same values).
 
 MATCHER: inside each named site, a ``"temperature"`` or ``"top_p"`` dict key (or a ``DEFAULT_TOP_P`` /
 ``DEFAULT_TEMPERATURE`` class attribute) whose value is a numeric literal.
@@ -31,7 +33,7 @@ _ATTRS = {"DEFAULT_TEMPERATURE", "DEFAULT_TOP_P"}
 # (file, enclosing def or class; TASK_TYPE_DEFAULTS means its CHAT entry only)
 _SITES = (
     ("autobot-backend/chat_workflow/prompt_window.py", "chat_request_options"),
-    ("autobot-backend/services/llm_service.py", "TASK_TYPE_DEFAULTS"),
+    ("autobot-backend/services/llm_task_defaults.py", "TASK_TYPE_DEFAULTS"),
     ("autobot_shared/ssot_constants.py", "LLMDefaults"),
 )
 

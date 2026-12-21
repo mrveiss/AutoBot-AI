@@ -126,7 +126,7 @@ class LLMResponseCache:
         model: str,
         temperature: float,
         top_k: int = 40,
-        top_p: float = 0.9,
+        top_p: float | None = None,
         max_tokens: int | None = None,
         structured_output: bool = False,
     ) -> str:
@@ -141,7 +141,8 @@ class LLMResponseCache:
             model: Model name
             temperature: LLM temperature setting
             top_k: Top-k sampling parameter
-            top_p: Top-p (nucleus) sampling parameter
+            top_p: Top-p (nucleus) sampling parameter; None when the caller left it
+                unset, so it never collides with an explicit value (#23428).
             max_tokens: Output token ceiling — part of the key so calls that
                 differ only by max_tokens (e.g. a 1024-token extraction vs a
                 full-length chat) don't collide (#10597).

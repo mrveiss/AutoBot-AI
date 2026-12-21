@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from llm_shared.types import LLMType
 from tests.fixtures import make_llm_response as _make_llm_response_factory
 
 
@@ -69,6 +70,7 @@ async def test_generate_ai_response_returns_model_content_on_success(make_llm_re
         provider_name=None,
         model_name=None,
         request_id="r-abc",
+        llm_type=LLMType.CHAT,  # #23428: the CHAT tier, as the GUI workflow path asks
     )
 
 
