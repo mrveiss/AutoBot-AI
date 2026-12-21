@@ -53,11 +53,15 @@ jobs:
       # ci.yml's python-shard job; each is a repository variable of the same name when set.
       CI_MEM_POOL_MB: ${{ vars.CI_MEM_POOL_MB || '10240' }}
       CI_MEM_LEASE_FRONTEND_MB: ${{ vars.CI_MEM_LEASE_FRONTEND_MB || '7168' }}
-      # Memory left for the OS and the runner agent, and the budget of one vitest worker (a fork or a type-check heap):
-      # (7168 lease - 1536 reserve) / 3584 per worker = 1 worker, so the unit suite runs one fork at a time inside its lease
-      # (the 2026-12-11 exit 137 was the default fork count, about 7 GB, running inside a host slice other jobs also used).
+      # Memory left for the OS and the runner agent, and the budget of one vitest fork (#23520). The 2026-12-11 exit 137 was the default
+      # fork count (threads - 1 = 11 forks) filling about 7 GB, so about 640 MB RSS per fork; 1280 MB is twice that. The earlier
+      # 3584 was the python-shard pytest figure (3.1-3.5 GB workers), never measured for vitest: it gave 1 fork, and the 773-file
+      # suite then ran past the 30 min step bound (run 50822052943). (7168 lease - 1536 reserve) / 1280 per fork = 4 forks.
+      # CI_FRONTEND_WORKER_HEAP_MB caps each fork's V8 old space below its budget (vitest.config.ts test.execArgv), so a fork
+      # cannot outgrow it; the main process keeps NODE_OPTIONS above.
       CI_MEMORY_RESERVE_MB: ${{ vars.CI_MEMORY_RESERVE_MB || '1536' }}
-      CI_FRONTEND_WORKER_MB: ${{ vars.CI_FRONTEND_WORKER_MB || '3584' }}
+      CI_FRONTEND_WORKER_MB: ${{ vars.CI_FRONTEND_WORKER_MB || '1280' }}
+      CI_FRONTEND_WORKER_HEAP_MB: ${{ vars.CI_FRONTEND_WORKER_HEAP_MB || '1024' }}
       CI_MEM_LEASE_POLL_S: ${{ vars.CI_MEM_LEASE_POLL_S || '15' }}
       CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '3600' }}
       CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '7200' }}
@@ -160,6 +164,7 @@ jobs:
         run: npm run test:coverage ${VITEST_WORKERS:+-- --maxWorkers="$VITEST_WORKERS"}
         env:
           VITEST_WORKERS: ${{ steps.budget.outputs.workers }}
+          VITEST_WORKER_HEAP_MB: ${{ env.CI_FRONTEND_WORKER_HEAP_MB }}
 
       # #14786: the shared kit (libs/autobot-ui) has its own package.json, own
       # devDependencies and own vitest.config.ts, separate from autobot-frontend's
