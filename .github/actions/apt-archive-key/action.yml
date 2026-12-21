@@ -1,0 +1,33 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# The apt archive cache key, computed once (#23497). ci.yml's provision-packages job restores the
+# archive under it; cache-warm.yml saves it from the default branch. Two computations of the key
+# could drift, and an entry saved under a key nobody restores is a cache that never hits.
+name: Apt archive cache key
+description: >-
+  Names the hosted runner image and the apt archive cache key (#19308, #22924): the image plus a
+  hash of the `apt-get install` lines of the python-suite action (the package list).
+
+outputs:
+  image:
+    description: Runner image, `<ImageOS>-<ImageVersion>`; the restore-keys prefix.
+    value: ${{ steps.key.outputs.image }}
+  key:
+    description: The exact cache key, `ci-apt-archives-<os>-<image>-<package-list hash>`.
+    value: ${{ steps.key.outputs.key }}
+
+runs:
+  using: composite
+  steps:
+    - name: "Runner image for the apt cache key (#19308)"
+      id: key
+      shell: bash
+      run: |
+        echo "image=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+        # #22924: the package list is the `apt-get install` lines of the suite's install step (names and flags). Only a
+        # change to those lines mints a new archive key; any other edit to the action leaves the entry as it is.
+        suite=.github/actions/setup-python-suite/action.yml
+        pkgs=$(grep -ohE 'apt-get install -y[^\\]*' "$suite" | LC_ALL=C sort | sha256sum | cut -c1-16)
+        test -n "$pkgs"
+        echo "key=ci-apt-archives-${RUNNER_OS}-${ImageOS}-${ImageVersion}-${pkgs}" >> "$GITHUB_OUTPUT"
