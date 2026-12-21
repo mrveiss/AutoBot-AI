@@ -51,7 +51,7 @@ def _population(root: Path) -> list[str]:
 REACH = declare(
     "frontend-hand-rolled-modal-overlay-scan",
     discover=_population,
-    floor=600,  # new guard: no base declaration to compute a floor from, so it pins one until it lands (#19676)
+    floor=701,  # new guard: no base declaration to compute a floor from, so it pins one until it lands (#19676)
     what="vue sources in both frontends",
     roots=_ROOTS,
 )
