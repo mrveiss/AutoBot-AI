@@ -494,7 +494,10 @@ def test_the_push_and_the_pr_prefer_the_push_token():
 
 def test_the_divergence_guard_is_kept():
     joined = "\n".join(_shell_bodies())
-    assert "--no-merges" in joined, "#13974: DIVERGENT counts non-merge commits only on release"
+    assert (
+        "release_divergent_count.sh origin/main origin/release" in joined
+    ), "#18958: the one count of non-merge commits"
+    assert "--no-merges" in (_REPO_ROOT / "scripts/ci/release_divergent_count.sh").read_text(encoding="utf-8")
     assert '"$DIVERGENT" != "0"' in joined, "#13974: work committed straight to release blocks the sync"
 
 

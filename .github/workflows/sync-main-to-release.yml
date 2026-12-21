@@ -118,7 +118,12 @@ jobs:
           # needs `git merge-tree --write-tree` (git >= 2.38) comparing the merge
           # result against the trunk tree — worth doing if direct pushes to release are
           # ever allowed.
-          DIVERGENT=$(git rev-list --count --no-merges origin/main..origin/release)
+          #
+          # #18958: the release process's OWN changelog commit (release.yml squash-merges its changelog PR into
+          # release) is not divergence either: it carries only CHANGELOG.md / changelog/** and the release
+          # changelog subject, and counting it blocked every sync after v0.10.0. The script says exactly what is
+          # excluded; any other commit on release still counts.
+          DIVERGENT=$(bash scripts/ci/release_divergent_count.sh origin/main origin/release)
 
           {
             echo "ahead=$AHEAD"
