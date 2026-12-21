@@ -2,41 +2,44 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The vault client sends the internal key through the one reader, and never as an empty header (#23533).
+"""The REAL vault client sends the internal key through the one reader, per call, and fails closed (#23533)."""
 
-The suite stubs ``vault_client`` in ``sys.modules``, so ``_auth_headers`` is compiled from source.
-"""
-
-import ast
+import sys
 from pathlib import Path
-from types import SimpleNamespace
 
-from autobot_shared import node_proxy
+import pytest
 
-_SOURCE = Path(__file__).resolve().parents[1] / "user_management" / "services" / "vault_client.py"
-
-
-def _auth_headers():
-    fn = next(
-        n for n in ast.parse(_SOURCE.read_text(encoding="utf-8")).body if getattr(n, "name", "") == "_auth_headers"
-    )
-    ns = {
-        "node_proxy": node_proxy,
-        "sign_request": lambda *args: {"X-Service-Signature": "hmac"},
-        "time": SimpleNamespace(time=lambda: 0.0),
-        "_SERVICE_ID": "svc",
-        "_SERVICE_KEY": "k",
-    }
-    exec(compile(ast.Module([fn], []), "vault_client.py", "exec"), ns)
-    return ns["_auth_headers"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_internal_api_key_source_20750 import _load_vault_client  # noqa: E402  (the one loader, #20750)
 
 
-def test_the_internal_key_rides_in_the_header_from_the_shared_reader(monkeypatch):
+@pytest.fixture
+def vc(monkeypatch):
+    module = _load_vault_client()
+    monkeypatch.setattr(module, "sign_request", lambda *args: {"X-Service-Signature": "hmac"})
+    monkeypatch.setattr(module, "_SERVICE_KEY", "")
+    return module
+
+
+def test_the_internal_key_rides_in_the_header_and_is_read_per_call(vc, monkeypatch):
     monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "k")
-    assert _auth_headers()("GET", "/p") == {"X-Internal-API-Key": "k"}
+    assert vc._auth_headers("GET", "/p") == {"X-Internal-API-Key": "k"}
+    assert vc.is_configured()
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "k2")
+    assert vc._auth_headers("GET", "/p") == {"X-Internal-API-Key": "k2"}
 
 
-def test_no_key_falls_back_to_hmac_and_sends_no_empty_header(monkeypatch):
+def test_no_key_falls_back_to_hmac_and_sends_no_empty_header(vc, monkeypatch):
     monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "")
-    headers = _auth_headers()("GET", "/p")
-    assert "X-Internal-API-Key" not in headers and headers == {"X-Service-Signature": "hmac"}
+    monkeypatch.setattr(vc, "_SERVICE_KEY", "aa" * 32)
+    headers = vc._auth_headers("GET", "/p")
+    assert headers == {"X-Service-Signature": "hmac"} and vc.is_configured()
+
+
+def test_neither_credential_fails_closed_and_never_signs_with_an_empty_key(vc, monkeypatch):
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "")
+    assert not vc.is_configured()
+    with pytest.raises(vc.VaultClientError):
+        vc._auth_headers("GET", "/p")
+    with pytest.raises(vc.VaultClientError):
+        vc._check_configured()

@@ -288,7 +288,7 @@ def _vault(monkeypatch, status: int, internal_key: str, service_key: str):
     resp.text = AsyncMock(return_value="refused")
     cm = AsyncMock(__aenter__=AsyncMock(return_value=resp), __aexit__=AsyncMock(return_value=False))
     monkeypatch.setattr(vc, "get_http_client", lambda: MagicMock(tracked_request=MagicMock(return_value=cm)))
-    monkeypatch.setattr(vc, "_INTERNAL_API_KEY", internal_key)
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", internal_key)
     monkeypatch.setattr(vc, "_SERVICE_KEY", service_key)
     report = AsyncMock()
     monkeypatch.setitem(

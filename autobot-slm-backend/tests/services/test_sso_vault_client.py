@@ -147,27 +147,27 @@ class TestUnifiedVaultClientConfig:
 
     def test_check_configured_raises_when_both_keys_missing(self, monkeypatch):
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_KEY", "")
-        monkeypatch.setattr(_vault_client_mod, "_INTERNAL_API_KEY", "")
+        monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "")
         with pytest.raises(_vault_client_mod.VaultClientError, match="AUTOBOT_INTERNAL_API_KEY"):
             _vault_client_mod._check_configured()
 
     def test_check_configured_passes_with_service_key(self, monkeypatch):
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_KEY", "aabbcc" * 10)
-        monkeypatch.setattr(_vault_client_mod, "_INTERNAL_API_KEY", "")
+        monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "")
         _vault_client_mod._check_configured()  # must not raise
 
     def test_is_configured_false_without_either_key(self, monkeypatch):
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_KEY", "")
-        monkeypatch.setattr(_vault_client_mod, "_INTERNAL_API_KEY", "")
+        monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "")
         assert _vault_client_mod.is_configured() is False
 
     def test_is_configured_true_with_service_key(self, monkeypatch):
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_KEY", "aabbcc" * 10)
-        monkeypatch.setattr(_vault_client_mod, "_INTERNAL_API_KEY", "")
+        monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "")
         assert _vault_client_mod.is_configured() is True
 
     def test_auth_headers_returns_hmac_three_keys_when_no_internal_key(self, monkeypatch):
-        monkeypatch.setattr(_vault_client_mod, "_INTERNAL_API_KEY", "")
+        monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "")
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_KEY", "aabbcc" * 10)
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_ID", "test-slm")
         headers = _vault_client_mod._auth_headers("POST", "/api/v2/secrets/system")
