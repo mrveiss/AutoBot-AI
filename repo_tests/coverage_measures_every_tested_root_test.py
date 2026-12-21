@@ -79,9 +79,8 @@ def test_frontend_coverage_runs_only_on_the_nightly_and_a_bare_manual_dispatch()
 def _runs(condition: str, event: str, head_sha: str) -> bool:
     expr = condition.replace("${{", " ").replace("}}", " ").replace("&&", " and ").replace("||", " or ")
     expr = expr.replace("github.event_name", repr(event)).replace("inputs.head_sha", repr(head_sha))
-    return bool(
-        eval(expr, {"__builtins__": {}, "true": True, "false": False})
-    )  # noqa: S307 -- a fixed, repo-owned expression
+    names = {"__builtins__": {}, "true": True, "false": False}  # a workflow expression spells booleans lowercase
+    return bool(eval(expr, names))  # noqa: S307 -- a fixed, repo-owned expression
 
 
 def _runs_for_every_contract_case(condition: str) -> bool:
