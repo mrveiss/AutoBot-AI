@@ -120,6 +120,7 @@ Research reports covering hardware integration, system conflicts, and technology
 | [[evidence-traced-presentation-generation]] | Per-claim excerpt provenance, re-fetch excerpt verification, derived-number recompute and adversarial pass on recommendations |
 | [[RES_agent-integration-gateway-patterns]] | Hosted agent integration gateway compared against AutoBot: one audit seam for every tool call, reversible PII placeholders on tool results, argument-threshold and N-of-M approvals, MCP tool namespacing (#22296) |
 | [[skill-catalog-routing-evals-and-quality-floor]] | Portable agent-skill catalog with a routing-eval harness compared against the product skill router/ranker, the dev skill plugins and the repo guards; routing goldens, description collision lint, quality-floor ratchets, revalidating fetch cache and contract-not-claim review adopted, wholesale catalog and double router rejected by hidden metrics; filed umbrella #23484 (#23485–#23489, dev-skills #254, #255, Claude-Dev-Skills #56) |
+| [[agent-message-delivery-semantics]] | Agent messaging server compared against the dev ledger and Company OS: cursor-based wait with ack (at-least-once), no-skip filtered reads, posters/contacts communication policy, bidi/control-char neutralisation of agent text |
 
 ## Related Sections
 
