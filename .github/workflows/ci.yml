@@ -716,18 +716,11 @@ jobs:
     # #19308: `env.ImageVersion` was always empty -- ImageOS/ImageVersion are runner
     # environment variables, not entries of the `env` context -- so every key read
     # `ci-apt-archives-Linux--<run>` and debs from any runner image were restored alike.
+    # The key is computed once, in the action cache-warm.yml also uses (#23497).
     - name: "Runner image for the apt cache key (#19308)"
       id: image
       if: runner.environment != 'self-hosted'
-      shell: bash
-      run: |
-        echo "image=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
-        # #22924: the package list is the `apt-get install` lines of the suite's install step (names and flags). Only a
-        # change to those lines mints a new archive key; any other edit to the action leaves the entry as it is.
-        suite=.github/actions/setup-python-suite/action.yml
-        pkgs=$(grep -ohE 'apt-get install -y[^\\]*' "$suite" | LC_ALL=C sort | sha256sum | cut -c1-16)
-        test -n "$pkgs"
-        echo "key=ci-apt-archives-${RUNNER_OS}-${ImageOS}-${ImageVersion}-${pkgs}" >> "$GITHUB_OUTPUT"
+      uses: ./.github/actions/apt-archive-key
 
     # #22924: the key is the image plus a hash of the suite's `apt-get install` lines (the package list), so a
     # second run with the same image and package set is an EXACT hit: nothing is saved (the
@@ -766,18 +759,15 @@ jobs:
       if: success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
       shell: bash
       run: |
-        set -euo pipefail
-        dst="${RUNNER_TEMP}/apt-archive-cache"
-        rm -rf "$dst" && mkdir -p "$dst/partial"
-        sudo cp /var/cache/apt/archives/*.deb "$dst"/ 2>/dev/null || true
-        sudo cp /var/cache/apt/archives/partial/* "$dst/partial"/ 2>/dev/null || true
-        sudo chown -R "$(id -u):$(id -g)" "$dst"
-        echo "staged $(find "$dst" -maxdepth 1 -name '*.deb' | wc -l) .deb(s), $(du -sb "$dst" | cut -f1) bytes"
+        bash scripts/ci/stage_apt_archive.sh "${RUNNER_TEMP}/apt-archive-cache"
 
     # Saved only on success and only on a miss: the key is content-addressed, so a partial archive saved under
-    # it would be an exact hit forever after (#22924).
+    # it would be an exact hit forever after (#22924). Only the default branch saves (#23497): a stack branch is
+    # new every run and never reads another's entries; cache-warm.yml saves it on main, where every stack reads it.
     - name: "Save the apt archive cache (#18102)"
-      if: success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
+      if: >-
+        success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
+        && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/apt-archive-cache

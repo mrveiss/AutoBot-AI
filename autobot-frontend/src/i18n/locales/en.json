@@ -10872,6 +10872,11 @@
         "present": "The column is still in this database.",
         "absent": "The column is not in this database."
       },
+      "logEnvOverrides": {
+        "title": "Credential values in old rotated logs",
+        "description": "Older backend log lines recorded mapped environment overrides with their values. Approving removes those lines from rotated log files only; the live log is skipped until it rotates. Rotating the credentials stays a manual step. Values are never shown.",
+        "files": "In {count} rotated file(s)."
+      },
       "secretDuplicates": {
         "title": "Duplicated stored credentials",
         "description": "Several stored credentials share one name and vault. Each copy is checked against what it connects to; the proposal asks an administrator to remove the copies that do not work, or to choose when that cannot be told. Names and values are never shown.",

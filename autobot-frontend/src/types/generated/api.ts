@@ -20868,6 +20868,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/log-env-override-purge/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["scan_logs_api_admin_log_env_override_purge_scan_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/log-env-override-purge/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_log_purge_api_admin_log_env_override_purge_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/llm-auth/providers": {
         parameters: {
             query?: never;
@@ -56002,6 +56034,15 @@ export interface components {
          * @enum {string}
          */
         FileAssociationType: "reference" | "upload" | "generated" | "modified";
+        /** FileCount */
+        FileCount: {
+            /** Name */
+            name: string;
+            /** Matches */
+            matches: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** FileDeleteResponse */
         FileDeleteResponse: {
             /** Message */
@@ -69203,6 +69244,17 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** PurgeRequestResponse */
+        PurgeRequestResponse: {
+            /** Approval Id */
+            approval_id: string;
+            /** Status */
+            status: string;
+            /** Action */
+            action: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** QRChallengeResponse */
         QRChallengeResponse: {
             /** Challenge Token */
@@ -71814,6 +71866,19 @@ export interface components {
             items_failed?: number | null;
             /** Total Scanned */
             total_scanned?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ScanResponse */
+        ScanResponse: {
+            /** Files */
+            files: components["schemas"]["FileCount"][];
+            /** Total Matches */
+            total_matches: number;
+            /** Skipped */
+            skipped: string[];
+            /** Out Of Scope */
+            out_of_scope: string[];
         } & {
             [key: string]: unknown;
         };
@@ -121278,6 +121343,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KeyMigrationResponse"];
+                };
+            };
+        };
+    };
+    scan_logs_api_admin_log_env_override_purge_scan_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanResponse"];
+                };
+            };
+        };
+    };
+    propose_log_purge_api_admin_log_env_override_purge_requests_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurgeRequestResponse"];
                 };
             };
         };
