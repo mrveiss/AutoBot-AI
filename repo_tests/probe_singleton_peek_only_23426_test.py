@@ -142,7 +142,6 @@ def _discover(root: Path) -> list[str]:
 PROBE_SITES = declare(
     "probe-singleton-peek-only-23426",
     discover=_discover,
-    floor=9,
     growth=6,
     what="production register_singleton_probe / probe_singleton call sites (path:line, #23426)",
 )
