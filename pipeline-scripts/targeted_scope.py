@@ -27,6 +27,8 @@ import fnmatch
 import os
 from typing import Callable, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from autobot_shared.testfile_names import is_test_filename
+
 #: Printed instead of a test list when the whole suite must run.
 FULL_SENTINEL = "FULL"
 #: Every N-th stack runs the whole suite (env-backed; the caller passes the stack's ordinal).
@@ -92,14 +94,19 @@ def shared_reason(selected: Sequence[str]) -> str:
     return f"shared code reaches {len(selected)} test files (cap {cap})" if len(selected) > cap else ""
 
 
+def is_conftest(path: str) -> bool:
+    """A conftest is the one test-file name that is not a test when ``include_conftest`` is off (#21078)."""
+    return is_test_filename(path) and not is_test_filename(path, include_conftest=False)
+
+
 def conftest_reach(reached: Iterable[str], tests: Mapping[str, str], shared_touched: bool) -> Tuple[List[str], str]:
     """``(extra tests, reason)`` for the conftests a change reaches through imports. A conftest shapes every test
     beneath it: the root one reaches the whole suite (full run), as does any conftest reaching shared code; another one
     adds the tests of its own subtree."""
-    conftests = sorted(p for p in reached if p.rsplit("/", 1)[-1] == "conftest.py")
+    conftests = sorted(p for p in reached if is_conftest(p))
     if not conftests:
         return [], ""
-    if "conftest.py" in conftests or shared_touched:
+    if any("/" not in c for c in conftests) or shared_touched:
         return [], f"the change reaches a conftest: {conftests[0]}"
     return conftest_tests(conftests, tests), ""
 
@@ -116,7 +123,7 @@ def trigger_paths(changed: Iterable[str]) -> List[str]:
 
 def conftest_tests(changed: Iterable[str], tests: Mapping[str, str]) -> List[str]:
     """Tests in the subtree of each changed nested conftest: its fixtures reach nothing outside its own directory."""
-    dirs = [p[: -len("conftest.py")] for p in changed if p.endswith("/conftest.py")]
+    dirs = [p.rsplit("/", 1)[0] + "/" for p in changed if "/" in p and is_conftest(p)]
     return sorted(t for t in tests if any(t.startswith(d) for d in dirs))
 
 

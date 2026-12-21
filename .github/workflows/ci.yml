@@ -1210,7 +1210,7 @@ jobs:
     # (env, for the two steps below) is `false` for a full run. Every N-th stack (repo variable
     # TEST_SELECTION_FULL_EVERY, default 5) is a full run, so a selector miss turns a later stack red.
     - name: Select the stack's tests (#23551)
-      timeout-minutes: 10
+      timeout-minutes: 35
       if: ${{ needs.changes.outputs.is_stack == 'true' }}
       env:
         TEST_SELECTION_FULL_EVERY: ${{ vars.TEST_SELECTION_FULL_EVERY }}

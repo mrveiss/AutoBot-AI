@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 
@@ -17,7 +16,8 @@ import targeted_scope as ts  # noqa: E402
 import targeted_tests as tt  # noqa: E402
 from targeted_tests_test import ROOTS  # noqa: E402  # defined once, beside the other selection tests
 
-from autobot_shared.paths import scrubbed_git_env  # noqa: E402
+from autobot_shared.isolated_git import git as isolated_git  # noqa: E402
+from autobot_shared.isolated_git import make_repo  # noqa: E402
 
 BACKEND = "autobot-backend/"
 
@@ -337,7 +337,7 @@ def test_a_root_conftest_reached_by_a_source_change_runs_the_full_suite() -> Non
     sources = {**_sources(), "conftest.py": "from services.leaf import VALUE\n"}
     paths, reason = tt.stack_selection([BACKEND + "services/leaf.py"], _tests(), sources, ROOTS)
     assert paths is None
-    assert "conftest.py" in reason
+    assert reason == "the change reaches a conftest: conftest.py"
 
 
 def test_a_nested_conftest_reached_by_a_source_change_adds_its_subtree() -> None:
@@ -349,22 +349,16 @@ def test_a_nested_conftest_reached_by_a_source_change_adds_its_subtree() -> None
     assert paths == sorted(p for p in tests if p.startswith(BACKEND + "tests/"))
 
 
-def _git(*args: str) -> None:
-    subprocess.run(["git", *args], check=True, capture_output=True, env=scrubbed_git_env())
-
-
 def test_a_renamed_module_selects_the_importers_of_its_old_name(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    _git("init", "-q")
-    _git("config", "user.email", "ci@example.invalid")
-    _git("config", "user.name", "ci")
+    make_repo(tmp_path)
     (tmp_path / "old_module.py").write_text("VALUE = 1\n" * 20, encoding="utf-8")
-    _git("add", "-A")
-    _git("commit", "-q", "-m", "base")
-    _git("mv", "old_module.py", "new_module.py")
-    _git("commit", "-q", "-m", "rename")
+    isolated_git(tmp_path, "add", "-A")
+    isolated_git(tmp_path, "commit", "-q", "-m", "base")
+    isolated_git(tmp_path, "mv", "old_module.py", "new_module.py")
+    isolated_git(tmp_path, "commit", "-q", "-m", "rename")
     changed = tt.changed_files("HEAD~1", "HEAD", include_deleted=True, dots="..")
     assert sorted(changed) == ["new_module.py", "old_module.py"]
     paths, reason = tt.stack_selection(
