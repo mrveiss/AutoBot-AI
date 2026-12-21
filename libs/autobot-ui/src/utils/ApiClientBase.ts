@@ -94,16 +94,36 @@ export function parseRetryAfterMs(header: string | null, now: number = Date.now(
   return Number.isNaN(at) ? 0 : Math.max(0, at - now)
 }
 
-/** One request's abort controller: fires on timeout or on the caller's signal; `cleanup` disarms both. */
+/** An abort's own error when the runtime gives none: name-checked by `isAbort` and by `translate`. */
+const abortError = () => Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' })
+
+/** `error`, or the signal's `RequestTimeoutError` reason when the abort it reports was the deadline (#23071). */
+function timeoutReasonOf(signal: AbortSignal, error: unknown): unknown {
+  const reason: unknown = signal.reason
+  const isAbort = error === reason || (error instanceof Error && error.name === 'AbortError')
+  return signal.aborted && reason instanceof RequestTimeoutError && isAbort ? reason : error
+}
+
+/** `work`, rejected with the signal's reason the moment it aborts: a body read that never ends still ends (#23071). */
+function guardBy<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? abortError())
+    // Handlers first, so a rejection of `work` after an early abort is still handled.
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort))
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+/**
+ * One request's abort controller: fires on timeout (reason: a `RequestTimeoutError`) or on the caller's signal
+ * (reason: the caller's), and `cleanup` disarms both.
+ */
 function armAbort(timeout: number, external?: AbortSignal) {
   const controller = new AbortController()
-  let timedOut = false
-  const timeoutId = setTimeout(() => {
-    timedOut = true
-    controller.abort()
-  }, timeout)
-  const onExternalAbort = () => controller.abort()
-  if (external?.aborted) controller.abort()
+  const timeoutId = setTimeout(() => controller.abort(new RequestTimeoutError(timeout)), timeout)
+  const onExternalAbort = () => controller.abort(external?.reason)
+  if (external?.aborted) controller.abort(external.reason)
   else external?.addEventListener('abort', onExternalAbort)
   return {
     signal: controller.signal,
@@ -111,19 +131,19 @@ function armAbort(timeout: number, external?: AbortSignal) {
       clearTimeout(timeoutId)
       external?.removeEventListener('abort', onExternalAbort)
     },
-    /** `work`, rejected with an `AbortError` the moment this request aborts: a body read that never ends still ends (#23071). */
-    guard: <T>(work: Promise<T>): Promise<T> =>
-      new Promise<T>((resolve, reject) => {
-        const onAbort = () => reject(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' }))
-        if (controller.signal.aborted) return onAbort()
-        controller.signal.addEventListener('abort', onAbort, { once: true })
-        work.then(resolve, reject).finally(() => controller.signal.removeEventListener('abort', onAbort))
-      }),
+    guard: <T>(work: Promise<T>): Promise<T> => guardBy(controller.signal, work),
     /** A timeout surfaces as a `RequestTimeoutError`; any other error passes through unchanged. */
-    translate: (error: unknown): unknown =>
-      timedOut && error instanceof Error && error.name === 'AbortError' ? new RequestTimeoutError(timeout) : error,
+    translate: (error: unknown): unknown => timeoutReasonOf(controller.signal, error),
   }
 }
+
+/** `rawRequest` under an `exchange`: the exchange's signal is the deadline, followed as is, never re-armed. */
+function followDeadline(signal: AbortSignal) {
+  return { signal, cleanup: () => {}, translate: (error: unknown): unknown => timeoutReasonOf(signal, error) }
+}
+
+/** Marks options whose `signal` already carries the deadline (set by `exchange`; module-private, never public). */
+const DEADLINE_OWNED = Symbol('deadlineOwned')
 
 type BodyReader = (response: Response, endpoint: string) => unknown
 
@@ -306,15 +326,17 @@ export abstract class ApiClientBase<O extends TransportRequestOptions = Transpor
   /**
    * The Response itself, for streaming and blobs. Non-2xx is NOT thrown here.
    *
-   * The deadline covers the headers only: it is disarmed when this resolves, so a caller that reads the body owns
-   * that read's deadline (its `signal` still cancels the read). `get`/`post`/`call` read the body under the deadline
-   * instead (#23071). Every verb still funnels through here, so a subclass's override sees each request.
+   * Called directly, the deadline covers the headers only: it is disarmed when this resolves, so a caller that reads
+   * the body owns that read's deadline. `get`/`post`/`call` reach here through `exchange`, whose deadline also covers
+   * the body read (#23071). Every verb funnels through here, so a subclass's override sees each request, and a
+   * timeout reaches it as a `RequestTimeoutError`.
    */
   async rawRequest(endpoint: string, options: RawRequestOptions<O> = {} as RawRequestOptions<O>): Promise<Response> {
     this.assertEndpointAllowed(endpoint)
     const baseUrl = await this.resolveBaseUrl()
     const path = withQuery(endpoint, options.params)
-    const abort = armAbort(options.timeout || this.defaultTimeout, options.signal)
+    const owned = (options as { [DEADLINE_OWNED]?: boolean })[DEADLINE_OWNED] && options.signal
+    const abort = owned ? followDeadline(owned) : armAbort(options.timeout || this.defaultTimeout, options.signal)
     try {
       const token = this.getAuthToken()
       const response = await fetch(baseUrl ? `${baseUrl}${path}` : path, this.buildInit(options, token, abort.signal))
@@ -328,13 +350,18 @@ export abstract class ApiClientBase<O extends TransportRequestOptions = Transpor
   }
 
   /**
-   * One request whose deadline stays armed until `consume` has read the body (#23071). The budget is one, headers
-   * and body together. This deadline is armed before `rawRequest`'s and feeds it as the signal, so it fires first.
+   * One request whose deadline stays armed until `consume` has read the body (#23071): one budget, headers and body.
+   * `rawRequest` follows this signal instead of arming its own, so the transport is cancelled on expiry too.
    */
-  private async exchange<T>(endpoint: string, options: RawRequestOptions<O>, consume: (r: Response) => Promise<T>): Promise<T> {
+  private async exchange<T>(
+    endpoint: string,
+    options: RawRequestOptions<O>,
+    consume: (response: Response) => Promise<T>,
+  ): Promise<T> {
     const abort = armAbort(options.timeout || this.defaultTimeout, options.signal)
     try {
-      const response = await this.rawRequest(endpoint, { ...options, signal: abort.signal })
+      const owned = { ...options, signal: abort.signal, [DEADLINE_OWNED]: true } as RawRequestOptions<O>
+      const response = await this.rawRequest(endpoint, owned)
       return await abort.guard(consume(response))
     } catch (error) {
       throw abort.translate(error)

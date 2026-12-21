@@ -424,63 +424,115 @@ describe('ApiClientBase.contractPath: the final request URL (#12363)', () => {
 })
 
 describe('ApiClientBase body deadline (#23071)', () => {
+  const opened: ReadableStream[] = []
   // Headers arrive, then the body sends a fragment and never closes: the shape that hung callers forever.
-  const stalled = () =>
-    new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('{"bridges":[')) }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    })
+  const stalled = (status = 200) => {
+    const body = new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('{"bridges":[')) })
+    opened.push(body)
+    return new Response(body, { status, headers: { 'content-type': 'application/json' } })
+  }
+  const abortErr = () => Object.assign(new Error('aborted'), { name: 'AbortError' })
+  // A transport that honours its signal while the headers are pending, as fetch does.
+  const pendingHeaders = (_u: string, init: RequestInit) =>
+    new Promise<Response>((_r, reject) => init.signal!.addEventListener('abort', () => reject(abortErr())))
   let fetchMock: ReturnType<typeof vi.fn>
   beforeEach(() => {
+    vi.useFakeTimers()
     fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
   })
-  afterEach(() => {
+  afterEach(async () => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+    await Promise.all(opened.splice(0).map((body) => (body.locked ? undefined : body.cancel())))
   })
 
-  it('a GET whose body never completes rejects with RequestTimeoutError', async () => {
+  /** The settled outcome of `run` once `ms` of fake time has passed. */
+  const after = async <T>(ms: number, run: () => Promise<T>) => {
+    const outcome = run().then((value) => ({ value }), (error: unknown) => ({ error }))
+    await vi.advanceTimersByTimeAsync(ms)
+    return outcome
+  }
+
+  it('a GET whose body never completes rejects with RequestTimeoutError, and cancels the transport', async () => {
     fetchMock.mockImplementation(async () => stalled())
-    const error = await new TestClient().get('/x', { timeout: 5, maxRetries: 1 }).catch((e: unknown) => e)
+    const { error } = (await after(5, () => new TestClient().get('/x', { timeout: 5, maxRetries: 1 }))) as { error: unknown }
     expect(error).toBeInstanceOf(RequestTimeoutError)
     expect((error as RequestTimeoutError).timeoutMs).toBe(5)
+    expect((fetchMock.mock.calls[0][1] as RequestInit).signal!.aborted).toBe(true)
   })
 
   it('a POST whose body never completes rejects with RequestTimeoutError', async () => {
     fetchMock.mockImplementation(async () => stalled())
-    await expect(new TestClient().post('/x', { a: 1 }, { timeout: 5 })).rejects.toBeInstanceOf(RequestTimeoutError)
+    const { error } = (await after(5, () => new TestClient().post('/x', { a: 1 }, { timeout: 5 }))) as { error: unknown }
+    expect(error).toBeInstanceOf(RequestTimeoutError)
+  })
+
+  it('an error status whose body never completes rejects with RequestTimeoutError, not a hang', async () => {
+    fetchMock.mockImplementation(async () => stalled(500))
+    const { error } = (await after(5, () => new TestClient().get('/x', { timeout: 5, maxRetries: 1 }))) as { error: unknown }
+    expect(error).toBeInstanceOf(RequestTimeoutError)
+  })
+
+  it('a caller abort during the body read is the AbortError, and is not retried (#23455)', async () => {
+    fetchMock.mockImplementation(async () => stalled())
+    const controller = new AbortController()
+    const pending = new TestClient().get('/x', { signal: controller.signal, maxRetries: 3 }).catch((e: unknown) => e)
+    await vi.advanceTimersByTimeAsync(0)
+    controller.abort()
+    const error = await pending
+    expect(error).not.toBeInstanceOf(RequestTimeoutError)
+    expect((error as Error).name).toBe('AbortError')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('a body timeout is retried with a fresh deadline', async () => {
+    fetchMock.mockImplementationOnce(async () => stalled()).mockImplementation(async () => json({ ok: 1 }))
+    const outcome = await after(60_000, () => new TestClient().get('/x', { timeout: 5, maxRetries: 2 }))
+    expect(outcome).toEqual({ value: { ok: 1 } })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
   it('clears the deadline after a successful body read: no timer is left behind', async () => {
-    vi.useFakeTimers()
-    fetchMock.mockResolvedValue(json({ ok: 1 }))
+    fetchMock.mockImplementation(async () => json({ ok: 1 }))
     await expect(new TestClient().get('/x')).resolves.toEqual({ ok: 1 })
     await expect(new TestClient().post('/x', {})).resolves.toEqual({ ok: 1 })
     expect(vi.getTimerCount()).toBe(0)
   })
 
   it('rawRequest keeps its streaming contract: the deadline ends at the headers, the caller owns the body', async () => {
-    vi.useFakeTimers()
     fetchMock.mockImplementation(async () => stalled())
     const response = await new TestClient().rawRequest('/x', { timeout: 5 })
     expect(vi.getTimerCount()).toBe(0)
     await vi.advanceTimersByTimeAsync(50)
     expect(response.bodyUsed).toBe(false)
-    await response.body!.cancel()
+    expect((fetchMock.mock.calls[0][1] as RequestInit).signal!.aborted).toBe(false)
   })
 
-  it('every verb still funnels through rawRequest, so a subclass override sees each request', async () => {
+  it('every verb funnels through rawRequest, and an override sees a headers timeout as RequestTimeoutError', async () => {
     const seen: string[] = []
+    const thrown: unknown[] = []
     class Funnel extends TestClient {
-      rawRequest(endpoint: string, options: Parameters<TestClient['rawRequest']>[1] = {}) {
+      async rawRequest(endpoint: string, options: Parameters<TestClient['rawRequest']>[1] = {}) {
         seen.push(`${options.method ?? 'GET'} ${endpoint}`)
-        return super.rawRequest(endpoint, options)
+        return super.rawRequest(endpoint, options).catch((error: unknown) => {
+          thrown.push(error)
+          throw error
+        })
       }
     }
     fetchMock.mockImplementation(async () => json({ ok: 1 }))
-    await new Funnel().get('/a')
-    await new Funnel().post('/b', {})
-    expect(seen).toEqual(['GET /a', 'POST /b'])
+    const client = new Funnel()
+    await client.get('/a')
+    await client.post('/b', {})
+    await client.put('/c', {})
+    await client.patch('/d', {})
+    await client.delete('/e')
+    expect(seen).toEqual(['GET /a', 'POST /b', 'PUT /c', 'PATCH /d', 'DELETE /e'])
+    fetchMock.mockImplementation(pendingHeaders)
+    const { error } = (await after(5, () => client.get('/f', { timeout: 5, maxRetries: 1 }))) as { error: unknown }
+    expect(error).toBeInstanceOf(RequestTimeoutError)
+    expect(thrown).toHaveLength(1)
+    expect(thrown[0]).toBeInstanceOf(RequestTimeoutError)
   })
 })
