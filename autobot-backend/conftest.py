@@ -42,9 +42,11 @@ from testkit.audit_drain import pytest_runtest_call  # noqa: F401 -- hook: drain
 from testkit.data_tree_isolation import isolate_chat_data_paths  # noqa: F401 -- autouse
 from testkit.data_tree_isolation import register_data_tree_guard
 from testkit.llm_failover_modules import load_coordinator as _load_coordinator
+from testkit.module_stub_loaders import mark_catch_all
 from testkit.module_stubs import make_pkg_stub as _make_pkg_stub
 from testkit.module_stubs import real_load_and_bind as _real_load_and_bind
 from testkit.provider_key_vault_state import empty_reachable_provider_key_vault  # noqa: F401 -- autouse
+from testkit.redis_management_stub import install_redis_management_stubs
 from testkit.requirements_report import pytest_report_header  # noqa: F401 -- pytest hook
 from testkit.singleton_state import fake_session_lease, reset_feature_flags_singleton  # noqa: F401 -- autouse
 from testkit.torch_stub import configure_absent_torch_stub, install_absent_torch_stubs
@@ -257,7 +259,7 @@ def _make_redis_client_standin(real: types.ModuleType | None) -> types.ModuleTyp
     ):
         _genuine = getattr(real, _name, None) if real is not None else None
         setattr(mod, _name, _fn if _genuine is None else functools.update_wrapper(_fn, _genuine))
-    mod.__getattr__, mod.__stub_real_dir__ = _delegate, None  # type: ignore[attr-defined]  # catch-all marker
+    mark_catch_all(mod, _delegate)
     return mod
 
 
@@ -693,26 +695,8 @@ if "llm_shared" not in sys.modules:
 # module's docstring for the stub's contract and rationale.
 install_auth_middleware_stub()
 
-# autobot_shared.redis_management stubs — the real package tries to open
-# sockets at import time; tests must not do that.
-for _redis_sub in [
-    "autobot_shared.redis_management",
-    "autobot_shared.redis_management.types",
-    "autobot_shared.redis_management.connection_manager",
-    "autobot_shared.redis_management.cache_wrapper",
-    "autobot_shared.redis_management.config",
-    "autobot_shared.redis_management.statistics",
-]:
-    if _redis_sub not in sys.modules:
-        _redis_stub = types.ModuleType(_redis_sub)
-        _redis_stub.__path__ = []
-        _redis_stub.__package__ = _redis_sub.rpartition(".")[0]
-        _redis_stub.DATABASE_MAPPING = {  # type: ignore[attr-defined]
-            "celery_broker": 0,
-            "celery_results": 1,
-        }
-        vars(_redis_stub).update(__getattr__=lambda attr: MagicMock(), __stub_real_dir__=None)  # catch-all marker
-        sys.modules[_redis_sub] = _redis_stub
+# autobot_shared.redis_management stubs -- moved to testkit/redis_management_stub.py (#23531).
+install_redis_management_stubs()
 
 # autobot_shared.logging_manager.get_logger stub — issue #7766.
 # get_logger() tries to open a log file which requires the config/Redis stack

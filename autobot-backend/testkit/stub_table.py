@@ -22,10 +22,11 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import NonCallableMock
 
+from autobot_shared.env_utils import env_int
 from testkit.isolated_child import DATA_DIR_ENV, isolated_child_env, redirect_child_data_roots
 
 _MARK = "STUB_TABLE_JSON="
-_TIMEOUT_SECONDS = 600  # a fresh `import conftest`; a plain constant, no env var to mistype (#23531)
+_TIMEOUT_SECONDS = env_int("AUTOBOT_STUB_TABLE_TIMEOUT", default=600)
 
 
 def _entry(mod: object) -> dict[str, Any] | None:
