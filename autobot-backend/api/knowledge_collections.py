@@ -28,7 +28,8 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 
-from api.knowledge_error_mapping import raise_kb_error as _raise_kb_error
+from api.knowledge_error_mapping import raise_fact_error as _raise_fact_error
+from api.knowledge_error_mapping import raise_named_resource_error as _raise_kb_error
 from api.schemas_knowledge import (
     CollectionFactsRequest,
     CreateCollectionRequest,
@@ -508,7 +509,7 @@ async def get_fact_collections(
             "count": result.get("count", 0),
         }
     else:
-        _raise_kb_error(result.get("message", "Unknown error"))
+        _raise_fact_error(result.get("message", "Unknown error"))
 
 
 # ===== COLLECTION BULK OPERATIONS (Issue #412) =====

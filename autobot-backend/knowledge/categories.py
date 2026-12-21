@@ -673,6 +673,25 @@ class CategoriesMixin(CategorySearchMixin):
             logger.error("Failed to get facts for category '%s': %s", category_id, e)
             return {"success": False, "message": "Category operation failed"}
 
+    async def search_categories_by_path(self, path_pattern: str, limit: int = 50) -> Dict[str, Any]:
+        """Search categories by path pattern (Issue #398: refactored)."""
+        if not self._aioredis_client:
+            return {"success": False, "message": "Redis not available"}
+
+        try:
+            redis_pattern = self._build_redis_path_pattern(path_pattern)
+            matching_categories = await self._scan_matching_categories(redis_pattern, limit)
+
+            return {
+                "success": True,
+                "pattern": path_pattern,
+                "categories": matching_categories,
+                "count": len(matching_categories),
+            }
+        except Exception as e:
+            logger.error("Failed to search categories by path '%s': %s", path_pattern, e)
+            return {"success": False, "message": "Category operation failed"}
+
     # =========================================================================
     # PRIVATE HELPER METHODS (Issue #411)
     # =========================================================================

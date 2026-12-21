@@ -527,6 +527,88 @@ class CollectionsMixin(CollectionBulkMixin):
             logger.error("Failed to get collections for fact '%s': %s", fact_id, e)
             return {"success": False, "message": "Collection operation failed"}
 
+    async def export_collection(
+        self,
+        collection_id: str,
+        include_content: bool = True,
+        include_metadata: bool = True,
+    ) -> Dict[str, Any]:
+        """Export all facts in a collection (Issue #398: refactored)."""
+        if not self._aioredis_client:
+            return {"success": False, "message": "Redis not available"}
+
+        try:
+            collection = await self._get_collection_data(collection_id)
+            if not collection:
+                return _not_found(collection_id)
+
+            fact_ids = await self.redis().smembers(f"collection:facts:{collection_id}")
+
+            facts = []
+            for fid in fact_ids:
+                if isinstance(fid, bytes):
+                    fid = fid.decode("utf-8")
+                export_fact = await self._export_single_fact(fid, include_content, include_metadata)
+                if export_fact:
+                    facts.append(export_fact)
+
+            return {
+                "success": True,
+                "collection": {
+                    "id": collection.get("id"),
+                    "name": collection.get("name"),
+                    "description": collection.get("description"),
+                },
+                "facts": facts,
+                "total_count": len(facts),
+                "exported_at": now_utc().isoformat(),
+            }
+
+        except Exception as e:
+            logger.error("Failed to export collection '%s': %s", collection_id, e)
+            return {"success": False, "message": "Collection operation failed"}
+
+    async def bulk_delete_collection_facts(
+        self, collection_id: str, confirm: bool = False, approved: dict | None = None
+    ) -> Dict[str, Any]:
+        """Delete all facts in a collection (Issue #398); ``approved`` {facts, created_at} (#21383) refuses others."""
+        if not self._aioredis_client:
+            return {"success": False, "message": "Redis not available"}
+
+        if not confirm:
+            return await self._get_bulk_delete_preview(collection_id)
+
+        try:
+            collection = await self._get_collection_data(collection_id)
+            if not collection:
+                return _not_found(collection_id)
+
+            fact_ids = await self.redis().smembers(f"collection:facts:{collection_id}")
+            if refused := _unapproved(approved, collection, len(fact_ids)):
+                return refused
+            deleted_count = 0
+            for fid in fact_ids:
+                await self._delete_fact_completely(fid)
+                deleted_count += 1
+
+            await self.redis().hset(f"collection:{collection_id}", "fact_count", 0)
+            logger.info(
+                "Bulk deleted %d facts from collection '%s'",
+                deleted_count,
+                collection_id,
+            )
+
+            return {
+                "success": True,
+                "collection_id": collection_id,
+                "deleted_count": deleted_count,
+                "message": f"Deleted {deleted_count} facts from collection",
+            }
+
+        except Exception as e:
+            logger.error("Failed to bulk delete facts in collection '%s': %s", collection_id, e)
+            return {"success": False, "message": "Collection operation failed"}
+
     # =========================================================================
     # PRIVATE HELPER METHODS (Issue #412)
     # =========================================================================

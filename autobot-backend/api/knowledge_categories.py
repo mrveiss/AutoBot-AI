@@ -27,6 +27,7 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 
+from api.knowledge_error_mapping import raise_assign_error as _raise_assign_error
 from api.knowledge_error_mapping import raise_category_kb_error as _raise_kb_error
 from api.knowledge_error_mapping import raise_delete_category_error as _raise_delete_category_error
 from api.schemas_knowledge import (
@@ -606,7 +607,7 @@ async def assign_fact_to_category(
             "message": result.get("message", "Fact assigned to category"),
         }
     else:
-        _raise_kb_error(result.get("message", "Unknown error"))
+        _raise_assign_error(result.get("message", "Unknown error"))
 
 
 @router.post("/categories/search", response_model=KnowledgeCategorySearchResponse)

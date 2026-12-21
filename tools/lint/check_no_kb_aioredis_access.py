@@ -56,7 +56,7 @@ from _check_harness import run_hit_hook  # noqa: E402
 #    attribute, implements ``redis()``, and has three lifecycle sites
 #    (init-connect, cleanup-on-failure, close) that legitimately bypass
 #    ``redis()`` because they run before/after the initialized contract.
-#  * ``autobot-backend/knowledge/{bulk,categories,category_search,collection_bulk,collections,facts,
+#  * ``autobot-backend/knowledge/{bulk,categories,collections,facts,
 #    metadata,relations,search,stats,suggestions,tags,versioning}.py`` —
 #    sibling KB mixins that declare class-level type hints for the
 #    attribute (``_aioredis_client: "aioredis.Redis"``). They never *read*
@@ -71,8 +71,6 @@ ALLOWLIST = {
     "autobot-backend/knowledge/base.py",
     "autobot-backend/knowledge/bulk.py",
     "autobot-backend/knowledge/categories.py",
-    "autobot-backend/knowledge/category_search.py",
-    "autobot-backend/knowledge/collection_bulk.py",
     "autobot-backend/knowledge/collections.py",
     "autobot-backend/knowledge/facts.py",
     "autobot-backend/knowledge/metadata.py",

@@ -30,7 +30,8 @@ Related Issues: #77 (Tags), #185 (Split), #209 (Knowledge split), #409 (Tag CRUD
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from starlette.requests import Request
 
-from api.knowledge_error_mapping import raise_kb_error as _raise_kb_error
+from api.knowledge_error_mapping import raise_fact_error as _raise_fact_error
+from api.knowledge_error_mapping import raise_named_resource_error as _raise_kb_error
 from api.schemas_knowledge import (
     _LOWERCASE_TAG_RE,
     AddTagsRequest,
@@ -122,7 +123,7 @@ async def add_tags_to_fact(
             "message": result.get("message", "Tags added successfully"),
         }
     else:
-        _raise_kb_error(result.get("message", "Unknown error"))
+        _raise_fact_error(result.get("message", "Unknown error"))
 
 
 @router.delete("/fact/{fact_id}/tags", response_model=KnowledgeTagFactTagsResponse)
@@ -177,7 +178,7 @@ async def remove_tags_from_fact(
             "message": result.get("message", "Tags removed successfully"),
         }
     else:
-        _raise_kb_error(result.get("message", "Unknown error"))
+        _raise_fact_error(result.get("message", "Unknown error"))
 
 
 @router.get("/fact/{fact_id}/tags", response_model=KnowledgeTagGetFactTagsResponse)
@@ -223,7 +224,7 @@ async def get_fact_tags(
             "tags": result.get("tags", []),
         }
     else:
-        _raise_kb_error(result.get("message", "Unknown error"))
+        _raise_fact_error(result.get("message", "Unknown error"))
 
 
 @router.post("/tags/search", response_model=KnowledgeTagSearchResponse)
