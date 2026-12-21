@@ -78,49 +78,51 @@
     </div>
 
     <!-- Create / edit modal -->
-    <div v-if="editorOpen" class="modal-overlay" @click.self="closeEditor">
-      <div class="modal" role="dialog" aria-modal="true">
-        <div class="modal-header">
-          <h3>{{ editingId ? $t('llc.routines.editTitle') : $t('llc.routines.createTitle') }}</h3>
-          <button class="btn-close" :aria-label="$t('common.close')" @click="closeEditor">✕</button>
+    <BaseModal
+      :model-value="editorOpen"
+      :title="editingId ? $t('llc.routines.editTitle') : $t('llc.routines.createTitle')"
+      width="32rem"
+      scrollable
+      :close-label="$t('common.close')"
+      @update:model-value="closeEditor"
+    >
+      <form class="modal-body" @submit.prevent="submitEditor">
+        <label class="field">
+          <span>{{ $t('llc.routines.fieldName') }}</span>
+          <input v-model="form.name" type="text" required :placeholder="$t('llc.routines.fieldNamePlaceholder')" />
+        </label>
+        <label class="field">
+          <span>{{ $t('llc.routines.fieldDescription') }}</span>
+          <input v-model="form.description" type="text" />
+        </label>
+        <SchedulePickerField v-model="form.schedule" :timezones="ROUTINE_ZONES" @update:valid="scheduleValid = $event" />
+        <label class="field">
+          <span>{{ $t('llc.routines.fieldAssignee') }}</span>
+          <select v-model="form.assignee_agent_id">
+            <option :value="null">{{ $t('llc.routines.assigneeUnset') }}</option>
+            <option v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agentOptionText(agent, agentLabels, t('llc.agent.cannotRun')) }}</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>{{ $t('llc.routines.fieldProduces') }}</span>
+          <select v-model="form.produces">
+            <option value="new_work_item">{{ $t('llc.routines.producesNewWorkItem') }}</option>
+            <option value="updates_recurring">{{ $t('llc.routines.producesUpdatesRecurring') }}</option>
+          </select>
+        </label>
+        <label v-if="form.produces === 'new_work_item'" class="field">
+          <span>{{ $t('llc.routines.fieldWorkItemTitle') }}</span>
+          <input v-model="form.workItemTitle" type="text" :placeholder="$t('llc.routines.fieldWorkItemTitlePlaceholder')" />
+        </label>
+        <p v-if="editorError" class="state-error">{{ editorError }}</p>
+        <div class="modal-actions">
+          <button type="button" class="btn-sm" @click="closeEditor">{{ $t('common.cancel') }}</button>
+          <button type="submit" class="btn-primary" :disabled="saving || !scheduleValid">
+            {{ saving ? $t('llc.routines.saving') : $t('llc.routines.save') }}
+          </button>
         </div>
-        <form class="modal-body" @submit.prevent="submitEditor">
-          <label class="field">
-            <span>{{ $t('llc.routines.fieldName') }}</span>
-            <input v-model="form.name" type="text" required :placeholder="$t('llc.routines.fieldNamePlaceholder')" />
-          </label>
-          <label class="field">
-            <span>{{ $t('llc.routines.fieldDescription') }}</span>
-            <input v-model="form.description" type="text" />
-          </label>
-          <SchedulePickerField v-model="form.schedule" :timezones="ROUTINE_ZONES" @update:valid="scheduleValid = $event" />
-          <label class="field">
-            <span>{{ $t('llc.routines.fieldAssignee') }}</span>
-            <select v-model="form.assignee_agent_id">
-              <option :value="null">{{ $t('llc.routines.assigneeUnset') }}</option>
-              <option v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agentOptionText(agent, agentLabels, t('llc.agent.cannotRun')) }}</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>{{ $t('llc.routines.fieldProduces') }}</span>
-            <select v-model="form.produces">
-              <option value="new_work_item">{{ $t('llc.routines.producesNewWorkItem') }}</option>
-              <option value="updates_recurring">{{ $t('llc.routines.producesUpdatesRecurring') }}</option>
-            </select>
-          </label>
-          <label v-if="form.produces === 'new_work_item'" class="field">
-            <span>{{ $t('llc.routines.fieldWorkItemTitle') }}</span>
-            <input v-model="form.workItemTitle" type="text" :placeholder="$t('llc.routines.fieldWorkItemTitlePlaceholder')" />
-          </label>
-          <p v-if="editorError" class="state-error">{{ editorError }}</p>
-          <div class="modal-actions">
-            <button type="button" class="btn-sm" @click="closeEditor">{{ $t('common.cancel') }}</button>
-            <button type="submit" class="btn-primary" :disabled="saving || !scheduleValid">
-              {{ saving ? $t('llc.routines.saving') : $t('llc.routines.save') }}
-            </button>
-          </div>
-        </form>
-      </div>
+      </form>
+    </BaseModal>
     </div>
 
     <!-- Run history drawer -->
@@ -153,7 +155,7 @@ import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { formatDateTime, formatDuration } from '@/utils/formatHelpers'
 import { useI18n } from 'vue-i18n'
-import type { ScheduleSpec } from '@autobot/ui'
+import { BaseModal, type ScheduleSpec } from '@autobot/ui'
 import SchedulePickerField from '@/components/schedule/SchedulePickerField.vue'
 import { agentLabelMap, agentOptionText, type LabelledAgent } from '@/composables/llc/agentLabels'
 import { ROUTINE_ZONES, routineSpec, schedulePayload, useScheduleSummary } from '@/composables/useSchedule'
@@ -557,7 +559,6 @@ onMounted(() => {
   color: var(--text-muted);
 }
 
-.modal-overlay,
 .drawer-overlay {
   position: fixed;
   inset: 0;
@@ -566,21 +567,6 @@ onMounted(() => {
   z-index: var(--z-50);
 }
 
-.modal-overlay {
-  align-items: center;
-  justify-content: center;
-}
-
-.modal {
-  width: min(32rem, 92vw);
-  background: var(--bg-surface);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
-  max-height: 90vh;
-  overflow-y: auto;
-}
-
-.modal-header,
 .drawer-header {
   display: flex;
   align-items: center;
@@ -590,7 +576,6 @@ onMounted(() => {
 }
 
 .modal-body {
-  padding: 1rem 1.25rem;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;

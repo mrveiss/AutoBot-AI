@@ -63,43 +63,45 @@
     </div>
 
     <!-- Create / rotate modal -->
-    <div v-if="editorOpen" class="modal-overlay" @click.self="closeEditor">
-      <div class="modal" role="dialog" aria-modal="true">
-        <div class="modal-header">
-          <h3>{{ rotateName ? $t('llc.secrets.rotateTitle', { name: rotateName }) : $t('llc.secrets.createTitle') }}</h3>
-          <button class="btn-close" :aria-label="$t('common.close')" @click="closeEditor">✕</button>
+    <BaseModal
+      :model-value="editorOpen"
+      :title="rotateName ? $t('llc.secrets.rotateTitle', { name: rotateName }) : $t('llc.secrets.createTitle')"
+      width="30rem"
+      scrollable
+      :close-label="$t('common.close')"
+      @update:model-value="closeEditor"
+    >
+      <form class="modal-body" @submit.prevent="submitEditor">
+        <label class="field">
+          <span>{{ $t('llc.secrets.fieldName') }}</span>
+          <input
+            v-model.trim="form.name"
+            type="text"
+            required
+            :disabled="!!rotateName"
+            :placeholder="$t('llc.secrets.fieldNamePlaceholder')"
+          />
+        </label>
+        <label class="field">
+          <span>{{ $t('llc.secrets.fieldValue') }}</span>
+          <input
+            v-model="form.value"
+            type="password"
+            required
+            autocomplete="new-password"
+            :placeholder="$t('llc.secrets.fieldValuePlaceholder')"
+          />
+          <small class="field-hint">{{ $t('llc.secrets.valueHint') }}</small>
+        </label>
+        <p v-if="editorError" class="state-error">{{ editorError }}</p>
+        <div class="modal-actions">
+          <button type="button" class="btn-sm" @click="closeEditor">{{ $t('common.cancel') }}</button>
+          <button type="submit" class="btn-primary" :disabled="saving">
+            {{ saving ? $t('llc.secrets.saving') : $t('llc.secrets.save') }}
+          </button>
         </div>
-        <form class="modal-body" @submit.prevent="submitEditor">
-          <label class="field">
-            <span>{{ $t('llc.secrets.fieldName') }}</span>
-            <input
-              v-model.trim="form.name"
-              type="text"
-              required
-              :disabled="!!rotateName"
-              :placeholder="$t('llc.secrets.fieldNamePlaceholder')"
-            />
-          </label>
-          <label class="field">
-            <span>{{ $t('llc.secrets.fieldValue') }}</span>
-            <input
-              v-model="form.value"
-              type="password"
-              required
-              autocomplete="new-password"
-              :placeholder="$t('llc.secrets.fieldValuePlaceholder')"
-            />
-            <small class="field-hint">{{ $t('llc.secrets.valueHint') }}</small>
-          </label>
-          <p v-if="editorError" class="state-error">{{ editorError }}</p>
-          <div class="modal-actions">
-            <button type="button" class="btn-sm" @click="closeEditor">{{ $t('common.cancel') }}</button>
-            <button type="submit" class="btn-primary" :disabled="saving">
-              {{ saving ? $t('llc.secrets.saving') : $t('llc.secrets.save') }}
-            </button>
-          </div>
-        </form>
-      </div>
+      </form>
+    </BaseModal>
     </div>
   </div>
 </template>
@@ -112,6 +114,7 @@ import { formatDateTime } from '@/utils/formatHelpers'
 import { useUserStore } from '@/stores/useUserStore'
 import type { components } from '@/types/generated/api'
 import { useI18n } from 'vue-i18n'
+import { BaseModal } from '@autobot/ui'
 
 const props = defineProps<{ companyId?: string }>()
 
@@ -352,41 +355,7 @@ onMounted(() => void loadSecrets())
   border-color: var(--color-danger-subtle, var(--company-secrets-danger-border));
 }
 
-.btn-close {
-  border: none;
-  background: none;
-  font-size: var(--text-base);
-  cursor: pointer;
-  color: var(--text-muted);
-}
-
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.4);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: var(--z-50);
-}
-
-.modal {
-  width: min(30rem, 92vw);
-  background: var(--bg-surface);
-  border-radius: var(--radius-lg);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.2);
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 1rem 1.25rem;
-  border-bottom: 1px solid var(--border-default);
-}
-
 .modal-body {
-  padding: 1rem 1.25rem;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;

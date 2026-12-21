@@ -21,9 +21,10 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }))
 
-// The modal is the only @autobot/ui piece the dashboard uses; a plain one keeps its slot content in the DOM.
+// The modal is the only @autobot/ui component the dashboard uses; a plain one keeps its slot content in the DOM.
 vi.mock('@autobot/ui', () => ({
   BaseModal: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /><slot name="actions" /></div>' },
+  saveTextFile: vi.fn(),
 }))
 
 vi.mock('@/utils/formatHelpers', () => ({ createDateFormatter: () => () => '' }))
