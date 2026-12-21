@@ -50,7 +50,6 @@
     "vue-router": "^5.5.0"
   },
   "overrides": {
-    "parse5": ">=8.1.1",
     "js-yaml": "4.3.2",
     "brace-expansion@5": ">=5.0.12",
     "undici": ">=8.12.2",
@@ -72,7 +71,7 @@
     "@vue/tsconfig": "^0.9.1",
     "eslint": "^10.14.0",
     "eslint-plugin-vue": "^10.12.1",
-    "jsdom": "^30.0.1",
+    "jsdom": "^31.3.0",
     "openapi-typescript": "^7.13.0",
     "postcss": "^8.5.32",
     "postcss-html": "^2.0.0",
