@@ -23,10 +23,23 @@ def redacted(text: str) -> str:
     return redact_content(redact_text(text))
 
 
-def _bounded(messages: list[str]) -> str:
-    """Join within the limit: each message keeps a share, and a transient marker past it is carried.
+def _shares(lengths: list[int], room: int) -> list[int]:
+    """Characters each message may keep: a short one keeps all it has, the rest split what it leaves."""
+    budgets = [0] * len(lengths)
+    left = room
+    order = sorted(range(len(lengths)), key=lengths.__getitem__)
+    for rank, index in enumerate(order):
+        budgets[index] = min(lengths[index], max(left // (len(order) - rank), 1))
+        left -= budgets[index]
+    return budgets
 
-    The retry decision reads this text, so it is classified on the full text before anything is cut.
+
+def _bounded(messages: list[str]) -> str:
+    """Join within the limit: messages share the room, and a transient marker past it is carried.
+
+    A message shorter than an even share keeps all of it and the room it leaves goes to the longer ones,
+    so a long first message loses only what the others do not need (#20407). The retry decision reads this
+    text, so it is classified on the full text before anything is cut.
     """
     text = "; ".join(messages)
     if len(text) <= GIT_FAILURE_DETAIL_CHARS:
@@ -34,8 +47,8 @@ def _bounded(messages: list[str]) -> str:
     marker = _TRANSIENT.search(text)
     found = f" ... {marker.group(0)}" if marker else ""
     room = GIT_FAILURE_DETAIL_CHARS - len(found)
-    share = max((room - 2 * (len(messages) - 1)) // len(messages), 1)  # 2: the "; " between them
-    return "; ".join(message[:share] for message in messages)[:room] + found
+    shares = _shares([len(m) for m in messages], room - 2 * (len(messages) - 1))  # 2: the "; " between them
+    return "; ".join(message[:share] for message, share in zip(messages, shares))[:room] + found
 
 
 def failure_detail(stderr: bytes | None) -> str:

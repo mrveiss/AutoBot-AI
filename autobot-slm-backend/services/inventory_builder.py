@@ -54,11 +54,7 @@ from autobot_shared.role_group_ownership import declared_and_detected, withhold_
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from services.ansible_extra_vars import port_vars
-from services.inventory_files import (  # noqa: F401
-    _write_inventory_file,
-    write_temp_extra_vars,
-    write_temp_inventory,
-)
+from services.inventory_files import _write_inventory_file, write_temp_extra_vars, write_temp_inventory  # noqa: F401
 
 logger = logging.getLogger(__name__)
 

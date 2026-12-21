@@ -304,11 +304,14 @@ THREAD_OFFLOADS = frozenset({"asyncio.to_thread", "to_thread"})
 #: ``kb.search`` read (#21799 moved the NPU CPU fallback's search behind it). The receiver is a call
 #: result, so these match by method name, not dotted path.
 RETRY_RUNNERS = frozenset({"execute_async"})
+#: The one Chroma pager's entry points call their first argument page by page: ``gather_pages(collection.get, ...)``
+#: is a ``collection.get`` read, classified like the call it replaced (#23426).
+PAGING_RUNNERS = frozenset({"gather_pages", "iter_collection_pages", "iter_collection_pages_sync", "fold_pages"})
 
 
 def _runs_first_argument(call: ast.Call) -> bool:
-    """True when *call* hands its first argument to a runner (thread offload or retry runner) to be called."""
-    runner = _dotted(call.func) in THREAD_OFFLOADS or _called_name(call) in RETRY_RUNNERS
+    """True when *call* hands its first argument to a runner (thread offload, retry runner or pager) to be called."""
+    runner = _dotted(call.func) in THREAD_OFFLOADS or _called_name(call) in RETRY_RUNNERS | PAGING_RUNNERS
     return runner and bool(call.args)
 
 
@@ -437,6 +440,17 @@ def test_a_read_handed_to_the_retry_runner_is_still_a_read():
     """``RetryMechanism(p).execute_async(kb.search, q)`` runs ``kb.search``; the runner must not hide it (#21799)."""
     src = "async def f(kb, p, q):\n    return await RetryMechanism(p).execute_async(kb.search, q)\n"
     assert kb_reads(src) == [("f", 2, False)]
+
+
+def test_a_paged_read_is_still_a_read_and_its_filter_still_counts():
+    """``gather_pages(collection.get, ...)`` runs ``collection.get`` page by page; the pager must not hide it (#23426)."""
+    rel = "autobot-backend/api/knowledge_chroma.py"
+    read = "    rows = await gather_pages(collection.get, where=w)\n"
+    assert kb_reads("async def f(collection):\n" + read, rel) == [("f", 2, False)]
+    assert kb_reads("async def f(collection, p):\n" + read + "    return filter_for_principal(rows, p)\n", rel) == [
+        ("f", 2, True)
+    ]
+    assert kb_reads("async def f(rows):\n    return await gather_pages(rows, where=w)\n", rel) == []
 
 
 def test_every_unfiltered_kb_read_is_allowlisted():

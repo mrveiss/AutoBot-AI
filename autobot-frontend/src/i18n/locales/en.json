@@ -194,6 +194,7 @@
       "copy": "Copy message",
       "delete": "Delete message",
       "saveAsDocument": "Save as document",
+      "toolOutputToggle": "Show tool output ({count} characters)",
       "tokens": "{count} tokens",
       "thinking": {
         "badge": "🧠 Extended thinking ({count} tokens)",
@@ -10871,6 +10872,11 @@
         "description": "The organizations.subscription_tier column no longer used by AutoBot. Approving it deletes every stored value for good.",
         "present": "The column is still in this database.",
         "absent": "The column is not in this database."
+      },
+      "logEnvOverrides": {
+        "title": "Credential values in old rotated logs",
+        "description": "Older backend log lines recorded mapped environment overrides with their values. Approving removes those lines from rotated log files only; the live log is skipped until it rotates. Rotating the credentials stays a manual step. Values are never shown.",
+        "files": "In {count} rotated file(s)."
       },
       "secretDuplicates": {
         "title": "Duplicated stored credentials",

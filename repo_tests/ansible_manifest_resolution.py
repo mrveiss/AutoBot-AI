@@ -186,6 +186,11 @@ SITE_MANIFESTS: dict[tuple[str, str], Resolution] = {
         "floors here are that manifest's text by intent rather than by a task (#15598). #15660 "
         "added pocket-tts and scipy to that manifest, so every floor here now has an anchor",
     ),
+    (f"{_ROLES}/tts-worker/tasks/watermark_packages.yml", "{{ tts_install_dir }}/venv"): Resolution(
+        (TTS,),
+        "installs the watermark packages into the existing (asserted) worker venv, named as templates read from "
+        "that manifest by tasks/manifest_requirements.yml (#23316), so no floor here can disagree with it",
+    ),
 }
 
 #: The two shapes a pip task can fill a venv from. Kept as names rather than
@@ -259,6 +264,7 @@ LOGICAL_ONLY: Dict[Tuple[str, str], str] = {
     (f"{_ROLES}/redis/tasks/chromadb.yml", BACKEND): _CHROMADB,
     (f"{_ROLES}/redis/tasks/chromadb.yml", AI_STACK): _CHROMADB,
     (f"{_ROLES}/tts-worker/tasks/main.yml", TTS): "the role fills this venv from name: lists and never installs it",
+    (f"{_ROLES}/tts-worker/tasks/watermark_packages.yml", TTS): "the venv is filled from name: lists only",
 }
 
 _PIP_TASK_KEYS = ("pip", "ansible.builtin.pip")

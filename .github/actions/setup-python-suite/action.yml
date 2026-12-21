@@ -69,6 +69,12 @@ outputs:
       reach it by this path explicitly so it coexists with the backend venv
       above without either clobbering the other's ambient state.
     value: ${{ steps.host-venv-slm.outputs.venv || steps.env-slm.outputs.slm-venv }}
+  venv-key:
+    description: The actions/cache key of the backend (or, with test-packages 'false', the audit) virtualenv (#23497).
+    value: ${{ steps.env.outputs.venv-key }}
+  slm-venv-key:
+    description: The actions/cache key of the SLM virtualenv (#23497).
+    value: ${{ steps.env-slm.outputs.slm-venv-key }}
 
 runs:
   using: composite
@@ -683,6 +689,8 @@ runs:
         "$SLM_VENV/bin/python" -m pip check \
           || echo "::warning::pip check reported dependency conflicts (pre-existing, not introduced by the cache)"
 
+    # #23497: only the default branch saves. A stack branch is new every run, so what it saved was never read;
+    # cache-warm.yml saves both venvs from main, which every stack reads.
     # #22943: the saves are explicit, here, right after the pinned install and its verify -- never an implicit
     # post-job save. A caller that goes on to `pip install` extras (it must use scripts/ci/overlay_venv.sh) can then
     # no longer leave a mutated venv under the content key the python-suite shards share.
@@ -690,6 +698,7 @@ runs:
       if: >-
         inputs.slm != 'false' && inputs.cold-cache != 'true' && runner.environment != 'self-hosted'
         && steps.venv-cache-slm.outputs.cache-hit != 'true'
+        && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       uses: actions/cache/save@v6
       with:
         path: ${{ steps.env-slm.outputs.slm-venv }}
@@ -737,6 +746,7 @@ runs:
       if: >-
         inputs.cold-cache != 'true' && runner.environment != 'self-hosted'
         && steps.venv-cache.outputs.cache-hit != 'true'
+        && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       uses: actions/cache/save@v6
       with:
         path: ${{ steps.env.outputs.venv }}

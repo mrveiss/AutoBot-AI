@@ -283,6 +283,34 @@ register_env_var(
     )
 )
 
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLM_TEMPERATURE",
+        type=float,
+        default=0.7,
+        description=(
+            "Chat sampling temperature, the one value both chat paths send: the GUI chat request options and the "
+            "LLMService CHAT task default (#23428). A value that is not a finite number is logged and ignored. "
+            "The legacy name `LLM_TEMPERATURE` is a deprecated alias; when both are set this one wins."
+        ),
+        component="chat",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLM_TOP_P",
+        type=float,
+        default=0.9,
+        description=(
+            "Chat nucleus-sampling top_p, the one value both chat paths send (#23428). A value that is not a "
+            "finite number is logged and ignored. The legacy name `LLM_TOP_P` is a deprecated alias; when both "
+            "are set this one wins."
+        ),
+        component="chat",
+    )
+)
+
 # --- config registry Redis tier (#22450) ---
 register_env_var(
     EnvVarSpec(

@@ -210,42 +210,17 @@
   timeout: 120  # Issue #2835: prevent indefinite hang on network issues
   tags: ['tts', 'venv']
 
-# #15598 raised this floor by hand to match `autobot-tts-worker/requirements.txt`,
-# and #18127 is what that hand-editing costs: a dependabot bump moved the manifest and
-# not this file, so `ansible_requirements_parity_test` failed #18105 on a shard. One
-# declaration now -- the manifest -- read here instead of restated.
-#
-# Read from the CONTROLLER via role_path, whose depth is fixed (#20509), the same anchor
-# `_shared/tasks/stage_shared_manifests.yml` uses for `constraints/shared.txt`; the
-# component manifest is not synced to the node, so it cannot be read from there.
-#
-# `[^\s#]*` stops at whitespace, so a trailing comment is excluded and so is an
-# environment marker. A marker on torch would be silently dropped, which is why the
-# assert below also fails if the extracted value is not a torch requirement.
-- name: "TTS Worker | Read the torch requirement from the component manifest (#18127)"
-  ansible.builtin.set_fact:
-    _tts_torch_requirement: >-
-      {{ lookup('file', role_path ~ '/../../../../autobot-tts-worker/requirements.txt')
-         | regex_search('^torch(?![A-Za-z0-9_.-])[^\s#]*', multiline=True) }}
-  tags: ['tts', 'packages']
-
-# Fail closed: an unreadable manifest or a renamed package would otherwise render an
-# empty pip name, and `pip install ""` is not an error pip reports usefully.
-- name: "TTS Worker | The torch requirement must have been found (#18127)"
-  ansible.builtin.assert:
-    that:
-      - _tts_torch_requirement is string
-      - _tts_torch_requirement.startswith('torch')
-    fail_msg: >-
-      Could not read a torch requirement from autobot-tts-worker/requirements.txt
-      (got {{ _tts_torch_requirement | default('<undefined>') }}). This role installs
-      torch from the CPU wheel index and takes its version from that manifest (#18127).
+# The requirements this role installs outside the shared-constraint pip task are READ from
+# the component manifest (#18127, #23316) in manifest_requirements.yml, the one place that
+# does it, shared with watermark_packages.yml so the watermark install reads the same manifest.
+- name: "TTS Worker | Read the manifest requirements this role installs (#18127, #23316)"
+  ansible.builtin.include_tasks: manifest_requirements.yml
   tags: ['tts', 'packages']
 
 - name: "TTS Worker | Install torch CPU-only from the CPU wheel index"
   ansible.builtin.pip:
     name:
-      - "{{ _tts_torch_requirement }}"
+      - "{{ _tts_manifest_requirements['torch'] }}"
     virtualenv: "{{ tts_install_dir }}/venv"
     # #16641: see "TTS Worker | Upgrade pip in venv" above.
     virtualenv_command: "{{ python_interpreter_binary }} -m venv"
@@ -409,6 +384,12 @@
     - tts_predownload_model | default(true) | bool
     - _tts_predownload.rc | default(0) == 2
   tags: ['tts', 'model']
+
+# #23316: the watermark packages, only with the switch on (see watermark_packages.yml).
+- name: "TTS Worker | Install the watermark packages (#23316)"
+  ansible.builtin.include_tasks: watermark_packages.yml
+  when: tts_watermark_enabled | bool
+  tags: ['tts', 'packages']
 
 # ============================================================
 # Deploy service files

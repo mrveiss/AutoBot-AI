@@ -94,12 +94,9 @@ _WRONG = (
 #: Every entry is prose ABOUT the defect or a genuinely different namespace. No
 #: entry is a live path a process resolves; an exemption that covered one would
 #: be this guard reporting a clean sweep over the bug it exists to catch.
-_EXEMPT = {
-    "autobot-slm-backend/services/backup.py:493": (
-        "docstring prose recording #16625's finding -- it names the path to say "
-        "roles/redis never renders it. Not a `#` comment, so the sweep sees it."
-    ),
-}
+#: Empty: the last entry (the SLM backup docstring recording #16625's finding) dropped the literal path
+#: instead of being excused (#23534). A new entry needs the reason the prose cannot be reworded.
+_EXEMPT: dict[str, str] = {}
 
 #: This file, skipped by the sweep below. A guard that forbids three spellings
 #: has to write all three down -- in `_WRONG`, in its docstring and in its
@@ -465,8 +462,9 @@ class TestTheDetectorTripsAndStaysQuiet:
         assert len(scan_text("guide.md", line)) == 1
         assert scan_text("guide.py", line) == []
 
-    def test_an_exempt_line_is_not_reported(self) -> None:
-        rel, number = next(iter(_EXEMPT)).rsplit(":", 1)
-        text = "\n" * (int(number) - 1) + "x = '/etc/redis/redis.conf'\n"
-        assert scan_text(rel, text) == []
+    def test_an_exempt_line_is_not_reported(self, monkeypatch) -> None:
+        """The exemption mechanism, on a synthetic entry: ``_EXEMPT`` itself is empty."""
+        monkeypatch.setitem(_EXEMPT, "some/excused/file.py:3", "test-only entry")
+        text = "\n" * 2 + "x = '/etc/redis/redis.conf'\n"
+        assert scan_text("some/excused/file.py", text) == []
         assert scan_text("some/other/file.py", text) != []
