@@ -26,13 +26,7 @@ from autobot_shared.security.path_validator import require_path_string
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from config import settings
 from models.database import Backup, BackupServiceType, BackupStatus, Node
-from services.backup_ssh import (
-    run_command,
-    scp_download_command,
-    scp_upload_command,
-    ssh_base_command,
-    systemctl_redis,
-)
+from services.backup_ssh import run_command, scp_download_command, scp_upload_command, ssh_base_command, systemctl_redis
 from services.redis_cli_auth import RedisCliAuth, redis_cli_auth
 from services.role_units import REDIS_UNIT
 
