@@ -223,6 +223,8 @@ jobs:
       # #23074: the summary gates (a gate-verdict job) run on `autobot-light`, the SAME routing decision, so a
       # gate never queues behind a sibling stack's shards on the heavy pool. Hosted exactly when `runner` is.
       gate_runner: ${{ steps.route.outputs.gate_runner }}
+      # #22996: 'true' only when the run is on the self-hosted pool (a trusted run with an online heavy runner).
+      heavy_runner: ${{ steps.route.outputs.heavy_runner }}
       # #23081: per-shard {shard, runner, pool}, attached to python-shard's matrix through `include`.
       shard_routes: ${{ steps.route.outputs.shard_routes }}
       # #23081: one {runner, pool} per runner kind in shard_routes, provision-packages' matrix.
@@ -391,6 +393,8 @@ jobs:
           if [ "${HEAVY}" = "true" ] && [ "${POOL_ONLINE}" -gt 0 ]; then runner='["self-hosted","autobot-heavy"]'; fi
           if [ "${HEAVY}" = "true" ] && [ "${LIGHT_ONLINE}" -gt 0 ]; then gate_runner='["self-hosted","autobot-light"]'; fi
           echo "runner=${runner}" >> "$GITHUB_OUTPUT"
+          # #22996: 'true' exactly when `runner` is the self-hosted pool: the one condition the infra-tests job exists on.
+          if [ "${runner}" = '["self-hosted","autobot-heavy"]' ]; then echo "heavy_runner=true" >> "$GITHUB_OUTPUT"; else echo "heavy_runner=false" >> "$GITHUB_OUTPUT"; fi
           echo "gate_runner=${gate_runner}" >> "$GITHUB_OUTPUT"
           if [ "${HEAVY}" = "true" ]; then
             echo "Heavy routing (#22945): online runners kali=${KALI_ONLINE} heavy-labelled=${POOL_ONLINE} light=${LIGHT_ONLINE}; shards kali=${kali} pooled=${pooled} hosted=$(( SHARD_COUNT - pool )); runner=${runner} gate_runner=${gate_runner}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
@@ -692,7 +696,7 @@ jobs:
     name: types-stage
     needs: [changes, short-check, run-generated-types]
     if: ${{ always() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
     timeout-minutes: 2
     steps:
       - name: Hold the suites back when the generated types are stale
@@ -1943,6 +1947,209 @@ jobs:
           draft: ${{ needs.changes.outputs.draft == 'true' }}
           admitted: ${{ needs.changes.outputs.admitted == 'true' }}
           held: ${{ needs.changes.outputs.held }}
+
+  # #22996 / #22997: the tests that skip everywhere else because the job has no real infrastructure, run for real on the
+  # trusted self-hosted run. Job-level service containers on ephemeral host ports (nothing is installed on or bound by
+  # the host, no volume, so concurrent jobs cannot collide and every database dies with its container). The job does not
+  # exist on a hosted run (`heavy_runner` is false there), so hosted behaviour is unchanged. Each group runs through
+  # scripts/ci/pytest_no_skips.sh: a skip, or a group that collects nothing, fails the job. The `infra-tests` gate below
+  # always reports, so the verdict can never stick at skipped; it is not a required context.
+  # Not leased (scripts/ci/mem_lease.sh): Postgres, Redis, Redis Stack and a backend subprocess run beside a concurrent
+  # shard on the pool, which has not been measured; add a lease once a run shows the peak.
+  run-infra-tests:
+    name: Infrastructure-dependent tests
+    needs: [changes, short-check, types-stage]
+    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.heavy_runner == 'true' }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read  # pull the ghcr CI image mirror (#18160)
+    outputs:
+      ok: ${{ steps.done.outputs.ok }}
+    services:
+      postgres:
+        image: ghcr.io/mrveiss/ci-postgres:16
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci  # pragma: allowlist secret  # throwaway: the database lives only inside this job's container
+        ports:
+          - '5432'
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: ghcr.io/mrveiss/ci-redis:7-alpine
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        ports:
+          - '6379'
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redisstack:
+        image: ghcr.io/mrveiss/ci-redis-stack:7.4.0-v1
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+        ports:
+          - '6379'
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # The endpoints come from the job, never from the host: the mapped ports of this job's own containers.
+      - name: Point the tests at this job's service containers
+        env:
+          PG_PORT: ${{ job.services.postgres.ports['5432'] }}
+          REDIS_PORT: ${{ job.services.redis.ports['6379'] }}
+          STACK_PORT: ${{ job.services.redisstack.ports['6379'] }}
+        run: |  # pragma: allowlist secret  # throwaway credentials of this job's own containers
+          for port in "$PG_PORT" "$REDIS_PORT" "$STACK_PORT"; do
+            test -n "$port" || { echo "::error::a service container has no mapped host port"; exit 1; }
+          done
+          {
+            echo "AUTOBOT_MIGRATION_TEST_ADMIN_URL=postgresql+asyncpg://ci:ci@127.0.0.1:${PG_PORT}/postgres"  # pragma: allowlist secret
+            echo "AUTOBOT_MIGRATION_TEST_REQUIRE_DB=1"
+            echo "AUTOBOT_COMPANY_OS_E2E_PG_HOST=127.0.0.1"
+            echo "AUTOBOT_COMPANY_OS_E2E_PG_PORT=${PG_PORT}"
+            echo "AUTOBOT_COMPANY_OS_E2E_PG_USER=ci"
+            echo "AUTOBOT_COMPANY_OS_E2E_PG_PASSWORD=ci"  # pragma: allowlist secret
+            echo "AUTOBOT_COMPANY_OS_E2E_REDIS_HOST=127.0.0.1"
+            echo "AUTOBOT_COMPANY_OS_E2E_REDIS_PORT=${REDIS_PORT}"
+            echo "AUTOBOT_COMPANY_OS_E2E_ARTIFACT_DIR=${RUNNER_TEMP}/company-os-e2e-logs"
+            echo "AUTOBOT_REDIS_STACK_TEST_ENDPOINT=127.0.0.1:${STACK_PORT}"
+            echo "LIVE_BACKEND_REDIS_PORT=${STACK_PORT}"
+          } >> "$GITHUB_ENV"
+
+      - uses: ./.github/actions/setup-python-suite
+        with:
+          system-packages: 'false'
+          slm: 'false'
+          trusted: 'true'
+
+      # The shared suite venv stays exactly as cached; this job's extras go in an overlay (#22943). The spacy wheel and
+      # its pinned model come through the host download cache, so a second run downloads 0 bytes (#22924).
+      - name: Overlay virtualenv with the infrastructure test dependencies
+        run: |
+          bash scripts/ci/overlay_venv.sh
+          bash scripts/ci/host_venv_cache.sh pip-cache
+          python -m pip install pytest pytest-asyncio httpx asyncpg bcrypt uvicorn
+          python -m pip install -r autobot-backend/requirements-nlp.txt
+
+      - name: Migration tests against the service-container Postgres
+        run: bash scripts/ci/pytest_no_skips.sh "migration tests" autobot-backend/tests/migrations/ -v --tb=short
+
+      - name: Company OS workflow end-to-end against the service containers
+        working-directory: autobot-backend
+        run: |
+          export PYTHONPATH="$PWD/..:$PWD:${PYTHONPATH:-}"
+          bash ../scripts/ci/pytest_no_skips.sh "company os e2e" tests/company_os_e2e -v -c ../pytest.ini --rootdir=..
+
+      - name: Real-Redis-Stack claim-script test
+        run: |
+          bash scripts/ci/pytest_no_skips.sh "redis stack" \
+            autobot-backend/tests/memory_graph/test_get_or_create_entity_real_redis_18417.py -v --tb=short
+
+      - name: Entity extractor with spacy and its model
+        run: |
+          bash scripts/ci/pytest_no_skips.sh "entity extractor" \
+            autobot-backend/knowledge/pipeline/cognifiers/entity_extractor_test.py -v --tb=short
+
+      # #22997: the real backend on the job's own Postgres and Redis Stack (empty again after the claim-script test),
+      # then the one live-backend test file that asserts on what it dials (docs/developer/LIVE_BACKEND_TESTS.md).
+      - name: Live-backend tests against the real backend
+        working-directory: autobot-backend
+        env:
+          AUTOBOT_COMPANY_OS_E2E_REDIS_HOST: 127.0.0.1
+        run: |
+          export PYTHONPATH="$PWD/..:$PWD:${PYTHONPATH:-}"
+          export AUTOBOT_COMPANY_OS_E2E_REDIS_PORT="$LIVE_BACKEND_REDIS_PORT"
+          url_file="$RUNNER_TEMP/live-backend.url"
+          rm -f "$url_file"
+          python ../scripts/ci/live_backend_serve.py "$url_file" > "$RUNNER_TEMP/live-backend.log" 2>&1 &
+          serve=$!
+          trap 'kill "$serve" 2>/dev/null; wait "$serve" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 600); do
+            [ -s "$url_file" ] && break
+            kill -0 "$serve" 2>/dev/null || { cat "$RUNNER_TEMP/live-backend.log"; echo "::error::the live backend exited before it was healthy"; exit 1; }
+            sleep 1
+          done
+          [ -s "$url_file" ] || { cat "$RUNNER_TEMP/live-backend.log"; echo "::error::the live backend was not healthy in 600s"; exit 1; }
+          export AUTOBOT_TEST_BACKEND_URL
+          AUTOBOT_TEST_BACKEND_URL="$(cat "$url_file")"
+          export AUTOBOT_LIVE_TESTS=1
+          bash ../scripts/ci/pytest_no_skips.sh "live backend" api/file_upload_comprehensive_test.py -v --tb=short
+
+      - name: Upload server and stub logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: infra-tests-logs
+          path: |
+            ${{ runner.temp }}/company-os-e2e-logs
+            ${{ runner.temp }}/live-backend.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Record that every group passed
+        id: done
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+
+  # Gate for the infra-tests job: always reports a verdict, never skipped. Not a required context. It does not apply
+  # on a hosted run (the job does not exist there); on the self-hosted run a failed short check, a stale types verdict
+  # or a job that did not finish green fails it, never passes it.
+  infra-tests:
+    name: infra-tests
+    needs: [changes, short-check, run-infra-tests]
+    if: ${{ always() }}
+    permissions:
+      contents: read
+      actions: write  # force-cancel a parked run (#17764)
+      checks: read    # job timeout annotations: a timeout fails the gate
+    runs-on: ${{ fromJSON(needs.changes.outputs.gate_runner) }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: ".github/actions\nscripts/lib\nscripts/ci"
+          persist-credentials: false
+      # A parked or superseded run has no verdict: end the gate cancelled, never failed or skipped (#17764).
+      - uses: ./.github/actions/cancel-run-on-cancelled-upstream
+        with:
+          results: ${{ needs.changes.result }} ${{ needs.short-check.result }} ${{ needs.run-infra-tests.result }}
+      - name: Verdict for infra-tests
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          APPLIES: ${{ needs.changes.outputs.heavy_runner == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.ready == 'true' }}
+          WORK_OK: ${{ needs.run-infra-tests.outputs.ok == 'true' }}
+          DETAIL: short-check=${{ needs.short-check.result }} run-infra-tests=${{ needs.run-infra-tests.result }}
+        run: |
+          if [ "$CHANGES_RESULT" != success ]; then
+            echo "::error title=infra-tests::detection did not succeed ($DETAIL); failing closed"
+            exit 1
+          fi
+          if [ "$APPLIES" != true ]; then
+            echo "infra-tests: not applicable on this run (no trusted self-hosted run), nothing to verify"
+            exit 0
+          fi
+          if [ "$WORK_OK" != true ]; then
+            echo "::error title=infra-tests::the infrastructure-dependent tests did not pass ($DETAIL)"
+            exit 1
+          fi
+          echo "infra-tests: verified"
 
   run-generated-types:
     needs: [changes, short-check]

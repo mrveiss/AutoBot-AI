@@ -112,6 +112,10 @@ python:
   - 'scripts/ci/mem_lease.sh'  # #23210: scripts/ci/mem_lease_test.py runs it
   - 'scripts/pr-preflight.sh'  # #23534: a KNOWN_LARGE shell ceiling; pinned by python_filter_covers_its_guards_test.py
   - 'scripts/ci/mem_pool_host_conf.sh'  # #23210: scripts/ci/mem_pool_host_conf_23210_test.py runs it
+  - 'scripts/ci/release_divergent_count.sh'  # #18958: repo_tests/release_divergent_count_18958_test.py runs it
+  - 'scripts/ci/pytest_no_skips.sh'  # #22996: repo_tests/infra_tests_job_22996_test.py runs it
+  - 'scripts/ci/host_venv_cache.sh'  # #22912, #22918: repo_tests/ci_host_venv_cache_script_test.py runs it
+  - '.github/actions/quality-tools-venv/**'  # #22918: repo_tests/code_quality_parallel_legs_test.py reads it
   # #17500, #18729: compose_exposure_and_credentials_17500_test.py and docker_admin_seed_18729_test.py read the secrets generator.
   - 'docker/generate-secrets.sh'
   - 'docker/write-redis-acl.sh'
