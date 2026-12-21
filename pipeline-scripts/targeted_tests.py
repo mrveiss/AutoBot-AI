@@ -25,6 +25,10 @@ Selection (stdlib only, so a bare interpreter can run it):
   ``vitest related --run`` on them, exactly as ci.yml's ``frontend-related-specs`` does: a changed spec runs itself,
   a changed source runs the specs that import it.
 
+* Stack runs (#23551): ``stack`` prints the tests a landing stack's changes can reach (importers made transitive through
+  source files, plus tests naming a changed file by path) or ``FULL``; the fallback rules and the periodic safety net
+  live in ``targeted_scope.py``. The pre-check keeps the direct rule until it adopts ``stack``.
+
 Subcommands: ``select`` (changed files -> selection JSON) and ``verdict`` (selection + run outputs -> the
 ``pr-precheck-result`` JSON, verdict ``pass`` | ``fail`` | ``conflict`` | ``nothing-to-check`` | ``too-broad``).
 An empty selection is ``nothing-to-check`` and one over a pytest session's cap (``PR_PRECHECK_MAX_TESTS``,
@@ -53,6 +57,12 @@ from targeted_imports import (  # noqa: E402  # the importers rule (#23083), spl
     module_names,
     pythonpath_roots,
 )
+from targeted_scope import (  # noqa: E402  # the stack-run rules (#23551), split out for the file-size ceiling
+    FULL_SENTINEL,
+    empty_for_python,
+    full_suite_reason,
+    path_ref_tests,
+)
 
 from autobot_shared.paths import scrubbed_git_env  # noqa: E402  # GIT_DIR in a hook must not redirect git (#15783)
 
@@ -78,6 +88,8 @@ GUARD_TESTS = (
 #: ``select`` failure naming the variable, not a traceback at import.
 ENV_MAX_TESTS, DEFAULT_MAX_TESTS = "PR_PRECHECK_MAX_TESTS", 150
 ENV_MAX_SLM_TESTS, DEFAULT_MAX_SLM_TESTS = "PR_PRECHECK_MAX_SLM_TESTS", 40
+#: Guards that run on every stack, whatever the selection; a stack selection never lists them.
+ALWAYS_RUN_DIR = "repo_tests/"
 FAILED_LINE = re.compile(r"^(?:FAILED|ERROR) (\S+)")
 
 
@@ -294,15 +306,23 @@ def _git_paths(*cmd: str) -> List[str]:
     return [name for name in run.stdout.decode("utf-8", errors="surrogateescape").split("\0") if name]
 
 
-def changed_files(base: str, head: str) -> List[str]:
-    """Paths the pull request changes, three-dot from the merge base; deleted ones are excluded."""
-    return _git_paths("diff", "-z", "--name-only", "--diff-filter=d", f"{base}...{head}")
+def changed_files(base: str, head: str, include_deleted: bool = False) -> List[str]:
+    """Paths the pull request changes, three-dot from the merge base; deleted ones are excluded unless asked for
+    (a stack run needs them: a removed module still breaks its importers)."""
+    flags = [] if include_deleted else ["--diff-filter=d"]
+    return _git_paths("diff", "-z", "--name-only", *flags, f"{base}...{head}")
 
 
 def load_tests() -> Dict[str, str]:
     """``{path: text}`` of every tracked test file in the checkout."""
     names = _git_paths("ls-files", "-z", "*.py")
     return {n: Path(n).read_text(encoding="utf-8", errors="replace") for n in names if is_test_file(n)}
+
+
+def load_sources() -> Dict[str, str]:
+    """``{path: text}`` of every tracked non-test ``.py`` in the checkout (the import graph's nodes)."""
+    names = _git_paths("ls-files", "-z", "*.py")
+    return {n: Path(n).read_text(encoding="utf-8", errors="replace") for n in names if not is_test_file(n)}
 
 
 def _read_log(path: Optional[str]) -> str:
@@ -340,6 +360,48 @@ def cmd_select(args: argparse.Namespace) -> int:
         sys.stdout.write(f"TOO BROAD: {selection['too_broad']}; those parts do not run. NOT a pass: PR unchecked.\n")
     elif is_empty(selection):
         sys.stdout.write("NOTHING TO CHECK: no changed file selects a test. This is NOT a pass: the PR is unchecked.\n")
+    return 0
+
+
+def stack_selection(
+    changed: Sequence[str],
+    tests: Mapping[str, str],
+    sources: Mapping[str, str],
+    roots: Sequence[str],
+    ordinal: Optional[int] = None,
+) -> Tuple[Optional[List[str]], str]:
+    """``(test paths, "")`` for a stack's changes, or ``(None, reason)`` when the whole suite must run (#23551).
+
+    ``repo_tests/`` guards run on every stack, so they are never listed. An empty list is a real answer for a diff
+    without python (docs, frontend); a python diff that selects nothing is not, and falls back.
+    """
+    reason = full_suite_reason(changed, ordinal)
+    if reason:
+        return None, reason
+    found = python_candidates(changed) + importer_tests(changed, tests, roots, sources)
+    found += path_ref_tests(changed, tests, is_test_file)
+    selected = [p for p in dict.fromkeys(found) if p in tests]
+    if empty_for_python(changed, selected):
+        return None, "selector returned nothing for a python diff"
+    return sorted(p for p in selected if not p.startswith(ALWAYS_RUN_DIR)), ""
+
+
+def cmd_stack(args: argparse.Namespace) -> int:
+    """Print the selected test paths one per line, or ``FULL`` (reason on stderr). Any failure is FULL, said loudly."""
+    try:
+        changed = Path(args.files_from).read_text(encoding="utf-8").split() if args.files_from else []
+        changed = changed or changed_files(args.base, args.head, include_deleted=True)
+        ini = Path("pytest.ini")
+        roots = (pythonpath_roots(ini.read_text(encoding="utf-8")) if ini.is_file() else ["."]) + [SLM_BACKEND_DIR]
+        paths, reason = stack_selection(changed, load_tests(), load_sources(), roots, args.ordinal)
+    except Exception as error:  # noqa: BLE001  # an unusable selector must never skip tests: it is the FULL case
+        paths, reason = None, f"selector failed: {type(error).__name__}: {error}"
+    if paths is None:
+        sys.stderr.write(f"{FULL_SENTINEL}: {reason}\n")
+        sys.stdout.write(f"{FULL_SENTINEL}\n")
+        return 0
+    sys.stdout.write("".join(f"{p}\n" for p in paths))
+    sys.stderr.write(f"selected {len(paths)} test file(s) for {len(changed)} changed path(s)\n")
     return 0
 
 
@@ -449,6 +511,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     sel.add_argument("--head", required=True)
     sel.add_argument("--out", required=True)
     sel.set_defaults(func=cmd_select)
+    stk = sub.add_parser("stack", help="stack run: changed files -> test paths one per line, or FULL (#23551)")
+    stk.add_argument("--base", default="")
+    stk.add_argument("--head", default="")
+    stk.add_argument("--files-from", help="a file of changed paths (whitespace-separated) instead of base/head")
+    stk.add_argument("--ordinal", type=int, help="this stack's number; a multiple of TEST_SELECTION_FULL_EVERY is FULL")
+    stk.set_defaults(func=cmd_stack)
     ver = sub.add_parser("verdict", help="selection + run outputs -> pr-precheck-result JSON; exit 1 when red")
     ver.add_argument("--pr", required=True)
     ver.add_argument("--head-sha", required=True)

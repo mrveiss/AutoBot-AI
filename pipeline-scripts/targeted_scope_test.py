@@ -1,0 +1,190 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Stack-run selection (#23551): each full-suite fallback, transitive and path-reference selection, the safety net."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import targeted_scope as ts  # noqa: E402
+import targeted_tests as tt  # noqa: E402
+from targeted_tests_test import ROOTS  # noqa: E402  # defined once, beside the other selection tests
+
+BACKEND = "autobot-backend/"
+
+
+def _tests() -> dict[str, str]:
+    """Imagined test files (path -> source), built per call (the stranded-recorder guard, #15566)."""
+    return {
+        BACKEND + "tests/test_direct.py": "from services.leaf import run\n",
+        BACKEND + "tests/test_via_middle.py": "import services.middle\n",
+        BACKEND + "tests/test_via_two.py": "from services import top\n",
+        BACKEND + "tests/test_unrelated.py": "import os\n",
+        BACKEND + "tests/test_by_path.py": "subprocess.run(['python', 'scripts/tool_runner.py'])\n",
+        BACKEND + "tests/test_by_stem.py": "importlib.import_module('dynamic_loader')\n" + "x = 'dynamic_loader'\n",
+    }
+
+
+def _sources() -> dict[str, str]:
+    return {
+        BACKEND + "services/leaf.py": "VALUE = 1\n",
+        BACKEND + "services/middle.py": "from services.leaf import VALUE\n",
+        BACKEND + "services/top.py": "import services.middle\n",
+        BACKEND + "services/island.py": "import json\n",
+    }
+
+
+def _select(changed: list[str], ordinal: int | None = None):
+    return tt.stack_selection(changed, _tests(), _sources(), ROOTS, ordinal)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "autobot_shared/redis_client.py",
+        "conftest.py",
+        "autobot-backend/conftest.py",
+        "autobot-backend/testkit/helper.py",
+        "requirements-ci-test.txt",
+        "autobot-backend/requirements.txt",
+        "requirements-ci/base.txt",
+        "constraints/py312.txt",
+        "pytest.ini",
+        "pyproject.toml",
+        "libs/x/pyproject.toml",
+        ".github/workflows/ci.yml",
+        ".github/actions/setup-python-suite/action.yml",
+        "pipeline-scripts/targeted_scope.py",
+    ],
+)
+def test_each_fallback_trigger_runs_the_full_suite(path: str) -> None:
+    paths, reason = _select([BACKEND + "services/leaf.py", path])
+    assert paths is None
+    assert path in reason
+
+
+def test_a_python_change_nothing_reaches_falls_back_and_says_so() -> None:
+    paths, reason = _select([BACKEND + "services/island.py", "docs/guide.md"])
+    assert reason == "selector returned nothing for a python diff"
+    assert paths is None
+
+
+def test_a_direct_importer_is_selected() -> None:
+    paths, _ = _select([BACKEND + "services/leaf.py"])
+    assert BACKEND + "tests/test_direct.py" in paths
+
+
+def test_a_transitive_importer_is_selected_through_every_hop() -> None:
+    paths, _ = _select([BACKEND + "services/leaf.py"])
+    assert BACKEND + "tests/test_via_middle.py" in paths
+    assert BACKEND + "tests/test_via_two.py" in paths
+    assert BACKEND + "tests/test_unrelated.py" not in paths
+
+
+def test_a_module_nothing_imports_selects_nothing_by_import() -> None:
+    assert tt.importer_tests([BACKEND + "services/island.py"], _tests(), ROOTS, _sources()) == []
+
+
+def test_the_direct_rule_is_unchanged_without_sources() -> None:
+    found = tt.importer_tests([BACKEND + "services/leaf.py"], _tests(), ROOTS)
+    assert found == [BACKEND + "tests/test_direct.py"]
+
+
+def test_a_test_naming_a_changed_file_by_path_is_selected() -> None:
+    paths, _ = _select([BACKEND + "services/leaf.py", "scripts/tool_runner.py"])
+    assert BACKEND + "tests/test_by_path.py" in paths
+
+
+def test_a_test_loading_a_changed_module_by_quoted_stem_is_selected() -> None:
+    paths, _ = _select([BACKEND + "services/leaf.py", "scripts/dynamic_loader.py"])
+    assert BACKEND + "tests/test_by_stem.py" in paths
+
+
+def test_a_generic_or_short_name_is_searched_with_its_parent_not_alone() -> None:
+    assert ts.path_ref_needles(["scripts/utils.py", "a/b.py"], tt.is_test_file) == ["scripts/utils.py", "a/b.py"]
+
+
+def test_a_docs_only_stack_selects_nothing_and_does_not_fall_back() -> None:
+    paths, reason = _select(["docs/guide.md"])
+    assert (paths, reason) == ([], "")
+
+
+def test_a_deleted_module_still_selects_its_importers() -> None:
+    sources = {k: v for k, v in _sources().items() if not k.endswith("leaf.py")}
+    paths, _ = tt.stack_selection([BACKEND + "services/leaf.py"], _tests(), sources, ROOTS)
+    assert BACKEND + "tests/test_direct.py" in paths
+
+
+def test_repo_tests_are_never_listed_because_they_always_run() -> None:
+    tests = {**_tests(), "repo_tests/guard_test.py": "from services.leaf import run\n"}
+    paths, _ = tt.stack_selection([BACKEND + "services/leaf.py"], tests, _sources(), ROOTS)
+    assert not [p for p in paths if p.startswith("repo_tests/")]
+
+
+def test_a_changed_test_alone_is_not_an_empty_selection() -> None:
+    tests = {"repo_tests/guard_test.py": "x = 1\n"}
+    paths, reason = tt.stack_selection(["repo_tests/guard_test.py"], tests, {}, ROOTS)
+    assert (paths, reason) == ([], "")
+
+
+def test_the_safety_net_runs_the_full_suite_every_nth_stack(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ts.ENV_FULL_EVERY, "3")
+    assert [ts.safety_net_due(n) for n in (None, 1, 2, 3, 6)] == [False, False, False, True, True]
+    paths, reason = _select([BACKEND + "services/leaf.py"], ordinal=6)
+    assert paths is None
+    assert reason.startswith("safety-net")
+
+
+def test_a_malformed_safety_net_interval_is_a_loud_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ts.ENV_FULL_EVERY, "0")
+    with pytest.raises(ValueError, match=ts.ENV_FULL_EVERY):
+        ts.full_every()
+
+
+def test_extra_fallback_globs_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ts.ENV_FULL_GLOBS, "scripts/special/*")
+    assert ts.trigger_paths(["scripts/special/a.py", "scripts/other.py"]) == ["scripts/special/a.py"]
+
+
+def test_a_selector_failure_prints_full(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("git unavailable")
+
+    monkeypatch.setattr(tt, "changed_files", boom)
+    args = tt.argparse.Namespace(files_from=None, base="a", head="b", ordinal=None)
+    assert tt.cmd_stack(args) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "FULL\n"
+    assert "selector failed: RuntimeError" in captured.err
+
+
+def test_an_empty_python_diff_selection_prints_full(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    listing = tmp_path / "changed.txt"
+    listing.write_text("autobot-backend/services/nowhere.py\n", encoding="utf-8")
+    monkeypatch.setattr(tt, "load_tests", _tests)
+    monkeypatch.setattr(tt, "load_sources", _sources)
+    args = tt.argparse.Namespace(files_from=str(listing), base="", head="", ordinal=None)
+    assert tt.cmd_stack(args) == 0
+    assert capsys.readouterr().out == "FULL\n"
+
+
+def test_a_selection_prints_one_path_per_line(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    listing = tmp_path / "changed.txt"
+    listing.write_text(BACKEND + "services/leaf.py\n", encoding="utf-8")
+    monkeypatch.setattr(tt, "load_tests", _tests)
+    monkeypatch.setattr(tt, "load_sources", _sources)
+    args = tt.argparse.Namespace(files_from=str(listing), base="", head="", ordinal=None)
+    assert tt.cmd_stack(args) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == sorted(lines)
+    assert BACKEND + "tests/test_via_two.py" in lines
