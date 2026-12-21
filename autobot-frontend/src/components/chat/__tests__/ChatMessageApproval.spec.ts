@@ -48,7 +48,7 @@ describe('ChatMessageApproval', () => {
       { tool: 'run_command', params: { command: 'ls' } },
     ]
     const w = render({ ...pending, command: 'browser_click (+2 more)', calls })
-    const items = w.findAll('.approval-calls li')
+    const items = w.findAll('[data-testid="approval-calls"] li')
     expect(items).toHaveLength(3)
     expect(items[0].text()).toContain('browser_click')
     expect(items[0].text()).toContain('"name":"Save"')
@@ -60,7 +60,7 @@ describe('ChatMessageApproval', () => {
 
   it('shows the tool and parameters for a single-call approval too (#23376)', () => {
     const w = render({ ...pending, command: 'ls', calls: [{ tool: 'execute_command', params: { command: 'ls' } }] })
-    const items = w.findAll('.approval-calls li')
+    const items = w.findAll('[data-testid="approval-calls"] li')
     expect(items).toHaveLength(1)
     expect(items[0].text()).toContain('execute_command')
     expect(items[0].text()).toContain('"command":"ls"')

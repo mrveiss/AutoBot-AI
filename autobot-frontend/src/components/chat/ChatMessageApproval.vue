@@ -30,8 +30,8 @@
       </div>
       <div v-if="callLines.length > 0" class="approval-detail-item">
         <span class="detail-label">{{ $t('chat.approval.calls') }} ({{ callLines.length }}):</span>
-        <ul class="approval-calls detail-value">
-          <li v-for="(line, idx) in callLines" :key="idx"><code>{{ line }}</code></li>
+        <ul class="detail-value m-0 ps-4" data-testid="approval-calls">
+          <li v-for="(line, idx) in callLines" :key="idx"><code class="[overflow-wrap:anywhere] whitespace-pre-wrap">{{ line }}</code></li>
         </ul>
       </div>
       <div class="approval-detail-item">
@@ -244,8 +244,6 @@ function submitComment() {
 .approval-detail-item { display: flex; align-items: flex-start; gap: var(--aui-space-2); font-size: var(--aui-text-sm); }
 .detail-label { min-inline-size: 6rem; color: var(--aui-color-text-muted); font-weight: var(--aui-font-weight-medium); }
 .detail-value { flex: 1; min-inline-size: 0; }
-.approval-calls { margin: 0; padding-inline-start: var(--aui-space-4); }
-.approval-calls code { overflow-wrap: anywhere; white-space: pre-wrap; }
 .detail-value:is(code) {
   padding: var(--aui-space-1) var(--aui-space-2);
   overflow-x: auto;
