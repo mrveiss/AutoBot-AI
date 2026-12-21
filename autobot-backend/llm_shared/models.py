@@ -178,6 +178,9 @@ class LLMChatMessage:
 #: What an OpenAI-compatible API gets when the request supplied no ``top_p`` (the old ``LLMRequest`` default).
 UNSET_TOP_P = 1.0
 
+#: What a vLLM engine gets when the request supplied no ``top_p`` (vLLM's own sampling default).
+VLLM_UNSET_TOP_P = 0.95
+
 
 @dataclass
 class LLMRequest:

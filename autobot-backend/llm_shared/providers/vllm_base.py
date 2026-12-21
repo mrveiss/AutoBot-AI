@@ -16,7 +16,7 @@ import asyncio
 from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
-from llm_shared.models import LLMRequest, LLMResponse
+from llm_shared.models import VLLM_UNSET_TOP_P, LLMRequest, LLMResponse
 from llm_shared.structured_output import StructuredOutputMode, guided_json_schema
 from llm_shared.types import ProviderType
 
@@ -127,9 +127,9 @@ class VLLMBaseProvider(BaseProvider):
         """
         # Issue #4524: only apply chat_template when explicitly set
         # Sampling policy (#23502): ``metadata.api_kwargs`` overrides the request's own fields; the request's
-        # ``temperature`` is the resolved default (#23428); an unset ``top_p`` (None) falls back to vLLM's 0.95.
+        # ``temperature`` is the resolved default (#23428); an unset ``top_p`` (None) falls back to VLLM_UNSET_TOP_P.
         api_kwargs = request.metadata.get("api_kwargs", {})
-        request_top_p = request.top_p if request.top_p is not None else 0.95
+        request_top_p = request.top_p if request.top_p is not None else VLLM_UNSET_TOP_P
         kwargs: Dict[str, Any] = {
             "temperature": api_kwargs.get("temperature", request.temperature),
             "max_tokens": api_kwargs.get("max_tokens", 512),

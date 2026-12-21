@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import pytest
 
-from llm_shared.models import LLMRequest
+from llm_shared.models import VLLM_UNSET_TOP_P, LLMRequest
 from llm_shared.providers.anthropic import AnthropicProvider
 from llm_shared.providers.custom_openai import CustomOpenAIProvider
 from llm_shared.providers.groq import GroqProvider
@@ -175,10 +175,21 @@ class TestVLLM:
 
         assert (kwargs["temperature"], kwargs["top_p"]) == (0.25, 0.4)
 
-    def test_api_kwargs_override_the_request_and_unset_top_p_keeps_the_engine_default(self):
+    def test_unset_top_p_falls_back_to_the_vllm_default(self):
         req = _request()
         req.temperature, req.top_p = 0.25, None
-        assert VLLMBaseProvider._inference_kwargs(req)["top_p"] == 0.95
+
+        assert VLLMBaseProvider._inference_kwargs(req)["top_p"] == VLLM_UNSET_TOP_P == 0.95
+
+    def test_explicit_top_p_is_passed_through(self):
+        req = _request()
+        req.top_p = 0.3
+
+        assert VLLMBaseProvider._inference_kwargs(req)["top_p"] == 0.3
+
+    def test_api_kwargs_override_both_temperature_and_top_p(self):
+        req = _request()
+        req.temperature, req.top_p = 0.25, None
         req.metadata["api_kwargs"] = {"temperature": 0.9, "top_p": 0.5}
         kwargs = VLLMBaseProvider._inference_kwargs(req)
 
