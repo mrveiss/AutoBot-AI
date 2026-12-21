@@ -170,6 +170,29 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_WEB_SEARCH_MAX_RESULTS",
+        type=int,
+        default=5,
+        description="How many results web_search returns when the model sets no max_pages (#23512).",
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WEB_SEARCH_RESULTS_MAX_CHARS",
+        type=int,
+        default=3000,
+        description=(
+            "Cap on the content of one web_search result block handed to the model and shown in the chat "
+            "(#23512). Whitespace runs are collapsed first, so the cap counts content, not layout padding."
+        ),
+        component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_BROWSER_SEARCH_SNIPPET_MAX_CHARS",
         type=int,
         default=500,
@@ -457,5 +480,48 @@ register_env_var(
             "sanitizers still scan it (#19046). A malformed value falls back to the default; clamped to 0..1."
         ),
         component="analytics",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CAPTCHA_AGENT_SOLVE_TIMEOUT_SECONDS",
+        type=float,
+        default=20.0,
+        range=(1.0, None),
+        description=(
+            "Seconds the research browser spends on its agent-side CAPTCHA solve attempt before it gives up "
+            "and registers the CAPTCHA as a pending user request (#23522). Raising it gives the local solver "
+            "more time but holds the browse request longer; minimum 1."
+        ),
+        component="agent_tools",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CAPTCHA_VERIFY_ATTEMPTS",
+        type=int,
+        default=3,
+        range=(1, None),
+        description=(
+            "How many times the research browser re-checks the page for a CAPTCHA widget after submitting an "
+            "agent-side answer, before it treats the solve as failed and escalates to the user (#23522). Minimum 1."
+        ),
+        component="agent_tools",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CAPTCHA_VERIFY_DELAY_SECONDS",
+        type=float,
+        default=1.0,
+        range=(0.0, None),
+        description=(
+            "Seconds the research browser waits before each re-check of the page after submitting an "
+            "agent-side CAPTCHA answer (#23522). Total verify time is this times AUTOBOT_CAPTCHA_VERIFY_ATTEMPTS."
+        ),
+        component="agent_tools",
     )
 )

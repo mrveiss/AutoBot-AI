@@ -50,8 +50,12 @@ class _FakeCollection:
         for rid in ids:
             self._records.pop(rid, None)
 
-    def get(self, where=None, include=None, ids=None) -> dict:
+    def get(self, where=None, include=None, ids=None, limit=None, offset=0) -> dict:
+        """Paged ``get`` (#23426): a read without ``ids`` must carry ``limit``; rows are sliced by offset/limit."""
+        assert ids is not None or limit is not None, "unbounded collection.get"
         matched = [(i, m) for i, m in self._records.items() if _matches(m, where) and (ids is None or i in ids)]
+        if limit is not None:
+            matched = matched[offset : offset + limit]
         return {"ids": [i for i, _ in matched], "metadatas": [m for _, m in matched]}
 
 

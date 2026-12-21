@@ -20,6 +20,7 @@ from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.runtime_data_paths import chromadb_data_dir
 from autobot_shared.ssot_codebase_index import DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE
 from autobot_shared.ssot_config import config
+from utils.chroma_paging import gather_pages
 from utils.file_categorization import FILE_CATEGORY_CODE
 
 from .index_fence import IndexLeaseLost, ensure_lease, fenced_delete, fenced_set, fenced_write
@@ -270,13 +271,9 @@ async def _delete_source_documents(collection, task_id: str, source_id: str):
     Deletes in batches to avoid SQLite C-extension limits.
     """
     try:
-        # #6695: collection is an AsyncChromaDBCollection — its .get/.delete are
-        # async def and must be awaited directly. Wrapping in asyncio.to_thread
-        # produced an unawaited coroutine, silently masking source-doc deletion.
-        existing = await collection.get(
-            where={"source_id": source_id},
-            include=[],
-        )
+        # #6695: collection is an AsyncChromaDBCollection — its .get/.delete are async def and must be awaited
+        # directly; asyncio.to_thread produced an unawaited coroutine, silently masking source-doc deletion.
+        existing = await gather_pages(collection.get, where={"source_id": source_id}, include=[])
         if existing and existing.get("ids"):
             ids_to_delete = existing["ids"]
             batch_size = DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE

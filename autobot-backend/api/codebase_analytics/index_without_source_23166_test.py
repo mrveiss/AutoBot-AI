@@ -32,9 +32,11 @@ class _SharedCollection:
     def __init__(self) -> None:
         self.rows = {"a1": "src-a", "a2": "src-a", "b1": "src-b"}
 
-    async def get(self, where=None, include=None):
+    async def get(self, where=None, include=None, limit=None, offset=None):
+        assert limit is not None and offset is not None, "unbounded read (#23426)"
         wanted = (where or {}).get("source_id")
-        return {"ids": [i for i, s in self.rows.items() if wanted is None or s == wanted]}
+        ids = [i for i, s in self.rows.items() if wanted is None or s == wanted]
+        return {"ids": ids[offset : offset + limit]}
 
     async def delete(self, ids):
         for i in ids:

@@ -57,8 +57,12 @@ class _Store:
         for rid in ids:
             self.records.pop(rid, None)
 
-    def get(self, ids=None, where=None, include=None) -> dict:
+    def get(self, ids=None, where=None, include=None, limit=None, offset=0) -> dict:
+        """Paged ``get`` (#23426): a read without ``ids`` must carry ``limit``; rows are sliced by offset/limit."""
+        assert ids is not None or limit is not None, "unbounded collection.get (#23426)"
         hits = [(rid, v) for rid, v in self.records.items() if (ids is None or rid in ids) and _matches(v[1], where)]
+        if limit is not None:
+            hits = hits[offset : offset + limit]
         return {"ids": [r for r, _ in hits], "documents": [v[0] for _, v in hits], "metadatas": [v[1] for _, v in hits]}
 
     def ids_of(self, source_id: str) -> set[str]:

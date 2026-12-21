@@ -83,10 +83,7 @@ async def list_backups(
     result = await db.execute(query)
     backups = result.scalars().all()
 
-    return BackupListResponse(
-        backups=[BackupResponse.model_validate(b) for b in backups],
-        total=total,
-    )
+    return BackupListResponse(backups=[BackupResponse.model_validate(b) for b in backups], total=total)
 
 
 @router.get("/backups/{backup_id}", response_model=BackupResponse)

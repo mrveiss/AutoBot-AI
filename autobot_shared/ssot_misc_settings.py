@@ -10,9 +10,12 @@ instead of importing each group (#18057, #21685, #22425). Add the next split-out
 
 from autobot_shared.ssot_codebase_index import CodebaseIndexSettings
 from autobot_shared.ssot_jwt_secret_file import JwtSecretFileSettings
+from autobot_shared.ssot_llm_sampling import LlmSamplingSettings
 from autobot_shared.ssot_slm_admin import SlmAdminSettings
 from autobot_shared.ssot_tracing_settings import TracingSettings
 
 
-class MiscSplitSettings(CodebaseIndexSettings, TracingSettings, SlmAdminSettings, JwtSecretFileSettings):
+class MiscSplitSettings(
+    CodebaseIndexSettings, TracingSettings, SlmAdminSettings, JwtSecretFileSettings, LlmSamplingSettings
+):
     """The ``config.misc`` fields defined outside ``ssot_config.py``."""

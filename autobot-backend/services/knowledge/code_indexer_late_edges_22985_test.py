@@ -42,7 +42,8 @@ class _Collection:
         for rid in ids:
             self.records.pop(rid, None)
 
-    def get(self, where=None, include=None, ids=None) -> dict:
+    def get(self, where=None, include=None, ids=None, limit=None, offset=0) -> dict:
+        assert ids is not None or limit is not None, "unbounded collection.get (#23426)"
         wanted = (where or {}).get("$and", [where] if where else [])
         hits = [
             (i, m)
@@ -50,6 +51,8 @@ class _Collection:
             if all(m.get(k) == (v["$eq"] if isinstance(v, dict) else v) for clause in wanted for k, v in clause.items())
             and (ids is None or i in ids)
         ]
+        if limit is not None:
+            hits = hits[offset : offset + limit]
         return {"ids": [i for i, _ in hits], "metadatas": [m for _, m in hits]}
 
     def edge_to(self, target_name: str) -> dict:

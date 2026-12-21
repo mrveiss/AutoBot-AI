@@ -1591,7 +1591,6 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     llm_key_rotation_grace_secs: str = Field(default="", alias="AUTOBOT_LLM_KEY_ROTATION_GRACE_SECS")
     llm_key_rotation_interval_minutes: str = Field(default="", alias="AUTOBOT_LLM_KEY_ROTATION_INTERVAL_MINUTES")
     llm_models_yaml: str = Field(default="", alias="AUTOBOT_LLM_MODELS_YAML")
-    llm_temperature: str = Field(default="", alias="AUTOBOT_LLM_TEMPERATURE")
     log_backup_count: int = Field(default=5, alias="AUTOBOT_LOG_BACKUP_COUNT")
     log_max_bytes: int = Field(default=52428800, alias="AUTOBOT_LOG_MAX_BYTES")
     # #13263: deliberately NO default. The pre-#7437 value was "dev", but a
@@ -2708,12 +2707,6 @@ class AutoBotConfig(RedactedSettings):
     def llm_timeout(self) -> int:
         """Backward-compat: config.llm_timeout → config.timeout.llm."""
         return max(MIN_LLM_TIMEOUT_SECONDS, int(self.timeout.llm))
-
-    @property
-    def llm_temperature(self) -> float:
-        """Backward-compat: config.llm_temperature with float default 0.7."""
-        raw = self.misc.llm_temperature
-        return float(raw) if raw else 0.7
 
     def __getattr__(self, name: str):
         """Fall back to misc/sub-configs for unmapped top-level attribute access.

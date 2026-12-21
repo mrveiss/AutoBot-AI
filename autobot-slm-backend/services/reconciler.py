@@ -1988,8 +1988,8 @@ class ReconcilerService:
     async def _upsert_services(self, db, node_id, services: list, now) -> bool:
         """All of a node's services in one lookup and one savepoint; row by row only if that fails (#20250).
 
-        A savepoint and a lookup per service took a heartbeat past the agent's 10 s limit. The row-by-row
-        retry keeps #17070: one bad row costs that row, not the whole batch.
+        Per-service savepoints overran the agent's 10 s limit. The retry keeps #17070 (a bad row costs that row)
+        and, run only after a batch failure, takes its own lookup per row, not a read from before the rollback (#20407).
         """
         try:
             async with db.begin_nested():

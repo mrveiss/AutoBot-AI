@@ -18,6 +18,7 @@ from autobot_shared.code_graph import ResolvedCall
 from autobot_shared.logging_manager import get_logger
 from services.knowledge.code_call_sites import call_site_metadata, decode_edge_metadata
 from services.knowledge.code_graph_scope import CALLER_KEY, SOURCE_KEY, graph_where
+from utils.chroma_paging import gather_pages
 
 logger = get_logger(__name__)
 
@@ -197,8 +198,12 @@ async def find_callers(collection: Any, target_id: str, source_id: str) -> list[
     nothing could parse. ``caller_id`` on each returned edge is a node id
     from the same collection, so callers can chain this to walk the graph.
     """
-    result = await call_collection(
-        collection.get,
+
+    async def read(**kwargs: Any) -> Any:
+        return await call_collection(collection.get, **kwargs)
+
+    result = await gather_pages(
+        read,
         where=graph_where(source_id, {"record_type": {"$eq": "edge"}}, {"target_id": {"$eq": target_id}}),
         include=["metadatas"],
     )

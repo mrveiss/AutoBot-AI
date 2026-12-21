@@ -20,6 +20,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_codebase_index import DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE
 from services.knowledge.code_graph_records import WriteFenced, call_collection, edge_id
 from services.knowledge.code_graph_scope import graph_where
+from utils.chroma_paging import gather_pages
 
 logger = get_logger(__name__)
 
@@ -42,7 +43,7 @@ def produced_ids(extracted: dict) -> set[str]:
 
 async def _stored_records(read: Read, source_id: str, *clauses: dict) -> list[tuple[str, dict]]:
     """``(id, metadata)`` of the source's node and edge records matching *clauses*; provenance is never listed."""
-    found = await read(where=graph_where(source_id, *clauses), include=["metadatas"])
+    found = await gather_pages(read, where=graph_where(source_id, *clauses), include=["metadatas"])
     pairs = zip(found.get("ids") or [], found.get("metadatas") or [])
     return [(rid, meta) for rid, meta in pairs if meta and meta.get("record_type") in _PRUNABLE_KINDS]
 
@@ -140,7 +141,11 @@ async def delete_source_graph(collection: Any, source_id: str, write: Callable[.
     records and the legacy unscoped rows do not match ``graph_where`` and are never named. *write* wraps each
     delete: the api layer passes ``fenced_write`` so it is marked in flight like ``_delete_source_documents``.
     """
-    found = await call_collection(collection.get, where=graph_where(source_id), include=[])
+
+    def read(**kwargs: Any) -> Awaitable[Any]:
+        return call_collection(collection.get, **kwargs)
+
+    found = await gather_pages(read, where=graph_where(source_id), include=[])
     ids = list(found.get("ids") or [])
     for start in range(0, len(ids), DELETE_BATCH_SIZE):
         batch = ids[start : start + DELETE_BATCH_SIZE]

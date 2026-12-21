@@ -67,11 +67,8 @@ def _where_matches(meta: dict, where: dict | None) -> bool:
 
 
 class _FakeCollection:
-    """Stand-in for the Chroma collection.
-
-    Rejects a dimension mismatch the way Chroma does, and pins its dimension on
-    first insert — the behaviour that made a placeholder embedding both a silent
-    no-op on a populated collection and a permanent outage on an empty one.
+    """Stand-in for the Chroma collection: rejects a dimension mismatch as Chroma does and pins its dimension on first
+    insert (a placeholder embedding was a silent no-op on a populated collection, a permanent outage on an empty one).
     """
 
     def __init__(self, records: dict | None = None, fail_on_get: bool = False, fail_on_upsert: bool = False):
@@ -100,12 +97,15 @@ class _FakeCollection:
     def delete(self, ids):  # ChromaDB's delete by id: the prune of records a re-index no longer produces (#23514)
         self.records = {k: v for k, v in self.records.items() if k not in ids}
 
-    def get(self, ids=None, where=None, include=None):
+    def get(self, ids=None, where=None, include=None, limit=None, offset=0):
+        """Paged ``get`` (#23426): a ``where`` read without ``limit`` is refused; rows are sliced by offset/limit."""
         if self.fail_on_get:
             raise RuntimeError("store unavailable")
         if ids is not None:
             return {"metadatas": [self.records[i] for i in ids if i in self.records]}
+        assert limit is not None, "unbounded collection.get"
         matched = [(k, m) for k, m in self.records.items() if _where_matches(m, where)]
+        matched = matched[offset : offset + limit]
         return {"ids": [k for k, _ in matched], "metadatas": [m for _, m in matched]}
 
 

@@ -66,12 +66,17 @@ class _FakeCollection:
         for rid in ids:
             self._records.pop(rid, None)
 
-    def get(self, where: dict | None = None, include: list[str] | None = None, ids: list[str] | None = None) -> dict:
-        matched = [
-            (nid, meta)
-            for nid, meta in self._records.items()
-            if _fake_where_matches(meta, where) and (ids is None or nid in ids)
-        ]
+    def get(
+        self,
+        where: dict | None = None,
+        include: list[str] | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> dict:
+        """``limit``/``offset`` page the matches like the real collection (#23426: every read is paged)."""
+        matched = [(nid, meta) for nid, meta in self._records.items() if _fake_where_matches(meta, where)]
+        lo = offset or 0
+        matched = matched[lo : lo + limit] if limit is not None else matched[lo:]
         return {"ids": [nid for nid, _ in matched], "metadatas": [meta for _, meta in matched]}
 
 
