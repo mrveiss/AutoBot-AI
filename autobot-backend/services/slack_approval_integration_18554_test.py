@@ -110,3 +110,19 @@ async def test_success_closes_half_open_breaker(monkeypatch):
         client.fail = False
         assert await manager.store_approval_thread("n", "w", "C1") is not None
     assert manager._breaker.state == CircuitState.CLOSED
+
+
+@pytest.mark.asyncio
+async def test_failure_in_half_open_reopens_at_once_and_next_call_skips_redis():
+    """Pins the intended change from the hand-rolled breaker: one failed probe reopens."""
+    client = _FakeRedis(fail=True)
+    manager = SlackApprovalManager()
+    with _patch_client(client) as getter:
+        for _ in range(mod._BREAKER_FAILURE_THRESHOLD):
+            await manager.store_approval_thread("n", "w", "C1")
+        manager._breaker.last_failure_time -= mod._BREAKER_RECOVERY_TIMEOUT_S + 1
+        assert await manager.store_approval_thread("n", "w", "C1") is None  # the probe fails
+        assert manager._breaker.state == CircuitState.OPEN
+        calls = getter.await_count
+        assert await manager.store_approval_thread("n", "w", "C1") is None
+        assert getter.await_count == calls  # reopened without needing 3 more failures
