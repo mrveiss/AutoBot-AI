@@ -346,8 +346,30 @@ def test_unpin_keeps_a_pin_whose_computed_floor_is_zero_or_less_19676(monkeypatc
     assert repin._unpin(reach) is None, "a computed floor of zero keeps the pin"
     assert found == ["new-guard"], "the source was found, so the pin was kept by the <=0 check alone"
     assert guard.read_text(encoding="utf-8") == text
-    monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 4)
-    assert repin._unpin(reach).startswith("UNPIN new-guard"), "one more at the base and the same file is unpinned"
+    monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 12)
+    assert repin._unpin(reach).startswith("UNPIN new-guard"), "a computed floor of 9 reaches the pin of 9"
+    assert "floor=" not in guard.read_text(encoding="utf-8")
+
+
+def test_unpin_keeps_a_pin_above_the_computed_floor_and_unpins_at_or_above_it_23582(monkeypatch, tmp_path) -> None:
+    from repo_tests import _reach_base
+    from repo_tests._reach import Reach
+
+    guard = tmp_path / "repo_tests" / "g_test.py"
+    guard.parent.mkdir()
+    text = "X = declare(\n    'p',\n    what='x',\n    floor=34,\n    growth=20,\n)\n"
+    guard.write_text(text, encoding="utf-8")
+    reach = Reach(name="p", discover=lambda _r: [], pinned_floor=34, what="x", growth=20)
+    monkeypatch.setattr(repin, "_ROOT", tmp_path)
+    monkeypatch.setattr(repin, "_source_file", lambda _r: guard)
+    monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 34)  # computed 14 < pin 34
+    assert repin._unpin(reach) is None, "unpinning would lower the floor from 34 to 14"
+    assert guard.read_text(encoding="utf-8") == text
+    monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 54)  # computed 34 == pin
+    assert repin._unpin(reach).startswith("UNPIN p"), "a computed floor equal to the pin unpins"
+    guard.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(_reach_base, "base_population", lambda _reach: 60)  # computed 40 > pin
+    assert repin._unpin(reach).startswith("UNPIN p"), "a computed floor above the pin unpins"
     assert "floor=" not in guard.read_text(encoding="utf-8")
 
 

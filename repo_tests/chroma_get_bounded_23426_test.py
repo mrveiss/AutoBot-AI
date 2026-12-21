@@ -59,6 +59,7 @@ def _discover(root: Path) -> list[str]:
 GET_SITES = declare(
     "chroma-get-bounded-23426",
     discover=_discover,
+    floor=34,
     growth=20,
     what="production Chroma collection .get call sites (path:line, #23426)",
 )
