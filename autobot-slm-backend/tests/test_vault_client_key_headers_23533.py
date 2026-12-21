@@ -4,18 +4,13 @@
 # Author: mrveiss
 """The REAL vault client sends the internal key through the one reader, per call, and fails closed (#23533)."""
 
-import sys
-from pathlib import Path
-
 import pytest
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_internal_api_key_source_20750 import _load_vault_client  # noqa: E402  (the one loader, #20750)
+from _vault_client_loader import load_vault_client
 
 
 @pytest.fixture
 def vc(monkeypatch):
-    module = _load_vault_client()
+    module = load_vault_client()
     monkeypatch.setattr(module, "sign_request", lambda *args: {"X-Service-Signature": "hmac"})
     monkeypatch.setattr(module, "_SERVICE_KEY", "")
     return module
