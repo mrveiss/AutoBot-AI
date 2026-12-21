@@ -347,7 +347,7 @@ async def test_index_code_indexes_the_sources_own_checkout_stamped_with_its_id(t
         response = await index_code({"source_id": "src-a", "force": True}, {"username": "admin"})
 
     assert response["status"] == "queued" and response["task_id"]
-    started.assert_called_once_with(response["task_id"], "src-a", str(checkout), True)
+    started.assert_called_once_with(response["task_id"], "src-a", str(checkout), True, "route")
 
 
 @requires_tree_sitter

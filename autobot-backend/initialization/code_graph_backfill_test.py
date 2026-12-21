@@ -57,11 +57,8 @@ async def test_backfill_indexes_only_the_missing_source(registry, tmp_path):
     ):
         assert await backfill.backfill_code_graphs() == 1
     task_id, source_id, root, force = run.await_args.args
-    assert (source_id, root, force) == (
-        "missing",
-        str(tmp_path / "b"),
-        True,
-    )  # incomplete graph: hashes are not trusted
+    assert (source_id, root, force) == ("missing", str(tmp_path / "b"), False)  # #23514: never a forced re-embed
+    assert run.await_args.kwargs == {"trigger": "backfill"}
     create.assert_awaited_once_with(
         task_id
     )  # the claim's id is the status row's id, so an attaching caller can follow it
@@ -142,7 +139,8 @@ async def test_a_build_that_lost_its_claim_does_not_abort_the_backfill(tmp_path)
     sources = [_source("lost", tmp_path / "a"), _source("next", tmp_path / "b")]
     started = asyncio.Event()
 
-    async def run(_task_id, source_id, _root, _force):
+    async def run(_task_id, source_id, _root, _force, *, trigger):
+        assert trigger == "backfill"
         if source_id == "lost":
             started.set()
             await asyncio.Event().wait()  # until the keepalive cancels it
@@ -169,7 +167,8 @@ async def test_a_shutdown_cancellation_still_propagates_out_of_the_backfill(tmp_
     (tmp_path / "a").mkdir()
     started = asyncio.Event()
 
-    async def run(*_args):
+    async def run(*_args, trigger):
+        assert trigger == "backfill"
         started.set()
         await asyncio.Event().wait()
 
@@ -187,3 +186,22 @@ async def test_a_shutdown_cancellation_still_propagates_out_of_the_backfill(tmp_
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, 5)
+
+
+@pytest.mark.asyncio
+async def test_a_failing_source_is_logged_at_error_with_its_traceback(tmp_path, caplog):
+    """A broken call (here a signature mismatch) reads as an error with its cause, not a one-line warning."""
+    for name in ("bad", "good"):
+        (tmp_path / name).mkdir()
+    sources = [_source("bad", tmp_path / "bad"), _source("good", tmp_path / "good")]
+    run = AsyncMock(side_effect=[TypeError("unexpected keyword argument 'trigger'"), True])
+    with (
+        patch("api.codebase_analytics.source_storage.list_sources", AsyncMock(return_value=sources)),
+        patch("api.codebase_analytics.code_graph_queries.graphed_source_ids", AsyncMock(return_value=set())),
+        patch("api.knowledge_code_indexing.create_index_task", AsyncMock()),
+        patch("api.knowledge_code_indexing.run_code_index", run),
+        caplog.at_level("ERROR", logger=backfill.logger.name),
+    ):
+        assert await backfill.backfill_code_graphs() == 1  # "good" still built
+    [record] = [r for r in caplog.records if "failed for source bad" in r.getMessage()]
+    assert record.levelname == "ERROR" and record.exc_info and record.exc_info[0] is TypeError
