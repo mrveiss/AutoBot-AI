@@ -12,11 +12,12 @@ import json
 import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
+from autobot_shared.settings_version import compute_settings_version, publish_version, require_current_row_version
 from models.database import Node, NodeConfig
 from models.schemas import (
     NodeConfigBulkResponse,
@@ -33,6 +34,32 @@ router = APIRouter(prefix="/config", tags=["configuration"])
 
 # Router for node-specific config (added to nodes router separately)
 node_config_router = APIRouter(tags=["node-configuration"])
+
+
+def _config_version(config: NodeConfig) -> str:
+    """The version token of one config row: a hash of everything a write can change (#18493)."""
+    return compute_settings_version(
+        {
+            "node_id": config.node_id,
+            "config_key": config.config_key,
+            "config_value": config.config_value,
+            "value_type": config.value_type,
+        }
+    )
+
+
+def _config_response(config: NodeConfig) -> NodeConfigResponse:
+    """The API shape of one config row; a row with no node is a global default."""
+    return NodeConfigResponse(
+        id=config.id,
+        node_id=config.node_id,
+        config_key=config.config_key,
+        config_value=config.config_value,
+        value_type=config.value_type,
+        is_global=config.node_id is None,
+        created_at=config.created_at,
+        updated_at=config.updated_at,
+    )
 
 
 def _cast_config_value(value: str | None, value_type: str):
@@ -114,8 +141,9 @@ async def get_global_default(
     key: str,
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(get_current_user)],
+    response: Response,
 ) -> NodeConfigResponse:
-    """Get a specific global default configuration."""
+    """Get a specific global default configuration; its version is the ``ETag`` (#18493)."""
     result = await db.execute(
         select(NodeConfig).where(
             NodeConfig.node_id.is_(None),
@@ -130,16 +158,8 @@ async def get_global_default(
             detail=f"Global config '{key}' not found",
         )
 
-    return NodeConfigResponse(
-        id=config.id,
-        node_id=None,
-        config_key=config.config_key,
-        config_value=config.config_value,
-        value_type=config.value_type,
-        is_global=True,
-        created_at=config.created_at,
-        updated_at=config.updated_at,
-    )
+    publish_version(response, _config_version(config))
+    return _config_response(config)
 
 
 @router.put("/defaults/{key}")
@@ -148,8 +168,10 @@ async def set_global_default(
     request: NodeConfigSetRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(get_current_user)],
+    http_request: Request,
+    response: Response,
 ) -> NodeConfigResponse:
-    """Set a global default configuration."""
+    """Set a global default configuration; a stale ``If-Match`` is a 409 that changes nothing (#18493)."""
     result = await db.execute(
         select(NodeConfig).where(
             NodeConfig.node_id.is_(None),
@@ -159,6 +181,7 @@ async def set_global_default(
     config = result.scalar_one_or_none()
 
     if config:
+        await require_current_row_version(db, config, http_request, _config_version)
         config.config_value = request.value
         config.value_type = request.value_type
         config.updated_at = datetime.now(timezone.utc)
@@ -176,16 +199,8 @@ async def set_global_default(
 
     logger.info("Global config '%s' set", key)
 
-    return NodeConfigResponse(
-        id=config.id,
-        node_id=None,
-        config_key=config.config_key,
-        config_value=config.config_value,
-        value_type=config.value_type,
-        is_global=True,
-        created_at=config.created_at,
-        updated_at=config.updated_at,
-    )
+    publish_version(response, _config_version(config))
+    return _config_response(config)
 
 
 @router.delete("/defaults/{key}")
@@ -268,8 +283,13 @@ async def get_node_config_key(
     key: str,
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(get_current_user)],
+    response: Response,
 ) -> NodeConfigResponse:
-    """Get a specific config for a node (with fallback to global)."""
+    """Get a specific config for a node (with fallback to global).
+
+    A node's own row carries its version as ``ETag``; a global fallback does not, since a write
+    to the node would not be a write to that row (#18493).
+    """
     node_result = await db.execute(select(Node).where(Node.node_id == node_id))
     if not node_result.scalar_one_or_none():
         raise HTTPException(
@@ -285,16 +305,9 @@ async def get_node_config_key(
             detail=f"Config '{key}' not found for node or globally",
         )
 
-    return NodeConfigResponse(
-        id=config.id,
-        node_id=config.node_id,
-        config_key=config.config_key,
-        config_value=config.config_value,
-        value_type=config.value_type,
-        is_global=config.node_id is None,
-        created_at=config.created_at,
-        updated_at=config.updated_at,
-    )
+    if config.node_id == node_id:
+        publish_version(response, _config_version(config))
+    return _config_response(config)
 
 
 @node_config_router.put("/{node_id}/config/{key}")
@@ -304,8 +317,10 @@ async def set_node_config_key(
     request: NodeConfigSetRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(get_current_user)],
+    http_request: Request,
+    response: Response,
 ) -> NodeConfigResponse:
-    """Set a config for a specific node."""
+    """Set a config for a specific node; a stale ``If-Match`` is a 409 that changes nothing (#18493)."""
     node_result = await db.execute(select(Node).where(Node.node_id == node_id))
     if not node_result.scalar_one_or_none():
         raise HTTPException(
@@ -322,6 +337,7 @@ async def set_node_config_key(
     config = result.scalar_one_or_none()
 
     if config:
+        await require_current_row_version(db, config, http_request, _config_version)
         config.config_value = request.value
         config.value_type = request.value_type
         config.updated_at = datetime.now(timezone.utc)
@@ -339,16 +355,8 @@ async def set_node_config_key(
 
     logger.info("Node %s config '%s' set", node_id, key)
 
-    return NodeConfigResponse(
-        id=config.id,
-        node_id=config.node_id,
-        config_key=config.config_key,
-        config_value=config.config_value,
-        value_type=config.value_type,
-        is_global=False,
-        created_at=config.created_at,
-        updated_at=config.updated_at,
-    )
+    publish_version(response, _config_version(config))
+    return _config_response(config)
 
 
 @node_config_router.delete("/{node_id}/config/{key}")

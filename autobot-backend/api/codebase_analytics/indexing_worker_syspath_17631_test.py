@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.helpers._fresh_interpreter import interpreter_loader_env
+
 _WORKER = Path(__file__).parent / "indexing_worker.py"
 _BACKEND_ROOT = Path(__file__).parent.parent.parent
 _SHARED_ROOT = _BACKEND_ROOT.parent / "autobot_shared"
@@ -73,7 +75,7 @@ def _run_preamble(extra_pythonpath: str) -> dict:
         capture_output=True,
         text=True,
         cwd=str(_BACKEND_ROOT),
-        env={"PYTHONPATH": env_path, "PATH": "/usr/bin:/bin"},
+        env={"PYTHONPATH": env_path, "PATH": "/usr/bin:/bin", **interpreter_loader_env()},
         timeout=60,
         check=False,
     )

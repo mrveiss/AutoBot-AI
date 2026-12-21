@@ -29,7 +29,7 @@ from protocols.agent_channels import (
     ChannelOwnerCollisionError,
     DirectCommunicationChannel,
     RedisCommunicationChannel,
-    inbox_key,
+    queue_key,
 )
 from protocols.agent_communication import (
     AgentCommunicationManager,
@@ -219,8 +219,8 @@ async def test_a_flood_never_runs_more_handlers_than_the_bound_and_a_reply_is_ne
 
 
 @pytest.mark.asyncio
-async def test_an_inbox_is_capped_dropping_the_oldest_and_expires(redis_server, monkeypatch):
-    """66's review of #17001: rpush had no LTRIM, and the expire branch never ran."""
+async def test_an_inbox_is_capped_dropping_the_newest_of_equal_priority_and_expires(redis_server, monkeypatch):
+    """66's review of #17001: the inbox had no cap, and the expire branch never ran (#23266: a sorted set now)."""
     monkeypatch.setattr(agent_channels, "INBOX_MAX_LENGTH", 3)
     redis_server.zadd(REGISTERED_KEY, {"agent_x": _server_now(redis_server)})
     sender = RedisCommunicationChannel("sender")
@@ -230,10 +230,11 @@ async def test_an_inbox_is_capped_dropping_the_oldest_and_expires(redis_server, 
         assert await sender.send(_to("agent_x", n=n))
 
     kept = [
-        StandardMessage.from_json(raw).payload.content["n"] for raw in redis_server.lrange(inbox_key("agent_x"), 0, -1)
+        StandardMessage.from_json(raw.partition("|")[2]).payload.content["n"]
+        for raw in redis_server.zrange(queue_key("agent_x"), 0, -1)
     ]
-    assert kept == [2, 3, 4]
-    assert redis_server.ttl(inbox_key("agent_x")) > 0
+    assert kept == [0, 1, 2]
+    assert redis_server.ttl(queue_key("agent_x")) > 0
 
 
 @pytest.mark.asyncio
@@ -364,6 +365,7 @@ async def test_a_dropped_request_is_answered_with_an_error_at_once(redis_server,
         reply = await a.send_request(_to("agent_b"), timeout=5)
 
         assert reply is not None and reply.payload.content == {"error": "Agent overloaded", "error_type": "Overloaded"}
+        assert reply.header.message_type == MessageType.ERROR  # #23261: the requester can tell an error from a result
         assert asyncio.get_running_loop().time() - started < 2, "the requester waited instead of hearing no"
     finally:
         release.set()

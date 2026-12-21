@@ -229,6 +229,9 @@ MUST_STAY_VISIBLE = {
         "tls_key_path",
         "tls_cert_path",
         "service_key_file",
+        # AUTOBOT_JWT_SECRET_FILE (#19368): the PATH of a mounted secret file, read once at load; the secret it holds
+        # lands in jwt_secret, which is masked. Like service_key_file, the path names a location, not key material.
+        "jwt_secret_file",
         "chromadb_path",
         "db_path",
         "llm_key_rotation_grace_secs",

@@ -148,8 +148,6 @@ from api.schemas_terminal import (
     TerminalSystemStatusResponse,
 )
 from api.system_health import ComponentHealth, register_health_probe
-
-# Import handler classes (extracted from this file - Issue #210)
 from api.terminal_handlers import TerminalWebSocket, session_manager
 
 # SSH terminal support lives in api/terminal_ssh.py (#14959). The stub handler,
@@ -167,6 +165,9 @@ from api.terminal_ssh import (
 
 # Tool management router, extracted from this file (#185).
 from api.terminal_tools import router as tools_router
+
+# Import handler classes (extracted from this file - Issue #210)
+from api.terminal_workspace import require_terminal_chat_owner, terminal_principal
 
 # Import models from dedicated module (Issue #185 - split oversized files)
 # Response schemas for OpenAPI documentation and response validation
@@ -214,6 +215,7 @@ admin_router.include_router(tools_router, prefix="/terminal")
 )
 async def create_terminal_session(
     request: TerminalSessionRequest,
+    http_request: Request,
     current_user: dict = Depends(get_current_user),
 ):
     """Create a new terminal session with enhanced security options.
@@ -229,10 +231,13 @@ async def create_terminal_session(
     # which is display metadata only. build_owner_metadata is the one builder
     # every ownership-stamping path uses (security/session_ownership.py).
     owner = build_owner_metadata(current_user).get("owner")
+    await require_terminal_chat_owner(http_request, request.conversation_id, owner)
     session_config = {
         "session_id": session_id,
         "user_id": request.user_id,
         "owner": owner,
+        "org_id": current_user.get("org_id"),  # the authenticated principal's ids, for a terminal with no chat (#23105)
+        "principal_id": build_owner_metadata(current_user).get("user_id"),
         "conversation_id": (request.conversation_id),  # For linking chat to terminal logging
         "chat_id": request.chat_id,  # For chat-scoped SSH keys (Issue #211)
         "security_level": request.security_level,
@@ -666,7 +671,7 @@ async def get_terminal_command_history(
         }
 
     # Get command history from active terminal
-    history = session_manager.get_command_history(session_id)
+    history = await session_manager.get_command_history(session_id)
 
     return {
         "session_id": session_id,
@@ -748,14 +753,7 @@ async def _init_terminal_handler(
     manager. Callers must resolve `config` via _lookup_terminal_session first
     -- this never defaults a security level for a session that does not
     exist, only for a known field missing on a real config.
-
-    Args:
-        websocket: Active WebSocket connection
-        session_id: Session identifier
-        config: Validated session config (existence + ownership already checked)
-
-    Returns:
-        Started TerminalWebSocket instance
+    Returns the started TerminalWebSocket; ``config`` is already validated (existence + ownership).
     """
     security_level = SecurityLevel(config.get("security_level", SecurityLevel.STANDARD.value))
     conversation_id = config.get("conversation_id")
@@ -769,7 +767,9 @@ async def _init_terminal_handler(
     except Exception as e:
         logger.warning("Could not get Redis client for terminal logging: %s", e)
 
-    terminal = TerminalWebSocket(websocket, session_id, security_level, conversation_id, redis_client)
+    terminal = TerminalWebSocket(
+        websocket, session_id, security_level, conversation_id, redis_client, **terminal_principal(config)
+    )
     session_manager.add_connection(session_id, terminal)
     await terminal.start()
     return terminal

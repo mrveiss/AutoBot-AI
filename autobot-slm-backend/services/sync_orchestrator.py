@@ -20,12 +20,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
+from autobot_shared.subprocess_reap import kill_and_reap
 from models.database import Node, NodeCodeSource, NodeRole, Role, RoleStatus
 from services.database import db_service
 from services.deploy_artifacts import RSYNC_NEVER_WORLD_WRITABLE, rsync_artifact_excludes
 from services.pending_role_provisioning import provisioner_holds
 from services.post_sync_timeouts import POST_SYNC_TIMEOUT_S
-from services.process_group import kill_process_group
+from services.process_group import KILL_GRACE_S
 from services.ssh_utils import _ssh_key_usable, ssh_destination_args, ssh_remote_path
 
 logger = logging.getLogger(__name__)
@@ -39,8 +41,8 @@ class SyncNodeContext:
 
     def __init__(self):
         self.node_ip: str = ""
-        self.node_user: str = "autobot"
-        self.node_port: int = 22
+        self.node_user: str = effective_ssh_user()
+        self.node_port: int = effective_ssh_port()
         self.source_paths: list = []
         self.target_path: str = ""
         self.post_sync_cmd: str | None = None
@@ -92,8 +94,8 @@ class SyncOrchestrator:
 
             ctx = SyncNodeContext()
             ctx.node_ip = node.ip_address
-            ctx.node_user = node.ssh_user or "autobot"
-            ctx.node_port = node.ssh_port or 22
+            ctx.node_user = effective_ssh_user(node.ssh_user)
+            ctx.node_port = effective_ssh_port(node.ssh_port)
             ctx.source_paths = role.source_paths
             ctx.target_path = role.target_path
             ctx.post_sync_cmd = role.post_sync_cmd
@@ -258,7 +260,7 @@ class SyncOrchestrator:
         # Return node info
         node_info = {
             "node_ip": node.ip_address,
-            "node_user": node.ssh_user or "autobot",
+            "node_user": effective_ssh_user(node.ssh_user),
             "repo_path": source.repo_path,
             "branch": source.branch,
             "commit": source.last_known_commit or "latest",
@@ -461,7 +463,7 @@ class SyncOrchestrator:
         try:
             await asyncio.wait_for(proc.communicate(), timeout=BRANCH_CHECKOUT_TIMEOUT_S)
         except asyncio.TimeoutError:
-            await kill_process_group(proc)
+            await kill_and_reap(proc, process_group=True, terminate_first=True, bounded=True, grace=KILL_GRACE_S)
             raise
 
     async def _get_local_git_commit(self, repo_path: str) -> str | None:

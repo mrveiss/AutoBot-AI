@@ -11,7 +11,7 @@ on the workflow's ``_persist_workflow_messages``.
 
 Every LLM chunk that workflow emits is stamped ``metadata.streaming = True`` by
 ``StreamingMessage.to_workflow_message`` and is therefore dropped by both
-accumulators (``graph._run_llm_iteration`` and
+accumulators (``graph._run_llm_iteration_plan`` and
 ``ChatWorkflowManager._collect_llm_iteration_response``), whose comments state the
 complete reply "is persisted in _persist_workflow_messages". It was not: the
 ``llm_response`` argument was accepted and ignored, so a plain conversational turn
@@ -23,6 +23,7 @@ after a streamed reply — not merely that a write was attempted.
 
 from types import SimpleNamespace
 from typing import Any, Dict, List
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -92,26 +93,32 @@ class TestStreamingDropsEveryChunk:
 
     @pytest.mark.asyncio
     async def test_graph_iteration_accumulates_nothing_from_a_streamed_reply(self, monkeypatch):
-        """``graph._run_llm_iteration`` returns an EMPTY message list for a streamed turn."""
+        """``graph._run_llm_iteration_plan`` returns an EMPTY message list for a streamed turn."""
         from chat_workflow import graph as graph_mod
 
         monkeypatch.setattr("autobot_shared.http_client.get_http_client", lambda: object())
 
         streaming_msg = StreamingMessage(type="response")
+        streaming_msg.set_metadata("display_type", "response")  # as the manager's stream sets it (#650)
 
         class _FakeManager:
-            async def _run_continuation_loop_iteration(self, _client, _prompt, _iteration, _ctx):
+            async def _run_llm_iteration_plan_only(self, _client, _prompt, _iteration, _ctx):
                 for chunk in ("Hello! ", "I'm AutoBot. ", "How can I help you today?"):
                     streaming_msg.stream(chunk)
                     yield streaming_msg.to_workflow_message()
-                yield (REPLY, False)
+                yield (REPLY, [], False)
 
         ctx = _turn_ctx()
-        messages, llm_response, should_continue = await graph_mod._run_llm_iteration(_FakeManager(), ctx, 1, [], None)
+        messages, llm_response, tool_calls, should_stop = await graph_mod._run_llm_iteration_plan(
+            _FakeManager(), ctx, 1, [], None
+        )
 
-        assert messages == []  # every chunk dropped — nothing left to persist
+        # every chunk dropped; only the empty identity marker (#23204) is kept for the stored reply
+        assert [m["type"] for m in messages] == ["segment_complete"]
+        marker_meta = messages[0]["metadata"]
+        assert messages[0]["content"] == "" and REPLY not in str(marker_meta)  # identity only, no text
         assert llm_response == REPLY  # the complete reply IS known here
-        assert should_continue is False
+        assert tool_calls == [] and should_stop is False
 
 
 class TestStreamedReplyIsReadableAfterReload:
@@ -138,13 +145,13 @@ class TestStreamedReplyIsReadableAfterReload:
         streaming_msg = StreamingMessage(type="response")
 
         class _FakeManager:
-            async def _run_continuation_loop_iteration(self, _client, _prompt, _iteration, _ctx):
+            async def _run_llm_iteration_plan_only(self, _client, _prompt, _iteration, _ctx):
                 for chunk in ("Hello! ", "I'm AutoBot. ", "How can I help you today?"):
                     streaming_msg.stream(chunk)
                     yield streaming_msg.to_workflow_message()
-                yield (REPLY, False)
+                yield (REPLY, [], False)
 
-        messages, llm_response, _ = await graph_mod._run_llm_iteration(_FakeManager(), _turn_ctx(), 1, [], None)
+        messages, llm_response, *_ = await graph_mod._run_llm_iteration_plan(_FakeManager(), _turn_ctx(), 1, [], None)
         wf_messages = [
             WorkflowMessage(
                 type=m.get("type", "response"), content=m.get("content", ""), metadata=m.get("metadata") or {}
@@ -214,7 +221,7 @@ class TestStreamedReplyIsReadableAfterReload:
 
     @pytest.mark.asyncio
     async def test_graph_path_tags_and_dedupes_via_process_tool_results(self, store, monkeypatch):
-        """Review F4: drives the REAL _process_tool_results -> graph._run_llm_iteration
+        """Review F4: drives the REAL _process_tool_results -> the inline accumulation
         -> _persist_workflow_messages — not a hand-tagged ``SimpleNamespace`` fixture.
 
         Only the innermost LLM-call (``_process_single_llm_iteration``) and
@@ -256,7 +263,12 @@ class TestStreamedReplyIsReadableAfterReload:
             initial_prompt="What is the uptime?",
         )
 
-        messages, llm_response, should_continue = await graph_mod._run_llm_iteration(manager, ctx, 1, [], None)
+        messages, llm_response, should_continue = [], None, False
+        async for item in manager._run_continuation_loop_iteration(None, "p", 1, ctx):  # the inline accumulator
+            if isinstance(item, tuple) and len(item) == 2:
+                llm_response, should_continue = item
+            else:
+                messages.append(item.to_dict() if hasattr(item, "to_dict") else item)
         assert should_continue is False
 
         wf_messages = graph_mod._build_workflow_messages_from_state({"workflow_messages": messages})
@@ -375,3 +387,76 @@ class TestFinalReplyCarriesModelAndCitations:
         persisted = await store.load_session(SESSION_ID)
         # No retrieval and no tool step fed the answer, so the one honest source is the model (#21976)
         assert [s["type"] for s in _assistant_turns(persisted)[0]["sources"]] == ["llm_training"]
+
+
+SECOND_SEGMENT = "Let me know if you need anything else."
+
+
+def _segment_manager(segments, lightweight=False):
+    """A fake manager whose plan pass streams each of *segments* as its own reply message (own streamed id)."""
+
+    class _FakeManager:
+        async def _run_llm_iteration_plan_only(self, _client, _prompt, _iteration, _ctx):
+            for text in segments:
+                streaming_msg = StreamingMessage(type="response")
+                streaming_msg.set_metadata("display_type", "response")  # as the manager's stream sets it (#650)
+                streaming_msg.stream(text)
+                chunk = streaming_msg.to_workflow_message()
+                chunk.metadata["lightweight_mode_used"] = lightweight
+                yield chunk
+            yield (" ".join(segments), [], False)
+
+    return _FakeManager()
+
+
+async def _persisted_turn(store, monkeypatch, segments, lightweight=False):
+    """Run the plan pass, then the graph's ``persist_conversation`` node; (streamed, sent-back copies, stored)."""
+    from chat_workflow import graph as graph_mod
+
+    monkeypatch.setattr("autobot_shared.http_client.get_http_client", lambda: object())
+    streamed: List[Dict[str, Any]] = []
+    messages, llm_response, *_ = await graph_mod._run_llm_iteration_plan(
+        _segment_manager(segments, lightweight), _turn_ctx(), 1, [], streamed.append
+    )
+    manager = _manager()
+    manager.get_or_create_session = AsyncMock()
+    manager._persist_conversation = AsyncMock()
+    passthrough = AsyncMock(side_effect=lambda text, _sid: text)
+    monkeypatch.setattr(graph_mod, "_emit_before_response_send_safe", passthrough)
+    monkeypatch.setattr(graph_mod, "_emit_after_response_send_safe", AsyncMock())
+    monkeypatch.setattr("chat_workflow.llm_handler._emit_loop_complete", AsyncMock())
+    state = {
+        "session_id": SESSION_ID,
+        "user_message": "hi",
+        "workflow_messages": messages,
+        "all_llm_responses": [llm_response],
+        "iteration_count": 1,
+    }
+    sent: List[Any] = []
+    await graph_mod.persist_conversation(state, {"configurable": {"manager": manager, "stream_callback": sent.append}})
+    return streamed, sent, _assistant_turns(await store.load_session(SESSION_ID))
+
+
+class TestPlanPathStoresReplyUnderStreamedId:
+    """#23204: the stored reply and the proof copy sent back carry the streamed message_id (no second bubble)."""
+
+    @pytest.mark.asyncio
+    async def test_streamed_id_equals_stored_id_and_proof_copy_id(self, store, monkeypatch):
+        streamed, sent, stored = await _persisted_turn(store, monkeypatch, [REPLY], lightweight=True)
+
+        streamed_id = streamed[0]["metadata"]["message_id"]
+        assert all(m["type"] != "segment_complete" for m in streamed)  # the marker is stored, never streamed
+        assert [m["id"] for m in stored] == [streamed_id]  # (a) the stored id is the streamed id
+        assert stored[0]["metadata"]["lightweight_mode_used"] is True  # the badge survives a reload
+        assert len(sent) == 1  # (b) the one copy sent back carries the same id and flag
+        assert sent[0].id == streamed_id and sent[0].metadata["message_id"] == streamed_id
+        assert sent[0].metadata["lightweight_mode_used"] is True
+
+    @pytest.mark.asyncio
+    async def test_two_segments_store_under_the_last_streamed_id(self, store, monkeypatch):
+        streamed, sent, stored = await _persisted_turn(store, monkeypatch, [REPLY, SECOND_SEGMENT])
+
+        ids = [m["metadata"]["message_id"] for m in streamed]
+        assert len(set(ids)) == 2
+        assert [m["id"] for m in stored] == [ids[-1]]  # the persisted reply takes the LAST segment's identity
+        assert sent[0].id == ids[-1]

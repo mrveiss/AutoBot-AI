@@ -50,9 +50,11 @@ from services.claude_md_reindex_action import register_claude_md_reindex_action
 from services.conversation_file_cleanup_action import register_conversation_file_cleanup_action
 from services.kb_collection_delete_action import register_collection_delete_actions
 from services.knowledge.collection_space_stamp_action import register_stamp_action
+from services.log_env_override_purge_action import register_log_env_override_purge_action
 from services.project_backfill_action import register_project_backfill_action
 from services.source_run_record_cleanup_action import register_source_run_record_cleanup_action
 from services.workflow_automation.step_approval_gate import register_workflow_step_resume
+from user_management.legacy_email_rewrite_action import register_legacy_email_rewrite_action
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -64,6 +66,8 @@ register_conversation_file_cleanup_action()  # approving a pending file cleanup 
 register_source_run_record_cleanup_action()  # same, for a deleted source's run record (#21417)
 register_claude_md_reindex_action()  # #21383: approving the CLAUDE.md chunk deletion after a restart needs its handler
 register_collection_delete_actions()  # #21383: approving a collection delete after a restart needs its handlers
+register_legacy_email_rewrite_action()  # #18395: approving the legacy email rewrite after a restart needs its handler
+register_log_env_override_purge_action()  # #23456: approving the log purge after a restart needs its handler
 register_workflow_step_resume()  # #20917: a person's approval is what releases a waiting workflow step
 
 

@@ -24,6 +24,30 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "Configs and generators that proxy a public /api location: a small set, so a share of any file count "
         "means nothing.",
     ),
+    "ci-sidepiece-every-job-workflows": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflow files are a subset of tracked YAML; compose, ansible and filter files grow at their "
+        "own rate, so a share of all YAML would sink with nothing wrong.",
+    ),
+    "ci-trusted-sidepiece-all-workflows": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflow files are a subset of tracked YAML (#22975); compose, ansible and filter files grow at "
+        "their own rate, so a share of all YAML would sink with nothing wrong.",
+    ),
+    "ci-sparse-checkout-cone-mode": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflows plus composite actions are a subset of tracked YAML (#22975); the rest grows at its own "
+        "rate, so a share of all YAML would sink with nothing wrong.",
+    ),
+    "ci-pool-setup-action-builtin-cache": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Workflows and composites that carry a setup-node or setup-python cache are a subset of tracked "
+        "YAML (#22975); the rest grows at its own rate, so a share of all YAML would sink with nothing wrong.",
+    ),
     "ci-requirements-one-install-workflows": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -59,6 +83,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "Tracked code, config and env files by extension, minus docs/ and changelog/; the Markdown and "
         "asset share grows at its own rate, so a share of all tracked files would sink with nothing wrong.",
     ),
+    "ssh-default-port-single-home-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Python, TypeScript and Vue sources under four trees (#22391); a subset of tracked files, and every new "
+        "module grows it while the rest of the tree grows at its own rate.",
+    ),
     "brand-mark-announcer-scan": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -81,10 +111,15 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "One test directory's Python, against all tracked Python; the rest of the suite grows at its own rate.",
     ),
+    "migration-gate-module-import-sweep": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "One production directory's Python, against all tracked Python; the rest of the tree grows at its own rate.",
+    ),
     "container-hardening-inline": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
-        "Non-test source is a subset of tracked .py under two roots; the test-file share drifts.",
+        "Non-test source is a subset of tracked .py under seven roots; the test-file share drifts.",
     ),
     "credential-field-name-only-callers": (
         ABSOLUTE,
@@ -200,6 +235,11 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Non-test knowledge_*.py route modules are a subset of tracked api files; the test-file share drifts.",
     ),
+    "exception-text-to-client-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test source is a subset of tracked .py under one root; the test-file share drifts.",
+    ),
     "extraction-registry-sweep": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -275,6 +315,11 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "SUBSET_DRIFTS",
         "Both GUIs' .ts/.vue source, excluding tests, generated types and locales, against all tracked frontend.",
     ),
+    "frontend-hook-returns-mock-scan": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Both GUIs' test and spec files, against all tracked frontend source.",
+    ),
     "frontend-hand-rolled-spinner-scan": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
@@ -304,6 +349,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         ABSOLUTE,
         "SUBSET_DRIFTS",
         "Non-test source is a subset of tracked .py under three roots; the test-file share drifts.",
+    ),
+    "double-load-static-sources": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-test source is a subset of tracked .py under three roots (#22946); the test-file share drifts, so a "
+        "share of all tracked Python would sink as tests are added.",
     ),
     "import-hermeticity": (
         ABSOLUTE,
@@ -384,6 +435,12 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         ABSOLUTE,
         "FIXED_INVENTORY",
         "The requirements files and the root pyproject.toml: a small, deliberately enumerable set.",
+    ),
+    "locale-english-copies": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Non-English main-app locale files under one directory; a new language is a new file, "
+        "so no tracked count moves with it.",
     ),
     "kit-export-names-14908": (ABSOLUTE, "NOT_PATHS", "Names parsed out of the kit's index, not files."),
     "kit-shadow-ts-files-scanned-14908": (

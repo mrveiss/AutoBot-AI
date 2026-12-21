@@ -26,16 +26,14 @@ from api.websocket import ws_manager
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.role_group_ownership import split_node_role_rows, warn_stale_detected_roles, withhold_unowned_groups
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT, effective_ssh_user
 from config import settings
 from services.auth import get_current_user
 from services.database import db_service
 from services.inventory_builder import _DECLARED_ONLY_GROUPS, _declared_roles, groups_for_role_tokens
 from services.llm_placement import llm_infra_vars
 from services.playbook_executor import get_playbook_executor
-from services.provision_progress import (
-    PROVISION_STALE_SECONDS,
-    handle_provision_result,
-)
+from services.provision_progress import PROVISION_STALE_SECONDS, handle_provision_result
 from services.provision_progress import is_stale as _provision_is_stale
 from services.provision_progress import mark_progress as _mark_provision_progress
 from services.provision_progress import write_provision_log as _write_provision_log
@@ -336,12 +334,12 @@ def _build_host_entries(
     for node in db_nodes:
         host_vars: dict = {
             "ansible_host": node.ip_address,
-            "ansible_user": node.ssh_user or "autobot",
+            "ansible_user": effective_ssh_user(node.ssh_user),
             "slm_node_id": node.node_id,
         }
         if node.ip_address in local_ips:
             host_vars["ansible_connection"] = "local"
-        if node.ssh_port and node.ssh_port != 22:
+        if node.ssh_port and node.ssh_port != DEFAULT_SSH_PORT:
             host_vars["ansible_port"] = node.ssh_port
         # Issue #9283: Sanitize inventory name to avoid Ansible warnings
         raw_name = node.ansible_target  # #1814
@@ -758,7 +756,7 @@ async def _check_node_reachability(inventory_path: Path) -> dict[str, bool]:
             )
         ).expanduser()
     )
-    default_user = all_vars.get("ansible_user", "autobot")
+    default_user = all_vars.get("ansible_user", effective_ssh_user())
 
     hosts: dict[str, dict] = raw.get("all", {}).get("hosts", {})
     tasks = []

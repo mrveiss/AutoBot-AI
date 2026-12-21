@@ -13,9 +13,9 @@ const showToast = vi.fn()
 const saveUrl = vi.fn()
 const log = vi.fn()
 
-vi.mock('@/composables/useToast', () => ({ useToast: () => ({ showToast }) }))
 vi.mock('@autobot/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@autobot/ui')>()),
+  useToast: () => ({ showToast }),
   saveUrl: (...args: unknown[]) => saveUrl(...args),
 }))
 vi.mock('vue-i18n', async (importOriginal) => ({

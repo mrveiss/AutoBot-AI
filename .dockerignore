@@ -49,6 +49,16 @@ scripts/umbrella_label_drift.py
 # Same reasoning again: reads live issue bodies through the identical
 # GitHubApi transport, reports only, and has no runtime role (#15566).
 scripts/scope_box_artefact_drift.py
+# Wiki renderer: runs only in the wiki workflow on a CI runner (wiki.yml), never in an
+# image, and calls the docs generator that lives in the excluded pipeline-scripts tree
+# (#19674). Same fix as the tools above: keep the tool out of the image.
+scripts/ci/build_wiki.py
+# Test helper for the suite-evidence guards: it imports pipeline-scripts/suite_evidence.py and only pytest
+# loads it (#22975). Same fix as above: keep it out of the image.
+repo_tests/_suite_evidence_support.py
+# Sweep-only half of the double-load guard: named off pytest's collection patterns so only the
+# import-hermeticity-sweep workflow runs it, and it imports test files (#22946). Keep it out of the image.
+repo_tests/import_double_load_sweep.py
 
 # Documentation (not needed in containers)
 docs

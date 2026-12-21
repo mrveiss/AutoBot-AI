@@ -42,12 +42,9 @@ def test_set_active_provider_rejects_unknown():
         selection.set_active_asr_provider("not-a-provider")
 
 
-def test_list_available_reflects_configuration():
-    with patch.dict(os.environ, {}, clear=False):
-        os.environ.pop("DEEPGRAM_API_KEY", None)
-        os.environ.pop("ASSEMBLYAI_API_KEY", None)
-        os.environ["DEEPGRAM_API_KEY"] = "dg-key"
-        providers = {p["id"]: p for p in selection.list_available_providers()}
+def test_list_available_reflects_configuration(speech_vault):
+    speech_vault("DEEPGRAM_API_KEY", "dg-key")
+    providers = {p["id"]: p for p in selection.list_available_providers()}
     assert set(providers) == {"deepgram", "assemblyai", "google"}
     assert providers["deepgram"]["configured"] is True
     assert providers["assemblyai"]["configured"] is False
@@ -56,12 +53,12 @@ def test_list_available_reflects_configuration():
 
 def test_get_selected_none_when_unconfigured():
     with patch.dict(os.environ, {"TRANSCRIBER_ASR_PROVIDER": "deepgram"}, clear=False):
-        os.environ.pop("DEEPGRAM_API_KEY", None)
         assert selection.get_selected_cloud_provider() is None
 
 
-def test_get_selected_returns_configured_instance():
-    with patch.dict(os.environ, {"TRANSCRIBER_ASR_PROVIDER": "deepgram", "DEEPGRAM_API_KEY": "dg-key"}):
+def test_get_selected_returns_configured_instance(speech_vault):
+    speech_vault("DEEPGRAM_API_KEY", "dg-key")
+    with patch.dict(os.environ, {"TRANSCRIBER_ASR_PROVIDER": "deepgram"}):
         provider = selection.get_selected_cloud_provider()
     assert provider is not None
     assert provider.is_configured

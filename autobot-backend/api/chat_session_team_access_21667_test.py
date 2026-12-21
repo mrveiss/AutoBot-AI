@@ -103,7 +103,7 @@ async def test_team_scope_lists_only_after_the_membership_check(monkeypatch, mem
     monkeypatch.setattr(chat_sessions, "_list_team_sessions", team_list)
 
     async def _call():
-        return await chat_sessions._list_scoped_sessions(MagicMock(), "r1", MagicMock(), "team", _TEAM)
+        return await chat_sessions._list_scoped_sessions(MagicMock(), MagicMock(), "team", _TEAM)
 
     if listed:
         assert await _call() == "team-sessions"

@@ -15,8 +15,8 @@ Tiers:
   Full Provider run (#15494) need not spend its quality model on them.
 
 Maintainer decision (2026-10-23) for the two stale defaults: mirror the direct providers -- OpenRouter
-takes the OpenAI default in OpenRouter's ``vendor/model`` naming, and Bedrock takes Claude
-Sonnet 4 (Bedrock ID ``anthropic.claude-sonnet-4-20250514-v1:0``, supplied by the maintainer).
+takes the OpenAI default in OpenRouter's ``vendor/model`` naming, and Bedrock takes the current Sonnet
+as a real Bedrock ID from ``ssot_claude_models.CLAUDE_BEDROCK_IDS`` (never a short alias, #22896).
 The user can still switch to any model at any moment; these are out-of-the-box defaults only.
 
 Lives here rather than in ``ssot_constants.py`` because that file is at its size ceiling; the
@@ -36,7 +36,7 @@ from pydantic import Field
 from pydantic_settings import SettingsConfigDict
 
 from autobot_shared import ssot_config
-from autobot_shared.ssot_claude_models import CLAUDE_HAIKU, CLAUDE_SONNET
+from autobot_shared.ssot_claude_models import CLAUDE_BEDROCK_IDS, CLAUDE_HAIKU, CLAUDE_SONNET
 from autobot_shared.ssot_constants import (
     GOOGLE_GEMINI20_FLASH,
     GOOGLE_GEMINI25_FLASH,
@@ -50,9 +50,6 @@ from autobot_shared.ssot_constants import (
 #: OpenRouter names a model ``vendor/model``.
 OPENROUTER_OPENAI_GPT4O_MINI = f"openai/{OPENAI_GPT4O_MINI}"
 OPENROUTER_OPENAI_GPT41_NANO = f"openai/{OPENAI_GPT41_NANO}"
-#: Bedrock's friendly name (a key of ``llm_shared.providers.bedrock.BEDROCK_MODELS``) and its ID.
-BEDROCK_CLAUDE_SONNET4 = "claude-sonnet-4"
-BEDROCK_CLAUDE_SONNET4_ID = "anthropic.claude-sonnet-4-20250514-v1:0"
 HUGGINGFACE_LLAMA32_3B_INSTRUCT = "meta-llama/Llama-3.2-3B-Instruct"
 #: Nous's fallback when NOUS_DEFAULT_MODEL is unset (moved from bootstrap.py, #15501 review).
 NOUS_HERMES2_MIXTRAL_DPO = "NousResearch/Nous-Hermes-2-Mixtral-8x7B-DPO"
@@ -76,9 +73,8 @@ HOSTED_PROVIDER_DEFAULT_MODELS: dict[str, dict[str, str]] = {
     "mistral": {"default": MISTRAL_SMALL_LATEST, "light": MISTRAL_NEMO},
     "vertexai": {"default": GOOGLE_GEMINI25_FLASH, "light": GOOGLE_GEMINI20_FLASH},
     "openrouter": {"default": OPENROUTER_OPENAI_GPT4O_MINI, "light": OPENROUTER_OPENAI_GPT41_NANO},
-    # Light = default: Claude Haiku 4.5's Bedrock ID is not verified, and an older Haiku would
-    # bring a stale model back by another door.
-    "bedrock": {"default": BEDROCK_CLAUDE_SONNET4, "light": BEDROCK_CLAUDE_SONNET4},
+    # Bedrock takes real IDs from the one cloud-spelling map (#22896); BEDROCK_DEFAULT_MODEL overrides the default.
+    "bedrock": {"default": CLAUDE_BEDROCK_IDS[CLAUDE_SONNET], "light": CLAUDE_BEDROCK_IDS[CLAUDE_HAIKU]},
     "huggingface": {"default": HUGGINGFACE_LLAMA32_3B_INSTRUCT, "light": HUGGINGFACE_LLAMA32_3B_INSTRUCT},
 }
 

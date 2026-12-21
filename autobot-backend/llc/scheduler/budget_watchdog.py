@@ -22,18 +22,23 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.monitoring.metrics.websocket import (
+    DROP_NS_LLC,
+    DROP_REASON_NOTIFICATION_PUBLISH_FAILED,
+    DROP_REASON_NOTIFICATION_REDIS_UNAVAILABLE,
+    record_message_dropped,
+)
 from autobot_shared.redis_client import get_async_redis_client
 from models.agent_org import AgentOrgNode
 from user_management.database import get_async_session_factory
 from user_management.models.organization import Organization
 
-from ..models.budget import LLCAgentBudget, token_limit_blocks
+from ..models.budget import BUDGET_SOFT_WARNING_RATIO, LLCAgentBudget, token_limit_blocks
 from ..services.accessors import get_budget_service
 from .base import PollLoopScheduler
 
 logger = get_logger(__name__)
 
-_SOFT_THRESHOLD = Decimal("0.80")
 _HARD_THRESHOLD = Decimal("1.00")
 _POLL_INTERVAL_SECONDS = 300  # 5 minutes
 
@@ -97,7 +102,7 @@ class BudgetWatchdog(PollLoopScheduler):
 
             if ratio >= _HARD_THRESHOLD:
                 await self._hard_stop_agent(session, row)
-            elif ratio >= _SOFT_THRESHOLD:
+            elif ratio >= BUDGET_SOFT_WARNING_RATIO:
                 await self._notify_agent_soft(row, ratio)
 
     async def _hard_stop_agent(self, session: AsyncSession, row: LLCAgentBudget) -> None:
@@ -208,7 +213,7 @@ class BudgetWatchdog(PollLoopScheduler):
                         "ts": datetime.now(tz=timezone.utc).isoformat(),
                     },
                 )
-            elif ratio >= _SOFT_THRESHOLD:
+            elif ratio >= BUDGET_SOFT_WARNING_RATIO:
                 await self._notify(
                     company_id=company_id,
                     event_type="budget.company_soft_alert",
@@ -230,6 +235,7 @@ class BudgetWatchdog(PollLoopScheduler):
         redis = await get_async_redis_client()
         if redis is None:
             logger.warning("BudgetWatchdog: Redis unavailable, dropping %s", event_type)
+            record_message_dropped(DROP_NS_LLC, DROP_REASON_NOTIFICATION_REDIS_UNAVAILABLE)
             return
         try:
             channel = f"llc:notifications:{company_id}"
@@ -239,6 +245,7 @@ class BudgetWatchdog(PollLoopScheduler):
             )
         except Exception:
             logger.debug("_notify(%s) publish failed (swallowed)", event_type)
+            record_message_dropped(DROP_NS_LLC, DROP_REASON_NOTIFICATION_PUBLISH_FAILED)
 
     async def _pause_agent(self, agent_id: str, company_id: str) -> None:
         """Best-effort: mark agent inactive in agent_org_nodes, within its company.

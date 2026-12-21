@@ -22,9 +22,11 @@ from typing import TYPE_CHECKING, Any, AsyncIterator
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY, VERIFIED_USER_KEY
 from autobot_shared.auth.permissions import Permission
+from autobot_shared.browser.index_binding import index_tool_schema
 from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.tool_catalogue import APPROVAL_CATEGORY_TOOLS, BROWSER_TOOLS
+from autobot_shared.tool_spec import CATEGORY_WEB_RESEARCH, LOCATION_BACKEND, declares_tool
 from chat_workflow.browser_tool_handler import (
     extract_browser_image,
     format_browser_action_text,
@@ -84,9 +86,10 @@ from chat_workflow.tool_dispatch_guards import (
 )
 from chat_workflow.tool_permission_gate import caller_identity, permission_denial
 from llc.agent_tools import LLC_TOOL_NAMES, LLC_TOOL_SCHEMAS, LLCToolError, dispatch_llc_tool
+from services.remote_approval import APPROVAL_LIFETIME_SECONDS, APPROVAL_MISMATCH_GRACE_SECONDS
 from services.remote_approval_sender import mirror_approval_request
 from tools.code_interpreter import CODE_INTERPRETER_SCHEMA
-from tools.tool_records import CATEGORY_WEB_RESEARCH, permission_value_for, tool_names_in_category
+from tools.tool_records import permission_value_for, tool_names_in_category
 from utils.errors import RepairableException
 from web_search_schema import WEB_SEARCH_SCHEMA  # noqa: F401  (re-exported: the schema lives in one module, #21877)
 
@@ -440,62 +443,30 @@ WAIT_FOR_SELECTOR_SCHEMA: dict = {
 # of inventing a CSS selector — the index below is resolved to a concrete
 # element server-side (autobot-browser-worker/element-index.js).
 #
-# `expected_element_count` (optional, from a prior browser_state's
-# `element_count`) is the stale-index guard: if the live element count no
-# longer matches, the worker rejects the call instead of silently acting on
-# whatever now sits at that index (review #11538 MINOR 3).
-_EXPECTED_ELEMENT_COUNT_FIELD = {
-    "type": "integer",
-    "description": (
-        "Optional: element_count from the browser_state call this index was chosen against. "
-        "If the live page's element count no longer matches, the action is rejected instead of "
-        "silently acting on the wrong element — re-fetch browser_state and retry."
-    ),
-}
+# Issue #23348: an index is a position, not an identity, so every call also carries the element's `role` and `name`
+# (from the browser_state menu) and the menu's `expected_element_count`, all REQUIRED. They are params, so the
+# approval card shows them and `shown_call_fingerprint` binds them; the worker refuses on any mismatch.
+# One declaration: autobot_shared/browser/index_binding.py.
+_INDEX_TIMEOUT_FIELD = {"type": "integer", "description": "Timeout in milliseconds", "default": 10000}
 
-CLICK_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Click an interactive element by its numbered index from the page's element menu.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "timeout": {"type": "integer", "description": "Timeout in milliseconds", "default": 10000},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index"],
-}
+CLICK_INDEX_SCHEMA: dict = index_tool_schema(
+    "Click an interactive element by its numbered index from the page's element menu.",
+    {"timeout": _INDEX_TIMEOUT_FIELD},
+)
 
-FILL_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Fill an interactive element by its numbered index from the page's element menu.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "value": {"type": "string", "description": "Value to fill into the element."},
-        "timeout": {"type": "integer", "description": "Timeout in milliseconds", "default": 10000},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index", "value"],
-}
+FILL_INDEX_SCHEMA: dict = index_tool_schema(
+    "Fill an interactive element by its numbered index from the page's element menu.",
+    {"value": {"type": "string", "description": "Value to fill into the element."}, "timeout": _INDEX_TIMEOUT_FIELD},
+    ["value"],
+)
 
-SELECT_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Select a dropdown option on an element identified by its numbered index.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "value": {"type": "string", "description": "Value to select."},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index", "value"],
-}
+SELECT_INDEX_SCHEMA: dict = index_tool_schema(
+    "Select a dropdown option on an element identified by its numbered index.",
+    {"value": {"type": "string", "description": "Value to select."}},
+    ["value"],
+)
 
-HOVER_INDEX_SCHEMA: dict = {
-    "type": "object",
-    "description": "Hover over an interactive element by its numbered index.",
-    "properties": {
-        "index": {"type": "integer", "description": "Element index from the numbered element menu."},
-        "expected_element_count": _EXPECTED_ELEMENT_COUNT_FIELD,
-    },
-    "required": ["index"],
-}
+HOVER_INDEX_SCHEMA: dict = index_tool_schema("Hover over an interactive element by its numbered index.")
 
 BROWSER_STATE_SCHEMA: dict = {
     "type": "object",
@@ -1348,8 +1319,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             force_approval=force_approval,
             person_approved=person_approved,
         )
-
-        return result
+        return {**result, COMMAND_APPROVED_KEY: person_approved}  # the record of the run says who approved it (#22018)
 
     async def _persist_approval_request(
         self, approval_msg: WorkflowMessage, session_id: str, terminal_session_id: str
@@ -1387,13 +1357,12 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         command: str,
         last_command: dict[str, Any],
         elapsed_time: float,
-        max_wait_time: float,
     ) -> tuple | None:
         """Check for command mismatch in history. Issue #620."""
         if last_command.get("command") == command:
             return None  # Command matched, continue processing
 
-        if elapsed_time > max_wait_time - 3590:
+        if elapsed_time > APPROVAL_MISMATCH_GRACE_SECONDS:
             logger.warning(
                 "Timeout: pending_approval is None but command not found. "
                 "Expected: '%s', Last: '%s'. Breaking after %.1fs.",
@@ -1429,7 +1398,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             return self._check_empty_command_history(elapsed_time)
 
         last_command = command_history[-1]
-        mismatch_result = self._check_command_mismatch(command, last_command, elapsed_time, max_wait_time)
+        mismatch_result = self._check_command_mismatch(command, last_command, elapsed_time)
         if mismatch_result is not None:
             return mismatch_result
 
@@ -1493,7 +1462,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         self,
         terminal_session_id: str,
         command: str,
-        max_wait_time: int = 3600,
+        max_wait_time: int = APPROVAL_LIFETIME_SECONDS,
         poll_interval: float = 0.5,
         command_id: str | None = None,
     ):
@@ -1791,7 +1760,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
             WorkflowMessage for interpretation
             Tuple of (exec_result, additional_text) as final item
         """
-        exec_result = _create_execution_result(command, host, result, approved=False)
+        exec_result = _create_execution_result(command, host, result, approved=bool(result.get(COMMAND_APPROVED_KEY)))
 
         interpretation = ""
         async for msg in self._interpret_command_results(
@@ -2348,6 +2317,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         """
         return format_browser_action_text(tool_name, params, inner, result)
 
+    @declares_tool("web", LOCATION_BACKEND, Permission.MCP_BROWSER_READ, name="web_search", prompt_rank=7)
     async def _handle_web_search_tool(
         self,
         tool_call: dict[str, Any],
@@ -2360,10 +2330,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         Abstracts the multi-step browser flow (navigate → fill → click → get_text)
         into a single tool call so small models don't need to orchestrate it.
         Issue #4261: Wires BEFORE/AFTER_TOOL_EXECUTE and TOOL_ERROR hooks.
-        Issue #14469: declares the same ``MCP_BROWSER_READ`` baseline the
-        ``browser_mcp`` bridge grants an undeclared tool — this abstracts
-        read-only browser navigation (search + read results), never drives
-        arbitrary page state, so it does not need ``MCP_BROWSER_CONTROL``.
+        Issue #14469: ``@declares_tool`` grants ``MCP_BROWSER_READ`` only (read-only, no page-state control).
 
         Yields:
             WorkflowMessage for search execution stages
@@ -3252,6 +3219,7 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         # Issue #2305/#2310: Report unknown tool and track consecutive failures.
         yield self._build_unknown_tool_error(tool_name, ctx, execution_results)
 
+    @declares_tool("system", LOCATION_BACKEND, Permission.SHELL_EXECUTE, name="execute_command", listed=False)
     async def _dispatch_execute_command(
         self,
         tool_call: dict[str, Any],

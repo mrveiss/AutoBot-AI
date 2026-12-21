@@ -27,6 +27,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase
 
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
+
 # Re-exported so ``models.database`` stays the historical import site for
 # these names -- 67 modules import them from here.
 #
@@ -65,7 +67,7 @@ class Node(Base):
 
     # SSH connectivity
     ssh_user = Column(String(64), default="autobot")
-    ssh_port = Column(Integer, default=22)
+    ssh_port = Column(Integer, default=DEFAULT_SSH_PORT)
     auth_method = Column(String(20), default="key")
 
     # Health metrics
@@ -1052,12 +1054,7 @@ class TraceSpan(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     span_id = Column(String(64), unique=True, nullable=False)
-    trace_id = Column(
-        String(64),
-        ForeignKey("performance_traces.trace_id"),
-        nullable=False,
-        index=True,
-    )
+    trace_id = Column(String(64), ForeignKey("performance_traces.trace_id"), nullable=False, index=True)
     parent_span_id = Column(String(64), nullable=True)
     name = Column(String(255), nullable=False)
     service_name = Column(String(100), nullable=False)

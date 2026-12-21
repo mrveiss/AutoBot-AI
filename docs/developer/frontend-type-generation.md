@@ -66,7 +66,7 @@ npm run gen:types           # runs gen:types:openapi first (a fresh schema, neve
 live server serves. `scripts/audit_api_wiring.py` is the one dumper (the SLM app has its own,
 `autobot-slm-backend/scripts/dump_openapi.py`); there is no second one, and CI no longer carries an inline
 python step. The backend must import in the environment you run it in (the repo's Python test environment
-does). `openapi.json` is git-ignored for the main app: regenerate, never commit it.
+does). `openapi.json` is git-ignored for both apps (the SLM one since #22745): regenerate, never commit it.
 
 This overwrites `src/types/generated/api.ts` in place. Commit the result
 together with the backend change that motivated regeneration.
@@ -87,6 +87,22 @@ See `.github/workflows/frontend-test.yml` for the wired step. The contract is:
 > the diff, and push.**
 
 This guarantees the repo always reflects the backend's real schema at HEAD.
+
+### A generated `api.ts` is never hand-merged (#22821)
+
+Both `src/types/generated/api.ts` files carry `-merge` in `.gitattributes` (the built-in binary merge). When a
+merge or rebase conflicts on one, git keeps your copy with **no conflict markers** and leaves the path unmerged,
+so it cannot be committed by accident. Resolve it by regenerating, not editing:
+
+```bash
+cd autobot-frontend   # or autobot-slm-frontend (run `npm run gen:types:openapi` first there)
+npm run gen:types
+git add src/types/generated/api.ts
+```
+
+`verify-generated-types` fails a file that still carries conflict markers, or that differs from the regenerated
+output, with "stale generated api.ts" and this recipe. GitHub's server-side merge ignores `.gitattributes`, so
+that gate is the backstop there.
 
 ## How to extend
 

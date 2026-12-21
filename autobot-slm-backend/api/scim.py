@@ -32,16 +32,22 @@ from autobot_shared.security.constant_time import secure_compare
 from autobot_shared.user_management import last_platform_admin as last_admin
 from autobot_shared.user_management.last_platform_admin import LastPlatformAdminError
 from autobot_shared.user_management.revocation_outcome import (
+    MEMBERSHIP_INCOMPLETE_MESSAGE,
     REVOCATION_INCOMPLETE_MESSAGE,
+    MembershipInvalidationIncompleteError,
     RevocationIncompleteError,
     commit_reporting_revocation,
 )
-from autobot_shared.user_management.user_service_errors import DuplicateUserError, UserNotFoundError
+from autobot_shared.user_management.user_service_errors import (
+    DuplicateUserError,
+    UserNotFoundError,
+)
 from services.database import db_service
 from services.system_secrets_vault import retrieve_secret
 from user_management.database import get_slm_session
 from user_management.models import Role, User, UserRole
 from user_management.services.base_service import TenantContext
+from user_management.services.scim_provisioning import provision_user, scim_error
 from user_management.services.user_service import UserService
 
 logger = logging.getLogger(__name__)
@@ -52,7 +58,6 @@ router = APIRouter(prefix="/scim/v2", tags=["scim"])
 _SCIM_USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User"
 _SCIM_GROUP_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:Group"
 _SCIM_LIST_SCHEMA = "urn:ietf:params:scim:api:messages:2.0:ListResponse"
-_SCIM_ERROR_SCHEMA = "urn:ietf:params:scim:api:messages:2.0:Error"
 
 # SystemSecret key for the SCIM bearer token (not a credential — key name only)
 _SCIM_TOKEN_KEY = "scim_bearer_token"  # nosec B105
@@ -89,7 +94,7 @@ async def _require_scim_bearer(request: Request) -> None:
     if not auth_header.lower().startswith("bearer "):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=_scim_error("Bearer token required", "invalidCredentials"),
+            detail=scim_error("Bearer token required", "invalidCredentials"),
             headers={"WWW-Authenticate": "Bearer"},
         )
     provided = auth_header[len("bearer ") :].strip()
@@ -97,7 +102,7 @@ async def _require_scim_bearer(request: Request) -> None:
     if not expected or not secure_compare(provided, expected):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=_scim_error("Invalid bearer token", "invalidCredentials"),
+            detail=scim_error("Invalid bearer token", "invalidCredentials"),
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -105,12 +110,6 @@ async def _require_scim_bearer(request: Request) -> None:
 # ---------------------------------------------------------------------------
 # SCIM response helpers
 # ---------------------------------------------------------------------------
-
-
-def _scim_error(detail: str, scim_type: str | None = "invalidValue", status_code: int = 400) -> dict:
-    """A SCIM error body; ``scimType`` is left out for a server error, which RFC 7644 gives none."""
-    error = {"schemas": [_SCIM_ERROR_SCHEMA], "detail": detail, "status": str(status_code)}
-    return {**error, "scimType": scim_type} if scim_type else error
 
 
 async def _commit_scim(db: AsyncSession) -> None:
@@ -122,9 +121,11 @@ async def _commit_scim(db: AsyncSession) -> None:
     try:
         await commit_reporting_revocation(db)
     except RevocationIncompleteError as exc:
+        membership_only = isinstance(exc, MembershipInvalidationIncompleteError)
+        message = MEMBERSHIP_INCOMPLETE_MESSAGE if membership_only else REVOCATION_INCOMPLETE_MESSAGE
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=_scim_error(REVOCATION_INCOMPLETE_MESSAGE, None, 503),
+            detail=scim_error(message, None, 503),
         ) from exc
 
 
@@ -140,16 +141,8 @@ async def _scim_last_admin_refusal(db: AsyncSession, exc: LastPlatformAdminError
     if late:
         await db.rollback()
     refused = last_admin.last_admin_http_error(exc) if late else await last_admin.refuse_last_platform_admin(db, exc)
-    body = _scim_error(f"{exc.code}: {exc}", None, refused.status_code)
+    body = scim_error(f"{exc.code}: {exc}", None, refused.status_code)
     return HTTPException(status_code=refused.status_code, detail=body, headers=refused.headers)
-
-
-async def _commit_new_user(db: AsyncSession) -> None:
-    """Commit a create: a 503 here would send the IdP back to a 409, and a new account has no sessions to revoke."""
-    try:
-        await commit_reporting_revocation(db)
-    except RevocationIncompleteError:
-        logger.warning("Marker not recorded for a user created inactive; it has no sessions yet (#20443)")
 
 
 def _user_to_scim(user: User, base_url: str) -> dict:
@@ -230,23 +223,7 @@ def _extract_scim_user_fields(body: dict) -> dict:
 async def scim_create_user(request: Request, db: AsyncSession = Depends(_get_slm_db)) -> JSONResponse:
     """POST /scim/v2/Users — provision a new user from an IdP push."""
     body: dict = await request.json()
-    fields = _extract_scim_user_fields(body)
-    context = TenantContext(is_platform_admin=True)
-    user_svc = UserService(db, context)
-    try:
-        user = await user_svc.create_user(
-            email=fields["email"],
-            username=fields["username"],
-            display_name=fields["display_name"],
-        )
-        if not fields["active"]:
-            await user_svc.deactivate_user(user.id)
-        await _commit_new_user(db)
-    except DuplicateUserError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=_scim_error(str(exc), "uniqueness", 409),
-        ) from exc
+    user = await provision_user(db, _extract_scim_user_fields(body))
     return JSONResponse(status_code=201, content=_user_to_scim(user, _base_url(request)))
 
 
@@ -256,11 +233,11 @@ async def scim_get_user(user_id: str, request: Request, db: AsyncSession = Depen
     try:
         uid = uuid.UUID(user_id)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=_scim_error("Not found", "invalidValue", 404)) from exc
+        raise HTTPException(status_code=404, detail=scim_error("Not found", "invalidValue", 404)) from exc
     context = TenantContext(is_platform_admin=True)
     user = await UserService(db, context).get_user(uid)
     if not user:
-        raise HTTPException(status_code=404, detail=_scim_error("User not found", "invalidValue", 404))
+        raise HTTPException(status_code=404, detail=scim_error("User not found", "invalidValue", 404))
     return JSONResponse(content=_user_to_scim(user, _base_url(request)))
 
 
@@ -388,7 +365,8 @@ async def _apply_active_flag(user: User, active: bool, user_svc: UserService) ->
     if not active:
         # Also for an inactive user: a repeat of a request whose marker write failed must queue it again (#20443).
         await user_svc.deactivate_user(user.id)  # the last-admin guard already ran, see _refuse_before_changes
-    elif active and not user.is_active:
+    else:
+        # Also for an active user: a repeat of a reactivation whose epoch bump failed must queue it again (#20443).
         await user_svc.activate_user(user.id)
 
 
@@ -412,11 +390,11 @@ async def _get_user_or_404(user_id: str, db: AsyncSession, *, include_deleted: b
     try:
         uid = uuid.UUID(user_id)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=_scim_error("Not found", "invalidValue", 404)) from exc
+        raise HTTPException(status_code=404, detail=scim_error("Not found", "invalidValue", 404)) from exc
     context = TenantContext(is_platform_admin=True)
     user = await UserService(db, context).get_user(uid, include_deleted=include_deleted)
     if not user:
-        raise HTTPException(status_code=404, detail=_scim_error("User not found", "invalidValue", 404))
+        raise HTTPException(status_code=404, detail=scim_error("User not found", "invalidValue", 404))
     return user
 
 
@@ -444,14 +422,14 @@ async def scim_create_group(request: Request, db: AsyncSession = Depends(_get_sl
     body: dict = await request.json()
     display_name: str = body.get("displayName", "")
     if not display_name:
-        raise HTTPException(status_code=400, detail=_scim_error("displayName required", "invalidValue"))
+        raise HTTPException(status_code=400, detail=scim_error("displayName required", "invalidValue"))
     members: list[dict] = body.get("members", [])
 
     role = await _resolve_role_by_name(display_name, db)
     if not role:
         raise HTTPException(
             status_code=404,
-            detail=_scim_error(f"No AutoBot role matches group '{display_name}'", "invalidValue", 404),
+            detail=scim_error(f"No AutoBot role matches group '{display_name}'", "invalidValue", 404),
         )
 
     await _sync_group_members(role, members, db)
@@ -468,10 +446,10 @@ async def scim_get_group(group_id: str, request: Request, db: AsyncSession = Dep
     try:
         gid = uuid.UUID(group_id)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=_scim_error("Not found", "invalidValue", 404)) from exc
+        raise HTTPException(status_code=404, detail=scim_error("Not found", "invalidValue", 404)) from exc
     role = await _get_role_by_id(gid, db)
     if not role:
-        raise HTTPException(status_code=404, detail=_scim_error("Group not found", "invalidValue", 404))
+        raise HTTPException(status_code=404, detail=scim_error("Group not found", "invalidValue", 404))
     members = await _role_members_scim(role, db)
     return JSONResponse(content=_group_scim(str(role.id), role.name, members, _base_url(request)))
 
@@ -548,10 +526,10 @@ async def _get_group_or_404(group_id: str, db: AsyncSession) -> Role:
     try:
         gid = uuid.UUID(group_id)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=_scim_error("Not found", "invalidValue", 404)) from exc
+        raise HTTPException(status_code=404, detail=scim_error("Not found", "invalidValue", 404)) from exc
     role = await _get_role_by_id(gid, db)
     if not role:
-        raise HTTPException(status_code=404, detail=_scim_error("Group not found", "invalidValue", 404))
+        raise HTTPException(status_code=404, detail=scim_error("Group not found", "invalidValue", 404))
     return role
 
 

@@ -11,10 +11,10 @@
  * Fetches real users from the /user-management/users/search API endpoint.
  */
 
-import { ref, computed, onMounted, toRef, watch } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { displayNameOf } from '@/utils/displayName'
 import { useI18n } from 'vue-i18n'
-import { BaseAvatar, useBodyScrollLock, useFocusRestore, useFocusTrap, useInitialFocus } from '@autobot/ui'
+import { BaseAvatar, BaseModal } from '@autobot/ui'
 import { useSessionCollaboration } from '@/composables/useSessionCollaboration'
 import { useDebounce } from '@/composables/useDebounce'
 import { useCollaborationInvites } from '@/composables/useCollaborationInvites'
@@ -34,13 +34,6 @@ const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   invited: [userId: string, username: string, role: string]
 }>()
-
-const dialogRef = ref<HTMLElement | null>(null)
-const { onKeydown: onFocusTrapKeydown } = useFocusTrap(dialogRef)
-useFocusRestore(toRef(props, 'modelValue'))
-useBodyScrollLock(toRef(props, 'modelValue'))
-const { focusFirst } = useInitialFocus(dialogRef)
-watch(() => props.modelValue, (open) => { if (open) focusFirst() }, { immediate: true })
 
 // Local state
 const searchQuery = ref('')
@@ -164,42 +157,15 @@ const roleOptions = computed(() => [
 </script>
 
 <template>
-  <!-- Modal backdrop -->
-  <Transition name="modal-backdrop">
-    <div
-      v-if="props.modelValue"
-      class="fixed inset-0 bg-black/50 backdrop-blur-xs z-50 flex items-center justify-center p-4"
-      @click.self="closeDialog"
-    >
-      <!-- Modal content -->
-      <Transition name="modal-content">
-        <div
-          v-if="props.modelValue"
-          ref="dialogRef"
-          class="bg-autobot-bg-secondary rounded-lg shadow-2xl w-full max-w-md border border-autobot-border"
-          role="dialog"
-          aria-labelledby="invite-dialog-title"
-          aria-modal="true"
-          tabindex="-1"
-          @keydown="onFocusTrapKeydown"
-          @keydown.escape="closeDialog"
-        >
-          <!-- Header -->
-          <div class="flex items-center justify-between px-6 py-4 border-b border-autobot-border">
-            <h2 id="invite-dialog-title" class="text-lg font-semibold text-autobot-text-primary">
-              {{ $t('collaboration.invite.title') }}
-            </h2>
-            <button
-              class="text-autobot-text-muted hover:text-autobot-text-primary transition-colors"
-              :aria-label="$t('collaboration.invite.closeDialog')"
-              @click="closeDialog"
-            >
-              <i class="bi bi-x-lg" />
-            </button>
-          </div>
-
-          <!-- Body -->
-          <div class="px-6 py-4 space-y-4">
+  <BaseModal
+    :model-value="props.modelValue"
+    :title="t('collaboration.invite.title')"
+    size="sm"
+    :width="448"
+    :close-label="t('ui.modal.closeDialog')"
+    @close="closeDialog"
+  >
+          <div class="space-y-4">
             <!-- Search input -->
             <div>
               <label for="user-search" class="block text-sm font-medium text-autobot-text-secondary mb-2">
@@ -350,8 +316,7 @@ const roleOptions = computed(() => [
             </div>
           </div>
 
-          <!-- Footer -->
-          <div class="flex items-center justify-end gap-3 px-6 py-4 border-t border-autobot-border">
+    <template #actions>
             <button
               class="px-4 py-2 text-sm rounded bg-autobot-bg-tertiary hover:bg-autobot-bg-secondary text-autobot-text-primary transition-colors"
               @click="closeDialog"
@@ -366,43 +331,11 @@ const roleOptions = computed(() => [
               <i v-if="inviting" class="bi bi-arrow-repeat animate-spin" />
               <span>{{ inviting ? $t('collaboration.invite.sending') : $t('collaboration.invite.sendInvitation') }}</span>
             </button>
-          </div>
-        </div>
-      </Transition>
-    </div>
-  </Transition>
+    </template>
+  </BaseModal>
 </template>
 
 <style scoped>
-/* Modal animations */
-.modal-backdrop-enter-active,
-.modal-backdrop-leave-active {
-  transition: opacity var(--duration-300) var(--ease-out);
-}
-
-.modal-backdrop-enter-from,
-.modal-backdrop-leave-to {
-  opacity: 0;
-}
-
-.modal-content-enter-active {
-  transition: all var(--duration-300) var(--ease-out);
-}
-
-.modal-content-leave-active {
-  transition: all var(--duration-200) var(--ease-in);
-}
-
-.modal-content-enter-from {
-  opacity: 0;
-  transform: scale(0.95) translateY(-10px);
-}
-
-.modal-content-leave-to {
-  opacity: 0;
-  transform: scale(0.95) translateY(10px);
-}
-
 /* Custom scrollbar */
 .custom-scrollbar::-webkit-scrollbar {
   width: 6px;

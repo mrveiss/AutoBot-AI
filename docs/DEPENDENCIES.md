@@ -71,7 +71,7 @@ Key packages:
 - redis (5.0+)
 - pydantic (2.5+)
 - PyJWT[crypto]
-- bcrypt (5.0+)
+- bcrypt (5.1+)
 - python-multipart
 - aiohttp
 
@@ -326,13 +326,16 @@ python3 -m playwright install webkit
 
 ## Python Package Dependencies
 
+Version floors for packages shared across components (PyJWT, bcrypt, cryptography, opentelemetry, ...) are declared once in `constraints/shared.txt`; the lists below show the floors, which that file may raise (#18060).
+
+
 ### Backend Common (autobot_shared)
 ```python
 # See autobot_shared/pyproject.toml (canonical since #7022 / #7113)
 redis>=5.0.0
 pydantic>=2.5.0
-PyJWT[crypto]>=2.8.0
-bcrypt>=5.0.0
+PyJWT[crypto]>=2.15.1
+bcrypt>=5.1.0
 ```
 
 ### User Backend
@@ -363,8 +366,8 @@ sqlalchemy>=2.0.0
 asyncpg>=0.29.0
 redis>=5.0.0
 pydantic>=2.5.0
-PyJWT[crypto]>=2.8.0
-bcrypt>=5.0.0
+PyJWT[crypto]>=2.15.1
+bcrypt>=5.1.0
 python-multipart>=0.0.6
 aiohttp>=3.9.0
 ```

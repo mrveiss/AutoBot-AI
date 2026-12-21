@@ -16,7 +16,9 @@ runs; hoisting them to module level would silently disable those patches.
 """
 
 import asyncio
-from typing import TYPE_CHECKING
+import importlib
+import operator
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from fastapi import FastAPI
 
@@ -195,6 +197,20 @@ async def stop_gateway(app: FastAPI, report: "_ShutdownReport") -> None:
         report.failed("Gateway shutdown", gateway_error)
 
 
+async def stop_event_client_senders(report: "_ShutdownReport") -> None:
+    """Cancel and await every per-client event writer task (#23255)."""
+    from event_manager import get_event_manager
+    from live_event_manager import get_live_event_manager
+
+    try:
+        # Each shutdown() drains its queued events (bounded by the send timeout) before stopping writers.
+        await get_live_event_manager().shutdown()
+        await get_event_manager().shutdown()
+        logger.info("✅ Event client senders stopped")
+    except Exception as sender_error:
+        report.failed("Event client sender shutdown", sender_error)
+
+
 async def drain_llc_monitors_and_mesh_scheduler(app: FastAPI, report: "_ShutdownReport") -> None:
     """Drain the LLC liveness, budget and checkpointer loops; stop MeshBrainScheduler."""
     # GH#9028: Stop LLC liveness monitor
@@ -250,7 +266,7 @@ async def drain_llc_monitors_and_mesh_scheduler(app: FastAPI, report: "_Shutdown
 
 
 async def stop_llc_services(app: FastAPI, report: "_ShutdownReport") -> None:
-    """Stop LLC outbound sync and the notification router; drain HandoffService."""
+    """Stop LLC outbound sync and the notification router; drain HandoffService and workspace leases."""
     # GH#8257: Stop LLC outbound sync service
     if hasattr(app.state, "llc_outbound_sync") and app.state.llc_outbound_sync:
         if await report.run("LLC outbound sync stop", app.state.llc_outbound_sync.stop()):
@@ -269,6 +285,10 @@ async def stop_llc_services(app: FastAPI, report: "_ShutdownReport") -> None:
         logger.info("✅ LLC HandoffService background tasks drained")
     except Exception as _hs_err:
         report.failed("HandoffService drain", _hs_err)
+    # #23105: cancel this worker's session-workspace lease heartbeats and release retries
+    from services.agent_terminal.session_workspace import cancel_background_tasks
+
+    await report.run("Session workspace heartbeats stop", cancel_background_tasks())
 
 
 async def stop_periodic_schedulers(app: FastAPI, report: "_ShutdownReport") -> None:
@@ -322,6 +342,32 @@ async def stop_periodic_schedulers(app: FastAPI, report: "_ShutdownReport") -> N
         logger.info("✅ Pricing cache scheduler stopped")
 
 
+def _stopped(module: str, path: str, *args: Any) -> Awaitable[None]:
+    """Import *module* and await its *path* callable inside the awaitable, so an import failure lands in the report."""
+
+    async def _call() -> None:
+        await operator.attrgetter(path)(importlib.import_module(module))(*args)
+
+    return _call()
+
+
+def _cancelled(tasks: Callable[[], list]) -> Awaitable[None]:
+    """Cancel what *tasks* lists once awaited and wait for it, so a failure lands in the report."""
+
+    async def _call() -> None:
+        pending = [t for t in tasks() if t is not None and not t.done()]
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+
+    return _call()
+
+
+def _telegram_tasks(app: FastAPI) -> list:
+    """The Telegram poller (it releases its leader lease on cancel) and the polled replies still being generated."""
+    return [*getattr(app.state, "telegram_update_tasks", ()), getattr(app.state, "telegram_poller_task", None)]
+
+
 async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None:
     """Stop the process adapter, the autonomous loop and metrics collection."""
     # Issue #1748: Stop process adapter dispatcher
@@ -330,50 +376,21 @@ async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None
             logger.info("✅ Process adapter stopped")
 
     # Issue #11638: Stop autonomous improvement loop background task
-    try:
-        from workflow_scheduler import stop_autonomous_loop
-
-        await stop_autonomous_loop()
-    except Exception as _al_err:
-        report.failed("Autonomous loop shutdown", _al_err)
-
+    await report.run("Autonomous loop shutdown", _stopped("workflow_scheduler", "stop_autonomous_loop"))
     # Issue #11638: Stop metrics collection loop and cancel its task
-    try:
-        from api.analytics import analytics_controller
-
-        await analytics_controller.metrics_collector.stop_collection()
+    collector = "analytics_controller.metrics_collector.stop_collection"
+    if await report.run("Metrics collection stop", _stopped("api.analytics", collector)):
         logger.info("✅ Metrics collection stopped")
-    except Exception as _mc_err:
-        report.failed("Metrics collection stop", _mc_err)
-    try:
-        metrics_task = getattr(app.state, "metrics_collection_task", None)
-        if metrics_task is not None and not metrics_task.done():
-            metrics_task.cancel()
-            await asyncio.gather(metrics_task, return_exceptions=True)
-    except Exception as _mt_err:
-        report.failed("Metrics task cancel", _mt_err)
-
+    metrics_task = _cancelled(lambda: [getattr(app.state, "metrics_collection_task", None)])
+    await report.run("Metrics task cancel", metrics_task)
+    # #21010: the startup code-graph backfill runs on its own task: stop it before the executor and pools go.
+    backfill = _stopped("initialization.code_graph_backfill", "stop_code_graph_backfill", app)
+    await report.run("Code-graph backfill stop", backfill)
     # #16965: cancel the presence-registry sync loop.
-    try:
-        presence_task = getattr(app.state, "agent_presence_sync_task", None)
-        if presence_task is not None and not presence_task.done():
-            presence_task.cancel()
-            await asyncio.gather(presence_task, return_exceptions=True)
-    except Exception as _pt_err:
-        report.failed("Agent presence sync task cancel", _pt_err)
-
-    # #19010: stop the Telegram poller (it releases its leader lease on cancel)
-    # and any polled replies still being generated.
-    try:
-        poller_task = getattr(app.state, "telegram_poller_task", None)
-        pending = [t for t in getattr(app.state, "telegram_update_tasks", ()) if not t.done()]
-        if poller_task is not None and not poller_task.done():
-            pending.append(poller_task)
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
-    except Exception as _tp_err:
-        report.failed("Telegram poller task cancel", _tp_err)
+    presence = _cancelled(lambda: [getattr(app.state, "agent_presence_sync_task", None)])
+    await report.run("Agent presence sync task cancel", presence)
+    # #19010: stop the Telegram poller and any polled replies still being generated.
+    await report.run("Telegram poller task cancel", _cancelled(lambda: _telegram_tasks(app)))
 
 
 async def shutdown_agent_runtime(app: FastAPI, report: "_ShutdownReport") -> None:

@@ -16,6 +16,7 @@ from llc.models.attachment_deletion import LLCAttachmentFileDeletion
 from llc.services import attachment_files as files
 from llc.services import attachment_outbox as outbox
 from llc.services.attachment_service import AttachmentService
+from llc.storage_root import is_store_internal
 from testkit.fake_async_session import FakeAsyncSession, FakeResult
 
 _COMPANY = str(uuid.uuid4())
@@ -40,7 +41,7 @@ def _write(path: Path, data: bytes) -> None:
 
 
 def _published(root: Path) -> list[Path]:
-    return [p for p in root.rglob("*") if p.is_file() and files.STAGING_DIRNAME not in p.parts]
+    return [p for p in root.rglob("*") if p.is_file() and not is_store_internal(p.relative_to(root).parts[0])]
 
 
 def _staged(root: Path) -> list[Path]:
@@ -80,8 +81,20 @@ async def _uploaded(root: Path) -> LLCWorkItemAttachment:
     return await _upload(FakeAsyncSession())
 
 
+def _owner_of(path: Path | str, root: Path) -> uuid.UUID:
+    """The company whose tree *path* sits in under *root* (#17416), else a fresh id (an outsider owns nothing)."""
+    try:
+        return uuid.UUID(Path(path).relative_to(root).parts[0])
+    except (ValueError, IndexError):
+        return uuid.uuid4()
+
+
 def _entry(path: Path | str, root: Path, **kw) -> LLCAttachmentFileDeletion:
-    fields = {"root_id": outbox.storage_root_id(root), "attachment_id": uuid.uuid4(), "company_id": uuid.uuid4()}
+    fields = {
+        "root_id": outbox.storage_root_id(root),
+        "attachment_id": uuid.uuid4(),
+        "company_id": _owner_of(path, root),
+    }
     return LLCAttachmentFileDeletion(id=uuid.uuid4(), storage_path=str(path), **{**fields, **kw})
 
 

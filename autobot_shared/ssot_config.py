@@ -56,9 +56,9 @@ from autobot_shared.log_dir import LOGS_DIR_DEFAULT, resolve_logs_dir
 from autobot_shared.paths import install_base_dir, project_root
 from autobot_shared.secret_redaction import RedactedReprMixin
 from autobot_shared.ssot_chat_graph_settings import ChatGraphSettings
-from autobot_shared.ssot_codebase_index import CodebaseIndexSettings
 from autobot_shared.ssot_company_os_flags import CompanyOsFeatureFlags
 from autobot_shared.ssot_llm_oauth_config import LlmOAuthConfig
+from autobot_shared.ssot_misc_settings import MiscSplitSettings
 from autobot_shared.ssot_reachable_host import HostOrDefault
 from autobot_shared.ssot_role_mirrors import (  # #19319: SSOT defaults an Ansible role mirrors
     NOVNC_PATH_DEFAULT,
@@ -70,23 +70,15 @@ from autobot_shared.ssot_role_mirrors import (  # #19319: SSOT defaults an Ansib
 )
 from autobot_shared.ssot_ssh import SSHIdentitySettings
 from autobot_shared.ssot_tls import TLSConfig, TLSMode
-from autobot_shared.ssot_tracing_settings import TracingSettings
 
 _Env = Annotated[str, BeforeValidator(_profile.env_field), Field(validation_alias=AliasChoices(*_profile.ENV_NAMES))]
-# Determine project root for .env file location.
-# The resolution itself lives in ``autobot_shared.paths`` (#13149) so that the
-# 50-odd standalone tooling scripts that also need the project root can ask for
-# it without importing this module, which builds every pydantic settings model.
-# Keeping one implementation is the point: the same defect was fixed in
-# isolation twice (#4945, #13092) and both times failed to propagate.
+# A root-relative URL path: one leading slash however the env value is written (#22144).
+_RootPath = Annotated[str, BeforeValidator(lambda v: "/" + str(v).lstrip("/"))]
+# Determine project root for .env file location. The resolution itself lives in ``autobot_shared.paths``
+# (#13149) so that the 50-odd standalone tooling scripts that also need the project root can ask for it
+# without importing this module, which builds every pydantic settings model. Keeping one implementation
+# is the point: the same defect was fixed in isolation twice (#4945, #13092) and both times failed to propagate.
 PROJECT_ROOT = project_root()
-
-
-def default_audit_log_file() -> str:
-    """The ONE definition of the audit-log default (#14070): was ALSO spelled out
-    as ``security_layer._AUDIT_LOG_FILE_DEFAULT``, kept in step by an equality
-    test -- agreement today, not derivation. A function, so it stays lazy."""
-    return str(resolve_logs_dir() / "audit.log")  # #20894
 
 
 # Default model constants - single source of truth for fallback values (#2553)
@@ -197,9 +189,9 @@ class PortConfig(RedactedSettings):
     redis: int = Field(default=6379, alias="AUTOBOT_REDIS_PORT")
     ollama: int = Field(default=11434, alias="AUTOBOT_OLLAMA_PORT")
     vnc: int = Field(default=6080, alias="AUTOBOT_VNC_PORT")
-    # Raw VNC protocol port (x11vnc), NOT the noVNC web port above (#14173):
-    # roles/vnc/defaults/main.yml computes 5900 + vnc_display (default 1 -> 5901),
-    # as does status-all-vms.sh. network-config.sh's old 5902 was the outlier.
+    vnc_client_path: _RootPath = Field(default="/vnc.html", alias="AUTOBOT_VNC_CLIENT_PATH")  # noVNC page (#22144)
+    # Raw VNC protocol port (x11vnc), NOT the noVNC web port above (#14173); network-config.sh's old 5902 was off:
+    # roles/vnc/defaults/main.yml computes 5900 + vnc_display (default 1 -> 5901), as does status-all-vms.sh.
     vnc_server: int = Field(default=5901, alias="AUTOBOT_VNC_SERVER_PORT")
     vnc_base: int = Field(default=5900, alias="AUTOBOT_VNC_BASE_PORT")  # RFB port 5900 + display (#22146)
     browser: int = Field(default=9001, alias="AUTOBOT_BROWSER_SERVICE_PORT")  # Issue #4052: 9001; 3000 is Grafana
@@ -1241,17 +1233,16 @@ class PathConfig(RedactedSettings, SSHIdentitySettings):
 
     # Installation root — all derived paths use this as their base.
     #
-    # Default is lazily resolved via the canonical ``project_root()`` (#13149,
-    # #14050) rather than frozen at import time to a hardcoded literal: a real
-    # Ansible deployment always sets AUTOBOT_BASE_DIR explicitly (see
-    # ansible/roles/backend/templates/backend.env.j2), so this default only
-    # governs the *unset* case — a developer running from a checkout, who must
-    # resolve into the checkout rather than into the live install.
+    # Default is lazily resolved via the canonical ``project_root()`` (#13149, #14050) rather than frozen at import
+    # time to a hardcoded literal: a real Ansible deployment always sets AUTOBOT_BASE_DIR explicitly (see
+    # ansible/roles/backend/templates/backend.env.j2), so this default only governs the *unset* case — a developer
+    # running from a checkout, who must resolve into the checkout rather than into the live install.
     base_dir: str = Field(default_factory=lambda: str(install_base_dir()), alias="AUTOBOT_BASE_DIR")
 
     # Well-known sub-directories (relative to base_dir unless absolute); override via AUTOBOT_PLUGINS_DIR etc.
     plugins_dir: str = Field(default="plugins", alias="AUTOBOT_PLUGINS_DIR")
     data_dir: str = Field(default="data", alias="AUTOBOT_DATA_DIR")
+    workspaces_dir: str = Field(default="", alias="AUTOBOT_WORKSPACES_DIR")  # #23105: session workspaces root
     logs_dir: str = Field(default=LOGS_DIR_DEFAULT, alias="AUTOBOT_LOGS_DIR")  # #20894: unset -> resolver
     models_dir: str = Field(default="models", alias="AUTOBOT_MODELS_DIR")
     docs_dir: str = Field(default="docs", alias="AUTOBOT_DOCS_DIR")
@@ -1356,7 +1347,7 @@ class PathConfig(RedactedSettings, SSHIdentitySettings):
         return Path(self.management_ssh_key_path)
 
 
-class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
+class MiscConfig(RedactedSettings, MiscSplitSettings):
     """Miscellaneous/unmapped environment variables.
 
     This class collects all env vars not yet migrated to structured config sections.
@@ -1383,8 +1374,6 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     api_key: str = Field(default="", alias="API_KEY")
     # #11681: restore pre-#7437 default (1000) — 0 silently disabled the AST cache
     ast_cache_max_size: int = Field(default=1000, alias="AST_CACHE_MAX_SIZE")
-    # #14050 lazy, not a live-install literal frozen at import; #14070 via the module global.
-    audit_log_file: str = Field(default_factory=lambda: default_audit_log_file(), alias="AUTOBOT_AUDIT_LOG_FILE")
     # #11834: restore pre-#7437 autoresearch defaults — ""/0 defaults made
     # AutoResearchConfig() crash on int("")/float("") and silently zeroed
     # timeouts/thresholds (same class as #11681).
@@ -1445,10 +1434,7 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     chat_history_file: str = Field(default="", alias="AUTOBOT_CHAT_HISTORY_FILE")
     chat_recent_max_entries: str = Field(default="", alias="AUTOBOT_CHAT_RECENT_MAX_ENTRIES")
     chat_session_cache_ttl: str = Field(default="", alias="AUTOBOT_CHAT_SESSION_CACHE_TTL")
-    contradiction_surface_threshold: str = Field(
-        default="",
-        alias="AUTOBOT_CONTRADICTION_SURFACE_THRESHOLD",
-    )
+    contradiction_surface_threshold: str = Field(default="", alias="AUTOBOT_CONTRADICTION_SURFACE_THRESHOLD")
     # #13884: fraction of a paginated document's pages that must carry a text
     # layer before the extraction is treated as usable. Below it the document is
     # reported as having no usable text layer rather than as a successful
@@ -1458,10 +1444,7 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     # The ratio alone counts a page as readable when it carries a single
     # character, which a page-number stamp, Bates number, or filename footer
     # satisfies on every page of a scan. This floor catches that shape.
-    document_min_chars_per_page: str = Field(
-        default="",
-        alias="AUTOBOT_DOCUMENT_MIN_CHARS_PER_PAGE",
-    )
+    document_min_chars_per_page: str = Field(default="", alias="AUTOBOT_DOCUMENT_MIN_CHARS_PER_PAGE")
     # #13896: rasterization resolution for the OCR fallback. 150 DPI is the
     # usual cause of OCR failures that get blamed on the engine; 300 is the
     # scanning baseline tesseract's own documentation assumes.
@@ -1972,6 +1955,9 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     service_key_file: str = Field(default="", alias="SERVICE_KEY_FILE")
     shell: str = Field(default="", alias="SHELL")
     slack_approvals_channel: str = Field(default="", alias="SLACK_APPROVALS_CHANNEL")
+    # Comma-separated Slack user ids allowed to decide an agent-loop approval when the
+    # session has no Slack remote target (#23292). Empty admits nobody.
+    slack_approver_ids: str = Field(default="", alias="SLACK_APPROVER_IDS")
     slack_bot_token: str = Field(default="", alias="SLACK_BOT_TOKEN")
     discord_bot_token: str = Field(default="", alias="DISCORD_BOT_TOKEN")
     slack_notifications_channel: str = Field(default="", alias="SLACK_NOTIFICATIONS_CHANNEL")
@@ -2016,11 +2002,11 @@ class MiscConfig(RedactedSettings, CodebaseIndexSettings, TracingSettings):
     transformers_offline: bool = Field(default=False, alias="TRANSFORMERS_OFFLINE")
     travis: str = Field(default="", alias="TRAVIS")
     urlvoid_api_key: str = Field(default="", alias="URLVOID_API_KEY")
-    urlvoid_rate_limit: int = Field(default=0, alias="URLVOID_RATE_LIMIT")
+    urlvoid_rate_limit: int = Field(default=10, alias="URLVOID_RATE_LIMIT")
     user: str = Field(default="", alias="USER")
     username: str = Field(default="", alias="USERNAME")
     virustotal_api_key: str = Field(default="", alias="VIRUSTOTAL_API_KEY")
-    virustotal_rate_limit: int = Field(default=0, alias="VIRUSTOTAL_RATE_LIMIT")
+    virustotal_rate_limit: int = Field(default=4, alias="VIRUSTOTAL_RATE_LIMIT")
     vertex_ai_location: str = Field(default="us-central1", alias="VERTEX_AI_LOCATION")
     vertex_ai_project: str = Field(default="", alias="VERTEX_AI_PROJECT")
     vertex_ai_service_account_json: str = Field(default="", alias="VERTEX_AI_SERVICE_ACCOUNT_JSON")
@@ -2044,7 +2030,7 @@ class FeatureConfig(RedactedSettings, CompanyOsFeatureFlags):
     unified_config: bool = Field(default=True, alias="AUTOBOT_USE_UNIFIED_CONFIG")
     semantic_chunking: bool = Field(default=True, alias="AUTOBOT_SEMANTIC_CHUNKING")
     debug_mode: bool = Field(default=False, alias="AUTOBOT_DEBUG_MODE")
-    hot_reload: bool = Field(default=True, alias="AUTOBOT_HOT_RELOAD")
+    hot_reload: bool = Field(default=False, alias="AUTOBOT_HOT_RELOAD")
 
     # #13625: permit connector egress to RFC-1918/ULA addresses, for deployments
     # whose Confluence/GitLab/Nextcloud instance is genuinely self-hosted on a
@@ -2512,12 +2498,12 @@ class AutoBotConfig(RedactedSettings):
     @property
     def vnc_url(self) -> str:
         """Get the VNC desktop URL."""
-        return f"http://{self.vm.main}:{self.port.vnc}/vnc.html"
+        return f"http://{self.vm.main}:{self.port.vnc}{self.port.vnc_client_path}"
 
     @property
     def browser_vnc_url(self) -> str:
         """Browser VM noVNC (browser-vnc-websockify); not ``vnc_url``, the backend desktop VNC (#18094)."""
-        return f"http://{self.vm.browser}:{self.port.vnc}/vnc.html"
+        return f"http://{self.vm.browser}:{self.port.vnc}{self.port.vnc_client_path}"
 
     @property
     def slm_url(self) -> str:

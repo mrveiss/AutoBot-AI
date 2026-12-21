@@ -21,7 +21,7 @@ Closes GH#7081.
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -136,6 +136,35 @@ register_env_var(
             "used, since 0, NaN and a negative would mean no timer or an expired one."
         ),
         component="tooling",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_GITHUB_API_TRANSIENT_RETRIES",
+        type=int,
+        default=3,
+        description=(
+            "How many times the one GitHub client for the CI pipeline scripts retries a transient 502, 503 or "
+            "504, or a transport failure with no answer, on an idempotent request before returning the last "
+            "answer (pipeline-scripts/github_api.py, #22800). Clamped to 0..10; 0 disables the retry."
+        ),
+        component="tooling",
+        range=(0, 10),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_GITHUB_API_TRANSIENT_BACKOFF_SECONDS",
+        type=float,
+        default=1.0,
+        description=(
+            "Seconds the GitHub client waits before its first transient-failure retry; each later retry "
+            "doubles the wait, capped at 30 seconds (pipeline-scripts/github_api.py, #22800). Clamped to 0..30."
+        ),
+        component="tooling",
+        range=(0, 30),
     )
 )
 
@@ -411,5 +440,42 @@ register_env_var(
         ),
         component="testing",
         range=(10.0, 7200.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKER_RSS_TOP_N",
+        type=int,
+        default=15,
+        description="How many test modules per pytest worker the worker RSS report keeps, ranked by growth (#23021).",
+        component="testing",
+        range=(1, 200),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKER_RSS_CRASH_TAIL",
+        type=int,
+        default=3,
+        description="How many trailing report lines of a crashed xdist worker the controller prints (#23021).",
+        component="testing",
+        range=(0, 50),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PROJECT_ROOT_FIXTURE",
+        type=bool,
+        default=False,
+        description=(
+            "Set to 1 by a test fixture whose AUTOBOT_PROJECT_ROOT names a checkout-shaped throwaway "
+            "tree on purpose (#18101). Without it, an override naming a different checkout than the "
+            "one running raises ProjectRootOverrideMismatch (autobot_shared/paths.py), because every "
+            "guard would otherwise sweep that other checkout and pass without reading this one."
+        ),
+        component="testing",
     )
 )

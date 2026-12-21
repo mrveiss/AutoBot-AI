@@ -61,6 +61,7 @@ from .model_param_registry import (
     get_model_kwargs,
     get_prompt_prefix,
     get_provider_model_id,
+    is_reasoning_model,
     resolve_model_name,
 )
 
@@ -135,6 +136,7 @@ __all__ = [
     # Architecture-family detection (GH#7347)
     "ArchitectureFamily",
     "get_architecture_family",
+    "is_reasoning_model",
     # Ollama helpers (MVA-178)
     "call_ollama_generate",
     # Observability (GH#6593)

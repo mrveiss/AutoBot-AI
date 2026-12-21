@@ -10,7 +10,7 @@ import json
 import logging
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,11 +18,13 @@ from typing_extensions import Annotated
 
 from api.security import create_audit_log
 from autobot_shared.auth.permissions import Permission
+from autobot_shared.settings_version import compute_settings_version, publish_version, require_current_row_version
 from models.database import Node, Setting
 from models.schemas import SettingResponse, SettingUpdate
 from services.auth import get_current_user, require_permission
 from services.database import get_db
 from services.playbook_executor import get_playbook_executor
+from services.role_settings import upsert_setting
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/settings", tags=["settings"])
@@ -88,6 +90,20 @@ async def _audit_setting_change(
     )
 
 
+def _setting_version(setting: Setting) -> str:
+    """The version token of one setting row: a hash of everything a write can change (#18493)."""
+    return compute_settings_version({"key": setting.key, "value": setting.value, "description": setting.description})
+
+
+def _apply_setting_update(setting: Setting, setting_data: SettingUpdate) -> str | None:
+    """Apply an update to the row in place; returns the value it replaced."""
+    old_value = setting.value
+    setting.value = setting_data.value
+    if setting_data.description is not None:
+        setting.description = setting_data.description
+    return old_value
+
+
 @router.get("/time/config", response_model=TimeConfig)
 async def get_time_config(
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -106,19 +122,6 @@ async def get_time_config(
     )
 
 
-async def _upsert_setting(db: AsyncSession, key: str, value: str, desc: str) -> None:
-    """Insert or update a setting row.
-
-    Helper for put_time_config (Issue #955).
-    """
-    result = await db.execute(select(Setting).where(Setting.key == key))
-    row = result.scalar_one_or_none()
-    if row:
-        row.value = value
-    else:
-        db.add(Setting(key=key, value=value, description=desc))
-
-
 @router.put("/time/config", response_model=TimeConfig)
 async def put_time_config(
     config: TimeConfig,
@@ -126,8 +129,8 @@ async def put_time_config(
     _: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
 ) -> TimeConfig:
     """Save NTP and timezone configuration (admin only)."""
-    await _upsert_setting(db, "time_timezone", config.timezone, "Default system timezone")
-    await _upsert_setting(
+    await upsert_setting(db, "time_timezone", config.timezone, "Default system timezone")
+    await upsert_setting(
         db,
         "time_ntp_servers",
         json.dumps(config.ntp_servers),
@@ -214,8 +217,9 @@ async def get_setting(
     key: str,
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(get_current_user)],
+    response: Response,
 ) -> SettingResponse:
-    """Get a setting by key."""
+    """Get a setting by key; its version is the ``ETag`` (#18493)."""
     result = await db.execute(select(Setting).where(Setting.key == key))
     setting = result.scalar_one_or_none()
 
@@ -225,6 +229,7 @@ async def get_setting(
             detail="Setting not found",
         )
 
+    publish_version(response, _setting_version(setting))
     return SettingResponse.model_validate(setting)
 
 
@@ -234,8 +239,10 @@ async def update_setting(
     setting_data: SettingUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
     user: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
+    request: Request,
+    response: Response,
 ) -> SettingResponse:
-    """Update a setting (admin only)."""
+    """Update a setting (admin only); a stale ``If-Match`` is a 409 that changes nothing (#18493)."""
     result = await db.execute(select(Setting).where(Setting.key == key))
     setting = result.scalar_one_or_none()
 
@@ -245,16 +252,15 @@ async def update_setting(
             detail="Setting not found",
         )
 
-    old_value = setting.value
-    setting.value = setting_data.value
-    if setting_data.description is not None:
-        setting.description = setting_data.description
+    await require_current_row_version(db, setting, request, _setting_version)
+    old_value = _apply_setting_update(setting, setting_data)
 
     await _audit_setting_change(db, key, "setting.update", user, old_value, setting_data.value)
     await db.commit()
     await db.refresh(setting)
 
     logger.info("Setting updated: %s", key)
+    publish_version(response, _setting_version(setting))
     return SettingResponse.model_validate(setting)
 
 
@@ -264,8 +270,9 @@ async def create_setting(
     setting_data: SettingUpdate,
     db: Annotated[AsyncSession, Depends(get_db)],
     user: Annotated[dict, Depends(require_permission(Permission.ADMIN_CONFIG_WRITE))],
+    response: Response,
 ) -> SettingResponse:
-    """Create a new setting (admin only)."""
+    """Create a new setting (admin only); its version is the ``ETag`` (#18493)."""
     result = await db.execute(select(Setting).where(Setting.key == key))
     if result.scalar_one_or_none():
         raise HTTPException(
@@ -284,6 +291,7 @@ async def create_setting(
     await db.refresh(setting)
 
     logger.info("Setting created: %s", key)
+    publish_version(response, _setting_version(setting))
     return SettingResponse.model_validate(setting)
 
 

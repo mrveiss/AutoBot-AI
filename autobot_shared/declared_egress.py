@@ -52,4 +52,17 @@ DECLARED_EGRESS: tuple[DeclaredEgress, ...] = (
         ),
         issue=18229,
     ),
+    DeclaredEgress(
+        path="autobot-backend/llm_shared/providers/bedrock_credentials.py",
+        symbol="client",
+        destination=(
+            "AWS regional Bedrock control-plane and runtime endpoints, chosen by boto3 from the region "
+            "(build_boto3_client refuses a region that is not AWS-region-shaped); no user-supplied URL"
+        ),
+        reason=(
+            "boto3 makes the request inside the SDK, not through the HTTP-client guard. The same client already serves "
+            "BedrockProvider.is_available() (list_foundation_models); model discovery and invocation reuse it (#22896)"
+        ),
+        issue=22896,
+    ),
 )

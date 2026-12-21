@@ -58,8 +58,7 @@ ALLOWLIST: dict[str, str] = {
     "autobot-backend/api/terminal.py::list_terminal_sessions::is_active::READ": _AGENT_RUNTIME,
     "autobot-backend/api/user_management/organizations.py::_org_to_response::is_active::READ": _ACCOUNT,
     "autobot-backend/api/user_management/users.py::_user_to_response::is_active::READ": _ACCOUNT,
-    "autobot-backend/api/user_provider_credentials.py::create_or_update_credential::is_active::READ": _CREDENTIAL,
-    "autobot-backend/api/user_provider_credentials.py::delete_credential::is_active::READ": _CREDENTIAL,
+    "autobot-backend/api/user_provider_credentials.py::_find_credential::is_active::READ": _CREDENTIAL,
     "autobot-backend/api/user_provider_credentials.py::list_credentials::is_active::READ": _CREDENTIAL,
     "autobot-backend/benchmarks/benchmark_belief_state.py::_assertion_summary_tokens::is_active::READ": _AGENT_RUNTIME,
     "autobot-backend/knowledge/adapters/okf_adapter.py::_build_frontmatter::verification_status::READ": _TRUST,
@@ -97,7 +96,7 @@ ALLOWLIST: dict[str, str] = {
     "autobot-backend/protocols/agent_communication.py::AgentCommunicationProtocol._heartbeat_loop::is_active::READ": _AGENT_RUNTIME,
     "autobot-backend/protocols/agent_communication.py::AgentCommunicationProtocol._process_incoming_messages::is_active::READ": _AGENT_RUNTIME,
     "autobot-backend/routers/model_management.py::list_models::is_active::READ": _CONFIG,
-    "autobot-backend/services/credential_read.py::read_imported_credential_in_session::is_active::READ": _CREDENTIAL,
+    "autobot-backend/services/credential_read.py::_imported_row::is_active::READ": _CREDENTIAL,
     "autobot-backend/services/credential_reconcile.py::_read_sqlite_state::is_active::READ": _CREDENTIAL,
     "autobot-backend/services/credential_reconcile.py::reconcile_connector_credentials::is_active::READ": _CREDENTIAL,
     "autobot-backend/services/credential_write.py::_find_by_marker::is_active::READ": _CREDENTIAL,
@@ -118,4 +117,4 @@ ALLOWLIST: dict[str, str] = {
     "autobot_shared/user_management/user_service.py::UserService._build_user_list_base_query::is_active::READ": _ACCOUNT,
 }
 
-FROZEN_TOTAL = 74
+FROZEN_TOTAL = 73

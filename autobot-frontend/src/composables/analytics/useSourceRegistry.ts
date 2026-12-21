@@ -18,7 +18,7 @@ import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { useSourcesListEndpoint } from '@/composables/analytics/useSourcesListEndpoint'
 import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
-import type { ToastType } from '@/composables/useToast'
+import type { ToastType } from '@autobot/ui'
 
 const logger = createLogger('useSourceRegistry')
 

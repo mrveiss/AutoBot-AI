@@ -18,14 +18,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
-import {
-  useToast,
-  provideToast,
-  TOAST_INJECT_KEY,
-  TOAST_DURATIONS,
-  MAX_TOASTS,
-  type ToastType,
-} from '../useToast'
+import { useToast, provideToast, TOAST_INJECT_KEY, TOAST_DURATIONS, MAX_TOASTS, type ToastType } from '@autobot/ui'
 
 // ---------------------------------------------------------------------------
 // Helpers

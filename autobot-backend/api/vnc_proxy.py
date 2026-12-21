@@ -13,7 +13,6 @@ This allows the backend (where agent runs) to observe and log VNC traffic,
 enabling the agent to see what users are viewing in real-time.
 """
 
-import asyncio
 import uuid
 
 import aiohttp
@@ -32,30 +31,30 @@ from api.schemas_system import (
     DesktopControlReleaseRequest,
     VncProxyStatusResponse,
 )
-from api.vnc_handshake_bridge import authenticate_both_legs, get_vnc_password
+from api.vnc_handshake_bridge import get_vnc_password
 from api.vnc_host_target import DesktopVm, desktop_vm_password, find_desktop_vm, resolve_desktop_vm, resolve_host_id
 from api.ws_security import enforce_ws_desktop_auth, enforce_ws_origin
 from auth_middleware import get_current_user
-from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS, log_client_disconnect
-from autobot_shared.env_utils import env_int, env_str
+from autobot_shared.env_utils import env_int
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.vnc_relay import VNC_UPSTREAM_SCHEME, AiohttpUpstream, relay_authenticated, websockify_url
+from autobot_shared.vnc_rfb_auth import VncAuthError
 from autobot_shared.websocket_subprotocol import accept_websocket
 from constants.network_constants import NetworkConstants
-from security.vnc_rfb_auth import VncAuthError
 from type_defs.common import Metadata
 
 router = APIRouter()
 logger = get_logger(__name__)
 
-# websockify runs --ssl-only (#22144): every probe of it is https, and its WebSocket is wss.
-VNC_UPSTREAM_SCHEME = env_str("AUTOBOT_VNC_UPSTREAM_SCHEME", "https")
-VNC_WS_SCHEMES = {"https": "wss", "http": "ws"}
 VNC_OBSERVATION_TIMEOUT_S = env_int("AUTOBOT_VNC_OBSERVATION_TIMEOUT_S", 1)
 VNC_STATUS_PROBE_TIMEOUT_S = env_int("AUTOBOT_VNC_STATUS_PROBE_TIMEOUT_S", 5)
+# noVNC page path (#22144): one SSOT value for the upstream fetch and probe. The proxy's own route stays the literal
+# `/{vnc_type}/vnc.html`: it is AutoBot's public URL that the frontends call, and the static route guards read it.
+VNC_CLIENT_PATH = config.port.vnc_client_path
 
 REGISTRY_VNC_TYPES = frozenset({"desktop"})  # the desktop VM is the SLM's registered node (find_desktop_vm)
 
@@ -90,112 +89,13 @@ def _close_reason(exc: HTTPException) -> str:
     return str(detail.get("code") if isinstance(detail, dict) else detail)[:120]
 
 
-def _websockify_url(endpoint: str) -> str:
-    """The wss:// (or ws://) websockify URL for an http(s) noVNC endpoint."""
-    scheme, _, rest = endpoint.partition("://")
-    return f"{VNC_WS_SCHEMES[scheme]}://{rest}/websockify"
-
-
-async def _send_client_data_to_vnc(data: dict, vnc_ws, vnc_type: str) -> bool:
-    """Send client WebSocket data to VNC server (Issue #315: extracted).
-
-    Returns:
-        True if data was sent successfully, False if should stop forwarding
-    """
-    if "bytes" in data:
-        await vnc_ws.send_bytes(data["bytes"])
-        logger.debug("[%s] Frontend → VNC: %s bytes", vnc_type, len(data["bytes"]))
-        return True
-    if "text" in data:
-        await vnc_ws.send_str(data["text"])
-        logger.debug("[%s] Frontend → VNC: %s", vnc_type, data["text"])
-        return True
-    if data.get("type") == "websocket.disconnect":
-        return False
-    return True
-
-
-async def _send_vnc_msg_to_client(msg, websocket: WebSocket, vnc_ws, vnc_type: str) -> bool:
-    """Send VNC message to client WebSocket (Issue #315: extracted).
-
-    Returns:
-        True if should continue, False if should stop
-    """
-    if msg.type == aiohttp.WSMsgType.BINARY:
-        await websocket.send_bytes(msg.data)
-        logger.debug("[%s] VNC → Frontend: %s bytes", vnc_type, len(msg.data))
-        return True
-    if msg.type == aiohttp.WSMsgType.TEXT:
-        await websocket.send_text(msg.data)
-        logger.debug("[%s] VNC → Frontend: %s", vnc_type, msg.data)
-        return True
-    if msg.type == aiohttp.WSMsgType.ERROR:
-        logger.error("[%s] VNC WebSocket error: %s", vnc_type, vnc_ws.exception())
-        return False
-    return True
-
-
-async def _forward_client_to_vnc(websocket: WebSocket, vnc_ws, vnc_type: str) -> None:
-    """Forward messages from frontend client to VNC server (Issue #315).
-
-    Args:
-        websocket: FastAPI WebSocket connection from client
-        vnc_ws: aiohttp WebSocket connection to VNC server
-        vnc_type: VNC type identifier for logging
-    """
-    try:
-        while True:
-            data = await websocket.receive()
-            if not await _send_client_data_to_vnc(data, vnc_ws, vnc_type):
-                break
-    except PEER_CLOSED_ERRORS as disconnect:
-        log_client_disconnect(logger, disconnect, "_forward_client_to_vnc")
-    except Exception as e:
-        logger.error("[%s] Error forwarding to VNC: %s", vnc_type, e)
-
-
 async def _authenticate_then_relay(websocket: WebSocket, vnc_ws, vnc_type: str, vm: DesktopVm | None = None) -> None:
-    """Answer the real VNC server's password challenge server-side, offer the
-    browser security-type "None", then hand off to the plain byte relay
-    (#16299 -- closes the VITE_*_VNC_PASSWORD leak: the browser's noVNC
-    client never sees or needs the password).
+    """Hand the connected upstream to the shared RFB relay (#16299), injecting this backend's password lookup.
 
-    Raises VncAuthError (caught by the caller) on any handshake failure --
-    never falls back to an unauthenticated or partially-authenticated
-    connection.
+    Raises VncAuthError (caught by the caller) on any handshake failure -- never falls back to an
+    unauthenticated or partially-authenticated connection.
     """
-    password = await _proxy_password(vnc_type, vm)
-    vnc_leftover, browser_leftover = await authenticate_both_legs(vnc_ws, websocket, password)
-    # Bytes already read past the handshake boundary on either leg belong to
-    # the framebuffer protocol the plain relay is about to take over -- send
-    # them on before the relay's own receive loop starts, or they're lost.
-    if vnc_leftover:
-        await websocket.send_bytes(vnc_leftover)
-    if browser_leftover:
-        await vnc_ws.send_bytes(browser_leftover)
-
-    # Run both forwarding tasks concurrently using extracted helpers (Issue #315)
-    await asyncio.gather(
-        _forward_client_to_vnc(websocket, vnc_ws, vnc_type),
-        _forward_vnc_to_client(websocket, vnc_ws, vnc_type),
-        return_exceptions=True,
-    )
-
-
-async def _forward_vnc_to_client(websocket: WebSocket, vnc_ws, vnc_type: str) -> None:
-    """Forward messages from VNC server to frontend client (Issue #315).
-
-    Args:
-        websocket: FastAPI WebSocket connection to client
-        vnc_ws: aiohttp WebSocket connection from VNC server
-        vnc_type: VNC type identifier for logging
-    """
-    try:
-        async for msg in vnc_ws:
-            if not await _send_vnc_msg_to_client(msg, websocket, vnc_ws, vnc_type):
-                break
-    except Exception as e:
-        logger.error("[%s] Error forwarding from VNC: %s", vnc_type, e)
+    await relay_authenticated(websocket, AiohttpUpstream(vnc_ws), vnc_type, lambda: _proxy_password(vnc_type, vm))
 
 
 # VNC endpoints
@@ -394,7 +294,7 @@ async def get_vnc_client(vnc_type: str, current_user: dict = Depends(get_current
 
     try:
         http_client = get_http_client()
-        async with await http_client.get(f"{endpoint}/vnc.html", guard_egress=EGRESS_POLICY) as response:
+        async with await http_client.get(f"{endpoint}{VNC_CLIENT_PATH}", guard_egress=EGRESS_POLICY) as response:
             if response.status == 200:
                 content = await response.read()
                 return Response(
@@ -412,7 +312,7 @@ async def get_vnc_client(vnc_type: str, current_user: dict = Depends(get_current
                     detail=f"VNC server returned {response.status}",
                 )
     except aiohttp.ClientError as e:
-        logger.error("Failed to fetch vnc.html from %s: %s", endpoint, e)
+        logger.error("Failed to fetch noVNC page %s from %s: %s", VNC_CLIENT_PATH, endpoint, e)
         raise HTTPException(status_code=503, detail="VNC server unavailable")
 
 
@@ -438,7 +338,7 @@ async def get_vnc_status(vnc_type: str, current_user: dict = Depends(get_current
     try:
         http_client = get_http_client()
         async with await http_client.get(
-            f"{endpoint}/vnc.html",
+            f"{endpoint}{VNC_CLIENT_PATH}",
             timeout=aiohttp.ClientTimeout(total=VNC_STATUS_PROBE_TIMEOUT_S),
             guard_egress=EGRESS_POLICY,
         ) as response:
@@ -520,7 +420,7 @@ async def websocket_proxy(websocket: WebSocket, vnc_type: str):
 
     Issue #12002 (#11506 T1): this is the human's input path -- raw RFB
     protocol frames forwarded straight through to the VNC server by
-    _forward_client_to_vnc. It never calls into api.vnc_manager's xdotool
+    forward_client_to_upstream. It never calls into api.vnc_manager's xdotool
     endpoints, so human input is inherently NEVER gated by the desktop
     control-lock; only the agent's actuation calls are (see
     api.desktop_control_lock / the /control/acquire /control/release
@@ -556,7 +456,7 @@ async def websocket_proxy(websocket: WebSocket, vnc_type: str):
     except HTTPException as exc:  # no desktop VM registered, or the registry is unreadable
         await websocket.close(code=1011, reason=_close_reason(exc))
         return
-    ws_url = _websockify_url(endpoint)
+    ws_url = websockify_url(endpoint)
     logger.info(
         "VNC WebSocket proxy connected: %s → %s (user=%s)",
         vnc_type,

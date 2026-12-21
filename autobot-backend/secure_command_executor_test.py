@@ -253,7 +253,11 @@ class TestSecureCommandExecutor:
         assert "--cpus 1.0" in docker_cmd
         assert "--user 1000:1000" in docker_cmd
         assert "autobot-sandbox:latest" in docker_cmd
-        assert "echo hello" in docker_cmd
+        assert "'echo hello'" in docker_cmd
+        assert "--cap-drop ALL" in docker_cmd
+        assert "--security-opt no-new-privileges" in docker_cmd
+        assert "--pids-limit" in docker_cmd
+        assert "--tmpfs" in docker_cmd
 
     @pytest.mark.asyncio
     async def test_run_shell_command_safe(self):

@@ -12,8 +12,6 @@ from typing import Any, Dict, List, Literal
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
 from api.schemas_common import MAX_THOUGHT_COUNT, SuccessMessageResponse
-from autobot_shared.models.service_message import ServiceMessage
-from autobot_shared.time_utils import now_utc
 from constants.path_constants import PATH
 from services.trigger_service import TriggerType
 from type_defs.common import Metadata
@@ -531,18 +529,6 @@ class AdvancedControlEmergencyStopResponse(SuccessMessageResponse):
     takeover_request_id: str
 
 
-class AdvancedControlSystemHealthResponse(BaseModel):
-    """Response for GET /system/health."""
-
-    status: str
-    desktop_streaming_available: bool
-    novnc_available: bool
-    active_streaming_sessions: int
-    pending_takeovers: int
-    active_takeovers: int
-    paused_tasks: int
-
-
 class AdvancedControlInfoResponse(BaseModel):
     """Response for GET /."""
 
@@ -807,15 +793,15 @@ class AdvancedControlTakeoverSystemStatusResponse(BaseModel):
 
 
 class AdvancedControlHealthResponse(BaseModel):
-    """Response for GET /system/health."""
+    """Response for GET /system/health; None fields mean unknown (the probe failed)."""
 
     status: str
-    desktop_streaming_available: bool
-    novnc_available: bool
-    active_streaming_sessions: int
-    pending_takeovers: int
-    active_takeovers: int
-    paused_tasks: int
+    desktop_streaming_available: bool | None = None
+    novnc_available: bool | None = None
+    active_streaming_sessions: int | None = None
+    pending_takeovers: int | None = None
+    active_takeovers: int | None = None
+    paused_tasks: int | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1316,7 +1302,7 @@ class PendingApprovalStep(BaseModel):
 
 
 class WorkflowPendingApprovalsResponse(BaseModel):
-    """Response shape for GET /workflow/{workflow_id}/pending_approvals."""
+    """Response shape for GET /workflow-automation/step_approvals/{workflow_id} (#19806)."""
 
     success: bool
     workflow_id: str
@@ -1447,28 +1433,6 @@ class WorkflowSecretMetadata(BaseModel):
     created_at: str | None = None
     updated_at: str | None = None
     description: str | None = None
-
-
-# ---------------------------------------------------------------------------
-# workflow_state.py schemas (#6042)
-# ---------------------------------------------------------------------------
-
-
-class WorkflowState(BaseModel):
-    """Persistent workflow state with explicit routing."""
-
-    workflow_id: str
-    goal: str
-    current_step: str = "planning"
-    active_service: str = "main-backend"
-    steps_completed: List[str] = Field(default_factory=list)
-    steps_remaining: List[Dict] = Field(default_factory=list)
-    mailbox: List[ServiceMessage] = Field(default_factory=list)
-    done: bool = False
-    errors: List[str] = Field(default_factory=list)
-    created_at: str = Field(default_factory=lambda: now_utc().isoformat())
-    updated_at: str = Field(default_factory=lambda: now_utc().isoformat())
-    metadata: Dict = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------

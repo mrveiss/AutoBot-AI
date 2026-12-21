@@ -54,6 +54,8 @@ INTEGRATION_ROUTER_CONFIGS: List[Tuple[str, str, List[str], str]] = [
         ["integrations-communication"],
         "integration_communication",
     ),
+    # #23307: owner-only per-session remote approval target (routes carry their own /chat/sessions path)
+    ("api.session_remote_approval", "", ["chat-sessions"], "session_remote_approval"),
     # Version control integrations
     (
         "api.integration_version_control",
@@ -91,6 +93,14 @@ INTEGRATION_ROUTER_CONFIGS: List[Tuple[str, str, List[str], str]] = [
         "",  # No prefix - endpoints are /whatsapp/webhook and /whatsapp/config
         ["whatsapp"],
         "whatsapp",
+    ),
+    # Env-held provider keys -> vault, behind an approval (#22614). Admin-gated at the router; lives here, not in
+    # core_routers.py, which is at its size ceiling.
+    (
+        "api.admin_provider_key_migration",
+        "",
+        ["admin", "provider-keys"],
+        "admin_provider_key_migration",
     ),
 ]
 

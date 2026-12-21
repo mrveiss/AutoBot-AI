@@ -12,20 +12,20 @@ NOTE: create_dev_logger_utility (~144 lines) is an ACCEPTABLE EXCEPTION
 per Issue #490 - code generator producing utility module. Low priority.
 """
 
+# isort: off
+import _bootstrap  # noqa: F401  # one import-path home for the scripts (#19913)
+
+# isort: on
+import json
+import os
+import re
 import sys
 from pathlib import Path
+from typing import Dict, Tuple
 
-# Issue #12660: auto-tools/ has no __init__.py (hyphenated dir name isn't a
-# valid package identifier) — add this directory to sys.path so the shared
-# tool skeleton can be imported by every standalone script here.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tool_base import ConsoleLogToolBase
 
-import json  # noqa: E402
-import os  # noqa: E402
-import re  # noqa: E402
-from typing import Dict, Tuple  # noqa: E402
-
-from tool_base import ConsoleLogToolBase  # noqa: E402
+from autobot_shared.paths import project_root as canonical_project_root
 
 _DEV_LOGGER_JS_CODE = """/**
  * Development Logger Utility
@@ -518,8 +518,7 @@ if __name__ == "__main__":
     # If run directly without arguments, use AutoBot defaults
     if len(sys.argv) == 1:
         # Default to AutoBot frontend directory - use project-relative path
-        # This script is in tools/code-analysis-suite/auto-tools/, so project root is 3 levels up
-        project_root = str(Path(__file__).parent.parent.parent.parent)
+        project_root = str(canonical_project_root())  # #18101: the canonical resolver, not a depth
         target_dir = "autobot-frontend/src"
 
         print("🚀 AutoBot Development Logging Conversion Agent")  # noqa: print

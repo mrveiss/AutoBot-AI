@@ -103,7 +103,7 @@
                if item in (groups.get('slm_server', []) | default([]))
                else ['slm-agent'] }}
           ssh_user: "{{ hostvars[item].ansible_user | default('autobot') }}"
-          ssh_port: 22
+          # no ssh_port: the node API applies the SSH SSOT default (autobot_shared/ssot_ssh.py)
           auth_method: "key"
           import_existing: true
           auto_enroll: false

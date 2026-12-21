@@ -26,11 +26,14 @@ import asyncio
 import uuid
 from contextlib import aclosing
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, AsyncGenerator, Awaitable, Callable, Dict
 
 from async_chat_workflow import WorkflowMessage
-from autobot_shared.env_utils import env_float_clamped
+from autobot_shared.bounded_queue import BoundedEventQueue
+from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_TURN_PROGRESS_DROPPED
 
 from . import turn_cancel_bus
 
@@ -47,8 +50,17 @@ CHAT_LLM_CALL_TIMEOUT_SECONDS: float = env_float_clamped(
     "AUTOBOT_CHAT_LLM_CALL_TIMEOUT_SECONDS", default=600.0, positive_finite=True
 )
 
+#: #23256: messages buffered between a turn and its SSE consumer. Full-queue policy per message class:
+#: progress (:data:`PROGRESS_TYPES`) drops the oldest progress message, counted; content is never dropped --
+#: ``await emit_turn_message_async`` blocks the producer, and a synchronous ``emit_turn_message`` (the graph's
+#: ``stream_callback`` cannot await) admits it past the bound with a warning (#23269 tracks making it block).
+#: Terminal messages and the end sentinel are always admitted. Streaming chunks are content, whatever their type.
+TURN_QUEUE_MAX = env_int_clamped("AUTOBOT_CHAT_TURN_QUEUE_MAX", 2000, 1, 1_000_000)
+PROGRESS_TYPES = frozenset({"thought", "planning", "debug", "utility", "progress"})
 REASON_DISCONNECT = "client_disconnect"
 REASON_CLIENT_CANCEL = "client_cancel"
+REASON_TIMEOUT = "timeout"
+REASON_ERROR = "error"
 CANCELLED_MESSAGE = "Generation stopped."
 TIMEOUT_MESSAGE = "The model is taking too long to respond. Please try again."
 ERROR_MESSAGE = "An unexpected error occurred. Please try again."
@@ -61,6 +73,8 @@ class _Turn:
     session_id: str
     task: "asyncio.Task[None] | None" = None
     reason: str = REASON_DISCONNECT
+    #: Stores what the turn ran when it ends unfinished (#22018); takes the ending's reason.
+    on_unfinished: "Callable[[str], Awaitable[None]] | None" = None
 
 
 @dataclass
@@ -111,28 +125,77 @@ async def _drop_checkpoint(session_id: str) -> None:
         logger.warning("Could not drop checkpoint for session %s: %s", session_id, exc)
 
 
-async def _finish_cancelled(turn: _Turn, queue: asyncio.Queue) -> None:
+async def _record_unfinished(turn: _Turn, reason: str) -> None:
+    """Store the unfinished turn's steps (#22018). Shielded: a second cancel must not cut the write short."""
+    if turn.on_unfinished is None:
+        return
+    try:
+        await asyncio.shield(turn.on_unfinished(reason))
+    except Exception as exc:  # noqa: BLE001 - CancelledError is not an Exception: it still propagates
+        logger.error("Could not store the unfinished turn for session %s: %s", turn.session_id, exc, exc_info=True)
+
+
+async def _finish_cancelled(turn: _Turn, queue: BoundedEventQueue) -> None:
     logger.info("Chat turn cancelled: session=%s reason=%s", turn.session_id, turn.reason)
+    await _record_unfinished(turn, turn.reason)
     await _drop_checkpoint(turn.session_id)
-    queue.put_nowait({"type": "cancelled", "content": CANCELLED_MESSAGE, "metadata": {"reason": turn.reason}})
+    queue.put_overbound({"type": "cancelled", "content": CANCELLED_MESSAGE, "metadata": {"reason": turn.reason}})
 
 
-async def _finish_failed(turn: _Turn, queue: asyncio.Queue, exc: Exception, deadline_expired: bool) -> None:
+async def _finish_failed(turn: _Turn, queue: BoundedEventQueue, exc: Exception, deadline_expired: bool) -> None:
     """*deadline_expired*: the turn's own deadline fired; an inner ``TimeoutError`` is just a failure (#21938)."""
     timed_out = deadline_expired
     if timed_out:
         logger.error("Chat turn timed out: session=%s after %ss", turn.session_id, CHAT_TURN_TIMEOUT_SECONDS)
     else:
         logger.error("Graph execution error: %s", exc, exc_info=True)
+    await _record_unfinished(turn, REASON_TIMEOUT if timed_out else REASON_ERROR)
     await _drop_checkpoint(turn.session_id)
     # Issue #9410: never leak exception details in SSE streams.
-    queue.put_nowait({"type": "error", "content": TIMEOUT_MESSAGE if timed_out else ERROR_MESSAGE})
+    queue.put_overbound({"type": "error", "content": TIMEOUT_MESSAGE if timed_out else ERROR_MESSAGE})
 
 
-TurnBody = Callable[[asyncio.Queue], Awaitable[None]]
+def _is_progress(data: Any) -> bool:
+    """True for a whole progress message. A ``streaming`` chunk is LLM token data even when it is typed
+    ``thought``/``planning`` (``manager.py`` types reasoning chunks that way), so it is content, never progress."""
+    get = data.get if isinstance(data, dict) else lambda key, default=None: getattr(data, key, default)
+    metadata = get("metadata", None)
+    streaming = isinstance(metadata, dict) and metadata.get("streaming", False)  # non-dict metadata: not streaming
+    return get("type", None) in PROGRESS_TYPES and not streaming
 
 
-async def _run_turn(body: TurnBody, queue: asyncio.Queue, turn: _Turn) -> None:
+def _is_terminal_error(data: Any) -> bool:
+    """True for the legacy generator's ``error`` message that ends the turn (``manager.py`` yields it on failure)."""
+    return (data.get("type") if isinstance(data, dict) else getattr(data, "type", None)) == "error"
+
+
+def emit_turn_message(queue: BoundedEventQueue, data: Any) -> None:
+    """Queue *data* from a synchronous producer: progress drops oldest, content is never dropped (#23256).
+
+    A synchronous producer (the graph's ``stream_callback``) cannot block, so content is admitted PAST the
+    bound by ``put_overbound``; making graph content block is #23269.
+    """
+    if _is_progress(data):
+        queue.put_droppable(data)
+    else:
+        queue.put_overbound(data)
+
+
+async def emit_turn_message_async(queue: BoundedEventQueue, data: Any) -> None:
+    """Queue *data* from an async producer: progress drops oldest, content blocks the producer, a terminal
+    error is admitted past the bound so it is never replaced by the timeout message (#23256)."""
+    if _is_progress(data):
+        queue.put_droppable(data)
+    elif _is_terminal_error(data):
+        queue.put_overbound(data)
+    else:
+        await queue.put(data)
+
+
+TurnBody = Callable[[BoundedEventQueue], Awaitable[None]]
+
+
+async def _run_turn(body: TurnBody, queue: BoundedEventQueue, turn: _Turn) -> None:
     """Execute *body* under the turn timeout and signal the end via the queue sentinel."""
     try:
         async with asyncio.timeout(CHAT_TURN_TIMEOUT_SECONDS) as deadline:
@@ -143,7 +206,7 @@ async def _run_turn(body: TurnBody, queue: asyncio.Queue, turn: _Turn) -> None:
     except Exception as exc:  # noqa: BLE001 - reported to the client, never raised into the consumer
         await _finish_failed(turn, queue, exc, deadline.expired())
     finally:
-        queue.put_nowait(None)
+        queue.put_overbound(None)
 
 
 async def _settle(task: "asyncio.Task[None]") -> None:
@@ -178,15 +241,19 @@ def _to_message(data: Any) -> Any:
     )
 
 
-async def stream_turn(session_id: str, body: TurnBody) -> AsyncGenerator[Any, None]:
+async def stream_turn(
+    session_id: str, body: TurnBody, on_unfinished: Callable[[str], Awaitable[None]] | None = None
+) -> AsyncGenerator[Any, None]:
     """Run *body* as a registered turn and yield what it puts on the queue.
 
     Leaving the iterator for any reason -- normal end, an error, or the client
     closing the stream -- cancels and awaits the underlying task. The turn also
     listens for a cancel published by another worker (``turn_cancel_bus``).
     """
-    queue: asyncio.Queue = asyncio.Queue()
-    turn = _Turn(session_id=session_id)
+    queue = BoundedEventQueue(
+        TURN_QUEUE_MAX, drop_namespace=DROP_NS_QUEUES, drop_reason=DROP_REASON_TURN_PROGRESS_DROPPED, name="turn queue"
+    )
+    turn = _Turn(session_id=session_id, on_unfinished=on_unfinished)
     turn.task = asyncio.create_task(_run_turn(body, queue, turn))
     _REGISTRY.add(turn)
     try:
@@ -203,23 +270,33 @@ async def stream_turn(session_id: str, body: TurnBody) -> AsyncGenerator[Any, No
 
 def stream_graph_turn(manager, graph, session_id: str, graph_input: Any) -> AsyncGenerator[Any, None]:
     """A LangGraph run as a turn: *graph_input* is the initial state or a resume Command."""
+    from .unfinished_turn import previous_turn_id, record_unfinished_turn
 
-    async def body(queue: asyncio.Queue) -> None:
-        config = {"configurable": {"thread_id": session_id, "manager": manager, "stream_callback": queue.put_nowait}}
+    new_turn = isinstance(graph_input, dict)
+    prior: Dict[str, str] = {}  # the turn id the thread carried before a NEW turn began (#22018)
+
+    async def body(queue: BoundedEventQueue) -> None:
+        if new_turn:
+            await previous_turn_id(graph, session_id, prior)
+        callback = partial(emit_turn_message, queue)
+        config = {"configurable": {"thread_id": session_id, "manager": manager, "stream_callback": callback}}
         result = await graph.ainvoke(graph_input, config=config)
         # An interrupt (command approval needed) is the turn's last output.
         for intr in result.get("__interrupt__") or []:
-            queue.put_nowait(intr.value)
+            emit_turn_message(queue, intr.value)
 
-    return stream_turn(session_id, body)
+    def unfinished(reason: str) -> Awaitable[None]:
+        return record_unfinished_turn(manager, graph, session_id, reason, prior if new_turn else None)
+
+    return stream_turn(session_id, body, unfinished)
 
 
 def stream_legacy_turn(manager, session_id: str, message: str, context: Any) -> AsyncGenerator[Any, None]:
     """The pre-LangGraph fallback as a turn, so it is as cancellable and bounded as the graph path."""
 
-    async def body(queue: asyncio.Queue) -> None:
+    async def body(queue: BoundedEventQueue) -> None:
         async with aclosing(manager._process_message_stream_legacy(session_id, message, context)) as stream:
             async for msg in stream:
-                queue.put_nowait(msg)
+                await emit_turn_message_async(queue, msg)
 
     return stream_turn(session_id, body)

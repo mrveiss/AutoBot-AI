@@ -27,10 +27,12 @@ it.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Annotated
 
 from fastapi import HTTPException, Query
+from pydantic import Field
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import parse_utc_iso
@@ -88,6 +90,10 @@ SourceIdQuery = Annotated[
 ]
 
 
+#: The same required source id for a request BODY: a model field spells this, not `source_id: str = ""` (#20402).
+SourceIdBody = Annotated[str, Field(pattern=_SOURCE_ID_SHAPE.pattern, description="Required: the code source")]
+
+
 #: ``openapi_extra`` for the routes whose result is not about one source: the source
 #: list, the shared indexing queue, process-wide embedding counters. A route either
 #: requires a source or carries this marker; the route guard
@@ -111,6 +117,19 @@ def scoped_prefix(prefix: str, scope: "str | None", scope_name: str = "source_id
     if not scope:
         raise ValueError(f"a task-result prefix requires a {scope_name} (#17758); refusing to build a global key")
     return f"{prefix}{scope_name}:{scope}:"
+
+
+_ANALYSIS_SCOPE = re.compile(r"^root-[0-9a-f]{16}$")
+
+
+def analysis_scope(root_path: str) -> str:
+    """The code-index source id an analysed root is indexed under; the tool has no registered source (#20402)."""
+    return "root-" + hashlib.md5(root_path.encode(), usedforsecurity=False).hexdigest()[:16]
+
+
+def is_analysis_scope(source_id: str) -> bool:
+    """Whether *source_id* is a root-derived analysis scope; registered sources are UUIDs and never match."""
+    return bool(_ANALYSIS_SCOPE.match(source_id))
 
 
 def source_scoped_prefix(prefix: str, source_id: "str | None") -> str:

@@ -109,7 +109,7 @@ Optional lifecycle methods:
 
 - `async def enable()` - Called when plugin enabled
 - `async def disable()` - Called when plugin disabled
-- `async def reload()` - Hot-reload (default: shutdown + initialize)
+- `async def reload()` - Re-initialise state in place (default: shutdown + initialize); changed code needs a restart
 
 ### PluginManifest
 
@@ -188,16 +188,27 @@ class MyPlugin(BasePlugin):
 
 | Hook | When Triggered | Arguments |
 |------|----------------|-----------|
-| `ON_STARTUP` | System startup | - |
+| `ON_STARTUP` | All plugins loaded | - |
 | `ON_SHUTDOWN` | System shutdown | - |
-| `ON_AGENT_EXECUTE` | Agent starts execution | `agent_name`, kwargs |
-| `ON_AGENT_COMPLETE` | Agent finishes | `agent_name`, `result` |
-| `ON_AGENT_ERROR` | Agent error | `agent_name`, `error` |
-| `ON_TOOL_CALL` | Tool called | `tool_name`, kwargs |
-| `ON_TOOL_COMPLETE` | Tool finishes | `tool_name`, `result` |
-| `ON_TOOL_ERROR` | Tool error | `tool_name`, `error` |
-| `ON_MESSAGE_RECEIVED` | Chat message received | `message`, kwargs |
-| `ON_MESSAGE_SENT` | Chat message sent | `message`, kwargs |
+| `ON_CONFIG_CHANGE` | Configuration changes | `key`, `old_value`, `new_value` |
+| `ON_AGENT_EXECUTE` | Agent starts execution | `agent_name`, `session_id`, `iteration` |
+| `ON_AGENT_COMPLETE` | Agent finishes | `session_id`, `iteration`, `response` |
+| `ON_AGENT_ERROR` | Agent error | `session_id`, `iteration`, `error` |
+| `ON_TOOL_CALL` | Before each tool call | `tool_name`, `args`, `session_id` |
+| `ON_TOOL_COMPLETE` | A turn's tool calls have run | `session_id`, `execution_history` |
+| `ON_TOOL_ERROR` | Tool error | `tool_name`, `args`, `error` |
+| `ON_MESSAGE_RECEIVED` | Chat message received | `session_id`, `message` |
+| `ON_MESSAGE_SENT` | Chat message sent | `session_id`, `message` |
+| `ON_KB_SEARCH` | Agentic knowledge-base search | `session_id`, `query`, `context_length` |
+| `ON_KB_DOCUMENT_ADDED` | Document added to the KB | `document_id`, `metadata` |
+| `ON_KB_DOCUMENT_REMOVED` | Document removed from the KB | `document_id` |
+| `ON_WORKFLOW_START` | Workflow begins | `workflow_id`, `context` |
+| `ON_WORKFLOW_COMPLETE` | Workflow finishes | `workflow_id`, `result` |
+| `ON_WORKFLOW_ERROR` | Workflow error | `workflow_id`, `error` |
+
+The authoritative list is `HOOK_REGISTRY` in `autobot_shared/plugin_sdk/hooks.py`. A subscriber that
+requires a parameter not listed there is refused at registration (#20888), and
+`repo_tests/hook_dispatch_contract_23162_test.py` fails when a dispatcher sends anything else (#23162).
 
 ### Calling Hooks (For Core Code)
 
@@ -276,7 +287,7 @@ Configuration is persisted in Redis at `plugin:config:{plugin_name}`.
 | `/api/plugins/discover` | GET | Discover available plugins |
 | `/api/plugins/{name}/load` | POST | Load plugin |
 | `/api/plugins/{name}/unload` | POST | Unload plugin |
-| `/api/plugins/{name}/reload` | POST | Reload plugin |
+| `/api/plugins/{name}/reload` | POST | Schedule a backend restart so the plugin loads its current code |
 | `/api/plugins/{name}/enable` | POST | Enable plugin |
 | `/api/plugins/{name}/disable` | POST | Disable plugin |
 | `/api/plugins/{name}` | GET | Get plugin info |
@@ -431,15 +442,16 @@ hook_registry.register_hook(
 await hook_registry.call_hook("my_plugin:custom_event", data="foo")
 ```
 
-### Hot Reload Development
+### Picking up changed plugin code
 
-Enable hot reload for faster development:
+A module never executes twice in one process, so a plugin's changed code is not re-imported in place (#22946).
+Reloading asks the builtin updater for a backend restart, so every worker loads the plugin once:
 
 ```bash
 # Make changes to plugin code
 vim plugins/my-plugin/main.py
 
-# Reload without restart
+# Schedule the restart; the response is {"status": "accepted", ...}
 curl -X POST http://localhost:8001/api/plugins/my-plugin/reload
 ```
 

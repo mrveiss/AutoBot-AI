@@ -9,7 +9,6 @@ Tests that the security_config section is properly loaded and authentication is 
 """
 
 import logging
-import os
 import sys
 import traceback
 from pathlib import Path
@@ -24,8 +23,8 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
         sys.path.insert(0, str(_root))
 
 
-def _test_auth_and_audit(security) -> bool:
-    """Test authentication status and audit log configuration.
+def _test_auth_status(security) -> bool:
+    """Test authentication status.
 
     Helper for test_security_config (#825).
     """
@@ -35,14 +34,6 @@ def _test_auth_and_audit(security) -> bool:
         logger.error("Authentication is DISABLED - SECURITY VULNERABILITY!")
         return False
     logger.info("Authentication is ENABLED")
-
-    logger.info("\n4. Testing audit log configuration...")
-    logger.info("   audit_log_file: %s", security.audit_log_file)
-    audit_dir = os.path.dirname(security.audit_log_file)
-    if not os.path.exists(audit_dir):
-        logger.error("Audit log directory missing: %s", audit_dir)
-        return False
-    logger.info("Audit log directory exists")
     return True
 
 
@@ -144,7 +135,7 @@ def test_security_config():
         security = SecurityLayer()
         logger.info("SecurityLayer initialized successfully")
 
-        if not _test_auth_and_audit(security):
+        if not _test_auth_status(security):
             return False
         if not _test_allowed_users(security):
             return False

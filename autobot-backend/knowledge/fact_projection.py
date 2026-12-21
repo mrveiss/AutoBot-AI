@@ -39,6 +39,7 @@ from typing import Any, Dict
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.logging_manager import get_logger
 from knowledge.category_quarantine import take_fact_hash
+from knowledge.serving import STORE_CHROMA, clear_superseded, is_superseded
 
 logger = get_logger(__name__)
 
@@ -72,6 +73,22 @@ class FactProjectionMixin:
             return None
         logger.info("Fact %s served from the durable row; its Redis projection is missing", fact_id)
         return {"content": row["content"], "timestamp": ""}, row["metadata"]
+
+    async def _serve_again_if_superseded(self, fact_id: str) -> None:
+        """Clear the withheld-pending-removal mark of a fact an exact duplicate just re-used (#22617).
+
+        The sync now relies on it again, so its proposed removal is moot. Never raises: the caller's answer is
+        still "duplicate".
+        """
+        try:
+            current = await self._read_fact_for_write(fact_id)
+            if current is None or not is_superseded(current[1]):
+                return
+            result = await self.update_fact(fact_id, metadata=clear_superseded(STORE_CHROMA), touch=False)
+            if isinstance(result, dict) and result.get("status") == "error":
+                logger.warning("Fact %s is still withheld after an exact duplicate re-used it", fact_id)
+        except Exception as exc:
+            logger.warning("Could not serve fact %s again after an exact duplicate: %s", fact_id, exc)
 
     async def _find_fact_by_unique_key(self, unique_key: str) -> Dict[str, Any] | None:
         """Find an existing fact by unique key (fast Redis SET lookup).

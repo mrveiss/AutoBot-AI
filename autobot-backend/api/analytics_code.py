@@ -12,8 +12,16 @@ import asyncio
 import threading
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
+from api.analytics_code_cache import SOURCE_SCOPED, cached_source_count, get_cached_analysis, run_source_analysis
+from api.analytics_code_quality import (
+    MAINTAINABILITY_SCORES,
+    apply_analysis_to_assessment,
+    quality_recommendations,
+    security_problem_filter,
+)
+from api.codebase_analytics.endpoints.shared import resolve_scan_root
 from api.schemas_analytics import (
     AnalyticsCodeCommunicationChainsResponse,
     AnalyticsCodeIndexResponse,
@@ -23,10 +31,10 @@ from api.schemas_analytics import (
     AnalyticsCodeStatusResponse,
     CodeAnalysisRequest,
 )
+from api.source_scope import SourceIdQuery, require_source_id
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, validate_path
 from code_intelligence.shared.scoring import get_grade_from_score
 
 # Import shared analytics controller from analytics module
@@ -49,12 +57,10 @@ def set_analytics_dependencies(controller, state):
         analytics_state = state
 
 
-# ============================================================================
-# CODE ANALYSIS INTEGRATION ENDPOINTS
-# ============================================================================
+# --- Code analysis integration endpoints ---
 
 
-@router.post("/code/index", response_model=AnalyticsCodeIndexResponse)
+@router.post("/code/index", response_model=AnalyticsCodeIndexResponse, dependencies=SOURCE_SCOPED)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="index_codebase",
@@ -62,6 +68,7 @@ def set_analytics_dependencies(controller, state):
 )
 async def index_codebase(
     request: CodeAnalysisRequest,
+    source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
 ):
     """
@@ -69,17 +76,10 @@ async def index_codebase(
 
     Issue #744: Requires admin authentication.
     """
-    # Validate request (#15238: explicit project root, not the shared /tmp default)
-    try:
-        validate_path(request.target_path, must_exist=True, allowed_roots=PROJECT_ALLOWED_ROOTS)
-    except (ValueError, PermissionError):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid or inaccessible target path",
-        )
-
-    # Perform analysis
-    results = await analytics_controller.perform_code_analysis(request)
+    # The scan target is the source's own checkout, never a caller-supplied path (#22198).
+    root = await resolve_scan_root(require_source_id(source_id, "index request"))
+    request = request.model_copy(update={"target_path": str(root)})
+    results = await analytics_controller.perform_code_analysis(request, source_id)
 
     return {
         "status": "completed",
@@ -87,6 +87,29 @@ async def index_codebase(
         "results": results,
         "cached_for_reuse": True,
     }
+
+
+async def _add_tool_details(status: dict, tools_available: dict) -> None:
+    """Add path details of the available analysis tools to ``status``."""
+    # Issue #358 - avoid blocking (reuse exists checks from the caller)
+    if tools_available["code_analysis_suite"]:
+        # Issue #358 - use lambda to defer glob execution to thread
+        scripts_available = await asyncio.to_thread(
+            lambda: list(analytics_controller.code_analysis_path.glob("scripts/*.py"))
+        )
+        status["code_analysis_suite"] = {
+            "path": str(analytics_controller.code_analysis_path),
+            "scripts_available": scripts_available,
+        }
+
+    if tools_available["code_index_mcp"]:
+        # Issue #358 - avoid blocking
+        config_path = analytics_controller.code_index_path / "pyproject.toml"
+        config_available = await asyncio.to_thread(config_path.exists)
+        status["code_index_mcp"] = {
+            "path": str(analytics_controller.code_index_path),
+            "config_available": config_available,
+        }
 
 
 @router.get("/code/status", response_model=AnalyticsCodeStatusResponse)
@@ -108,43 +131,26 @@ async def get_code_analysis_status(
         "tools_available": tools_available,
         "last_analysis_time": analytics_state.get("last_analysis_time"),
         "cache_status": {
-            "has_cached_results": bool(analytics_state.get("code_analysis_cache")),
+            "has_cached_results": bool(analytics_state.get("code_analysis_cache")),  # any source
+            "cached_source_count": cached_source_count(analytics_state),
             "cache_timestamp": analytics_state.get("last_analysis_time"),
         },
         "supported_analysis_types": ["full", "incremental", "communication_chains"],
     }
 
-    # Add tool details if available
-    # Issue #358 - avoid blocking (reuse exists checks from above)
-    if tools_available["code_analysis_suite"]:
-        # Issue #358 - use lambda to defer glob execution to thread
-        scripts_available = await asyncio.to_thread(
-            lambda: list(analytics_controller.code_analysis_path.glob("scripts/*.py"))
-        )
-        status["code_analysis_suite"] = {
-            "path": str(analytics_controller.code_analysis_path),
-            "scripts_available": scripts_available,
-        }
-
-    if tools_available["code_index_mcp"]:
-        # Issue #358 - avoid blocking
-        config_path = analytics_controller.code_index_path / "pyproject.toml"
-        config_available = await asyncio.to_thread(config_path.exists)
-        status["code_index_mcp"] = {
-            "path": str(analytics_controller.code_index_path),
-            "config_available": config_available,
-        }
+    await _add_tool_details(status, tools_available)
 
     return status
 
 
-@router.get("/quality/assessment", response_model=AnalyticsCodeQualityAssessmentResponse)
+@router.get("/quality/assessment", response_model=AnalyticsCodeQualityAssessmentResponse, dependencies=SOURCE_SCOPED)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="get_code_quality_assessment",
     error_code_prefix="ANALYTICS_CODE",
 )
 async def get_code_quality_assessment(
+    source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
 ):
     """
@@ -153,7 +159,7 @@ async def get_code_quality_assessment(
     Issue #744: Requires admin authentication.
     """
     # Get cached analysis or trigger new one
-    cached_analysis = analytics_state.get("code_analysis_cache")
+    cached_analysis = get_cached_analysis(analytics_state, source_id)
 
     # Default quality scores
     quality_assessment = {
@@ -169,66 +175,13 @@ async def get_code_quality_assessment(
 
     # If we have cached analysis, use it
     if cached_analysis and "code_analysis" in cached_analysis:
-        code_data = cached_analysis["code_analysis"]
-
-        # Calculate quality metrics based on analysis
-        complexity = code_data.get("complexity", 5)
-        quality_assessment["complexity"] = max(0, (10 - complexity) * 10)
-
-        quality_assessment["testability"] = code_data.get("test_coverage", 70)
-        quality_assessment["documentation"] = code_data.get("doc_coverage", 65)
-
-        # Calculate maintainability
-        maintainability = code_data.get("maintainability", "good")
-        maintainability_scores = {
-            "excellent": 95,
-            "good": 80,
-            "fair": 65,
-            "poor": 40,
-        }
-        quality_assessment["maintainability"] = maintainability_scores.get(maintainability, 80)
-
-        # Overall score is average of all factors
-        quality_assessment["overall_score"] = round(
-            (
-                quality_assessment["maintainability"]
-                + quality_assessment["testability"]
-                + quality_assessment["documentation"]
-                + quality_assessment["complexity"]
-                + quality_assessment["security"]
-                + quality_assessment["performance"]
-            )
-            / 6,
-            1,
-        )
+        apply_analysis_to_assessment(quality_assessment, cached_analysis["code_analysis"])
 
     return quality_assessment
 
 
-@router.get("/code/quality-metrics", response_model=AnalyticsCodeQualityMetricsResponse)
-@with_error_handling(
-    category=ErrorCategory.SERVER_ERROR,
-    operation="get_code_quality_metrics",
-    error_code_prefix="ANALYTICS_CODE",
-)
-async def get_code_quality_metrics(
-    admin_check: bool = Depends(check_admin_permission),
-):
-    """
-    Get code quality metrics from cached analysis
-
-    Issue #744: Requires admin authentication.
-    """
-    cached_analysis = analytics_state.get("code_analysis_cache")
-
-    if not cached_analysis:
-        return {
-            "status": "no_analysis_available",
-            "message": "No cached code analysis found. Run /code/index first.",
-            "suggestion": "POST /api/analytics/code/index with analysis_type='full'",
-        }
-
-    # Extract quality metrics
+def _build_quality_metrics(cached_analysis: dict) -> dict:
+    """Extract quality metrics from a cached analysis (split from get_code_quality_metrics, #22198)."""
     quality_metrics = {
         "analysis_timestamp": cached_analysis.get("timestamp"),
         "codebase_metrics": cached_analysis.get("codebase_metrics", {}),
@@ -247,26 +200,36 @@ async def get_code_quality_metrics(
             "documentation_coverage": code_data.get("doc_coverage", 0),
         }
 
-        # Generate recommendations
-        if code_data.get("complexity", 0) > 7:
-            quality_metrics["recommendations"].append(
-                {
-                    "type": "complexity",
-                    "message": ("High complexity detected. Consider refactoring complex functions."),
-                    "priority": "medium",
-                }
-            )
-
-        if code_data.get("test_coverage", 0) < 70:
-            quality_metrics["recommendations"].append(
-                {
-                    "type": "testing",
-                    "message": "Low test coverage. Consider adding more unit tests.",
-                    "priority": "high",
-                }
-            )
+        quality_metrics["recommendations"].extend(quality_recommendations(code_data))
 
     return quality_metrics
+
+
+@router.get("/code/quality-metrics", response_model=AnalyticsCodeQualityMetricsResponse, dependencies=SOURCE_SCOPED)
+@with_error_handling(
+    category=ErrorCategory.SERVER_ERROR,
+    operation="get_code_quality_metrics",
+    error_code_prefix="ANALYTICS_CODE",
+)
+async def get_code_quality_metrics(
+    source_id: SourceIdQuery,
+    admin_check: bool = Depends(check_admin_permission),
+):
+    """
+    Get code quality metrics from cached analysis
+
+    Issue #744: Requires admin authentication.
+    """
+    cached_analysis = get_cached_analysis(analytics_state, source_id)
+
+    if not cached_analysis:
+        return {
+            "status": "no_analysis_available",
+            "message": "No cached code analysis found. Run /code/index first.",
+            "suggestion": "POST /api/analytics/code/index with analysis_type='full'",
+        }
+
+    return _build_quality_metrics(cached_analysis)
 
 
 def _build_chain_correlation(static_endpoints: list, runtime_patterns: dict) -> dict:
@@ -307,13 +270,18 @@ def _build_chain_insights(static_endpoints: list, runtime_patterns: dict) -> lis
     return insights
 
 
-@router.get("/code/communication-chains", response_model=AnalyticsCodeCommunicationChainsResponse)
+@router.get(
+    "/code/communication-chains",
+    response_model=AnalyticsCodeCommunicationChainsResponse,
+    dependencies=SOURCE_SCOPED,
+)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="get_communication_chains",
     error_code_prefix="ANALYTICS_CODE",
 )
 async def get_communication_chains(
+    source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
 ):
     """
@@ -321,7 +289,7 @@ async def get_communication_chains(
 
     Issue #744: Requires admin authentication.
     """
-    cached_analysis = analytics_state.get("code_analysis_cache")
+    cached_analysis = get_cached_analysis(analytics_state, source_id)
 
     if not cached_analysis or "communication_chains" not in cached_analysis:
         return {
@@ -374,6 +342,36 @@ def _build_endpoint_correlation_data(
     return correlation_data
 
 
+def _unused_endpoints_insight(static_patterns: dict, runtime_patterns: dict) -> list:
+    """Insight for static endpoints never seen at runtime (split from the insights builder, #22198)."""
+    unused_endpoints = [ep for ep in static_patterns.get("api_endpoints", []) if ep not in runtime_patterns]
+    if not unused_endpoints:
+        return []
+    return [
+        {
+            "type": "unused_endpoints",
+            "count": len(unused_endpoints),
+            "endpoints": unused_endpoints[:10],
+            "recommendation": "Consider removing unused endpoints or adding tests",
+        }
+    ]
+
+
+def _high_error_endpoints_insight(correlation_data: dict) -> list:
+    """Insight for endpoints with an error rate above 5% (split from the insights builder, #22198)."""
+    high_error_endpoints = [ep for ep, data in correlation_data.items() if data["error_rate"] > 5.0]
+    if not high_error_endpoints:
+        return []
+    return [
+        {
+            "type": "high_error_endpoints",
+            "count": len(high_error_endpoints),
+            "endpoints": high_error_endpoints,
+            "recommendation": "Investigate and fix endpoints with high error rates",
+        }
+    ]
+
+
 def _generate_communication_chain_insights(
     static_patterns: dict,
     runtime_patterns: dict,
@@ -393,41 +391,23 @@ def _generate_communication_chain_insights(
         List of insight dictionaries
     """
     insights = []
-
-    # Find unused endpoints
-    unused_endpoints = [ep for ep in static_patterns.get("api_endpoints", []) if ep not in runtime_patterns]
-    if unused_endpoints:
-        insights.append(
-            {
-                "type": "unused_endpoints",
-                "count": len(unused_endpoints),
-                "endpoints": unused_endpoints[:10],
-                "recommendation": "Consider removing unused endpoints or adding tests",
-            }
-        )
-
-    # Find high error rate endpoints
-    high_error_endpoints = [ep for ep, data in correlation_data.items() if data["error_rate"] > 5.0]
-    if high_error_endpoints:
-        insights.append(
-            {
-                "type": "high_error_endpoints",
-                "count": len(high_error_endpoints),
-                "endpoints": high_error_endpoints,
-                "recommendation": "Investigate and fix endpoints with high error rates",
-            }
-        )
-
+    insights.extend(_unused_endpoints_insight(static_patterns, runtime_patterns))
+    insights.extend(_high_error_endpoints_insight(correlation_data))
     return insights
 
 
-@router.post("/code/analyze/communication-chains", response_model=AnalyticsCodeCommunicationChainsResponse)
+@router.post(
+    "/code/analyze/communication-chains",
+    response_model=AnalyticsCodeCommunicationChainsResponse,
+    dependencies=SOURCE_SCOPED,
+)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="analyze_communication_chains_detailed",
     error_code_prefix="ANALYTICS_CODE",
 )
 async def analyze_communication_chains_detailed(
+    source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
 ):
     """
@@ -436,8 +416,8 @@ async def analyze_communication_chains_detailed(
     Issue #744: Requires admin authentication.
     Issue #620: Refactored to use extracted helper methods.
     """
-    analysis_request = CodeAnalysisRequest(analysis_type="communication_chains", include_metrics=True)
-    results = await analytics_controller.perform_code_analysis(analysis_request)
+    root = await resolve_scan_root(require_source_id(source_id, "communication-chain analysis"))
+    results = await run_source_analysis(analytics_controller, source_id, root, "communication_chains")
 
     # Enhance with runtime correlation
     if results.get("status") == "success":
@@ -456,35 +436,40 @@ async def analyze_communication_chains_detailed(
     return results
 
 
-def _calculate_security_score(cached_analysis: dict) -> float:
+def _security_issue_count(source_id: str) -> int | None:
+    """Count the source's security problems in ChromaDB; None when no collection exists (#22198)."""
+    from api.codebase_analytics.storage import get_code_collection
+
+    code_collection = get_code_collection()
+    if not code_collection:
+        return None
+    security_results = code_collection.get(
+        where=security_problem_filter(source_id),
+        include=["metadatas"],
+    )
+    return len(security_results.get("metadatas", []))
+
+
+def _calculate_security_score(cached_analysis: dict, source_id: str) -> float:
     """
     Calculate security score from ChromaDB problems (Issue #665: extracted).
 
     Issue #543: Calculate security score from actual problems.
 
+    Only ONE source's problems count (#22198): the read carries the source_id filter.
+
     Args:
         cached_analysis: Cached code analysis data
+        source_id: The code source whose problems are scored
 
     Returns:
         Security score (0-100)
     """
     try:
-        from api.codebase_analytics.storage import get_code_collection
-
-        code_collection = get_code_collection()
-        if not code_collection:
+        security_issue_count = _security_issue_count(source_id)
+        if security_issue_count is None:
             return 0.0  # No data available
 
-        security_results = code_collection.get(
-            where={
-                "type": "problem",
-                "problem_type": {"$in": ["security", "hardcode", "vulnerability"]},
-            },
-            include=["metadatas"],
-        )
-        security_issue_count = len(security_results.get("metadatas", []))
-
-        # Get total files from codebase_metrics
         total_files = cached_analysis.get("codebase_metrics", {}).get("total_files", 100)
 
         # Score: 100 - (issues per file * 100), min 0
@@ -497,12 +482,27 @@ def _calculate_security_score(cached_analysis: dict) -> float:
         return 0.0  # Unknown when can't calculate
 
 
-def _calculate_quality_factors(cached_analysis: dict) -> dict:
+def _code_data_factors(code_data: dict) -> dict:
+    """The four quality factors read straight from code_analysis (split from _calculate_quality_factors, #22198)."""
+    # Complexity score (inverted - lower complexity is better)
+    complexity = code_data.get("complexity", 10)
+    # Maintainability (convert to numeric)
+    maintainability = code_data.get("maintainability", "poor")
+    return {
+        "complexity": max(0, (10 - complexity) * 10),
+        "test_coverage": code_data.get("test_coverage", 0),
+        "documentation": code_data.get("doc_coverage", 0),
+        "maintainability": MAINTAINABILITY_SCORES.get(maintainability, 40),
+    }
+
+
+def _calculate_quality_factors(cached_analysis: dict, source_id: str) -> dict:
     """
     Calculate quality factors from cached analysis (Issue #665: extracted).
 
     Args:
         cached_analysis: Cached code analysis data
+        source_id: The code source the security factor is scoped to
 
     Returns:
         Dict of quality factor scores
@@ -518,41 +518,36 @@ def _calculate_quality_factors(cached_analysis: dict) -> dict:
     if "code_analysis" not in cached_analysis:
         return quality_factors
 
-    code_data = cached_analysis["code_analysis"]
-
-    # Complexity score (inverted - lower complexity is better)
-    complexity = code_data.get("complexity", 10)
-    quality_factors["complexity"] = max(0, (10 - complexity) * 10)
-
-    # Test coverage
-    quality_factors["test_coverage"] = code_data.get("test_coverage", 0)
-
-    # Documentation coverage
-    quality_factors["documentation"] = code_data.get("doc_coverage", 0)
-
-    # Maintainability (convert to numeric)
-    maintainability = code_data.get("maintainability", "poor")
-    maintainability_scores = {
-        "excellent": 95,
-        "good": 80,
-        "fair": 65,
-        "poor": 40,
-    }
-    quality_factors["maintainability"] = maintainability_scores.get(maintainability, 40)
+    quality_factors.update(_code_data_factors(cached_analysis["code_analysis"]))
 
     # Security score
-    quality_factors["security"] = _calculate_security_score(cached_analysis)
+    quality_factors["security"] = _calculate_security_score(cached_analysis, source_id)
 
     return quality_factors
 
 
-@router.get("/code/metrics/quality-score", response_model=AnalyticsCodeQualityScoreResponse)
+async def _cached_or_fresh_analysis(source_id: str) -> dict:
+    """The source's cached analysis, else a scan of THIS source's checkout cached under it only (#22363)."""
+    # A source with no checkout is a 404, as the debt routes answer (#22198).
+    root = await resolve_scan_root(require_source_id(source_id, "quality-score request"))
+    cached_analysis = get_cached_analysis(analytics_state, source_id)
+    if not cached_analysis:
+        cached_analysis = await run_source_analysis(analytics_controller, source_id, root, "full")
+    return cached_analysis
+
+
+@router.get(
+    "/code/metrics/quality-score",
+    response_model=AnalyticsCodeQualityScoreResponse,
+    dependencies=SOURCE_SCOPED,
+)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="get_code_quality_score",
     error_code_prefix="ANALYTICS_CODE",
 )
 async def get_code_quality_score(
+    source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
 ):
     """
@@ -561,15 +556,10 @@ async def get_code_quality_score(
     Issue #665: Refactored with extracted helper functions.
     Issue #744: Requires admin authentication.
     """
-    cached_analysis = analytics_state.get("code_analysis_cache")
-
-    if not cached_analysis:
-        # Trigger new analysis
-        analysis_request = CodeAnalysisRequest(analysis_type="full")
-        cached_analysis = await analytics_controller.perform_code_analysis(analysis_request)
+    cached_analysis = await _cached_or_fresh_analysis(source_id)
 
     # Calculate quality factors (Issue #665: uses helper)
-    quality_factors = _calculate_quality_factors(cached_analysis)
+    quality_factors = _calculate_quality_factors(cached_analysis, source_id)
 
     # Calculate overall score
     overall_score = sum(quality_factors.values()) / len(quality_factors)

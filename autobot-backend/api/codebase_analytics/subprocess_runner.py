@@ -20,13 +20,14 @@ import sys
 from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.subprocess_reap import kill_and_reap
 
 from .indexing_executor import (
     _SUBPROCESS_HARD_TIMEOUT,
     _SUBPROCESS_PROGRESS_TIMEOUT,
     _SUBPROCESS_WATCHDOG_INTERVAL,
 )
-from .progress_tracker import _load_task_from_redis
+from .progress_tracker import _forget_save_failure, load_task_from_redis
 from .run_status import (
     STATUS_CANCELLED,
     STATUS_FAILED,
@@ -61,7 +62,7 @@ async def _record_terminal_if_done(task_id: str, source_id: str | None) -> bool:
     ``record_run_finished`` keeps the first terminal status of a run, so this is
     idempotent when the record is already right.  True when the task was terminal.
     """
-    status = (await _load_task_from_redis(task_id) or {}).get("status")
+    status = (await load_task_from_redis(task_id) or {}).get("status")
     if status not in TERMINAL_STATUSES:
         return False
     await record_run_finished(source_id, task_id, status, _RECOVERED_REASONS.get(status, ""))
@@ -108,7 +109,7 @@ async def _handle_subprocess_crash(
         await _mark_crashed(task_id, returncode, mark_task_failed_fn, save_task_fn, source_id, kill_reason)
 
 
-def _progress_signature(task_data: dict) -> tuple:
+def _progress_snapshot(task_data: dict) -> tuple:
     """What counts as liveness in a task state: counters, operation and phase.
 
     #18055: a phase transition is liveness too.  Hashing only the progress
@@ -131,59 +132,57 @@ def _progress_signature(task_data: dict) -> tuple:
     )
 
 
+def _track_progress(task_data: dict, last_snapshot, last_time: float) -> tuple:
+    """Update the watchdog's view of a task: (snapshot, time it last changed, idle seconds once past the timeout)."""
+    snapshot = _progress_snapshot(task_data)
+    now = asyncio.get_running_loop().time()
+    if snapshot != last_snapshot:
+        return snapshot, now, None
+    return last_snapshot, last_time, (int(now - last_time) if now - last_time > _SUBPROCESS_PROGRESS_TIMEOUT else None)
+
+
+async def _kill_stale(proc, task_id: str, idle: int, kill_reasons: list[str] | None) -> None:
+    """Kill a worker that made no progress for *idle* seconds, recording why (#1341, #21003)."""
+    logger.error("[Task %s] Subprocess stale for %d seconds, killing (no progress update)", task_id, idle)
+    if kill_reasons is not None:
+        kill_reasons.append(watchdog_kill_reason(idle, _SUBPROCESS_PROGRESS_TIMEOUT))
+    await kill_and_reap(proc, bounded=True)
+
+
 async def _wait_with_watchdog(
-    proc: asyncio.subprocess.Process,
-    task_id: str,
-    kill_reasons: list[str] | None = None,
+    proc: asyncio.subprocess.Process, task_id: str, kill_reasons: list[str] | None = None
 ) -> int:
     """Wait for subprocess with progress watchdog (#1341).
 
-    Periodically checks if the subprocess is still making progress by reading
-    the task state from Redis.  If no progress update is observed for
+    Periodically reads the task state from Redis. If no progress update is observed for
     ``_SUBPROCESS_PROGRESS_TIMEOUT`` seconds, the subprocess is killed.
     #21003: the cause is appended to ``kill_reasons`` first (both kill paths return -9).
     """
-    last_progress_hash = None
+    last_progress_snapshot = None
     last_progress_time = asyncio.get_running_loop().time()
 
     while True:
         try:
-            returncode = await asyncio.wait_for(
-                proc.wait(),
-                timeout=_SUBPROCESS_WATCHDOG_INTERVAL,
-            )
-            return returncode
+            return await asyncio.wait_for(proc.wait(), timeout=_SUBPROCESS_WATCHDOG_INTERVAL)
         except asyncio.TimeoutError:
             pass  # Process still running — check progress
 
-        task_data = await _load_task_from_redis(task_id)
-        if task_data:
-            if task_data.get("status") in TERMINAL_STATUSES:
-                return await proc.wait()
-
-            progress_hash = _progress_signature(task_data)
-            now = asyncio.get_running_loop().time()
-
-            if progress_hash != last_progress_hash:
-                last_progress_hash = progress_hash
-                last_progress_time = now
-            elif now - last_progress_time > _SUBPROCESS_PROGRESS_TIMEOUT:
-                idle = int(now - last_progress_time)
-                logger.error("[Task %s] Subprocess stale for %d seconds, killing (no progress update)", task_id, idle)
-                if kill_reasons is not None:
-                    kill_reasons.append(watchdog_kill_reason(idle, _SUBPROCESS_PROGRESS_TIMEOUT))
-                proc.kill()
-                await proc.wait()
-                return -9
+        task_data = await load_task_from_redis(task_id)
+        if not task_data:
+            continue
+        if task_data.get("status") in TERMINAL_STATUSES:
+            return await proc.wait()
+        last_progress_snapshot, last_progress_time, idle = _track_progress(
+            task_data, last_progress_snapshot, last_progress_time
+        )
+        if idle is not None:
+            await _kill_stale(proc, task_id, idle, kill_reasons)
+            return -9
 
 
 async def _kill_worker(proc) -> None:
     """Kill the worker and reap it; a worker that already exited is not an error."""
-    try:
-        proc.kill()
-    except ProcessLookupError:
-        pass
-    await proc.wait()
+    await kill_and_reap(proc, bounded=True)
 
 
 async def _wait_for_exit(proc, task_id: str, source_id: str | None, kill_reasons: list[str]) -> int:
@@ -220,6 +219,21 @@ async def _spawn_worker(cmd: list[str], task_id: str, source_id: str | None):
         raise
 
 
+async def _launch_and_wait(task_id: str, root_path: str, source_id: str | None) -> tuple[int, str]:
+    """Launch the worker and wait for it; returns its exit code and why the supervisor killed it ('' if it did not)."""
+    cmd = [sys.executable, str(Path(__file__).parent / "indexing_worker.py"), task_id, root_path]
+    if source_id:
+        cmd.append(source_id)
+
+    await record_run_started(source_id, task_id)
+    logger.info("[Task %s] Launching isolated indexing subprocess (#1180)", task_id)
+    proc = await _spawn_worker(cmd, task_id, source_id)
+
+    kill_reasons: list[str] = []
+    returncode = await _wait_for_exit(proc, task_id, source_id, kill_reasons)
+    return returncode, kill_reasons[0] if kill_reasons else ""
+
+
 async def _run_indexing_subprocess(
     task_id: str,
     root_path: str,
@@ -230,50 +244,29 @@ async def _run_indexing_subprocess(
     mark_task_failed_fn,
     source_id: str | None = None,
 ) -> None:
-    """Launch isolated indexing subprocess to prevent ChromaDB SIGSEGV (#1180).
+    """Run indexing in an isolated subprocess so its ChromaDB client cannot SIGSEGV the KB's (#1180).
 
-    The subprocess runs ``do_indexing_with_progress`` in its own process so
-    its ChromaDB PersistentClient does not conflict with the KB's concurrent
-    client.  If the subprocess crashes (SIGSEGV), this coroutine catches the
-    non-zero exit code and marks the task failed in Redis.
-
-    Issue #1341: Added 30-minute hard timeout and 5-minute progress watchdog.
-    Issue #1710: source_id scopes indexing to one project.
-
-    Parameters
-    ----------
-    create_initial_state_fn:
-        Callable ``() -> dict`` that returns the initial task-state dict.
-    save_task_fn:
-        Async callable ``(task_id)`` that persists task state to Redis.
-    mark_task_failed_fn:
-        Callable ``(task_id, error)`` that marks the task as failed.
+    A crash is marked failed in Redis (#1341: hard timeout and progress watchdog; #1710: source_id scopes it).
+    create_initial_state_fn() returns the initial task state, save_task_fn(task_id) persists it to Redis (async),
+    mark_task_failed_fn(task_id, error) marks it failed.
     """
-    worker_script = Path(__file__).parent / "indexing_worker.py"
+    try:
+        async with tasks_lock:
+            # #20491: known from the first save, so no reader takes it for another source's job.
+            indexing_tasks[task_id] = {**create_initial_state_fn(), "source_id": source_id}
+            await save_task_fn(task_id)
+        await _supervise_subprocess(task_id, root_path, mark_task_failed_fn, save_task_fn, source_id)
+    finally:
+        # #18764: the worker's saves clear the worker's set; this process's record ends with its supervision.
+        _forget_save_failure(task_id)
 
-    async with tasks_lock:
-        # #20491: known from the first save, so no reader takes it for another source's job.
-        indexing_tasks[task_id] = {**create_initial_state_fn(), "source_id": source_id}
-        await save_task_fn(task_id)
 
-    cmd = [sys.executable, str(worker_script), task_id, root_path]
-    if source_id:
-        cmd.append(source_id)
-
-    await record_run_started(source_id, task_id)
-    logger.info("[Task %s] Launching isolated indexing subprocess (#1180)", task_id)
-    proc = await _spawn_worker(cmd, task_id, source_id)
-
-    kill_reasons: list[str] = []
-    returncode = await _wait_for_exit(proc, task_id, source_id, kill_reasons)
+async def _supervise_subprocess(task_id: str, root_path: str, mark_task_failed_fn, save_task_fn, source_id) -> None:
+    """Wait for the indexing subprocess; record a crash as failed, a clean exit as terminal."""
+    returncode, kill_reason = await _launch_and_wait(task_id, root_path, source_id)
     if returncode != 0:
         await _handle_subprocess_crash(
-            task_id,
-            returncode,
-            mark_task_failed_fn,
-            save_task_fn,
-            source_id=source_id,
-            kill_reason=kill_reasons[0] if kill_reasons else "",
+            task_id, returncode, mark_task_failed_fn, save_task_fn, source_id=source_id, kill_reason=kill_reason
         )
     else:
         logger.info("[Task %s] Subprocess completed successfully (rc=0)", task_id)

@@ -9,6 +9,7 @@ Language-keyed speech provider system for multi-language transcription.
 Part of Issue #9044 (MVA-2154 parent).
 """
 
+import asyncio
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -19,6 +20,10 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError
 
 logger = get_logger(__name__)
+
+#: The routing key for audio whose language identification stayed below its confidence threshold (#22302):
+#: providers registered under it take no language hint and let the model detect the language itself.
+AUTO_LANGUAGE = "auto"
 
 
 @dataclass
@@ -64,6 +69,7 @@ class SpeechProvider(ABC):
 
         A provider that depends on something loadable (a model, a binary) overrides
         this so :meth:`SpeechProviderRegistry.transcribe_with_fallback` can skip it.
+        The chain calls it in a worker thread, so it may block (e.g. a vault key read).
         """
         return True
 
@@ -163,10 +169,16 @@ class ProviderTranscription:
 class SpeechProviderRegistry:
     """Registry for language-keyed speech providers."""
 
+    #: Set by ``registry_init.initialize_providers`` once it has filled this registry (#22302), so its two
+    #: callers (the import-time call and the startup lifespan) never register every provider twice. Declared
+    #: on the class too, so an autospec'd registry carries it.
+    defaults_registered: bool = False
+
     def __init__(self):
         """Initialize empty provider registry."""
         self._providers: Dict[str, List[SpeechProvider]] = {}
         self._primary_external: Dict[str, SpeechProvider] = {}
+        self.defaults_registered = False
 
     def declare_primary_external(self, language: str, provider: SpeechProvider) -> None:
         """Declare *provider* the primary external provider of *language* (owner decision, #17778).
@@ -278,7 +290,8 @@ class SpeechProviderRegistry:
     ) -> tuple[str, List[TranscriptSegment]]:
         """One attempt as ``(status, segments)``; appends to *reasons* when it could not run or raised."""
         name = provider.provider_name
-        if not provider.is_available():
+        # off the loop: a provider may resolve a vault key here, and the first read hydrates it (#22628)
+        if not await asyncio.to_thread(provider.is_available):
             logger.info("Provider %s unavailable; falling through", name)
             reasons.append(f"{name}: unavailable")
             return _UNAVAILABLE, []
@@ -291,7 +304,11 @@ class SpeechProviderRegistry:
         except Exception as exc:
             logger.warning("Provider %s failed for %r: %s", name, language, exc, exc_info=True)
             reasons.append(f"{name}: {type(exc).__name__}")
-            return _RAISED, []
+            # Only a typed dependency failure (ProviderUnavailable) of a LOCAL provider is unavailability in this
+            # request. Any other error, an inference failure included, stays _RAISED: it must not unlock an
+            # external provider, because audio stays on the host.
+            gone = isinstance(exc, ProviderUnavailable) and not provider.is_external
+            return (_UNAVAILABLE if gone else _RAISED), []
 
     def languages(self) -> List[str]:
         """Return the language codes that have at least one registered provider."""

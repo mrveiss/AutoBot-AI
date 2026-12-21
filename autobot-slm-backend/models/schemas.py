@@ -6,15 +6,17 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Literal
+from typing import Annotated, Any, Dict, List, Literal
 
-from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, computed_field, field_validator, model_validator
 
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import model_config
+from autobot_shared.user_management.schemas.user import _checked_username
 from services.ssh_utils import SshHost, SshPassword, SshUser
 
 from .database import BackupServiceType, NodeStatus, ScheduleTargetType  # noqa: F401  (re-exported)
+from .schemas_code_sync import CodeSyncRefreshResponse, CodeSyncStatusResponse  # noqa: F401  (re-exported)
 
 # =============================================================================
 # Authentication Schemas
@@ -32,8 +34,7 @@ class TokenResponse(BaseModel):
     """JWT token response."""
 
     access_token: str
-    # #12216: also expose the JWT under `token` so a client written against the
-    # core backend (whose login returns `token`) reads the SLM response correctly.
+    # #12216: also expose the JWT as `token`, so a client written for the core backend reads it.
     token: str | None = None
     token_type: str = "bearer"
     expires_in: int
@@ -53,9 +54,9 @@ class MfaChallengeResponse(BaseModel):
 
 
 class SlmAdminUserCreate(BaseModel):
-    """User creation request."""
+    """User creation request; the username follows the shared rule (#18715)."""
 
-    username: str = Field(..., min_length=3, max_length=64)
+    username: Annotated[str, Field(min_length=3, max_length=64), AfterValidator(_checked_username)]
     password: str = Field(..., min_length=8)
     is_admin: bool = False
 
@@ -169,7 +170,7 @@ class NodeCreate(BaseModel):
     node_id: str | None = None  # Custom node_id; if not provided, derived from hostname
     roles: List[str] = Field(default_factory=list)
     ssh_user: SshUser | None = config.path.ssh_user  # #19730
-    ssh_port: int | None = 22
+    ssh_port: int | None = config.path.ssh_port
     ssh_password: SshPassword | None = None
     auth_method: str | None = "password"
     import_existing: bool = False
@@ -198,7 +199,7 @@ class NodeResponse(BaseModel):
     roles: List[str] | None = []
     detected_roles: List[str] = Field(default_factory=list)
     ssh_user: str | None = config.path.ssh_user
-    ssh_port: int | None = 22
+    ssh_port: int | None = config.path.ssh_port
     auth_method: str | None = "key"
     cpu_percent: float
     memory_percent: float
@@ -497,7 +498,7 @@ class ConnectionTestRequest(BaseModel):
 
     ip_address: SshHost
     ssh_user: SshUser = config.path.ssh_user
-    ssh_port: int = 22
+    ssh_port: int = config.path.ssh_port
     auth_method: str = "password"
     password: str | None = None
 
@@ -1598,43 +1599,6 @@ class ThreatSummary(BaseModel):
 # =============================================================================
 # Code Sync Schemas (Issue #741)
 # =============================================================================
-
-
-class CodeSyncStatusResponse(BaseModel):
-    """Code sync status response."""
-
-    latest_version: str | None = None
-    local_version: str | None = None
-    last_fetch: datetime | None = None
-    has_update: bool = False
-    outdated_nodes: int = 0
-    total_nodes: int = 0
-    # #11820: components deployed on this box whose files drift from code_source.
-    # Non-empty: stale even if node code_version matches latest, so never report "up to date".
-    stale_components: list[str] = []
-    stale_scan_unknown: bool = False  # #20250: the scan gave no answer, so stale_components proves nothing
-    # #15323: per-component "stale"/"healthy"/"unknown" — does the RUNNING
-    # service's loaded code match what stale_components already knows is on
-    # disk? Distinct question: a component can have zero file drift and still
-    # be stale here if a post-sync failure rewrote its tree without a restart
-    # landing. "unknown" (never "healthy") when either side is undeterminable.
-    process_divergence: dict[str, str] = {}
-    # #12776: post-hoc verdict on the last self-update run. The self-update path
-    # restarts this backend mid-run by design, so the process that launched the
-    # playbook is gone before it finishes — completion can only be judged from
-    # the log afterwards. Without this, a run that died after Play 1 still
-    # reported a successful update (#12596, invisible across two fix attempts).
-    self_update_incomplete: bool = False
-    self_update_detail: str | None = None
-
-
-class CodeSyncRefreshResponse(BaseModel):
-    """Response after manual refresh."""
-
-    success: bool
-    message: str
-    latest_version: str | None = None
-    has_update: bool = False
 
 
 class DriftedFile(BaseModel):

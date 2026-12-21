@@ -30,6 +30,7 @@ import aiofiles
 import redis.asyncio as redis
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.runtime_data_paths import runtime_data_dir
 from autobot_shared.time_utils import parse_utc_iso
 from constants.path_constants import PATH
 from constants.ttl_constants import TTL_7_DAYS
@@ -45,7 +46,7 @@ class OperationCheckpointManager:
     def __init__(self, redis_client: redis.Redis | None = None):
         """Initialize checkpoint manager with optional Redis client."""
         self.redis_client = redis_client
-        self.checkpoint_dir = PATH.PROJECT_ROOT / "data" / "operation_checkpoints"
+        self.checkpoint_dir = runtime_data_dir(PATH.PROJECT_ROOT / "data") / "operation_checkpoints"
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
     def _create_checkpoint_data(self, checkpoint: OperationCheckpoint) -> Dict[str, Any]:

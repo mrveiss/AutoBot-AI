@@ -17,8 +17,15 @@ from repo_tests._paths import repo_root
 _ACTION = repo_root() / ".github" / "actions" / "cancel-run-on-cancelled-upstream" / "action.yml"
 
 
+def _cancel_script() -> str:
+    """The action's `run:` block: the one step with a script, whatever setup steps (setup-gh, #22975) precede it."""
+    steps = yaml.safe_load(_ACTION.read_text(encoding="utf-8"))["runs"]["steps"]
+    (script,) = [s["run"] for s in steps if "run" in s]
+    return script
+
+
 def _run(tmp_path, gh_fails: int, results: str = "cancelled success") -> subprocess.CompletedProcess:
-    script = yaml.safe_load(_ACTION.read_text(encoding="utf-8"))["runs"]["steps"][0]["run"]
+    script = _cancel_script()
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     count = tmp_path / "count"
@@ -43,6 +50,7 @@ if [ "$n" -lt {gh_fails} ]; then echo "gh: Server Error (HTTP 502)" >&2; exit 1;
         "WAIT_SECONDS": "0",
         "REPO": "o/r",
         "RUN_ID": "1",
+        "GITHUB_WORKSPACE": str(repo_root()),
     }
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, cwd=tmp_path, check=False)
 
@@ -62,7 +70,7 @@ def test_github_staying_down_still_fails_closed_without_cancelling(tmp_path) -> 
     result = _run(tmp_path, gh_fails=100)
     assert result.returncode != 0
     assert _force_cancels(tmp_path) == 0
-    assert "attempt 4 failed" in result.stderr
+    assert "attempt 4/5 of 'gh' failed" in result.stderr
 
 
 def test_contrast_no_cancelled_upstream_touches_nothing(tmp_path) -> None:
@@ -82,7 +90,7 @@ def _run_with_jobs(
     """Run the step against a fake `gh` that serves a jobs listing and one check-run annotation (#17764)."""
     import json
 
-    script = yaml.safe_load(_ACTION.read_text(encoding="utf-8"))["runs"]["steps"][0]["run"]
+    script = _cancel_script()
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (tmp_path / "jobs.json").write_text(json.dumps({"jobs": jobs}), encoding="utf-8")
@@ -172,6 +180,6 @@ def test_a_failed_annotation_read_fails_the_gate_red_and_does_not_cancel_the_run
     jobs = [{"id": 7, "name": "run-precommit / Pre-commit Configuration", "conclusion": "cancelled"}]
     result = _run_with_jobs(tmp_path, jobs, "", annotations_fail=True)
     assert result.returncode != 0, result.stdout + result.stderr
-    assert "attempt 4 failed" in result.stderr
+    assert "attempt 4/5 of 'gh' failed" in result.stderr
     assert "force-cancel" not in (tmp_path / "calls").read_text(encoding="utf-8")
     assert "did not stop this job" not in result.stdout

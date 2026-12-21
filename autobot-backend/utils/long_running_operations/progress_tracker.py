@@ -14,7 +14,7 @@ callback model that the long-running-operations framework relies on
 pub/sub doesn't reproduce in-process).
 """
 
-import asyncio
+import inspect
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict
 
@@ -109,7 +109,7 @@ class OperationProgressTracker:
             return
         for callback in self._subscribers[operation_id]:
             try:
-                if asyncio.iscoroutinefunction(callback):
+                if inspect.iscoroutinefunction(callback):
                     await callback(operation)
                 else:
                     callback(operation)

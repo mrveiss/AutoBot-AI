@@ -43,9 +43,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 
 from check_pr_issue_batching import check as check_batching  # noqa: E402
 from check_pr_template_sections import report as check_template_sections  # noqa: E402
+from gh_retry import run_gh  # noqa: E402
 
 #: Seconds to wait for `gh pr view`. Named rather than inline, per the repository's
 #: hardcoded-value rule (#694/#14371), and matching the existing convention in
@@ -68,12 +70,9 @@ def pr_fields(ref: str) -> dict[str, str]:
     body checked here is judged by the same facts CI would use.
     """
     try:
-        raw = subprocess.run(
-            ["gh", "pr", "view", ref, "--json", "body,author,headRefName,title,baseRefName"],
-            capture_output=True,
-            text=True,
+        raw = run_gh(
+            ["pr", "view", ref, "--json", "body,author,headRefName,title,baseRefName"],
             timeout=DEFAULT_TIMEOUT_SECONDS,
-            check=True,
         )
     except FileNotFoundError as exc:
         raise PRLookupError("gh CLI not found") from exc

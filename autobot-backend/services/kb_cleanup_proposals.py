@@ -150,9 +150,14 @@ async def record_cleanup_outcome(
     resource: str,
     summary: str,
     reason: str | None,
+    partial: bool = False,
 ) -> None:
-    """Leave the outcome (done or not, and why) as a comment on the approval and as a durable audit entry."""
-    body = f"{summary} {'done' if done else 'did NOT run'} for {resource}"
+    """Leave the outcome (done, partial or not, and why) as a comment on the approval and as a durable audit entry.
+
+    ``partial``: some of the work was done before it stopped; never worded as zero work, and never ``done``.
+    """
+    verb = "PARTIALLY done (some rows deleted, the rest remain)" if partial else "done" if done else "did NOT run"
+    body = f"{summary} {verb} for {resource}"
     session.add(
         ApprovalComment(
             approval_id=approval.id,

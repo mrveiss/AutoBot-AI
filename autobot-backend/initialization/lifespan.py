@@ -20,6 +20,8 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+import initialization.agent_presence_sync as agent_presence_sync
+import initialization.lifespan_shutdown as shutdown_steps
 from autobot_shared.env_drift_detector import raise_if_refused
 from autobot_shared.env_utils import env_raw, truthy
 from autobot_shared.logging_manager import get_logger
@@ -28,8 +30,6 @@ from autobot_shared.tracing import instrument_aiohttp, instrument_redis, shutdow
 from chat_history import ChatHistoryManager
 from chat_workflow import ChatWorkflowManager
 from config.manager import get_config_manager
-from initialization import agent_presence_sync
-from initialization import lifespan_shutdown as shutdown_steps
 from initialization.background_workers import start_background_workers
 from initialization.mesh_reembed_startup import start_mesh_reembed_consumer
 from initialization.neural_mesh_wiring import wire_neural_mesh_components
@@ -42,6 +42,7 @@ from services.slm_client import init_slm_client, shutdown_slm_client
 from type_defs.common import Metadata
 from user_management.database import init_database
 from utils.background_llm_sync import BackgroundLLMSync
+from utils.hot_reload_manager import restore_hot_reload
 from utils.io_executor import shutdown_executors as shutdown_io_executors
 
 # Bounded thread pool to prevent unbounded thread creation
@@ -556,14 +557,14 @@ async def _init_transcriber_db(app: FastAPI) -> None:
         return
     try:
         from transcriber.database import Database
-        from transcriber.upload_security import get_upload_base_dir, transcriber_data_dir
+        from transcriber.upload_security import get_upload_base_dir, transcriber_data_dir, transcriber_db_path
 
         data_dir = transcriber_data_dir()
         data_dir.mkdir(parents=True, exist_ok=True)
         upload_dir = get_upload_base_dir()  # the one the path guard allows (#19823)
         (data_dir / "processed").mkdir(exist_ok=True)
         (data_dir / "exports").mkdir(exist_ok=True)
-        db = Database(str(data_dir / "transcriber.db"))
+        db = Database(str(transcriber_db_path()))  # the one file Celery opens too (#23454)
         await db.connect()
         app.state.transcriber_db = db
         app.state.transcriber_upload_dir = str(upload_dir)
@@ -572,12 +573,12 @@ async def _init_transcriber_db(app: FastAPI) -> None:
     except Exception as _tc_err:
         logger.warning("Transcriber DB init failed (non-critical): %s", _tc_err)
 
-    # Register speech providers (GH#10128 F3).  Non-critical — a single bad
-    # provider must not abort startup.
+    # Register speech providers (GH#10128 F3). Non-critical — a single bad provider must not abort startup.
     try:
-        from voice_processing.providers.registry_init import initialize_providers
+        await asyncio.to_thread(__import__, "voice_processing.providers.registry_init")  # #23409: importing registers
+        from voice_processing.providers.registry_init import initialize_providers  # cached: the thread imported it
 
-        initialize_providers()
+        await asyncio.to_thread(initialize_providers)  # idempotent; is_configured reads the vault, so off the loop
         logger.info("Speech provider registry initialized")
     except Exception as _prov_err:
         logger.warning("Speech provider registry init failed (non-critical): %s", _prov_err)
@@ -853,7 +854,7 @@ async def _run_background_doc_indexing():
         )
 
         # Fix HNSW pickle format after indexing (#1390)
-        from autobot_shared.paths import chromadb_data_dir
+        from autobot_shared.runtime_data_paths import chromadb_data_dir
         from utils.chromadb_store_repairs import repair_hnsw_pickles_locked
 
         chroma_path = chromadb_data_dir()
@@ -1913,11 +1914,8 @@ async def _init_plugin_manager(app: FastAPI) -> None:
         # #18094 origin-bound resolvers and #17421 the enable gate are wired in by the builder.
         plugin_manager = build_plugin_manager()
         install_activity_refresher(PluginEnableStore())  # #21944: every worker follows the table within the TTL
-        # #13677: stored BEFORE startup. `completed=False` distinguishes exactly
-        # one thing — a crashed discovery from an empty tree — and on a crash the
-        # manager was discarded before it ever reached app.state, so the only
-        # state that key exists to report was unobservable in production. A
-        # signal nobody can read is the defect this whole issue is about.
+        # #13677: stored BEFORE startup, so a crashed discovery (`completed=False`, the only state that
+        # separates it from an empty tree) is observable on app.state instead of discarded with the manager.
         app.state.plugin_manager = plugin_manager
         await start_plugin_manager(plugin_manager)  # #17421: a gate failure retries in the background
         # #13677: the load tally, not just per-plugin statuses. A status map
@@ -1932,6 +1930,7 @@ async def _init_plugin_manager(app: FastAPI) -> None:
         manager = getattr(app.state, "plugin_manager", None)
         if manager is not None:
             logger.warning("PluginManager load report after failure: %s", manager.get_load_report())
+    await restore_hot_reload()  # #22946: a development restart must not leave the watcher off
 
 
 async def _init_content_reach_registry(app: FastAPI) -> None:
@@ -2131,7 +2130,7 @@ async def _stop_request_and_scheduled_work(app: FastAPI, report: _ShutdownReport
         report.failed("SLM client shutdown", slm_error)
 
     await shutdown_steps.stop_gateway(app, report)
-
+    await shutdown_steps.stop_event_client_senders(report)
     # Issue #726: Stop SLM reconciler
     # REMOVED as part of Issue #729 - SLM moved to slm-server
     # SLM server manages its own reconciler lifecycle

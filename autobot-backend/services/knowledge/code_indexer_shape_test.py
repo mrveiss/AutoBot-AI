@@ -24,6 +24,8 @@ pytest.importorskip("tree_sitter_python", reason="tree-sitter is required to ext
 
 from services.knowledge.code_indexer import CodeIndexer  # noqa: E402
 
+SOURCE = "src-a"
+
 ORIGINAL = """
 import os
 
@@ -46,6 +48,15 @@ class _CountingEmbedder:
     def get_text_embedding(self, _text):
         self.calls += 1
         return [0.0, 0.1, 0.2]
+
+
+def _where_matches(meta: dict, where: dict | None) -> bool:
+    """Equality, ``$eq`` and ``$and`` -- the shapes the indexer's reads issue (#21010 scopes every one by source)."""
+    if not where:
+        return True
+    if "$and" in where:
+        return all(_where_matches(meta, clause) for clause in where["$and"])
+    return all(meta.get(key) == (cond["$eq"] if isinstance(cond, dict) else cond) for key, cond in where.items())
 
 
 class _FakeCollection:
@@ -86,12 +97,7 @@ class _FakeCollection:
         if ids is not None:
             present = [rid for rid in ids if rid in self.records]
             return {"ids": present, "metadatas": [self.records[rid][1] for rid in present]}
-        wanted = (where or {}).get("record_type", {}).get("$eq") if where else None
-        matched = [
-            rid
-            for rid, (_doc, meta) in self.records.items()
-            if wanted is None or (meta or {}).get("record_type") == wanted
-        ]
+        matched = [rid for rid, (_doc, meta) in self.records.items() if _where_matches(meta or {}, where)]
         return {"ids": matched, "metadatas": [self.records[rid][1] for rid in matched]}
 
     def metadata_of(self, record_id: str) -> dict:
@@ -107,6 +113,7 @@ def _indexer(tmp_path: Path):
     idx = CodeIndexer(
         collection=collection,
         embed_model=embedder,
+        source_id=SOURCE,
         cache_file=tmp_path / "cache.json",
     )
     return idx, embedder, collection
@@ -240,7 +247,7 @@ class TestTheSkipPathCannotStrandARecord:
         """
         path = _write(tmp_path, ORIGINAL)
         idx, embedder, collection = _indexer(tmp_path)
-        missing = "sample.fetch"
+        missing = f"{SOURCE}:sample.fetch"
         collection.refuse_upsert_ids = {missing}
         _index(idx, path, tmp_path)
         assert missing not in collection.records, "fixture must leave one record unwritten"
@@ -385,8 +392,8 @@ class TestFailsOpen:
 
         from services.knowledge.code_indexer import _SIGNATURE_KEY_PREFIX
 
-        rel = str(Path(path).relative_to(tmp_path))
-        assert _SIGNATURE_KEY_PREFIX + rel not in idx._hash_cache, "a failed refresh must force a rebuild next run"
+        key = _SIGNATURE_KEY_PREFIX + idx._cache_key(str(Path(path).relative_to(tmp_path)))
+        assert key not in idx._hash_cache, "a failed refresh must force a rebuild next run"
 
     def test_unchanged_content_still_short_circuits_before_any_work(self, tmp_path):
         """The existing content-hash skip must survive this change."""
@@ -399,3 +406,162 @@ class TestFailsOpen:
 
         assert embedder.calls == after_first
         assert result.skipped == 1
+
+
+class _AsyncCollection:
+    """The production collection's shape: every method a coroutine (``AsyncChromaDBCollection``, #22435).
+
+    ``asyncio.to_thread`` on one of these returns an un-awaited coroutine, so a build against it wrote nothing.
+    """
+
+    def __init__(self, inner: _FakeCollection):
+        self._inner = inner
+
+    async def upsert(self, **kwargs):
+        return self._inner.upsert(**kwargs)
+
+    async def update(self, **kwargs):
+        return self._inner.update(**kwargs)
+
+    async def get(self, **kwargs):
+        return self._inner.get(**kwargs)
+
+
+def _async_indexer(tmp_path: Path, lease=None):
+    inner = _FakeCollection()
+    idx = CodeIndexer(
+        collection=_AsyncCollection(inner),
+        embed_model=_CountingEmbedder(),
+        source_id=SOURCE,
+        cache_file=tmp_path / "cache.json",
+        lease=lease,
+    )
+    return idx, inner
+
+
+class TestAsyncCollection:
+    def test_a_build_against_an_async_collection_writes_its_nodes_and_edges(self, tmp_path):
+        """#22435: the same build against a sync fake (above) and an async one must land the same records."""
+        path = _write(tmp_path, ORIGINAL)
+        idx, inner = _async_indexer(tmp_path)
+
+        result = _index(idx, path, tmp_path)
+
+        assert f"{SOURCE}:sample.fetch" in inner.records and f"{SOURCE}:sample.Service" in inner.records
+        assert result.failed == 0 and result.success > 0
+
+    def test_the_provenance_is_counted_from_and_written_to_an_async_collection(self, tmp_path):
+        _write(tmp_path, ORIGINAL)
+        idx, inner = _async_indexer(tmp_path)
+
+        asyncio.run(idx.index_directory(str(tmp_path)))
+
+        records = [m for _d, m in inner.records.values() if m.get("record_type") == "graph_provenance"]
+        assert records and records[0]["nodes"] > 0, "the read-back count must see the nodes just written"
+
+    def test_the_line_refresh_runs_against_an_async_collection(self, tmp_path):
+        path = _write(tmp_path, ORIGINAL)
+        idx, inner = _async_indexer(tmp_path)
+        _index(idx, path, tmp_path)
+
+        _write(tmp_path, "# shifted\n" + ORIGINAL)
+        _index(idx, path, tmp_path)
+
+        assert inner.update_calls, "the refresh must have been awaited, not left as a coroutine"
+
+
+class TestAFailedWriteIsNotCachedAsIndexed:
+    def test_a_node_that_failed_to_write_leaves_no_hash_so_the_next_run_retries_it(self, tmp_path):
+        path = _write(tmp_path, ORIGINAL)
+        idx, _, collection = _indexer(tmp_path)
+        missing = f"{SOURCE}:sample.fetch"
+        collection.refuse_upsert_ids = {missing}
+        rel = str(Path(path).relative_to(tmp_path))
+        _index(idx, path, tmp_path)
+        assert idx._cache_key(rel) not in idx._hash_cache
+
+        collection.refuse_upsert_ids = set()
+        result = _index(idx, path, tmp_path)  # same content, force=False: must NOT be a hash skip
+
+        assert result.skipped == 0 and missing in collection.records
+
+    def test_a_clean_build_still_caches_its_hash_and_skips_next_time(self, tmp_path):
+        """Contrast: success keeps the saving the hash cache exists for."""
+        path = _write(tmp_path, ORIGINAL)
+        idx, _, _ = _indexer(tmp_path)
+        _index(idx, path, tmp_path)
+
+        assert _index(idx, path, tmp_path).skipped == 1
+
+    def test_a_failed_refresh_of_an_already_hashed_file_drops_its_hash(self, tmp_path):
+        path = _write(tmp_path, ORIGINAL)
+        idx, _, collection = _indexer(tmp_path)
+        rel = str(Path(path).relative_to(tmp_path))
+        _index(idx, path, tmp_path)
+        assert idx._cache_key(rel) in idx._hash_cache
+
+        collection.update_side_effect = RuntimeError("chroma down")
+        _write(tmp_path, ORIGINAL.replace("    return value", "    return value  # touched"))
+        _index(idx, path, tmp_path)
+
+        assert idx._cache_key(rel) not in idx._hash_cache
+
+
+class TestWritesAreFencedOnTheLease:
+    def test_a_lost_lease_stops_the_build_before_any_write_and_caches_nothing(self, tmp_path):
+        from services.knowledge.code_graph_records import WriteFenced
+
+        async def lease():
+            raise WriteFenced("claim lost")
+
+        path = _write(tmp_path, ORIGINAL)
+        idx, inner = _async_indexer(tmp_path, lease=lease)
+
+        with pytest.raises(WriteFenced):
+            _index(idx, path, tmp_path)
+
+        assert inner.records == {}, "a superseded build must not write a single record"
+        assert not idx._hash_cache
+
+    def test_a_held_lease_is_checked_before_every_write(self, tmp_path):
+        checks = []
+
+        async def lease():
+            checks.append(len(inner.records))
+
+        path = _write(tmp_path, ORIGINAL)
+        idx, inner = _async_indexer(tmp_path, lease=lease)
+        _index(idx, path, tmp_path)
+
+        assert len(checks) >= 3 and checks == sorted(
+            checks
+        ), "at least one check per node write, each before its record lands"
+
+    def test_a_cancelled_write_is_drained_before_the_cancellation_propagates(self):
+        """#22435: the release of the claim follows the cancel, so the write must be finished by then."""
+        import threading
+
+        from services.knowledge.code_graph_records import call_collection
+
+        started, release, landed = threading.Event(), threading.Event(), []
+
+        def slow_write(**_kw):
+            started.set()
+            release.wait(5)
+            landed.append(True)
+
+        async def lease():
+            return None
+
+        async def scenario():
+            task = asyncio.ensure_future(call_collection(slow_write, lease=lease))
+            await asyncio.to_thread(started.wait, 5)
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done(), "the cancel must wait for the in-flight write"
+            release.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            return list(landed)
+
+        assert asyncio.run(scenario()) == [True]

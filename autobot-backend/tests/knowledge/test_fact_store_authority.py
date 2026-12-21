@@ -20,8 +20,13 @@ until a fact is adopted it is still Redis-only.
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.ext.compiler import compiles
 
 import knowledge.facts as facts_module
+from knowledge import fact_store
+from models.knowledge_fact import KnowledgeFact
 from tests.helpers.fake_kb import FactsFakeKB
 
 
@@ -214,3 +219,40 @@ async def test_an_update_does_not_resurrect_a_concurrently_deleted_fact():
 
     assert result["status"] == "error"
     persist.assert_not_awaited()
+
+
+@compiles(JSONB, "sqlite")
+def _jsonb_as_json(element, compiler, **kw):
+    return "JSON"
+
+
+@pytest.fixture
+async def fact_db(monkeypatch):
+    """A real SQLite ``knowledge_facts`` table behind ``fact_store``'s session factory."""
+    # In-memory test store, not a production engine.
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")  # canonical: ignore py-adhoc-db-engine
+    async with engine.begin() as conn:
+        await conn.run_sync(KnowledgeFact.__table__.create)
+    session = AsyncSession(engine, expire_on_commit=False)
+    session.add_all([KnowledgeFact(id="fact-a", content="a"), KnowledgeFact(id="fact-b", content="b")])
+    await session.commit()
+    monkeypatch.setattr(fact_store, "get_async_session_factory", lambda: lambda: session)
+    yield
+    await session.close()
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_existing_fact_ids_returns_only_the_ids_that_have_a_row(fact_db):
+    """The real id-only SQL: two seeded facts, three asked for, the two that exist come back."""
+    found = await fact_store.existing_fact_ids(["fact-a", "fact-b", "fact-missing"])
+
+    assert found == {"fact-a", "fact-b"}
+
+
+@pytest.mark.asyncio
+async def test_existing_fact_ids_with_no_ids_asks_nothing(monkeypatch):
+    """An empty input answers an empty set without opening a session."""
+    monkeypatch.setattr(fact_store, "get_async_session_factory", MagicMock(side_effect=AssertionError("queried")))
+
+    assert await fact_store.existing_fact_ids([]) == set()

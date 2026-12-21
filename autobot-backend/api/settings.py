@@ -81,16 +81,13 @@ async def initialize_rbac_endpoint(
     request: RBACInitRequest,
     _: None = Depends(check_admin_permission),
 ):
-    """
-    Initialize RBAC system via Ansible playbook (Issue #687).
+    """Initialize RBAC via the ``setup-rbac.yml`` Ansible playbook (Issue #687); requires admin:access.
 
-    Triggers async Celery task to run setup-rbac.yml which creates:
-    - System permissions (23 permissions across 8 resources)
-    - System roles (admin, user, readonly, guest)
-    - Role-permission mappings
-    - Optional admin user
-
-    Requires admin:access permission.
+    The playbook (``autobot-slm-backend/ansible/playbooks/setup-rbac.yml``) runs on the SLM host against the SLM's
+    users database, in ``deploy-slm-manager.yml`` (tag ``rbac``). The Celery task queued here still raises
+    ``NotImplementedError`` pointing there (#729); it runs no playbook. The playbook creates the system
+    permissions (23 across 8 resources), system roles (admin, user, readonly, guest), role-permission mappings
+    and an optional admin user.
 
     Returns:
         task_id: Celery task ID for status polling
@@ -774,8 +771,8 @@ async def _persist_telemetry_patch(
     from config.loader import deep_merge
 
     before_config: dict = ConfigService.get_full_config()
-    # get_full_config() does not carry the telemetry section: without this a later patch (the prompt dismissal) would
-    # rewrite the file and drop an opt-out saved earlier.
+    # get_full_config() does not carry the telemetry section; the save merges over the persisted file (#19802), so
+    # this only keeps the audit revision's before/after snapshots complete.
     before_config.setdefault("telemetry", telemetry_settings.persisted_telemetry())
     merged_config = deep_merge(copy.deepcopy(before_config), {"telemetry": fields})
     ConfigService.save_full_config(merged_config)

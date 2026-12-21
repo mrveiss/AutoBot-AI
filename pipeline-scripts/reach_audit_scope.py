@@ -3,16 +3,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Where the reach-floor staleness audit applies -- ONE definition for PR CI and the pre-board lane (#22147).
+"""Where the reach-floor staleness audit applies -- ONE definition for PR CI (#22147).
 
-A floor the tree outgrew is stale, not lost: it fails where it is fixed (a merge train head, a merge
-group, main's own push) and only warns elsewhere (#19282, #22110). ``ci.yml`` and
-``dispatch-preboard-guards.yml`` both call this entry, so the lane judges a member head exactly as PR
-CI does. Stdlib only: it runs before any environment is built.
+A floor the tree outgrew is stale, not lost: it fails where it is fixed (a merge train head, a landing stack tip, a
+merge group) and only warns elsewhere (#19282, #22110). A push to main starts no CI (owner rule 2026-12-09), so
+the stack that verifies the tree is where the merge that crossed the line goes red. ``ci.yml`` calls this
+entry. Stdlib only: it runs before any environment is built.
 
-The branch is ``GITHUB_HEAD_REF`` when set (a pull request), else the branch of ``GITHUB_REF`` (a push
-or a ``workflow_dispatch``). The audit applies iff the branch starts with ``train-``, or the event is
-``merge_group``, or the event is a ``push`` to ``refs/heads/main``.
+The branch is ``GITHUB_HEAD_REF`` when set (a pull request), else the branch of ``GITHUB_REF`` (a
+``workflow_dispatch``). The audit applies iff the branch starts with ``train-`` or ``stack/`` (#22843), or the event is
+``merge_group``.
 
 Usage: ``python3 pipeline-scripts/reach_audit_scope.py`` appends ``AUTOBOT_REACH_AUDIT=1`` to
 ``$GITHUB_ENV`` when it applies; one notice line is printed either way.
@@ -27,7 +27,8 @@ from collections.abc import Mapping
 #: The variable ``repo_tests/_reach.py`` reads (its ``REACH_AUDIT_ENV``; a test asserts they are equal).
 REACH_AUDIT_ENV = "AUTOBOT_REACH_AUDIT"
 TRAIN_PREFIX = "train-"
-MAIN_REF = "refs/heads/main"
+#: A stack tip (#22843) is judged like a train head: a stale floor fails there, not first on main after landing.
+STACK_PREFIX = "stack/"
 _HEADS = "refs/heads/"
 
 
@@ -39,10 +40,8 @@ def branch_of(head_ref: str, ref: str) -> str:
 
 
 def audit_applies(event_name: str, head_ref: str, ref: str) -> bool:
-    """True where a stale floor must fail: a train head, a merge group, or a push to main."""
-    if branch_of(head_ref, ref).startswith(TRAIN_PREFIX):
-        return True
-    return event_name == "merge_group" or (event_name == "push" and ref == MAIN_REF)
+    """True where a stale floor must fail: a train head, a stack tip (#22843), or a merge group."""
+    return branch_of(head_ref, ref).startswith((TRAIN_PREFIX, STACK_PREFIX)) or event_name == "merge_group"
 
 
 def decide(environ: Mapping[str, str]) -> bool:

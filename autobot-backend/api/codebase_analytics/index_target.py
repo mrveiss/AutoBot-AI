@@ -1,0 +1,135 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Resolving an index request to the path to index (Issue #398 + #1133), and the admission answers
+(#22435), split from endpoints/indexing.py to keep that file under its size limit."""
+
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from fastapi import HTTPException
+
+from autobot_shared.security.path_validator import PROJECT_ALLOWED_ROOTS, validate_path
+
+from . import progress_tracker
+from .index_dedup import peek_running_task, source_key
+
+if TYPE_CHECKING:
+    from .endpoints.indexing import IndexCodebaseRequest
+
+
+class _SyncNeeded:
+    """Sentinel returned when a code source needs syncing before indexing."""
+
+    def __init__(self, source):
+        self.source = source
+
+
+async def _resolve_source_path(source_id: str) -> "str | _SyncNeeded":
+    """The clone path of a registered source, or a ``_SyncNeeded`` when its checkout is missing (#1133)."""
+    from .source_storage import get_source
+
+    source = await get_source(source_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail=f"Source {source_id} not found")
+    if not source.clone_path:
+        from .source_models import SourceStatus
+        from .source_paths import make_clone_path
+        from .source_storage import save_source as _save
+
+        source.clone_path = make_clone_path(source.id)
+        source.status = SourceStatus.SYNCING
+        await _save(source)
+    if not Path(source.clone_path).is_dir():
+        return _SyncNeeded(source)
+    return source.clone_path
+
+
+def _resolve_root_path(root_path: str) -> str:
+    """The resolved directory of a dev-mode ``root_path`` under an allowed project root (#20513)."""
+    try:
+        target_path = Path(validate_path(root_path, must_exist=True, allowed_roots=PROJECT_ALLOWED_ROOTS))
+    except (ValueError, PermissionError):
+        raise HTTPException(status_code=400, detail="Invalid or inaccessible path")
+    try:
+        is_dir = target_path.is_dir()
+    except OSError:
+        raise HTTPException(status_code=400, detail="Cannot access path")
+    if not is_dir:
+        raise HTTPException(status_code=400, detail="Path is not a directory")
+    return str(target_path.resolve())
+
+
+async def _validate_and_get_path(
+    request: "IndexCodebaseRequest",
+) -> "str | _SyncNeeded":
+    """Validate request and return the resolved index path (Issue #398 + #1133).
+
+    Returns the path string when ready. Returns a ``_SyncNeeded`` sentinel when
+    the source's clone directory does not exist and a sync must run first.
+    """
+    if request.source_id:
+        return await _resolve_source_path(request.source_id)
+    if request.root_path:
+        return _resolve_root_path(request.root_path)
+    # Unreachable through the route: the request model refuses a body naming neither.
+    raise HTTPException(status_code=400, detail="exactly one of source_id and root_path is required")
+
+
+def _already_running_body(task_id: str) -> dict:
+    """The running job's identity, so the caller follows it instead of starting another (#22435)."""
+    return {
+        "task_id": task_id,
+        "status": "already_running",
+        "message": (
+            "An indexing job for this source is already running. Poll "
+            f"/api/analytics/codebase/index/status/{task_id} for progress."
+        ),
+    }
+
+
+def _queued_body(position: int) -> dict:
+    return {
+        "task_id": None,
+        "status": "queued",
+        "position": position,
+        "message": (
+            f"Queued behind current job (position {position}). "
+            "The job will start automatically when the running job finishes."
+        ),
+    }
+
+
+def _idle_job_body(message: str = "No indexing job is currently running") -> dict:
+    return {"has_active_job": False, "task_id": None, "status": "idle", "message": message}
+
+
+def running_body(task_id: str, task_data: dict) -> dict:
+    """The answer for a source whose job is running: its id and progress, from the task record (#1210)."""
+    return {
+        "has_active_job": True,
+        "task_id": task_id,
+        "source_id": task_data.get("source_id"),
+        "status": task_data.get("status", "running"),
+        "progress": task_data.get("progress"),
+        "phases": task_data.get("phases"),
+        "batches": task_data.get("batches"),
+        "stats": task_data.get("stats"),
+        "started_at": task_data.get("started_at"),
+        "message": "Indexing job is in progress",
+    }
+
+
+async def remote_running_body(source_id: str) -> dict | None:
+    """This source's job running on any worker, found by its shared run claim and task record, or None (#22435).
+
+    The shared drain can start a queued source on another worker, so a poll that reaches a worker without the
+    job must not answer idle (the client would stop tracking a job that still runs). A poll only reads: it
+    never releases a dead holder's claim (``peek_running_task``); a claimer does that.
+    """
+    task_id = await peek_running_task(source_key(source_id, None))
+    if task_id is None:
+        return None
+    task_data = await progress_tracker.load_task_from_redis(task_id) or {}
+    return running_body(task_id, {"source_id": source_id, **task_data})

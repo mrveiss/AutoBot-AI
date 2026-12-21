@@ -38,7 +38,16 @@ concurrency:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
+    # runs; a fork, bot or external-author run stays hosted.
+    runs-on: >-
+      ${{ vars.HEAVY_RUNNER == 'on' &&
+      ((github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
+      (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
+      !endsWith(github.actor, '[bot]'))) &&
+      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -48,10 +57,12 @@ jobs:
 
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
+      - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
       - name: Set up Python from .python-version
-        uses: actions/setup-python@v7
+        # #23424: pre-commit too, for the repo hook a self-hosted workspace keeps in .git/hooks (#13517 route).
+        uses: ./.github/actions/setup-python-ci
         with:
-          python-version-file: '.python-version'
+          extra-packages: pre-commit
 
       - name: Install dependencies
         run: |
@@ -198,6 +209,7 @@ jobs:
         id: changelog_index
         if: steps.check.outputs.release_needed == 'true'
         env:
+          VERSION: ${{ steps.check.outputs.version }}  # via env, never interpolated into the script
           CLIFF_VERSION: "2.14.2"
           CLIFF_SHA256: "24f397c733add5390fdceee3a2088588ab0d5f944ce00d34cb7029b888cf2db4"  # pragma: allowlist secret
         run: |
@@ -217,7 +229,12 @@ jobs:
           # range-limited "Generate release notes" step, which still fetches remote metadata.
           # A --prepend of one section is not usable: the committed file's top block is a stale
           # [Unreleased] section that a new release section would duplicate.
-          "${CLIFF_DIR}/git-cliff" --offline --config cliff.toml --verbose --output CHANGELOG.md
+          # #22752: the tag does not exist yet (it is created after this commit), so without --tag
+          # cliff files every commit since the last release under [Unreleased]. --tag cuts the
+          # release section; finalize_changelog.py then aligns its date with changelog/${VERSION}.md
+          # and drops duplicate entries.
+          "${CLIFF_DIR}/git-cliff" --offline --config cliff.toml --tag "${VERSION}" --verbose --output CHANGELOG.md
+          python3 scripts/finalize_changelog.py --version "${VERSION}"
 
       # #18666: classify the signing key BEFORE the tag is created and pushed. Once the tag is
       # out, a signing failure strands a tagged release with no assets. A missing or empty
@@ -371,6 +388,7 @@ jobs:
           # 2026-09-12 rename failed here with "directory file conflict". A flat
           # name cannot collide with a branch name that is a prefix of it.
           BRANCH="changelog-${VERSION}"
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
           # HEAD holds the changelog commit (made in the commit step). Push it to
           # a dedicated branch and open/refresh a PR to release.
           git push origin "HEAD:refs/heads/${BRANCH}" --force
@@ -387,10 +405,12 @@ jobs:
           # never see. The branch above is pushed first, so the changelog is never
           # lost and the run never fails at this step.
           MANUAL="Open it by hand: gh pr create --base release --head ${BRANCH} --title \"chore(release): changelog for ${VERSION}\""
-          if grep -q OPEN <<<"$(gh pr view "${BRANCH}" --json state --jq '.state' 2>/dev/null)"; then
+          # A repeat of `pr create` after a 502 cannot duplicate the PR (GitHub refuses a second open PR for one head
+          # and base), but it fails with "already exists"; retry_gh_pr_create reads that as success and returns the PR.
+          if grep -q OPEN <<<"$(retry_gh pr view "${BRANCH}" --json state --jq '.state')"; then
             echo "Changelog PR for ${BRANCH} already open."
           else
-            if ! CREATE_ERR="$(gh pr create --base release --head "${BRANCH}" \
+            if ! CREATE_ERR="$(retry_gh_pr_create "${BRANCH}" --base release \
               --title "chore(release): changelog for ${VERSION}" \
               --body "Automated changelog for release ${VERSION}. Merging lands the CHANGELOG.md history and per-version file on release (#10845). The tag and GitHub Release for ${VERSION} are already published." 2>&1)"; then
               case "${CREATE_ERR}" in
@@ -406,5 +426,5 @@ jobs:
           fi
           # Land automatically once required checks pass; non-fatal if the token
           # cannot enable auto-merge (the PR stays open for a manual merge).
-          gh pr merge "${BRANCH}" --squash --auto \
+          retry_gh pr merge "${BRANCH}" --squash --auto \
             || echo "::notice::Auto-merge unavailable for ${BRANCH}; merge the changelog PR manually."

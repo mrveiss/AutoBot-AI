@@ -63,6 +63,8 @@ touch "$SECRETS_FILE"
 ensure_key _GEN_JWT gen_hex
 ensure_key _GEN_SECRET_KEY gen_hex
 ensure_key _GEN_SECRETS_ROOT_KEY gen_b64_32
+# #23110: the Company OS secrets master key; an existing one is reused, never regenerated.
+ensure_key _GEN_LLC_SECRET_MASTER_KEY gen_b64_32
 # #16375: the backend's /api/metrics/prometheus refuses a scrape without this.
 ensure_key _GEN_PROMETHEUS_SCRAPE_TOKEN gen_hex
 chown 999:999 "$SECRETS_FILE"

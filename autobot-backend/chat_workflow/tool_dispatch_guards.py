@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Collection
 
+import chat_workflow.limits as limits
+import chat_workflow.verifier_flag as verifier_flag
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.ai_lines import (
     CONVERSATION_TOOLS,
@@ -28,10 +30,8 @@ from autobot_shared.ai_lines import (
     resolve_scope,
 )
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.tool_catalogue import SENSITIVE_TOOLS, match_tool_name, tool_effect
-from chat_workflow import limits
+from autobot_shared.tool_catalogue import tool_effect
 from llc.agent_tools import LLC_TOOL_NAMES
-from services.verifier_audit import audit_verifier_degraded
 
 if TYPE_CHECKING:
     from .models import LLMIterationContext
@@ -168,88 +168,12 @@ async def enforce_pre_action_verifier(
 ) -> WorkflowMessage | None:
     """Run the adversarial pre-action verifier on a sensitive tool call (#14031).
 
-    ``PreActionVerifier`` (#10547) existed only inside the dormant ``AgentLoop``
-    (no production caller — #13587/#14031); this is its first production
-    caller. Scope matches the original: only tools in the canonical
-    ``SENSITIVE_TOOLS`` set are verified, the same set ``AgentLoop._sensitive_tool_name``
-    gated on. Gated on ``pre_action_verifier_enabled``, resolved through the
-    guard profile (defaults ``True`` — ``agent_loop/types.py:266``).
-
-    A BLOCK verdict with ``VERIFIER_HARD_BLOCK=1`` hard-blocks the call,
-    preserving the original semantics exactly. Without hard-block, the call
-    is held pending approval with the verifier's rationale attached — the
-    same ``pending_approval`` shape ``enforce_ai_line`` already
-    uses at this seam. A broken or unavailable verifier fails open
-    (SKIP/PASS via ``PreActionVerifier.verify``) and never blocks the loop.
+    Only tools in the canonical ``SENSITIVE_TOOLS`` set are verified, gated on ``pre_action_verifier_enabled``.
+    A broken or unavailable verifier fails open (SKIP/PASS via ``PreActionVerifier.verify``) and never blocks.
+    The BLOCK handling lives in ``chat_workflow.verifier_flag`` (#21843): a hard block is refused, a flag a
+    person's yes already saw runs once, and any other flag is held on a card that carries the verifier's reason.
     """
-    from autobot_shared.pre_action_verifier_guard import (
-        HARD_BLOCK,
-        PreActionVerifier,
-        VerifierVerdict,
-        pre_action_verifier_enabled,
-    )
-
-    tool_name = tool_call.get("name", "")
-    if match_tool_name(tool_name, SENSITIVE_TOOLS) is None:
-        return None
-    if not pre_action_verifier_enabled():
-        return None
-
-    args = tool_call.get("params") or tool_call.get("arguments") or {}
-    if not isinstance(args, dict):
-        args = {"value": repr(args)}
-    reason = tool_call.get("reason", "")
-    # `session_id` is only used as an opaque trajectory/log identifier here —
-    # optional like `requires_approval_before` above, so a ctx double missing
-    # it (as several existing seam tests use) must not crash the guard.
-    task_id = getattr(ctx, "session_id", None) if ctx is not None else None
-
-    result = await PreActionVerifier().verify(tool_name, args, reason, task_id=task_id)
-    verified_user = (getattr(ctx, "context", None) or {}).get(VERIFIED_USER_KEY)
-    await audit_verifier_degraded(result, task_id, user_id=verified_user)  # #21844: no reading is an audit event
-    if result.verdict != VerifierVerdict.BLOCK:
-        return None
-
-    if HARD_BLOCK:
-        error = (
-            f"Tool '{tool_name}' was hard-blocked by the adversarial verifier "
-            f"({result.evidence_label()}): {result.rationale}"
-        )
-        logger.warning("[#14031] verifier hard-blocked tool '%s' — %s", tool_name, result.rationale[:120])
-        execution_results.append({"tool": tool_name, "status": "error", "error": error, "verifier_hard_block": True})
-        return WorkflowMessage(
-            type="error",
-            content=error,
-            metadata={"tool": tool_name, "error": True, "verifier_hard_block": True},
-        )
-
-    # #17306: `evidence_label` says `degradation=call_failed` rather than
-    # `prob=0.00` when the block came from the degraded-response policy — a
-    # fail-closed block is not a verifier reading of zero.
-    msg = (
-        f"Action '{tool_name}' requires approval before proceeding — the adversarial "
-        f"verifier flagged it ({result.evidence_label()}): {result.rationale}"
-    )
-    logger.warning("[#14031] verifier held tool '%s' pending approval — %s", tool_name, result.rationale[:120])
-    execution_results.append(
-        {
-            "tool": tool_name,
-            "status": "pending_approval",
-            "reason": msg,
-            "verifier_rationale": result.rationale,
-            "verifier_refutation_probability": result.refutation_probability,
-            "verifier_degradation": result.degradation.value,
-        }
-    )
-    return WorkflowMessage(
-        type="approval_required",
-        content=msg,
-        metadata={
-            "tool": tool_name,
-            "approval_required": True,
-            "verifier_rationale": result.rationale,
-        },
-    )
+    return await verifier_flag.enforce(tool_call, ctx, execution_results)
 
 
 def enforce_repetition(
@@ -309,6 +233,35 @@ def _call_params(tool_call: dict[str, Any]) -> dict[str, Any]:
     return params if isinstance(params, dict) else {"value": repr(params)}
 
 
+def _params_anchor(tool_call: dict[str, Any]) -> Any:
+    """The call's own params object: shared by the copy ``_try_mcp_dispatch`` makes of the call (a shallow copy).
+
+    Two calls with equal params are different objects, so the anchor tells a call from its repeat (#22283).
+    ``None`` only for params that are not a dict; ``_grant_second_pass`` records no grant for those.
+    """
+    found = [raw for raw in (tool_call.get("params"), tool_call.get("arguments")) if isinstance(raw, dict)]
+    return next((raw for raw in found if raw), found[0] if found else None)
+
+
+def _is_granted_repeat(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> bool:
+    """Spend this call's grant (#22283); any other call passing through voids it, so it never outlives its call.
+
+    A call that is not the granted repeat starts clean: the model's call never carries the person-approved marker.
+    """
+    from services.ai_line_enforcement import shown_call_fingerprint
+
+    grant = getattr(ctx, "consumed_grant", None)
+    if grant is not None:
+        ctx.consumed_grant = None
+        shown = shown_call_fingerprint(tool_call.get("name", ""), _call_params(tool_call))
+        if grant[0] == shown and grant[1] is _params_anchor(tool_call):
+            return True
+    tool_call.pop(COMMAND_APPROVED_KEY, None)  # a person's yes sets it later; the model's call never does
+    return False
+
+
+#: The stated result of a call the AI line holds at dispatch with no card to answer (#23111): it did not run.
+NOT_RUN_NEEDS_APPROVAL = "It was not run: it needs your approval. Ask again and answer the approval card."
 #: Set on a held ``execute_command`` call: the terminal queues it whatever its own rules say (#19951).
 COMMAND_FORCE_APPROVAL_KEY = "force_approval"
 #: Set on an ``execute_command`` call a person already said yes to in the graph's interrupt (#21959): the
@@ -316,19 +269,53 @@ COMMAND_FORCE_APPROVAL_KEY = "force_approval"
 COMMAND_APPROVED_KEY = "person_approved"
 
 
-def _carry_person_approval(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> None:
-    """Mark an ``execute_command`` call whose exact shown fingerprint the person approved (#21959).
+def _carry_person_approval(tool_call: dict[str, Any], ctx: "LLMIterationContext | None", is_command: bool) -> bool:
+    """Consume the person's yes for the call it approved -- the one place every tool kind passes (#22283).
 
-    The fingerprint binds the yes to the call's tool and raw params, so it never covers a different command.
-    The yes is consumed by the call it marks, so a repeat of the same call is not approved by it.
+    The fingerprint binds the yes to the call's tool and raw params, so it never covers a different call.
+    The yes is consumed by the call it covers, so a repeat of the same call is held again, whatever the tool.
+    An ``execute_command`` call is also marked (#21959) so the terminal's own hold does not ask a second time.
+    Returns whether a fingerprint was consumed.
     """
     from services.ai_line_enforcement import shown_call_fingerprint
 
     shown = shown_call_fingerprint(tool_call.get("name", ""), _call_params(tool_call))
     approved = getattr(ctx, "approved_fingerprints", frozenset())
     if shown in approved:
-        tool_call[COMMAND_APPROVED_KEY] = True
+        if is_command:
+            tool_call[COMMAND_APPROVED_KEY] = True
         ctx.approved_fingerprints = approved - {shown}  # one yes, one run: a duplicate call is held again
+        return True
+    return False
+
+
+async def _grant_second_pass(tool_call: dict[str, Any], ctx: "LLMIterationContext | None") -> None:
+    """Let the call just run-approved pass its second enforcement once -- only a tool that takes one (#22283).
+
+    The MCP registry is the only route that enforces again (``_try_mcp_dispatch``); a grant for any other tool
+    would never be spent and would run its next identical call unasked. Membership is the registry's own answer.
+    """
+    from services.ai_line_enforcement import shown_call_fingerprint
+    from services.mcp_dispatch import get_mcp_dispatcher
+
+    name = tool_call.get("name", "")
+    try:
+        in_registry = await get_mcp_dispatcher().has_tool(name)
+    except Exception as exc:  # noqa: BLE001 - unreadable registry: no grant, the second pass holds the call
+        logger.warning("MCP registry unreadable while granting %r its second pass: %s", name, exc)
+        return
+    if not in_registry:
+        return
+    if tool_call.get("params") is None and tool_call.get("arguments") is None:
+        tool_call["params"] = {}  # a param-less call still gets an object only it holds (#22283)
+    if (anchor := _params_anchor(tool_call)) is not None:
+        ctx.consumed_grant = (shown_call_fingerprint(name, _call_params(tool_call)), anchor)
+
+
+async def _settle_run(tool_call: dict[str, Any], ctx: "LLMIterationContext | None", is_command: bool) -> None:
+    """A RUN verdict: consume the person's yes; a non-command call that used it earns its second pass (#22283)."""
+    if _carry_person_approval(tool_call, ctx, is_command) and not is_command:
+        await _grant_second_pass(tool_call, ctx)
 
 
 def is_held_message(message: Any) -> bool:
@@ -346,14 +333,17 @@ async def enforce_ai_line(
 
     Lines, approval baseline (#18294), ``requires_approval_before`` (GH#11160), learned rules (#16840): one
     decision in ``services.ai_line_enforcement`` -- this seam adds none.
-    Line 1 -> ``None`` (the call runs; the point reports it). Line 2 -> held with a pending approval. Line 3 ->
-    refused. A missing ``ctx`` still enforces, with no company and no declared categories.
+    Line 1 -> ``None`` (the call runs; the point reports it). Line 2 -> a call a person already approved in the
+    chat card runs; any other ends as a stated "not run, needs approval" result, never a queue row (#23111).
+    Line 3 -> refused.
+    A missing ``ctx`` still enforces, with no company and no declared categories.
     """
     from services.ai_line_enforcement import TERMINAL_TOOL, Outcome, enforce_line, turn_requires_approval
 
     tool_name = tool_call.get("name", "")
     is_command = tool_name == TERMINAL_TOOL
-    tool_call.pop(COMMAND_APPROVED_KEY, None)  # a person's yes sets it below; the model's call never does
+    if _is_granted_repeat(tool_call, ctx):
+        return None  # already run-approved by its first enforcement this dispatch; nothing more is consumed
     context = getattr(ctx, "context", None) or {}
     verdict = await enforce_line(
         tool_name=tool_name,
@@ -366,12 +356,10 @@ async def enforce_ai_line(
         role_requires_approval=turn_requires_approval(tool_name, ctx),  # #20195: an attachment turn gates every call
         learned_rules_apply=not turn_requires_approval(tool_name, ctx),  # a learned rule never lifts it (#16840)
         approved_fingerprints=getattr(ctx, "approved_fingerprints", frozenset()),
-        hold_in_approvals=not is_command,
         floor_waived=bool(getattr(ctx, "attachment_floor_waived", False)),  # #20195: the trail names the setting
     )
     if verdict.outcome is Outcome.RUN:
-        if is_command:
-            _carry_person_approval(tool_call, ctx)
+        await _settle_run(tool_call, ctx, is_command)
         return None
     if is_command and verdict.outcome is Outcome.HOLD:
         # #19951: the terminal's queue is the hold that can run the command: its approval card, its execution,
@@ -383,17 +371,15 @@ async def enforce_ai_line(
         "tool": tool_name,
         "line": verdict.resolution.line.value,
         "category": verdict.resolution.floor_category,
-        "approval_id": verdict.approval_id,
         "work_item_id": getattr(ctx, "work_item_id", None),
     }
     logger.warning("[#18430] %s tool '%s' on line %s", verdict.outcome.value, tool_name, verdict.resolution.line.rank)
-    execution_results.append(
-        {"tool": tool_name, "status": "error" if refused else "pending_approval", "reason": verdict.message, **meta}
-    )
+    content = verdict.message if refused else f"{verdict.message}. {NOT_RUN_NEEDS_APPROVAL}"
+    execution_results.append({"tool": tool_name, "status": "error", "reason": content, **meta})
     return WorkflowMessage(
-        type="error" if refused else "approval_required",
-        content=verdict.message,
-        metadata={**meta, "error": refused, "approval_required": not refused},
+        type="error",
+        content=content,
+        metadata={**meta, "error": True, "approval_required": False, "needs_approval": not refused},
     )
 
 

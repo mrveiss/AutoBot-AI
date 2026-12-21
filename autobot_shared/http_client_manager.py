@@ -27,12 +27,12 @@ import aiohttp
 from aiohttp import ClientSession, ClientTimeout, TCPConnector
 from multidict import CIMultiDict
 
-# #15522: a launch whose handle is discarded can be collected before it runs —
-# the loop holds only a weak reference. ``fire_and_forget`` retains the task
-# until completion and logs a failure that would otherwise vanish. The import
-# is what #15641 could not afford until this file existed.
-from autobot_shared.async_compat import fire_and_forget
-from autobot_shared.http_egress_guard import _EgressPolicy, apply_egress_guard
+from autobot_shared.http_egress_guard import (
+    _EgressPolicy,
+    apply_egress_guard,
+    assert_switch_allows,
+    external_apis_disabled,
+)
 
 # #12656: import from the canonical source directly. This previously went via
 # `constants.threshold_constants`, an autobot-backend module that is itself a
@@ -114,6 +114,8 @@ class HTTPClientManager:
 
         if self._session is None or self._session.closed:
             async with self._lock:
+                if self._closed:  # close() ran while this call waited for the lock
+                    raise RuntimeError("HTTPClientManager has been closed")
                 # Double-check after acquiring lock
                 if self._session is None or self._session.closed:
                     await self._create_session()
@@ -198,7 +200,13 @@ class HTTPClientManager:
         else:
             self._pending_pool_recreation = False
             logger.info("Recreating session with new pool size")
-            await self._create_session()
+            # #23031: same lock as get_session(), so a concurrent request waits for the replacement
+            # instead of creating a second session that this one then overwrites. Lock order is
+            # _counter_lock -> _lock; nothing takes them the other way round.
+            async with self._lock:
+                if self._closed:  # close() won the lock first: a new session would never be closed
+                    return
+                await self._create_session()
 
     async def _adjust_pool_size(self) -> None:
         """
@@ -212,6 +220,8 @@ class HTTPClientManager:
         # Only adjust at specified intervals
         if current_time - self._last_adjustment_time < self._pool_adjustment_interval:
             return
+        # #23031: stamped before the work, so a persistent failure retries once per interval, not per request.
+        self._last_adjustment_time = current_time
 
         async with self._counter_lock:
             # Calculate utilization metrics
@@ -221,7 +231,6 @@ class HTTPClientManager:
             # Issue #620: Use helper for pool size calculation
             new_size, adjusted = self._calculate_new_pool_size(utilization, error_rate)
             self._current_pool_size = new_size
-            self._last_adjustment_time = current_time
 
             # Issue #620: Use helper for session recreation
             if adjusted and self._session and not self._session.closed:
@@ -293,11 +302,21 @@ class HTTPClientManager:
                 )
             kwargs["allow_redirects"] = False
             await apply_egress_guard(url, guard_egress)
+        else:
+            # #19822: the unguarded route still refuses a public destination while the privacy switch is on.
+            await assert_switch_allows(url)
+            if external_apis_disabled():
+                # The check judged this URL only; a followed redirect would reach a destination it never saw.
+                kwargs["allow_redirects"] = False
 
-        # Check if pool adjustment needed (non-blocking). #15522: retained by
-        # ``fire_and_forget`` — a discarded task can be collected before it
-        # runs, and this one sits on the hot path of every guarded request.
-        fire_and_forget(self._adjust_pool_size(), name="http-client-pool-adjust")
+        # #23031: awaited inline. It used to be spawned per request with ``fire_and_forget``, and the
+        # task only runs at the caller's next suspension: a request that returned without one left it
+        # pending. The check is interval-gated (a clock read when nothing is due), so it costs nothing
+        # on the hot path. An adjustment failure must never fail the request it rode on.
+        try:
+            await self._adjust_pool_size()
+        except Exception:
+            logger.exception("http-client pool adjustment failed")
 
         session = await self.get_session()
 
@@ -310,10 +329,9 @@ class HTTPClientManager:
             response = await session.request(method, url, **kwargs)
             return response
         except Exception as e:
-            async with self._counter_lock:
-                self._error_count += 1
-                # Also decrement active on error since we're not returning response
-                self._active_requests = max(0, self._active_requests - 1)
+            # Also decrement active on error since we're not returning response
+            self._error_count += 1
+            self._release_active_slot()
             # Default to ERROR so genuine outbound-call failures are visible.
             # Health-probe call sites opt out via suppress_error_log=True to avoid
             # spamming for expected failures against optional services (#9767).
@@ -322,6 +340,21 @@ class HTTPClientManager:
             else:
                 logger.error("HTTP request failed: %s", e)
             raise
+        except BaseException:
+            # A cancellation (an ``asyncio.timeout`` deadline, a cancelled task) is not an ``Exception``: without
+            # this the slot taken by ``increment_active`` above would never be released (#23307).
+            self._release_active_slot()
+            raise
+
+    def _release_active_slot(self) -> None:
+        """Give back the slot ``increment_active`` took, clamped at 0, without awaiting anything (#23307).
+
+        It runs on failure and cancellation paths, where awaiting ``_counter_lock`` could itself be cancelled and skip
+        the release. A plain read-modify-write with no ``await`` in it cannot interleave with the other writers: each
+        locked modification of ``_active_requests`` (``increment_active``, ``decrement_active``) is also a single
+        statement with no ``await`` between the read and the write.
+        """
+        self._active_requests = max(0, self._active_requests - 1)
 
     async def increment_active(self) -> None:
         """
@@ -397,7 +430,12 @@ class HTTPClientManager:
         # Issue #352: Apply deferred recreation outside of lock to avoid deadlock
         if should_recreate:
             logger.info("Applying deferred session recreation " f"(new pool size: {self._current_pool_size})")
-            await self._create_session()
+            # #23031: _counter_lock is released above, so taking _lock here keeps the order
+            # _counter_lock -> _lock and stops a concurrent get_session() creating a second session.
+            async with self._lock:
+                if self._closed:  # close() won the lock first: a new session would never be closed
+                    return
+                await self._create_session()
 
     @asynccontextmanager
     async def tracked_request(self, method: str, url: str, **kwargs) -> AsyncIterator[aiohttp.ClientResponse]:

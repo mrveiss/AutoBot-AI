@@ -207,6 +207,7 @@ class ModelConfig:
     DEFAULT_MAX_CONCURRENT_REQUESTS: int = 8
     DEFAULT_CACHE_TTL: int = 300  # TTL_5_MINUTES — hardcoded to avoid forward-ref
     DEFAULT_MAX_CHUNKS: int = 1000
+    DEFAULT_MAX_TOTAL_CHUNKS: int = 16000  # all chunks, thinking too: ~1/token = 1000 answer + ~15k thinking (#23416)
 
     # RAG search settings
     RAG_DEFAULT_MAX_RESULTS: int = 5
@@ -283,8 +284,7 @@ class ModelConstants:
 # #15912: `MODEL_PRICING_PER_1K_TOKENS` and `MODEL_COSTS_PER_1M_TOKENS` were two
 # more literal price tables here. Both are now views over
 # `autobot_shared.model_pricing.MODEL_PRICING_PER_1M_TOKENS` and are imported from
-# that module. They are not re-exported here for the same circular-import reason
-# the note above gives for the canonical table.
+# that module, not re-exported here for the circular-import reason noted above.
 #
 # They were kept in step by hand and had stopped being: the per-1K table priced
 # `gpt-4o` at 5.00/15.00 and `gpt-3.5-turbo` at 1.50/2.00 per 1M, against
@@ -378,11 +378,10 @@ class RedisKeyConstants:
     CHAT_RECENT: str = "chat:recent"
     CHAT_FOLDERS: str = "chat:folders:{username}"
     LLM_MODELS_CACHE: str = "llm_models"
-    # #13303: single source for the `{user, assistant}` pair-history prefix —
-    # was duplicated inline in chat_workflow/conversation.py, as
-    # tasks/chat_retention.py's own module constant, and again in
-    # chat_history/session_reply_backfill.py.
+    # #13303: single source for the `{user, assistant}` pair-history prefix (was duplicated in
+    # chat_workflow/conversation.py, tasks/chat_retention.py and chat_history/session_reply_backfill.py).
     CHAT_CONVERSATION_PREFIX: str = "chat:conversation:"
+    CHAT_DELETED_PREFIX: str = "chat:deleted:"  # #23333: delete tombstone; the cache writer refuses while it exists
 
 
 REDIS_KEY = RedisKeyConstants()
@@ -642,7 +641,7 @@ class LLMDefaults:
     VERY_LONG_MAX_TOKENS = 4000
     KNOWLEDGE_MAX_TOKENS = 2048
     DEFAULT_TEMPERATURE = ModelConfig.DEFAULT_TEMPERATURE  # one value, two names (#19730)
-    DEFAULT_TOP_P = 0.9
+    DEFAULT_TOP_P = ModelConfig.DEFAULT_TOP_P  # one value, two names (#23428)
     DEFAULT_CONCURRENT_WORKERS = 3
 
 

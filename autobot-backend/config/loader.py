@@ -188,7 +188,8 @@ def apply_env_overrides(config: Dict[str, Any]) -> Dict[str, Any]:
         if env_value is not None:
             converted_value = _convert_env_value(env_value)
             set_nested_value(env_overrides, config_path, converted_value)
-            logger.info("Applied environment override: %s = %s", env_var, converted_value)
+            # Name and target path only, never the value: a mapped var can carry a secret (#23427).
+            logger.info("Applied environment override: %s -> %s", env_var, ".".join(config_path))
 
     if env_overrides:
         return deep_merge(config, env_overrides)

@@ -26,12 +26,14 @@ from typing import Any, Dict, Iterator
 import yaml
 
 from a2a.pii_pipeline import get_pii_pipeline
+from autobot_shared.cli_option_regex import option_run
 from autobot_shared.frontmatter import split_frontmatter
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
-from autobot_shared.regex_whitespace import NOT_WS, WS
+from autobot_shared.regex_whitespace import WS
 from autobot_shared.scoping import ScopeLevel
 from knowledge.ownership import AccessLevel
+from knowledge.write_scope import internal_write_scope
 
 logger = get_logger(__name__)
 
@@ -175,7 +177,9 @@ def _fact_content(memory: ParsedMemory) -> str:
 # suffix (e.g. "the box is called prod-db-3") passes through untouched.
 # Widening a2a.pii_pipeline's own hostname detector to catch that would need
 # its own review against its existing consumers/tests — out of scope here.
-_SSH_TARGET_RE = re.compile(rf"\bssh{WS}+(?:-{NOT_WS}+{WS}+)*[\w.-]+@[\w.-]+\b")
+#: ssh options whose value is the next token (#22000); the rest are bare flags or carry the value attached.
+_SSH_VALUED_FLAGS = "pilFJo"
+_SSH_TARGET_RE = re.compile(rf"\bssh{WS}+{option_run(_SSH_VALUED_FLAGS)}[\w.-]+@[\w.-]+\b")
 
 
 def _redact(content: str) -> tuple[str, bool, list[str]]:
@@ -224,6 +228,16 @@ def _fact_metadata(memory: ParsedMemory, owner_id: str) -> Dict[str, Any]:
         "visibility": ScopeLevel.PRIVATE.value,
         "access_level": AccessLevel.SYSTEM.value,
     }
+
+
+def _warn_legacy_owner_mismatch(legacy_fact_id: str, legacy_owner: Any, owner_id: str) -> None:
+    logger.warning(
+        "claude_memory_importer: legacy fact %s is owned by %r, not the current owner %r -- "
+        "creating a new scoped fact and leaving the legacy fact untouched",
+        legacy_fact_id,
+        legacy_owner,
+        owner_id,
+    )
 
 
 async def import_memory_file(kb: Any, path: Path, owner_id: str) -> str:
@@ -275,15 +289,12 @@ async def import_memory_file(kb: Any, path: Path, owner_id: str) -> str:
         # create the new scoped fact and leave the legacy one exactly as is.
         # No update, no delete. Cleanup, if any, goes through the human
         # approval queue (#17038), never automatically.
-        logger.warning(
-            "claude_memory_importer: legacy fact %s is owned by %r, not the current owner %r -- "
-            "creating a new scoped fact and leaving the legacy fact untouched",
-            legacy_fact_id,
-            legacy_owner,
-            owner_id,
-        )
+        _warn_legacy_owner_mismatch(legacy_fact_id, legacy_owner, owner_id)
 
-    result = await kb.store_fact(content, metadata=metadata, fact_id=fact_id)
+    # System-internal: the importer builds the metadata; owner_id is the admin who triggered the (admin-only,
+    # fixed-directory) import route, never a request-supplied owner (api/knowledge_claude_memory.py).
+    with internal_write_scope():
+        result = await kb.store_fact(content, metadata=metadata, fact_id=fact_id)
     status = result.get("status")
     if status == "duplicate":
         return "duplicate"

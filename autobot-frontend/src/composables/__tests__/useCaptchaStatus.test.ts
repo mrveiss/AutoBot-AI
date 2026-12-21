@@ -16,7 +16,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { effectScope } from 'vue'
+import { effectScope, nextTick } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -58,6 +59,13 @@ vi.mock('@/utils/debugUtils', () => ({
 
 import { captchaTypeLabelKeyFor, useCaptchaStatus } from '../research/useCaptchaStatus'
 import apiClient from '@/utils/ApiClient'
+import { useUserStore } from '@/stores/useUserStore'
+import { HttpError } from '@autobot/ui'
+
+// The composable reads the user store, so every case runs under a fresh pinia.
+beforeEach(() => {
+  setActivePinia(createPinia())
+})
 
 /** Run the composable inside a scope, as its siblings' specs do -- it registers
  *  an `onUnmounted` hook and would warn outside one. */
@@ -154,7 +162,8 @@ describe('captchaTypeLabelKeyFor', () => {
     expect(captchaTypeLabelKeyFor(wire)).toBe('research.captcha.types.unknown')
   })
 
-  it('every key it can return exists in all 11 locales', () => {
+  // Contract (#22746): a locale omits a label identical to English; it renders through fallbackLocale 'en'.
+  it('every key it can return resolves in all 11 locales, through English when a locale omits it', () => {
     expect(localeFiles).toHaveLength(11)
     const keys = new Set(
       ['recaptcha', 'hcaptcha', 'cloudflare', 'slider', 'image_select', 'text', 'math', 'unknown', 'x'].map(
@@ -162,12 +171,47 @@ describe('captchaTypeLabelKeyFor', () => {
       ),
     )
     for (const file of localeFiles) {
-      const types = JSON.parse(readFileSync(resolve(__dirname, '../../i18n/locales', file), 'utf-8')).research.captcha.types
+      const path = resolve(__dirname, '../../i18n/locales', file)
+      const own = JSON.parse(readFileSync(path, 'utf-8')).research.captcha.types
+      const types = { ...en.research.captcha.types, ...own }
       for (const key of keys) expect(types[key.split('.').pop()!], `${file}: ${key}`).toBeTruthy()
+      if (file === 'en.json') continue
+      for (const [slug, text] of Object.entries(own)) {
+        expect(text, `${file}: ${slug} is an English copy`).not.toBe(en.research.captcha.types[slug])
+      }
     }
     expect(Object.keys(en.research.captcha.types)).toHaveLength(8)
   })
 })
+
+/**
+ * The declared `DataResponse[CaptchaPendingData]` body, with `expires_at` `secondsLeft` after the server's own
+ * `timestamp`; the server clock runs `serverSkewMs` away from the workstation clock (#22232).
+ */
+function pendingReply(entries: Record<string, { status: string; secondsLeft?: number }>, serverSkewMs = 0) {
+  const serverNow = Date.now() + serverSkewMs
+  const pending_captchas = Object.fromEntries(
+    Object.entries(entries).map(([id, { status, secondsLeft = 90 }]) => [
+      id,
+      {
+        status,
+        url: `https://example.test/${id}`,
+        captcha_type: 'recaptcha',
+        timeout_seconds: 120,
+        expires_at: new Date(serverNow + secondsLeft * 1000).toISOString(),
+      },
+    ]),
+  )
+  return {
+    success: true,
+    data: {
+      success: true,
+      count: Object.keys(pending_captchas).length,
+      timestamp: new Date(serverNow).toISOString(),
+      pending_captchas,
+    },
+  }
+}
 
 describe('loadPendingCaptchas (#22215)', () => {
   const get = apiClient.call as unknown as ReturnType<typeof vi.fn>
@@ -178,36 +222,78 @@ describe('loadPendingCaptchas (#22215)', () => {
   })
 
   it('calls GET /captcha/pending and shows the first still-pending CAPTCHA', async () => {
-    get.mockResolvedValue({
-      success: true,
-      count: 2,
-      timestamp: 't0',
-      pending_captchas: { done: { status: 'solved' }, waiting: { status: 'pending' } },
-    })
+    get.mockResolvedValue(pendingReply({ done: { status: 'solved' }, waiting: { status: 'pending' } }))
 
     const shown = await withCaptchaStatus(async (api) => {
       await api.loadPendingCaptchas()
       return api.activeCaptcha.value
     })
 
-    expect(get).toHaveBeenCalledExactlyOnceWith('get', '/api/captcha/pending')
+    expect(get).toHaveBeenCalledExactlyOnceWith('get', '/api/captcha/pending', { signal: expect.any(AbortSignal) })
     expect(shown?.captcha_id).toBe('waiting')
-    expect(shown?.timeout_seconds).toBeGreaterThan(0)
+    expect(shown?.timeout_seconds).toBe(120)
   })
 
-  it('reads the DataResponse-wrapped body the contract declares as well', async () => {
-    get.mockResolvedValue({ success: true, data: { success: true, count: 1, timestamp: 't0', pending_captchas: { w: { status: 'pending' } } } })
+  it('restores the URL, type and remaining time from the entry', async () => {
+    get.mockResolvedValue(pendingReply({ w: { status: 'pending', secondsLeft: 45 } }))
+
+    const state = await withCaptchaStatus(async (api) => {
+      await api.loadPendingCaptchas()
+      return { shown: api.activeCaptcha.value, left: api.timeRemaining.value }
+    })
+
+    expect(state.shown?.url).toBe('https://example.test/w')
+    expect(state.shown?.captcha_type).toBe('recaptcha')
+    expect(state.left).toBeGreaterThan(40)
+    expect(state.left).toBeLessThanOrEqual(45)
+  })
+
+  it.each([-120_000, 120_000])('restores the server-derived time under a %i ms clock skew', async (skew) => {
+    get.mockResolvedValue(pendingReply({ w: { status: 'pending', secondsLeft: 45 } }, skew))
+
+    const left = await withCaptchaStatus(async (api) => {
+      await api.loadPendingCaptchas()
+      return api.timeRemaining.value
+    })
+
+    expect(left).toBe(45)
+  })
+
+  it('counts from the server stamp: only time before it is covered, no local round trip is deducted', async () => {
+    get.mockResolvedValue(pendingReply({ w: { status: 'pending', secondsLeft: 2 } }))
+
+    const left = await withCaptchaStatus(async (api) => {
+      await api.loadPendingCaptchas()
+      return api.timeRemaining.value
+    })
+
+    expect(left).toBe(2)
+  })
+
+  it('does not restore a CAPTCHA whose expiry has passed', async () => {
+    get.mockResolvedValue(pendingReply({ late: { status: 'pending', secondsLeft: -5 } }))
 
     const shown = await withCaptchaStatus(async (api) => {
       await api.loadPendingCaptchas()
       return api.activeCaptcha.value
     })
 
-    expect(shown?.captcha_id).toBe('w')
+    expect(shown).toBeNull()
+  })
+
+  it('reads only the declared envelope: a flat body shows nothing', async () => {
+    get.mockResolvedValue({ success: true, count: 1, timestamp: 't0', pending_captchas: { w: { status: 'pending' } } })
+
+    const shown = await withCaptchaStatus(async (api) => {
+      await api.loadPendingCaptchas()
+      return api.activeCaptcha.value
+    })
+
+    expect(shown).toBeNull()
   })
 
   it('shows nothing when none is pending', async () => {
-    get.mockResolvedValue({ success: true, count: 0, timestamp: 't0', pending_captchas: {} })
+    get.mockResolvedValue(pendingReply({}))
 
     const shown = await withCaptchaStatus(async (api) => {
       await api.loadPendingCaptchas()
@@ -231,7 +317,7 @@ describe('loadPendingCaptchas (#22215)', () => {
 
   it('flags a failed restore apart from an empty one, and clears the flag on retry', async () => {
     get.mockRejectedValueOnce(new Error('500'))
-    get.mockResolvedValueOnce({ success: true, count: 0, timestamp: 't0', pending_captchas: {} })
+    get.mockResolvedValueOnce(pendingReply({}))
 
     const flags = await withCaptchaStatus(async (api) => {
       await api.loadPendingCaptchas()
@@ -251,12 +337,57 @@ describe('loadPendingCaptchas (#22215)', () => {
       const loading = api.loadPendingCaptchas()
       const handler = (mockSubscribe.mock.calls.at(-1) as unknown as [string, (e: unknown) => void])[1]
       handler({ event_type: 'captcha_resolved', payload: { captcha_id: 'gone' } })
-      reply({ success: true, count: 1, timestamp: 't0', pending_captchas: { gone: { status: 'pending' } } })
+      reply(pendingReply({ gone: { status: 'pending' } }))
       await loading
       return api.activeCaptcha.value
     })
 
     expect(shown).toBeNull()
+  })
+
+  it('counts a live captcha_detected down to the shared server deadline, not the full timeout', () => {
+    const left = withCaptchaStatus((api) => {
+      const handler = (mockSubscribe.mock.calls.at(-1) as unknown as [string, (e: unknown) => void])[1]
+      const sentAt = Date.now()
+      handler({
+        event_type: 'captcha_detected',
+        payload: {
+          captcha_id: 'live',
+          url: 'https://example.test/live',
+          captcha_type: 'recaptcha',
+          timeout_seconds: 120,
+          expires_at: new Date(sentAt + 90_000).toISOString(),
+          timestamp: new Date(sentAt).toISOString(),
+          message: '',
+        },
+      })
+      return { left: api.timeRemaining.value, total: api.activeCaptcha.value?.timeout_seconds }
+    })
+
+    expect(left).toEqual({ left: 90, total: 120 })
+  })
+
+  it.each([
+    ['no expires_at', (sentAt: number) => ({ timestamp: new Date(sentAt).toISOString() })],
+    ['expires_at but no timestamp', (sentAt: number) => ({ expires_at: new Date(sentAt + 90_000).toISOString() })],
+  ])('falls back to timeout_seconds for a legacy event with %s', (_label, times) => {
+    const left = withCaptchaStatus((api) => {
+      const handler = (mockSubscribe.mock.calls.at(-1) as unknown as [string, (e: unknown) => void])[1]
+      handler({
+        event_type: 'captcha_detected',
+        payload: {
+          captcha_id: 'legacy',
+          url: 'https://example.test/legacy',
+          captcha_type: 'recaptcha',
+          timeout_seconds: 120,
+          message: '',
+          ...times(Date.now()),
+        },
+      })
+      return api.timeRemaining.value
+    })
+
+    expect(left).toBe(120)
   })
 
   it('starts no countdown when the reply arrives after the scope is disposed', async () => {
@@ -268,7 +399,7 @@ describe('loadPendingCaptchas (#22215)', () => {
       const api = scope.run(() => useCaptchaStatus())!
       const loading = api.loadPendingCaptchas()
       scope.stop()
-      reply({ success: true, count: 1, timestamp: 't0', pending_captchas: { late: { status: 'pending' } } })
+      reply(pendingReply({ late: { status: 'pending' } }))
       await loading
 
       expect(api.activeCaptcha.value).toBeNull()
@@ -289,5 +420,79 @@ describe('loadPendingCaptchas (#22215)', () => {
     await loading
 
     expect(api.pendingLoadFailed.value).toBe(false)
+  })
+})
+
+describe('restore follows the session (#23455)', () => {
+  const get = apiClient.call as unknown as ReturnType<typeof vi.fn>
+  const signIn = () => useUserStore().login({ id: '1', username: 'jane' } as never, { token: 't' })
+  // The kit's class: the guard is isHttpError (instanceof).
+  const unauthorized = () => new HttpError(401, 'Unauthorized')
+
+  beforeEach(() => {
+    get.mockReset()
+    mockLoggerError.mockReset()
+  })
+
+  it('makes no call while signed out', async () => {
+    get.mockResolvedValue(pendingReply({}))
+    withCaptchaStatus(() => undefined)
+    await nextTick()
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('loads once on the sign-in transition', async () => {
+    get.mockResolvedValue(pendingReply({ waiting: { status: 'pending' } }))
+    const shown = await withCaptchaStatus(async (api) => {
+      signIn()
+      await vi.waitFor(() => expect(api.activeCaptcha.value).not.toBeNull())
+      return api.activeCaptcha.value
+    })
+    expect(get).toHaveBeenCalledExactlyOnceWith('get', '/api/captcha/pending', { signal: expect.any(AbortSignal) })
+    expect(shown?.captcha_id).toBe('waiting')
+  })
+
+  it('treats a 401 as signed out, not as a failed restore', async () => {
+    get.mockRejectedValue(unauthorized())
+    const failed = await withCaptchaStatus(async (api) => {
+      await api.loadPendingCaptchas()
+      return api.pendingLoadFailed.value
+    })
+    expect(failed).toBe(false)
+    expect(mockLoggerError).not.toHaveBeenCalled()
+  })
+
+  it('drops a reply that lands after sign-out', async () => {
+    let answer: (reply: unknown) => void = () => undefined
+    get.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    const after = await withCaptchaStatus(async (api) => {
+      signIn()
+      await vi.waitFor(() => expect(get).toHaveBeenCalledOnce())
+      useUserStore().logout()
+      await nextTick()
+      const { signal } = get.mock.calls[0][2] as { signal: AbortSignal }
+      expect(signal.aborted).toBe(true) // the request is cancelled, so no retry goes out signed out
+      answer(pendingReply({ late: { status: 'pending' } }))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      return { active: api.activeCaptcha.value, failed: api.pendingLoadFailed.value }
+    })
+    expect(after).toEqual({ active: null, failed: false })
+  })
+
+  it('resets on sign-out without a call, and loads again on the next sign-in', async () => {
+    get.mockResolvedValue(pendingReply({ waiting: { status: 'pending' } }))
+    const seen = await withCaptchaStatus(async (api) => {
+      signIn()
+      await vi.waitFor(() => expect(api.activeCaptcha.value).not.toBeNull())
+      useUserStore().logout()
+      await nextTick()
+      const { activeCaptcha, pendingLoadFailed } = api
+      const afterOut = { active: activeCaptcha.value, failed: pendingLoadFailed.value, calls: get.mock.calls.length }
+      signIn()
+      await vi.waitFor(() => expect(api.activeCaptcha.value).not.toBeNull())
+      return { afterOut, calls: get.mock.calls.length }
+    })
+    expect(seen.afterOut).toEqual({ active: null, failed: false, calls: 1 })
+    expect(seen.calls).toBe(2)
   })
 })

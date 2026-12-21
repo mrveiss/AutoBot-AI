@@ -9,6 +9,8 @@
  * as `unknown[]` or open dictionaries, so the call sites narrow to these (tracked in #20867).
  */
 
+import type { components } from '@/types/generated/api'
+
 // ==================================================================================
 // STREAMING SESSION TYPES
 // ==================================================================================
@@ -145,16 +147,8 @@ export interface SystemMonitoringResponse {
   resource_usage: ResourceUsage;
 }
 
-export interface SystemHealthResponse {
-  status: 'healthy' | 'unhealthy';
-  desktop_streaming_available: boolean;
-  novnc_available: boolean;
-  active_streaming_sessions: number;
-  pending_takeovers: number;
-  active_takeovers: number;
-  paused_tasks: number;
-  error?: string;
-}
+/** GET /system/health; null or absent fields mean unknown (the probe failed). */
+export type SystemHealthResponse = components['schemas']['AdvancedControlHealthResponse']
 
 export interface AdvancedControlInfo {
   name: string;

@@ -20,6 +20,11 @@ name: Backend Startup Import Smoke (reusable body)
 
 on:
   workflow_call:
+    inputs:
+      runner:
+        description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
+        type: string
+        default: '"ubuntu-latest"'
     outputs:
       ok:
         description: "'true' only when every step of the smoke test passed"
@@ -33,20 +38,19 @@ jobs:
     name: Backend Startup Import Smoke
     outputs:
       ok: ${{ steps.done.outputs.ok }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner) }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Set up Python 3.12
-        uses: ./.github/actions/setup-python-ci
+      - name: Set up the Python suite environment (cached virtualenv, #22924)
+        uses: ./.github/actions/setup-python-suite
         with:
-          cache-dependency-path: |
-            requirements*.txt
-            autobot-backend/requirements*.txt
+          system-packages: 'false'
+          slm: 'false'
 
-      - name: Install CI requirements
-        uses: ./.github/actions/install-ci-requirements
+      - name: Create the overlay virtualenv (the shared one stays as cached, #22943)
+        run: bash scripts/ci/overlay_venv.sh
 
       - name: Install backend dependencies
         # #6947: pipefail required so pip install failures surface (was masked by `| tail -5`).

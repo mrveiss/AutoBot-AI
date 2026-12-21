@@ -69,9 +69,8 @@ function listJobs(filter?: BatchJobsFilter): Promise<BatchJobsListResponse> {
 }
 
 async function cancelJob(jobId: string): Promise<{ status: string }> {
-  // POST /{id}/cancel is not served -- the backend's only cancel is DELETE, which also
-  // deletes the job. Per the #18751 ruling the request stays exactly as it was, pending a
-  // per-row decision (#18730 / #18751); since #21649 a failure rejects instead of returning null.
+  // POST /{id}/cancel marks the job cancelled and keeps it and its logs (#18751); DELETE /{id}
+  // cancels and deletes. Since #21649 a failure rejects instead of returning null.
   const api = useApiClient()
   return await api.post<{ status: string }>(`${getApiBase()}/batch-jobs/${jobId}/cancel`)
 }

@@ -18,7 +18,7 @@ from __future__ import annotations
 BASELINE: dict[str, int] = {
     "autobot-backend/a2a/trust_score.py": 2,
     "autobot-backend/agents/classification_agent.py": 1,
-    "autobot-backend/agents/npu_code_search_agent.py": 4,
+    "autobot-backend/agents/npu_code_search_agent.py": 1,
     "autobot-backend/api/analytics_evolution.py": 3,
     "autobot-backend/api/codebase_analytics/progress_tracker.py": 1,
     "autobot-backend/api/error_monitoring.py": 2,

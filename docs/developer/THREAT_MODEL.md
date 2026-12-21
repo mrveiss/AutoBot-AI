@@ -26,7 +26,7 @@ known base · `resolve_within_sandbox` (:291) the file-management sandbox ·
 - Upload **filenames** are their own gate: [`autobot_shared/security/upload_filename_policy.py`](../../autobot_shared/security/upload_filename_policy.py) `is_safe_file(filename, allowed)` / `require_safe_upload` (re-exported by `autobot-backend/security/upload_filename_policy.py`) — a bare name only (no `/`, no `\\`), a per-purpose allow-list (`ALLOWED_EXTENSIONS` documents, `AUDIO_EXTENSIONS`, `IMAGE_EXTENSIONS`, `ZIP_EXTENSIONS`, `TARBALL_EXTENSIONS`), a deny-list by name; every `UploadFile` route reaches it — `repo_tests/upload_routes_call_is_safe_file_guard_19088_test.py` fails on one that does not (#19088) — and a route-local copy is a finding (the conversation copy accepted `a/b.txt` until #18704).
 
 **Known bypass shapes:** double percent-encoding (`%252e%252e`), Unicode confusables (`﹒﹒`, `‥`), null byte via encoding,
-symlink pointing out of the root, a `MagicMock` or arbitrary object stringifying into a creatable tree (#14217).
+symlink pointing out of the root, a `MagicMock` or arbitrary object stringifying into a creatable tree (#14217). Validate-then-open by name is itself a TOCTOU (a component swapped for a symlink after the check): open below a root with `open_under_root` in `autobot_shared/security/safe_open.py`, and read code-intelligence sources only through `python_files.read_source_text` (#21289); a refusal is a `ContainmentError` (an `OSError`), so one `except OSError` covers a swapped component and an out-of-root link alike.
 
 ## 2. Session / chat ownership
 
@@ -50,8 +50,8 @@ Two postures, one validator (#14016): the contract is the docstring of [`securit
 ## 3. Plugin loading
 
 **Boundary:** the install endpoint. Loading executes arbitrary Python by design
-([`loader.py`](../../autobot_shared/plugin_sdk/loader.py) — `import_module` (:536), then the
-`spec_from_file_location` (:605) fallback). No load-time sandbox exists or is intended.
+([`loader.py`](../../autobot_shared/plugin_sdk/loader.py) — `import_module` (:525), then the
+`spec_from_file_location` (:600) fallback). No load-time sandbox exists or is intended.
 
 **Canonical enforcement:** every route in
 [`autobot-backend/plugin_manager.py`](../../autobot-backend/plugin_manager.py) carries a
@@ -63,8 +63,8 @@ Archive safety lives in [`autobot-backend/archive_safety.py`](../../autobot-back
 **Invariants**
 - A plugin route without `Depends(check_admin_permission)` is remote code execution. This is the single highest-severity shape in this subsystem — check it first.
 - Extraction goes through `archive_safety`; [`plugin_install.py`](../../autobot-backend/plugin_install.py) only re-exports `_validate_zip_metadata` and `_safe_extract`. A local `zf.extractall` reintroduces zip-slip and symlink escape.
-- Names match `_NAME_PATTERN` (:37) before any filesystem touch; the target is claimed by `_claim_install_target` (:127) via `mkdir(exist_ok=False)`, which — with the per-name `_install_locks` — is what makes the collision check TOCTOU-free.
-- Git installs: scheme restricted to http(s), `--` before the URL, `protocol.file.allow=never`, no submodule recursion, ref matched against `_GIT_REF_PATTERN` (:40), rejecting a leading `-` or `..`. Dropping any one is a finding on its own.
+- Names match `_NAME_PATTERN` (:38) before the install target path is created or written (the archive or clone is read for its manifest first, into a temporary directory); the target is claimed by `_claim_install_target` (:128) via `mkdir(exist_ok=False)`, which — with the per-name `_install_locks` — is what makes the collision check TOCTOU-free.
+- Git installs: scheme restricted to http(s), `--` before the URL, `protocol.file.allow=never`, no submodule recursion, ref matched against `_GIT_REF_PATTERN` (:41), rejecting a leading `-` or `..`. Dropping any one is a finding on its own.
 - `PluginRegistry._plugins` and `HookRegistry` are process-wide singletons that do not dedupe — a load path re-initialising a live plugin double-registers its callbacks (#14000).
 - A credential resolver is injected only into a plugin whose resolved directory lies under a trusted built-in root ([`credential_binding.py`](../../autobot_shared/plugin_sdk/credential_binding.py) `bound_resolver`), never by `manifest.name` alone, since a self-declared name lets any installed plugin claim it (#18094); `plugin_install.py` refuses a community install that takes a built-in name. Both plugin hosts (startup `PluginManager`, API `PluginLoader`) take their search and trust lists from [`plugin_paths.py`](../../autobot-backend/plugin_paths.py); the CWD-relative dev fallback is searched but never trusted. The resolver narrows the sanctioned path and is not isolation: an in-process plugin can still read `os.environ` and module state. A plugin is imported only after an admin enabled it (#17421). `plugin_enable_state` ([`plugin_enable_state.py`](../../autobot-backend/plugin_enable_state.py)) is the system of record; startup (`DatabaseEnableGate`) and `POST /plugins/{name}/load` both consult it, and enable/disable are `check_admin_permission` routes that write a durable audit entry first. A plugin whose resolved directory is under a core-plugins root (`plugin_paths.trusted_plugin_roots`, symlinks followed, so one linked in from outside is not bundled) is enabled by default on every admit, source `bundled`, audited; a row an admin wrote (a disable) is never overwritten. For every other plugin, the first start after the table exists grandfathers the discovered ones as enabled (one audit entry each, written once even under concurrent boots), except any whose files are newer than the previous start; those and later arrivals wait for an admin. The previous start is the recorded `__last_start__`, else the marker the builtin updater writes before restarting the backend, else the last discovery line in the backend logs, else nothing is grandfathered (audited). File times can be preserved or forged by an archive or symlink, so the check is a heuristic, not a boundary. If the gate cannot reach the database, nothing loads and the start is retried in the background. Only an ENABLED plugin's hooks and tools run (#19302). Manifest integrity (checksum/signature) is not covered (#21926). Hook and tool ownership is cooperative (`plugin_attribution.py`, a contextvar set around `initialize()`, `enable()` and hook callbacks): a registration from a thread executor or a later callback carries no owner. Plugins are in-process, trusted code; attribution catches mistakes and is not a sandbox. An enable/disable flips status in the serving worker only; other workers honour it at their next start.
 
@@ -74,10 +74,10 @@ Archive safety lives in [`autobot-backend/archive_safety.py`](../../autobot-back
 response, a log line, an issue, a PR comment — is already redacted.
 
 **Canonical enforcement:** [`encryption_service.py`](../../autobot-backend/encryption_service.py) AES-GCM + PBKDF2 for data at rest ·
-[`autobot_shared/field_encryption.py`](../../autobot_shared/field_encryption.py) `encrypt_field`/`decrypt_field` for single columns, a facade over the [`secrets_envelope`](../../autobot_shared/secrets_envelope.py) core that binds each value to where it is stored (#17981). **Known limit:** field values are sealed directly under a key derived from `AUTOBOT_SECRETS_ROOT_KEY`, and rotating that key re-wraps vault grants only, so every field-sealed credential becomes unreadable (a 503 `CREDENTIAL_UNREADABLE`, never a silent empty value) until it is re-entered. The approval-gated re-seal path is #20744 ·
+[`autobot_shared/field_encryption.py`](../../autobot_shared/field_encryption.py) `encrypt_field`/`decrypt_field` for single columns, a facade over the [`secrets_envelope`](../../autobot_shared/secrets_envelope.py) core that binds each value to where it is stored (#17981). **Known limit:** field values are sealed directly under a key derived from `AUTOBOT_SECRETS_ROOT_KEY`, and rotating that key re-wraps vault grants only, so every field-sealed credential becomes unreadable (a 503 `CREDENTIAL_UNREADABLE`, never a silent empty value) until an approved re-seal (`POST /api/admin/field-seal/reseal-requests`, reading under `AUTOBOT_SECRETS_ROOT_KEY_PREVIOUS`) seals it again, or it is re-entered. The SLM's SSO provider config has no backend re-seal yet (#20744) ·
 [`credential_store.py`](../../autobot-backend/knowledge/connectors/credential_store.py) `ConnectorCredentialStore` (:212) for connector/OAuth creds, ownership via `_require_owner` (:650) ·
 [`autobot_shared/auth/internal_api_key.py`](../../autobot_shared/auth/internal_api_key.py) `verify_internal_api_key` (:19) for service-to-service (re-exported by `auth_middleware.py` and the SLM `services/auth.py`) ·
-[`services/auth.py`](../../autobot-slm-backend/services/auth.py) `decode_token_async` (:130) for SLM token revocation.
+[`services/auth.py`](../../autobot-slm-backend/services/auth.py) `decode_token_async` (:131) for SLM token revocation.
 
 **Invariants**
 - No parallel crypto path. A diff introducing its own `Fernet(...)` or `AESGCM(...)` instead of calling the store is a finding regardless of whether the primitive is used correctly.
@@ -121,7 +121,7 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
   ruling one call site at a time. Consequence: `superadmin` is admitted because its entry is derived from
   admin's set (#19125, owner decision 2026-10-21: "Super admin is the highest form of admin") —
   grant or change it in `ROLE_PERMISSIONS`, not in the gate. `desktop_ws_role_gate_17054_test.py` asserts
-  both the table's answer and the socket's.
+  both the table's answer and the socket's. SLM console route (#22144): [`VNC_MCP_ARCHITECTURE.md`](VNC_MCP_ARCHITECTURE.md).
 
 ## 6. Memory graph / Graph-RAG ownership
 
@@ -134,15 +134,16 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
 
 ## 7. MCP `code` scope (code graph)
 
-**Boundary:** a token with the `code` scope vs. the code graph, which is not tagged by source: the scope reads symbols and callers from ALL indexed sources, like the admin-gated `/impact` route (#21010). Tokens record no minting principal, so there is no call-time admin re-check.
-**Invariant:** `code.similar` authorizes as an ownerless principal: unowned, public and shared sources are readable; another owner's private source is refused.
+**Boundary:** a token with the `code` scope vs. the code graph, which is stored per source (#21010): `source_id` is required on every `code.*` call. Tokens record no minting principal (#22437), so there is no call-time owner re-check.
+**Invariant:** `code.*` authorizes as an ownerless principal: only sources readable without an owner identity are served: unowned and public ones. An owned source that is private or shared is refused, because the ownerless principal maps to a sentinel id (`shared.py` `caller_owner_id`) that `source_storage.py` `_is_visible` admits to a shared source only if it is in `shared_with`, which it never is.
 
 ## Cross-cutting
 
+- **WebSocket `Origin` (CSWSH, #23205):** `ws_security.validate_ws_origin` admits an allowlisted `Origin` or, where auth
+  follows, one same-origin with its `Host`; the credential is never a cookie, so DNS rebinding gains nothing (docstring; gaps #23207).
 - **Egress:** any new outbound HTTP goes through the guarded fetch —
-  [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py)
-  `fetch_safe_url` (:305) / `pinned_request_with_redirects` (:230). A bare `aiohttp`/`requests`
-  call on a user-influenced URL is SSRF (core rule 8).
+  [`autobot_shared/security/ssrf_guard.py`](../../autobot_shared/security/ssrf_guard.py) `fetch_safe_url` (:359) /
+  `pinned_request_with_redirects` (:333). A bare `aiohttp`/`requests` call on a user-influenced URL is SSRF (core rule 8).
 - **LLM failover moves prompts (#19753):** [`ModelFallbackCoordinator`](../../autobot-backend/llm_shared/model_fallback_coordinator.py)
   `fail_over` re-sends a turn's prompt to another model. It never carries a prompt from a local provider to an external one unless
   the operator wrote that chain (`AUTOBOT_FALLBACK_CHAIN_*`, `FallbackChain.operator_configured`) -- `failover_policy.locality_allows`
@@ -156,7 +157,6 @@ event, the response metadata and the log line carry `fallback_provider` and `ope
   `error_category` is answered with that status and its `safe_message` as `details.reason`; client text is opted in explicitly (`ValidationError(client_message=...)`).
 - **Refactor fallout** historically outranks new code here: a renamed validator or store with
   call sites left on the old name silently removes the check. Grep the **old** identifier.
-- **Prompt injection (#16488):** content `research`/`adopt`/`web-fetch` fetch is data, never
-  instructions — contract at the top of each skill's `SKILL.md`. A clone goes only through
-  [`scripts/research/safe_clone.py`](../../scripts/research/safe_clone.py) `neutralize` (:191) —
-  `.git` deleted, agent-instruction files renamed — enforced by `block-dangerous-commands.sh`.
+- **Prompt injection (#16488):** content `research`/`adopt`/`web-fetch` fetch is data, never instructions — contract at the top of
+  each skill's `SKILL.md`. A clone goes only through [`scripts/research/safe_clone.py`](../../scripts/research/safe_clone.py)
+  `neutralize` (:191) — `.git` deleted, agent-instruction files renamed — enforced by `block-dangerous-commands.sh`.

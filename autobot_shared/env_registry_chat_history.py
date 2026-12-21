@@ -8,7 +8,7 @@ A sibling of ``env_registry_chat_attachments`` (which imports this module, becau
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -233,6 +233,104 @@ register_env_var(
             "this host has an NVIDIA GPU (nvidia-smi answers), else the option is left out. An integer >= 0 "
             "is sent as is; 'off' or a negative number leaves the option out. Set it when Ollama runs on "
             "another host than the backend (#22257)."
+        ),
+        component="chat",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_MAX_PER_PAGE",
+        type=int,
+        default=100,
+        range=(1, None),
+        description=(
+            "Largest per_page a client may request on any chat session route "
+            "(api/chat_sessions_pagination.py, #22100). "
+            "A request past it, or with page below 1, is refused with 400 on every such route. Minimum 1. "
+            "The default page size is min(50, this bound)."
+        ),
+        component="chat",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLM_KEEP_ALIVE",
+        type=str,
+        default=None,
+        description=(
+            "Ollama keep_alive (idle time before the model unloads, e.g. '10m') sent as a top-level field with "
+            "every chat-model request. Unset: the Ollama server's own default applies and the field is left out "
+            "(#22809)."
+        ),
+        component="chat",
+    )
+)
+
+# --- config registry Redis tier (#22450) ---
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CONFIG_REGISTRY_REDIS_ACQUIRE_TIMEOUT_SECONDS",
+        type=float,
+        default=2.0,
+        description=(
+            "Deadline in seconds for the config registry to acquire its async Redis client. On timeout "
+            "it falls back to env/registry defaults instead of waiting out connection-pool retry delays."
+        ),
+        component="redis",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_DELTA_HOLD_MAX_CHARS",
+        type=int,
+        default=4096,
+        description=(
+            "Delta reply stream (#23257): the longest tail held back for one open construct (an unpaired tag opener "
+            "or an unclosed code span) before it is released as literal text so deltas keep flowing. Past it the "
+            "final frame, not the concatenated deltas, is authoritative."
+        ),
+        component="chat",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_DELETE_TOMBSTONE_TTL",
+        type=int,
+        default=3600,
+        description=(
+            "Seconds the delete tombstone (#23333) keeps the Redis conversation cache from being republished for a "
+            "deleted chat. Must exceed any in-flight cache refill. Clamped to 60-604800."
+        ),
+        component="chat",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_CACHE_DROP_ATTEMPTS",
+        type=int,
+        default=3,
+        description=(
+            "Tries made to clear a deleted chat's Redis cache keys before the delete is logged as unclean (#23333). "
+            "Clamped to 1-10."
+        ),
+        component="chat",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_REDIS_REACQUIRE_INTERVAL_S",
+        type=int,
+        default=30,
+        description=(
+            "Seconds a chat handler that found no Redis client (disabled, or down) waits before asking for one "
+            "again, so the conversation cache comes back without a connect attempt on every request (#23287). "
+            "Clamped to 1-3600."
         ),
         component="chat",
     )

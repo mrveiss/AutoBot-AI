@@ -11,7 +11,7 @@ this is new coverage, not a fix to anything already there.
 ``_resolve_path`` used to validate a received ``file_path`` against
 ``PROJECT_ALLOWED_ROOTS`` alone -- the code root ``project_root()`` resolves
 to. ``_emit_document_uploaded`` (``api/files.py``) always fires this trigger
-with a path under ``SANDBOXED_ROOT``, a subdirectory of the *data* root
+with a path under ``sandbox_root()``, a subdirectory of the *data* root
 (``config.path.data_path``), never the code root. In a checkout the two
 coincide (``AUTOBOT_DATA_DIR`` unset, so ``data_path`` resolves under
 ``project_root()``), which is why the mismatch was invisible in development.
@@ -22,6 +22,8 @@ survives a code redeploy), and ``PROJECT_ALLOWED_ROOTS`` never contained it --
 logs a WARNING and returns ``success: False``, but nothing inspects that
 result, so nothing ever surfaced the rejection outside the log.
 """
+
+import asyncio
 
 import pytest
 
@@ -54,7 +56,7 @@ async def test_a_path_under_the_data_root_validates_even_when_outside_the_code_r
     monkeypatch.setattr(ssot_config.path, "data_dir", str(data_root))
 
     path = data_root / "upload.md"
-    path.write_text("real content", encoding="utf-8")
+    await asyncio.to_thread(path.write_text, "real content", encoding="utf-8")
     result = await skill.execute("extract_text", {"file_path": str(path)})
 
     assert result["success"] is True
@@ -77,7 +79,7 @@ async def test_a_path_under_the_code_root_still_validates_matching_the_checkout_
     monkeypatch.setattr(ssot_config.path, "data_dir", str(data_root))
 
     path = code_root / "upload.md"
-    path.write_text("real content", encoding="utf-8")
+    await asyncio.to_thread(path.write_text, "real content", encoding="utf-8")
     result = await skill.execute("extract_text", {"file_path": str(path)})
 
     assert result["success"] is True
@@ -99,7 +101,7 @@ async def test_a_path_outside_both_the_code_root_and_the_data_root_is_still_reje
     monkeypatch.setattr(ssot_config.path, "data_dir", str(data_root))
 
     path = elsewhere / "upload.md"
-    path.write_text("real content", encoding="utf-8")
+    await asyncio.to_thread(path.write_text, "real content", encoding="utf-8")
     result = await skill.execute("extract_text", {"file_path": str(path)})
 
     assert result["success"] is False

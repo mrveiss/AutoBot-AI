@@ -76,6 +76,7 @@ from api.schemas_system import (
     BrowserWaitForSelectorResponse,
 )
 from auth_middleware import check_admin_permission
+from autobot_shared.browser.index_binding import index_tool_schema
 from autobot_shared.env_registry import env
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
@@ -109,13 +110,10 @@ router = APIRouter(
     dependencies=[Depends(check_admin_permission)],
 )
 
-# URL admission lives in services/browser_url_guard.py (#15228). Re-exported
-# here because chat_workflow/browser_tool_handler.py imports these from this
-# module lazily, and several tests patch them at api.browser_mcp.<name>.
-#: The complete vocabulary of ``browser_vm.status`` on GET /mcp/status. The SLM
-#: frontend maps exactly this set (autobot-slm-frontend/src/utils/
-#: browserVmStatus.ts); tests/unit/api/test_browser_status_contract.py fails if
-#: either side changes without the other (#15228).
+# URL admission lives in services/browser_url_guard.py (#15228); re-exported: chat_workflow/browser_tool_handler.py
+# imports these lazily and several tests patch them at api.browser_mcp.<name>.
+#: Complete vocabulary of ``browser_vm.status`` on GET /mcp/status; the SLM frontend maps exactly this set
+#: (autobot-slm-frontend/src/utils/browserVmStatus.ts) and test_browser_status_contract.py pins both (#15228).
 BROWSER_VM_HEALTHY = "healthy"
 BROWSER_VM_DEGRADED = "degraded"
 BROWSER_VM_UNAVAILABLE = "unavailable"
@@ -127,10 +125,8 @@ is_url_allowed = _guard.is_url_allowed
 classify_url = _guard.classify_url
 BROWSER_VM_URL = ServiceURLs.BROWSER_SERVICE
 
-# #11539: the browser-worker keys one isolated BrowserContext per session_id
-# (cookies/localStorage/auth state never cross conversations). Every call
-# without an explicit session_id maps to this bucket, preserving prior
-# single-session behavior for a lone conversation.
+# #11539: the browser-worker keys one isolated BrowserContext per session_id (cookies/localStorage/auth never
+# cross conversations). A call without an explicit session_id maps to this bucket (prior single-session behavior).
 DEFAULT_BROWSER_SESSION_ID = "default"
 
 # Rate limiting: max requests per minute
@@ -139,6 +135,11 @@ RATE_LIMIT_WINDOW_SECONDS = env("AUTOBOT_MCP_BROWSER_RATE_WINDOW_S")  # register
 # One global Redis-backed count shared by every worker (#18087); fails open when Redis is down.
 _rate_limiter = RateLimiter("mcp:browser", log_label="mcp:browser")
 _RATE_LIMIT_KEY = "global"
+
+
+def _worker_payload(result: dict) -> dict:  # worker nests its payload under "result"; non-dict = none (#22142)
+    return r if isinstance(r := result.get("result"), dict) else {}
+
 
 # Blocked JavaScript patterns (security) - enhanced to prevent bypass vectors
 BLOCKED_JS_PATTERNS = [
@@ -362,6 +363,19 @@ def _get_browser_interaction_tools() -> List[MCPTool]:
     ]
 
 
+_TIMEOUT_PROPERTY = {"timeout": {"type": "integer", "description": "Timeout in milliseconds", "default": 10000}}
+_VALUE_PROPERTY = {"value": {"type": "string", "description": "Value for the element"}}
+_NUMBERED = " by its numbered index"
+_BY_INDEX = _NUMBERED + " from the page's element menu"
+_SELECT_DESC = "Select a dropdown option on an element identified" + _NUMBERED
+
+
+def _indexed_tool(description: str, properties: dict, required: tuple = (), *, name: str) -> MCPTool:
+    """One index-addressed MCPTool (#11537); ``name`` is keyword-only: the coverage scan matches ``name="..."``."""
+    schema = index_tool_schema(extra_properties=properties, extra_required=list(required))
+    return MCPTool(name=name, description=description, input_schema=schema)
+
+
 def _get_indexed_interaction_tools() -> List[MCPTool]:
     """MCP tools for indexed interactive-element actions (#11537).
 
@@ -369,70 +383,18 @@ def _get_indexed_interaction_tools() -> List[MCPTool]:
     clicks/fills by index instead of inventing a CSS selector; the index is
     resolved to a concrete element server-side in the browser worker.
     """
-    index_field = {"type": "integer", "description": "Element index from the numbered element menu."}
-    # Stale-index guard (#11538 review MINOR 3): echo browser_state's element_count
-    # back so the worker rejects the call if the page changed shape since then.
-    expected_count_field = {
-        "type": "integer",
-        "description": "Optional: element_count from the browser_state call this index was chosen against.",
-    }
+    state_tool = MCPTool(
+        name="browser_state",
+        description="Get the current page state: URL, title, scroll info, and a numbered menu of interactive elements.",
+        input_schema={"type": "object", "properties": {}},
+    )
+    fill_props = {**_VALUE_PROPERTY, **_TIMEOUT_PROPERTY}
     return [
-        MCPTool(
-            name="browser_state",
-            description=(
-                "Get the current page state: URL, title, scroll info, and a numbered " "menu of interactive elements."
-            ),
-            input_schema={"type": "object", "properties": {}},
-        ),
-        MCPTool(
-            name="click_index",
-            description="Click an interactive element by its numbered index from the page's element menu",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "index": index_field,
-                    "timeout": {"type": "integer", "description": "Timeout in milliseconds", "default": 10000},
-                    "expected_element_count": expected_count_field,
-                },
-                "required": ["index"],
-            },
-        ),
-        MCPTool(
-            name="fill_index",
-            description="Fill an interactive element by its numbered index from the page's element menu",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "index": index_field,
-                    "value": {"type": "string", "description": "Value to fill into the element"},
-                    "timeout": {"type": "integer", "description": "Timeout in milliseconds", "default": 10000},
-                    "expected_element_count": expected_count_field,
-                },
-                "required": ["index", "value"],
-            },
-        ),
-        MCPTool(
-            name="select_index",
-            description="Select a dropdown option on an element identified by its numbered index",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "index": index_field,
-                    "value": {"type": "string", "description": "Value to select"},
-                    "expected_element_count": expected_count_field,
-                },
-                "required": ["index", "value"],
-            },
-        ),
-        MCPTool(
-            name="hover_index",
-            description="Hover over an interactive element by its numbered index",
-            input_schema={
-                "type": "object",
-                "properties": {"index": index_field, "expected_element_count": expected_count_field},
-                "required": ["index"],
-            },
-        ),
+        state_tool,
+        _indexed_tool("Click an interactive element" + _BY_INDEX, _TIMEOUT_PROPERTY, name="click_index"),
+        _indexed_tool("Fill an interactive element" + _BY_INDEX, fill_props, ("value",), name="fill_index"),
+        _indexed_tool(_SELECT_DESC, _VALUE_PROPERTY, ("value",), name="select_index"),
+        _indexed_tool("Hover over an interactive element" + _NUMBERED, {}, name="hover_index"),
     ]
 
 
@@ -823,7 +785,7 @@ async def screenshot_mcp(request: BrowserScreenshotRequest) -> Metadata:
         "action": "screenshot",
         "selector": request.selector,
         "full_page": request.full_page,
-        "base64_image": result.get("image"),
+        "base64_image": _worker_payload(result).get("image"),
         "mime_type": "image/png",
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
@@ -922,7 +884,7 @@ async def get_text_mcp(request: BrowserGetTextRequest) -> Metadata:
         "success": True,
         "action": "get_text",
         "selector": request.selector,
-        "text": result.get("text"),
+        "text": _worker_payload(result).get("text"),
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
 
@@ -952,7 +914,7 @@ async def get_attribute_mcp(request: BrowserGetAttributeRequest) -> Metadata:
         "action": "get_attribute",
         "selector": request.selector,
         "attribute": request.attribute,
-        "value": result.get("value"),
+        "value": _worker_payload(result).get("value"),
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
 
@@ -1063,6 +1025,8 @@ async def click_index_mcp(request: BrowserClickIndexRequest) -> Metadata:
         {
             "index": request.index,
             "timeout": request.timeout,
+            "role": request.role,
+            "name": request.name,
             "expected_element_count": request.expected_element_count,
         },
         session_id=request.session_id or DEFAULT_BROWSER_SESSION_ID,
@@ -1097,6 +1061,8 @@ async def fill_index_mcp(request: BrowserFillIndexRequest) -> Metadata:
             "index": request.index,
             "value": request.value,
             "timeout": request.timeout,
+            "role": request.role,
+            "name": request.name,
             "expected_element_count": request.expected_element_count,
         },
         session_id=request.session_id or DEFAULT_BROWSER_SESSION_ID,
@@ -1131,6 +1097,8 @@ async def select_index_mcp(request: BrowserSelectIndexRequest) -> Metadata:
         {
             "index": request.index,
             "value": request.value,
+            "role": request.role,
+            "name": request.name,
             "expected_element_count": request.expected_element_count,
         },
         session_id=request.session_id or DEFAULT_BROWSER_SESSION_ID,
@@ -1162,7 +1130,12 @@ async def hover_index_mcp(request: BrowserHoverIndexRequest) -> Metadata:
 
     result = await send_to_browser_vm(
         "hover_index",
-        {"index": request.index, "expected_element_count": request.expected_element_count},
+        {
+            "index": request.index,
+            "role": request.role,
+            "name": request.name,
+            "expected_element_count": request.expected_element_count,
+        },
         session_id=request.session_id or DEFAULT_BROWSER_SESSION_ID,
         internal_ok=True,
     )
@@ -1239,7 +1212,7 @@ async def get_browser_mcp_status() -> Metadata:
             "max_per_minute": MAX_REQUESTS_PER_MINUTE,
             "reset_time": reset_time_iso,
         },
-        "tools_available": 17,  # #5136 page_snapshot+intercept_api, #11537 +5 indexed-element tools
+        "tools_available": len(await get_browser_mcp_tools()),  # the list /mcp/tools serves (#16615)
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
 

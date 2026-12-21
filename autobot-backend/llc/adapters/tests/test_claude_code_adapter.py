@@ -27,8 +27,7 @@ from llc.adapters.claude_code_adapter import (
     _state_path,
 )
 
-from .conftest import agent_cfg as _agent_cfg
-from .conftest import make_fake_proc as _make_fake_proc
+from .conftest import agent_cfg, make_fake_proc, scoped_os_kill
 
 # ---------------------------------------------------------------------------
 # Protocol conformance
@@ -138,10 +137,10 @@ class TestBuildPrompt:
 class TestInvoke:
     async def test_invoke_returns_pid_slash_session(self) -> None:
         adapter = ClaudeCodeAdapter()
-        fake_proc = _make_fake_proc(99)
+        fake_proc = make_fake_proc(99)
 
         with tempfile.TemporaryDirectory() as td:
-            cfg = _agent_cfg(output_dir=td)
+            cfg = agent_cfg(output_dir=td)
             with (
                 patch("llc.adapters.subprocess_base.shutil.which", return_value="/usr/bin/claude"),
                 patch(
@@ -171,7 +170,7 @@ class TestInvoke:
             ),
         ):
             with pytest.raises(RuntimeError, match="claude CLI not found"):
-                await adapter.invoke(_agent_cfg(), {})
+                await adapter.invoke(agent_cfg(), {})
 
 
 # ---------------------------------------------------------------------------
@@ -228,10 +227,10 @@ class TestClaudeCliResolution:
         configured.chmod(0o755)
 
         adapter = ClaudeCodeAdapter()
-        fake_proc = _make_fake_proc(101)
+        fake_proc = make_fake_proc(101)
 
         with tempfile.TemporaryDirectory() as td:
-            cfg = _agent_cfg(output_dir=td)
+            cfg = agent_cfg(output_dir=td)
             with (
                 patch("llc.adapters.claude_code_adapter._ssot_config.path.claude_cli_path", str(configured)),
                 patch("llc.adapters.subprocess_base.shutil.which", return_value="/usr/bin/claude"),
@@ -270,10 +269,10 @@ class TestClaudeCliResolution:
 
     async def test_invoke_writes_state_file(self) -> None:
         adapter = ClaudeCodeAdapter()
-        fake_proc = _make_fake_proc(77)
+        fake_proc = make_fake_proc(77)
 
         with tempfile.TemporaryDirectory() as td:
-            cfg = _agent_cfg(output_dir=td)
+            cfg = agent_cfg(output_dir=td)
             # GH#9763: do NOT patch builtins.open here — the state file must be
             # written for real to the temp dir so the os.path.exists assertion
             # below is meaningful. Only the subprocess + redis are mocked.
@@ -298,7 +297,7 @@ class TestClaudeCliResolution:
         """GH#9992: stderr must go to a sidecar file, never an unread PIPE
         (which hides CLI errors and risks a >64KB-buffer deadlock)."""
         adapter = ClaudeCodeAdapter()
-        fake_proc = _make_fake_proc(55)
+        fake_proc = make_fake_proc(55)
         captured: dict = {}
 
         async def _fake_exec(*args, **kwargs):
@@ -306,7 +305,7 @@ class TestClaudeCliResolution:
             return fake_proc
 
         with tempfile.TemporaryDirectory() as td:
-            cfg = _agent_cfg(output_dir=td)
+            cfg = agent_cfg(output_dir=td)
             with (
                 patch("llc.adapters.subprocess_base.shutil.which", return_value="/usr/bin/claude"),
                 patch(
@@ -329,7 +328,7 @@ class TestClaudeCliResolution:
 
     async def test_invoke_resumes_when_session_exists(self) -> None:
         adapter = ClaudeCodeAdapter()
-        fake_proc = _make_fake_proc(55)
+        fake_proc = make_fake_proc(55)
         stored_session = "abcd-1234-efgh-5678-" + "x" * 16
 
         fake_redis = AsyncMock()
@@ -343,7 +342,7 @@ class TestClaudeCliResolution:
             return fake_proc
 
         with tempfile.TemporaryDirectory() as td:
-            cfg = _agent_cfg(output_dir=td)
+            cfg = agent_cfg(output_dir=td)
             with (
                 patch("llc.adapters.subprocess_base.shutil.which", return_value="/usr/bin/claude"),
                 patch(
@@ -362,7 +361,7 @@ class TestClaudeCliResolution:
 
     async def test_invoke_passes_allowed_tools(self) -> None:
         adapter = ClaudeCodeAdapter()
-        fake_proc = _make_fake_proc(44)
+        fake_proc = make_fake_proc(44)
         captured_cmd: list = []
 
         async def fake_exec(*args, **kwargs):
@@ -370,7 +369,7 @@ class TestClaudeCliResolution:
             return fake_proc
 
         with tempfile.TemporaryDirectory() as td:
-            cfg = _agent_cfg(output_dir=td, allowed_tools=["Bash", "Read"])
+            cfg = agent_cfg(output_dir=td, allowed_tools=["Bash", "Read"])
             with (
                 patch("llc.adapters.subprocess_base.shutil.which", return_value="/usr/bin/claude"),
                 patch(
@@ -388,7 +387,7 @@ class TestClaudeCliResolution:
     async def test_invoke_injects_agent_api_key_env(self) -> None:
         # GH#9623: a real agent_api_key is forwarded as AUTOBOT_LLC_API_KEY.
         adapter = ClaudeCodeAdapter()
-        fake_proc = _make_fake_proc(33)
+        fake_proc = make_fake_proc(33)
         captured_env: dict = {}
 
         async def fake_exec(*args, **kwargs):
@@ -396,7 +395,7 @@ class TestClaudeCliResolution:
             return fake_proc
 
         with tempfile.TemporaryDirectory() as td:
-            cfg = _agent_cfg(output_dir=td)
+            cfg = agent_cfg(output_dir=td)
             with (
                 patch("llc.adapters.subprocess_base.shutil.which", return_value="/usr/bin/claude"),
                 patch(
@@ -417,7 +416,7 @@ class TestClaudeCliResolution:
     async def test_invoke_skips_placeholder_api_key(self) -> None:
         # GH#9623: the build-time placeholder is never forwarded to the subprocess.
         adapter = ClaudeCodeAdapter()
-        fake_proc = _make_fake_proc(34)
+        fake_proc = make_fake_proc(34)
         captured_env: dict = {}
 
         async def fake_exec(*args, **kwargs):
@@ -425,7 +424,7 @@ class TestClaudeCliResolution:
             return fake_proc
 
         with tempfile.TemporaryDirectory() as td:
-            cfg = _agent_cfg(output_dir=td)
+            cfg = agent_cfg(output_dir=td)
             with (
                 patch("llc.adapters.subprocess_base.shutil.which", return_value="/usr/bin/claude"),
                 patch(
@@ -444,7 +443,7 @@ class TestClaudeCliResolution:
         fake_fh = MagicMock()
 
         with tempfile.TemporaryDirectory() as td:
-            cfg = _agent_cfg(output_dir=td)
+            cfg = agent_cfg(output_dir=td)
             with (
                 patch("llc.adapters.subprocess_base.shutil.which", return_value="/usr/bin/claude"),
                 patch(
@@ -462,11 +461,11 @@ class TestClaudeCliResolution:
     async def test_fd_closed_on_success(self) -> None:
         """out_fh must be closed even on the happy path."""
         adapter = ClaudeCodeAdapter()
-        fake_proc = _make_fake_proc(88)
+        fake_proc = make_fake_proc(88)
         fake_fh = MagicMock()
 
         with tempfile.TemporaryDirectory() as td:
-            cfg = _agent_cfg(output_dir=td)
+            cfg = agent_cfg(output_dir=td)
             with (
                 patch("llc.adapters.subprocess_base.shutil.which", return_value="/usr/bin/claude"),
                 patch(
@@ -483,7 +482,7 @@ class TestClaudeCliResolution:
     async def test_workspace_dir_missing_retries_without_cwd(self) -> None:
         """If workspace_dir is deleted, adapter retries without cwd and clears it from context."""
         adapter = ClaudeCodeAdapter()
-        fake_proc = _make_fake_proc(77)
+        fake_proc = make_fake_proc(77)
         call_count = 0
         context = {"workspace_dir": "/deleted/worktree", "task_id": "t1"}
         fake_fh = MagicMock()
@@ -500,7 +499,7 @@ class TestClaudeCliResolution:
             return fake_proc
 
         with tempfile.TemporaryDirectory() as td:
-            cfg = _agent_cfg(output_dir=td)
+            cfg = agent_cfg(output_dir=td)
             with (
                 patch("llc.adapters.subprocess_base.shutil.which", return_value="/usr/bin/claude"),
                 patch(
@@ -526,7 +525,7 @@ class TestClaudeCliResolution:
         adapter = ClaudeCodeAdapter()
 
         with tempfile.TemporaryDirectory() as td:
-            cfg = _agent_cfg(output_dir=td)
+            cfg = agent_cfg(output_dir=td)
             with (
                 patch("llc.adapters.subprocess_base.shutil.which", return_value="/usr/bin/claude"),
                 patch(
@@ -553,12 +552,12 @@ class TestCancel:
 
         with tempfile.TemporaryDirectory() as td:
             with (
-                patch("os.kill") as mock_kill,
+                scoped_os_kill(5678) as mock_kill,
                 patch(
                     "llc.adapters.claude_code_adapter.get_async_redis_client", new_callable=AsyncMock, return_value=None
                 ),
             ):
-                await adapter.cancel(_agent_cfg(agent_id="a1", output_dir=td), "5678/session-q")
+                await adapter.cancel(agent_cfg(agent_id="a1", output_dir=td), "5678/session-q")
 
         mock_kill.assert_not_called()
 
@@ -570,14 +569,14 @@ class TestCancel:
 
         with tempfile.TemporaryDirectory() as td:
             with (
-                patch("os.kill", side_effect=ProcessLookupError()),
+                scoped_os_kill(918273, side_effect=ProcessLookupError()),
                 patch(
                     "llc.adapters.claude_code_adapter.get_async_redis_client",
                     new_callable=AsyncMock,
                     return_value=fake_redis,
                 ),
             ):
-                await adapter.cancel(_agent_cfg(agent_id="agent-clear", output_dir=td), "918273/session-s")
+                await adapter.cancel(agent_cfg(agent_id="agent-clear", output_dir=td), "918273/session-s")
 
         fake_redis.delete.assert_awaited_once()
         key_arg = fake_redis.delete.call_args[0][0]
@@ -586,7 +585,7 @@ class TestCancel:
     async def test_cancel_unparseable_run_id_is_noop(self) -> None:
         adapter = ClaudeCodeAdapter()
         # Should not raise
-        await adapter.cancel(_agent_cfg(), "bad-run-id")
+        await adapter.cancel(agent_cfg(), "bad-run-id")
 
 
 # ---------------------------------------------------------------------------

@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Tests for the post-approval execution registry itself (#17038, #17043, #17141)."""
 
+import asyncio
 import uuid
 from types import SimpleNamespace
 
@@ -36,6 +37,18 @@ def _fake_audit_log(monkeypatch):
 
     monkeypatch.setattr(approval_execution, "audit_log", _audit_log)
     return calls
+
+
+@pytest.fixture(autouse=True)
+def _published(monkeypatch):
+    """Every ``(channel, event_type, payload)`` the dispatcher publishes, in order, on the live-event bus (#21946)."""
+    events = []
+
+    async def _publish_event(channel, event_type, payload, *, persist=None):
+        events.append((channel, event_type, payload))
+
+    monkeypatch.setattr("events.bus.publish_event", _publish_event)
+    return events
 
 
 def _approval(context, decided_by_user="alice"):
@@ -172,3 +185,110 @@ class TestRunPostApprovalActions:
             _approval({"action": "do-thing"}), FakeAsyncSession(commit_error=RuntimeError("db is down"))
         )
         # No raise reaching here is the assertion.
+
+
+class TestCompletionEvent:
+    """#21946: one completion event per run action, after the action, with an outcome and a fixed reason code."""
+
+    async def test_done_is_published_after_the_action_ran(self, _published):
+        order = []
+
+        async def handler(approval, session):
+            order.append(("handler", len(_published)))
+
+        approval_execution.register_post_approval_action("act", handler, proposed_by="services.approval_execution_test")
+        approval = _approval({"action": "act"})
+
+        await approval_execution.run_post_approval_actions(approval, FakeAsyncSession())
+
+        assert order == [("handler", 0)]  # nothing was published before the handler ran
+        assert _published == [
+            (
+                "global",
+                "approval_action_completed",
+                {"approval_id": str(approval.id), "outcome": "done", "reason": None},
+            )
+        ]
+
+    async def test_a_handler_error_is_reported_failed_without_its_text(self, _published):
+        async def handler(approval, session):
+            raise OSError("/srv/secret/path exploded")
+
+        approval_execution.register_post_approval_action("act", handler, proposed_by="services.approval_execution_test")
+        approval = _approval({"action": "act"})
+
+        await approval_execution.run_post_approval_actions(approval, FakeAsyncSession())
+
+        assert _published == [
+            (
+                "global",
+                "approval_action_completed",
+                {"approval_id": str(approval.id), "outcome": "failed", "reason": "handler_error"},
+            )
+        ]
+        assert "secret" not in repr(_published)
+
+    async def test_a_cancelled_action_publishes_one_failed_completion_and_still_cancels(self, _published):
+        async def handler(approval, session):
+            raise asyncio.CancelledError
+
+        approval_execution.register_post_approval_action("act", handler, proposed_by="services.approval_execution_test")
+        approval = _approval({"action": "act"})
+
+        with pytest.raises(asyncio.CancelledError):
+            await approval_execution.run_post_approval_actions(approval, FakeAsyncSession())
+
+        assert _published == [
+            (
+                "global",
+                "approval_action_completed",
+                {"approval_id": str(approval.id), "outcome": "failed", "reason": "cancelled"},
+            )
+        ]
+
+    async def test_a_deliberate_refusal_is_reported_refused(self, _published):
+        async def handler(approval, session):
+            raise approval_execution.ActionRefused("the scope is not the code's")
+
+        approval_execution.register_post_approval_action("act", handler, proposed_by="services.approval_execution_test")
+        approval = _approval({"action": "act"})
+
+        await approval_execution.run_post_approval_actions(approval, FakeAsyncSession())
+
+        assert _published[0][2] == {"approval_id": str(approval.id), "outcome": "refused", "reason": "refused"}
+
+    async def test_an_action_outside_the_route_allow_list_is_reported_refused(self, _published):
+        approval = _approval({"action": "other"})
+
+        await approval_execution.run_post_approval_actions(approval, FakeAsyncSession(), only=frozenset({"act"}))
+
+        assert _published[0][2] == {
+            "approval_id": str(approval.id),
+            "outcome": "refused",
+            "reason": "action_not_allowed",
+        }
+
+    async def test_an_unregistered_action_is_reported_failed(self, _published):
+        approval = _approval({"action": "unknown"})
+
+        await approval_execution.run_post_approval_actions(approval, FakeAsyncSession())
+
+        assert _published[0][2] == {"approval_id": str(approval.id), "outcome": "failed", "reason": "no_handler"}
+
+    async def test_no_action_publishes_nothing(self, _published):
+        await approval_execution.run_post_approval_actions(_approval({}), session=None)
+
+        assert _published == []
+
+    async def test_a_publish_failure_never_raises(self, monkeypatch):
+        async def boom(*args, **kwargs):
+            raise RuntimeError("bus down")
+
+        monkeypatch.setattr("events.bus.publish_event", boom)
+
+        async def handler(approval, session):
+            return None
+
+        approval_execution.register_post_approval_action("act", handler, proposed_by="services.approval_execution_test")
+
+        await approval_execution.run_post_approval_actions(_approval({"action": "act"}), FakeAsyncSession())

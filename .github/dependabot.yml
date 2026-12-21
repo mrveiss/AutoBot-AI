@@ -1,6 +1,6 @@
 # Dependabot configuration — Issue #1938
 # Guards against incompatible major version bumps in pip and npm deps.
-#
+# #22777: version PRs paused (limit 0); to undo, restore prior limits from git history; security updates unaffected
 # Grouping (Issue #9755, widened #10146-followup): every entry batches ALL
 # update types — minor, patch AND major — into a single grouped PR per
 # ecosystem/directory, so a weekly run produces a handful of grouped PRs instead
@@ -20,7 +20,8 @@
 #
 # Two separate levers: grouping reduces how many PRs EXIST, spreading reduces
 # how many arrive AT ONCE -- and arrival-at-once is what starves the shared
-# cross-PR CI queue (`python-suite-shard-N`, FIFO by push time, #16320).
+# cross-PR CI queue (`python-suite-shard-N-lane-L` on PRs, one lane per PR, FIFO by push time
+# within a lane; `python-suite-shard-N-<ref>` on main and trains, #16320).
 # Only the second is applied here. Peak day goes 20 -> 6.
 #
 #     mon  pip + uv    tue  pip    wed  npm    thu  pip    fri  docker + actions
@@ -42,7 +43,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
@@ -50,6 +51,15 @@ updates:
       opentelemetry:
         patterns:
           - "opentelemetry-*"
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -76,8 +86,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; torch and torchvision move as a pair (torchvision minor = torch minor + 15), with repo_tests/torch_pair_one_home_19330_test.py.
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; paired with torch, see torch above.
-        versions: [">=0.30.0"]
+        # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #14431: cap <3.0 — every published llama-index-llms-openai release pins
         # openai<3, so a grouped bump to 3.x is unsatisfiable and dies with
@@ -125,7 +135,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "tuesday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
@@ -133,6 +143,15 @@ updates:
       opentelemetry:
         patterns:
           - "opentelemetry-*"
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -152,11 +171,20 @@ updates:
     schedule:
       interval: "weekly"
       day: "thursday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -183,8 +211,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; torch and torchvision move as a pair (torchvision minor = torch minor + 15), with repo_tests/torch_pair_one_home_19330_test.py.
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; paired with torch, see torch above.
-        versions: [">=0.30.0"]
+        # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -205,13 +233,20 @@ updates:
       - dependency-name: "pydantic-settings"
         update-types: ["version-update:semver-major"]
 
+  # #23124/#22969: ONE npm entry for the three frontends. Dependabot bumped them independently
+  # (slm-frontend vitest ^5.1.2 while autobot-frontend and libs/autobot-ui stayed ^5.0.0), which
+  # breaks the one-package-version rule. `directories:` with the shared groups below puts every
+  # npm bump into all three manifests in one PR.
   - package-ecosystem: "npm"
-    directory: "/autobot-frontend"
+    directories:
+      - "/autobot-frontend"
+      - "/autobot-slm-frontend"
+      - "/libs/autobot-ui"
     target-branch: "main"
     schedule:
       interval: "weekly"
       day: "wednesday"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "frontend"
@@ -262,28 +297,26 @@ updates:
         # (ERESOLVE on every PR, see #11746). Same pattern as the protobuf/
         # websockets caps above. Unblock when the pinia 4 major is taken.
         versions: [">=2.0.0"]
-
-  - package-ecosystem: "npm"
-    directory: "/autobot-slm-frontend"
-    target-branch: "main"
-    schedule:
-      interval: "weekly"
-      day: "wednesday"
-    open-pull-requests-limit: 3
-    labels:
-      - "dependencies"
-      - "frontend"
-    groups:
-      all-dependencies:
-        patterns:
-          - "*"
-    ignore:
-      - dependency-name: "stylelint"
-        # #21472: owner holds the stylelint 18 major; no check on a package-only PR runs stylelint.
-        versions: [">=18.0.0"]
-      - dependency-name: "@vitest/eslint-plugin"
-        # #21472: @vitest/eslint-plugin >=1.6.28 needs TypeScript 6.
-        versions: [">=1.6.28"]
+      # #23124: deliberate majors, each a coupled set taken in its own PR; remove the ignore there.
+      - dependency-name: "typescript"
+        # #22767/#22769: typescript 7 breaks peers (@typescript-eslint/* <6.1.0, openapi-typescript 7.x needs ^5).
+        # Unblock when those peers support TypeScript 7. Tracked in #23124.
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "pinia"
+        # #23124: pinia 4 is taken together with @pinia/testing (see the cap above).
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "storybook"
+        # #23124: the storybook family moves as one coupled set.
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@storybook/*"
+        # #23124: the storybook family moves as one coupled set.
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "jsdom"
+        # #23124: jsdom 31 is taken together with @testing-library/jest-dom 8.
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@testing-library/jest-dom"
+        # #23124: jest-dom 8 is taken together with jsdom 31.
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
@@ -291,7 +324,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "friday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -312,7 +345,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "friday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -333,7 +366,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "friday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -354,7 +387,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "friday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -378,7 +411,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "friday"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -399,7 +432,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "friday"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -412,16 +445,15 @@ updates:
       - dependency-name: "node"
         update-types: ["version-update:semver-major"]
 
-  # context7 MCP tool has its own npm deps — Dockerfile FROM is tracked above
-  # but the package.json runtime deps need their own ecosystem.
-  # (#7170 self-review found this — surfaced after #7163 + #7170 merged)
-  - package-ecosystem: "npm"
+  # context7 MCP tool: its only lockfile is bun.lock, so the `bun` ecosystem (#22892, majors ignored;
+  # #7170 found the npm gap). The Dockerfile FROM is tracked above.
+  - package-ecosystem: "bun"
     directory: "/autobot-infrastructure/shared/mcp/tools/context7"
     target-branch: "main"
     schedule:
       interval: "weekly"
       day: "wednesday"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -429,6 +461,9 @@ updates:
       all-dependencies:
         patterns:
           - "*"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   # === #7182 P1: Production worker dirs ===
   # Comprehensive audit of all manifest files vs Dependabot coverage caught
@@ -440,11 +475,20 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -471,8 +515,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; torch and torchvision move as a pair (torchvision minor = torch minor + 15), with repo_tests/torch_pair_one_home_19330_test.py.
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; paired with torch, see torch above.
-        versions: [">=0.30.0"]
+        # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -492,7 +536,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "wednesday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "frontend"
@@ -507,11 +551,20 @@ updates:
     schedule:
       interval: "weekly"
       day: "tuesday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -538,8 +591,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; torch and torchvision move as a pair (torchvision minor = torch minor + 15), with repo_tests/torch_pair_one_home_19330_test.py.
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; paired with torch, see torch above.
-        versions: [">=0.30.0"]
+        # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -563,11 +616,20 @@ updates:
     schedule:
       interval: "weekly"
       day: "thursday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -594,8 +656,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; torch and torchvision move as a pair (torchvision minor = torch minor + 15), with repo_tests/torch_pair_one_home_19330_test.py.
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; paired with torch, see torch above.
-        versions: [">=0.30.0"]
+        # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "pocket-tts"
         # #21472 (maintainer decision 2026-11-16): held at main's line; pocket-tts 4.
         versions: [">=4.0.0"]
@@ -624,11 +686,20 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -655,8 +726,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; torch and torchvision move as a pair (torchvision minor = torch minor + 15), with repo_tests/torch_pair_one_home_19330_test.py.
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; paired with torch, see torch above.
-        versions: [">=0.30.0"]
+        # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -672,15 +743,13 @@ updates:
         # #18151 and #18153 proposed >=2.1.1. Lift alongside #17847.
         versions: [">=2.0"]
       - dependency-name: "tokenizers"
-        # #14431: exclude >=0.23.1 — transformers 5.14.1 AND 5.15.0 both declare
-        # tokenizers<=0.23.0, so 0.23.1 is the FIRST unsatisfiable version, not
-        # 0.24.0. The requirements files' <0.24 is a looser safety bound; keying
-        # the exclusion to it (as this entry first did) still let dependabot
-        # propose 0.23.1 — which is exactly what #14441 and #14442 carry.
-        # scripts/tokenizers_transformers_range_test.py pins the real cap at
-        # (0, 23, 0). Raise this only alongside a transformers bump that raises
-        # _TRANSFORMERS_CAP there.
-        versions: [">=0.23.1"]
+        # #17838: every transformers the manifest resolves to (>=5.26.0, #23127)
+        # declares tokenizers<0.24.0,>=0.23.1, so 0.24.0 is the first unsatisfiable
+        # version. The old >=0.23.1 exclusion (#14431) matched transformers <=5.15.1's
+        # <=0.23.0 cap; against today's >=0.23.1 floor it froze the block
+        # (pip_ignore_scope_test). scripts/tokenizers_transformers_range_test.py
+        # holds the per-version table; raise this with a transformers bump past it.
+        versions: [">=0.24"]
       - dependency-name: "torch"
         update-types: ["version-update:semver-major"]
       - dependency-name: "numpy"
@@ -701,11 +770,20 @@ updates:
     schedule:
       interval: "weekly"
       day: "tuesday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -732,8 +810,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; torch and torchvision move as a pair (torchvision minor = torch minor + 15), with repo_tests/torch_pair_one_home_19330_test.py.
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; paired with torch, see torch above.
-        versions: [">=0.30.0"]
+        # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -753,15 +831,13 @@ updates:
         # #18151 and #18153 proposed >=2.1.1. Lift alongside #17847.
         versions: [">=2.0"]
       - dependency-name: "tokenizers"
-        # #14431: exclude >=0.23.1 — transformers 5.14.1 AND 5.15.0 both declare
-        # tokenizers<=0.23.0, so 0.23.1 is the FIRST unsatisfiable version, not
-        # 0.24.0. The requirements files' <0.24 is a looser safety bound; keying
-        # the exclusion to it (as this entry first did) still let dependabot
-        # propose 0.23.1 — which is exactly what #14441 and #14442 carry.
-        # scripts/tokenizers_transformers_range_test.py pins the real cap at
-        # (0, 23, 0). Raise this only alongside a transformers bump that raises
-        # _TRANSFORMERS_CAP there.
-        versions: [">=0.23.1"]
+        # #17838: every transformers the manifest resolves to (>=5.26.0, #23127)
+        # declares tokenizers<0.24.0,>=0.23.1, so 0.24.0 is the first unsatisfiable
+        # version. The old >=0.23.1 exclusion (#14431) matched transformers <=5.15.1's
+        # <=0.23.0 cap; against today's >=0.23.1 floor it froze the block
+        # (pip_ignore_scope_test). scripts/tokenizers_transformers_range_test.py
+        # holds the per-version table; raise this with a transformers bump past it.
+        versions: [">=0.24"]
       - dependency-name: "numpy"
         update-types: ["version-update:semver-major"]
       - dependency-name: "pydantic"
@@ -793,7 +869,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "thursday"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
@@ -824,8 +900,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; torch and torchvision move as a pair (torchvision minor = torch minor + 15), with repo_tests/torch_pair_one_home_19330_test.py.
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; paired with torch, see torch above.
-        versions: [">=0.30.0"]
+        # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -852,7 +928,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "devops"
@@ -883,8 +959,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; torch and torchvision move as a pair (torchvision minor = torch minor + 15), with repo_tests/torch_pair_one_home_19330_test.py.
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; paired with torch, see torch above.
-        versions: [">=0.30.0"]
+        # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -904,7 +980,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "tuesday"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
@@ -928,11 +1004,16 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; celery 5.7 needs kombu>=5.7 while the CI plane pins kombu 5.6.2; celery and kombu move together.
         versions: [">=5.7.0"]
       - dependency-name: "torch"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; torch and torchvision move as a pair (torchvision minor = torch minor + 15), with repo_tests/torch_pair_one_home_19330_test.py.
-        versions: [">=2.15.0"]
+        # #23017: the ONLY block whose manifest names a PyTorch CPU wheel index (`--extra-index-url
+        # .../whl/cpu`). Dependabot resolves every requirement of a manifest, its constraints file
+        # included, against that index, where torch is published as `2.14.1+cpu`. A local version sorts
+        # above `2.14.1`, so it proposed `torch==2.14.1+cpu`, unsatisfiable on GPU hosts. `ignore` cannot
+        # express a local-version suffix, so torch is ignored by name here (no `versions:`, like
+        # torchvision below); the pair moves by hand in constraints/shared.txt (#19330, #20690). The
+        # Windows worker still gets its cpu wheels from the extra index at install time.
       - dependency-name: "torchvision"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; paired with torch, see torch above.
-        versions: [">=0.30.0"]
+        # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "openai"
         # #18060: openai now lives in constraints/shared.txt, which this block reaches; the same
         # hard-exclude the other blocks carry (#14727), so no block can lift it.
@@ -952,18 +1033,25 @@ updates:
         versions: [">5.16.1"]
       - dependency-name: "tokenizers"
         # #10331, and the SAME value the ai-stack and npu-worker-docker blocks
-        # carry: transformers caps tokenizers at <=0.23.0, so anything from
-        # 0.23.1 up is unresolvable against it. This block only became able to
-        # propose that bump when the directory was added above, which is why
-        # the manifest's own `<0.24` cap was added in the same change — a
-        # grouped all-dependencies bump ignores `update-types`, so the range is
-        # what holds (#14431).
-        versions: [">=0.23.1"]
+        # carry: transformers==5.16.1 declares tokenizers<0.24.0,>=0.23.1 (#17838),
+        # so anything from 0.24.0 up is unresolvable against it. A grouped
+        # all-dependencies bump ignores `update-types`, so the range is what holds
+        # (#14431).
+        versions: [">=0.24"]
       - dependency-name: "torch"
         update-types: ["version-update:semver-major"]
       - dependency-name: "numpy"
         update-types: ["version-update:semver-major"]
     groups:
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -978,7 +1066,7 @@ updates:
     schedule:
       interval: "weekly"
       day: "thursday"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
@@ -987,6 +1075,15 @@ updates:
       opentelemetry:
         patterns:
           - "opentelemetry-*"
+      # #22726: the exact-pinned schema-shaping packages in constraints/shared.txt bump together in
+      # their own PR, which must carry the regenerated API types (run the generated-types autofix).
+      schema-types:
+        patterns:
+          - "fastapi"
+          - "pydantic"
+          - "pydantic-core"
+          - "python-multipart"
+          - "starlette"
       all-dependencies:
         patterns:
           - "*"
@@ -1013,8 +1110,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; torch and torchvision move as a pair (torchvision minor = torch minor + 15), with repo_tests/torch_pair_one_home_19330_test.py.
         versions: [">=2.15.0"]
       - dependency-name: "torchvision"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; paired with torch, see torch above.
-        versions: [">=0.30.0"]
+        # #19330: torchvision moves only together with torch (minor = torch minor + 15), never alone;
+        # a lone bump past the pinned pair breaks the pair rule. All torchvision updates ignored.
       - dependency-name: "ansible-core"
         # #15983: `constraints/ansible-core.txt` is NOT an upstream dependency. It
         # tracks a DEPLOYMENT FACT -- "the ansible-core the fleet's control node
@@ -1083,11 +1180,16 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 3
+    open-pull-requests-limit: 0
     labels:
       - "dependencies"
       - "backend"
     groups:
+      # #22726: pydantic and python-multipart are pinned exactly in the shared constraints; bump them together.
+      schema-types:
+        patterns:
+          - "pydantic"
+          - "python-multipart"
       all-dependencies:
         patterns:
           - "*"

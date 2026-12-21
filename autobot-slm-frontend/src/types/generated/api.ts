@@ -11,10 +11,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Root
-         * @description Root endpoint redirect to API docs or status.
-         */
         get: operations["root__get"];
         put?: never;
         post?: never;
@@ -31,16 +27,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Agents
-         * @description List all agents with pagination and filtering.
-         */
         get: operations["list_agents_api_agents_get"];
         put?: never;
-        /**
-         * Create Agent
-         * @description Create a new agent.
-         */
         post: operations["create_agent_api_agents_post"];
         delete?: never;
         options?: never;
@@ -55,10 +43,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Default Agent
-         * @description Get the default agent.
-         */
         get: operations["get_default_agent_api_agents_default_get"];
         put?: never;
         post?: never;
@@ -75,21 +59,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Agent
-         * @description Get a specific agent by ID.
-         */
         get: operations["get_agent_api_agents__agent_id__get"];
-        /**
-         * Update Agent
-         * @description Update an existing agent.
-         */
         put: operations["update_agent_api_agents__agent_id__put"];
         post?: never;
-        /**
-         * Delete Agent
-         * @description Delete an agent. Cannot delete the default agent.
-         */
         delete: operations["delete_agent_api_agents__agent_id__delete"];
         options?: never;
         head?: never;
@@ -103,24 +75,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Agent Llm Config
-         * @description Get an agent's LLM configuration. The API key is NEVER included.
-         *
-         *     This previously returned the decrypted provider key as a response-model
-         *     field, to any authenticated caller. The key is omitted rather than masked:
-         *     a value the client never receives cannot be written back, so a
-         *     GET-then-PUT round-trip is a no-op for the stored key -- the same reasoning
-         *     `public_provider_view` records on the settings path.
-         *
-         *     **This endpoint is still not ownership-scoped, and cannot be here.** The
-         *     `agents` table has no company, tenant or owner column -- only a nullable
-         *     `created_by` -- so there is no predicate to scope by. Adding one against
-         *     `created_by` would be an authorization check that passes for every row
-         *     where it is NULL, which is worse than none because it reads as enforcement.
-         *     The missing tenancy boundary is tracked separately; removing the secret is
-         *     what closes the disclosure, and it does not depend on that work.
-         */
         get: operations["get_agent_llm_config_api_agents__agent_id__llm_get"];
         put?: never;
         post?: never;
@@ -137,16 +91,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Api Keys
-         * @description List all API keys for the current user.
-         */
         get: operations["list_api_keys_api_api_keys_get"];
         put?: never;
-        /**
-         * Create Api Key
-         * @description Create a new API key for the current user.
-         */
         post: operations["create_api_key_api_api_keys_post"];
         delete?: never;
         options?: never;
@@ -161,16 +107,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Api Scopes
-         * @description Get the catalogue of available API key scopes. Unauthenticated by design (#16040 AC7).
-         *
-         *     The owner ruled on 2026-09-11 to keep this route open. It returns only the
-         *     static scope names and their descriptions (``API_KEY_SCOPES``): no keys,
-         *     no users, no tenant data. The key-creation form needs that catalogue before
-         *     it can offer a choice. ``middleware/security_headers.py`` allowlists this
-         *     path for the same reason.
-         */
         get: operations["get_api_scopes_api_api_keys_scopes_get"];
         put?: never;
         post?: never;
@@ -187,24 +123,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Api Key
-         * @description Get details of a specific API key.
-         */
         get: operations["get_api_key_api_api_keys__key_id__get"];
         put?: never;
         post?: never;
-        /**
-         * Revoke Api Key
-         * @description Revoke an API key.
-         */
         delete: operations["revoke_api_key_api_api_keys__key_id__delete"];
         options?: never;
         head?: never;
-        /**
-         * Update Api Key
-         * @description Update API key metadata (name, description).
-         */
         patch: operations["update_api_key_api_api_keys__key_id__patch"];
         trace?: never;
     };
@@ -217,13 +141,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Login
-         * @description Authenticate and get access token.
-         *
-         *     Accepts username or email. Returns JWT token or MFA challenge.
-         *     Records audit log entry (Issue #998). Consolidated in Issue #1922.
-         */
         post: operations["login_api_auth_login_post"];
         delete?: never;
         options?: never;
@@ -240,14 +157,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Logout
-         * @description Revoke the presented token and return IdP logout URL if applicable.
-         *
-         *     - Denylists the token's ``jti`` in the SLM's PostgreSQL (HS256 tokens only, #18663).
-         *     - Queries the user's SSO link for an ``end_session_endpoint``.
-         *     - Returns ``{"logout_url": "<url>"}`` (url may be null when not SSO-linked).
-         */
         post: operations["logout_api_auth_logout_post"];
         delete?: never;
         options?: never;
@@ -262,10 +171,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Current User Info
-         * @description Get current user information.
-         */
         get: operations["get_current_user_info_api_auth_me_get"];
         put?: never;
         post?: never;
@@ -282,26 +187,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Proxy Check
-         * @description nginx auth_request target for the /autobot-api/ internal-key gate (#16374).
-         *
-         *     A side-effect-free membership check, deliberately separate from ``/me``:
-         *     ``/me`` answers "is this a live SLM session?", which any backend login
-         *     token satisfies by design (epic #10193) -- every read-only or non-admin
-         *     user therefore passed the old gate too, and nginx then attached the
-         *     trusted internal key that ``autobot-backend/auth_middleware.py`` treats
-         *     as full admin. This answers "does this session hold the role the key
-         *     actually confers?": 204 for a session whose role grants
-         *     ``Permission.ADMIN_SYSTEM``, 403 for anyone authenticated but without it
-         *     -- SUPERADMIN is admitted, since it holds admin's permissions (#19125),
-         *     including ``ADMIN_SYSTEM`` -- and an unknown role resolves to USER, so it also fails closed. 401
-         *     covers a missing Authorization header (the upstream ``HTTPBearer``'s
-         *     ``auto_error=True`` raises it before this dependency runs) or an
-         *     invalid/expired token (``get_current_user`` raises it). Returns no body
-         *     either way -- an ``auth_request`` subrequest's body is discarded, only
-         *     the status code is read.
-         */
         get: operations["proxy_check_api_auth_proxy_check_get"];
         put?: never;
         post?: never;
@@ -320,10 +205,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Refresh Token
-         * @description Refresh access token.
-         */
         post: operations["refresh_token_api_auth_refresh_post"];
         delete?: never;
         options?: never;
@@ -338,10 +219,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Oauth Callback
-         * @description Handle OAuth2 callback.
-         */
         get: operations["oauth_callback_api_auth_sso_callback_get"];
         put?: never;
         post?: never;
@@ -360,10 +237,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Exchange Sso Code
-         * @description Exchange a single-use SSO code for the session token (#18394).
-         */
         post: operations["exchange_sso_code_api_auth_sso_exchange_post"];
         delete?: never;
         options?: never;
@@ -380,10 +253,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Ldap Login
-         * @description Authenticate via LDAP/Active Directory.
-         */
         post: operations["ldap_login_api_auth_sso_ldap_login_post"];
         delete?: never;
         options?: never;
@@ -398,10 +267,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Active Providers
-         * @description List active SSO providers for login page.
-         */
         get: operations["list_active_providers_api_auth_sso_providers_get"];
         put?: never;
         post?: never;
@@ -420,10 +285,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Saml Callback
-         * @description Handle SAML assertion callback.
-         */
         post: operations["saml_callback_api_auth_sso_saml_callback_post"];
         delete?: never;
         options?: never;
@@ -438,26 +299,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Saml Slo Callback
-         * @description Handle SAML Single Logout (SLO) callback from the IdP (#10281).
-         *
-         *     Accepts both HTTP-POST (form body) and HTTP-Redirect (query string) bindings.
-         *     The IdP sends a LogoutRequest to initiate SLO or a LogoutResponse to complete
-         *     an SP-initiated SLO.  We validate, terminate the local session, and return
-         *     the appropriate SAML LogoutResponse or redirect.
-         */
         get: operations["saml_slo_callback_api_auth_sso_saml_slo_get"];
         put?: never;
-        /**
-         * Saml Slo Callback
-         * @description Handle SAML Single Logout (SLO) callback from the IdP (#10281).
-         *
-         *     Accepts both HTTP-POST (form body) and HTTP-Redirect (query string) bindings.
-         *     The IdP sends a LogoutRequest to initiate SLO or a LogoutResponse to complete
-         *     an SP-initiated SLO.  We validate, terminate the local session, and return
-         *     the appropriate SAML LogoutResponse or redirect.
-         */
         post: operations["saml_slo_callback_api_auth_sso_saml_slo_post"];
         delete?: never;
         options?: never;
@@ -472,10 +315,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Initiate Sso Login
-         * @description Initiate SSO login flow (OAuth2/SAML).
-         */
         get: operations["initiate_sso_login_api_auth_sso__provider_id__login_get"];
         put?: never;
         post?: never;
@@ -494,10 +333,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Create User
-         * @description Create a new user (admin only).
-         */
         post: operations["create_user_api_auth_users_post"];
         delete?: never;
         options?: never;
@@ -512,16 +347,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Teams
-         * @description List AutoBot teams with pagination and search.
-         */
         get: operations["list_teams_api_autobot_teams_get"];
         put?: never;
-        /**
-         * Create Team
-         * @description Create a new AutoBot team.
-         */
         post: operations["create_team_api_autobot_teams_post"];
         delete?: never;
         options?: never;
@@ -536,24 +363,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Team
-         * @description Get AutoBot team by ID.
-         */
         get: operations["get_team_api_autobot_teams__team_id__get"];
         put?: never;
         post?: never;
-        /**
-         * Delete Team
-         * @description Delete AutoBot team.
-         */
         delete: operations["delete_team_api_autobot_teams__team_id__delete"];
         options?: never;
         head?: never;
-        /**
-         * Update Team
-         * @description Update AutoBot team.
-         */
         patch: operations["update_team_api_autobot_teams__team_id__patch"];
         trace?: never;
     };
@@ -566,10 +381,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Add Team Member
-         * @description Add a member to an AutoBot team.
-         */
         post: operations["add_team_member_api_autobot_teams__team_id__members_post"];
         delete?: never;
         options?: never;
@@ -587,10 +398,6 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /**
-         * Remove Team Member
-         * @description Remove a member from an AutoBot team.
-         */
         delete: operations["remove_team_member_api_autobot_teams__team_id__members__user_id__delete"];
         options?: never;
         head?: never;
@@ -604,16 +411,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Autobot Users
-         * @description List AutoBot application users with pagination and search.
-         */
         get: operations["list_autobot_users_api_autobot_users_get"];
         put?: never;
-        /**
-         * Create Autobot User
-         * @description Create a new AutoBot application user.
-         */
         post: operations["create_autobot_user_api_autobot_users_post"];
         delete?: never;
         options?: never;
@@ -628,24 +427,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Autobot User
-         * @description Get AutoBot user by ID.
-         */
         get: operations["get_autobot_user_api_autobot_users__user_id__get"];
         put?: never;
         post?: never;
-        /**
-         * Delete Autobot User
-         * @description Delete AutoBot user.
-         */
         delete: operations["delete_autobot_user_api_autobot_users__user_id__delete"];
         options?: never;
         head?: never;
-        /**
-         * Update Autobot User
-         * @description Update AutoBot user.
-         */
         patch: operations["update_autobot_user_api_autobot_users__user_id__patch"];
         trace?: never;
     };
@@ -658,10 +445,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Change Autobot User Password
-         * @description Reset an AutoBot user's password (admin action — no current password required).
-         */
         post: operations["change_autobot_user_password_api_autobot_users__user_id__change_password_post"];
         delete?: never;
         options?: never;
@@ -676,21 +459,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Deployments
-         * @description List blue-green deployments with optional status filter.
-         */
         get: operations["list_deployments_api_blue_green_get"];
         put?: never;
-        /**
-         * Create Deployment
-         * @description Create a new blue-green deployment (admin only).
-         *
-         *     Blue-green deployments allow zero-downtime role migrations:
-         *     - Blue node: Current production node running the roles
-         *     - Green node: Standby node that will temporarily borrow the roles
-         *     - Auto-rollback: Automatically revert if health checks fail
-         */
         post: operations["create_deployment_api_blue_green_post"];
         delete?: never;
         options?: never;
@@ -705,15 +475,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Find Eligible Nodes
-         * @description Find nodes eligible to borrow the specified roles.
-         *
-         *     Returns nodes that:
-         *     - Are currently online
-         *     - Have sufficient CPU/memory headroom (>30%)
-         *     - Are not already running the specified roles
-         */
         get: operations["find_eligible_nodes_api_blue_green_eligible_nodes_get"];
         put?: never;
         post?: never;
@@ -732,17 +493,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Purge Roles
-         * @description Purge roles from a node (admin only).
-         *
-         *     This performs a clean slate removal of specified roles:
-         *     - Stops all associated services
-         *     - Removes service files
-         *     - Cleans up role-specific data directories
-         *
-         *     Use with caution - this is destructive!
-         */
         post: operations["purge_roles_api_blue_green_purge_post"];
         delete?: never;
         options?: never;
@@ -757,10 +507,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Deployment
-         * @description Get a blue-green deployment by ID.
-         */
         get: operations["get_deployment_api_blue_green__bg_deployment_id__get"];
         put?: never;
         post?: never;
@@ -779,10 +525,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Cancel Deployment
-         * @description Cancel a pending blue-green deployment (admin only).
-         */
         post: operations["cancel_deployment_api_blue_green__bg_deployment_id__cancel_post"];
         delete?: never;
         options?: never;
@@ -799,13 +541,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Retry Deployment
-         * @description Retry a failed blue-green deployment (admin only).
-         *
-         *     Resets the deployment status and restarts the deployment workflow.
-         *     Only available for deployments in 'failed' status.
-         */
         post: operations["retry_deployment_api_blue_green__bg_deployment_id__retry_post"];
         delete?: never;
         options?: never;
@@ -822,12 +557,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Rollback Deployment
-         * @description Rollback a blue-green deployment (admin only).
-         *
-         *     Reverts traffic to the blue node and purges borrowed roles from green.
-         */
         post: operations["rollback_deployment_api_blue_green__bg_deployment_id__rollback_post"];
         delete?: never;
         options?: never;
@@ -844,13 +573,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Stop Monitoring
-         * @description Stop post-deployment health monitoring and complete the deployment (admin only).
-         *
-         *     Issue #726 Phase 3: Allows manual completion of deployment during monitoring phase.
-         *     Use this to skip remaining monitoring time when confident the deployment is healthy.
-         */
         post: operations["stop_monitoring_api_blue_green__bg_deployment_id__stop_monitoring_post"];
         delete?: never;
         options?: never;
@@ -867,12 +589,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Switch Traffic
-         * @description Manually trigger traffic switch from blue to green (admin only).
-         *
-         *     Only available when deployment is in 'verifying' status.
-         */
         post: operations["switch_traffic_api_blue_green__bg_deployment_id__switch_post"];
         delete?: never;
         options?: never;
@@ -889,13 +605,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Browser Navigate
-         * @description Navigate the persistent browser page to a URL.
-         *
-         *     Handles javascript: scheme shortcuts used by BrowserTool.vue for
-         *     back/forward/refresh operations.
-         */
         post: operations["browser_navigate_api_browser_mcp_navigate_post"];
         delete?: never;
         options?: never;
@@ -912,10 +621,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Browser Screenshot
-         * @description Capture a screenshot of the current browser page as base64 PNG.
-         */
         post: operations["browser_screenshot_api_browser_mcp_screenshot_post"];
         delete?: never;
         options?: never;
@@ -930,10 +635,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Browser Status
-         * @description Return status of the persistent browser page.
-         */
         get: operations["browser_status_api_browser_mcp_status_get"];
         put?: never;
         post?: never;
@@ -950,10 +651,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Active Code Source
-         * @description Get the active code source configuration.
-         */
         get: operations["get_active_code_source_api_code_source_get"];
         put?: never;
         post?: never;
@@ -972,15 +669,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Assign Code Source
-         * @description Assign a node as code-source.
-         */
         post: operations["assign_code_source_api_code_source_assign_post"];
-        /**
-         * Remove Code Source
-         * @description Remove the active code-source assignment.
-         */
         delete: operations["remove_code_source_api_code_source_assign_delete"];
         options?: never;
         head?: never;
@@ -994,10 +683,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Node Code Versions
-         * @description List per-role code version status across the fleet.
-         */
         get: operations["list_node_code_versions_api_code_source_node_code_versions_get"];
         put?: never;
         post?: never;
@@ -1016,12 +701,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Notify New Commit
-         * @description Receive notification of new commit from code-source.
-         *
-         *     Called by git post-commit hook. No authentication - uses node_id.
-         */
         post: operations["notify_new_commit_api_code_source_notify_post"];
         delete?: never;
         options?: never;
@@ -1038,17 +717,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Upload Package
-         * @description Upload a role code package for air-gapped deployments.
-         *
-         *     Accepts a .tar.gz of the role directory. Extracts to
-         *     /opt/autobot/cache/<role_name>/ and marks all nodes that have
-         *     this role assigned as OUTDATED.
-         *
-         *     Issue #1088: Refactored with _extract_package_to_cache and
-         *     _mark_role_nodes_outdated helpers.
-         */
         post: operations["upload_package_api_code_source_upload_package_post"];
         delete?: never;
         options?: never;
@@ -1063,24 +731,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get File Drift
-         * @description Compare file checksums between code_source and the deployed directory (Issue #2834).
-         *
-         *     Detects files that have drifted due to manual patches or incomplete Ansible deploys.
-         *     For backend components Python/config/script files are compared; for frontend
-         *     components (.vue/.ts/.css etc.) frontend source files are also included (Issue #10120).
-         *     node_modules, dist, build, __pycache__, venv, and .git are always excluded.
-         *
-         *     Query params:
-         *         component: Sub-directory to compare (default: autobot-slm-backend).
-         *                    Must be one of the visibility-scanned components (Issue
-         *                    #3427; extended to read-only extras by #12450). Components
-         *                    outside this set have no verified path map and are
-         *                    excluded rather than guessed.
-         *
-         *     Returns a FileDriftReport with a list of drifted files and their checksums.
-         */
         get: operations["get_file_drift_api_code_sync_drift_get"];
         put?: never;
         post?: never;
@@ -1097,14 +747,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Full Tree Drift
-         * @description Every file under every deployed component, checked in one run (#16310).
-         *
-         *     An empty or unreadable component tree is reported through ``errors``, not
-         *     silently folded into a clean result -- a run that could not look must
-         *     never read the same as a run that looked and found nothing.
-         */
         get: operations["get_full_tree_drift_api_code_sync_drift_full_get"];
         put?: never;
         post?: never;
@@ -1123,13 +765,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Confirm Drift Prune
-         * @description Remove the confirmed paths that are still ``removed_from_source`` (#22082).
-         *
-         *     Anything else in *paths* -- a host_state, artifact or modified file, or one
-         *     that stopped being eligible since the preview -- is refused and left alone.
-         */
         post: operations["confirm_drift_prune_api_code_sync_drift_prune_post"];
         delete?: never;
         options?: never;
@@ -1146,10 +781,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Preview Drift Prune
-         * @description List exactly the deployed files git proves were deleted from source (#22082).
-         */
         post: operations["preview_drift_prune_api_code_sync_drift_prune_preview_post"];
         delete?: never;
         options?: never;
@@ -1166,33 +797,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Resolve Drift
-         * @description Resync a single component from code_source/ to /opt/autobot/<component>/ (#7149, #9982).
-         *
-         *     Uses `_rsync_component_local()` to pull files from the local code_source
-         *     checkout and overwrite the deployed copy.  Used by the CodeSyncView
-         *     "Resync from Source" button to clear drift in one click.
-         *
-         *     After a successful rsync the handler runs component-appropriate post-steps
-         *     (#9982) so that the synced code is immediately live:
-         *       - Python backend components: pip install -r requirements.txt + service restart
-         *       - Frontend components: npm ci + npm run build + nginx restart
-         *       - Library components (autobot_shared): restart every dependent service so
-         *         the new shared code is loaded (#10248)
-         *
-         *     Body:
-         *         component: Sub-directory under /opt/autobot/. Must be in ALLOWED_COMPONENTS.
-         *                    #12450: intentionally NOT VISIBILITY_COMPONENTS — the extra
-         *                    read-only components (ai-stack, npu-worker, browser-worker,
-         *                    slm-agent, plugins) have no per-component post-sync
-         *                    (pip/npm/docker/symlink) wired, so resolving them would
-         *                    rsync files but never install deps or restart the right
-         *                    service. Deferred pending owner sign-off.
-         *
-         *     Returns DriftResolveResponse with success flag, rsync output, deps_changed
-         *     flag, and a log of post-sync steps performed.
-         */
         post: operations["resolve_drift_api_code_sync_drift_resolve_post"];
         delete?: never;
         options?: never;
@@ -1209,17 +813,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Resolve Drift Async
-         * @description Kick off an async per-component drift/resolve job (#11303).
-         *
-         *     Identical validation to POST /drift/resolve but returns immediately with a
-         *     job_id.  The rsync + post-sync steps (pip/build/alembic) run in the
-         *     background.  Job status is persisted to DB so it survives the SLM backend
-         *     restarting itself when autobot-slm-backend is the resolved component.
-         *
-         *     Poll GET /drift/resolve/status/{job_id} to track progress.
-         */
         post: operations["resolve_drift_async_api_code_sync_drift_resolve_async_post"];
         delete?: never;
         options?: never;
@@ -1234,12 +827,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Component Resolve Status
-         * @description Return the status of an async component drift/resolve job (#11303).
-         *
-         *     Raises 404 if job_id is unknown.
-         */
         get: operations["get_component_resolve_status_api_code_sync_drift_resolve_status__job_id__get"];
         put?: never;
         post?: never;
@@ -1256,12 +843,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Fleet Sync Jobs
-         * @description List recent fleet sync jobs (Issue #741 Phase 8).
-         *
-         *     Reads from DB so results survive service restarts (#1707).
-         */
         get: operations["list_fleet_sync_jobs_api_code_sync_fleet_jobs_get"];
         put?: never;
         post?: never;
@@ -1278,13 +859,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Fleet Sync Job Status
-         * @description Get status of a fleet sync job (Issue #741 Phase 8).
-         *
-         *     Returns detailed status including per-node sync progress.
-         *     Reads from DB so results survive service restarts (#1707).
-         */
         get: operations["get_fleet_sync_job_status_api_code_sync_fleet_jobs__job_id__get"];
         put?: never;
         post?: never;
@@ -1303,13 +877,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Sync Fleet
-         * @description Trigger code sync across multiple nodes (Issue #741 Phase 8).
-         *
-         *     If node_ids is None, syncs all outdated nodes.
-         *     Supports rolling, immediate, graceful, and manual strategies.
-         */
         post: operations["sync_fleet_api_code_sync_fleet_sync_post"];
         delete?: never;
         options?: never;
@@ -1326,13 +893,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Mark Node Synced
-         * @description Mark a node as up-to-date without triggering rsync.
-         *
-         *     Called by Ansible after it has synced code to a node externally,
-         *     so the SLM DB reflects the actual state of the fleet.
-         */
         post: operations["mark_node_synced_api_code_sync_nodes__node_id__mark_synced_post"];
         delete?: never;
         options?: never;
@@ -1347,12 +907,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Code Package
-         * @description Get the code package for a node to download.
-         *
-         *     Returns a tarball of the agent code with the latest version.
-         */
         get: operations["get_code_package_api_code_sync_nodes__node_id__package_get"];
         put?: never;
         post?: never;
@@ -1371,12 +925,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Sync Node
-         * @description Trigger code sync on a specific node using Ansible playbook (Issue #880).
-         *
-         *     Now includes real-time progress updates via WebSocket.
-         */
         post: operations["sync_node_api_code_sync_nodes__node_id__sync_post"];
         delete?: never;
         options?: never;
@@ -1393,16 +941,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Notify Code Version
-         * @description Receive code version notification from code-source agent (Issue #741).
-         *
-         *     This endpoint is called by the SLM agent on the code-source node
-         *     when a new commit is made. It updates the latest version setting
-         *     and marks all other nodes as outdated.
-         *
-         *     No authentication required - agent uses node_id for identification.
-         */
         post: operations["notify_code_version_api_code_sync_notify_post"];
         delete?: never;
         options?: never;
@@ -1417,10 +955,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Pending Nodes
-         * @description Get list of all nodes that need code updates.
-         */
         get: operations["get_pending_nodes_api_code_sync_pending_get"];
         put?: never;
         post?: never;
@@ -1437,10 +971,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Post Sync Run
-         * @description The rows a sync run recorded, in execution order; 404 when no row carries *run_id*.
-         */
         get: operations["get_post_sync_run_api_code_sync_post_sync_runs__run_id__get"];
         put?: never;
         post?: never;
@@ -1459,16 +989,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Pull From Source
-         * @description Pull code from code-source to SLM cache (Issue #779).
-         *
-         *     Fetches the latest code from the designated code-source node
-         *     and caches it locally for distribution to fleet nodes.
-         *
-         *     Issue #1209: Also updates slm_agent_latest_commit so the GUI
-         *     "Latest Version" header matches immediately after pulling.
-         */
         post: operations["pull_from_source_api_code_sync_pull_post"];
         delete?: never;
         options?: never;
@@ -1485,10 +1005,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Refresh Version
-         * @description Manually trigger a git fetch and update the latest version.
-         */
         post: operations["refresh_version_api_code_sync_refresh_post"];
         delete?: never;
         options?: never;
@@ -1505,15 +1021,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Sync Role
-         * @description Sync a role to all nodes that have it (Issue #779).
-         *
-         *     Args:
-         *         role_name: Role to sync
-         *         node_ids: Optional filter - only sync to these nodes
-         *         restart: Whether to restart services after sync
-         */
         post: operations["sync_role_api_code_sync_roles__role_name__sync_post"];
         delete?: never;
         options?: never;
@@ -1530,10 +1037,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Start Rollback
-         * @description Deploy the chosen earlier commit. Refused while an update runs or when a migration is in the way.
-         */
         post: operations["start_rollback_api_code_sync_rollback_post"];
         delete?: never;
         options?: never;
@@ -1548,10 +1051,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Rollback Candidates
-         * @description The newest commits of the tracked branch, with dates and subjects, for the picker.
-         */
         get: operations["rollback_candidates_api_code_sync_rollback_candidates_get"];
         put?: never;
         post?: never;
@@ -1568,10 +1067,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Rollback Preview
-         * @description Validate one commit and say whether a database migration is in the way.
-         */
         get: operations["rollback_preview_api_code_sync_rollback_preview_get"];
         put?: never;
         post?: never;
@@ -1588,18 +1083,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Schedules
-         * @description List all update schedules (Issue #741 - Phase 7).
-         */
         get: operations["list_schedules_api_code_sync_schedules_get"];
         put?: never;
-        /**
-         * Create Schedule
-         * @description Create a new update schedule (Issue #741 - Phase 7).
-         *
-         *     Requires admin role.
-         */
         post: operations["create_schedule_api_code_sync_schedules_post"];
         delete?: never;
         options?: never;
@@ -1614,25 +1099,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Schedule
-         * @description Get details of a specific schedule (Issue #741 - Phase 7).
-         */
         get: operations["get_schedule_api_code_sync_schedules__schedule_id__get"];
-        /**
-         * Update Schedule
-         * @description Update an existing schedule (Issue #741 - Phase 7).
-         *
-         *     Requires admin role.
-         */
         put: operations["update_schedule_api_code_sync_schedules__schedule_id__put"];
         post?: never;
-        /**
-         * Delete Schedule
-         * @description Delete a schedule (Issue #741 - Phase 7).
-         *
-         *     Requires admin role.
-         */
         delete: operations["delete_schedule_api_code_sync_schedules__schedule_id__delete"];
         options?: never;
         head?: never;
@@ -1648,12 +1117,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Run Schedule
-         * @description Manually trigger a schedule to run now (Issue #741 - Phase 7).
-         *
-         *     Requires admin role.
-         */
         post: operations["run_schedule_api_code_sync_schedules__schedule_id__run_post"];
         delete?: never;
         options?: never;
@@ -1670,19 +1133,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Self Update
-         * @description Trigger an Ansible-based update of the SLM server itself (#9073).
-         *
-         *     Looks up the SLM's own node record by matching the external_url IP,
-         *     then runs update-all-nodes.yml against it as a fire-and-forget task
-         *     (the service restarts mid-run, so the caller should poll health).
-         *     Returns immediately with a queued message.
-         *
-         *     Requires an authenticated user -- unchanged by #15728. The credential-free
-         *     on-host trigger is a completely separate listener
-         *     (``services/local_admin_socket.py``); it does not touch this dependency.
-         */
         post: operations["self_update_api_code_sync_self_update_post"];
         delete?: never;
         options?: never;
@@ -1697,10 +1147,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Stale Files
-         * @description The node's stale files, read-only; ``error`` is set when the listing could not be trusted.
-         */
         get: operations["get_stale_files_api_code_sync_stale_files__node_id__get"];
         put?: never;
         post?: never;
@@ -1719,10 +1165,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Propose Stale Files Removal
-         * @description Propose removing the node's stale files, one proposal per old sync location; 503 when the backend is down.
-         */
         post: operations["propose_stale_files_removal_api_code_sync_stale_files__node_id__proposal_post"];
         delete?: never;
         options?: never;
@@ -1737,12 +1179,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Sync Status
-         * @description Get current code sync status.
-         *
-         *     Returns the latest version, local version, and count of outdated nodes.
-         */
         get: operations["get_sync_status_api_code_sync_status_get"];
         put?: never;
         post?: never;
@@ -1761,15 +1197,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Start Update All
-         * @description Start the one-click full-pipeline update (#9971).
-         *
-         *     Stages: GitHub fetch -> code_source pull -> SLM self-update -> fleet nodes.
-         *     Returns 409 if an orchestration job is already running OR a persisted plan
-         *     exists (self-update in flight) — prevents double-orchestration race (C3-b).
-         *     Returns 202 Accepted with the initial job state (polling via GET /update-all/status).
-         */
         post: operations["start_update_all_api_code_sync_update_all_post"];
         delete?: never;
         options?: never;
@@ -1784,10 +1211,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Nodes Offline After Update
-         * @description Nodes the last self-update left offline and still are (#20250), with when that update ran.
-         */
         get: operations["get_nodes_offline_after_update_api_code_sync_update_all_nodes_offline_get"];
         put?: never;
         post?: never;
@@ -1804,10 +1227,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Update Progress
-         * @description What the running self-update is doing, from its own log, across the SLM's restart (#20254).
-         */
         get: operations["get_update_progress_api_code_sync_update_all_progress_get"];
         put?: never;
         post?: never;
@@ -1824,10 +1243,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Update Report
-         * @description The last update's target, stage, result, failed task, error and role deploys.
-         */
         get: operations["get_update_report_api_code_sync_update_all_report_get"];
         put?: never;
         post?: never;
@@ -1844,16 +1259,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Update All Status
-         * @description Return status of the current or most-recently-completed update-all job (#9971).
-         *
-         *     C3-a: Returns the last job even after it completes (terminal jobs stay visible).
-         *     When no in-memory job exists but a persisted plan does (SLM restarting after
-         *     stage 3), synthesizes a status response so polling during the restart window
-         *     gets a meaningful stage-3-running response instead of 404.
-         *     Returns 404 only when no job has ever run this process AND no plan exists.
-         */
         get: operations["get_update_all_status_api_code_sync_update_all_status_get"];
         put?: never;
         post?: never;
@@ -1870,10 +1275,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Global Defaults
-         * @description Get all global default configurations.
-         */
         get: operations["get_global_defaults_api_config_defaults_get"];
         put?: never;
         post?: never;
@@ -1890,21 +1291,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Global Default
-         * @description Get a specific global default configuration.
-         */
         get: operations["get_global_default_api_config_defaults__key__get"];
-        /**
-         * Set Global Default
-         * @description Set a global default configuration.
-         */
         put: operations["set_global_default_api_config_defaults__key__put"];
         post?: never;
-        /**
-         * Delete Global Default
-         * @description Delete a global default configuration.
-         */
         delete: operations["delete_global_default_api_config_defaults__key__delete"];
         options?: never;
         head?: never;
@@ -1918,16 +1307,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Deployments
-         * @description List deployments with optional filters.
-         */
         get: operations["list_deployments_api_deployments_get"];
         put?: never;
-        /**
-         * Create Deployment
-         * @description Create a new deployment.
-         */
         post: operations["create_deployment_api_deployments_post"];
         delete?: never;
         options?: never;
@@ -1942,10 +1323,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Roles
-         * @description List available roles for deployment.
-         */
         get: operations["list_roles_api_deployments_roles_get"];
         put?: never;
         post?: never;
@@ -1962,10 +1339,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Deployment
-         * @description Get a deployment by ID.
-         */
         get: operations["get_deployment_api_deployments__deployment_id__get"];
         put?: never;
         post?: never;
@@ -1984,10 +1357,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Cancel Deployment
-         * @description Cancel a pending or running deployment.
-         */
         post: operations["cancel_deployment_api_deployments__deployment_id__cancel_post"];
         delete?: never;
         options?: never;
@@ -2004,10 +1373,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Retry Deployment
-         * @description Retry a failed deployment.
-         */
         post: operations["retry_deployment_api_deployments__deployment_id__retry_post"];
         delete?: never;
         options?: never;
@@ -2024,10 +1389,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Rollback Deployment
-         * @description Rollback a completed deployment.
-         */
         post: operations["rollback_deployment_api_deployments__deployment_id__rollback_post"];
         delete?: never;
         options?: never;
@@ -2042,12 +1403,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Discover All Services
-         * @description Discover all services.
-         *
-         *     Returns all discoverable services grouped by service name.
-         */
         get: operations["discover_all_services_api_discover_get"];
         put?: never;
         post?: never;
@@ -2064,12 +1419,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Discover Service
-         * @description Discover a service by name.
-         *
-         *     Returns the first available (preferably healthy) instance of the service.
-         */
         get: operations["discover_service_api_discover__service_name__get"];
         put?: never;
         post?: never;
@@ -2086,12 +1435,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Discover Service All
-         * @description Discover all instances of a service.
-         *
-         *     Returns all instances for load balancing or failover scenarios.
-         */
         get: operations["discover_service_all_api_discover__service_name__all_get"];
         put?: never;
         post?: never;
@@ -2108,10 +1451,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Error Categories
-         * @description Get error categories breakdown.
-         */
         get: operations["get_error_categories_api_errors_categories_get"];
         put?: never;
         post?: never;
@@ -2130,10 +1469,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Clear Errors
-         * @description Clear error history.
-         */
         post: operations["clear_errors_api_errors_clear_post"];
         delete?: never;
         options?: never;
@@ -2148,10 +1483,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Error Components
-         * @description Get errors by component/node.
-         */
         get: operations["get_error_components_api_errors_components_get"];
         put?: never;
         post?: never;
@@ -2168,10 +1499,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Error Health
-         * @description Get error subsystem health status.
-         */
         get: operations["get_error_health_api_errors_health_get"];
         put?: never;
         post?: never;
@@ -2190,10 +1517,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Configure Alert Threshold
-         * @description Configure error alert thresholds.
-         */
         post: operations["configure_alert_threshold_api_errors_metrics_alert_threshold_post"];
         delete?: never;
         options?: never;
@@ -2210,10 +1533,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Cleanup Old Errors
-         * @description Cleanup old errors based on retention policy.
-         */
         post: operations["cleanup_old_errors_api_errors_metrics_cleanup_post"];
         delete?: never;
         options?: never;
@@ -2230,10 +1549,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Resolve Error
-         * @description Mark an error as resolved.
-         */
         post: operations["resolve_error_api_errors_metrics_resolve__event_id__post"];
         delete?: never;
         options?: never;
@@ -2248,10 +1563,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Metrics Summary
-         * @description Get aggregated error metrics summary.
-         */
         get: operations["get_metrics_summary_api_errors_metrics_summary_get"];
         put?: never;
         post?: never;
@@ -2268,10 +1579,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Error Timeline
-         * @description Get error timeline data.
-         */
         get: operations["get_error_timeline_api_errors_metrics_timeline_get"];
         put?: never;
         post?: never;
@@ -2288,10 +1595,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Top Errors
-         * @description Get most frequent errors.
-         */
         get: operations["get_top_errors_api_errors_metrics_top_errors_get"];
         put?: never;
         post?: never;
@@ -2308,10 +1611,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Recent Errors
-         * @description Get recent error list with pagination.
-         */
         get: operations["get_recent_errors_api_errors_recent_get"];
         put?: never;
         post?: never;
@@ -2328,10 +1627,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Error Statistics
-         * @description Get overall error statistics.
-         */
         get: operations["get_error_statistics_api_errors_statistics_get"];
         put?: never;
         post?: never;
@@ -2350,10 +1645,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Create Test Error
-         * @description Generate test error for validation.
-         */
         post: operations["create_test_error_api_errors_test_error_post"];
         delete?: never;
         options?: never;
@@ -2370,13 +1661,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Sync Events
-         * @description Receive buffered events from node agents (#1106).
-         *
-         *     Agents buffer heartbeat-failure events locally and sync
-         *     them in batches when connectivity is restored.
-         */
         post: operations["sync_events_api_events_sync_post"];
         delete?: never;
         options?: never;
@@ -2391,16 +1675,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Agents
-         * @description List all registered external agents (summary, no full card data).
-         */
         get: operations["list_agents_api_external_agents_get"];
         put?: never;
-        /**
-         * Register Agent
-         * @description Register a new external A2A agent.
-         */
         post: operations["register_agent_api_external_agents_post"];
         delete?: never;
         options?: never;
@@ -2415,13 +1691,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Agent Cards
-         * @description Return Agent Cards for all enabled and verified external agents.
-         *
-         *     Consumed by AutoBot's AgentRouter to include external agents in
-         *     routing candidates.
-         */
         get: operations["list_agent_cards_api_external_agents_cards_get"];
         put?: never;
         post?: never;
@@ -2438,21 +1707,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Agent
-         * @description Return full detail including cached Agent Card.
-         */
         get: operations["get_agent_api_external_agents__agent_id__get"];
-        /**
-         * Update Agent
-         * @description Update name, description, tags, enabled, ssl_verify, or api_key.
-         */
         put: operations["update_agent_api_external_agents__agent_id__put"];
         post?: never;
-        /**
-         * Delete Agent
-         * @description Remove an external agent from the registry.
-         */
         delete: operations["delete_agent_api_external_agents__agent_id__delete"];
         options?: never;
         head?: never;
@@ -2468,12 +1725,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Refresh Agent Card
-         * @description Queue a background card re-fetch.
-         *
-         *     Returns 202 immediately. Poll GET /{id} for updated card_data.
-         */
         post: operations["refresh_agent_card_api_external_agents__agent_id__refresh_post"];
         delete?: never;
         options?: never;
@@ -2490,12 +1741,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Verify Agent
-         * @description Fetch the agent's /.well-known/agent.json and mark as verified on success.
-         *
-         *     Synchronous — waits for the fetch to complete and returns the result.
-         */
         post: operations["verify_agent_api_external_agents__agent_id__verify_post"];
         delete?: never;
         options?: never;
@@ -2510,13 +1755,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Legacy Fleet Services
-         * @description Deprecated alias of ``GET /orchestration/fleet/services`` (#17856).
-         *
-         *     One implementation lives in ``api.orchestration``; this route only delegates so the SLM
-         *     frontend keeps working until it calls the public path, after which this returns 410.
-         */
         get: operations["legacy_fleet_services_api_fleet_services_get"];
         put?: never;
         post?: never;
@@ -2539,10 +1777,6 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /**
-         * Update Service Category
-         * @description Deprecated alias of ``PATCH /orchestration/fleet/services/{name}/category`` (#17856).
-         */
         patch: operations["update_service_category_api_fleet_services__service_name__category_patch"];
         trace?: never;
     };
@@ -2555,10 +1789,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Restart Fleet Service
-         * @description Restart a service on all nodes that have it. Ref: #1088.
-         */
         post: operations["restart_fleet_service_api_fleet_services__service_name__restart_post"];
         delete?: never;
         options?: never;
@@ -2575,10 +1805,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Start Fleet Service
-         * @description Start a service on all nodes that have it. Ref: #1088.
-         */
         post: operations["start_fleet_service_api_fleet_services__service_name__start_post"];
         delete?: never;
         options?: never;
@@ -2595,10 +1821,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Stop Fleet Service
-         * @description Stop a service on all nodes. Ref: #1088.
-         */
         post: operations["stop_fleet_service_api_fleet_services__service_name__stop_post"];
         delete?: never;
         options?: never;
@@ -2613,10 +1835,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Health Check
-         * @description Public health check endpoint.
-         */
         get: operations["health_check_api_health_get"];
         put?: never;
         post?: never;
@@ -2633,10 +1851,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Database Health Check
-         * @description Detailed database health check endpoint (#786).
-         */
         get: operations["database_health_check_api_health_database_get"];
         put?: never;
         post?: never;
@@ -2655,10 +1869,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Execute Playbook
-         * @description Execute an infrastructure playbook.
-         */
         post: operations["execute_playbook_api_infrastructure_execute_post"];
         delete?: never;
         options?: never;
@@ -2673,10 +1883,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Execution
-         * @description Get the status and output of a playbook execution.
-         */
         get: operations["get_execution_api_infrastructure_executions__execution_id__get"];
         put?: never;
         post?: never;
@@ -2695,10 +1901,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Cancel Execution
-         * @description Cancel a running playbook execution.
-         */
         post: operations["cancel_execution_api_infrastructure_executions__execution_id__cancel_post"];
         delete?: never;
         options?: never;
@@ -2713,10 +1915,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Playbooks
-         * @description List available infrastructure playbooks.
-         */
         get: operations["list_playbooks_api_infrastructure_playbooks_get"];
         put?: never;
         post?: never;
@@ -2733,10 +1931,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Playbook
-         * @description Get details of a specific playbook.
-         */
         get: operations["get_playbook_api_infrastructure_playbooks__playbook_id__get"];
         put?: never;
         post?: never;
@@ -2753,13 +1947,41 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get First Admin
-         * @description The earliest active admin. 404 until the SLM has one.
-         */
         get: operations["get_first_admin_api_internal_first_admin_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/internal/legacy-emails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_legacy_emails_api_internal_legacy_emails_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/internal/legacy-emails/rewrite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rewrite_legacy_emails_api_internal_legacy_emails_rewrite_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2776,10 +1998,6 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /**
-         * Delete Node Ssh Password
-         * @description Delete the node's stored SSH password under a human's approval; ``deleted`` is False when it held none.
-         */
         delete: operations["delete_node_ssh_password_api_internal_nodes__node_id__ssh_password_delete"];
         options?: never;
         head?: never;
@@ -2795,10 +2013,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Remove Node Stale Sync Files
-         * @description Remove the approved stale files that are still byte-identical to what git tracked.
-         */
         post: operations["remove_node_stale_sync_files_api_internal_nodes__node_id__stale_sync_files_removal_post"];
         delete?: never;
         options?: never;
@@ -2815,14 +2029,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Update Person Copy
-         * @description Write only what differs, so the periodic pass changes nothing when the two agree.
-         *
-         *     The person's issued SLM sessions are revoked on a deactivation or a password change (#21154): the
-         *     SLM's request gate reads the epoch store, never ``is_active`` or the hash. The deactivation epoch is
-         *     recorded on every push of an inactive person, and both epochs are written before the change is committed.
-         */
         post: operations["update_person_copy_api_internal_person_copy_post"];
         delete?: never;
         options?: never;
@@ -2837,10 +2043,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Liveness Check
-         * @description Kubernetes-style liveness probe.
-         */
         get: operations["liveness_check_api_live_get"];
         put?: never;
         post?: never;
@@ -2857,16 +2059,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Maintenance Windows
-         * @description List maintenance windows with optional filters.
-         */
         get: operations["list_maintenance_windows_api_maintenance_get"];
         put?: never;
-        /**
-         * Create Maintenance Window
-         * @description Create a new maintenance window (admin only).
-         */
         post: operations["create_maintenance_window_api_maintenance_post"];
         delete?: never;
         options?: never;
@@ -2881,10 +2075,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Active Windows
-         * @description Get currently active maintenance windows.
-         */
         get: operations["get_active_windows_api_maintenance_active_get"];
         put?: never;
         post?: never;
@@ -2901,21 +2091,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Maintenance Window
-         * @description Get a specific maintenance window.
-         */
         get: operations["get_maintenance_window_api_maintenance__window_id__get"];
-        /**
-         * Update Maintenance Window
-         * @description Update a maintenance window (admin only).
-         */
         put: operations["update_maintenance_window_api_maintenance__window_id__put"];
         post?: never;
-        /**
-         * Delete Maintenance Window
-         * @description Delete a maintenance window (admin only).
-         */
         delete: operations["delete_maintenance_window_api_maintenance__window_id__delete"];
         options?: never;
         head?: never;
@@ -2931,10 +2109,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Activate Maintenance Window
-         * @description Manually activate a scheduled maintenance window (admin only).
-         */
         post: operations["activate_maintenance_window_api_maintenance__window_id__activate_post"];
         delete?: never;
         options?: never;
@@ -2951,10 +2125,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Complete Maintenance Window
-         * @description Manually complete an active maintenance window (admin only).
-         */
         post: operations["complete_maintenance_window_api_maintenance__window_id__complete_post"];
         delete?: never;
         options?: never;
@@ -2969,10 +2139,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Memory Lifecycle
-         * @description Aggregate the fleet's memory lifecycle views. Never raises to the client.
-         */
         get: operations["get_memory_lifecycle_api_memory_lifecycle_get"];
         put?: never;
         post?: never;
@@ -2989,10 +2155,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * System Metrics
-         * @description Get system metrics (authenticated).
-         */
         get: operations["system_metrics_api_metrics_get"];
         put?: never;
         post?: never;
@@ -3011,10 +2173,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Regenerate Backup Codes
-         * @description Regenerate backup codes (requires password).
-         */
         post: operations["regenerate_backup_codes_api_mfa_backup_codes_post"];
         delete?: never;
         options?: never;
@@ -3031,10 +2189,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Disable Mfa
-         * @description Disable MFA for the current user (requires password).
-         */
         post: operations["disable_mfa_api_mfa_disable_post"];
         delete?: never;
         options?: never;
@@ -3051,10 +2205,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Setup Mfa
-         * @description Set up TOTP-based MFA for the current user.
-         */
         post: operations["setup_mfa_api_mfa_setup_post"];
         delete?: never;
         options?: never;
@@ -3069,10 +2219,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Mfa Status
-         * @description Get MFA status for the current user.
-         */
         get: operations["get_mfa_status_api_mfa_status_get"];
         put?: never;
         post?: never;
@@ -3091,10 +2237,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Verify Mfa Login
-         * @description Verify MFA code during login (no auth required, uses temp token).
-         */
         post: operations["verify_mfa_login_api_mfa_verify_login_post"];
         delete?: never;
         options?: never;
@@ -3111,10 +2253,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Verify Mfa Setup
-         * @description Verify MFA setup with initial TOTP code.
-         */
         post: operations["verify_mfa_setup_api_mfa_verify_setup_post"];
         delete?: never;
         options?: never;
@@ -3129,10 +2267,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Ledger Activity
-         * @description Recent coordination activity across the install, newest first.
-         */
         get: operations["ledger_activity_api_monitoring_agent_ledger_activity_get"];
         put?: never;
         post?: never;
@@ -3149,10 +2283,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Ledger Claims
-         * @description Every held claim across the install: scope, mode, intent, expiry, renewals.
-         */
         get: operations["ledger_claims_api_monitoring_agent_ledger_claims_get"];
         put?: never;
         post?: never;
@@ -3171,17 +2301,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Ledger Yield Request
-         * @description Ask the holder of any claim to release it. Publishes a request; releases nothing.
-         *
-         *     The asker is the token's ``sub``; a token without one is a 401, never the shared
-         *     identity ``"None"`` (#18607). The per-person rate limit (``RateLimiter.acquire_window``)
-         *     fails OPEN if ITS store is unreachable -- the limiter's class policy. With Redis down the
-         *     ask never gets that far: the claim lookup before the limiter answers the typed 503. Only
-         *     a limiter store failing on its own lets an ask through unlimited; it is still published
-         *     once per request, never as a release.
-         */
         post: operations["ledger_yield_request_api_monitoring_agent_ledger_claims_yield_request_post"];
         delete?: never;
         options?: never;
@@ -3196,10 +2315,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Ledger Conflicts
-         * @description Refused releases, claims expired while held, unanswered yields, lapsed dev-loop actions.
-         */
         get: operations["ledger_conflicts_api_monitoring_agent_ledger_conflicts_get"];
         put?: never;
         post?: never;
@@ -3216,10 +2331,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Ledger Contention
-         * @description Shared-resource scopes (provider, cpu, queue): holders and who waits.
-         */
         get: operations["ledger_contention_api_monitoring_agent_ledger_contention_get"];
         put?: never;
         post?: never;
@@ -3236,10 +2347,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Ledger Dev Loop Issues
-         * @description Issues the dev loop has a recorded action history for.
-         */
         get: operations["ledger_dev_loop_issues_api_monitoring_agent_ledger_dev_loop_get"];
         put?: never;
         post?: never;
@@ -3256,10 +2363,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Ledger Dev Loop History
-         * @description One issue's dev-loop action history, newest first, including refused and skipped attempts.
-         */
         get: operations["ledger_dev_loop_history_api_monitoring_agent_ledger_dev_loop__issue__get"];
         put?: never;
         post?: never;
@@ -3276,10 +2379,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Ledger Idle Subscribers
-         * @description Every agent waiting to be told a peer next goes idle.
-         */
         get: operations["ledger_idle_subscribers_api_monitoring_agent_ledger_idle_subscribers_get"];
         put?: never;
         post?: never;
@@ -3296,10 +2395,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Ledger Peer Messages
-         * @description Messages waiting for any agent's next turn. Counts and senders, never content.
-         */
         get: operations["ledger_peer_messages_api_monitoring_agent_ledger_peer_messages_get"];
         put?: never;
         post?: never;
@@ -3316,10 +2411,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Ledger Presence
-         * @description Every company's live agents, AI-stack agents and live sessions, from the user backend's snapshot.
-         */
         get: operations["ledger_presence_api_monitoring_agent_ledger_presence_get"];
         put?: never;
         post?: never;
@@ -3336,10 +2427,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Ledger Sources
-         * @description Which coordination stores and live-state snapshots this view can read right now.
-         */
         get: operations["ledger_sources_api_monitoring_agent_ledger_sources_get"];
         put?: never;
         post?: never;
@@ -3356,10 +2443,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Ledger Waitlists
-         * @description Every queued agent behind a held scope, in position order.
-         */
         get: operations["ledger_waitlists_api_monitoring_agent_ledger_waitlists_get"];
         put?: never;
         post?: never;
@@ -3376,17 +2459,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Alerts
-         * @description Get alerts from node events within the specified time window.
-         */
         get: operations["get_alerts_api_monitoring_alerts_get"];
         put?: never;
         post?: never;
-        /**
-         * Clear Alerts
-         * @description Delete all warning/error node events within the time window.
-         */
         delete: operations["clear_alerts_api_monitoring_alerts_delete"];
         options?: never;
         head?: never;
@@ -3400,10 +2475,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get App Logs
-         * @description Tail an application-log file on a node, filtered/paginated (Issue #11302).
-         */
         get: operations["get_app_logs_api_monitoring_app_logs_get"];
         put?: never;
         post?: never;
@@ -3420,10 +2491,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Dashboard Overview
-         * @description Get comprehensive dashboard overview data.
-         */
         get: operations["get_dashboard_overview_api_monitoring_dashboard_get"];
         put?: never;
         post?: never;
@@ -3440,18 +2507,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Errors
-         * @deprecated
-         * @description Get error summary and distribution.
-         *
-         *     DEPRECATED: Use /api/errors/* endpoints instead for comprehensive error monitoring.
-         *     - GET /api/errors/statistics - Overall statistics with trends
-         *     - GET /api/errors/recent - Paginated error list with resolution status
-         *     - GET /api/errors/categories - Error breakdown by type
-         *     - GET /api/errors/components - Errors by node
-         *     - POST /api/errors/metrics/resolve/{event_id} - Mark errors resolved
-         */
+        /** @deprecated */
         get: operations["get_errors_api_monitoring_errors_get"];
         put?: never;
         post?: never;
@@ -3468,10 +2524,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Gpu Nodes
-         * @description Every node's GPU state: not reported, none present, or its devices.
-         */
         get: operations["list_gpu_nodes_api_monitoring_gpu_nodes_get"];
         put?: never;
         post?: never;
@@ -3488,10 +2540,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get System Health
-         * @description Get overall system health assessment.
-         */
         get: operations["get_system_health_api_monitoring_health_get"];
         put?: never;
         post?: never;
@@ -3508,10 +2556,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Logs
-         * @description Query logs/events across the fleet.
-         */
         get: operations["get_logs_api_monitoring_logs_get"];
         put?: never;
         post?: never;
@@ -3528,10 +2572,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Fleet Metrics
-         * @description Get aggregated metrics for the entire fleet.
-         */
         get: operations["get_fleet_metrics_api_monitoring_metrics_fleet_get"];
         put?: never;
         post?: never;
@@ -3548,10 +2588,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node Metrics
-         * @description Get metrics for a specific node.
-         */
         get: operations["get_node_metrics_api_monitoring_metrics_node__node_id__get"];
         put?: never;
         post?: never;
@@ -3568,21 +2604,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Nodes
-         * @description List all nodes with optional status filter.
-         *
-         *     Bounded by ``_NODES_LIST_TIMEOUT`` (#10913) so a stale/hung DB
-         *     connection (e.g. a silently-dropped WSL2 idle socket, #10491) can't
-         *     hang the whole endpoint — the request fails fast with 504 instead of
-         *     the client timing out with an opaque ``000``.
-         */
         get: operations["list_nodes_api_nodes_get"];
         put?: never;
-        /**
-         * Create Node
-         * @description Register a new node.
-         */
         post: operations["create_node_api_nodes_post"];
         delete?: never;
         options?: never;
@@ -3597,13 +2620,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List A2A Cards
-         * @description Return cached A2A Agent Cards for all backend nodes.
-         *
-         *     Each entry includes node_id, hostname, ip_address, and the card dict
-         *     (or null if no card has been fetched yet).
-         */
         get: operations["list_a2a_cards_api_nodes_a2a_cards_get"];
         put?: never;
         post?: never;
@@ -3620,16 +2636,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Service Conflicts
-         * @description List all known service conflicts.
-         */
         get: operations["list_service_conflicts_api_nodes_conflicts_get"];
         put?: never;
-        /**
-         * Create Service Conflict
-         * @description Create a new service conflict.
-         */
         post: operations["create_service_conflict_api_nodes_conflicts_post"];
         delete?: never;
         options?: never;
@@ -3647,10 +2655,6 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /**
-         * Delete Service Conflict
-         * @description Delete a service conflict.
-         */
         delete: operations["delete_service_conflict_api_nodes_conflicts__conflict_id__delete"];
         options?: never;
         head?: never;
@@ -3664,13 +2668,23 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Entities
-         * @description Entities matching the filters, each with its status, ``last_seen`` and whether its commands are present.
-         *
-         *     ``total`` counts every match; ``offset`` pages through them, so a caller can tell a short page from a full set.
-         */
         get: operations["list_entities_api_nodes_self_model_entities_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/nodes/self-model/node-ids": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["node_ids_api_nodes_self_model_node_ids_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3688,10 +2702,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Post Observations
-         * @description Fold a producer's batch into the model; entities it owns and no longer lists become ``absent``.
-         */
         post: operations["post_observations_api_nodes_self_model_observations_post"];
         delete?: never;
         options?: never;
@@ -3708,10 +2718,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Test Connection
-         * @description Test SSH connection to a node.
-         */
         post: operations["test_connection_api_nodes_test_connection_post"];
         delete?: never;
         options?: never;
@@ -3726,24 +2732,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node
-         * @description Get a node by ID.
-         */
         get: operations["get_node_api_nodes__node_id__get"];
         put?: never;
         post?: never;
-        /**
-         * Delete Node
-         * @description Delete a node.
-         */
         delete: operations["delete_node_api_nodes__node_id__delete"];
         options?: never;
         head?: never;
-        /**
-         * Update Node
-         * @description Update a node.
-         */
         patch: operations["update_node_api_nodes__node_id__patch"];
         trace?: never;
     };
@@ -3754,10 +2748,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node A2A Card
-         * @description Return the cached A2A Agent Card for a specific node.
-         */
         get: operations["get_node_a2a_card_api_nodes__node_id__a2a_card_get"];
         put?: never;
         post?: never;
@@ -3776,12 +2766,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Refresh Node A2A Card
-         * @description Trigger a fresh A2A Agent Card fetch for a specific node.
-         *
-         *     Returns immediately (202). Poll GET /{node_id}/a2a-card for the result.
-         */
         post: operations["refresh_node_a2a_card_api_nodes__node_id__a2a_card_refresh_post"];
         delete?: never;
         options?: never;
@@ -3798,14 +2782,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Acknowledge Remediation
-         * @description Acknowledge and reset remediation tracking for a node.
-         *
-         *     Use this after manually fixing a node that exceeded automatic
-         *     remediation attempts. This resets the attempt counter, allowing
-         *     automatic remediation to try again if issues recur.
-         */
         post: operations["acknowledge_remediation_api_nodes__node_id__acknowledge_remediation_post"];
         delete?: never;
         options?: never;
@@ -3820,10 +2796,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node Capability Profile
-         * @description A node's hardware capability profile -- all-unknown fields if it has never reported one.
-         */
         get: operations["get_node_capability_profile_api_nodes__node_id__capability_profile_get"];
         put?: never;
         post?: never;
@@ -3840,10 +2812,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node Certificate
-         * @description Get certificate status for a node.
-         */
         get: operations["get_node_certificate_api_nodes__node_id__certificate_get"];
         put?: never;
         post?: never;
@@ -3862,10 +2830,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Deploy Node Certificate
-         * @description Deploy/issue initial certificate for a node.
-         */
         post: operations["deploy_node_certificate_api_nodes__node_id__certificate_deploy_post"];
         delete?: never;
         options?: never;
@@ -3882,10 +2846,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Renew Node Certificate
-         * @description Renew certificate for a node.
-         */
         post: operations["renew_node_certificate_api_nodes__node_id__certificate_renew_post"];
         delete?: never;
         options?: never;
@@ -3900,12 +2860,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node Config
-         * @description Get all configuration for a node.
-         *
-         *     Returns node-specific configs merged with global defaults.
-         */
         get: operations["get_node_config_api_nodes__node_id__config_get"];
         put?: never;
         post?: never;
@@ -3922,21 +2876,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node Config Key
-         * @description Get a specific config for a node (with fallback to global).
-         */
         get: operations["get_node_config_key_api_nodes__node_id__config__key__get"];
-        /**
-         * Set Node Config Key
-         * @description Set a config for a specific node.
-         */
         put: operations["set_node_config_key_api_nodes__node_id__config__key__put"];
         post?: never;
-        /**
-         * Delete Node Config Key
-         * @description Delete node-specific config (falls back to global if exists).
-         */
         delete: operations["delete_node_config_key_api_nodes__node_id__config__key__delete"];
         options?: never;
         head?: never;
@@ -3952,12 +2894,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Decommission Node
-         * @description Decommission a node (#1369).
-         *
-         *     Runs Ansible playbook, cleans DB records, marks decommissioned.
-         */
         post: operations["decommission_node_api_nodes__node_id__decommission_post"];
         delete?: never;
         options?: never;
@@ -3972,15 +2908,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Decommission Preflight
-         * @description Preflight check for node decommission (#1369).
-         *
-         *     Classifies each role on the node into:
-         *     - must_migrate: required roles with no other active host
-         *     - should_migrate: degraded_without roles with no other active host
-         *     - safe_to_remove: optional/redundant roles
-         */
         get: operations["decommission_preflight_api_nodes__node_id__decommission_preflight_get"];
         put?: never;
         post?: never;
@@ -4000,10 +2927,6 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /**
-         * Mark Dependency For Removal
-         * @description Mark an orphaned dependency for removal on next provisioning run.
-         */
         delete: operations["mark_dependency_for_removal_api_nodes__node_id__dependencies__dep_name__delete"];
         options?: never;
         head?: never;
@@ -4017,22 +2940,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node Detected Roles
-         * @description Get detected roles for a node (Issue #779).
-         *
-         *     Returns all roles detected by the agent, including their status,
-         *     version, and sync history.
-         */
         get: operations["get_node_detected_roles_api_nodes__node_id__detected_roles_get"];
         put?: never;
-        /**
-         * Assign Role To Node
-         * @description Manually assign a role to a node (Issue #779, #926).
-         *
-         *     Runs manifest pre-flight checks before assignment — rejects if hard
-         *     port or coexistence conflicts are found.
-         */
         post: operations["assign_role_to_node_api_nodes__node_id__detected_roles_post"];
         delete?: never;
         options?: never;
@@ -4050,13 +2959,6 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /**
-         * Remove Role From Node
-         * @description Remove a role from a node (Issue #1041).
-         *
-         *     Stops the service via Ansible, optionally backs up data,
-         *     then removes the DB assignment.
-         */
         delete: operations["remove_role_from_node_api_nodes__node_id__detected_roles__role_name__delete"];
         options?: never;
         head?: never;
@@ -4072,13 +2974,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Drain Node
-         * @description Put a node into maintenance mode (drain).
-         *
-         *     This marks the node as unavailable for new workloads
-         *     while allowing existing services to be migrated.
-         */
         post: operations["drain_node_api_nodes__node_id__drain_post"];
         delete?: never;
         options?: never;
@@ -4095,15 +2990,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Enroll Node
-         * @description Start node enrollment process.
-         *
-         *     This deploys the SLM agent to the node via Ansible,
-         *     which then starts sending heartbeats automatically.
-         *
-         *     Optionally accepts SSH credentials for password-based authentication.
-         */
         post: operations["enroll_node_api_nodes__node_id__enroll_post"];
         delete?: never;
         options?: never;
@@ -4118,10 +3004,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node Events
-         * @description Get events for a node.
-         */
         get: operations["get_node_events_api_nodes__node_id__events_get"];
         put?: never;
         post?: never;
@@ -4140,13 +3022,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Exec Node Command
-         * @description Execute a command on a node via SSH.
-         *
-         *     Used by backend services to run read-only discovery commands on fleet nodes
-         *     (Issue #933). Requires authenticated user.
-         */
         post: operations["exec_node_command_api_nodes__node_id__exec_post"];
         delete?: never;
         options?: never;
@@ -4163,25 +3038,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Execute an allowlisted command on a fleet node
-         * @description Run *body.command* on the node identified by *node_id*.
-         *
-         *     The node must be ONLINE.  *body.command* is tokenised with shlex.split()
-         *     and the first token (executable name) must be present in
-         *     ALLOWED_EXECUTABLES — any other command is rejected with HTTP 400.
-         *
-         *     Permission admin.system is required (require_permission dependency).
-         *
-         *     Local nodes (manager host) execute via subprocess with shell=False;
-         *     remote nodes execute via SSH using the canonical fleet key
-         *     (ssot_config.path.ssh_key_path; env AUTOBOT_SSH_KEY_PATH / legacy SLM_SSH_KEY)
-         *     and known_hosts verification (SLM_SSH_KNOWN_HOSTS env var). Default
-         *     paths are documented at the module-level constants ``_SSH_KEY_PATH``
-         *     and ``_SSH_KNOWN_HOSTS_PATH``.
-         *
-         *     All executions are audit-logged including the full command and acting user.
-         */
         post: operations["execute_on_node_api_nodes__node_id__execute_post"];
         delete?: never;
         options?: never;
@@ -4196,10 +3052,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node Health
-         * @description Get health metrics for a single node (#1062).
-         */
         get: operations["get_node_health_api_nodes__node_id__health_get"];
         put?: never;
         post?: never;
@@ -4218,10 +3070,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Node Heartbeat
-         * @description Receive heartbeat from node agent (#1102: exception handling added).
-         */
         post: operations["node_heartbeat_api_nodes__node_id__heartbeat_post"];
         delete?: never;
         options?: never;
@@ -4238,16 +3086,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Provision Node Roles
-         * @description Provision assigned roles on a node using Ansible playbooks.
-         *
-         *     Args:
-         *         node_id: Node to provision
-         *         role_names: Specific roles to provision (if None, provisions all assigned roles)
-         *
-         *     Uses provision-fleet-roles.yml with node_roles set in inventory (#2959).
-         */
         post: operations["provision_node_roles_api_nodes__node_id__provision_post"];
         delete?: never;
         options?: never;
@@ -4262,16 +3100,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Node Rdp Credentials
-         * @description List RDP credentials for a node.
-         */
         get: operations["list_node_rdp_credentials_api_nodes__node_id__rdp_credentials_get"];
         put?: never;
-        /**
-         * Create Rdp Credential
-         * @description Create an RDP credential for a node.
-         */
         post: operations["create_rdp_credential_api_nodes__node_id__rdp_credentials_post"];
         delete?: never;
         options?: never;
@@ -4288,13 +3118,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Reboot Node
-         * @description Reboot a node via SSH.
-         *
-         *     This sends a reboot command to the node. The node will go offline
-         *     temporarily and should come back online after the reboot completes.
-         */
         post: operations["reboot_node_api_nodes__node_id__reboot_post"];
         delete?: never;
         options?: never;
@@ -4311,13 +3134,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Reenroll Node
-         * @description Reset a decommissioned node to pending so it can be re-enrolled (#2681).
-         *
-         *     Clears stale credentials and configs, resets status to PENDING,
-         *     and logs the event.
-         */
         post: operations["reenroll_node_api_nodes__node_id__reenroll_post"];
         delete?: never;
         options?: never;
@@ -4333,13 +3149,6 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /**
-         * Replace Node
-         * @description Replace a node with a new one.
-         *
-         *     This removes the old node and creates a new node with the provided data.
-         *     The new node gets a new node_id but can optionally reuse the hostname/IP.
-         */
         put: operations["replace_node_api_nodes__node_id__replace_put"];
         post?: never;
         delete?: never;
@@ -4357,12 +3166,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Resume Node
-         * @description Resume a node from maintenance mode.
-         *
-         *     This marks the node as available for workloads again.
-         */
         post: operations["resume_node_api_nodes__node_id__resume_post"];
         delete?: never;
         options?: never;
@@ -4383,10 +3186,6 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /**
-         * Update Node Roles
-         * @description Update roles for a node.
-         */
         patch: operations["update_node_roles_api_nodes__node_id__roles_patch"];
         trace?: never;
     };
@@ -4397,14 +3196,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Preflight Role Assignment
-         * @description Pre-flight check for assigning a role to a node (Issue #926 Phase 3).
-         *
-         *     Returns port conflicts, hard coexistence conflicts, and soft warnings
-         *     without modifying any state. Use this before calling the assignment
-         *     endpoint to surface issues in the UI.
-         */
         get: operations["preflight_role_assignment_api_nodes__node_id__roles_preflight_get"];
         put?: never;
         post?: never;
@@ -4421,13 +3212,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node Service Order
-         * @description Return ordered service list for all roles on a node (Issue #926 Phase 3).
-         *
-         *     Services are sorted by start_order ascending — the order Ansible/systemd
-         *     should bring them up.  Used by the provisioning UI and playbook executor.
-         */
         get: operations["get_node_service_order_api_nodes__node_id__service_order_get"];
         put?: never;
         post?: never;
@@ -4444,10 +3228,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Node Services
-         * @description List all services on a node.
-         */
         get: operations["list_node_services_api_nodes__node_id__services_get"];
         put?: never;
         post?: never;
@@ -4466,17 +3246,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Restart All Node Services
-         * @description Restart all services on a node in ordered sequence.
-         *
-         *     The SLM agent is always restarted last to ensure the node remains
-         *     manageable during the restart process. Other services are restarted
-         *     in alphabetical order. SLM services are deferred to a background
-         *     task so the HTTP response is sent before the backend restarts.
-         *
-         *     Related to Issue #725, #816.
-         */
         post: operations["restart_all_node_services_api_nodes__node_id__services_restart_all_post"];
         delete?: never;
         options?: never;
@@ -4493,13 +3262,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Scan Node Services
-         * @description Manually scan and refresh services on a node via Ansible.
-         *
-         *     This endpoint discovers all systemd services on the node using
-         *     ansible.builtin.service_facts and updates the database.
-         */
         post: operations["scan_node_services_api_nodes__node_id__services_scan_post"];
         delete?: never;
         options?: never;
@@ -4514,10 +3276,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Service Logs
-         * @description Get logs for a service on a node.
-         */
         get: operations["get_service_logs_api_nodes__node_id__services__service_name__logs_get"];
         put?: never;
         post?: never;
@@ -4536,17 +3294,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Restart Service
-         * @description Restart a service on a node.
-         *
-         *     For services that bind to specific ports, this will:
-         *     1. Stop the service
-         *     2. Kill any orphaned processes on the port
-         *     3. Start the service
-         *
-         *     This ensures orphaned processes don't block the service from starting.
-         */
         post: operations["restart_service_api_nodes__node_id__services__service_name__restart_post"];
         delete?: never;
         options?: never;
@@ -4563,10 +3310,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Start Service
-         * @description Start a service on a node.
-         */
         post: operations["start_service_api_nodes__node_id__services__service_name__start_post"];
         delete?: never;
         options?: never;
@@ -4583,10 +3326,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Stop Service
-         * @description Stop a service on a node.
-         */
         post: operations["stop_service_api_nodes__node_id__services__service_name__stop_post"];
         delete?: never;
         options?: never;
@@ -4603,13 +3342,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Sync Node Post Sync Plan
-         * @description Sync every ACTIVE role on a node and run ONE ordered post-sync plan (#17455).
-         *
-         *     A failed install/schema/build aborts the plan (no restarts, no role marked synced); a
-         *     failed restart is recorded and reported in ``actions[*].success`` without failing the sync.
-         */
         post: operations["sync_node_post_sync_plan_api_nodes__node_id__sync_post"];
         delete?: never;
         options?: never;
@@ -4624,18 +3356,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Node Tls Credentials
-         * @description List TLS credentials for a node.
-         */
         get: operations["list_node_tls_credentials_api_nodes__node_id__tls_credentials_get"];
         put?: never;
-        /**
-         * Create Tls Credential
-         * @description Create a TLS credential for a node.
-         *
-         *     Stores CA certificate, server certificate, and private key (encrypted).
-         */
         post: operations["create_tls_credential_api_nodes__node_id__tls_credentials_post"];
         delete?: never;
         options?: never;
@@ -4650,14 +3372,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node Update Policy
-         * @description Return the effective system update policy for a node (Issue #926 Phase 3).
-         *
-         *     Derives the most restrictive policy across all assigned roles:
-         *     manual > security > full.  The frontend uses this to warn operators
-         *     before triggering apt updates.
-         */
         get: operations["get_node_update_policy_api_nodes__node_id__update_policy_get"];
         put?: never;
         post?: never;
@@ -4674,18 +3388,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node Updates
-         * @description Get available updates for a node.
-         *
-         *     Includes code_update_available/code_status (#11964) computed via the
-         *     SAME is_code_update_available() helper the fleet update-summary badge
-         *     uses, so this live "Check for updates" scan can never disagree with
-         *     the badge shown on the node card. code_status is derived fresh via
-         *     _reported_code_status (#12428/#12571) instead of trusting the raw,
-         *     heartbeat-only node.code_status stamp, so an agentless node's frozen
-         *     stamp can't surface here either.
-         */
         get: operations["get_node_updates_api_nodes__node_id__updates_get"];
         put?: never;
         post?: never;
@@ -4704,10 +3406,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Apply Node Updates
-         * @description Apply updates to a node.
-         */
         post: operations["apply_node_updates_api_nodes__node_id__updates_apply_post"];
         delete?: never;
         options?: never;
@@ -4722,16 +3420,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Node Vnc Credentials
-         * @description List VNC credentials for a node.
-         */
         get: operations["list_node_vnc_credentials_api_nodes__node_id__vnc_credentials_get"];
         put?: never;
-        /**
-         * Create Vnc Credential
-         * @description Create a VNC credential for a node.
-         */
         post: operations["create_vnc_credential_api_nodes__node_id__vnc_credentials_post"];
         delete?: never;
         options?: never;
@@ -4746,10 +3436,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Service Conflicts
-         * @description Get all conflicts for a specific service.
-         */
         get: operations["get_service_conflicts_api_nodes__service_name__conflicts_get"];
         put?: never;
         post?: never;
@@ -4766,20 +3452,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Load Balancing Config
-         * @description Get NPU load balancing configuration.
-         *
-         *     Returns the current load balancing strategy and model affinity settings.
-         */
         get: operations["get_load_balancing_config_api_npu_load_balancing_get"];
         put?: never;
-        /**
-         * Update Load Balancing Config
-         * @description Update NPU load balancing configuration.
-         *
-         *     Sets the load balancing strategy and model affinity mappings.
-         */
         post: operations["update_load_balancing_config_api_npu_load_balancing_post"];
         delete?: never;
         options?: never;
@@ -4794,13 +3468,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Fleet Metrics
-         * @description Get aggregate performance metrics for all NPU workers.
-         *
-         *     Queries live health data from each NPU worker and returns
-         *     fleet-wide aggregated metrics (Issue #590).
-         */
         get: operations["get_fleet_metrics_api_npu_metrics_get"];
         put?: never;
         post?: never;
@@ -4817,13 +3484,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Npu Nodes
-         * @description List all nodes with NPU worker role.
-         *
-         *     Returns nodes that have the 'npu-worker' role assigned,
-         *     along with their NPU capabilities and status.
-         */
         get: operations["list_npu_nodes_api_npu_nodes_get"];
         put?: never;
         post?: never;
@@ -4842,12 +3502,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Assign Npu Role
-         * @description Assign the npu-worker role to a node.
-         *
-         *     This adds the npu-worker role and triggers capability detection.
-         */
         post: operations["assign_npu_role_api_npu_nodes__node_id__assign_role_post"];
         delete?: never;
         options?: never;
@@ -4862,15 +3516,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Worker Config
-         * @description Get worker-level configuration (priority, weight, models) (Issue #590).
-         */
         get: operations["get_worker_config_api_npu_nodes__node_id__config_get"];
-        /**
-         * Update Worker Config
-         * @description Update worker-level configuration (Issue #590).
-         */
         put: operations["update_worker_config_api_npu_nodes__node_id__config_put"];
         post?: never;
         delete?: never;
@@ -4888,13 +3534,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Trigger Npu Detection
-         * @description Trigger NPU capability detection for a node.
-         *
-         *     This queries the NPU worker service on the node to detect
-         *     available hardware, models, and capabilities.
-         */
         post: operations["trigger_npu_detection_api_npu_nodes__node_id__detect_post"];
         delete?: never;
         options?: never;
@@ -4909,10 +3548,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node Metrics
-         * @description Get live performance metrics for a specific NPU worker (Issue #590).
-         */
         get: operations["get_node_metrics_api_npu_nodes__node_id__metrics_get"];
         put?: never;
         post?: never;
@@ -4932,12 +3567,6 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /**
-         * Remove Npu Role
-         * @description Remove the npu-worker role from a node.
-         *
-         *     This removes the role and clears NPU-specific data.
-         */
         delete: operations["remove_npu_role_api_npu_nodes__node_id__role_delete"];
         options?: never;
         head?: never;
@@ -4951,12 +3580,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Npu Node Status
-         * @description Get NPU status for a specific node.
-         *
-         *     Returns detailed NPU capabilities, loaded models, and health status.
-         */
         get: operations["get_npu_node_status_api_npu_nodes__node_id__status_get"];
         put?: never;
         post?: never;
@@ -4973,12 +3596,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Fleet Services
-         * @description Get aggregated service status across all nodes.
-         *
-         *     Issue #850: Moved from /fleet/services to /orchestration/fleet/services.
-         */
         get: operations["get_fleet_services_api_orchestration_fleet_services_get"];
         put?: never;
         post?: never;
@@ -5001,15 +3618,6 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /**
-         * Update Fleet Service Category
-         * @description Update the category for a service across all nodes.
-         *
-         *     This is an admin override - manually categorize a service as
-         *     'autobot' or 'system' across all nodes that have it.
-         *
-         *     Issue #850: Moved from /fleet/services/{name}/category to /orchestration/fleet/services/{name}/category.
-         */
         patch: operations["update_fleet_service_category_api_orchestration_fleet_services__service_name__category_patch"];
         trace?: never;
     };
@@ -5022,10 +3630,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Orchestration Restart Fleet Service
-         * @description Restart a service on all nodes that have it: delegates to ``api.services`` (#18714).
-         */
         post: operations["orchestration_restart_fleet_service_api_orchestration_fleet_services__service_name__restart_post"];
         delete?: never;
         options?: never;
@@ -5042,13 +3646,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Orchestration Start Fleet Service
-         * @description Start a service on all nodes that have it: delegates to ``api.services`` (#18714).
-         *
-         *     The route dependencies (``FLEET_SERVICE_ACTION_ROUTE``) are the ones the canonical route
-         *     carries, so the unit-name validation (422) and the service-management gate come with it.
-         */
         post: operations["orchestration_start_fleet_service_api_orchestration_fleet_services__service_name__start_post"];
         delete?: never;
         options?: never;
@@ -5065,10 +3662,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Orchestration Stop Fleet Service
-         * @description Stop a service on all nodes: delegates to ``api.services`` (#18714).
-         */
         post: operations["orchestration_stop_fleet_service_api_orchestration_fleet_services__service_name__stop_post"];
         delete?: never;
         options?: never;
@@ -5085,15 +3678,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Restart All Services
-         * @description Restart all AutoBot services.
-         *
-         *     Performs a stop-all followed by start-all in the correct dependency order.
-         *     This provides intelligent service orchestration for the distributed fleet.
-         *
-         *     Use the 'exclude' parameter to skip specific services.
-         */
         post: operations["restart_all_services_api_orchestration_restart_all_post"];
         delete?: never;
         options?: never;
@@ -5108,12 +3692,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Registered Services
-         * @description List all registered AutoBot services.
-         *
-         *     Returns the service registry with default hosts/ports from SSOT configuration.
-         */
         get: operations["list_registered_services_api_orchestration_services_get"];
         put?: never;
         post?: never;
@@ -5130,10 +3708,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Service Definition
-         * @description Get definition for a specific AutoBot service.
-         */
         get: operations["get_service_definition_api_orchestration_services__service_name__get"];
         put?: never;
         post?: never;
@@ -5152,13 +3726,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Migrate Service
-         * @description Migrate an AutoBot service from one node to another.
-         *
-         *     This stops the service on the source node and starts it on the target node.
-         *     Useful for failover, load balancing, or maintenance scenarios.
-         */
         post: operations["migrate_service_api_orchestration_services__service_name__migrate_post"];
         delete?: never;
         options?: never;
@@ -5175,13 +3742,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Restart Service
-         * @description Restart an AutoBot service.
-         *
-         *     If node_id is not specified, restarts on the default host from SSOT configuration.
-         *     Falls back to direct systemctl for discovered services (#1025).
-         */
         post: operations["restart_service_api_orchestration_services__service_name__restart_post"];
         delete?: never;
         options?: never;
@@ -5198,14 +3758,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Start Service
-         * @description Start an AutoBot service.
-         *
-         *     If node_id is not specified, starts on the default host from SSOT configuration.
-         *     Services can be started on any enrolled node for portability.
-         *     Falls back to direct systemctl for discovered services (#1025).
-         */
         post: operations["start_service_api_orchestration_services__service_name__start_post"];
         delete?: never;
         options?: never;
@@ -5222,13 +3774,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Stop Service
-         * @description Stop an AutoBot service.
-         *
-         *     If node_id is not specified, stops on the default host from SSOT configuration.
-         *     Falls back to direct systemctl for discovered services (#1025).
-         */
         post: operations["stop_service_api_orchestration_services__service_name__stop_post"];
         delete?: never;
         options?: never;
@@ -5245,20 +3790,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Start All Services
-         * @description Start all AutoBot services in dependency order.
-         *
-         *     Starts services in the correct order to ensure dependencies are satisfied:
-         *     1. Redis (data layer)
-         *     2. Backend (API server)
-         *     3. Frontend (web UI)
-         *     4. AI Stack (LLM server)
-         *     5. NPU Worker (hardware acceleration)
-         *     6. Browser (automation service)
-         *
-         *     Use the 'exclude' parameter to skip specific services.
-         */
         post: operations["start_all_services_api_orchestration_start_all_post"];
         delete?: never;
         options?: never;
@@ -5273,12 +3804,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Fleet Status
-         * @description Get health status of all AutoBot services across the fleet.
-         *
-         *     This checks all registered services and reports their current health.
-         */
         get: operations["get_fleet_status_api_orchestration_status_get"];
         put?: never;
         post?: never;
@@ -5297,20 +3822,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Stop All Services
-         * @description Stop all AutoBot services in reverse dependency order.
-         *
-         *     Stops services in reverse order to ensure clean shutdown:
-         *     1. Browser (automation service)
-         *     2. NPU Worker (hardware acceleration)
-         *     3. AI Stack (LLM server)
-         *     4. Frontend (web UI)
-         *     5. Backend (API server)
-         *     6. Redis (data layer) - last to preserve data
-         *
-         *     Use the 'exclude' parameter to skip specific services.
-         */
         post: operations["stop_all_services_api_orchestration_stop_all_post"];
         delete?: never;
         options?: never;
@@ -5325,16 +3836,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Alert Rules
-         * @description Get all alert rules.
-         */
         get: operations["get_alert_rules_api_performance_alerts_rules_get"];
         put?: never;
-        /**
-         * Create Alert Rule
-         * @description Create a new alert rule.
-         */
         post: operations["create_alert_rule_api_performance_alerts_rules_post"];
         delete?: never;
         options?: never;
@@ -5350,16 +3853,8 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /**
-         * Update Alert Rule
-         * @description Update an existing alert rule.
-         */
         put: operations["update_alert_rule_api_performance_alerts_rules__rule_id__put"];
         post?: never;
-        /**
-         * Delete Alert Rule
-         * @description Delete an alert rule.
-         */
         delete: operations["delete_alert_rule_api_performance_alerts_rules__rule_id__delete"];
         options?: never;
         head?: never;
@@ -5373,10 +3868,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node Metrics
-         * @description Get performance metrics for a specific node.
-         */
         get: operations["get_node_metrics_api_performance_metrics_node__node_id__get"];
         put?: never;
         post?: never;
@@ -5393,16 +3884,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Prometheus Metrics
-         * @description Export metrics in Prometheus text format.
-         *
-         *     #14362: the trace-duration histogram is a SQL-side aggregate over the
-         *     full window (no row LIMIT — `_count`/`_sum` are exact totals, not a
-         *     sample), plus a short TTL cache so a scrape inside the TTL skips both
-         *     queries entirely. #14361: no per-request label is emitted — see
-         *     `_generate_prometheus_metrics`.
-         */
         get: operations["get_prometheus_metrics_api_performance_metrics_prometheus_get"];
         put?: never;
         post?: never;
@@ -5419,10 +3900,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Performance Overview
-         * @description Get performance overview with aggregated metrics.
-         */
         get: operations["get_performance_overview_api_performance_overview_get"];
         put?: never;
         post?: never;
@@ -5439,16 +3916,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Slos
-         * @description Get all SLO definitions with current compliance.
-         */
         get: operations["get_slos_api_performance_slos_get"];
         put?: never;
-        /**
-         * Create Slo
-         * @description Create a new SLO definition.
-         */
         post: operations["create_slo_api_performance_slos_post"];
         delete?: never;
         options?: never;
@@ -5466,10 +3935,6 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /**
-         * Delete Slo
-         * @description Delete an SLO definition.
-         */
         delete: operations["delete_slo_api_performance_slos__slo_id__delete"];
         options?: never;
         head?: never;
@@ -5483,10 +3948,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Traces
-         * @description Get paginated list of traces with optional filters.
-         */
         get: operations["get_traces_api_performance_traces_get"];
         put?: never;
         post?: never;
@@ -5503,10 +3964,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Trace Detail
-         * @description Get detailed trace with all spans.
-         */
         get: operations["get_trace_detail_api_performance_traces__trace_id__get"];
         put?: never;
         post?: never;
@@ -5523,10 +3980,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Personality Active
-         * @description The active personality profile.
-         */
         get: operations["personality_active_api_personality_active_get"];
         put?: never;
         post?: never;
@@ -5543,16 +3996,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Personality List Profiles
-         * @description Forward the profile-listing request to the main backend personality service.
-         */
         get: operations["personality_list_profiles_api_personality_profiles_get"];
         put?: never;
-        /**
-         * Personality Create Profile
-         * @description Create a personality profile (admin).
-         */
         post: operations["personality_create_profile_api_personality_profiles_post"];
         delete?: never;
         options?: never;
@@ -5567,21 +4012,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Personality Get Profile
-         * @description Fetch one personality profile.
-         */
         get: operations["personality_get_profile_api_personality_profiles__profile_id__get"];
-        /**
-         * Personality Update Profile
-         * @description Update a personality profile (admin).
-         */
         put: operations["personality_update_profile_api_personality_profiles__profile_id__put"];
         post?: never;
-        /**
-         * Personality Delete Profile
-         * @description Delete a personality profile (admin).
-         */
         delete: operations["personality_delete_profile_api_personality_profiles__profile_id__delete"];
         options?: never;
         head?: never;
@@ -5597,10 +4030,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Personality Activate Profile
-         * @description Activate a personality profile (admin).
-         */
         post: operations["personality_activate_profile_api_personality_profiles__profile_id__activate_post"];
         delete?: never;
         options?: never;
@@ -5617,10 +4046,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Personality Reset Profile
-         * @description Reset a personality profile to its defaults (admin).
-         */
         post: operations["personality_reset_profile_api_personality_profiles__profile_id__reset_post"];
         delete?: never;
         options?: never;
@@ -5635,10 +4060,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Personality Status
-         * @description Personality enabled flag and active profile id.
-         */
         get: operations["personality_status_api_personality_status_get"];
         put?: never;
         post?: never;
@@ -5657,10 +4078,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Personality Toggle
-         * @description Enable or disable personality (admin).
-         */
         post: operations["personality_toggle_api_personality_toggle_post"];
         delete?: never;
         options?: never;
@@ -5675,24 +4092,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Rdp Credential
-         * @description Get an RDP credential by ID.
-         */
         get: operations["get_rdp_credential_api_rdp_credentials__credential_id__get"];
         put?: never;
         post?: never;
-        /**
-         * Delete Rdp Credential
-         * @description Delete an RDP credential.
-         */
         delete: operations["delete_rdp_credential_api_rdp_credentials__credential_id__delete"];
         options?: never;
         head?: never;
-        /**
-         * Update Rdp Credential
-         * @description Update an RDP credential.
-         */
         patch: operations["update_rdp_credential_api_rdp_credentials__credential_id__patch"];
         trace?: never;
     };
@@ -5703,10 +4108,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Rdp Endpoints
-         * @description List all RDP endpoints across the fleet.
-         */
         get: operations["list_rdp_endpoints_api_rdp_endpoints_get"];
         put?: never;
         post?: never;
@@ -5723,10 +4124,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Readiness Check
-         * @description Kubernetes-style readiness probe.
-         */
         get: operations["readiness_check_api_ready_get"];
         put?: never;
         post?: never;
@@ -5743,10 +4140,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Redis Status
-         * @description Return the current status of redis-stack-server.
-         */
         get: operations["get_redis_status_api_redis_service_status_get"];
         put?: never;
         post?: never;
@@ -5765,10 +4158,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Control Redis Service
-         * @description Start, stop, or restart redis-stack-server.
-         */
         post: operations["control_redis_service_api_redis_service__action__post"];
         delete?: never;
         options?: never;
@@ -5783,16 +4172,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Roles
-         * @description List all role definitions.
-         */
         get: operations["get_roles_api_roles_get"];
         put?: never;
-        /**
-         * Create Role
-         * @description Create a new role definition.
-         */
         post: operations["create_role_api_roles_post"];
         delete?: never;
         options?: never;
@@ -5807,12 +4188,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Definitions For Agents
-         * @description Get lightweight role definitions for agents.
-         *
-         *     No authentication required - agents use this to know what to detect.
-         */
         get: operations["get_definitions_for_agents_api_roles_definitions_get"];
         put?: never;
         post?: never;
@@ -5829,15 +4204,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Fleet Health
-         * @description Compute fleet health status based on required vs optional role availability.
-         *
-         *     Returns Critical if any required role has no active node,
-         *     Degraded if all required roles are up but optional roles are down,
-         *     Healthy if all required roles are active.
-         *     Issue #1129.
-         */
         get: operations["get_fleet_health_api_roles_fleet_health_get"];
         put?: never;
         post?: never;
@@ -5854,13 +4220,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Node Actions
-         * @description Return post-sync actions for a node based on its roles.
-         *
-         *     Issue #1243 — surfaces build, schema, install, and restart
-         *     actions in the per-node orchestration view.
-         */
         get: operations["get_node_actions_api_roles_node_actions__node_id__get"];
         put?: never;
         post?: never;
@@ -5879,13 +4238,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Execute Node Action
-         * @description Execute a post-sync action on a node via SSH.
-         *
-         *     Issue #1243 — one-click execution of build / schema / restart
-         *     actions from the per-node orchestration view.
-         */
         post: operations["execute_node_action_api_roles_node_actions__node_id__execute_post"];
         delete?: never;
         options?: never;
@@ -5900,10 +4252,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Role Owners Endpoint
-         * @description Return role -> node ids, and which roles may hold several (#1389, #19706).
-         */
         get: operations["get_role_owners_endpoint_api_roles_owners_get"];
         put?: never;
         post?: never;
@@ -5920,21 +4268,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Role By Name
-         * @description Get a specific role by name.
-         */
         get: operations["get_role_by_name_api_roles__role_name__get"];
-        /**
-         * Update Role
-         * @description Update a role definition.
-         */
         put: operations["update_role_api_roles__role_name__put"];
         post?: never;
-        /**
-         * Delete Role
-         * @description Delete a role definition.
-         */
         delete: operations["delete_role_api_roles__role_name__delete"];
         options?: never;
         head?: never;
@@ -5950,14 +4286,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Migrate Role
-         * @description Migrate a role to a target node by running its Ansible playbook.
-         *
-         *     Looks up the role's ansible_playbook, then executes it limited to
-         *     the target node. Returns execution output.
-         *     Issue #1129 Phase 4.
-         */
         post: operations["migrate_role_api_roles__role_name__migrate_post"];
         delete?: never;
         options?: never;
@@ -5972,16 +4300,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Secrets
-         * @description List all system secrets (values never returned).
-         */
         get: operations["list_secrets_api_secrets_get"];
         put?: never;
-        /**
-         * Create Secret
-         * @description Create a new system secret (admin only).
-         */
         post: operations["create_secret_api_secrets_post"];
         delete?: never;
         options?: never;
@@ -5998,15 +4318,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Apply Secret
-         * @description Propagate a stored secret to its dependent services (#11719).
-         *
-         *     Re-renders only the env-file template(s) of the roles that consume this
-         *     secret (see services.ansible_secrets._SECRET_TO_DEPENDENT_ROLES) and
-         *     restarts the affected systemd service(s), limited to the nodes hosting
-         *     those roles -- no full role redeploy required.
-         */
         post: operations["apply_secret_api_secrets_apply_post"];
         delete?: never;
         options?: never;
@@ -6021,17 +4332,73 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Dependent Roles Mapping
-         * @description Return the secret-key -> dependent-role mapping for apply-secrets (#11719).
-         *
-         *     Single source of truth is _SECRET_TO_DEPENDENT_ROLES in
-         *     services/ansible_secrets.py; the frontend uses this to decide whether to
-         *     show the "Apply to services" action for a given secret key.
-         */
         get: operations["get_dependent_roles_mapping_api_secrets_dependent_roles_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/secrets/migration/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_secret_migration_api_secrets_migration_proposals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/secrets/migration/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_secret_migration_api_secrets_migration_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/secrets/vault/rotation/abort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["abort_vault_rotation_api_secrets_vault_rotation_abort_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/secrets/vault/rotation/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["finish_vault_rotation_api_secrets_vault_rotation_finish_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6045,24 +4412,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Secret
-         * @description Get a system secret metadata (value never returned).
-         */
         get: operations["get_secret_api_secrets__key__get"];
-        /**
-         * Update Secret
-         * @description Update a system secret (admin only).
-         */
         put: operations["update_secret_api_secrets__key__put"];
         post?: never;
-        /**
-         * Delete Secret
-         * @description Delete a system secret (admin only).
-         *
-         *     Also deletes any imported vault copy (#10088 Task 6a) so a deleted
-         *     secret can never resurrect through the vault-fallback read path.
-         */
         delete: operations["delete_secret_api_secrets__key__delete"];
         options?: never;
         head?: never;
@@ -6076,14 +4428,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Secret Value
-         * @description Get a decrypted secret value (admin only, for fleet provisioning).
-         *
-         *     Legacy ``system_secrets`` first, unified System vault fallback (#10088
-         *     Task 6a) — a key imported by the vault migration and later pruned from
-         *     ``system_secrets`` stays reachable here.
-         */
         get: operations["get_secret_value_api_secrets__key__value_get"];
         put?: never;
         post?: never;
@@ -6100,10 +4444,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Audit Logs
-         * @description List audit logs with optional filtering.
-         */
         get: operations["list_audit_logs_api_security_audit_logs_get"];
         put?: never;
         post?: never;
@@ -6120,10 +4460,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Audit Log
-         * @description Get a specific audit log entry.
-         */
         get: operations["get_audit_log_api_security_audit_logs__log_id__get"];
         put?: never;
         post?: never;
@@ -6140,10 +4476,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Certificates
-         * @description List all fleet node certificates with expiry status.
-         */
         get: operations["list_certificates_api_security_certificates_get"];
         put?: never;
         post?: never;
@@ -6160,10 +4492,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Expiring Certificates
-         * @description List certificates expiring within the given number of days.
-         */
         get: operations["list_expiring_certificates_api_security_certificates_expiring_get"];
         put?: never;
         post?: never;
@@ -6182,10 +4510,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Report Certificate
-         * @description Record or update a node certificate (called by Ansible after deployment).
-         */
         post: operations["report_certificate_api_security_certificates_report_post"];
         delete?: never;
         options?: never;
@@ -6200,16 +4524,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Security Events
-         * @description List security events with filtering.
-         */
         get: operations["list_security_events_api_security_events_get"];
         put?: never;
-        /**
-         * Create Security Event
-         * @description Create a new security event.
-         */
         post: operations["create_security_event_api_security_events_post"];
         delete?: never;
         options?: never;
@@ -6224,10 +4540,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Threat Summary
-         * @description Get threat detection summary statistics.
-         */
         get: operations["get_threat_summary_api_security_events_summary_get"];
         put?: never;
         post?: never;
@@ -6244,10 +4556,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Security Event
-         * @description Get a specific security event.
-         */
         get: operations["get_security_event_api_security_events__event_id__get"];
         put?: never;
         post?: never;
@@ -6266,10 +4574,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Acknowledge Security Event
-         * @description Acknowledge a security event.
-         */
         post: operations["acknowledge_security_event_api_security_events__event_id__acknowledge_post"];
         delete?: never;
         options?: never;
@@ -6286,10 +4590,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Resolve Security Event
-         * @description Resolve a security event.
-         */
         post: operations["resolve_security_event_api_security_events__event_id__resolve_post"];
         delete?: never;
         options?: never;
@@ -6304,10 +4604,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Security Overview
-         * @description Get security dashboard overview metrics.
-         */
         get: operations["get_security_overview_api_security_overview_get"];
         put?: never;
         post?: never;
@@ -6324,16 +4620,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Security Policies
-         * @description List security policies.
-         */
         get: operations["list_security_policies_api_security_policies_get"];
         put?: never;
-        /**
-         * Create Security Policy
-         * @description Create a new security policy.
-         */
         post: operations["create_security_policy_api_security_policies_post"];
         delete?: never;
         options?: never;
@@ -6348,24 +4636,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Security Policy
-         * @description Get a specific security policy.
-         */
         get: operations["get_security_policy_api_security_policies__policy_id__get"];
         put?: never;
         post?: never;
-        /**
-         * Delete Security Policy
-         * @description Delete a security policy.
-         */
         delete: operations["delete_security_policy_api_security_policies__policy_id__delete"];
         options?: never;
         head?: never;
-        /**
-         * Update Security Policy
-         * @description Update a security policy.
-         */
         patch: operations["update_security_policy_api_security_policies__policy_id__patch"];
         trace?: never;
     };
@@ -6378,10 +4654,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Activate Security Policy
-         * @description Activate a security policy and enable enforcement.
-         */
         post: operations["activate_security_policy_api_security_policies__policy_id__activate_post"];
         delete?: never;
         options?: never;
@@ -6398,10 +4670,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Deactivate Security Policy
-         * @description Deactivate a security policy and disable enforcement.
-         */
         post: operations["deactivate_security_policy_api_security_policies__policy_id__deactivate_post"];
         delete?: never;
         options?: never;
@@ -6416,10 +4684,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Settings
-         * @description List all settings.
-         */
         get: operations["list_settings_api_settings_get"];
         put?: never;
         post?: never;
@@ -6436,23 +4700,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Llm Config
-         * @description Get current LLM configuration (admin only).
-         *
-         *     API keys are omitted from the response, never masked. Before #17826 a mask
-         *     round-tripped back as a value and overwrote every stored key on save; a
-         *     submitted mask is now refused with 422.
-         */
         get: operations["get_llm_config_api_settings_admin_llm_get"];
-        /**
-         * Save Llm Config
-         * @description Save LLM configuration (admin only).
-         *
-         *     A provider's ``api_key`` is write-only: send one to set or rotate it, send
-         *     none to leave the stored key untouched. Keys go to the unified-secrets vault
-         *     (#10503), or inline-encrypted while the vault is not configured.
-         */
         put: operations["save_llm_config_api_settings_admin_llm_put"];
         post?: never;
         delete?: never;
@@ -6470,10 +4718,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Apply Llm Config
-         * @description Push LLM config to fleet nodes via Ansible (admin only).
-         */
         post: operations["apply_llm_config_api_settings_admin_llm_apply_post"];
         delete?: never;
         options?: never;
@@ -6490,11 +4734,39 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Test Llm Connection
-         * @description Test LLM provider connection (admin only).
-         */
         post: operations["test_llm_connection_api_settings_admin_llm_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/admin/tts-worker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_tts_worker_config_api_settings_admin_tts_worker_get"];
+        put: operations["save_tts_worker_config_api_settings_admin_tts_worker_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/admin/tts-worker/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["apply_tts_worker_config_api_settings_admin_tts_worker_apply_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6508,15 +4780,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Time Config
-         * @description Get NTP and timezone configuration.
-         */
         get: operations["get_time_config_api_settings_time_config_get"];
-        /**
-         * Put Time Config
-         * @description Save NTP and timezone configuration (admin only).
-         */
         put: operations["put_time_config_api_settings_time_config_put"];
         post?: never;
         delete?: never;
@@ -6534,10 +4798,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Sync Time
-         * @description Trigger Ansible time_sync role on fleet nodes (admin only).
-         */
         post: operations["sync_time_api_settings_time_sync_post"];
         delete?: never;
         options?: never;
@@ -6552,25 +4812,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Setting
-         * @description Get a setting by key.
-         */
         get: operations["get_setting_api_settings__key__get"];
-        /**
-         * Update Setting
-         * @description Update a setting (admin only).
-         */
         put: operations["update_setting_api_settings__key__put"];
-        /**
-         * Create Setting
-         * @description Create a new setting (admin only).
-         */
         post: operations["create_setting_api_settings__key__post"];
-        /**
-         * Delete Setting
-         * @description Delete a setting (admin only).
-         */
         delete: operations["delete_setting_api_settings__key__delete"];
         options?: never;
         head?: never;
@@ -6586,10 +4830,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Complete Step
-         * @description Mark a wizard step as completed and advance to the next.
-         */
         post: operations["complete_step_api_setup_complete_step_post"];
         delete?: never;
         options?: never;
@@ -6606,12 +4846,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Provision Fleet
-         * @description Start fleet provisioning as a background task (#1384).
-         *
-         *     Returns immediately. Poll GET /provision-status for logs.
-         */
         post: operations["provision_fleet_api_setup_provision_fleet_post"];
         delete?: never;
         options?: never;
@@ -6626,13 +4860,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Provision Status
-         * @description Poll provisioning progress and log output (#1384).
-         *
-         *     Args:
-         *         since_line: Return lines from this index (incremental).
-         */
         get: operations["get_provision_status_api_setup_provision_status_get"];
         put?: never;
         post?: never;
@@ -6651,10 +4878,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Reset Wizard
-         * @description Reset the setup wizard to run again.
-         */
         post: operations["reset_wizard_api_setup_reset_post"];
         delete?: never;
         options?: never;
@@ -6671,10 +4894,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Skip Wizard
-         * @description Skip the setup wizard entirely (mark as completed).
-         */
         post: operations["skip_wizard_api_setup_skip_post"];
         delete?: never;
         options?: never;
@@ -6689,10 +4908,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Wizard Status
-         * @description Get the current setup wizard status.
-         */
         get: operations["get_wizard_status_api_setup_status_get"];
         put?: never;
         post?: never;
@@ -6709,10 +4924,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Validate Fleet
-         * @description Validate that all fleet nodes are healthy.
-         */
         get: operations["validate_fleet_api_setup_validate_get"];
         put?: never;
         post?: never;
@@ -6729,16 +4940,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Slm Users
-         * @description List SLM admin users with pagination and search.
-         */
         get: operations["list_slm_users_api_slm_users_get"];
         put?: never;
-        /**
-         * Create Slm User
-         * @description Create a new SLM admin user.
-         */
         post: operations["create_slm_user_api_slm_users_post"];
         delete?: never;
         options?: never;
@@ -6753,24 +4956,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Slm User
-         * @description Get SLM user by ID.
-         */
         get: operations["get_slm_user_api_slm_users__user_id__get"];
         put?: never;
         post?: never;
-        /**
-         * Delete Slm User
-         * @description Delete SLM user.
-         */
         delete: operations["delete_slm_user_api_slm_users__user_id__delete"];
         options?: never;
         head?: never;
-        /**
-         * Update Slm User
-         * @description Update SLM user.
-         */
         patch: operations["update_slm_user_api_slm_users__user_id__patch"];
         trace?: never;
     };
@@ -6783,10 +4974,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Change Slm User Password
-         * @description Reset an SLM user's password (admin action — no current password required).
-         */
         post: operations["change_slm_user_password_api_slm_users__user_id__change_password_post"];
         delete?: never;
         options?: never;
@@ -6801,16 +4988,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Providers
-         * @description List SSO providers.
-         */
         get: operations["list_providers_api_sso_providers_get"];
         put?: never;
-        /**
-         * Create Provider
-         * @description Create a new SSO provider.
-         */
         post: operations["create_provider_api_sso_providers_post"];
         delete?: never;
         options?: never;
@@ -6825,13 +5004,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Providers Health
-         * @description Return per-provider health summary (failed-auth counts + last-success).
-         *
-         *     Aggregates slm_node_audit_logs rows with category='sso', action='login' over the
-         *     past SSO_HEALTH_WINDOW_DAYS days. Guarded by SECURITY_MANAGE permission.
-         */
         get: operations["get_providers_health_api_sso_providers_health_get"];
         put?: never;
         post?: never;
@@ -6848,10 +5020,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Provider Template
-         * @description Get pre-filled endpoint template for a known SSO provider type.
-         */
         get: operations["get_provider_template_api_sso_providers_provider_templates__provider_type__get"];
         put?: never;
         post?: never;
@@ -6868,24 +5036,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Provider
-         * @description Get SSO provider by ID.
-         */
         get: operations["get_provider_api_sso_providers__provider_id__get"];
         put?: never;
         post?: never;
-        /**
-         * Delete Provider
-         * @description Delete SSO provider.
-         */
         delete: operations["delete_provider_api_sso_providers__provider_id__delete"];
         options?: never;
         head?: never;
-        /**
-         * Update Provider
-         * @description Update SSO provider.
-         */
         patch: operations["update_provider_api_sso_providers__provider_id__patch"];
         trace?: never;
     };
@@ -6898,12 +5054,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Rotate Secret Kek
-         * @description Rotate the wrapping KEK for a provider secret (rewrap DEKs, plaintext unchanged).
-         *
-         *     Use this for periodic key-hygiene cycles after rotating AUTOBOT_SECRETS_ROOT_KEY.
-         */
         post: operations["rotate_secret_kek_api_sso_providers__provider_id__rotate_kek_post"];
         delete?: never;
         options?: never;
@@ -6920,12 +5070,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Rotate Secret Value
-         * @description Re-seal a provider secret with a new plaintext value (operator-initiated rotation).
-         *
-         *     Use this when the client secret has been rotated at the IdP.
-         */
         post: operations["rotate_secret_value_api_sso_providers__provider_id__rotate_value_post"];
         delete?: never;
         options?: never;
@@ -6940,10 +5084,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Test Provider
-         * @description Test SSO provider connection.
-         */
         get: operations["test_provider_api_sso_providers__provider_id__test_get"];
         put?: never;
         post?: never;
@@ -6960,16 +5100,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Backups
-         * @description List all backups with optional filters.
-         */
         get: operations["list_backups_api_stateful_backups_get"];
         put?: never;
-        /**
-         * Create Backup
-         * @description Create a new backup for a node's service.
-         */
         post: operations["create_backup_api_stateful_backups_post"];
         delete?: never;
         options?: never;
@@ -6984,21 +5116,9 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Backup
-         * @description Get a backup by ID.
-         */
         get: operations["get_backup_api_stateful_backups__backup_id__get"];
         put?: never;
         post?: never;
-        /**
-         * Delete Backup
-         * @description Delete a backup and its stored file (#13307).
-         *
-         *     There was no delete route at all before this, so nothing in the system could
-         *     reclaim space and retention was unimplementable — while the destination sat
-         *     on the root filesystem.
-         */
         delete: operations["delete_backup_api_stateful_backups__backup_id__delete"];
         options?: never;
         head?: never;
@@ -7014,10 +5134,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Restore Backup
-         * @description Restore a backup to its original node.
-         */
         post: operations["restore_backup_api_stateful_backups__backup_id__restore_post"];
         delete?: never;
         options?: never;
@@ -7032,16 +5148,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Replications
-         * @description List all replications with optional filters.
-         */
         get: operations["list_replications_api_stateful_replications_get"];
         put?: never;
-        /**
-         * Start Replication
-         * @description Start a new replication between nodes.
-         */
         post: operations["start_replication_api_stateful_replications_post"];
         delete?: never;
         options?: never;
@@ -7056,10 +5164,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Replication
-         * @description Get a replication by ID.
-         */
         get: operations["get_replication_api_stateful_replications__replication_id__get"];
         put?: never;
         post?: never;
@@ -7078,13 +5182,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Promote Replica
-         * @description Promote a replica to primary (Issue #726 Phase 4).
-         *
-         *     This uses Ansible to properly promote the replica node to primary,
-         *     removing the REPLICAOF configuration and making it a standalone master.
-         */
         post: operations["promote_replica_api_stateful_replications__replication_id__promote_post"];
         delete?: never;
         options?: never;
@@ -7101,12 +5198,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Stop Replication
-         * @description Stop replication without promotion (Issue #726 Phase 4).
-         *
-         *     Stops the replication link but does not promote the replica to primary.
-         */
         post: operations["stop_replication_api_stateful_replications__replication_id__stop_post"];
         delete?: never;
         options?: never;
@@ -7123,15 +5214,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Verify Replication Sync
-         * @description Verify data sync between source and target nodes (Issue #726 Phase 4).
-         *
-         *     Performs keyspace analysis to compare:
-         *     - Key counts between source and target
-         *     - Replication lag in bytes
-         *     - Master link status
-         */
         post: operations["verify_replication_sync_api_stateful_replications__replication_id__verify_sync_post"];
         delete?: never;
         options?: never;
@@ -7146,10 +5228,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Secrets Backup Status
-         * @description Facts about one backup: its status, type, completion time and on-disk integrity.
-         */
         get: operations["get_secrets_backup_status_api_stateful_secrets_backups__backup_id__get"];
         put?: never;
         post?: never;
@@ -7168,10 +5246,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Verify Data
-         * @description Verify data integrity for a service on a node.
-         */
         post: operations["verify_data_api_stateful_verify_post"];
         delete?: never;
         options?: never;
@@ -7188,12 +5262,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Bulk Renew Expiring Certificates
-         * @description Bulk renew certificates expiring within the specified days.
-         *
-         *     This is useful for automated certificate lifecycle management.
-         */
         post: operations["bulk_renew_expiring_certificates_api_tls_bulk_renew_post"];
         delete?: never;
         options?: never;
@@ -7208,24 +5276,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Tls Credential
-         * @description Get a TLS credential (without private key).
-         */
         get: operations["get_tls_credential_api_tls_credentials__credential_id__get"];
         put?: never;
         post?: never;
-        /**
-         * Delete Tls Credential
-         * @description Delete a TLS credential.
-         */
         delete: operations["delete_tls_credential_api_tls_credentials__credential_id__delete"];
         options?: never;
         head?: never;
-        /**
-         * Update Tls Credential
-         * @description Update a TLS credential.
-         */
         patch: operations["update_tls_credential_api_tls_credentials__credential_id__patch"];
         trace?: never;
     };
@@ -7236,10 +5292,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Ca Certificate
-         * @description Get CA certificate (PEM format) for deployment.
-         */
         get: operations["get_ca_certificate_api_tls_credentials__credential_id__ca_cert_get"];
         put?: never;
         post?: never;
@@ -7258,15 +5310,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Renew Tls Certificate
-         * @description Renew a TLS certificate.
-         *
-         *     Generates a new certificate with the same CN and extended validity.
-         *     The old certificate is kept as backup until the new one is confirmed working.
-         *
-         *     If deploy=true, the new certificate will be deployed to the node via Ansible.
-         */
         post: operations["renew_tls_certificate_api_tls_credentials__credential_id__renew_post"];
         delete?: never;
         options?: never;
@@ -7283,17 +5326,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Rotate Tls Certificate
-         * @description Rotate a TLS certificate (full key rotation).
-         *
-         *     Generates a completely new certificate with new keys. This is more secure
-         *     than renewal as it uses fresh cryptographic material.
-         *
-         *     If deploy=true (default), the new certificate will be deployed to the node.
-         *     If deactivate_old=true (default), the old certificate will be deactivated
-         *     after successful deployment.
-         */
         post: operations["rotate_tls_certificate_api_tls_credentials__credential_id__rotate_post"];
         delete?: never;
         options?: never;
@@ -7308,10 +5340,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Server Certificate
-         * @description Get server certificate (PEM format) for deployment.
-         */
         get: operations["get_server_certificate_api_tls_credentials__credential_id__server_cert_get"];
         put?: never;
         post?: never;
@@ -7328,12 +5356,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Server Key
-         * @description Get server private key (PEM format) for deployment.
-         *
-         *     WARNING: This endpoint returns sensitive data. Use with care.
-         */
         get: operations["get_server_key_api_tls_credentials__credential_id__server_key_get"];
         put?: never;
         post?: never;
@@ -7352,17 +5374,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Enable Tls On Services
-         * @description Enable TLS/HTTPS on AutoBot services.
-         *
-         *     This endpoint orchestrates the full TLS enablement workflow:
-         *     1. (Optional) Deploy TLS certificates to target nodes
-         *     2. Run the enable-tls.yml Ansible playbook
-         *     3. Restart affected services with TLS enabled
-         *
-         *     Issue #164: Full TLS deployment via SLM.
-         */
         post: operations["enable_tls_on_services_api_tls_enable_post"];
         delete?: never;
         options?: never;
@@ -7377,10 +5388,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Tls Endpoints
-         * @description List all TLS endpoints across the fleet.
-         */
         get: operations["list_tls_endpoints_api_tls_endpoints_get"];
         put?: never;
         post?: never;
@@ -7397,10 +5404,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Expiring Certificates
-         * @description List certificates expiring within the specified days.
-         */
         get: operations["list_expiring_certificates_api_tls_expiring_get"];
         put?: never;
         post?: never;
@@ -7419,13 +5422,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Apply Updates
-         * @description Apply updates to a node.
-         *
-         *     Creates an update job that runs in the background. Use the job_id
-         *     to poll for status via GET /updates/jobs/{job_id}.
-         */
         post: operations["apply_updates_api_updates_apply_post"];
         delete?: never;
         options?: never;
@@ -7442,10 +5438,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Apply All Updates
-         * @description Apply all available updates on a node.
-         */
         post: operations["apply_all_updates_api_updates_apply_all_post"];
         delete?: never;
         options?: never;
@@ -7460,10 +5452,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Check Updates
-         * @description Check for available updates.
-         */
         get: operations["check_updates_api_updates_check_get"];
         put?: never;
         post?: never;
@@ -7482,10 +5470,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Discover Updates
-         * @description Trigger package discovery on fleet nodes.
-         */
         post: operations["discover_updates_api_updates_discover_post"];
         delete?: never;
         options?: never;
@@ -7500,10 +5484,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Discover Status
-         * @description Poll status of an update discovery job.
-         */
         get: operations["get_discover_status_api_updates_discover__job_id__get"];
         put?: never;
         post?: never;
@@ -7520,10 +5500,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Fleet Update Summary
-         * @description Get update summary for all fleet nodes (#682).
-         */
         get: operations["get_fleet_update_summary_api_updates_fleet_summary_get"];
         put?: never;
         post?: never;
@@ -7540,10 +5516,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Jobs
-         * @description List update jobs with optional filters.
-         */
         get: operations["list_jobs_api_updates_jobs_get"];
         put?: never;
         post?: never;
@@ -7560,12 +5532,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Job Status
-         * @description Get status of an update job.
-         *
-         *     Use this endpoint to poll for job progress and completion.
-         */
         get: operations["get_job_status_api_updates_jobs__job_id__get"];
         put?: never;
         post?: never;
@@ -7584,10 +5550,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Cancel Job
-         * @description Cancel a running update job.
-         */
         post: operations["cancel_job_api_updates_jobs__job_id__cancel_post"];
         delete?: never;
         options?: never;
@@ -7602,10 +5564,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Packages
-         * @description List discovered upgradable packages.
-         */
         get: operations["list_packages_api_updates_packages_get"];
         put?: never;
         post?: never;
@@ -7622,10 +5580,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Update Summary
-         * @description Lightweight summary for sidebar badge polling.
-         */
         get: operations["get_update_summary_api_updates_summary_get"];
         put?: never;
         post?: never;
@@ -7642,24 +5596,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Vnc Credential
-         * @description Get a VNC credential by ID (excludes password).
-         */
         get: operations["get_vnc_credential_api_vnc_credentials__credential_id__get"];
         put?: never;
         post?: never;
-        /**
-         * Delete Vnc Credential
-         * @description Delete a VNC credential.
-         */
         delete: operations["delete_vnc_credential_api_vnc_credentials__credential_id__delete"];
         options?: never;
         head?: never;
-        /**
-         * Update Vnc Credential
-         * @description Update a VNC credential.
-         */
         patch: operations["update_vnc_credential_api_vnc_credentials__credential_id__patch"];
         trace?: never;
     };
@@ -7672,10 +5614,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Get Vnc Connection Info
-         * @description Get VNC connection info with a short-lived token for password retrieval.
-         */
         post: operations["get_vnc_connection_info_api_vnc_credentials__credential_id__connect_post"];
         delete?: never;
         options?: never;
@@ -7690,10 +5628,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Vnc Endpoints
-         * @description List all VNC endpoints across the fleet.
-         */
         get: operations["list_vnc_endpoints_api_vnc_endpoints_get"];
         put?: never;
         post?: never;
@@ -7712,10 +5646,6 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Exchange Connection Token
-         * @description Exchange a connection token for the VNC password (one-time use).
-         */
         post: operations["exchange_connection_token_api_vnc_exchange_token_post"];
         delete?: never;
         options?: never;
@@ -7730,10 +5660,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Voice List Voices
-         * @description List the voices available for personality voice assignment.
-         */
         get: operations["voice_list_voices_api_voice_voices_get"];
         put?: never;
         post?: never;
@@ -7750,16 +5676,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Scim List Groups
-         * @description GET /scim/v2/Groups — list AutoBot RBAC roles as SCIM groups.
-         */
         get: operations["scim_list_groups_scim_v2_Groups_get"];
         put?: never;
-        /**
-         * Scim Create Group
-         * @description POST /scim/v2/Groups — map a SCIM group push to an AutoBot RBAC role.
-         */
         post: operations["scim_create_group_scim_v2_Groups_post"];
         delete?: never;
         options?: never;
@@ -7774,24 +5692,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Scim Get Group
-         * @description GET /scim/v2/Groups/{id} — fetch a SCIM group (mapped to an RBAC role).
-         */
         get: operations["scim_get_group_scim_v2_Groups__group_id__get"];
-        /**
-         * Scim Replace Group
-         * @description PUT /scim/v2/Groups/{id} — replace group membership (assign/revoke role).
-         */
         put: operations["scim_replace_group_scim_v2_Groups__group_id__put"];
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /**
-         * Scim Patch Group
-         * @description PATCH /scim/v2/Groups/{id} — partial membership update.
-         */
         patch: operations["scim_patch_group_scim_v2_Groups__group_id__patch"];
         trace?: never;
     };
@@ -7802,16 +5708,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Scim List Users
-         * @description GET /scim/v2/Users?filter=userName eq "x" — list or search users.
-         */
         get: operations["scim_list_users_scim_v2_Users_get"];
         put?: never;
-        /**
-         * Scim Create User
-         * @description POST /scim/v2/Users — provision a new user from an IdP push.
-         */
         post: operations["scim_create_user_scim_v2_Users_post"];
         delete?: never;
         options?: never;
@@ -7826,30 +5724,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Scim Get User
-         * @description GET /scim/v2/Users/{id} — fetch a single SCIM user.
-         */
         get: operations["scim_get_user_scim_v2_Users__user_id__get"];
-        /**
-         * Scim Replace User
-         * @description PUT /scim/v2/Users/{id} — full replace (update profile + active flag).
-         */
         put: operations["scim_replace_user_scim_v2_Users__user_id__put"];
         post?: never;
-        /**
-         * Scim Delete User
-         * @description DELETE /scim/v2/Users/{id} — deactivate/soft-delete a user.
-         *
-         *     A soft-deleted user is found again, so a delete answered 503 can be repeated (#20443).
-         */
         delete: operations["scim_delete_user_scim_v2_Users__user_id__delete"];
         options?: never;
         head?: never;
-        /**
-         * Scim Patch User
-         * @description PATCH /scim/v2/Users/{id} — partial update; active:false = deprovisioning.
-         */
         patch: operations["scim_patch_user_scim_v2_Users__user_id__patch"];
         trace?: never;
     };
@@ -7857,10 +5737,7 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /**
-         * APIKeyCreate
-         * @description Request to create a new API key.
-         */
+        /** APIKeyCreate */
         APIKeyCreate: {
             /** Description */
             description?: string | null;
@@ -7873,10 +5750,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * APIKeyCreateResponse
-         * @description Response when creating an API key (includes plaintext key).
-         */
+        /** APIKeyCreateResponse */
         APIKeyCreateResponse: {
             /**
              * Created At
@@ -7901,10 +5775,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * APIKeyListResponse
-         * @description Response containing list of API keys.
-         */
+        /** APIKeyListResponse */
         APIKeyListResponse: {
             /** Keys */
             keys: components["schemas"]["APIKeyResponse"][];
@@ -7913,10 +5784,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * APIKeyResponse
-         * @description Response for API key information (no plaintext key).
-         */
+        /** APIKeyResponse */
         APIKeyResponse: {
             /**
              * Created At
@@ -7950,10 +5818,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * APIKeyUpdate
-         * @description Request to update an API key.
-         */
+        /** APIKeyUpdate */
         APIKeyUpdate: {
             /** Description */
             description?: string | null;
@@ -7962,10 +5827,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * APIScopesResponse
-         * @description Response containing available API scopes.
-         */
+        /** APIScopesResponse */
         APIScopesResponse: {
             /** Scopes */
             scopes: {
@@ -7974,10 +5836,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ActionResponse
-         * @description Generic action response.
-         */
+        /** ActionResponse */
         ActionResponse: {
             /** Action */
             action: string;
@@ -7990,10 +5849,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ActiveProviderResponse
-         * @description One entry of the login page's active-provider list.
-         */
+        /** ActiveProviderResponse */
         ActiveProviderResponse: {
             /** Id */
             id: string;
@@ -8035,10 +5891,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AgentCreateRequest
-         * @description Request to create an agent.
-         */
+        /** AgentCreateRequest */
         AgentCreateRequest: {
             /** Agent Id */
             agent_id: string;
@@ -8079,10 +5932,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AgentLLMConfig
-         * @description LLM configuration for an agent (excludes API key).
-         */
+        /** AgentLLMConfig */
         AgentLLMConfig: {
             /** Llm Endpoint */
             llm_endpoint?: string | null;
@@ -8105,10 +5955,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AgentListResponse
-         * @description List of agents.
-         */
+        /** AgentListResponse */
         AgentListResponse: {
             /** Agents */
             agents: components["schemas"]["AgentResponse"][];
@@ -8117,10 +5964,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AgentResponse
-         * @description Agent response with LLM config (the LLM fields are AgentLLMConfig's, #19730).
-         */
+        /** AgentResponse */
         AgentResponse: {
             /** Agent Id */
             agent_id: string;
@@ -8171,10 +6015,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AgentUpdateRequest
-         * @description Request to update an agent.
-         */
+        /** AgentUpdateRequest */
         AgentUpdateRequest: {
             /** Description */
             description?: string | null;
@@ -8201,10 +6042,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AlertItem
-         * @description Single alert item.
-         */
+        /** AlertItem */
         AlertItem: {
             /**
              * Acknowledged
@@ -8231,10 +6069,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AlertRuleCreateRequest
-         * @description Alert rule creation request.
-         */
+        /** AlertRuleCreateRequest */
         AlertRuleCreateRequest: {
             /** Condition */
             condition: string;
@@ -8268,10 +6103,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AlertRuleModel
-         * @description Alert rule model.
-         */
+        /** AlertRuleModel */
         AlertRuleModel: {
             /** Condition */
             condition: string;
@@ -8310,10 +6142,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AlertRuleUpdateRequest
-         * @description Alert rule update request.
-         */
+        /** AlertRuleUpdateRequest */
         AlertRuleUpdateRequest: {
             /** Condition */
             condition?: string | null;
@@ -8338,10 +6167,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AlertThresholdConfig
-         * @description Alert threshold configuration.
-         */
+        /** AlertThresholdConfig */
         AlertThresholdConfig: {
             /** Critical Threshold */
             critical_threshold: number;
@@ -8352,10 +6178,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AlertThresholdResponse
-         * @description Alert threshold response.
-         */
+        /** AlertThresholdResponse */
         AlertThresholdResponse: {
             /** Critical Threshold */
             critical_threshold: number;
@@ -8371,10 +6194,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AlertsResponse
-         * @description Alerts aggregation response.
-         */
+        /** AlertsResponse */
         AlertsResponse: {
             /** Alerts */
             alerts: components["schemas"]["AlertItem"][];
@@ -8389,10 +6209,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AppLogEntry
-         * @description A single parsed line from an on-node application log file (Issue #11302).
-         */
+        /** AppLogEntry */
         AppLogEntry: {
             /** Line Number */
             line_number: number;
@@ -8405,10 +6222,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AppLogsResponse
-         * @description Paginated application-log query response (Issue #11302).
-         */
+        /** AppLogsResponse */
         AppLogsResponse: {
             /** Entries */
             entries: components["schemas"]["AppLogEntry"][];
@@ -8425,20 +6239,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ApplySecretsRequest
-         * @description Request to propagate a stored secret to its dependent services (#11719).
-         */
+        /** ApplySecretsRequest */
         ApplySecretsRequest: {
             /** Key */
             key: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ApplySecretsResponse
-         * @description Result of propagating a secret to its dependent services (#11719).
-         */
+        /** ApplySecretsResponse */
         ApplySecretsResponse: {
             /** Dependent Roles */
             dependent_roles: string[];
@@ -8455,10 +6263,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AuditLogListResponse
-         * @description Paginated audit log listing.
-         */
+        /** AuditLogListResponse */
         AuditLogListResponse: {
             /** Logs */
             logs: components["schemas"]["AuditLogResponse"][];
@@ -8477,10 +6282,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AuditLogResponse
-         * @description Audit log entry response.
-         */
+        /** AuditLogResponse */
         AuditLogResponse: {
             /** Action */
             action: string;
@@ -8528,10 +6330,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AutobotTeamCreate
-         * @description Schema for creating a team.
-         */
+        /** AutobotTeamCreate */
         AutobotTeamCreate: {
             /** Description */
             description?: string | null;
@@ -8542,10 +6341,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AutobotTeamListResponse
-         * @description Schema for paginated team list response.
-         */
+        /** AutobotTeamListResponse */
         AutobotTeamListResponse: {
             /** Limit */
             limit: number;
@@ -8558,10 +6354,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AutobotTeamResponse
-         * @description Schema for team response.
-         */
+        /** AutobotTeamResponse */
         AutobotTeamResponse: {
             /** Created At */
             created_at: string;
@@ -8581,10 +6374,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * AutobotTeamUpdate
-         * @description Schema for updating a team.
-         */
+        /** AutobotTeamUpdate */
         AutobotTeamUpdate: {
             /** Description */
             description?: string | null;
@@ -8593,24 +6383,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * BackupCodesResponse
-         * @description Response containing backup codes.
-         */
+        /** BackupCodesResponse */
         BackupCodesResponse: {
             /** Backup Codes */
             backup_codes: string[];
         } & {
             [key: string]: unknown;
         };
-        /**
-         * BackupCreate
-         * @description Backup request.
-         *
-         *     #13578: ``service_type`` is the enum, not a bare string, so FastAPI rejects
-         *     an unknown engine with 422 *before* ``_run_backup`` writes a ``Backup`` row
-         *     that would otherwise sit there as a FAILED record for a typo.
-         */
+        /** BackupCreate */
         BackupCreate: {
             /** Node Id */
             node_id: string;
@@ -8619,10 +6399,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * BackupListResponse
-         * @description Paginated backup list.
-         */
+        /** BackupListResponse */
         BackupListResponse: {
             /** Backups */
             backups: components["schemas"]["BackupResponse"][];
@@ -8631,10 +6408,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * BackupResponse
-         * @description Backup response; ``restorable`` tells the GUI where to offer Restore (#19455).
-         */
+        /** BackupResponse */
         BackupResponse: {
             /** Backup Id */
             backup_id: string;
@@ -8668,10 +6442,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * BackupRestoreResponse
-         * @description Backup restore response.
-         */
+        /** BackupRestoreResponse */
         BackupRestoreResponse: {
             /** Job Id */
             job_id?: string | null;
@@ -8684,26 +6455,10 @@ export interface components {
         };
         /**
          * BackupServiceType
-         * @description Data service a backup, replication or verification targets (#13578).
-         *
-         *     ``service_type`` was the outlier among the eight sibling enums in this
-         *     module: a bare ``String(32)`` with no constraint anywhere. The cost landed
-         *     the moment a second engine arrived — the dispatch table in
-         *     ``api/stateful.py`` had to accept two spellings of the same engine, and an
-         *     unknown value was not rejected at the API boundary at all. It reached
-         *     ``_run_backup``, wrote a ``Backup`` row, and only then failed, leaving a
-         *     ``BackupStatus.FAILED`` row for a typo that is indistinguishable from one
-         *     for a real failure.
-         *
-         *     The column stays a string at rest (#13578: existing rows keep working);
-         *     this enum is the boundary that decides what may enter.
          * @enum {string}
          */
         BackupServiceType: "redis" | "postgres" | "secrets";
-        /**
-         * BlueGreenActionResponse
-         * @description Blue-green action response.
-         */
+        /** BlueGreenActionResponse */
         BlueGreenActionResponse: {
             /** Action */
             action: string;
@@ -8718,31 +6473,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * BlueGreenCreate
-         * @description Blue-green deployment creation request.
-         */
+        /** BlueGreenCreate */
         BlueGreenCreate: {
             /**
              * Auto Rollback
              * @default true
              */
             auto_rollback: boolean;
-            /**
-             * Blue Node Id
-             * @description Source node (current production)
-             */
+            /** Blue Node Id */
             blue_node_id: string;
             /**
              * Deployment Type
-             * @description upgrade, migration, or failover
              * @default upgrade
              */
             deployment_type: string;
-            /**
-             * Green Node Id
-             * @description Target node (will receive roles)
-             */
+            /** Green Node Id */
             green_node_id: string;
             /**
              * Health Check Interval
@@ -8758,13 +6503,11 @@ export interface components {
             health_check_url?: string | null;
             /**
              * Health Failure Threshold
-             * @description Consecutive health failures before rollback
              * @default 3
              */
             health_failure_threshold: number;
             /**
              * Post Deploy Monitor Duration
-             * @description Seconds to monitor after deployment (0=disabled)
              * @default 1800
              */
             post_deploy_monitor_duration: number;
@@ -8773,18 +6516,12 @@ export interface components {
              * @default true
              */
             purge_on_complete: boolean;
-            /**
-             * Roles
-             * @description Roles to migrate from blue to green
-             */
+            /** Roles */
             roles: string[];
         } & {
             [key: string]: unknown;
         };
-        /**
-         * BlueGreenListResponse
-         * @description Paginated blue-green deployment list.
-         */
+        /** BlueGreenListResponse */
         BlueGreenListResponse: {
             /** Deployments */
             deployments: components["schemas"]["BlueGreenResponse"][];
@@ -8797,10 +6534,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * BlueGreenResponse
-         * @description Blue-green deployment response.
-         */
+        /** BlueGreenResponse */
         BlueGreenResponse: {
             /** Auto Rollback */
             auto_rollback: boolean;
@@ -8922,10 +6656,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * BufferedEvent
-         * @description Single event from an agent's local buffer.
-         */
+        /** BufferedEvent */
         BufferedEvent: {
             /** Data */
             data: {
@@ -8940,23 +6671,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * BulkActionRequest
-         * @description Request for bulk service actions.
-         */
+        /** BulkActionRequest */
         BulkActionRequest: {
-            /**
-             * Exclude
-             * @description List of service names to exclude from the action.
-             */
+            /** Exclude */
             exclude?: string[];
         } & {
             [key: string]: unknown;
         };
-        /**
-         * BulkActionResponse
-         * @description Response for bulk service actions.
-         */
+        /** BulkActionResponse */
         BulkActionResponse: {
             /** Action */
             action: string;
@@ -8971,10 +6693,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CategoriesResponse
-         * @description Error categories response.
-         */
+        /** CategoriesResponse */
         CategoriesResponse: {
             /** Categories */
             categories: components["schemas"]["CategoryBreakdown"][];
@@ -8983,10 +6702,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CategoryBreakdown
-         * @description Error category breakdown.
-         */
+        /** CategoryBreakdown */
         CategoryBreakdown: {
             /** Category */
             category: string;
@@ -8997,10 +6713,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CertificateActionResponse
-         * @description Certificate action response.
-         */
+        /** CertificateActionResponse */
         CertificateActionResponse: {
             /** Action */
             action: string;
@@ -9013,10 +6726,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CertificateReport
-         * @description Incoming cert report from Ansible after deployment.
-         */
+        /** CertificateReport */
         CertificateReport: {
             /** Fingerprint */
             fingerprint?: string | null;
@@ -9035,10 +6745,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CertificateResponse
-         * @description Certificate status response.
-         */
+        /** CertificateResponse */
         CertificateResponse: {
             /** Cert Id */
             cert_id: string;
@@ -9079,10 +6786,7 @@ export interface components {
             acquired_at: string;
             /** Agent Id */
             agent_id: string;
-            /**
-             * Company Id
-             * @description Stamped at write time; null = install-wide or legacy
-             */
+            /** Company Id */
             company_id?: string | null;
             /** Expires At */
             expires_at: string;
@@ -9094,7 +6798,6 @@ export interface components {
             mode: string;
             /**
              * Renewals
-             * @description Explicit renewals since the claim was acquired
              * @default 0
              */
             renewals: number;
@@ -9114,10 +6817,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CleanupResponse
-         * @description Cleanup operation response.
-         */
+        /** CleanupResponse */
         CleanupResponse: {
             /** Deleted Count */
             deleted_count: number;
@@ -9128,10 +6828,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ClearResponse
-         * @description Clear operation response.
-         */
+        /** ClearResponse */
         ClearResponse: {
             /** Deleted Count */
             deleted_count: number;
@@ -9140,10 +6837,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CodeNotification
-         * @description Git commit notification from code-source.
-         */
+        /** CodeNotification */
         CodeNotification: {
             /**
              * Branch
@@ -9169,10 +6863,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CodeNotificationResponse
-         * @description Response to code notification.
-         */
+        /** CodeNotificationResponse */
         CodeNotificationResponse: {
             /** Commit */
             commit: string;
@@ -9188,10 +6879,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CodeSourceAssign
-         * @description Assign code-source to a node.
-         */
+        /** CodeSourceAssign */
         CodeSourceAssign: {
             /**
              * Branch
@@ -9208,10 +6896,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CodeSourceResponse
-         * @description Code source configuration response.
-         */
+        /** CodeSourceResponse */
         CodeSourceResponse: {
             /** Branch */
             branch: string;
@@ -9232,10 +6917,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CodeSyncRefreshResponse
-         * @description Response after manual refresh.
-         */
+        /** CodeSyncRefreshResponse */
         CodeSyncRefreshResponse: {
             /**
              * Has Update
@@ -9251,10 +6933,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CodeSyncStatusResponse
-         * @description Code sync status response.
-         */
+        /** CodeSyncStatusResponse */
         CodeSyncStatusResponse: {
             /**
              * Has Update
@@ -9279,6 +6958,10 @@ export interface components {
             process_divergence: {
                 [key: string]: string;
             };
+            /** Release Notes */
+            release_notes?: string | null;
+            /** Release Version */
+            release_version?: string | null;
             /** Self Update Detail */
             self_update_detail?: string | null;
             /**
@@ -9304,10 +6987,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CodeVersionNotification
-         * @description Code version notification from code-source agent (Issue #741).
-         */
+        /** CodeVersionNotification */
         CodeVersionNotification: {
             /** Branch */
             branch?: string | null;
@@ -9327,10 +7007,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * CodeVersionNotificationResponse
-         * @description Response to code version notification.
-         */
+        /** CodeVersionNotificationResponse */
         CodeVersionNotificationResponse: {
             /** Message */
             message: string;
@@ -9351,10 +7028,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ComponentBreakdown
-         * @description Errors by component/node.
-         */
+        /** ComponentBreakdown */
         ComponentBreakdown: {
             /** Count */
             count: number;
@@ -9367,10 +7041,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ComponentDriftModel
-         * @description One component's full-tree drift result.
-         */
+        /** ComponentDriftModel */
         ComponentDriftModel: {
             /** Compared */
             compared: number;
@@ -9392,10 +7063,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ComponentSyncJobStatus
-         * @description Status of an async component-resolve job (#11303).
-         */
+        /** ComponentSyncJobStatus */
         ComponentSyncJobStatus: {
             /** Completed At */
             completed_at?: string | null;
@@ -9424,10 +7092,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ComponentsResponse
-         * @description Errors by component response.
-         */
+        /** ComponentsResponse */
         ComponentsResponse: {
             /** Components */
             components: components["schemas"]["ComponentBreakdown"][];
@@ -9452,10 +7117,7 @@ export interface components {
              * @enum {string}
              */
             kind: "release_refused" | "claim_expired" | "yield_unanswered" | "claim_lapsed_during_action";
-            /**
-             * Other Agent Id
-             * @description The holder, for a refused release
-             */
+            /** Other Agent Id */
             other_agent_id?: string | null;
             /** Scope */
             scope?: string | null;
@@ -9473,10 +7135,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ConnectionTestRequest
-         * @description SSH connection test request.
-         */
+        /** ConnectionTestRequest */
         ConnectionTestRequest: {
             /**
              * Auth Method
@@ -9500,10 +7159,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ConnectionTestResponse
-         * @description SSH connection test response.
-         */
+        /** ConnectionTestResponse */
         ConnectionTestResponse: {
             /** Error */
             error?: string | null;
@@ -9529,17 +7185,11 @@ export interface components {
         };
         /** ContentionRow */
         ContentionRow: {
-            /**
-             * Contended
-             * @description True when anyone is queued behind this resource
-             */
+            /** Contended */
             contended: boolean;
             /** Holders */
             holders: components["schemas"]["ClaimRow"][];
-            /**
-             * Kind
-             * @description provider, cpu or queue
-             */
+            /** Kind */
             kind: string;
             /** Scope */
             scope: string;
@@ -9548,10 +7198,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DashboardOverview
-         * @description Dashboard overview data.
-         */
+        /** DashboardOverview */
         DashboardOverview: {
             /** Active Maintenance */
             active_maintenance: number;
@@ -9564,10 +7211,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DataVerifyRequest
-         * @description Data verification request (#13578: enum-constrained service_type).
-         */
+        /** DataVerifyRequest */
         DataVerifyRequest: {
             /** Node Id */
             node_id: string;
@@ -9576,10 +7220,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DataVerifyResponse
-         * @description Data verification response.
-         */
+        /** DataVerifyResponse */
         DataVerifyResponse: {
             /** Checks */
             checks?: {
@@ -9596,10 +7237,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DecommissionPreflightResponse
-         * @description Preflight check result for node decommission.
-         */
+        /** DecommissionPreflightResponse */
         DecommissionPreflightResponse: {
             /** Can Proceed */
             can_proceed: boolean;
@@ -9612,10 +7250,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DecommissionRequest
-         * @description Request to decommission a node.
-         */
+        /** DecommissionRequest */
         DecommissionRequest: {
             /**
              * Backup
@@ -9632,10 +7267,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DecommissionRoleInfo
-         * @description Role classification for decommission preflight.
-         */
+        /** DecommissionRoleInfo */
         DecommissionRoleInfo: {
             /** Display Name */
             display_name: string;
@@ -9646,10 +7278,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DependentRolesResponse
-         * @description Secret key to dependent-role mapping used by the apply-secrets action.
-         */
+        /** DependentRolesResponse */
         DependentRolesResponse: {
             /** Mapping */
             mapping: {
@@ -9658,10 +7287,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DeploymentCreate
-         * @description Deployment request.
-         */
+        /** DeploymentCreate */
         DeploymentCreate: {
             /** Extra Data */
             extra_data?: {
@@ -9674,10 +7300,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DeploymentListResponse
-         * @description Paginated deployment list.
-         */
+        /** DeploymentListResponse */
         DeploymentListResponse: {
             /** Deployments */
             deployments: components["schemas"]["DeploymentResponse"][];
@@ -9690,10 +7313,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DeploymentResponse
-         * @description Deployment response.
-         */
+        /** DeploymentResponse */
         DeploymentResponse: {
             /** Completed At */
             completed_at?: string | null;
@@ -9763,10 +7383,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DriftPruneFile
-         * @description One file a prune would remove, and the commit that removed it from source.
-         */
+        /** DriftPruneFile */
         DriftPruneFile: {
             /** Detail */
             detail?: string | null;
@@ -9775,10 +7392,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DriftPrunePreview
-         * @description Exactly what a prune of *component* would remove.
-         */
+        /** DriftPrunePreview */
         DriftPrunePreview: {
             /** Component */
             component: string;
@@ -9787,20 +7401,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DriftPrunePreviewRequest
-         * @description Which component to preview.
-         */
+        /** DriftPrunePreviewRequest */
         DriftPrunePreviewRequest: {
             /** Component */
             component: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DriftPruneRequest
-         * @description The exact paths the operator confirmed from the preview.
-         */
+        /** DriftPruneRequest */
         DriftPruneRequest: {
             /** Component */
             component: string;
@@ -9809,10 +7417,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DriftPruneResponse
-         * @description Per-path outcome of a confirmed prune.
-         */
+        /** DriftPruneResponse */
         DriftPruneResponse: {
             /** Component */
             component: string;
@@ -9829,10 +7434,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DriftResolveJobResponse
-         * @description Accepted async component-resolve job (#11303).
-         */
+        /** DriftResolveJobResponse */
         DriftResolveJobResponse: {
             /** Component */
             component: string;
@@ -9843,10 +7445,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DriftResolveRequest
-         * @description Resync a component from code_source to /opt/autobot/<component>/ (#7149).
-         */
+        /** DriftResolveRequest */
         DriftResolveRequest: {
             /** Component */
             component: string;
@@ -9858,10 +7457,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DriftResolveResponse
-         * @description Result of a local rsync to resolve drift for a component (#7149, #9982).
-         */
+        /** DriftResolveResponse */
         DriftResolveResponse: {
             /**
              * Blocked Deletions
@@ -9891,15 +7487,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * DriftedFile
-         * @description A file whose checksum differs between code_source and deployed (Issue #2834).
-         *
-         *     ``untracked`` replaced ``deployed_only`` in #13851: a file present on the
-         *     host and absent from *this component's* source is foreign, not out of date,
-         *     and is reported in ``FileDriftReport.untracked_files`` rather than counted
-         *     as drift.
-         */
+        /** DriftedFile */
         DriftedFile: {
             /** Deployed Checksum */
             deployed_checksum?: string | null;
@@ -9915,10 +7503,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * EligibleNodeResponse
-         * @description Node eligible for role borrowing.
-         */
+        /** EligibleNodeResponse */
         EligibleNodeResponse: {
             /** Available Capacity */
             available_capacity: number;
@@ -9935,10 +7520,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * EligibleNodesResponse
-         * @description List of nodes eligible for role borrowing.
-         */
+        /** EligibleNodesResponse */
         EligibleNodesResponse: {
             /** Nodes */
             nodes: components["schemas"]["EligibleNodeResponse"][];
@@ -9947,20 +7529,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * EnrollRequest
-         * @description Node enrollment request with SSH credentials.
-         */
+        /** EnrollRequest */
         EnrollRequest: {
             /** Ssh Password */
             ssh_password?: string | null;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * EnrollmentSkip
-         * @description One skipped node and why (the reason names the state).
-         */
+        /** EnrollmentSkip */
         EnrollmentSkip: {
             /** Node Id */
             node_id: string;
@@ -9969,10 +7545,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ErrorHealthResponse
-         * @description Error subsystem health status.
-         */
+        /** ErrorHealthResponse */
         ErrorHealthResponse: {
             /** Error Rate Current */
             error_rate_current: number;
@@ -9989,10 +7562,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ErrorStatistics
-         * @description Overall error statistics.
-         */
+        /** ErrorStatistics */
         ErrorStatistics: {
             /** Error Rate Per Hour */
             error_rate_per_hour: number;
@@ -10016,10 +7586,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * EventSyncResponse
-         * @description Response to an event sync request.
-         */
+        /** EventSyncResponse */
         EventSyncResponse: {
             /** Accepted */
             accepted: number;
@@ -10028,10 +7595,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ExecuteActionRequest
-         * @description Request to execute a post-sync action.
-         */
+        /** ExecuteActionRequest */
         ExecuteActionRequest: {
             /** Category */
             category: string;
@@ -10040,10 +7604,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ExecutePlaybookRequest
-         * @description Request model for executing a playbook.
-         */
+        /** ExecutePlaybookRequest */
         ExecutePlaybookRequest: {
             /** Limit Hosts */
             limit_hosts?: string[] | null;
@@ -10056,10 +7617,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ExecutionResponse
-         * @description Response model for playbook execution.
-         */
+        /** ExecutionResponse */
         ExecutionResponse: {
             execution: components["schemas"]["PlaybookExecution"];
         } & {
@@ -10067,15 +7625,9 @@ export interface components {
         };
         /** ExternalAgentCreate */
         ExternalAgentCreate: {
-            /**
-             * Api Key
-             * @description Bearer token (stored encrypted)
-             */
+            /** Api Key */
             api_key?: string | null;
-            /**
-             * Base Url
-             * @description Base URL of the external A2A agent
-             */
+            /** Base Url */
             base_url: string;
             /** Description */
             description?: string | null;
@@ -10101,10 +7653,7 @@ export interface components {
         };
         /** ExternalAgentUpdate */
         ExternalAgentUpdate: {
-            /**
-             * Api Key
-             * @description Set to '' to clear api_key
-             */
+            /** Api Key */
             api_key?: string | null;
             /** Description */
             description?: string | null;
@@ -10119,10 +7668,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FileDriftReport
-         * @description Result of comparing code_source vs deployed file checksums (Issue #2834).
-         */
+        /** FileDriftReport */
         FileDriftReport: {
             /** Checked At */
             checked_at: string;
@@ -10150,10 +7696,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FileVerdictModel
-         * @description One deployed-relative path and the verdict it earned.
-         */
+        /** FileVerdictModel */
         FileVerdictModel: {
             /** Detail */
             detail?: string | null;
@@ -10164,10 +7707,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FirstAdminResponse
-         * @description What the main app needs to create and link this person.
-         */
+        /** FirstAdminResponse */
         FirstAdminResponse: {
             /** Display Name */
             display_name: string | null;
@@ -10185,10 +7725,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FleetHealthResponse
-         * @description Fleet health status response.
-         */
+        /** FleetHealthResponse */
         FleetHealthResponse: {
             /** Detail */
             detail: string;
@@ -10206,10 +7743,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FleetMetricsResponse
-         * @description Fleet-wide metrics aggregation.
-         */
+        /** FleetMetricsResponse */
         FleetMetricsResponse: {
             /** Avg Cpu Percent */
             avg_cpu_percent: number;
@@ -10241,10 +7775,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FleetServiceActionResponse
-         * @description ``ServiceActionResponse`` for an action applied across the fleet.
-         */
+        /** FleetServiceActionResponse */
         FleetServiceActionResponse: {
             /** Action */
             action: string;
@@ -10265,10 +7796,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FleetServiceNodeStatus
-         * @description Per-node status for a fleet service.
-         */
+        /** FleetServiceNodeStatus */
         FleetServiceNodeStatus: {
             /** Hostname */
             hostname: string;
@@ -10283,10 +7811,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FleetServiceStatus
-         * @description Aggregated fleet service status.
-         */
+        /** FleetServiceStatus */
         FleetServiceStatus: {
             /** Category */
             category: string;
@@ -10305,10 +7830,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FleetServicesResponse
-         * @description Response for fleet services listing.
-         */
+        /** FleetServicesResponse */
         FleetServicesResponse: {
             /** Services */
             services: components["schemas"]["FleetServiceStatus"][];
@@ -10317,10 +7839,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FleetStatusResponse
-         * @description Fleet-wide service status response.
-         */
+        /** FleetStatusResponse */
         FleetStatusResponse: {
             /** Healthy Count */
             healthy_count: number;
@@ -10335,10 +7854,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FleetSyncJobStatus
-         * @description Status of a fleet sync job (Issue #741 Phase 8).
-         */
+        /** FleetSyncJobStatus */
         FleetSyncJobStatus: {
             /** Completed At */
             completed_at?: string | null;
@@ -10366,10 +7882,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FleetSyncNodeStatus
-         * @description Status of sync operation for a single node.
-         */
+        /** FleetSyncNodeStatus */
         FleetSyncNodeStatus: {
             /** Completed At */
             completed_at?: string | null;
@@ -10386,10 +7899,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FleetSyncRequest
-         * @description Request to sync code to multiple nodes.
-         */
+        /** FleetSyncRequest */
         FleetSyncRequest: {
             /**
              * Batch Size
@@ -10411,10 +7921,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FleetSyncResponse
-         * @description Response from fleet sync operation.
-         */
+        /** FleetSyncResponse */
         FleetSyncResponse: {
             /** Job Id */
             job_id: string;
@@ -10427,10 +7934,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FleetUpdateSummaryResponse
-         * @description Fleet-wide update summary (#682).
-         */
+        /** FleetUpdateSummaryResponse */
         FleetUpdateSummaryResponse: {
             /** Nodes */
             nodes: components["schemas"]["NodeUpdateSummary"][];
@@ -10452,10 +7956,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * FullTreeDriftReport
-         * @description Every component, every file, one verdict each (#16310).
-         */
+        /** FullTreeDriftReport */
         FullTreeDriftReport: {
             /** Checked At */
             checked_at: string;
@@ -10474,10 +7975,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * GPUDevice
-         * @description One GPU. Metrics are null when the vendor tool could not read them.
-         */
+        /** GPUDevice */
         GPUDevice: {
             device_type: components["schemas"]["NPUDeviceType"];
             /** Index */
@@ -10499,10 +7997,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * GPUNodeListResponse
-         * @description Every node's GPU state.
-         */
+        /** GPUNodeListResponse */
         GPUNodeListResponse: {
             /** Nodes */
             nodes: components["schemas"]["GPUNodeStatus"][];
@@ -10511,10 +8006,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * GPUNodeStatus
-         * @description A node's GPU state from its latest heartbeat.
-         */
+        /** GPUNodeStatus */
         GPUNodeStatus: {
             /** Devices */
             devices?: components["schemas"]["GPUDevice"][];
@@ -10532,7 +8024,6 @@ export interface components {
         };
         /**
          * GPUReportState
-         * @description What a node's latest heartbeat said about its GPUs.
          * @enum {string}
          */
         GPUReportState: "not_reported" | "none" | "present";
@@ -10543,10 +8034,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * HealthResponse
-         * @description Health check response.
-         */
+        /** HealthResponse */
         HealthResponse: {
             /** Database */
             database: string;
@@ -10579,10 +8067,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * HeartbeatRequest
-         * @description Agent heartbeat request.
-         */
+        /** HeartbeatRequest */
         HeartbeatRequest: {
             /** Agent Version */
             agent_version?: string | null;
@@ -10618,15 +8103,9 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * HeartbeatResponse
-         * @description Agent heartbeat response (Issue #741).
-         */
+        /** HeartbeatResponse */
         HeartbeatResponse: {
-            /**
-             * Inventory Ack
-             * @description Inventory hash stored in the self-model (#22280)
-             */
+            /** Inventory Ack */
             inventory_ack?: string | null;
             /** Latest Version */
             latest_version?: string | null;
@@ -10657,10 +8136,7 @@ export interface components {
             target_kind: string;
             /** Target Name */
             target_name: string;
-            /**
-             * Tenant Id
-             * @description The owning company; set in the install-wide (SLM) view, null in a company's own
-             */
+            /** Tenant Id */
             tenant_id?: string | null;
         } & {
             [key: string]: unknown;
@@ -10685,10 +8161,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * KeptFileOut
-         * @description A file under an old target that is NOT offered, and why.
-         */
+        /** KeptFileOut */
         KeptFileOut: {
             /** Old Target */
             old_target: string;
@@ -10699,44 +8172,28 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * LDAPLoginRequest
-         * @description Request model for LDAP login.
-         */
+        /** LDAPLoginRequest */
         LDAPLoginRequest: {
-            /**
-             * Password
-             * @description LDAP password
-             */
+            /** Password */
             password: string;
             /**
              * Provider Id
              * Format: uuid
-             * @description LDAP provider ID
              */
             provider_id: string;
-            /**
-             * Username
-             * @description LDAP username
-             */
+            /** Username */
             username: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * LLMApplyRequest
-         * @description Request to push LLM config to fleet nodes.
-         */
+        /** LLMApplyRequest */
         LLMApplyRequest: {
             /** Node Ids */
             node_ids?: string[] | null;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * LLMApplyResponse
-         * @description Result of applying LLM config to fleet.
-         */
+        /** LLMApplyResponse */
         LLMApplyResponse: {
             /** Message */
             message: string;
@@ -10749,10 +8206,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * LLMProviderConfig
-         * @description Configuration for a single LLM provider.
-         */
+        /** LLMProviderConfig */
         LLMProviderConfig: {
             /**
              * Api Key
@@ -10789,10 +8243,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * LLMTestRequest
-         * @description Request to test an LLM provider connection.
-         */
+        /** LLMTestRequest */
         LLMTestRequest: {
             /**
              * Api Key
@@ -10814,10 +8265,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * LLMTestResponse
-         * @description Result of an LLM provider connection test.
-         */
+        /** LLMTestResponse */
         LLMTestResponse: {
             /** Latency Ms */
             latency_ms?: number | null;
@@ -10830,10 +8278,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * LedgerSourceStatus
-         * @description What the SLM can and cannot read, so a screen never shows a gap as 'none'.
-         */
+        /** LedgerSourceStatus */
         LedgerSourceStatus: {
             /** Reachable */
             reachable: boolean;
@@ -10854,10 +8299,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * LedgerUnavailable
-         * @description The typed 503 body: the source could not be read, which is not 'nothing there'.
-         */
+        /** LedgerUnavailable */
         LedgerUnavailable: {
             /** Detail */
             detail: string;
@@ -10867,18 +8309,26 @@ export interface components {
              * @constant
              */
             error: "ledger_unavailable";
-            /**
-             * Source
-             * @description Which store could not be read (claims, waitlists, dev_loop, events)
-             */
+            /** Source */
             source: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * LogEntry
-         * @description Log entry from node events.
-         */
+        /** LegacyEmailRow */
+        LegacyEmailRow: {
+            /** Collision Group */
+            collision_group?: number | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Needs Normalising */
+            needs_normalising: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** LogEntry */
         LogEntry: {
             /** Event Id */
             event_id: string;
@@ -10900,10 +8350,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * LogsResponse
-         * @description Logs query response.
-         */
+        /** LogsResponse */
         LogsResponse: {
             /** Logs */
             logs: components["schemas"]["LogEntry"][];
@@ -10916,20 +8363,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * MFADisableRequest
-         * @description Request to disable MFA (requires password).
-         */
+        /** MFADisableRequest */
         MFADisableRequest: {
             /** Password */
             password: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * MFASetupResponse
-         * @description Response for MFA setup.
-         */
+        /** MFASetupResponse */
         MFASetupResponse: {
             /** Backup Codes */
             backup_codes: string[];
@@ -10940,10 +8381,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * MFAStatusResponse
-         * @description MFA status for a user.
-         */
+        /** MFAStatusResponse */
         MFAStatusResponse: {
             /**
              * Backup Codes Remaining
@@ -10962,20 +8400,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * MFAVerifyRequest
-         * @description Request to verify MFA code.
-         */
+        /** MFAVerifyRequest */
         MFAVerifyRequest: {
             /** Code */
             code: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * MFAVerifySetupResponse
-         * @description Outcome of enabling MFA from the initial TOTP code.
-         */
+        /** MFAVerifySetupResponse */
         MFAVerifySetupResponse: {
             /** Message */
             message: string;
@@ -10984,10 +8416,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * MaintenanceWindowCreate
-         * @description Maintenance window creation request.
-         */
+        /** MaintenanceWindowCreate */
         MaintenanceWindowCreate: {
             /**
              * Auto Drain
@@ -11021,10 +8450,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * MaintenanceWindowListResponse
-         * @description Paginated maintenance window list.
-         */
+        /** MaintenanceWindowListResponse */
         MaintenanceWindowListResponse: {
             /** Total */
             total: number;
@@ -11033,10 +8459,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * MaintenanceWindowResponse
-         * @description Maintenance window response.
-         */
+        /** MaintenanceWindowResponse */
         MaintenanceWindowResponse: {
             /** Auto Drain */
             auto_drain: boolean;
@@ -11079,10 +8502,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * MaintenanceWindowUpdate
-         * @description Maintenance window update request.
-         */
+        /** MaintenanceWindowUpdate */
         MaintenanceWindowUpdate: {
             /** Auto Drain */
             auto_drain?: boolean | null;
@@ -11101,20 +8521,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * MarkSyncedRequest
-         * @description Request to mark a node as synced without running rsync.
-         */
+        /** MarkSyncedRequest */
         MarkSyncedRequest: {
             /** Version */
             version?: string | null;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * MarkSyncedResponse
-         * @description Response for mark-synced endpoint.
-         */
+        /** MarkSyncedResponse */
         MarkSyncedResponse: {
             /** Node Id */
             node_id: string;
@@ -11125,10 +8539,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * MetricsSummary
-         * @description Error metrics summary.
-         */
+        /** MetricsSummary */
         MetricsSummary: {
             /** Critical Errors */
             critical_errors: number;
@@ -11147,10 +8558,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * MfaChallengeResponse
-         * @description MFA challenge response when user has MFA enabled (#2240).
-         */
+        /** MfaChallengeResponse */
         MfaChallengeResponse: {
             /**
              * Requires Mfa
@@ -11162,20 +8570,53 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * MigrateRequest
-         * @description Role migration request schema.
-         */
+        /** MigrateRequest */
         MigrateRequest: {
             /** Target Node Id */
             target_node_id: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NPUCapabilities
-         * @description NPU hardware capabilities.
-         */
+        /** MigrationKeys */
+        MigrationKeys: {
+            /** Keys */
+            keys: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** MigrationProposal */
+        MigrationProposal: {
+            /** Approval Id */
+            approval_id: string;
+            /** Created */
+            created: boolean;
+            /** Status */
+            status: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** MigrationResult */
+        MigrationResult: {
+            /** Copied */
+            copied: string[];
+            /** Skipped */
+            skipped: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** MigrationRun */
+        MigrationRun: {
+            /**
+             * Approval Id
+             * Format: uuid
+             */
+            approval_id: string;
+            /** Keys */
+            keys: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** NPUCapabilities */
         NPUCapabilities: {
             /**
              * Devicetype
@@ -11202,24 +8643,17 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NPUDetectionRequest
-         * @description Request to trigger NPU capability detection.
-         */
+        /** NPUDetectionRequest */
         NPUDetectionRequest: {
             /**
              * Force
-             * @description Force re-detection
              * @default false
              */
             force: boolean;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NPUDetectionResponse
-         * @description Response from NPU detection operation.
-         */
+        /** NPUDetectionResponse */
         NPUDetectionResponse: {
             capabilities?: components["schemas"]["NPUCapabilities"] | null;
             /** Message */
@@ -11233,14 +8667,10 @@ export interface components {
         };
         /**
          * NPUDeviceType
-         * @description NPU device type enumeration.
          * @enum {string}
          */
         NPUDeviceType: "intel-npu" | "nvidia-gpu" | "amd-gpu" | "unknown";
-        /**
-         * NPUFleetMetricsResponse
-         * @description Aggregate NPU fleet performance metrics.
-         */
+        /** NPUFleetMetricsResponse */
         NPUFleetMetricsResponse: {
             /**
              * Avg Latency Ms
@@ -11282,10 +8712,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NPULoadBalancingConfig
-         * @description NPU load balancing configuration.
-         */
+        /** NPULoadBalancingConfig */
         NPULoadBalancingConfig: {
             /** Modelaffinity */
             modelAffinity?: {
@@ -11299,10 +8726,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NPUNodeListResponse
-         * @description List of NPU nodes with their status.
-         */
+        /** NPUNodeListResponse */
         NPUNodeListResponse: {
             /** Nodes */
             nodes: components["schemas"]["NPUNodeStatusResponse"][];
@@ -11311,10 +8735,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NPUNodeStatusResponse
-         * @description NPU node status response.
-         */
+        /** NPUNodeStatusResponse */
         NPUNodeStatusResponse: {
             capabilities?: components["schemas"]["NPUCapabilities"] | null;
             /** Detectionerror */
@@ -11338,10 +8759,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NPURoleAssignResponse
-         * @description Response from NPU role assignment.
-         */
+        /** NPURoleAssignResponse */
         NPURoleAssignResponse: {
             /**
              * Detection Triggered
@@ -11357,10 +8775,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NPUWorkerConfig
-         * @description Configuration for an individual NPU worker.
-         */
+        /** NPUWorkerConfig */
         NPUWorkerConfig: {
             /** Assigned Models */
             assigned_models?: string[];
@@ -11392,10 +8807,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NPUWorkerConfigResponse
-         * @description Response after updating worker config.
-         */
+        /** NPUWorkerConfigResponse */
         NPUWorkerConfigResponse: {
             config: components["schemas"]["NPUWorkerConfig"];
             /** Message */
@@ -11407,10 +8819,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NPUWorkerMetrics
-         * @description Performance metrics for an NPU worker node.
-         */
+        /** NPUWorkerMetrics */
         NPUWorkerMetrics: {
             /**
              * Avg Latency Ms
@@ -11473,10 +8882,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeActionsResponse
-         * @description All post-sync actions available for a node.
-         */
+        /** NodeActionsResponse */
         NodeActionsResponse: {
             /** Actions */
             actions: components["schemas"]["PostSyncAction"][];
@@ -11485,10 +8891,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeCapabilityProfileResponse
-         * @description One node's hardware capability profile. Unset fields mean "not yet reported".
-         */
+        /** NodeCapabilityProfileResponse */
         NodeCapabilityProfileResponse: {
             /** Free Disk Model Dir Mb */
             free_disk_model_dir_mb?: number | null;
@@ -11509,10 +8912,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeCodeVersionResponse
-         * @description Per-role version entry for a node.
-         */
+        /** NodeCodeVersionResponse */
         NodeCodeVersionResponse: {
             /** Cache Path */
             cache_path?: string | null;
@@ -11529,10 +8929,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeConfigBulkResponse
-         * @description Bulk config response with casted values.
-         */
+        /** NodeConfigBulkResponse */
         NodeConfigBulkResponse: {
             /** Configs */
             configs: {
@@ -11543,10 +8940,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeConfigResponse
-         * @description Node configuration response.
-         */
+        /** NodeConfigResponse */
         NodeConfigResponse: {
             /** Config Key */
             config_key: string;
@@ -11579,10 +8973,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeConfigSetRequest
-         * @description Request to set a configuration value.
-         */
+        /** NodeConfigSetRequest */
         NodeConfigSetRequest: {
             /** Value */
             value: string;
@@ -11594,10 +8985,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeCreate
-         * @description Node registration request.
-         */
+        /** NodeCreate */
         NodeCreate: {
             /** Ansible Name */
             ansible_name?: string | null;
@@ -11639,10 +9027,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeEventListResponse
-         * @description Paginated event list.
-         */
+        /** NodeEventListResponse */
         NodeEventListResponse: {
             /** Events */
             events: components["schemas"]["NodeEventResponse"][];
@@ -11651,10 +9036,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeEventResponse
-         * @description Node event response.
-         */
+        /** NodeEventResponse */
         NodeEventResponse: {
             /**
              * Created At
@@ -11678,10 +9060,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeExecRequest
-         * @description Request body for executing a command on a node.
-         */
+        /** NodeExecRequest */
         NodeExecRequest: {
             /** Command */
             command: string;
@@ -11693,10 +9072,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeExecResponse
-         * @description Result of a remote command execution.
-         */
+        /** NodeExecResponse */
         NodeExecResponse: {
             /** Command */
             command: string;
@@ -11713,29 +9089,19 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeExecuteRequest
-         * @description Body for POST /nodes/{node_id}/execute.
-         */
+        /** NodeExecuteRequest */
         NodeExecuteRequest: {
-            /**
-             * Command
-             * @description Shell command to execute on the node (single command, no shell chaining).
-             */
+            /** Command */
             command: string;
             /**
              * Timeout
-             * @description Maximum execution time in seconds (1–3600).
              * @default 300
              */
             timeout: number;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeExecuteResponse
-         * @description Result of a remote execution job.
-         */
+        /** NodeExecuteResponse */
         NodeExecuteResponse: {
             /** Duration Ms */
             duration_ms: number;
@@ -11752,10 +9118,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeHealthResponse
-         * @description Health check response for a single node (#1062).
-         */
+        /** NodeHealthResponse */
         NodeHealthResponse: {
             /** Cpu Percent */
             cpu_percent: number;
@@ -11777,10 +9140,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeListResponse
-         * @description Paginated node list.
-         */
+        /** NodeListResponse */
         NodeListResponse: {
             /** Nodes */
             nodes: components["schemas"]["NodeResponse"][];
@@ -11793,10 +9153,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeMetrics
-         * @description Metrics for a single node.
-         */
+        /** NodeMetrics */
         NodeMetrics: {
             /** Cpu Percent */
             cpu_percent: number;
@@ -11827,10 +9184,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeMetricsResponse
-         * @description Per-node performance metrics.
-         */
+        /** NodeMetricsResponse */
         NodeMetricsResponse: {
             /** Avg Latency Ms */
             avg_latency_ms: number;
@@ -11853,10 +9207,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodePostSyncResponse
-         * @description Result of syncing every ACTIVE role on a node as one ordered plan.
-         */
+        /** NodePostSyncResponse */
         NodePostSyncResponse: {
             /**
              * Aborted
@@ -11891,10 +9242,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeResponse
-         * @description Node response.
-         */
+        /** NodeResponse */
         NodeResponse: {
             /** A2A Card */
             a2a_card?: {
@@ -11969,10 +9317,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeRoleAssignRequest
-         * @description Request to assign role to a node (Issue #779).
-         */
+        /** NodeRoleAssignRequest */
         NodeRoleAssignRequest: {
             /**
              * Assignment Type
@@ -11984,10 +9329,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeRoleResponse
-         * @description Node role assignment with status (Issue #779).
-         */
+        /** NodeRoleResponse */
         NodeRoleResponse: {
             /**
              * Assignment Type
@@ -12012,10 +9354,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeRoleSyncResult
-         * @description File-sync outcome for one role on the node.
-         */
+        /** NodeRoleSyncResult */
         NodeRoleSyncResult: {
             /** Message */
             message: string;
@@ -12026,10 +9365,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeRolesResponse
-         * @description All roles for a node (Issue #779).
-         */
+        /** NodeRolesResponse */
         NodeRolesResponse: {
             /** Detected Roles */
             detected_roles?: string[];
@@ -12046,10 +9382,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeServiceOrderResponse
-         * @description Ordered list of services for all roles on a node.
-         */
+        /** NodeServiceOrderResponse */
         NodeServiceOrderResponse: {
             /** Node Id */
             node_id: string;
@@ -12058,10 +9391,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeSshPasswordDeleteResponse
-         * @description What a deletion removed. Carries the node and a flag, never a value.
-         */
+        /** NodeSshPasswordDeleteResponse */
         NodeSshPasswordDeleteResponse: {
             /** Deleted */
             deleted: boolean;
@@ -12072,14 +9402,10 @@ export interface components {
         };
         /**
          * NodeStatus
-         * @description Node status enumeration.
          * @enum {string}
          */
         NodeStatus: "pending" | "enrolling" | "online" | "degraded" | "offline" | "error" | "maintenance" | "decommissioned";
-        /**
-         * NodeSyncRequest
-         * @description Request to sync code to a node.
-         */
+        /** NodeSyncRequest */
         NodeSyncRequest: {
             /**
              * Restart
@@ -12094,10 +9420,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeSyncResponse
-         * @description Response from node sync operation.
-         */
+        /** NodeSyncResponse */
         NodeSyncResponse: {
             /** Job Id */
             job_id?: string | null;
@@ -12110,10 +9433,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeUpdate
-         * @description Node update request.
-         */
+        /** NodeUpdate */
         NodeUpdate: {
             /** Ansible Name */
             ansible_name?: string | null;
@@ -12127,10 +9447,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * NodeUpdateSummary
-         * @description Per-node update summary for fleet overview (#682).
-         */
+        /** NodeUpdateSummary */
         NodeUpdateSummary: {
             /**
              * Code Status
@@ -12159,10 +9476,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ObservationBatch
-         * @description One producer's complete claim about the entities of ``scope_kinds``.
-         */
+        /** ObservationBatch */
         ObservationBatch: {
             /** Observations */
             observations: components["schemas"]["ObservationIn"][];
@@ -12193,10 +9507,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * OrchestrationServiceActionResponse
-         * @description Response for a service action.
-         */
+        /** OrchestrationServiceActionResponse */
         OrchestrationServiceActionResponse: {
             /** Action */
             action: string;
@@ -12213,10 +9524,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PackageUploadResponse
-         * @description Response after uploading a role package.
-         */
+        /** PackageUploadResponse */
         PackageUploadResponse: {
             /** Cache Path */
             cache_path: string;
@@ -12240,28 +9548,16 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PasswordChange
-         * @description Request model for changing password.
-         */
+        /** PasswordChange */
         PasswordChange: {
-            /**
-             * Current Password
-             * @description Current password (required unless admin reset)
-             */
+            /** Current Password */
             current_password?: string | null;
-            /**
-             * New Password
-             * @description New password
-             */
+            /** New Password */
             new_password: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PeerMessageRow
-         * @description Pending peer messages for one recipient. Metadata only -- never the content.
-         */
+        /** PeerMessageRow */
         PeerMessageRow: {
             /** Oldest At */
             oldest_at: number;
@@ -12273,10 +9569,7 @@ export interface components {
             recipient_name: string;
             /** Senders */
             senders: string[];
-            /**
-             * Tenant Id
-             * @description The owning company; set in the install-wide (SLM) view, null in a company's own
-             */
+            /** Tenant Id */
             tenant_id?: string | null;
         } & {
             [key: string]: unknown;
@@ -12290,10 +9583,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PendingNodeResponse
-         * @description Node that needs code update.
-         */
+        /** PendingNodeResponse */
         PendingNodeResponse: {
             /** Code Status */
             code_status: string;
@@ -12308,10 +9598,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PendingNodesResponse
-         * @description List of nodes needing updates.
-         */
+        /** PendingNodesResponse */
         PendingNodesResponse: {
             /** Latest Version */
             latest_version?: string | null;
@@ -12322,10 +9609,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PerformanceOverviewResponse
-         * @description Overall performance overview.
-         */
+        /** PerformanceOverviewResponse */
         PerformanceOverviewResponse: {
             /** Active Slos */
             active_slos: number;
@@ -12350,10 +9634,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PerformanceTraceModel
-         * @description Performance trace data model.
-         */
+        /** PerformanceTraceModel */
         PerformanceTraceModel: {
             /**
              * Created At
@@ -12381,10 +9662,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PersonCopyRequest
-         * @description The main app's record of a linked person (#10200). It is the record after the link.
-         */
+        /** PersonCopyRequest */
         PersonCopyRequest: {
             /** Is Active */
             is_active: boolean;
@@ -12400,14 +9678,10 @@ export interface components {
         };
         /**
          * PlaybookCategory
-         * @description Categories of infrastructure playbooks.
          * @enum {string}
          */
         PlaybookCategory: "database" | "monitoring" | "security" | "networking" | "storage" | "operations";
-        /**
-         * PlaybookExecution
-         * @description Model for tracking playbook execution.
-         */
+        /** PlaybookExecution */
         PlaybookExecution: {
             /** Completed At */
             completed_at?: string | null;
@@ -12427,10 +9701,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PlaybookInfo
-         * @description Information about an available infrastructure playbook.
-         */
+        /** PlaybookInfo */
         PlaybookInfo: {
             category: components["schemas"]["PlaybookCategory"];
             /** Description */
@@ -12462,10 +9733,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PlaybookListResponse
-         * @description Response model for listing playbooks.
-         */
+        /** PlaybookListResponse */
         PlaybookListResponse: {
             /** Playbooks */
             playbooks: components["schemas"]["PlaybookInfo"][];
@@ -12474,14 +9742,10 @@ export interface components {
         };
         /**
          * PlaybookStatus
-         * @description Status of a playbook execution.
          * @enum {string}
          */
         PlaybookStatus: "pending" | "running" | "completed" | "failed" | "cancelled";
-        /**
-         * PortInfo
-         * @description Listening port info from agent.
-         */
+        /** PortInfo */
         PortInfo: {
             /** Address */
             address?: string | null;
@@ -12494,10 +9758,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PostSyncAction
-         * @description Single post-sync action for a node role.
-         */
+        /** PostSyncAction */
         PostSyncAction: {
             /** Category */
             category: string;
@@ -12514,10 +9775,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PostSyncActionRunResponse
-         * @description One recorded post-sync action. `success` is None when the action was only issued.
-         */
+        /** PostSyncActionRunResponse */
         PostSyncActionRunResponse: {
             /** Category */
             category: string;
@@ -12557,10 +9815,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PostSyncRunResponse
-         * @description Every recorded action of one run, in execution order.
-         */
+        /** PostSyncRunResponse */
         PostSyncRunResponse: {
             /** Actions */
             actions: components["schemas"]["PostSyncActionRunResponse"][];
@@ -12569,10 +9824,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PreflightConflict
-         * @description A single conflict found during role assignment pre-flight.
-         */
+        /** PreflightConflict */
         PreflightConflict: {
             /** Detail */
             detail: string;
@@ -12583,10 +9835,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PreflightResult
-         * @description Result of a manifest-based pre-flight check before role assignment.
-         */
+        /** PreflightResult */
         PreflightResult: {
             /** Allowed */
             allowed: boolean;
@@ -12619,7 +9868,6 @@ export interface components {
         PresenceRow: {
             /** Busy */
             busy: boolean;
-            /** @description Null when idle, or when the agent's kind has no notion of a task */
             current_task?: components["schemas"]["PresenceTaskRow"] | null;
             /** Detail */
             detail?: string | null;
@@ -12634,10 +9882,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * PresenceTaskRow
-         * @description What a busy agent is working on (#18391): for a Company OS agent, its running run's work item.
-         */
+        /** PresenceTaskRow */
         PresenceTaskRow: {
             /** Id */
             id: string;
@@ -12646,57 +9891,37 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ProvisionRequest
-         * @description Request to provision fleet nodes.
-         */
+        /** ProvisionRequest */
         ProvisionRequest: {
             /** Node Ids */
             node_ids?: string[] | null;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RDPCredentialCreate
-         * @description Create RDP credential for a node.
-         */
+        /** RDPCredentialCreate */
         RDPCredentialCreate: {
             /**
              * Auth Method
-             * @description Authentication method (pam, password)
              * @default pam
              */
             auth_method: string;
-            /**
-             * Extra Data
-             * @description Additional configuration
-             */
+            /** Extra Data */
             extra_data?: {
                 [key: string]: unknown;
             };
-            /**
-             * Name
-             * @description Optional friendly name for the credential
-             */
+            /** Name */
             name?: string | null;
-            /**
-             * Password
-             * @description RDP password (encrypted at rest)
-             */
+            /** Password */
             password?: string | null;
             /**
              * Port
-             * @description RDP port
              * @default 3389
              */
             port: number;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RDPCredentialListResponse
-         * @description List of RDP credentials.
-         */
+        /** RDPCredentialListResponse */
         RDPCredentialListResponse: {
             /** Credentials */
             credentials: components["schemas"]["RDPCredentialResponse"][];
@@ -12705,10 +9930,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RDPCredentialResponse
-         * @description RDP credential response (excludes password for security).
-         */
+        /** RDPCredentialResponse */
         RDPCredentialResponse: {
             /**
              * Auth Method
@@ -12748,10 +9970,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RDPCredentialUpdate
-         * @description Update RDP credential.
-         */
+        /** RDPCredentialUpdate */
         RDPCredentialUpdate: {
             /** Auth Method */
             auth_method?: string | null;
@@ -12770,10 +9989,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RDPEndpointResponse
-         * @description RDP endpoint in fleet-wide listing.
-         */
+        /** RDPEndpointResponse */
         RDPEndpointResponse: {
             /** Auth Method */
             auth_method: string;
@@ -12794,10 +10010,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RDPEndpointsResponse
-         * @description List of all RDP endpoints across the fleet.
-         */
+        /** RDPEndpointsResponse */
         RDPEndpointsResponse: {
             /** Endpoints */
             endpoints: components["schemas"]["RDPEndpointResponse"][];
@@ -12806,10 +10019,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RecentError
-         * @description Recent error entry.
-         */
+        /** RecentError */
         RecentError: {
             /** Event Id */
             event_id: string;
@@ -12840,10 +10050,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RecentErrorsResponse
-         * @description Recent errors list with pagination.
-         */
+        /** RecentErrorsResponse */
         RecentErrorsResponse: {
             /** Errors */
             errors: components["schemas"]["RecentError"][];
@@ -12856,10 +10063,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ReplicationCreate
-         * @description Replication request (#13578: enum-constrained service_type).
-         */
+        /** ReplicationCreate */
         ReplicationCreate: {
             /** @default redis */
             service_type: components["schemas"]["BackupServiceType"];
@@ -12870,10 +10074,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ReplicationListResponse
-         * @description Paginated replication list.
-         */
+        /** ReplicationListResponse */
         ReplicationListResponse: {
             /** Replications */
             replications: components["schemas"]["ReplicationResponse"][];
@@ -12882,10 +10083,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ReplicationResponse
-         * @description Replication response.
-         */
+        /** ReplicationResponse */
         ReplicationResponse: {
             /** Completed At */
             completed_at?: string | null;
@@ -12922,10 +10120,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ResolveResponse
-         * @description Resolve operation response.
-         */
+        /** ResolveResponse */
         ResolveResponse: {
             /** Event Id */
             event_id: string;
@@ -12941,28 +10136,16 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RestartAllServicesRequest
-         * @description Request to restart all services on a node (Issue #725).
-         */
+        /** RestartAllServicesRequest */
         RestartAllServicesRequest: {
-            /**
-             * Category
-             * @description Category of services to restart. 'all' or null restarts all services.
-             */
+            /** Category */
             category?: string | null;
-            /**
-             * Exclude Services
-             * @description List of service names to exclude from restart
-             */
+            /** Exclude Services */
             exclude_services?: string[];
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RestartAllServicesResponse
-         * @description Response from restart all services operation (Issue #725).
-         */
+        /** RestartAllServicesResponse */
         RestartAllServicesResponse: {
             /** Failed Restarts */
             failed_restarts: number;
@@ -12970,16 +10153,12 @@ export interface components {
             message: string;
             /** Node Id */
             node_id: string;
-            /**
-             * Results
-             * @description Per-service restart results: [{service_name, success, message}]
-             */
+            /** Results */
             results?: {
                 [key: string]: unknown;
             }[];
             /**
              * Slm Agent Restarted
-             * @description Whether SLM agent was restarted (done last)
              * @default false
              */
             slm_agent_restarted: boolean;
@@ -12992,10 +10171,30 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RoleDefinitionCreate
-         * @description Role creation schema.
-         */
+        /** RewriteRequest */
+        RewriteRequest: {
+            /**
+             * Approval Id
+             * Format: uuid
+             */
+            approval_id: string;
+            /** User Ids */
+            user_ids: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** RewriteResponse */
+        RewriteResponse: {
+            /** Listed */
+            listed: number;
+            /** Rewritten */
+            rewritten: number;
+            /** Skipped */
+            skipped: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RoleDefinitionCreate */
         RoleDefinitionCreate: {
             /** Ansible Playbook */
             ansible_playbook?: string | null;
@@ -13037,10 +10236,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RoleDefinitionResponse
-         * @description Role response schema.
-         */
+        /** RoleDefinitionResponse */
         RoleDefinitionResponse: {
             /** Ansible Playbook */
             ansible_playbook?: string | null;
@@ -13076,10 +10272,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RoleDefinitionUpdate
-         * @description Role update schema.
-         */
+        /** RoleDefinitionUpdate */
         RoleDefinitionUpdate: {
             /** Ansible Playbook */
             ansible_playbook?: string | null;
@@ -13110,10 +10303,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RoleInfo
-         * @description Available role information.
-         */
+        /** RoleInfo */
         RoleInfo: {
             /**
              * Ansible Role
@@ -13144,20 +10334,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RoleListResponse
-         * @description List of available roles.
-         */
+        /** RoleListResponse */
         RoleListResponse: {
             /** Roles */
             roles: components["schemas"]["RoleInfo"][];
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RoleNodeHealth
-         * @description A multi-node role with at least one of its nodes down.
-         */
+        /** RoleNodeHealth */
         RoleNodeHealth: {
             /** Nodes Down */
             nodes_down: string[];
@@ -13168,10 +10352,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RolePurgeRequest
-         * @description Request to purge roles from a node.
-         */
+        /** RolePurgeRequest */
         RolePurgeRequest: {
             /**
              * Force
@@ -13185,10 +10366,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RolePurgeResponse
-         * @description Role purge response.
-         */
+        /** RolePurgeResponse */
         RolePurgeResponse: {
             /** Message */
             message: string;
@@ -13203,10 +10381,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RoleReportItem
-         * @description Single role detection report from agent.
-         */
+        /** RoleReportItem */
         RoleReportItem: {
             /** Path */
             path?: string | null;
@@ -13234,10 +10409,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RoleResponse
-         * @description Role information in responses.
-         */
+        /** RoleResponse */
         RoleResponse: {
             /** Description */
             description?: string | null;
@@ -13256,20 +10428,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RolesUpdateRequest
-         * @description Request to update node roles.
-         */
+        /** RolesUpdateRequest */
         RolesUpdateRequest: {
             /** Roles */
             roles: string[];
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RollbackCandidates
-         * @description The picker's contents: ancestors of the branch head, newest first.
-         */
+        /** RollbackCandidates */
         RollbackCandidates: {
             /** Branch */
             branch: string;
@@ -13280,10 +10446,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RollbackCommit
-         * @description One commit the operator may roll back to.
-         */
+        /** RollbackCommit */
         RollbackCommit: {
             /** Commit */
             commit: string;
@@ -13301,10 +10464,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RollbackDatabaseCheck
-         * @description Whether a database migration is in the way, for one database.
-         */
+        /** RollbackDatabaseCheck */
         RollbackDatabaseCheck: {
             /** Database */
             database: string;
@@ -13323,10 +10483,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RollbackPreview
-         * @description What the confirmation step shows before anything runs.
-         */
+        /** RollbackPreview */
         RollbackPreview: {
             /** Allowed */
             allowed: boolean;
@@ -13338,23 +10495,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * RollbackRequest
-         * @description The commit the operator picked from the list; validated again server-side.
-         */
+        /** RollbackRequest */
         RollbackRequest: {
-            /**
-             * Commit
-             * @description Full commit id from the candidates list
-             */
+            /** Commit */
             commit: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SLOCreateRequest
-         * @description SLO creation request.
-         */
+        /** RotationKey */
+        RotationKey: {
+            /** New Root Key */
+            new_root_key: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SLOCreateRequest */
         SLOCreateRequest: {
             /** Description */
             description?: string | null;
@@ -13383,10 +10538,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SLOModel
-         * @description SLO definition model.
-         */
+        /** SLOModel */
         SLOModel: {
             /**
              * Created At
@@ -13423,10 +10575,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SSOLoginInitResponse
-         * @description Response model for initiating SSO login.
-         */
+        /** SSOLoginInitResponse */
         SSOLoginInitResponse: {
             /**
              * Provider Id
@@ -13444,71 +10593,46 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SSOProviderCreate
-         * @description Request model for creating an SSO provider.
-         */
+        /** SSOProviderCreate */
         SSOProviderCreate: {
             /**
              * Allow User Creation
-             * @description Allow JIT user provisioning
              * @default true
              */
             allow_user_creation: boolean;
-            /**
-             * Config
-             * @description Provider configuration
-             */
+            /** Config */
             config: {
                 [key: string]: unknown;
             };
             /**
              * Default Role
-             * @description Default role for new users
              * @default user
              */
             default_role: string;
-            /**
-             * Group Mapping
-             * @description Group to role mapping
-             */
+            /** Group Mapping */
             group_mapping?: {
                 [key: string]: string;
             };
             /**
              * Is Active
-             * @description Whether provider is active
              * @default true
              */
             is_active: boolean;
             /**
              * Is Social
-             * @description Whether this is a social login provider
              * @default false
              */
             is_social: boolean;
-            /**
-             * Name
-             * @description Provider name
-             */
+            /** Name */
             name: string;
-            /**
-             * Org Id
-             * @description Organization ID (null for global)
-             */
+            /** Org Id */
             org_id?: string | null;
-            /**
-             * Provider Type
-             * @description SSO provider type
-             */
+            /** Provider Type */
             provider_type: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SSOProviderHealthResponse
-         * @description Response model for a single provider's health summary.
-         */
+        /** SSOProviderHealthResponse */
         SSOProviderHealthResponse: {
             /** Failure Count */
             failure_count: number;
@@ -13532,10 +10656,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SSOProviderListResponse
-         * @description Response model for paginated SSO provider list.
-         */
+        /** SSOProviderListResponse */
         SSOProviderListResponse: {
             /** Providers */
             providers: components["schemas"]["SSOProviderResponse"][];
@@ -13544,10 +10665,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SSOProviderResponse
-         * @description Response model for an SSO provider (excludes sensitive config).
-         */
+        /** SSOProviderResponse */
         SSOProviderResponse: {
             /** Allow User Creation */
             allow_user_creation: boolean;
@@ -13587,10 +10705,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SSOProviderUpdate
-         * @description Request model for updating an SSO provider.
-         */
+        /** SSOProviderUpdate */
         SSOProviderUpdate: {
             /** Allow User Creation */
             allow_user_creation?: boolean | null;
@@ -13615,46 +10730,25 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SSORotateKEKRequest
-         * @description Request body for KEK rotation (rewrap DEKs, plaintext unchanged).
-         */
+        /** SSORotateKEKRequest */
         SSORotateKEKRequest: {
-            /**
-             * Field
-             * @description Secret field name, e.g. 'client_secret' or 'bind_password'
-             */
+            /** Field */
             field: string;
-            /**
-             * New Root Key
-             * @description URL-safe base64-encoded new root key (32 bytes decoded)
-             */
+            /** New Root Key */
             new_root_key: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SSORotateValueRequest
-         * @description Request body for value rotation (new secret supplied by operator).
-         */
+        /** SSORotateValueRequest */
         SSORotateValueRequest: {
-            /**
-             * Field
-             * @description Secret field name, e.g. 'client_secret' or 'bind_password'
-             */
+            /** Field */
             field: string;
-            /**
-             * New Value
-             * @description New secret value from the IdP
-             */
+            /** New Value */
             new_value: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SSORotationResponse
-         * @description Response from a rotation operation.
-         */
+        /** SSORotationResponse */
         SSORotationResponse: {
             /** Action */
             action: string;
@@ -13672,10 +10766,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SSOTestResponse
-         * @description Response model for SSO provider connection test.
-         */
+        /** SSOTestResponse */
         SSOTestResponse: {
             /** Details */
             details?: {
@@ -13688,10 +10779,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ScheduleCreate
-         * @description Request to create a new update schedule.
-         */
+        /** ScheduleCreate */
         ScheduleCreate: {
             /** Cron Expression */
             cron_expression: string;
@@ -13722,10 +10810,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ScheduleResponse
-         * @description Schedule details response.
-         */
+        /** ScheduleResponse */
         ScheduleResponse: {
             /**
              * Created At
@@ -13761,10 +10846,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ScheduleRunResponse
-         * @description Response from manual schedule trigger.
-         */
+        /** ScheduleRunResponse */
         ScheduleRunResponse: {
             /** Job Id */
             job_id?: string | null;
@@ -13777,10 +10859,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ScheduleUpdate
-         * @description Request to update an existing schedule.
-         */
+        /** ScheduleUpdate */
         ScheduleUpdate: {
             /** Cron Expression */
             cron_expression?: string | null;
@@ -13799,10 +10878,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SecretCreate
-         * @description Create a system secret.
-         */
+        /** SecretCreate */
         SecretCreate: {
             /**
              * Category
@@ -13818,10 +10894,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SecretResponse
-         * @description System secret response (value masked).
-         */
+        /** SecretResponse */
         SecretResponse: {
             /** Category */
             category: string;
@@ -13846,10 +10919,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SecretUpdate
-         * @description Update a system secret.
-         */
+        /** SecretUpdate */
         SecretUpdate: {
             /** Category */
             category?: string | null;
@@ -13860,10 +10930,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SecretsBackupStatus
-         * @description What the verifier needs to decide, and nothing else (no path, no checksum).
-         */
+        /** SecretsBackupStatus */
         SecretsBackupStatus: {
             /** Completed At */
             completed_at: string | null;
@@ -13876,20 +10943,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SecurityEventAcknowledge
-         * @description Acknowledge security event.
-         */
+        /** SecurityEventAcknowledge */
         SecurityEventAcknowledge: {
             /** Notes */
             notes?: string | null;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SecurityEventCreate
-         * @description Create security event.
-         */
+        /** SecurityEventCreate */
         SecurityEventCreate: {
             /** Category */
             category?: string | null;
@@ -13927,10 +10988,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SecurityEventListResponse
-         * @description Paginated security event listing.
-         */
+        /** SecurityEventListResponse */
         SecurityEventListResponse: {
             /**
              * Critical Count
@@ -13959,20 +11017,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SecurityEventResolve
-         * @description Resolve security event.
-         */
+        /** SecurityEventResolve */
         SecurityEventResolve: {
             /** Resolution Notes */
             resolution_notes: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SecurityEventResponse
-         * @description Security event response.
-         */
+        /** SecurityEventResponse */
         SecurityEventResponse: {
             /** Acknowledged At */
             acknowledged_at?: string | null;
@@ -14037,61 +11089,46 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SecurityOverviewResponse
-         * @description Security dashboard overview metrics.
-         */
+        /** SecurityOverviewResponse */
         SecurityOverviewResponse: {
             /**
              * Active Threats
-             * @description Number of unresolved security events
              * @default 0
              */
             active_threats: number;
             /**
              * Certificates Expiring
-             * @description Certificates expiring within 30 days
              * @default 0
              */
             certificates_expiring: number;
             /**
              * Critical Events
-             * @description Critical severity events
              * @default 0
              */
             critical_events: number;
             /**
              * Failed Logins 24H
-             * @description Failed login attempts in last 24 hours
              * @default 0
              */
             failed_logins_24h: number;
             /**
              * Policy Violations
-             * @description Policy violations count
              * @default 0
              */
             policy_violations: number;
             /** Recent Events */
             recent_events?: components["schemas"]["SecurityEventResponse"][];
-            /**
-             * Security Score
-             * @description Overall security score (0-100)
-             */
+            /** Security Score */
             security_score: number;
             /**
              * Total Events 24H
-             * @description Total security events in 24h
              * @default 0
              */
             total_events_24h: number;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SecurityPolicyCreate
-         * @description Create security policy.
-         */
+        /** SecurityPolicyCreate */
         SecurityPolicyCreate: {
             /** Applies To Nodes */
             applies_to_nodes?: unknown[];
@@ -14127,10 +11164,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SecurityPolicyListResponse
-         * @description Paginated security policy listing.
-         */
+        /** SecurityPolicyListResponse */
         SecurityPolicyListResponse: {
             /**
              * Page
@@ -14149,10 +11183,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SecurityPolicyResponse
-         * @description Security policy response.
-         */
+        /** SecurityPolicyResponse */
         SecurityPolicyResponse: {
             /** Applies To Nodes */
             applies_to_nodes?: unknown[];
@@ -14220,10 +11251,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SecurityPolicyUpdate
-         * @description Update security policy.
-         */
+        /** SecurityPolicyUpdate */
         SecurityPolicyUpdate: {
             /** Applies To Nodes */
             applies_to_nodes?: unknown[] | null;
@@ -14248,33 +11276,19 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ServiceActionRequest
-         * @description Request for a service action (start/stop/restart via orchestration).
-         *
-         *     Issue #12755: canonicalized from the duplicate defined in
-         *     api/orchestration.py — action is carried in the URL path, this body
-         *     only carries optional targeting/behavior flags.
-         */
+        /** ServiceActionRequest */
         ServiceActionRequest: {
             /**
              * Force
-             * @description Force the action even if service appears to be in desired state.
              * @default false
              */
             force: boolean;
-            /**
-             * Node Id
-             * @description Target node ID. If not specified, uses default host from SSOT config.
-             */
+            /** Node Id */
             node_id?: string | null;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ServiceActionResponse
-         * @description Service action response.
-         */
+        /** ServiceActionResponse */
         ServiceActionResponse: {
             /** Action */
             action: string;
@@ -14291,20 +11305,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ServiceCategoryUpdate
-         * @description Request to update service category.
-         */
+        /** ServiceCategoryUpdate */
         ServiceCategoryUpdate: {
             /** Category */
             category: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ServiceConflictCreateRequest
-         * @description Request to create a service conflict.
-         */
+        /** ServiceConflictCreateRequest */
         ServiceConflictCreateRequest: {
             /**
              * Conflict Type
@@ -14320,10 +11328,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ServiceConflictListResponse
-         * @description List of service conflicts.
-         */
+        /** ServiceConflictListResponse */
         ServiceConflictListResponse: {
             /** Conflicts */
             conflicts: components["schemas"]["ServiceConflictResponse"][];
@@ -14332,10 +11337,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ServiceConflictResponse
-         * @description Service conflict response.
-         */
+        /** ServiceConflictResponse */
         ServiceConflictResponse: {
             /**
              * Conflict Type
@@ -14358,10 +11360,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ServiceDefinitionResponse
-         * @description Service definition response.
-         */
+        /** ServiceDefinitionResponse */
         ServiceDefinitionResponse: {
             /** Default Host */
             default_host: string;
@@ -14380,10 +11379,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ServiceDiscoveryListResponse
-         * @description All discoverable services grouped by name.
-         */
+        /** ServiceDiscoveryListResponse */
         ServiceDiscoveryListResponse: {
             /** Services */
             services: {
@@ -14392,10 +11388,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ServiceDiscoveryResponse
-         * @description Single service discovery response.
-         */
+        /** ServiceDiscoveryResponse */
         ServiceDiscoveryResponse: {
             /** Endpoint Path */
             endpoint_path?: string | null;
@@ -14419,10 +11412,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ServiceListResponse
-         * @description Service list response.
-         */
+        /** ServiceListResponse */
         ServiceListResponse: {
             /** Services */
             services: components["schemas"]["ServiceResponse"][];
@@ -14431,10 +11421,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ServiceLogsResponse
-         * @description Service logs response.
-         */
+        /** ServiceLogsResponse */
         ServiceLogsResponse: {
             /** Lines Returned */
             lines_returned: number;
@@ -14447,28 +11434,16 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ServiceMigrateRequest
-         * @description Request to migrate a service between nodes.
-         */
+        /** ServiceMigrateRequest */
         ServiceMigrateRequest: {
-            /**
-             * Source Node Id
-             * @description Node currently running the service
-             */
+            /** Source Node Id */
             source_node_id: string;
-            /**
-             * Target Node Id
-             * @description Node to migrate the service to
-             */
+            /** Target Node Id */
             target_node_id: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ServiceOrderEntry
-         * @description A single service with its start order from the role manifest.
-         */
+        /** ServiceOrderEntry */
         ServiceOrderEntry: {
             /** Role Name */
             role_name: string;
@@ -14484,10 +11459,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ServiceResponse
-         * @description Service status response.
-         */
+        /** ServiceResponse */
         ServiceResponse: {
             /** Active State */
             active_state?: string | null;
@@ -14547,10 +11519,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ServiceScanResponse
-         * @description Response for manual service scan/discovery.
-         */
+        /** ServiceScanResponse */
         ServiceScanResponse: {
             /** Message */
             message: string;
@@ -14567,10 +11536,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SettingResponse
-         * @description Setting response.
-         */
+        /** SettingResponse */
         SettingResponse: {
             /** Description */
             description?: string | null;
@@ -14590,10 +11556,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SettingUpdate
-         * @description Setting update request.
-         */
+        /** SettingUpdate */
         SettingUpdate: {
             /** Description */
             description?: string | null;
@@ -14602,10 +11565,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SlmAdminUserCreate
-         * @description User creation request.
-         */
+        /** SlmAdminUserCreate */
         SlmAdminUserCreate: {
             /**
              * Is Admin
@@ -14619,10 +11579,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SlmAdminUserResponse
-         * @description User response (excludes password).
-         */
+        /** SlmAdminUserResponse */
         SlmAdminUserResponse: {
             /**
              * Created At
@@ -14645,10 +11602,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SlmLLMConfig
-         * @description Full LLM configuration stored in SLM settings.
-         */
+        /** SlmLLMConfig */
         SlmLLMConfig: {
             /**
              * Active Provider
@@ -14708,10 +11662,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SlmLLMConfigResponse
-         * @description Response wrapper for LLM config.
-         */
+        /** SlmLLMConfigResponse */
         SlmLLMConfigResponse: {
             config: components["schemas"]["SlmLLMConfig"];
             /**
@@ -14722,10 +11673,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * StaleFileOut
-         * @description A file offered for removal: byte-identical to a version git tracked at that path.
-         */
+        /** StaleFileOut */
         StaleFileOut: {
             /** Blob */
             blob: string;
@@ -14745,10 +11693,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * StaleFileResult
-         * @description What happened to one approved file.
-         */
+        /** StaleFileResult */
         StaleFileResult: {
             /** Old Target */
             old_target: string;
@@ -14759,10 +11704,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * StaleFilesListing
-         * @description The read-only listing for one node; ``error`` set means it could not be trusted and nothing is offered.
-         */
+        /** StaleFilesListing */
         StaleFilesListing: {
             /** Commit */
             commit: string | null;
@@ -14779,10 +11721,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * StaleFilesProposalResponse
-         * @description What the admin trigger did for a node; an empty list means nothing stale was found.
-         */
+        /** StaleFilesProposalResponse */
         StaleFilesProposalResponse: {
             /** Node Id */
             node_id: string;
@@ -14791,10 +11730,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * StaleFilesProposed
-         * @description One proposal per old sync location: the backend's approval, and how many of the found files it lists.
-         */
+        /** StaleFilesProposed */
         StaleFilesProposed: {
             /** Approval Id */
             approval_id: string;
@@ -14811,10 +11747,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * StaleFilesRemovalResponse
-         * @description The report of an approved removal.
-         */
+        /** StaleFilesRemovalResponse */
         StaleFilesRemovalResponse: {
             /** Approval Id */
             approval_id: string;
@@ -14827,20 +11760,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * StepCompleteRequest
-         * @description Request to mark a wizard step as completed.
-         */
+        /** StepCompleteRequest */
         StepCompleteRequest: {
             /** Step */
             step: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SystemHealthResponse
-         * @description Overall system health status.
-         */
+        /** SystemHealthResponse */
         SystemHealthResponse: {
             /** Components */
             components: {
@@ -14860,10 +11787,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * SystemMetrics
-         * @description System metrics response.
-         */
+        /** SystemMetrics */
         SystemMetrics: {
             /** Cpu Percent */
             cpu_percent: number;
@@ -14876,55 +11800,28 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TLSCredentialCreate
-         * @description Create TLS certificate credential for a node.
-         */
+        /** TLSCredentialCreate */
         TLSCredentialCreate: {
-            /**
-             * Ca Cert
-             * @description CA certificate (PEM format)
-             */
+            /** Ca Cert */
             ca_cert: string;
-            /**
-             * Common Name
-             * @description CN from certificate (auto-extracted if not provided)
-             */
+            /** Common Name */
             common_name?: string | null;
-            /**
-             * Expires At
-             * @description Expiration date (auto-extracted if not provided)
-             */
+            /** Expires At */
             expires_at?: string | null;
-            /**
-             * Extra Data
-             * @description Additional configuration
-             */
+            /** Extra Data */
             extra_data?: {
                 [key: string]: unknown;
             };
-            /**
-             * Name
-             * @description Optional friendly name (e.g., 'redis-server', 'api-client')
-             */
+            /** Name */
             name?: string | null;
-            /**
-             * Server Cert
-             * @description Server/client certificate (PEM format)
-             */
+            /** Server Cert */
             server_cert: string;
-            /**
-             * Server Key
-             * @description Private key (PEM format, will be encrypted)
-             */
+            /** Server Key */
             server_key: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TLSCredentialListResponse
-         * @description List of TLS credentials.
-         */
+        /** TLSCredentialListResponse */
         TLSCredentialListResponse: {
             /** Credentials */
             credentials: components["schemas"]["TLSCredentialResponse"][];
@@ -14933,10 +11830,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TLSCredentialResponse
-         * @description TLS credential response (excludes private key for security).
-         */
+        /** TLSCredentialResponse */
         TLSCredentialResponse: {
             /** Ca Cert */
             ca_cert?: string | null;
@@ -14974,15 +11868,9 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TLSCredentialUpdate
-         * @description Update TLS certificate credential.
-         */
+        /** TLSCredentialUpdate */
         TLSCredentialUpdate: {
-            /**
-             * Ca Cert
-             * @description Updated CA certificate
-             */
+            /** Ca Cert */
             ca_cert?: string | null;
             /** Extra Data */
             extra_data?: {
@@ -14990,23 +11878,14 @@ export interface components {
             } | null;
             /** Is Active */
             is_active?: boolean | null;
-            /**
-             * Server Cert
-             * @description Updated server certificate
-             */
+            /** Server Cert */
             server_cert?: string | null;
-            /**
-             * Server Key
-             * @description Updated private key
-             */
+            /** Server Key */
             server_key?: string | null;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TLSEndpointResponse
-         * @description TLS endpoint in fleet-wide listing.
-         */
+        /** TLSEndpointResponse */
         TLSEndpointResponse: {
             /** Common Name */
             common_name?: string | null;
@@ -15029,16 +11908,12 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TLSEndpointsResponse
-         * @description List of all TLS endpoints across the fleet.
-         */
+        /** TLSEndpointsResponse */
         TLSEndpointsResponse: {
             /** Endpoints */
             endpoints: components["schemas"]["TLSEndpointResponse"][];
             /**
              * Expiring Soon
-             * @description Certificates expiring within 30 days
              * @default 0
              */
             expiring_soon: number;
@@ -15047,10 +11922,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TeamMemberAdd
-         * @description Schema for adding a member to a team.
-         */
+        /** TeamMemberAdd */
         TeamMemberAdd: {
             /**
              * Role
@@ -15065,10 +11937,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TestErrorResponse
-         * @description Test error response.
-         */
+        /** TestErrorResponse */
         TestErrorResponse: {
             /** Event Id */
             event_id: string;
@@ -15077,10 +11946,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * ThreatSummary
-         * @description Threat detection summary.
-         */
+        /** ThreatSummary */
         ThreatSummary: {
             /**
              * Acknowledged
@@ -15125,20 +11991,14 @@ export interface components {
              * @default 0
              */
             total_threats: number;
-            /**
-             * Trend 24H
-             * @description Hourly threat count
-             */
+            /** Trend 24H */
             trend_24h?: {
                 [key: string]: unknown;
             }[];
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TimeConfig
-         * @description Time synchronization configuration.
-         */
+        /** TimeConfig */
         TimeConfig: {
             /**
              * Ntp Servers
@@ -15158,20 +12018,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TimeSyncRequest
-         * @description Request to trigger time sync on fleet nodes.
-         */
+        /** TimeSyncRequest */
         TimeSyncRequest: {
             /** Node Ids */
             node_ids?: string[] | null;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TimeSyncResult
-         * @description Result of a time sync operation.
-         */
+        /** TimeSyncResult */
         TimeSyncResult: {
             /** Message */
             message: string;
@@ -15184,10 +12038,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TimelinePoint
-         * @description Timeline data point.
-         */
+        /** TimelinePoint */
         TimelinePoint: {
             /** Count */
             count: number;
@@ -15209,10 +12060,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TimelineResponse
-         * @description Error timeline response.
-         */
+        /** TimelineResponse */
         TimelineResponse: {
             /**
              * End
@@ -15231,10 +12079,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TokenRequest
-         * @description Login request.
-         */
+        /** TokenRequest */
         TokenRequest: {
             /** Password */
             password: string;
@@ -15243,10 +12088,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TokenResponse
-         * @description JWT token response.
-         */
+        /** TokenResponse */
         TokenResponse: {
             /** Access Token */
             access_token: string;
@@ -15262,10 +12104,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TopError
-         * @description Top error entry.
-         */
+        /** TopError */
         TopError: {
             /** Affected Nodes */
             affected_nodes: string[];
@@ -15283,20 +12122,14 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TopErrorsResponse
-         * @description Top errors response.
-         */
+        /** TopErrorsResponse */
         TopErrorsResponse: {
             /** Errors */
             errors: components["schemas"]["TopError"][];
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TraceDetailResponse
-         * @description Detailed trace with all spans.
-         */
+        /** TraceDetailResponse */
         TraceDetailResponse: {
             /** Spans */
             spans: components["schemas"]["TraceSpanModel"][];
@@ -15304,10 +12137,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TraceSpanModel
-         * @description Trace span data model.
-         */
+        /** TraceSpanModel */
         TraceSpanModel: {
             /** Attributes */
             attributes?: {
@@ -15342,10 +12172,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * TracesListResponse
-         * @description Paginated trace list response.
-         */
+        /** TracesListResponse */
         TracesListResponse: {
             /** Page */
             page: number;
@@ -15358,10 +12185,45 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdateAllJob
-         * @description Full orchestration job state for update-all.
-         */
+        /** TtsWorkerApplyRequest */
+        TtsWorkerApplyRequest: {
+            /** Node Ids */
+            node_ids?: string[] | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** TtsWorkerApplyResponse */
+        TtsWorkerApplyResponse: {
+            /** Message */
+            message: string;
+            /** Node Count */
+            node_count: number;
+            /** Output */
+            output?: string | null;
+            /** Success */
+            success: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** TtsWorkerConfig */
+        TtsWorkerConfig: {
+            /**
+             * Watermark Enabled
+             * @default false
+             */
+            watermark_enabled: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** TtsWorkerConfigResponse */
+        TtsWorkerConfigResponse: {
+            config: components["schemas"]["TtsWorkerConfig"];
+            /** Message */
+            message?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** UpdateAllJob */
         UpdateAllJob: {
             /** Completed At */
             completed_at?: string | null;
@@ -15414,10 +12276,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdateAllStage
-         * @description State of one pipeline stage.
-         */
+        /** UpdateAllStage */
         UpdateAllStage: {
             /** Completed At */
             completed_at?: string | null;
@@ -15447,10 +12306,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdateApplyAllRequest
-         * @description Request to upgrade all packages on a node.
-         */
+        /** UpdateApplyAllRequest */
         UpdateApplyAllRequest: {
             /** Node Id */
             node_id: string;
@@ -15464,10 +12320,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdateApplyRequest
-         * @description Update apply request.
-         */
+        /** UpdateApplyRequest */
         UpdateApplyRequest: {
             /** Node Id */
             node_id: string;
@@ -15476,10 +12329,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdateApplyResponse
-         * @description Update apply response.
-         */
+        /** UpdateApplyResponse */
         UpdateApplyResponse: {
             /** Applied Updates */
             applied_updates?: string[];
@@ -15494,15 +12344,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdateCheckResponse
-         * @description Update check response.
-         *
-         *     code_update_available/code_status (#11964) surface the SAME
-         *     node.code_status field the fleet update-summary badge reads
-         *     (NodeUpdateSummary below), so the live per-node check and the
-         *     badge can never disagree.
-         */
+        /** UpdateCheckResponse */
         UpdateCheckResponse: {
             /**
              * Code Status
@@ -15521,10 +12363,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdateDiscoverRequest
-         * @description Request to discover available system updates on fleet nodes.
-         */
+        /** UpdateDiscoverRequest */
         UpdateDiscoverRequest: {
             /** Node Ids */
             node_ids?: string[] | null;
@@ -15533,10 +12372,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdateDiscoverResponse
-         * @description Response from triggering update discovery.
-         */
+        /** UpdateDiscoverResponse */
         UpdateDiscoverResponse: {
             /** Job Id */
             job_id: string;
@@ -15547,10 +12383,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdateDiscoverStatus
-         * @description Status of an update discovery job.
-         */
+        /** UpdateDiscoverStatus */
         UpdateDiscoverStatus: {
             /** Completed At */
             completed_at?: string | null;
@@ -15590,10 +12423,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdateInfoResponse
-         * @description Update info response.
-         */
+        /** UpdateInfoResponse */
         UpdateInfoResponse: {
             /** Applied At */
             applied_at?: string | null;
@@ -15621,10 +12451,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdateJobListResponse
-         * @description List of update jobs.
-         */
+        /** UpdateJobListResponse */
         UpdateJobListResponse: {
             /** Jobs */
             jobs: components["schemas"]["UpdateJobResponse"][];
@@ -15633,10 +12460,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdateJobResponse
-         * @description Update job status response for polling.
-         */
+        /** UpdateJobResponse */
         UpdateJobResponse: {
             /** Completed At */
             completed_at?: string | null;
@@ -15679,10 +12503,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdatePackagesResponse
-         * @description Paginated list of discovered packages.
-         */
+        /** UpdatePackagesResponse */
         UpdatePackagesResponse: {
             /** By Node */
             by_node?: {
@@ -15695,10 +12516,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdatePolicyResponse
-         * @description System update policy derived from all role manifests on a node.
-         */
+        /** UpdatePolicyResponse */
         UpdatePolicyResponse: {
             /** Effective Policy */
             effective_policy: string;
@@ -15713,10 +12531,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdateProgress
-         * @description A running self-update's position in its own log (#20254).
-         */
+        /** UpdateProgress */
         UpdateProgress: {
             /** Elapsed Seconds */
             elapsed_seconds?: number | null;
@@ -15734,10 +12549,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UpdateSummaryResponse
-         * @description Lightweight summary for sidebar badge polling.
-         */
+        /** UpdateSummaryResponse */
         UpdateSummaryResponse: {
             /** Last Checked */
             last_checked?: string | null;
@@ -15759,49 +12571,27 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UserCreate
-         * @description Request model for creating a user.
-         */
+        /** UserCreate */
         UserCreate: {
-            /**
-             * Display Name
-             * @description Display name
-             */
+            /** Display Name */
             display_name?: string | null;
             /**
              * Email
              * Format: email
-             * @description User email address
              */
             email: string;
-            /**
-             * Org Id
-             * @description Organization ID (uses current context if not provided)
-             */
+            /** Org Id */
             org_id?: string | null;
-            /**
-             * Password
-             * @description Password (8-128 characters, optional for SSO users)
-             */
+            /** Password */
             password?: string | null;
-            /**
-             * Role Ids
-             * @description List of role IDs to assign
-             */
+            /** Role Ids */
             role_ids?: string[] | null;
-            /**
-             * Username
-             * @description Username (3-100 characters, alphanumeric and underscores)
-             */
+            /** Username */
             username: string;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UserListResponse
-         * @description Response model for paginated user list.
-         */
+        /** UserListResponse */
         UserListResponse: {
             /** Limit */
             limit: number;
@@ -15814,10 +12604,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UserResponse
-         * @description Response model for a single user.
-         */
+        /** UserResponse */
         UserResponse: {
             /** Avatar Url */
             avatar_url?: string | null;
@@ -15877,50 +12664,26 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * UserUpdate
-         * @description Request model for updating a user.
-         */
+        /** UserUpdate */
         UserUpdate: {
-            /**
-             * Avatar Url
-             * @description Avatar URL
-             */
+            /** Avatar Url */
             avatar_url?: string | null;
-            /**
-             * Bio
-             * @description User bio
-             */
+            /** Bio */
             bio?: string | null;
-            /**
-             * Display Name
-             * @description Display name
-             */
+            /** Display Name */
             display_name?: string | null;
-            /**
-             * Email
-             * @description New email address
-             */
+            /** Email */
             email?: string | null;
-            /**
-             * Preferences
-             * @description User preferences
-             */
+            /** Preferences */
             preferences?: {
                 [key: string]: unknown;
             } | null;
-            /**
-             * Username
-             * @description New username
-             */
+            /** Username */
             username?: string | null;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * VNCConnectionInfo
-         * @description VNC connection info with secure token for password retrieval.
-         */
+        /** VNCConnectionInfo */
         VNCConnectionInfo: {
             /** Connection Token */
             connection_token?: string | null;
@@ -15943,42 +12706,21 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * VNCCredentialCreate
-         * @description Create VNC credential for a node.
-         */
+        /** VNCCredentialCreate */
         VNCCredentialCreate: {
-            /**
-             * Display Number
-             * @description X display number
-             */
+            /** Display Number */
             display_number?: number | null;
-            /**
-             * Extra Data
-             * @description Additional configuration
-             */
+            /** Extra Data */
             extra_data?: {
                 [key: string]: unknown;
             };
-            /**
-             * Name
-             * @description Optional friendly name for the credential
-             */
+            /** Name */
             name?: string | null;
-            /**
-             * Password
-             * @description VNC password (will be encrypted)
-             */
+            /** Password */
             password: string;
-            /**
-             * Port
-             * @description websockify port
-             */
+            /** Port */
             port?: number | null;
-            /**
-             * Vnc Port
-             * @description Raw VNC port (auto-calculated if not provided)
-             */
+            /** Vnc Port */
             vnc_port?: number | null;
             /**
              * Vnc Type
@@ -15987,17 +12729,13 @@ export interface components {
             vnc_type: string;
             /**
              * Websockify Enabled
-             * @description Enable websockify for noVNC
              * @default true
              */
             websockify_enabled: boolean;
         } & {
             [key: string]: unknown;
         };
-        /**
-         * VNCCredentialListResponse
-         * @description List of VNC credentials.
-         */
+        /** VNCCredentialListResponse */
         VNCCredentialListResponse: {
             /** Credentials */
             credentials: components["schemas"]["VNCCredentialResponse"][];
@@ -16006,10 +12744,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * VNCCredentialResponse
-         * @description VNC credential response (excludes password for security).
-         */
+        /** VNCCredentialResponse */
         VNCCredentialResponse: {
             /**
              * Created At
@@ -16054,10 +12789,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * VNCCredentialUpdate
-         * @description Update VNC credential.
-         */
+        /** VNCCredentialUpdate */
         VNCCredentialUpdate: {
             /** Display Number */
             display_number?: number | null;
@@ -16078,10 +12810,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * VNCEndpointResponse
-         * @description VNC endpoint in fleet-wide listing.
-         */
+        /** VNCEndpointResponse */
         VNCEndpointResponse: {
             /** Credential Id */
             credential_id: string;
@@ -16104,10 +12833,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * VNCEndpointsResponse
-         * @description List of all VNC endpoints across the fleet.
-         */
+        /** VNCEndpointsResponse */
         VNCEndpointsResponse: {
             /** Endpoints */
             endpoints: components["schemas"]["VNCEndpointResponse"][];
@@ -16135,10 +12861,7 @@ export interface components {
         WaiterRow: {
             /** Agent Id */
             agent_id: string;
-            /**
-             * Company Id
-             * @description Stamped at write time; null = install-wide or legacy
-             */
+            /** Company Id */
             company_id?: string | null;
             /** Expires At */
             expires_at: string;
@@ -16148,10 +12871,7 @@ export interface components {
             joined_at: string;
             /** Mode */
             mode: string;
-            /**
-             * Position
-             * @description 1-based position in the scope's queue
-             */
+            /** Position */
             position: number;
             /** Priority */
             priority: number;
@@ -16171,10 +12891,7 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * WizardStatus
-         * @description Current state of the setup wizard.
-         */
+        /** WizardStatus */
         WizardStatus: {
             /** Completed */
             completed: boolean;
@@ -16191,36 +12908,23 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /**
-         * YieldRequestBody
-         * @description A person asks the holder of a claim to release it (#18599). Asking never releases anything.
-         */
+        /** YieldRequestBody */
         YieldRequestBody: {
-            /**
-             * Holder Task Id
-             * @description The task that holds the claim, as the claims screen shows it
-             */
+            /** Holder Task Id */
             holder_task_id: string;
             /**
              * Reason
-             * @description Why; at most the ledger's free-text cap
              * @default
              */
             reason: string;
-            /**
-             * Scope
-             * @description The claimed scope, e.g. `path:src/app.py`
-             */
+            /** Scope */
             scope: string;
         } & {
             [key: string]: unknown;
         };
         /** YieldRequestResponse */
         YieldRequestResponse: {
-            /**
-             * Token
-             * @description Identifies the request; the holder's answer is recorded under it
-             */
+            /** Token */
             token: string;
         } & {
             [key: string]: unknown;
@@ -16243,7 +12947,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16268,7 +12971,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16277,7 +12979,6 @@ export interface operations {
                     "application/json": components["schemas"]["AgentListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16301,7 +13002,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -16310,7 +13010,6 @@ export interface operations {
                     "application/json": components["schemas"]["AgentResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16330,7 +13029,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16352,7 +13050,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16361,7 +13058,6 @@ export interface operations {
                     "application/json": components["schemas"]["AgentResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16387,7 +13083,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16396,7 +13091,6 @@ export interface operations {
                     "application/json": components["schemas"]["AgentResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16418,14 +13112,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16447,7 +13139,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16456,7 +13147,6 @@ export interface operations {
                     "application/json": components["schemas"]["AgentLLMConfig"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16476,7 +13166,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16500,7 +13189,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -16509,7 +13197,6 @@ export interface operations {
                     "application/json": components["schemas"]["APIKeyCreateResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16529,7 +13216,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16551,7 +13237,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16560,7 +13245,6 @@ export interface operations {
                     "application/json": components["schemas"]["APIKeyResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16582,14 +13266,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16615,7 +13297,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16624,7 +13305,6 @@ export interface operations {
                     "application/json": components["schemas"]["APIKeyResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16648,7 +13328,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16657,7 +13336,6 @@ export interface operations {
                     "application/json": components["schemas"]["TokenResponse"] | components["schemas"]["MfaChallengeResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16677,7 +13355,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16699,7 +13376,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16721,7 +13397,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -16739,7 +13414,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16762,7 +13436,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16771,7 +13444,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16795,7 +13467,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16804,7 +13475,6 @@ export interface operations {
                     "application/json": components["schemas"]["TokenResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16828,7 +13498,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16837,7 +13506,6 @@ export interface operations {
                     "application/json": components["schemas"]["TokenResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16857,7 +13525,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16881,7 +13548,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16890,7 +13556,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16917,7 +13582,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16926,7 +13590,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16953,7 +13616,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16962,7 +13624,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -16984,7 +13645,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16993,7 +13653,6 @@ export interface operations {
                     "application/json": components["schemas"]["SSOLoginInitResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17017,7 +13676,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17026,7 +13684,6 @@ export interface operations {
                     "application/json": components["schemas"]["SlmAdminUserResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17050,7 +13707,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17059,7 +13715,6 @@ export interface operations {
                     "application/json": components["schemas"]["AutobotTeamListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17083,7 +13738,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -17092,7 +13746,6 @@ export interface operations {
                     "application/json": components["schemas"]["AutobotTeamResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17114,7 +13767,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17123,7 +13775,6 @@ export interface operations {
                     "application/json": components["schemas"]["AutobotTeamResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17145,14 +13796,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17178,7 +13827,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17187,7 +13835,6 @@ export interface operations {
                     "application/json": components["schemas"]["AutobotTeamResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17213,7 +13860,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -17224,7 +13870,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17247,14 +13892,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17278,7 +13921,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17287,7 +13929,6 @@ export interface operations {
                     "application/json": components["schemas"]["UserListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17311,7 +13952,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -17320,7 +13960,6 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17342,7 +13981,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17351,7 +13989,6 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17373,14 +14010,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17406,7 +14041,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17415,7 +14049,6 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17441,7 +14074,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17452,7 +14084,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17476,7 +14107,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17485,7 +14115,6 @@ export interface operations {
                     "application/json": components["schemas"]["BlueGreenListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17509,7 +14138,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -17518,7 +14146,6 @@ export interface operations {
                     "application/json": components["schemas"]["BlueGreenResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17532,7 +14159,6 @@ export interface operations {
     find_eligible_nodes_api_blue_green_eligible_nodes_get: {
         parameters: {
             query: {
-                /** @description Comma-separated list of roles */
                 roles: string;
             };
             header?: never;
@@ -17541,7 +14167,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17550,7 +14175,6 @@ export interface operations {
                     "application/json": components["schemas"]["EligibleNodesResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17574,7 +14198,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17583,7 +14206,6 @@ export interface operations {
                     "application/json": components["schemas"]["RolePurgeResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17599,14 +14221,12 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Blue-green deployment ID (8 hex characters) */
                 bg_deployment_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17615,7 +14235,6 @@ export interface operations {
                     "application/json": components["schemas"]["BlueGreenResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17631,14 +14250,12 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Blue-green deployment ID (8 hex characters) */
                 bg_deployment_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17647,7 +14264,6 @@ export interface operations {
                     "application/json": components["schemas"]["BlueGreenActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17663,14 +14279,12 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Blue-green deployment ID (8 hex characters) */
                 bg_deployment_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17679,7 +14293,6 @@ export interface operations {
                     "application/json": components["schemas"]["BlueGreenActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17695,14 +14308,12 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Blue-green deployment ID (8 hex characters) */
                 bg_deployment_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17711,7 +14322,6 @@ export interface operations {
                     "application/json": components["schemas"]["BlueGreenActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17727,14 +14337,12 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Blue-green deployment ID (8 hex characters) */
                 bg_deployment_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17743,7 +14351,6 @@ export interface operations {
                     "application/json": components["schemas"]["BlueGreenActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17759,14 +14366,12 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                /** @description Blue-green deployment ID (8 hex characters) */
                 bg_deployment_id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17775,7 +14380,6 @@ export interface operations {
                     "application/json": components["schemas"]["BlueGreenActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17799,7 +14403,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17810,7 +14413,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17830,7 +14432,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17852,7 +14453,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17874,7 +14474,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17898,7 +14497,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17907,7 +14505,6 @@ export interface operations {
                     "application/json": components["schemas"]["CodeSourceResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17927,7 +14524,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17952,7 +14548,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17961,7 +14556,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeCodeVersionResponse"][];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17985,7 +14579,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17994,7 +14587,6 @@ export interface operations {
                     "application/json": components["schemas"]["CodeNotificationResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18018,7 +14610,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18027,7 +14618,6 @@ export interface operations {
                     "application/json": components["schemas"]["PackageUploadResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18051,7 +14641,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18060,7 +14649,6 @@ export interface operations {
                     "application/json": components["schemas"]["FileDriftReport"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18082,7 +14670,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18091,7 +14678,6 @@ export interface operations {
                     "application/json": components["schemas"]["FullTreeDriftReport"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18117,7 +14703,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18126,7 +14711,6 @@ export interface operations {
                     "application/json": components["schemas"]["DriftPruneResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18152,7 +14736,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18161,7 +14744,6 @@ export interface operations {
                     "application/json": components["schemas"]["DriftPrunePreview"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18187,7 +14769,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18196,7 +14777,6 @@ export interface operations {
                     "application/json": components["schemas"]["DriftResolveResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18222,7 +14802,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -18231,7 +14810,6 @@ export interface operations {
                     "application/json": components["schemas"]["DriftResolveJobResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18255,7 +14833,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18264,7 +14841,6 @@ export interface operations {
                     "application/json": components["schemas"]["ComponentSyncJobStatus"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18288,7 +14864,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18297,7 +14872,6 @@ export interface operations {
                     "application/json": components["schemas"]["FleetSyncJobStatus"][];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18321,7 +14895,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18330,7 +14903,6 @@ export interface operations {
                     "application/json": components["schemas"]["FleetSyncJobStatus"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18356,7 +14928,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18365,7 +14936,6 @@ export interface operations {
                     "application/json": components["schemas"]["FleetSyncResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18393,7 +14963,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18402,7 +14971,6 @@ export interface operations {
                     "application/json": components["schemas"]["MarkSyncedResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18426,7 +14994,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18435,7 +15002,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18463,7 +15029,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18472,7 +15037,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeSyncResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18498,7 +15062,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18507,7 +15070,6 @@ export interface operations {
                     "application/json": components["schemas"]["CodeVersionNotificationResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18529,7 +15091,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18538,7 +15099,6 @@ export interface operations {
                     "application/json": components["schemas"]["PendingNodesResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18562,7 +15122,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18571,7 +15130,6 @@ export interface operations {
                     "application/json": components["schemas"]["PostSyncRunResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18593,7 +15151,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18604,7 +15161,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18626,7 +15182,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18635,7 +15190,6 @@ export interface operations {
                     "application/json": components["schemas"]["CodeSyncRefreshResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18665,7 +15219,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18676,7 +15229,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18702,7 +15254,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -18711,7 +15262,6 @@ export interface operations {
                     "application/json": components["schemas"]["UpdateAllJob"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18733,7 +15283,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18742,7 +15291,6 @@ export interface operations {
                     "application/json": components["schemas"]["RollbackCandidates"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18766,7 +15314,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18775,7 +15322,6 @@ export interface operations {
                     "application/json": components["schemas"]["RollbackPreview"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18797,7 +15343,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18806,7 +15351,6 @@ export interface operations {
                     "application/json": components["schemas"]["ScheduleResponse"][];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18832,7 +15376,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18841,7 +15384,6 @@ export interface operations {
                     "application/json": components["schemas"]["ScheduleResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18865,7 +15407,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18874,7 +15415,6 @@ export interface operations {
                     "application/json": components["schemas"]["ScheduleResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18902,7 +15442,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18911,7 +15450,6 @@ export interface operations {
                     "application/json": components["schemas"]["ScheduleResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18935,7 +15473,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18946,7 +15483,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -18970,7 +15506,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18979,7 +15514,6 @@ export interface operations {
                     "application/json": components["schemas"]["ScheduleRunResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19001,7 +15535,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19010,7 +15543,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeSyncResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19034,7 +15566,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19043,7 +15574,6 @@ export interface operations {
                     "application/json": components["schemas"]["StaleFilesListing"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19067,7 +15597,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19076,7 +15605,6 @@ export interface operations {
                     "application/json": components["schemas"]["StaleFilesProposalResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19098,7 +15626,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19107,7 +15634,6 @@ export interface operations {
                     "application/json": components["schemas"]["CodeSyncStatusResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19129,7 +15655,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -19138,7 +15663,6 @@ export interface operations {
                     "application/json": components["schemas"]["UpdateAllJob"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19160,7 +15684,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19171,7 +15694,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19195,7 +15717,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19204,7 +15725,6 @@ export interface operations {
                     "application/json": components["schemas"]["UpdateProgress"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19226,7 +15746,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19237,7 +15756,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19259,7 +15777,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19268,7 +15785,6 @@ export interface operations {
                     "application/json": components["schemas"]["UpdateAllJob"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19282,7 +15798,6 @@ export interface operations {
     get_global_defaults_api_config_defaults_get: {
         parameters: {
             query?: {
-                /** @description Filter by key prefix */
                 prefix?: string | null;
             };
             header?: never;
@@ -19291,7 +15806,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19302,7 +15816,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19324,7 +15837,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19333,7 +15845,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeConfigResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19359,7 +15870,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19368,7 +15878,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeConfigResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19390,7 +15899,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19401,7 +15909,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19426,7 +15933,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19435,7 +15941,6 @@ export interface operations {
                     "application/json": components["schemas"]["DeploymentListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19459,7 +15964,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -19468,7 +15972,6 @@ export interface operations {
                     "application/json": components["schemas"]["DeploymentResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19488,7 +15991,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19510,7 +16012,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19519,7 +16020,6 @@ export interface operations {
                     "application/json": components["schemas"]["DeploymentResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19541,7 +16041,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19550,7 +16049,6 @@ export interface operations {
                     "application/json": components["schemas"]["DeploymentResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19572,7 +16070,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19581,7 +16078,6 @@ export interface operations {
                     "application/json": components["schemas"]["DeploymentResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19603,7 +16099,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19612,7 +16107,6 @@ export interface operations {
                     "application/json": components["schemas"]["DeploymentResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19626,7 +16120,6 @@ export interface operations {
     discover_all_services_api_discover_get: {
         parameters: {
             query?: {
-                /** @description Only return healthy services */
                 healthy_only?: boolean;
             };
             header?: never;
@@ -19635,7 +16128,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19644,7 +16136,6 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceDiscoveryListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19658,7 +16149,6 @@ export interface operations {
     discover_service_api_discover__service_name__get: {
         parameters: {
             query?: {
-                /** @description Prefer healthy instances */
                 prefer_healthy?: boolean;
             };
             header?: never;
@@ -19669,7 +16159,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19678,7 +16167,6 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceDiscoveryResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19700,7 +16188,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19711,7 +16198,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19733,7 +16219,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19742,7 +16227,6 @@ export interface operations {
                     "application/json": components["schemas"]["CategoriesResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19765,7 +16249,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19774,7 +16257,6 @@ export interface operations {
                     "application/json": components["schemas"]["ClearResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19796,7 +16278,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19805,7 +16286,6 @@ export interface operations {
                     "application/json": components["schemas"]["ComponentsResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19825,7 +16305,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19849,7 +16328,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19858,7 +16336,6 @@ export interface operations {
                     "application/json": components["schemas"]["AlertThresholdResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19880,7 +16357,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19889,7 +16365,6 @@ export interface operations {
                     "application/json": components["schemas"]["CleanupResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19911,7 +16386,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19920,7 +16394,6 @@ export interface operations {
                     "application/json": components["schemas"]["ResolveResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19940,7 +16413,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19963,7 +16435,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19972,7 +16443,6 @@ export interface operations {
                     "application/json": components["schemas"]["TimelineResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -19995,7 +16465,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20004,7 +16473,6 @@ export interface operations {
                     "application/json": components["schemas"]["TopErrorsResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20029,7 +16497,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20038,7 +16505,6 @@ export interface operations {
                     "application/json": components["schemas"]["RecentErrorsResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20058,7 +16524,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20080,7 +16545,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20089,7 +16553,6 @@ export interface operations {
                     "application/json": components["schemas"]["TestErrorResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20115,7 +16578,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20124,7 +16586,6 @@ export interface operations {
                     "application/json": components["schemas"]["EventSyncResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20144,7 +16605,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20170,7 +16630,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -20181,7 +16640,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20201,7 +16659,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20225,7 +16682,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20236,7 +16692,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20262,7 +16717,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20273,7 +16727,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20295,14 +16748,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20324,7 +16775,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -20335,7 +16785,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20357,7 +16806,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20368,7 +16816,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20388,7 +16835,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20414,7 +16860,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20425,7 +16870,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20447,7 +16891,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20456,7 +16899,6 @@ export interface operations {
                     "application/json": components["schemas"]["FleetServiceActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20478,7 +16920,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20487,7 +16928,6 @@ export interface operations {
                     "application/json": components["schemas"]["FleetServiceActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20509,7 +16949,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20518,7 +16957,6 @@ export interface operations {
                     "application/json": components["schemas"]["FleetServiceActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20538,7 +16976,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20558,7 +16995,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20584,7 +17020,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20593,7 +17028,6 @@ export interface operations {
                     "application/json": components["schemas"]["ExecutionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20615,7 +17049,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20624,7 +17057,6 @@ export interface operations {
                     "application/json": components["schemas"]["ExecutionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20646,7 +17078,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20655,7 +17086,6 @@ export interface operations {
                     "application/json": components["schemas"]["ExecutionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20677,7 +17107,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20686,7 +17115,6 @@ export interface operations {
                     "application/json": components["schemas"]["PlaybookListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20708,7 +17136,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20717,7 +17144,6 @@ export interface operations {
                     "application/json": components["schemas"]["PlaybookInfo"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20739,7 +17165,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20748,7 +17173,68 @@ export interface operations {
                     "application/json": components["schemas"]["FirstAdminResponse"];
                 };
             };
-            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_legacy_emails_api_internal_legacy_emails_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-internal-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LegacyEmailRow"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rewrite_legacy_emails_api_internal_legacy_emails_rewrite_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-internal-api-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RewriteRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RewriteResponse"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20774,7 +17260,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20783,7 +17268,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeSshPasswordDeleteResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20809,7 +17293,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20818,7 +17301,6 @@ export interface operations {
                     "application/json": components["schemas"]["StaleFilesRemovalResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20844,14 +17326,12 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20871,7 +17351,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20899,7 +17378,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20908,7 +17386,6 @@ export interface operations {
                     "application/json": components["schemas"]["MaintenanceWindowListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20932,7 +17409,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -20941,7 +17417,6 @@ export interface operations {
                     "application/json": components["schemas"]["MaintenanceWindowResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20963,7 +17438,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20972,7 +17446,6 @@ export interface operations {
                     "application/json": components["schemas"]["MaintenanceWindowListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -20994,7 +17467,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21003,7 +17475,6 @@ export interface operations {
                     "application/json": components["schemas"]["MaintenanceWindowResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21029,7 +17500,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21038,7 +17508,6 @@ export interface operations {
                     "application/json": components["schemas"]["MaintenanceWindowResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21060,14 +17529,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21089,7 +17556,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21098,7 +17564,6 @@ export interface operations {
                     "application/json": components["schemas"]["MaintenanceWindowResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21120,7 +17585,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21129,7 +17593,6 @@ export interface operations {
                     "application/json": components["schemas"]["MaintenanceWindowResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21151,7 +17614,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21162,7 +17624,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21182,7 +17643,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21206,7 +17666,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21215,7 +17674,6 @@ export interface operations {
                     "application/json": components["schemas"]["BackupCodesResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21239,7 +17697,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21250,7 +17707,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21270,7 +17726,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21290,7 +17745,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21316,7 +17770,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21325,7 +17778,6 @@ export interface operations {
                     "application/json": components["schemas"]["TokenResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21349,7 +17801,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21358,7 +17809,6 @@ export interface operations {
                     "application/json": components["schemas"]["MFAVerifySetupResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21380,7 +17830,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21389,7 +17838,6 @@ export interface operations {
                     "application/json": components["schemas"]["ActivityResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21398,7 +17846,6 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description The ledger could not be read (not the same as empty) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21412,7 +17859,6 @@ export interface operations {
     ledger_claims_api_monitoring_agent_ledger_claims_get: {
         parameters: {
             query?: {
-                /** @description Only claims of this scope kind */
                 kind?: string | null;
             };
             header?: never;
@@ -21421,7 +17867,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21430,7 +17875,6 @@ export interface operations {
                     "application/json": components["schemas"]["ClaimsResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21439,7 +17883,6 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description The ledger could not be read (not the same as empty) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21463,7 +17906,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21472,14 +17914,12 @@ export interface operations {
                     "application/json": components["schemas"]["YieldRequestResponse"];
                 };
             };
-            /** @description No such claim */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21488,14 +17928,12 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description Asked too recently */
             429: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description The ledger could not be read (not the same as empty) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21515,7 +17953,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21524,7 +17961,6 @@ export interface operations {
                     "application/json": components["schemas"]["ConflictsResponse"];
                 };
             };
-            /** @description The ledger could not be read (not the same as empty) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21544,7 +17980,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21553,7 +17988,6 @@ export interface operations {
                     "application/json": components["schemas"]["ContentionResponse"];
                 };
             };
-            /** @description The ledger could not be read (not the same as empty) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21573,7 +18007,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21582,7 +18015,6 @@ export interface operations {
                     "application/json": components["schemas"]["DevLoopIssuesResponse"];
                 };
             };
-            /** @description The ledger could not be read (not the same as empty) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21606,7 +18038,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21615,7 +18046,6 @@ export interface operations {
                     "application/json": components["schemas"]["DevLoopHistoryResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21624,7 +18054,6 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description The ledger could not be read (not the same as empty) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21644,7 +18073,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21653,7 +18081,6 @@ export interface operations {
                     "application/json": components["schemas"]["IdleSubscribersResponse"];
                 };
             };
-            /** @description The ledger could not be read (not the same as empty) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21673,7 +18100,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21682,7 +18108,6 @@ export interface operations {
                     "application/json": components["schemas"]["PeerMessagesResponse"];
                 };
             };
-            /** @description The ledger could not be read (not the same as empty) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21702,7 +18127,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21711,7 +18135,6 @@ export interface operations {
                     "application/json": components["schemas"]["PresenceResponse"];
                 };
             };
-            /** @description The ledger could not be read (not the same as empty) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21731,7 +18154,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21740,7 +18162,6 @@ export interface operations {
                     "application/json": components["schemas"]["LedgerSourcesResponse"];
                 };
             };
-            /** @description The ledger could not be read (not the same as empty) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21760,7 +18181,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21769,7 +18189,6 @@ export interface operations {
                     "application/json": components["schemas"]["WaitlistsResponse"];
                 };
             };
-            /** @description The ledger could not be read (not the same as empty) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -21792,7 +18211,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21801,7 +18219,6 @@ export interface operations {
                     "application/json": components["schemas"]["AlertsResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21823,7 +18240,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21834,7 +18250,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21863,7 +18278,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21872,7 +18286,6 @@ export interface operations {
                     "application/json": components["schemas"]["AppLogsResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21892,7 +18305,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21914,7 +18326,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21925,7 +18336,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -21945,7 +18355,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21965,7 +18374,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -21992,7 +18400,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22001,7 +18408,6 @@ export interface operations {
                     "application/json": components["schemas"]["LogsResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22021,7 +18427,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22043,7 +18448,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22052,7 +18456,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeMetrics"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22078,7 +18481,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22087,7 +18489,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22113,7 +18514,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -22122,7 +18522,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22144,7 +18543,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22153,7 +18551,6 @@ export interface operations {
                     "application/json": unknown[];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22173,7 +18570,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22197,7 +18593,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -22206,7 +18601,6 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceConflictResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22228,7 +18622,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22239,7 +18632,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22268,7 +18660,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22279,7 +18670,39 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    node_ids_api_nodes_self_model_node_ids_get: {
+        parameters: {
+            query: {
+                hosts: string;
+            };
+            header?: {
+                "X-Internal-API-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22305,7 +18728,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22314,7 +18736,6 @@ export interface operations {
                     "application/json": components["schemas"]["IngestResult"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22340,7 +18761,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22349,7 +18769,6 @@ export interface operations {
                     "application/json": components["schemas"]["ConnectionTestResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22373,7 +18792,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22382,7 +18800,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22406,14 +18823,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22441,7 +18856,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22450,7 +18864,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22474,7 +18887,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22485,7 +18897,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22509,7 +18920,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -22520,7 +18930,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22544,7 +18953,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22553,7 +18961,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22577,7 +18984,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22586,7 +18992,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeCapabilityProfileResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22610,7 +19015,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22619,7 +19023,6 @@ export interface operations {
                     "application/json": components["schemas"]["CertificateResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22643,7 +19046,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22652,7 +19054,6 @@ export interface operations {
                     "application/json": components["schemas"]["CertificateActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22676,7 +19077,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22685,7 +19085,6 @@ export interface operations {
                     "application/json": components["schemas"]["CertificateActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22699,9 +19098,7 @@ export interface operations {
     get_node_config_api_nodes__node_id__config_get: {
         parameters: {
             query?: {
-                /** @description Filter by key prefix */
                 prefix?: string | null;
-                /** @description Include global defaults */
                 include_globals?: boolean;
             };
             header?: never;
@@ -22712,7 +19109,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22721,7 +19117,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeConfigBulkResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22744,7 +19139,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22753,7 +19147,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeConfigResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22780,7 +19173,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22789,7 +19181,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeConfigResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22812,7 +19203,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22823,7 +19213,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22851,7 +19240,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22862,7 +19250,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22886,7 +19273,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22895,7 +19281,6 @@ export interface operations {
                     "application/json": components["schemas"]["DecommissionPreflightResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22920,7 +19305,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22929,7 +19313,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22953,7 +19336,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22962,7 +19344,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeRolesResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -22990,7 +19371,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -22999,7 +19379,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeRoleResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23013,7 +19392,6 @@ export interface operations {
     remove_role_from_node_api_nodes__node_id__detected_roles__role_name__delete: {
         parameters: {
             query?: {
-                /** @description Backup data before removal */
                 backup?: boolean;
             };
             header?: {
@@ -23027,7 +19405,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23038,7 +19415,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23062,7 +19438,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23071,7 +19446,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23099,7 +19473,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23108,7 +19481,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23137,7 +19509,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23146,7 +19517,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeEventListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23174,7 +19544,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23183,7 +19552,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeExecResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23209,7 +19577,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23218,7 +19585,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeExecuteResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23242,7 +19608,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23251,7 +19616,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeHealthResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23279,7 +19643,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23288,7 +19651,6 @@ export interface operations {
                     "application/json": components["schemas"]["HeartbeatResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23316,7 +19678,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23327,7 +19688,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23351,7 +19711,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23360,7 +19719,6 @@ export interface operations {
                     "application/json": components["schemas"]["RDPCredentialListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23386,7 +19744,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -23395,7 +19752,6 @@ export interface operations {
                     "application/json": components["schemas"]["RDPCredentialResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23419,7 +19775,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23428,7 +19783,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23452,7 +19806,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23463,7 +19816,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23491,7 +19843,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23500,7 +19851,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23524,7 +19874,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23533,7 +19882,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23561,7 +19909,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23570,7 +19917,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23596,7 +19942,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23605,7 +19950,6 @@ export interface operations {
                     "application/json": components["schemas"]["PreflightResult"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23629,7 +19973,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23638,7 +19981,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeServiceOrderResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23665,7 +20007,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23674,7 +20015,6 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23700,7 +20040,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23709,7 +20048,6 @@ export interface operations {
                     "application/json": components["schemas"]["RestartAllServicesResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23731,7 +20069,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23740,7 +20077,6 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceScanResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23755,7 +20091,6 @@ export interface operations {
         parameters: {
             query?: {
                 lines?: number;
-                /** @description Time period, e.g. '1h', '30m' */
                 since?: string | null;
             };
             header?: never;
@@ -23767,7 +20102,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23776,7 +20110,6 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceLogsResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23799,7 +20132,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23808,7 +20140,6 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23831,7 +20162,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23840,7 +20170,6 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23863,7 +20192,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23872,7 +20200,6 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23898,7 +20225,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23907,7 +20233,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodePostSyncResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23931,7 +20256,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23940,7 +20264,6 @@ export interface operations {
                     "application/json": components["schemas"]["TLSCredentialListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23966,7 +20289,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -23975,7 +20297,6 @@ export interface operations {
                     "application/json": components["schemas"]["TLSCredentialResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -23999,7 +20320,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24008,7 +20328,6 @@ export interface operations {
                     "application/json": components["schemas"]["UpdatePolicyResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24032,7 +20351,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24041,7 +20359,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24069,7 +20386,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24078,7 +20394,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24104,7 +20419,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24113,7 +20427,6 @@ export interface operations {
                     "application/json": components["schemas"]["VNCCredentialListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24139,7 +20452,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -24148,7 +20460,6 @@ export interface operations {
                     "application/json": components["schemas"]["VNCCredentialResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24170,7 +20481,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24179,7 +20489,6 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceConflictListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24199,7 +20508,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24223,7 +20531,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24232,7 +20539,6 @@ export interface operations {
                     "application/json": components["schemas"]["NPULoadBalancingConfig"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24252,7 +20558,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24272,7 +20577,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24294,7 +20598,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24303,7 +20606,6 @@ export interface operations {
                     "application/json": components["schemas"]["NPURoleAssignResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24325,7 +20627,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24334,7 +20635,6 @@ export interface operations {
                     "application/json": components["schemas"]["NPUWorkerConfig"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24360,7 +20660,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24369,7 +20668,6 @@ export interface operations {
                     "application/json": components["schemas"]["NPUWorkerConfigResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24395,7 +20693,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24404,7 +20701,6 @@ export interface operations {
                     "application/json": components["schemas"]["NPUDetectionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24426,7 +20722,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24435,7 +20730,6 @@ export interface operations {
                     "application/json": components["schemas"]["NPUWorkerMetrics"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24457,7 +20751,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24468,7 +20761,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24490,7 +20782,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24499,7 +20790,6 @@ export interface operations {
                     "application/json": components["schemas"]["NPUNodeStatusResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24519,7 +20809,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24545,7 +20834,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24556,7 +20844,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24578,7 +20865,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24587,7 +20873,6 @@ export interface operations {
                     "application/json": components["schemas"]["FleetServiceActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24609,7 +20894,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24618,7 +20902,6 @@ export interface operations {
                     "application/json": components["schemas"]["FleetServiceActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24640,7 +20923,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24649,7 +20931,6 @@ export interface operations {
                     "application/json": components["schemas"]["FleetServiceActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24673,7 +20954,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24682,7 +20962,6 @@ export interface operations {
                     "application/json": components["schemas"]["BulkActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24702,7 +20981,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24724,7 +21002,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24733,7 +21010,6 @@ export interface operations {
                     "application/json": components["schemas"]["ServiceDefinitionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24759,7 +21035,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24768,7 +21043,6 @@ export interface operations {
                     "application/json": components["schemas"]["OrchestrationServiceActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24794,7 +21068,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24803,7 +21076,6 @@ export interface operations {
                     "application/json": components["schemas"]["OrchestrationServiceActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24829,7 +21101,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24838,7 +21109,6 @@ export interface operations {
                     "application/json": components["schemas"]["OrchestrationServiceActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24864,7 +21134,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24873,7 +21142,6 @@ export interface operations {
                     "application/json": components["schemas"]["OrchestrationServiceActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24897,7 +21165,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24906,7 +21173,6 @@ export interface operations {
                     "application/json": components["schemas"]["BulkActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24926,7 +21192,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24950,7 +21215,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -24959,7 +21223,6 @@ export interface operations {
                     "application/json": components["schemas"]["BulkActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -24979,7 +21242,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25003,7 +21265,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -25012,7 +21273,6 @@ export interface operations {
                     "application/json": components["schemas"]["AlertRuleModel"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25038,7 +21298,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25047,7 +21306,6 @@ export interface operations {
                     "application/json": components["schemas"]["AlertRuleModel"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25069,14 +21327,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25100,7 +21356,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25109,7 +21364,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeMetricsResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25129,7 +21383,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25151,7 +21404,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25160,7 +21412,6 @@ export interface operations {
                     "application/json": components["schemas"]["PerformanceOverviewResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25180,7 +21431,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25204,7 +21454,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -25213,7 +21462,6 @@ export interface operations {
                     "application/json": components["schemas"]["SLOModel"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25235,14 +21483,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25268,7 +21514,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25277,7 +21522,6 @@ export interface operations {
                     "application/json": components["schemas"]["TracesListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25299,7 +21543,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25308,7 +21551,6 @@ export interface operations {
                     "application/json": components["schemas"]["TraceDetailResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25328,7 +21570,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25348,7 +21589,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25368,7 +21608,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25390,7 +21629,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25399,7 +21637,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25421,7 +21658,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25430,7 +21666,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25452,7 +21687,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25461,7 +21695,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25483,7 +21716,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25492,7 +21724,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25514,7 +21745,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25523,7 +21753,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25543,7 +21772,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25563,7 +21791,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25585,7 +21812,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25594,7 +21820,6 @@ export interface operations {
                     "application/json": components["schemas"]["RDPCredentialResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25616,14 +21841,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25649,7 +21872,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25658,7 +21880,6 @@ export interface operations {
                     "application/json": components["schemas"]["RDPCredentialResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25680,7 +21901,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25689,7 +21909,6 @@ export interface operations {
                     "application/json": components["schemas"]["RDPEndpointsResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25709,7 +21928,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25731,7 +21949,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25755,7 +21972,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25766,7 +21982,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25788,7 +22003,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25797,7 +22011,6 @@ export interface operations {
                     "application/json": components["schemas"]["RoleDefinitionResponse"][];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25823,7 +22036,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25832,7 +22044,6 @@ export interface operations {
                     "application/json": components["schemas"]["RoleDefinitionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25854,7 +22065,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25865,7 +22075,6 @@ export interface operations {
                     }[];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25887,7 +22096,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25896,7 +22104,6 @@ export interface operations {
                     "application/json": components["schemas"]["FleetHealthResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25920,7 +22127,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25929,7 +22135,6 @@ export interface operations {
                     "application/json": components["schemas"]["NodeActionsResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25957,7 +22162,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -25968,7 +22172,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25990,7 +22193,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26001,7 +22203,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26025,7 +22226,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26034,7 +22234,6 @@ export interface operations {
                     "application/json": components["schemas"]["RoleDefinitionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26062,7 +22261,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26071,7 +22269,6 @@ export interface operations {
                     "application/json": components["schemas"]["RoleDefinitionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26095,7 +22292,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26106,7 +22302,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26134,7 +22329,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26145,7 +22339,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26165,7 +22358,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26189,7 +22381,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -26198,7 +22389,6 @@ export interface operations {
                     "application/json": components["schemas"]["SecretResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26222,7 +22412,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26231,7 +22420,6 @@ export interface operations {
                     "application/json": components["schemas"]["ApplySecretsResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26251,13 +22439,140 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["DependentRolesResponse"];
+                };
+            };
+        };
+    };
+    propose_secret_migration_api_secrets_migration_proposals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MigrationKeys"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationProposal"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_secret_migration_api_secrets_migration_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MigrationRun"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationResult"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    abort_vault_rotation_api_secrets_vault_rotation_abort_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotationKey"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    finish_vault_rotation_api_secrets_vault_rotation_finish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotationKey"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -26273,7 +22588,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26282,7 +22596,6 @@ export interface operations {
                     "application/json": components["schemas"]["SecretResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26308,7 +22621,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26317,7 +22629,6 @@ export interface operations {
                     "application/json": components["schemas"]["SecretResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26339,14 +22650,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26368,7 +22677,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26379,7 +22687,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26393,17 +22700,11 @@ export interface operations {
     list_audit_logs_api_security_audit_logs_get: {
         parameters: {
             query?: {
-                /** @description Filter by category */
                 category?: string | null;
-                /** @description Filter by username */
                 username?: string | null;
-                /** @description Filter by action */
                 action?: string | null;
-                /** @description Filter by success status */
                 success?: boolean | null;
-                /** @description Filter events after this time */
                 since?: string | null;
-                /** @description Filter events before this time */
                 until?: string | null;
                 page?: number;
                 per_page?: number;
@@ -26414,7 +22715,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26423,7 +22723,6 @@ export interface operations {
                     "application/json": components["schemas"]["AuditLogListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26445,7 +22744,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26454,7 +22752,6 @@ export interface operations {
                     "application/json": components["schemas"]["AuditLogResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26468,7 +22765,6 @@ export interface operations {
     list_certificates_api_security_certificates_get: {
         parameters: {
             query?: {
-                /** @description Filter by node */
                 node_id?: string | null;
                 status?: string | null;
             };
@@ -26478,7 +22774,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26487,7 +22782,6 @@ export interface operations {
                     "application/json": components["schemas"]["CertificateResponse"][];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26501,7 +22795,6 @@ export interface operations {
     list_expiring_certificates_api_security_certificates_expiring_get: {
         parameters: {
             query?: {
-                /** @description Expiring within N days */
                 days?: number;
             };
             header?: never;
@@ -26510,7 +22803,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26519,7 +22811,6 @@ export interface operations {
                     "application/json": components["schemas"]["CertificateResponse"][];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26543,7 +22834,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -26552,7 +22842,6 @@ export interface operations {
                     "application/json": components["schemas"]["CertificateResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26566,17 +22855,11 @@ export interface operations {
     list_security_events_api_security_events_get: {
         parameters: {
             query?: {
-                /** @description Filter by event type */
                 event_type?: string | null;
-                /** @description Filter by severity */
                 severity?: string | null;
-                /** @description Filter by acknowledged status */
                 acknowledged?: boolean | null;
-                /** @description Filter by resolved status */
                 resolved?: boolean | null;
-                /** @description Filter by source IP */
                 source_ip?: string | null;
-                /** @description Filter by node ID */
                 node_id?: string | null;
                 since?: string | null;
                 until?: string | null;
@@ -26589,7 +22872,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26598,7 +22880,6 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityEventListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26622,7 +22903,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -26631,7 +22911,6 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityEventResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26645,7 +22924,6 @@ export interface operations {
     get_threat_summary_api_security_events_summary_get: {
         parameters: {
             query?: {
-                /** @description Hours to look back */
                 hours?: number;
             };
             header?: never;
@@ -26654,7 +22932,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26663,7 +22940,6 @@ export interface operations {
                     "application/json": components["schemas"]["ThreatSummary"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26685,7 +22961,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26694,7 +22969,6 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityEventResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26720,7 +22994,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26729,7 +23002,6 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityEventResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26755,7 +23027,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26764,7 +23035,6 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityEventResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26784,7 +23054,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26810,7 +23079,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26819,7 +23087,6 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityPolicyListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26843,7 +23110,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -26852,7 +23118,6 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityPolicyResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26874,7 +23139,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26883,7 +23147,6 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityPolicyResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26905,14 +23168,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26938,7 +23199,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26947,7 +23207,6 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityPolicyResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -26969,7 +23228,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26978,7 +23236,6 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityPolicyResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27000,7 +23257,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27009,7 +23265,6 @@ export interface operations {
                     "application/json": components["schemas"]["SecurityPolicyResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27029,7 +23284,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27049,7 +23303,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27073,7 +23326,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27082,7 +23334,6 @@ export interface operations {
                     "application/json": components["schemas"]["SlmLLMConfigResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27106,7 +23357,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27115,7 +23365,6 @@ export interface operations {
                     "application/json": components["schemas"]["LLMApplyResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27139,7 +23388,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27148,7 +23396,87 @@ export interface operations {
                     "application/json": components["schemas"]["LLMTestResponse"];
                 };
             };
-            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_tts_worker_config_api_settings_admin_tts_worker_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TtsWorkerConfigResponse"];
+                };
+            };
+        };
+    };
+    save_tts_worker_config_api_settings_admin_tts_worker_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TtsWorkerConfig"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TtsWorkerConfigResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_tts_worker_config_api_settings_admin_tts_worker_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TtsWorkerApplyRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TtsWorkerApplyResponse"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27168,7 +23496,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27192,7 +23519,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27201,7 +23527,6 @@ export interface operations {
                     "application/json": components["schemas"]["TimeConfig"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27225,7 +23550,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27234,7 +23558,6 @@ export interface operations {
                     "application/json": components["schemas"]["TimeSyncResult"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27256,7 +23579,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27265,7 +23587,6 @@ export interface operations {
                     "application/json": components["schemas"]["SettingResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27291,7 +23612,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27300,7 +23620,6 @@ export interface operations {
                     "application/json": components["schemas"]["SettingResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27326,7 +23645,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -27335,7 +23653,6 @@ export interface operations {
                     "application/json": components["schemas"]["SettingResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27357,14 +23674,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27388,7 +23703,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27397,7 +23711,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27421,7 +23734,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27430,7 +23742,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27452,7 +23763,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27461,7 +23771,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27481,7 +23790,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27501,7 +23809,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27521,7 +23828,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27541,7 +23847,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27565,7 +23870,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27574,7 +23878,6 @@ export interface operations {
                     "application/json": components["schemas"]["UserListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27598,7 +23901,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -27607,7 +23909,6 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27629,7 +23930,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27638,7 +23938,6 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27660,14 +23959,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27693,7 +23990,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27702,7 +23998,6 @@ export interface operations {
                     "application/json": components["schemas"]["UserResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27728,7 +24023,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27739,7 +24033,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27762,7 +24055,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27771,7 +24063,6 @@ export interface operations {
                     "application/json": components["schemas"]["SSOProviderListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27795,7 +24086,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -27804,7 +24094,6 @@ export interface operations {
                     "application/json": components["schemas"]["SSOProviderResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27824,7 +24113,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27838,7 +24126,6 @@ export interface operations {
     get_provider_template_api_sso_providers_provider_templates__provider_type__get: {
         parameters: {
             query?: {
-                /** @description Domain or tenant ID for endpoint URL construction */
                 domain?: string;
             };
             header?: never;
@@ -27849,7 +24136,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27860,7 +24146,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27882,7 +24167,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27891,7 +24175,6 @@ export interface operations {
                     "application/json": components["schemas"]["SSOProviderResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27913,14 +24196,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27946,7 +24227,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27955,7 +24235,6 @@ export interface operations {
                     "application/json": components["schemas"]["SSOProviderResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -27981,7 +24260,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27990,7 +24268,6 @@ export interface operations {
                     "application/json": components["schemas"]["SSORotationResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28016,7 +24293,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28025,7 +24301,6 @@ export interface operations {
                     "application/json": components["schemas"]["SSORotationResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28047,7 +24322,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28056,7 +24330,6 @@ export interface operations {
                     "application/json": components["schemas"]["SSOTestResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28082,7 +24355,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28091,7 +24363,6 @@ export interface operations {
                     "application/json": components["schemas"]["BackupListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28115,7 +24386,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -28124,7 +24394,6 @@ export interface operations {
                     "application/json": components["schemas"]["BackupResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28146,7 +24415,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28155,7 +24423,6 @@ export interface operations {
                     "application/json": components["schemas"]["BackupResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28177,14 +24444,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28206,7 +24471,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28215,7 +24479,6 @@ export interface operations {
                     "application/json": components["schemas"]["BackupRestoreResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28241,7 +24504,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28250,7 +24512,6 @@ export interface operations {
                     "application/json": components["schemas"]["ReplicationListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28274,7 +24535,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -28283,7 +24543,6 @@ export interface operations {
                     "application/json": components["schemas"]["ReplicationResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28305,7 +24564,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28314,7 +24572,6 @@ export interface operations {
                     "application/json": components["schemas"]["ReplicationResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28336,7 +24593,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28345,7 +24601,6 @@ export interface operations {
                     "application/json": components["schemas"]["ActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28367,7 +24622,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28376,7 +24630,6 @@ export interface operations {
                     "application/json": components["schemas"]["ActionResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28398,7 +24651,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28407,7 +24659,6 @@ export interface operations {
                     "application/json": components["schemas"]["DataVerifyResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28431,7 +24682,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28440,7 +24690,6 @@ export interface operations {
                     "application/json": components["schemas"]["SecretsBackupStatus"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28464,7 +24713,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28473,7 +24721,6 @@ export interface operations {
                     "application/json": components["schemas"]["DataVerifyResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28487,9 +24734,7 @@ export interface operations {
     bulk_renew_expiring_certificates_api_tls_bulk_renew_post: {
         parameters: {
             query?: {
-                /** @description Renew certs expiring within N days */
                 days?: number;
-                /** @description Deploy renewed certs immediately */
                 deploy?: boolean;
             };
             header?: never;
@@ -28498,7 +24743,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28507,7 +24751,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28529,7 +24772,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28538,7 +24780,6 @@ export interface operations {
                     "application/json": components["schemas"]["TLSCredentialResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28560,14 +24801,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28593,7 +24832,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28602,7 +24840,6 @@ export interface operations {
                     "application/json": components["schemas"]["TLSCredentialResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28624,7 +24861,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28633,7 +24869,6 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28647,7 +24882,6 @@ export interface operations {
     renew_tls_certificate_api_tls_credentials__credential_id__renew_post: {
         parameters: {
             query?: {
-                /** @description Deploy renewed cert to node immediately */
                 deploy?: boolean;
             };
             header?: never;
@@ -28658,7 +24892,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28667,7 +24900,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28681,9 +24913,7 @@ export interface operations {
     rotate_tls_certificate_api_tls_credentials__credential_id__rotate_post: {
         parameters: {
             query?: {
-                /** @description Deploy new cert to node immediately */
                 deploy?: boolean;
-                /** @description Deactivate old cert after successful deployment */
                 deactivate_old?: boolean;
             };
             header?: never;
@@ -28694,7 +24924,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28703,7 +24932,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28725,7 +24953,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28734,7 +24961,6 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28756,7 +24982,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28765,7 +24990,6 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28779,9 +25003,7 @@ export interface operations {
     enable_tls_on_services_api_tls_enable_post: {
         parameters: {
             query?: {
-                /** @description Services to enable TLS for */
                 services?: string[];
-                /** @description Deploy certificates before enabling TLS */
                 deploy_certs_first?: boolean;
             };
             header?: never;
@@ -28790,7 +25012,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28799,7 +25020,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28821,7 +25041,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28830,7 +25049,6 @@ export interface operations {
                     "application/json": components["schemas"]["TLSEndpointsResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28852,7 +25070,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28861,7 +25078,6 @@ export interface operations {
                     "application/json": components["schemas"]["TLSEndpointsResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28885,7 +25101,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28894,7 +25109,6 @@ export interface operations {
                     "application/json": components["schemas"]["UpdateApplyResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28918,7 +25132,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28927,7 +25140,6 @@ export interface operations {
                     "application/json": components["schemas"]["UpdateApplyResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28949,7 +25161,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28958,7 +25169,6 @@ export interface operations {
                     "application/json": components["schemas"]["UpdateCheckResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28982,7 +25192,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -28991,7 +25200,6 @@ export interface operations {
                     "application/json": components["schemas"]["UpdateDiscoverResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29013,7 +25221,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29022,7 +25229,6 @@ export interface operations {
                     "application/json": components["schemas"]["UpdateDiscoverStatus"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29042,7 +25248,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29066,7 +25271,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29075,7 +25279,6 @@ export interface operations {
                     "application/json": components["schemas"]["UpdateJobListResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29097,7 +25300,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29106,7 +25308,6 @@ export interface operations {
                     "application/json": components["schemas"]["UpdateJobResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29128,7 +25329,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29137,7 +25337,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29161,7 +25360,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29170,7 +25368,6 @@ export interface operations {
                     "application/json": components["schemas"]["UpdatePackagesResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29190,7 +25387,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29212,7 +25408,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29221,7 +25416,6 @@ export interface operations {
                     "application/json": components["schemas"]["VNCCredentialResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29243,14 +25437,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29276,7 +25468,6 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29285,7 +25476,6 @@ export interface operations {
                     "application/json": components["schemas"]["VNCCredentialResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29309,7 +25499,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29318,7 +25507,6 @@ export interface operations {
                     "application/json": components["schemas"]["VNCConnectionInfo"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29342,7 +25530,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29351,7 +25538,6 @@ export interface operations {
                     "application/json": components["schemas"]["VNCEndpointsResponse"];
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29375,7 +25561,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29386,7 +25571,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29406,7 +25590,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29430,7 +25613,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29439,7 +25621,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29459,7 +25640,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -29481,7 +25661,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29490,7 +25669,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29512,7 +25690,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29521,7 +25698,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29543,7 +25719,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29552,7 +25727,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29576,7 +25750,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29585,7 +25758,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29605,7 +25777,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -29627,7 +25798,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29636,7 +25806,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29658,7 +25827,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29667,7 +25835,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29689,14 +25856,12 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29718,7 +25883,6 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Successful Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29727,7 +25891,6 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -10,6 +10,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
+import { REASON_CALLER_CREDENTIAL_NOT_FAILED_OVER } from '@/constants/providerFallbackEvents'
 
 const mockFetch = vi.fn()
 const mockSubscribe = vi.fn(() => () => {})
@@ -107,5 +108,32 @@ describe('ProviderFallbackView.vue', () => {
 
     expect(wrapper.text()).toContain('conv-live')
     expect(wrapper.text()).toContain('Exhausted')
+  })
+
+  it('labels a caller-credential event as not failed over, with no switch arrow (#22265)', async () => {
+    mockFetch.mockResolvedValue({ configured_chains: [], active_fallbacks: [] })
+    let liveCb: ((p: Record<string, unknown>) => void) | null = null
+    mockSubscribe.mockImplementation((cb: (p: Record<string, unknown>) => void) => {
+      liveCb = cb
+      return () => {}
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    liveCb!({
+      conversation_id: 'conv-cred',
+      primary_model: 'gpt-4o',
+      fallback_model: null,
+      reason: REASON_CALLER_CREDENTIAL_NOT_FAILED_OVER,
+      exhausted: false,
+      timestamp: 1700000002,
+    })
+    await flushPromises()
+
+    const text = wrapper.text()
+    expect(text).toContain('Not failed over: your own credential failed')
+    expect(text).not.toContain('Switched')
+    expect(text).not.toContain('→')
   })
 })

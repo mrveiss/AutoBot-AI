@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, List
 
 from autobot_shared.ssot_constants import CategoryDefaults
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
 
 if TYPE_CHECKING:
     from worker_node import WorkerNode
@@ -264,7 +265,7 @@ class ConnectionCredentials:
     """
 
     host: str
-    port: int = 22
+    port: int = DEFAULT_SSH_PORT
     username: str = "autobot"
     key_path: str = "~/.ssh/autobot_key"
     passphrase: str | None = None

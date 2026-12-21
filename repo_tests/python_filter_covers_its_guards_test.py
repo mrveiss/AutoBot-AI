@@ -567,18 +567,18 @@ def test_a_workflow_read_absent_from_the_filter_is_reported() -> None:
         "jobs": {
             "gated": {
                 "if": "needs.changes.outputs.run_python_suite == 'true'",
-                "steps": [{"run": "pytest --shard-durations .test_durations_slm"}],
+                "steps": [{"run": "flake8 --config .flake8"}],
             },
             "ungated": {"steps": [{"run": "cat pytest.ini"}]},
         }
     }
     reads = workflow_reads(workflow)
-    assert reads[".test_durations_slm"] == {"gated"}
+    assert reads[".flake8"] == {"gated"}
     assert "pytest.ini" not in reads, "a job not gated on the python filter is not this guard's population"
 
     uncovered: dict[str, set[str]] = {}
-    _record(".test_durations_slm", "ci.yml:gated", ["**/*.py"], uncovered)
-    assert ".test_durations_slm" in uncovered, "an uncovered workflow read must be reported"
+    _record(".flake8", "ci.yml:gated", ["**/*.py"], uncovered)
+    assert ".flake8" in uncovered, "an uncovered workflow read must be reported"
     covered: dict[str, set[str]] = {}
-    _record(".test_durations_slm", "ci.yml:gated", ["**/*.py", ".test_durations_slm"], covered)
+    _record(".flake8", "ci.yml:gated", ["**/*.py", ".flake8"], covered)
     assert not covered, "once the filter names it, it is covered"

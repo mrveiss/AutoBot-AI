@@ -30,8 +30,9 @@ from autobot_shared.redis_client import get_async_redis_client
 from models.approval import Approval
 from user_management.database import get_async_session_factory
 
-from ..models.budget import LLCAgentBudget
+from ..models.budget import BUDGET_EXHAUSTED_SQL, BUDGET_SOFT_WARNING_RATIO
 from ..models.enums import ApprovalStatus
+from .heartbeat_tick import LAST_TICK_KEY
 
 # LLCHeartbeatScheduler import is lazy (inside _collect_metrics) to avoid circular-import
 # chains when the probe module is loaded in test environments.
@@ -44,9 +45,6 @@ _PROBE_NAME = KnownProbes.LLC
 _DEFAULT_CRON_INTERVAL_SECONDS = 3600  # fallback when cron can't be evaluated
 _DEGRADED_MULTIPLIER = 2.0
 _CRITICAL_MULTIPLIER = 3.0
-
-# Budget warning threshold (matches BudgetWatchdog._SOFT_THRESHOLD)
-_BUDGET_WARNING_RATIO = 0.80
 
 # Pending approval staleness threshold
 _APPROVAL_CRITICAL_MINUTES = 5
@@ -200,26 +198,70 @@ async def _session_recovery_available() -> bool:
 async def _scheduler_tick_age() -> float | None:
     """Return seconds since the heartbeat scheduler last polled the sorted set.
 
-    The scheduler stores a ``llc:heartbeat:last_tick`` key (epoch float) in Redis
+    The scheduler stores a ``LAST_TICK_KEY`` key (epoch float) in Redis
     each poll cycle.  If the key is absent, return None.
     """
     redis = await get_async_redis_client()
     if redis is None:
         return None
     try:
-        raw = await redis.get("llc:heartbeat:last_tick")
+        raw = await redis.get(LAST_TICK_KEY)
         if raw is None:
             return None
         last_tick = float(raw)
         return round(time.time() - last_tick, 1)
     except Exception:
-        logger.debug("Could not read llc:heartbeat:last_tick", exc_info=True)
+        logger.debug("Could not read %s", LAST_TICK_KEY, exc_info=True)
         return None
 
 
-async def _count_overdue_agents() -> tuple[int, int]:
-    """Return (degraded_count, critical_count) of enabled agents with stale heartbeats.
+# #22824: the "used up" predicate is defined once, beside the model's enforcement helpers (llc.models.budget).
+_BUDGET_EXHAUSTED_PREDICATE = BUDGET_EXHAUSTED_SQL
 
+# Mode-aware warning ratio: tokens when in tokens mode with a token limit, dollars otherwise (same CASE shape).
+_BUDGET_WARNING_PREDICATE = """(CASE WHEN b.budget_mode = 'tokens' AND b.token_limit IS NOT NULL
+                     THEN b.tokens_spent >= b.token_limit * CAST(:warning_ratio AS NUMERIC)
+                     ELSE b.budget_spent >= b.budget_limit * CAST(:warning_ratio AS NUMERIC) END)"""
+
+# An agent that is paused, or whose per-agent budget is used up, stops running by design, so its stale heartbeat
+# is expected -- the used-up budget is graded once, via ``budget_exhausted_companies`` (same predicate).
+_OVERDUE_AGENTS_SQL = f"""
+    SELECT
+        COUNT(*) FILTER (
+            WHERE EXTRACT(EPOCH FROM (NOW() - n.last_heartbeat_at)) > :degraded_threshold
+              AND EXTRACT(EPOCH FROM (NOW() - n.last_heartbeat_at)) <= :critical_threshold
+        ) AS degraded_count,
+        COUNT(*) FILTER (
+            WHERE EXTRACT(EPOCH FROM (NOW() - n.last_heartbeat_at)) > :critical_threshold
+        ) AS critical_count
+    FROM agent_org_nodes n
+    WHERE n.heartbeat_enabled = true
+      AND n.heartbeat_cron IS NOT NULL
+      AND n.last_heartbeat_at IS NOT NULL
+      AND n.status <> 'paused'
+      AND NOT EXISTS (
+          SELECT 1 FROM llc_agent_budgets b
+          WHERE b.agent_id = n.agent_id
+            AND b.company_id = CAST(n.company_id AS TEXT)
+            AND {_BUDGET_EXHAUSTED_PREDICATE}
+      )
+"""  # nosec B608 -- only module-level SQL constants are interpolated
+
+_BUDGET_COUNTS_SQL = f"""
+    SELECT
+        COUNT(*) FILTER (
+            WHERE NOT {_BUDGET_EXHAUSTED_PREDICATE}
+              AND {_BUDGET_WARNING_PREDICATE}
+        ) AS warning,
+        COUNT(*) FILTER (WHERE {_BUDGET_EXHAUSTED_PREDICATE}) AS exhausted
+    FROM llc_agent_budgets b
+"""  # nosec B608 -- only module-level SQL constants are interpolated
+
+
+async def _count_overdue_agents() -> tuple[int, int]:
+    """Return (degraded_count, critical_count) of running agents with stale heartbeats.
+
+    Paused, heartbeat-disabled and budget-blocked agents are excluded (#22824).
     degraded = lag > _DEGRADED_MULTIPLIER * _DEFAULT_CRON_INTERVAL_SECONDS
                and lag <= _CRITICAL_MULTIPLIER * _DEFAULT_CRON_INTERVAL_SECONDS
     critical = lag > _CRITICAL_MULTIPLIER * _DEFAULT_CRON_INTERVAL_SECONDS
@@ -229,31 +271,13 @@ async def _count_overdue_agents() -> tuple[int, int]:
         factory = get_async_session_factory()
         async with factory() as session:
             result = await session.execute(
-                text("""
-                    SELECT
-                        COUNT(*) FILTER (
-                            WHERE EXTRACT(EPOCH FROM (NOW() - last_heartbeat_at)) >
-                                  :degraded_threshold
-                              AND EXTRACT(EPOCH FROM (NOW() - last_heartbeat_at)) <=
-                                  :critical_threshold
-                        ) AS degraded_count,
-                        COUNT(*) FILTER (
-                            WHERE EXTRACT(EPOCH FROM (NOW() - last_heartbeat_at)) >
-                                  :critical_threshold
-                        ) AS critical_count
-                    FROM agent_org_nodes
-                    WHERE heartbeat_enabled = true
-                      AND heartbeat_cron IS NOT NULL
-                      AND last_heartbeat_at IS NOT NULL
-                """).bindparams(
+                text(_OVERDUE_AGENTS_SQL).bindparams(
                     degraded_threshold=_DEGRADED_MULTIPLIER * _DEFAULT_CRON_INTERVAL_SECONDS,
                     critical_threshold=_CRITICAL_MULTIPLIER * _DEFAULT_CRON_INTERVAL_SECONDS,
                 )
             )
             row = result.fetchone()
-            if row:
-                return int(row[0]), int(row[1])
-            return 0, 0
+            return (int(row[0]), int(row[1])) if row else (0, 0)
     except Exception:
         logger.debug("Could not query overdue agents", exc_info=True)
         return 0, 0
@@ -262,31 +286,15 @@ async def _count_overdue_agents() -> tuple[int, int]:
 async def _budget_counts() -> tuple[int, int]:
     """Return (warning_company_count, exhausted_company_count).
 
-    warning  = ≥80% utilisation (budget_spent / budget_limit ≥ 0.80) but < 100%
-    exhausted = ≥100% utilisation
+    exhausted = the shared mode-aware predicate (dollars, or tokens when a token limit is set)
+    warning  = mode-aware utilisation >= 80% (tokens or dollars), and not exhausted
     """
     try:
         factory = get_async_session_factory()
         async with factory() as session:
-            result = await session.execute(
-                select(
-                    func.count()
-                    .filter(
-                        LLCAgentBudget.budget_spent >= LLCAgentBudget.budget_limit * _BUDGET_WARNING_RATIO,
-                        LLCAgentBudget.budget_spent < LLCAgentBudget.budget_limit,
-                    )
-                    .label("warning"),
-                    func.count()
-                    .filter(
-                        LLCAgentBudget.budget_spent >= LLCAgentBudget.budget_limit,
-                    )
-                    .label("exhausted"),
-                )
-            )
+            result = await session.execute(text(_BUDGET_COUNTS_SQL).bindparams(warning_ratio=BUDGET_SOFT_WARNING_RATIO))
             row = result.fetchone()
-            if row:
-                return int(row[0]), int(row[1])
-            return 0, 0
+            return (int(row[0]), int(row[1])) if row else (0, 0)
     except Exception:
         logger.debug("Could not query budget counts", exc_info=True)
         return 0, 0

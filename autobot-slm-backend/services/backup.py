@@ -23,15 +23,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.security.path_validator import require_path_string
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from config import settings
 from models.database import Backup, BackupServiceType, BackupStatus, Node
-from services.backup_ssh import (
-    run_command,
-    scp_download_command,
-    scp_upload_command,
-    ssh_base_command,
-    systemctl_redis,
-)
+from services.backup_ssh import run_command, scp_download_command, scp_upload_command, ssh_base_command, systemctl_redis
 from services.redis_cli_auth import RedisCliAuth, redis_cli_auth
 from services.role_units import REDIS_UNIT
 
@@ -120,8 +115,8 @@ class BackupService:
     ) -> Tuple[bool, str]:
         """Execute a Redis backup with BGSAVE and checksum verification. Ref: #1088."""
         host = node.ip_address
-        ssh_user = node.ssh_user or "autobot"
-        ssh_port = node.ssh_port or 22
+        ssh_user = effective_ssh_user(node.ssh_user)
+        ssh_port = effective_ssh_port(node.ssh_port)
 
         backup = await self._mark_backup_in_progress(db, backup_id)
         if not backup:
@@ -188,8 +183,8 @@ class BackupService:
         as its own user.
         """
         host = node.ip_address
-        ssh_user = node.ssh_user or "autobot"
-        ssh_port = node.ssh_port or 22
+        ssh_user = effective_ssh_user(node.ssh_user)
+        ssh_port = effective_ssh_port(node.ssh_port)
 
         backup = await self._mark_backup_in_progress(db, backup_id)
         if not backup:
@@ -344,8 +339,8 @@ class BackupService:
             return False, f"A {backup.service_type} backup cannot be restored over Redis"
 
         host = target_node.ip_address
-        ssh_user = target_node.ssh_user or "autobot"
-        ssh_port = target_node.ssh_port or 22
+        ssh_user = effective_ssh_user(target_node.ssh_user)
+        ssh_port = effective_ssh_port(target_node.ssh_port)
 
         try:
             # Step 1: Stop Redis
@@ -489,7 +484,7 @@ class BackupService:
 
         Helper for execute_redis_backup (Issue #665). The credential comes from its
         canonical source via redis_cli_auth(), not from grepping the node's
-        /etc/redis/redis.conf, which roles/redis never renders (#16625).
+        redis.conf, which roles/redis never renders (#16625 names the path).
 
         Returns (auth, rdb_path).
         """

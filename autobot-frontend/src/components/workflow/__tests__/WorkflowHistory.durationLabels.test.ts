@@ -25,7 +25,8 @@ function pageText(locale: string): string {
   const i18n = createI18n({ legacy: false, locale, fallbackLocale: 'en', messages: { en, de, ur } })
   const wrapper = mount(WorkflowHistory, {
     props: { workflows: [RUN] as never },
-    global: { plugins: [i18n], stubs: { Icon: true } },
+    // the version panel needs the user store and API client; it is not what this test measures
+    global: { plugins: [i18n], stubs: { Icon: true, WorkflowVersionHistory: true } },
   })
   return wrapper.text()
 }

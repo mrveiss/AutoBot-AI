@@ -193,6 +193,7 @@ def session_from_record(data: dict) -> AgentTerminalSession:
         agent_role=AgentRole(data["agent_role"]),
         conversation_id=data.get("conversation_id"),
         tenant_id=data.get("tenant_id"),
+        principal_id=data.get("principal_id"),
         host=data.get("host"),
         metadata=data.get("metadata", {}),
         pty_session_id=data.get("pty_session_id"),

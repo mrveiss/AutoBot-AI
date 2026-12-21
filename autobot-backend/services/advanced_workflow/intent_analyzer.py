@@ -18,6 +18,7 @@ from typing import List, Optional
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.prompt_rules import frame_untrusted_block, sanitize_injected
+from llm_shared.response_failure import response_failed
 from security.prompt_injection_detector import get_prompt_injection_detector
 from services.llm_service import get_llm_service
 from type_defs.common import Metadata
@@ -131,7 +132,7 @@ class IntentAnalyzer:
 
             response = await self.llm_interface.chat(messages=[{"role": "user", "content": analysis_prompt}])
 
-            if response and response.content:
+            if response and not response_failed(response, what="intent analysis") and response.content:
                 try:
                     analysis = json.loads(response.content)
                     return analysis

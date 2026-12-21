@@ -10,7 +10,7 @@ Importing this module is what registers them, so ``env_registry`` imports it
 for its side effect.
 """
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -134,6 +134,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_MODEL_LIST_CACHE_TTL_SECONDS",
+        type=int,
+        default=60,
+        description=(
+            "Seconds the model manager keeps the merged provider model list in Redis; short so a model "
+            "an account gains or loses shows up quickly (services/model_manager_service.py, #22896)."
+        ),
+        component="analytics",
+        range=(1, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_AGENT_FEED_RECORDS",
         type=int,
         default=20,
@@ -223,5 +237,248 @@ register_env_var(
         ),
         component="voice",
         range=(60, 604800),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODE_INTEL_ANALYSIS_TTL_SECONDS",
+        type=int,
+        default=2592000,
+        description=(
+            "How long a stored code-intelligence analysis record is kept before it expires "
+            "(code_intelligence_analysis_store.py, #18748)."
+        ),
+        component="analytics",
+        range=(60, 31536000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODE_INTEL_ANALYSIS_MAX_RECORDS",
+        type=int,
+        default=500,
+        description=(
+            "Most code-intelligence analysis records kept at once; the oldest are dropped past this "
+            "(code_intelligence_analysis_store.py, #18748)."
+        ),
+        component="analytics",
+        range=(1, 10000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODE_INTEL_ANALYSIS_MAX_CODE_CHARS",
+        type=int,
+        default=200000,
+        description=(
+            "Longest code snippet (characters) kept in a stored code-intelligence analysis record; "
+            "longer code is truncated in the stored copy only, the analysis itself sees all of it "
+            "(code_intelligence_analysis_store.py, #18748)."
+        ),
+        component="analytics",
+        range=(1, 5000000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODE_INTEL_ANALYSIS_MAX_FILENAME_CHARS",
+        type=int,
+        default=256,
+        description=(
+            "Longest filename (characters) a code-intelligence analysis request may carry; never below 6, "
+            "the length of the stored name inline "
+            "(code_intelligence_analysis_store.py, #18748)."
+        ),
+        component="analytics",
+        range=(6, 1024),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_BUG_PREDICTOR_CACHE_SIZE",
+        type=int,
+        default=8,
+        description=(
+            "How many scan roots keep a bug predictor in the scan-time LRU cache "
+            "(api/codebase_analytics/bug_prediction_scope.py, #22133). One predictor per source checkout, so a "
+            "scan fans out over many files of one root without re-reading its git history. A blank or "
+            "malformed value falls back to the default; minimum 1."
+        ),
+        component="analytics",
+        range=(1, None),
+    )
+)
+
+# Short on purpose: the running job refreshes its claim every third of this, so a claim left by
+# a crashed or restarted worker expires within it instead of blocking the source for a day.
+INDEX_CLAIM_TTL_DEFAULT_S = 120
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_CLAIM_TTL_S",
+        type=int,
+        default=INDEX_CLAIM_TTL_DEFAULT_S,
+        description=(
+            "Seconds a per-source run claim on a codebase index job lives in "
+            "Redis, and how recent a job's last sign of life must be to count as running. Minimum 1. The "
+            "running job renews the claim every third of this (0.33 s at the minimum, so even a 1 s claim is "
+            "renewed twice before it lapses); a claim left by a crashed worker expires within it. A run whose "
+            "claim another task took over is superseded and is never revived by a renewal (#22435). Read by "
+            "api/codebase_analytics/index_dedup.py (#23018)."
+        ),
+        component="analytics",
+        range=(1, None),
+    )
+)
+
+# A Chroma write cannot be recalled once started, so a replacement claim waits for the old owner's marked
+# in-flight writes. The mark outlives the write only through its owner's refresh, and lapses on its own if
+# the owner process dies (its write threads die with it).
+INDEX_WRITE_INFLIGHT_TTL_DEFAULT_S = 60
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_WRITE_INFLIGHT_TTL_S",
+        type=int,
+        default=INDEX_WRITE_INFLIGHT_TTL_DEFAULT_S,
+        description=(
+            "Seconds the in-flight mark of one ChromaDB write of a codebase or code-graph index run lives in "
+            "Redis. The writing run renews it every third of this while the write is still running and removes "
+            "it when the write settles; a new claim on the source is refused while any mark is live, so a "
+            "replacement run never writes beside a former holder's outstanding request (#22435). A mark left by "
+            "a dead process lapses within it. Minimum 1. Read by api/codebase_analytics/index_fence.py."
+        ),
+        component="analytics",
+        range=(1, None),
+    )
+)
+
+# A write that hangs would otherwise renew its mark for as long as its process lives and keep the source refused.
+INDEX_WRITE_INFLIGHT_MAX_DEFAULT_S = 1800
+INDEX_WRITE_INFLIGHT_MAX_MIN_S = 60
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_WRITE_INFLIGHT_MAX_S",
+        type=int,
+        default=INDEX_WRITE_INFLIGHT_MAX_DEFAULT_S,
+        description=(
+            "Longest seconds the in-flight mark of one ChromaDB write is renewed. Past it the mark is left to "
+            "lapse (with a warning naming the source, task and age) so a hung write cannot refuse the source for "
+            "as long as its process lives. A write still running past this may land after a replacement run has "
+            "claimed the source: the accepted residual, made visible by the warning (#22435). Minimum 60; the "
+            "effective floor is never below AUTOBOT_CODEBASE_INDEX_WRITE_INFLIGHT_TTL_S (index_fence.py clamps it). "
+            "Read by api/codebase_analytics/index_fence.py."
+        ),
+        component="analytics",
+        range=(INDEX_WRITE_INFLIGHT_MAX_MIN_S, None),
+    )
+)
+
+# Only serialises two workers enqueueing the same source at once; it never outlives that moment.
+INDEX_ENQUEUE_MARK_TTL_DEFAULT_S = 10
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_ENQUEUE_MARK_TTL_S",
+        type=int,
+        default=INDEX_ENQUEUE_MARK_TTL_DEFAULT_S,
+        description=(
+            "Seconds the per-source admission mark of a codebase index job lives in Redis. Every admission "
+            "(a start or an enqueue) takes it while it decides: follow the running job, report the queued "
+            "entry, queue, or start. A request that finds it held is answered contended (retryable) and "
+            "neither starts nor queues (#22435). Read by api/codebase_analytics/index_dedup.py (#23018)."
+        ),
+        component="analytics",
+        range=(1, None),
+    )
+)
+
+# A drain reserves a queued entry for this long before launching it; a reservation a dead worker left
+# is re-queued once it has lapsed and no live run claim names its source. Above the claim TTL on purpose.
+INDEX_RESERVATION_TTL_DEFAULT_S = 300
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_RESERVATION_TTL_S",
+        type=int,
+        default=INDEX_RESERVATION_TTL_DEFAULT_S,
+        description=(
+            "Seconds a queued codebase index entry stays reserved while a drain takes its run claim and "
+            "launches it. A reservation left by a worker that died in between is re-queued once this has "
+            "passed and no live run claim exists for its source; a source that runs is never launched twice "
+            "(#23264). Minimum 1. Read by api/codebase_analytics/index_queue_reservation.py."
+        ),
+        component="analytics",
+        range=(1, None),
+    )
+)
+
+# One short re-read when two workers race for the same source and the winner has not written its claim yet.
+INDEX_CONTENDED_RETRY_DEFAULT_S = 0.5
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_CONTENDED_RETRY_S",
+        type=float,
+        default=INDEX_CONTENDED_RETRY_DEFAULT_S,
+        description=(
+            "Seconds POST /index waits before re-reading the holder of a source whose claim it lost "
+            "to another worker that has not named its task yet. Effective range 0 to 5 seconds: "
+            "index_dedup.py clamps a larger value to 5 and a negative one to 0, and a non-finite or "
+            "malformed value falls back to the default. Read by "
+            "api/codebase_analytics/endpoints/indexing.py (#23018)."
+        ),
+        component="analytics",
+        range=(0.0, 5.0),
+    )
+)
+
+# The last-owner mark must outlive any lapse window of a claim (a stalled worker can come back long after its
+# claim expired and must still be told apart from a later run), so it is days, not the claim's minutes.
+INDEX_LAST_OWNER_TTL_DEFAULT_S = 7 * 24 * 3600
+INDEX_LAST_OWNER_TTL_MIN_S = 3600
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_INDEX_LAST_OWNER_TTL_S",
+        type=int,
+        default=INDEX_LAST_OWNER_TTL_DEFAULT_S,
+        description=(
+            "Seconds the per-source last-owner mark of a codebase index job lives in Redis. The mark names the "
+            "task that claimed a source last, so a run whose claim lapsed with nobody taking it (it may renew) "
+            "is told apart from one a later run claimed and finished with (it is superseded). It must outlive "
+            "any lapse window of the claim, so it is far above AUTOBOT_CODEBASE_INDEX_CLAIM_TTL_S: minimum "
+            "3600 and at least ten times the claim TTL (a smaller value is raised to that). Refreshed on every "
+            "claim and every renewal. Read by api/codebase_analytics/index_dedup.py (#22435)."
+        ),
+        component="analytics",
+        range=(INDEX_LAST_OWNER_TTL_MIN_S, None),
+    )
+)
+
+# Redis's Lua refuses to unpack more than about 8000 values, and the guarded delete unpacks its keys.
+CODEBASE_CACHE_DELETE_CHUNK_DEFAULT = 500
+CODEBASE_CACHE_DELETE_CHUNK_MAX = 5000
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CODEBASE_CACHE_DELETE_CHUNK",
+        type=int,
+        default=CODEBASE_CACHE_DELETE_CHUNK_DEFAULT,
+        description=(
+            "How many codebase cache keys one guarded delete removes per script. Each chunk is atomic with the "
+            "claim check; a source with more keys is cleared in several chunks, and a lost claim stops the "
+            "remaining ones. Effective range 1 to 5000 (a value outside it is clamped): Redis's Lua cannot "
+            "unpack about 8000 values, so a larger chunk would error. Read by "
+            "api/codebase_analytics/index_fence.py (#22435)."
+        ),
+        component="analytics",
+        range=(1, CODEBASE_CACHE_DELETE_CHUNK_MAX),
     )
 )

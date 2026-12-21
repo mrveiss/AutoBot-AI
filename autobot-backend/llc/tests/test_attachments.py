@@ -194,24 +194,31 @@ async def test_get_text_returns_extracted():
 # ---------------------------------------------------------------------------
 
 
+def _draining_session(row) -> AsyncMock:
+    """A session whose drain claims whatever the delete enqueued, as a real session returns it."""
+    session = _make_session(scalar_one_or_none=row)
+    enqueued: list = []
+    session.add = enqueued.append
+    session.add_all = enqueued.extend
+    session.execute = AsyncMock(
+        side_effect=lambda *_a, **_k: MagicMock(scalars=lambda: MagicMock(all=lambda: list(enqueued)))
+    )
+    return session
+
+
 @pytest.mark.asyncio
 async def test_delete_removes_file(tmp_path: Path):
     svc = AttachmentService()
-    fake_file = tmp_path / "test.txt"
+    # #17416: the outbox only unlinks inside the row's own company tree, the layout `_storage_path` writes.
+    fake_file = tmp_path / _COMPANY / _WORK_ITEM / "test.txt"
+    await asyncio.to_thread(fake_file.parent.mkdir, parents=True)
     # to_thread, not a bare write_text: #7444's guard covers test files too, and
     # it surfaced here only because #17300 touched this module. Fixed rather than
     # exempted -- the rule is cheaper to keep uniform than to argue about.
     await asyncio.to_thread(fake_file.write_text, "data", encoding="utf-8")
 
     row = _make_row(storage_path=str(fake_file))
-    session = _make_session(scalar_one_or_none=row)
-    enqueued = []
-    session.add = enqueued.append
-    session.add_all = enqueued.extend
-    # The drain claims what the delete enqueued; a real session returns those rows.
-    session.execute = AsyncMock(
-        side_effect=lambda *_a, **_k: MagicMock(scalars=lambda: MagicMock(all=lambda: list(enqueued)))
-    )
+    session = _draining_session(row)
 
     # #19756: the outbox only unlinks inside the storage root, so the root is the tmp dir.
     with (
@@ -244,3 +251,50 @@ def test_storage_path_structure(tmp_path: Path):
     assert path.suffix == ".md"
     assert _COMPANY in str(path)
     assert _WORK_ITEM in str(path)
+
+
+@pytest.mark.asyncio
+async def test_record_removals_chunks_a_list_longer_than_one_batch(tmp_path: Path):
+    """#22587: more ids than one batch are queried in chunks and every removal is recorded."""
+    ids = [uuid.uuid4() for _ in range(5)]
+    rows = [MagicMock(id=uuid.uuid4()) for _ in ids]
+    session = AsyncMock()
+    results = []
+    for row in rows[:2]:
+        result = MagicMock()
+        result.scalars.return_value.all.return_value = [row]
+        results.append(result)
+    last = MagicMock()
+    last.scalars.return_value.all.return_value = rows[2:]
+    session.execute = AsyncMock(side_effect=[results[0], results[1], last])
+    entries = {row.id: [MagicMock(id=uuid.uuid4())] for row in rows}
+
+    def _enqueue(_session, row, _root_id, _staged):
+        return entries[row.id]
+
+    with (
+        patch("llc.services.attachment_service.LLC_ATTACHMENT_REMOVAL_ID_BATCH", 2),
+        patch("llc.services.attachment_service._resolve_storage_root", return_value=tmp_path),
+        patch("llc.services.attachment_service.outbox.enqueue_removal", side_effect=_enqueue),
+    ):
+        root, entry_ids = await AttachmentService().record_removals_for_work_items(session, _COMPANY, ids)
+
+    assert root == tmp_path
+    assert session.execute.await_count == 3  # 5 ids at 2 per batch: 2 + 2 + 1
+    assert entry_ids == [e.id for row in rows for e in entries[row.id]]
+
+
+@pytest.mark.asyncio
+async def test_record_removals_exact_multiple_of_batch_issues_no_extra_query(tmp_path: Path):
+    """#22587: ids that exactly fill whole batches (4 at 2 per batch) cost 2 queries, not 3."""
+    ids = [uuid.uuid4() for _ in range(4)]
+    empty = MagicMock()
+    empty.scalars.return_value.all.return_value = []
+    session = AsyncMock()
+    session.execute = AsyncMock(return_value=empty)
+    with (
+        patch("llc.services.attachment_service.LLC_ATTACHMENT_REMOVAL_ID_BATCH", 2),
+        patch("llc.services.attachment_service._resolve_storage_root", return_value=tmp_path),
+    ):
+        await AttachmentService().record_removals_for_work_items(session, _COMPANY, ids)
+    assert session.execute.await_count == 2

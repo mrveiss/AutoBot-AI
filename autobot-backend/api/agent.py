@@ -26,7 +26,7 @@ from fastapi.responses import JSONResponse
 
 from api.agent_events import BROADCAST_CHANNEL, owner_channel, publish_event_safe, publish_goal_events
 from api.agent_kb_context import _enhance_context_with_kb
-from api.agent_local_registry import local_registry_agents
+from api.agent_local_registry import merged_agent_roster
 from api.schemas_agent import (
     AgentCommandApprovalResponse,
     AgentCommandExecuteResponse,
@@ -50,6 +50,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.auth.permissions import role_value
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.subprocess_reap import kill_and_reap
 from autobot_shared.time_utils import utc_timestamp
 from constants.threshold_constants import TimingConstants
 from dependencies import provide_config_manager, provide_knowledge_base
@@ -146,11 +147,7 @@ async def _kill_timed_out_process(
     """Kill a timed out subprocess safely (Issue #315: extracted)."""
     if not process:
         return
-    try:
-        process.kill()
-        await process.wait()
-    except ProcessLookupError:
-        pass  # Process already terminated
+    await kill_and_reap(process, bounded=True)
 
 
 def _validate_command_request(command: str | None, security_layer, user_role: str) -> JSONResponse | None:
@@ -1122,7 +1119,6 @@ async def comprehensive_research_task(
         if request_data.include_code_search:
             research_agents.append("npu_code_search")
 
-        # Add knowledge base context
         research_query = request_data.research_query
         if knowledge_base:
             try:
@@ -1135,12 +1131,12 @@ async def comprehensive_research_task(
                 kb_results = await filter_for_user_id(kb_results, knowledge_base, scoped_reader(current_user))  # #16665
                 if kb_results:
                     kb_context = "\n".join([f"- {item.get('content', '')[:150]}..." for item in kb_results])
-                    research_query = f"{request_data.research_query}\n\nExisting" f"knowledge:\n{kb_context}"
+                    research_query = f"{request_data.research_query}\n\nExisting knowledge:\n{kb_context}"
 
             except Exception as e:
                 logger.warning("KB context failed: %s", e)
 
-        # Execute research using multiple agents
+        research_start = time.monotonic()
         research_result = await ai_client.multi_agent_query(
             query=research_query, agents=research_agents, coordination_mode="sequential"
         )
@@ -1150,6 +1146,7 @@ async def comprehensive_research_task(
                 "research_query": request_data.research_query,
                 "research_depth": request_data.research_depth,
                 "agents_used": research_agents,
+                "execution_time": time.monotonic() - research_start,
                 "include_web": request_data.include_web,
                 "include_code_search": request_data.include_code_search,
                 "sources": request_data.sources,
@@ -1179,8 +1176,7 @@ async def analyze_development_task(
     try:
         ai_client = await get_ai_stack_client()
 
-        # Issue #380: Use module-level constant for dev agents
-        # Execute development analysis
+        analysis_start = time.monotonic()
         analysis_result = await ai_client.analyze_development_speedup(
             code_path=request_data.target_path, analysis_type=request_data.analysis_type
         )
@@ -1192,6 +1188,7 @@ async def analyze_development_task(
                 "include_performance": request_data.include_performance,
                 "include_optimization": request_data.include_optimization,
                 "agents_used": _DEV_AGENTS,  # Issue #380: use module constant
+                "execution_time": time.monotonic() - analysis_start,
                 "result": analysis_result,
             }
         )
@@ -1200,33 +1197,18 @@ async def analyze_development_task(
         await handle_ai_stack_error(e, "Development analysis")
 
 
-async def _ai_stack_available_agents() -> List[dict]:
-    """Return AI Stack agents as capability-info dicts; empty list when unreachable.
+async def _ai_stack_agents_info() -> dict:
+    """AI Stack agent listing; empty when unreachable.
 
     #6828: AI Stack unavailability degrades to the local registry instead of a
     503 (same precedent as the #10511 PG fallback in api/agent_org.py).
     """
     try:
         ai_client = await get_ai_stack_client()
-        agents_info = await ai_client.list_available_agents()
+        return await ai_client.list_available_agents()
     except AIStackError as e:
         logger.warning("AI Stack unavailable for /agents/available — serving local registry only: %s", e)
-        return []
-
-    agents_with_caps = []
-    for agent in agent_names(agents_info):
-        # Issue #281: capabilities from module constant, with fallback for unknown agents
-        agent_info = AGENT_CAPABILITIES.get(
-            agent,
-            {
-                "description": f"AI agent: {agent}",
-                "capabilities": ["general_processing"],
-            },
-        ).copy()  # Copy to avoid modifying the constant
-        agent_info["name"] = agent
-        agent_info["status"] = "available"
-        agents_with_caps.append(agent_info)
-    return agents_with_caps
+        return {}
 
 
 @router.get("/agents/available", response_model=DataResponse[AgentAvailableData])
@@ -1245,9 +1227,7 @@ async def list_available_agents(capability: str | None = None):
     AgentCapabilityRegistry profiles; optional ``capability`` query filters to
     agents that can do X (case-insensitive substring on capability names).
     """
-    agents_with_caps = await _ai_stack_available_agents()
-    known = {a["name"] for a in agents_with_caps}
-    agents_with_caps.extend(a for a in local_registry_agents() if a["name"] not in known)
+    agents_with_caps = merged_agent_roster(await _ai_stack_agents_info(), AGENT_CAPABILITIES)
 
     if capability:
         needle = capability.lower()
@@ -1287,7 +1267,7 @@ async def get_agents_status():
         return create_success_response(
             {
                 "ai_stack_status": health_status["status"],
-                "total_agents": len(names),
+                "total_agents": len(merged_agent_roster(agents_info, AGENT_CAPABILITIES)),
                 "available_agents": agents_info.get("agents", []),
                 "multi_agent_coordination": True,
                 "npu_acceleration": "npu_code_search" in names,

@@ -12,25 +12,19 @@ and interaction patterns for inter-agent communication within AutoBot.
 
 import asyncio
 import json
-import os
-import sys
 import time
 import uuid
-from collections import deque
 from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from typing import Any, Awaitable, Callable, Dict, List
 
-from autobot_shared.logging_manager import get_logger
-
-# Add project root to path for imports
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-
 from autobot_shared.env_utils import env_int  # noqa: E402
 from autobot_shared.error_boundaries import error_boundary  # noqa: E402
+from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from constants.threshold_constants import RetryConfig, TimingConstants  # noqa: E402
-from protocols.message_origin import stamp  # noqa: E402
+from protocols.agent_request_error import AgentRequestError  # noqa: E402
+from protocols.message_origin import ChainCycleError, stamp  # noqa: E402
 
 
 def _parse_message_type(msg_type: Any) -> "MessageType":
@@ -62,6 +56,7 @@ from protocols.agent_channels import (  # noqa: E402,F401 -- #16986: channels an
     INBOX_MAX_LENGTH,
     CommunicationChannel,
     DirectCommunicationChannel,
+    PriorityBacklog,
     RedisCommunicationChannel,
 )
 from protocols.agent_kind import AgentKind  # noqa: E402
@@ -69,7 +64,7 @@ from protocols.agent_kind import AgentKind  # noqa: E402
 logger = get_logger(__name__)
 
 #: Most inbound messages one agent handles at once (#16986). The rest wait in a backlog
-#: of up to ``INBOX_MAX_LENGTH``, in arrival order; beyond that the newest is dropped.
+#: of up to ``INBOX_MAX_LENGTH``, highest priority first, FIFO within one; beyond that the newest is dropped.
 MAX_INFLIGHT_HANDLERS = env_int("AUTOBOT_AGENT_COMM_MAX_INFLIGHT_HANDLERS", 32)
 
 
@@ -211,7 +206,7 @@ class AgentCommunicationProtocol:
         self.heartbeat_task = None
         self.message_processor_task = None
         self._handling: set = set()  # in-flight inbound messages, one task each (#16986)
-        self._backlog: deque = deque()  # inbound messages waiting for a handler slot
+        self._backlog = PriorityBacklog()  # inbound messages waiting for a handler slot, by priority (#23261)
         self._dropped = 0  # messages dropped in the current overload, logged once when it starts and ends
 
     async def start(self):
@@ -310,26 +305,24 @@ class AgentCommunicationProtocol:
     ) -> StandardMessage | None:
         """Send a request and wait for response"""
 
-        # Set up response correlation
         correlation_id = str(uuid.uuid4())
         request.header.correlation_id = correlation_id
         request.header.message_type = MessageType.REQUEST
         request.header.reply_to = self.agent_identity.agent_id
 
-        # Create future for response
         response_future = asyncio.Future()
         self.pending_requests[correlation_id] = response_future
 
         try:
-            # Send the request
             if await self.send_message(request, channel_id):
-                # Wait for response
                 response = await asyncio.wait_for(response_future, timeout=timeout)
                 return response
             else:
                 logger.error("Failed to send request")
                 return None
 
+        except ChainCycleError:
+            raise  # #23254: a refused cycle is the sender's error, not a lost request
         except asyncio.TimeoutError:
             logger.error(
                 "Request timeout after %ss for correlation_id: %s",
@@ -351,9 +344,9 @@ class AgentCommunicationProtocol:
         original_request: StandardMessage,
         channel_id: str | None = None,
     ) -> bool:
-        """Send a response to a request"""
-
-        response.header.message_type = MessageType.RESPONSE
+        """Send a reply to a request; an ERROR reply keeps its type (#23261)."""
+        if response.header.message_type != MessageType.ERROR:
+            response.header.message_type = MessageType.RESPONSE
         response.header.correlation_id = original_request.header.correlation_id
         response.header.recipient = original_request.header.reply_to
 
@@ -400,7 +393,7 @@ class AgentCommunicationProtocol:
                 )
             self._backlog.append((message, channel_id))
         else:
-            await self._drop(message, channel_id)
+            await self._drop(*self._backlog.displace((message, channel_id)))  # #23261: shed the lowest rank
 
     async def _drop(self, message: StandardMessage, channel_id: str) -> None:
         """Shed *message*: one warning per overload, and an immediate error to a waiting requester."""
@@ -474,7 +467,7 @@ class AgentCommunicationProtocol:
 
     def _resolve_reply(self, message: StandardMessage) -> bool:
         """Hand a reply to the request waiting for it. True if *message* was that reply."""
-        if message.header.message_type != MessageType.RESPONSE:
+        if message.header.message_type not in (MessageType.RESPONSE, MessageType.ERROR):
             return False
         future = self.pending_requests.get(message.header.correlation_id)
         if future is None:
@@ -610,8 +603,7 @@ async def send_agent_request(
     request_data: Any,
     timeout: float = TimingConstants.SHORT_TIMEOUT,
 ) -> Any | None:
-    """Send a request from one agent to another"""
-
+    """Send a request: None = no reply; AgentRequestError = the peer's handler failed (#23270)."""
     manager = get_communication_manager()
     sender_protocol = manager.get_protocol(sender_id)
 
@@ -626,14 +618,13 @@ async def send_agent_request(
 
     response = await sender_protocol.send_request(request, timeout=timeout)
 
-    if response and response.header.message_type != MessageType.ERROR:
-        return response.payload.content
-    elif response and response.header.message_type == MessageType.ERROR:
-        logger.error("Agent request error: %s", response.payload.content)
-        return None
-    else:
+    if not response:
         logger.error("No response from agent %s", recipient_id)
         return None
+    if response.header.message_type == MessageType.ERROR:
+        logger.error("Agent request error: %s", response.payload.content)
+        raise AgentRequestError(recipient_id, response.payload.content)
+    return response.payload.content
 
 
 async def broadcast_to_all_agents(sender_id: str, message_data: Any) -> int:

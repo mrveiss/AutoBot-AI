@@ -36,7 +36,7 @@ Plus besoin de changer d’onglet, plus d’APIs inventées, plus de code obsol�
 
 ### Prérequis
 
-- Node.js >= v18.0.0
+- Node.js >= v22.19.0
 - Cursor, Windsurf, Claude Desktop ou un autre client MCP
 
 ### Installation via Smithery
@@ -218,7 +218,7 @@ Si vous préférez exécuter le serveur MCP dans un conteneur Docker :
     <summary>Voir le contenu du Dockerfile</summary>
 
     ```Dockerfile
-    FROM node:18-alpine
+    FROM node:lts-alpine
 
     WORKDIR /app
 
@@ -381,7 +381,7 @@ Si vous rencontrez une erreur comme : `Error: Cannot find module 'uriTemplate.js
 1. Essayez de retirer `@latest` du nom du package.
 2. Essayez d'utiliser `bunx` comme alternative.
 3. Essayez d'utiliser `deno` comme alternative.
-4. Assurez-vous d'utiliser Node v18 ou supérieur pour avoir le support natif de fetch avec `npx`.
+4. Assurez-vous d'utiliser Node v22.19 ou supérieur pour avoir le support natif de fetch avec `npx`.
 
 ## Clause de non-responsabilité
 

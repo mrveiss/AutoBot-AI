@@ -18,7 +18,7 @@ Registration contract (import side effect, ordering): see ``env_registry`` (#164
 
 from __future__ import annotations
 
-from autobot_shared.env_registry import EnvVarSpec, register_env_var
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
@@ -314,21 +314,6 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_MCP_HTTP_CLIENT_RATE_LIMIT",
-        type=int,
-        default=120,
-        description=(
-            "Requests per 60-second window accepted by the HTTP client MCP bridge, shared by all workers "
-            "(#18087). One Redis-backed count across all workers; over it the caller is refused "
-            "(HTTP 429, or JSON-RPC -32029 on the MCP server). Fails open while Redis is unreachable."
-        ),
-        component="security",
-    )
-)
-
-
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_MCP_SERVER_RATE_LIMIT",
         type=int,
         default=50,
@@ -580,5 +565,15 @@ register_env_var(
         ),
         component="security",
         range=(1, 86400),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_INTERNAL_API_KEY",
+        type=str,
+        default="",
+        description="Shared secret used to authenticate internal service-to-service calls.",
+        component="auth",
     )
 )

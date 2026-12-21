@@ -1,7 +1,7 @@
 <!-- Copyright 2025-2026 mrveiss -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { BaseAlert, BaseSwitch } from '@autobot/ui'
+import { BaseAlert, BaseButton, BaseSwitch } from '@autobot/ui'
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 
@@ -29,7 +29,7 @@ interface FindingsPolicyPayload {
 
 const KEY = 'llc.findings_policy'
 const { t } = useI18n()
-const { saving, saved, load: loadJson, save: saveJson } = useSlmJsonSetting<FindingsPolicyPayload>(KEY)
+const { saving, saved, conflict, load: loadJson, save: saveJson } = useSlmJsonSetting<FindingsPolicyPayload>(KEY)
 const policy = reactive({
   enabled: false,
   min_severity: 'medium' as 'high' | 'medium' | 'low',
@@ -68,7 +68,7 @@ async function save(): Promise<void> {
       },
       'Company OS findings policy',
     )
-    if (!ok) {
+    if (!ok && !conflict.value) {
       error.value = t('settings.findingsPolicySettings.failedToSaveFindingsPolicy')
     }
   } catch (e) {
@@ -88,6 +88,11 @@ onMounted(load)
       </p>
 
       <BaseAlert v-if="error" variant="error" class="mb-4" :message="error" />
+      <BaseAlert v-if="conflict" variant="warning" class="mb-4" :message="$t('settings.settingConflict.message')">
+        <template #actions>
+          <BaseButton size="sm" data-test="reload-policy" @click="load">{{ $t('settings.settingConflict.reload') }}</BaseButton>
+        </template>
+      </BaseAlert>
       <BaseAlert v-if="saved" variant="success" class="mb-4" :message="$t('settings.findingsPolicySettings.policySavedSuccessfully')" />
 
       <div class="space-y-6">

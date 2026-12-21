@@ -19,6 +19,7 @@ Architecture note — #6505 carve-out (#6468):
 """
 
 import asyncio
+import inspect
 import json
 import time
 import traceback
@@ -621,11 +622,10 @@ class RedisTaskQueue:
 
     async def _execute_function(self, func: Callable, args: tuple, kwargs: Dict[str, Any]) -> Any:
         """Execute task function (sync or async)."""
-        if asyncio.iscoroutinefunction(func):
+        if inspect.iscoroutinefunction(func):
             return await func(*args, **kwargs)
-        else:
-            # Run sync function in thread pool
-            return await asyncio.get_running_loop().run_in_executor(None, lambda: func(*args, **kwargs))
+        # Run sync function in thread pool
+        return await asyncio.get_running_loop().run_in_executor(None, lambda: func(*args, **kwargs))
 
     async def _handle_task_completion(self, task: QueuedTask, result: QueuedTaskResult) -> None:
         """Handle task completion (success or failure)."""

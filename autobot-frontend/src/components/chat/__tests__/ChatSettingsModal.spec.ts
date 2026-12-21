@@ -68,6 +68,7 @@ function mountModal(show = true): VueWrapper {
     props: { show },
     global: {
       plugins: [i18n],
+      stubs: { teleport: true },
     },
   })
 }
