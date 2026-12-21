@@ -34,6 +34,7 @@ import aiohttp
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.env_utils import env_float_clamped, env_int_clamped
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.monitoring.metrics.websocket import DROP_NS_QUEUES, DROP_REASON_TURN_PROGRESS_DROPPED
 from constants.ttl_constants import TIMEOUT_HTTP_DEFAULT
@@ -97,7 +98,12 @@ async def capped_llm_post(http_client: Any, endpoint: str, payload: Any):
     failed ``post`` already released its own slot before raising, so nothing is released on that path.
     """
     timeout = aiohttp.ClientTimeout(total=CHAT_LLM_CALL_TIMEOUT_SECONDS, connect=TIMEOUT_HTTP_DEFAULT)
-    async with llm_call_cap(), await http_client.post(endpoint, json=payload, timeout=timeout) as response:
+    async with (
+        llm_call_cap(),
+        await http_client.post(
+            endpoint, json=payload, timeout=timeout, guard_egress=EGRESS_POLICY  # server-chosen LLM endpoint (SSOT)
+        ) as response,
+    ):
         try:
             yield response
         finally:

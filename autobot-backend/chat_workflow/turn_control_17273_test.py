@@ -188,7 +188,7 @@ async def test_the_llm_request_carries_a_bounded_total_timeout(monkeypatch):
     response.__aexit__ = AsyncMock(return_value=False)
 
     class _Http:
-        async def post(self, _url, json, timeout):  # noqa: A002
+        async def post(self, _url, json, timeout, guard_egress=None):  # noqa: A002
             seen["timeout"] = timeout
             return response
 

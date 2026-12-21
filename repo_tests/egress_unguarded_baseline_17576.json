@@ -14,7 +14,6 @@
   "autobot-backend/api/npu_workers.py": 4,
   "autobot-backend/api/vnc_proxy.py": 1,
   "autobot-backend/chat_workflow/llm_handler.py": 2,
-  "autobot-backend/chat_workflow/manager.py": 1,
   "autobot-backend/cli/doctor.py": 1,
   "autobot-backend/code_analysis/src/env_analyzer.py": 2,
   "autobot-backend/content_reach/_http.py": 2,

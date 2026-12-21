@@ -14,6 +14,7 @@ import aiohttp
 import pytest
 
 from autobot_shared.bounded_queue import BoundedEventQueue
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from chat_workflow import turn_control
 
 pytestmark = pytest.mark.asyncio
@@ -100,14 +101,14 @@ class _Response:
 
 class _Http:
     def __init__(self, response=None, post_error=None):
-        self.response, self.post_error, self.timeout = response, post_error, None
+        self.response, self.post_error, self.timeout, self.guard_egress = response, post_error, None, None
         self.released = 0
 
     async def decrement_active(self):
         self.released += 1
 
-    async def post(self, _url, json, timeout):  # noqa: A002
-        self.timeout = timeout
+    async def post(self, _url, json, timeout, guard_egress=None):  # noqa: A002
+        self.timeout, self.guard_egress = timeout, guard_egress
         if self.post_error:
             raise self.post_error
         return self.response
@@ -173,6 +174,13 @@ async def test_cancelling_a_consumer_of_capped_llm_post_raises_cancelled():
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+async def test_the_llm_endpoint_is_posted_under_the_egress_policy():
+    http = _Http(_Response(None))
+    async with turn_control.capped_llm_post(http, "http://llm", {}):
+        pass
+    assert http.guard_egress is EGRESS_POLICY
 
 
 async def test_the_slot_is_released_once_after_a_successful_post():
