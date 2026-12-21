@@ -14,6 +14,7 @@ from uuid import UUID
 from autobot_shared.logging_manager import get_logger
 from knowledge.quarantine import is_quarantined, without_quarantine
 from knowledge.where_combine import and_where
+from utils.chroma_paging import gather_pages
 
 logger = get_logger(__name__)
 
@@ -73,10 +74,10 @@ class SummarySearchService:
             collection = await self.client.get_collection(name=self.collection_name)
 
             # Get document-level summary
-            doc_results = await collection.get(where=self._visible_where(str(document_id), "document"))
+            doc_results = await gather_pages(collection.get, where=self._visible_where(str(document_id), "document"))
 
             # Get section-level summaries
-            section_results = await collection.get(where=self._visible_where(str(document_id), "section"))
+            section_results = await gather_pages(collection.get, where=self._visible_where(str(document_id), "section"))
 
             overview = {
                 "document_id": str(document_id),
@@ -122,8 +123,8 @@ class SummarySearchService:
             summary = self._format_get_results(summary_results)[0]
 
             # Get child summaries
-            parent_id = str(summary_id)
-            child_results = await collection.get(where=without_quarantine({"parent_summary_id": parent_id}))
+            child_where = without_quarantine({"parent_summary_id": str(summary_id)})
+            child_results = await gather_pages(collection.get, where=child_where)
 
             children = self._format_get_results(child_results)
 

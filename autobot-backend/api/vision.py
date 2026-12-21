@@ -16,6 +16,7 @@ from api.system_health import register_singleton_probe
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import peek_module_slot
 from computer_vision_system import ElementType, InteractionType, ScreenAnalyzer
 
 router = APIRouter(tags=["vision", "gui-automation"])
@@ -57,7 +58,7 @@ def get_screen_analyzer() -> ScreenAnalyzer:
 
 
 # API Endpoints
-register_singleton_probe("vision", get_screen_analyzer)
+register_singleton_probe("vision", peek_module_slot("api.vision", "_screen_analyzer"))
 
 
 @router.post("/analyze", response_model=ScreenAnalysisResponse)

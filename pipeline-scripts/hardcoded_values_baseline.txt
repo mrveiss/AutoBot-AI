@@ -149,7 +149,6 @@
 1|other|autobot-backend/api/knowledge_ownership.py|offset=0
 1|other|autobot-backend/api/knowledge_population.py|https://github.com/user/repo.git
 2|other|autobot-backend/api/knowledge_tags.py|offset=0
-1|other|autobot-backend/api/knowledge_vectorization.py|offset=0
 1|other|autobot-backend/api/logs.py|100
 1|other|autobot-backend/api/logs.py|30
 1|other|autobot-backend/api/long_running_operations.py|50
@@ -303,7 +302,6 @@
 1|other|autobot-backend/knowledge/search_components/retrieval_learner.py|100
 1|other|autobot-backend/knowledge/tags.py|50
 1|other|autobot-backend/knowledge/temporal_search.py|100
-1|other|autobot-backend/knowledge/vector_repair.py|offset=0
 1|other|autobot-backend/knowledge/vector_search_engine.py|10
 1|other|autobot-backend/knowledge/versioning.py|10
 1|other|autobot-backend/llc/adapters/claude_code_adapter.py|120
@@ -531,10 +529,8 @@
 1|other|autobot-backend/tools/tool_registry.py|offset=0
 1|other|autobot-backend/utils/agent_command_helpers.py|60
 1|other|autobot-backend/utils/async_chromadb_client.py|10
-1|other|autobot-backend/utils/chromadb_client.py|offset=0
 1|other|autobot-backend/utils/claude_api_integration.py|"user"
 2|other|autobot-backend/utils/claude_api_integration.py|30
-1|other|autobot-backend/utils/gpu_vector_search.py|"/tmp/autobot_faiss_indexes
 3|other|autobot-backend/utils/gpu_vector_search.py|10
 1|other|autobot-backend/utils/long_running_operations/types.py|30
 5|other|autobot-backend/utils/long_running_operations/types.py|3600

@@ -64,7 +64,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/analytics_pattern_learning.py": 956,
     "autobot-backend/api/analytics_performance.py": 791,
     "autobot-backend/api/analytics_precommit.py": 779,
-    "autobot-backend/api/analytics_quality.py": 1711,
+    "autobot-backend/api/analytics_quality.py": 1705,
     "autobot-backend/api/analytics_root_cause_test.py": 628,
     "autobot-backend/api/api_endpoint_migrations_test.py": 22709,
     "autobot-backend/api/auth.py": 646,
@@ -77,7 +77,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/code_search.py": 736,
     "autobot-backend/api/codebase_analytics/analyzers.py": 1645,
     "autobot-backend/api/codebase_analytics/api_endpoint_scanner.py": 1444,
-    "autobot-backend/api/codebase_analytics/chromadb_storage.py": 1362,  # #18055: split to problem_storage.py
+    "autobot-backend/api/codebase_analytics/chromadb_storage.py": 1084,  # #18055: split to problem_storage.py
     "autobot-backend/api/codebase_analytics/duplicate_detector.py": 954,
     "autobot-backend/api/codebase_analytics/endpoints/call_graph.py": 733,  # #20945: 744 -> 742
     "autobot-backend/api/codebase_analytics/endpoints/environment.py": 695,  # #13602: sanitised traversal log
@@ -104,7 +104,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/knowledge_search.py": 808,  # #16665: analytics endpoints moved out
     "autobot-backend/api/knowledge_search_aggregator.py": 899,  # #16665: doc-search moved out
     "autobot-backend/api/knowledge_tags.py": 887,
-    "autobot-backend/api/knowledge_vectorization.py": 1690,
+    "autobot-backend/api/knowledge_vectorization.py": 1679,
     "autobot-backend/api/knowledge_vectorization_test.py": 601,
     "autobot-backend/api/llm.py": 1016,
     "autobot-backend/api/llm_optimization.py": 725,
@@ -255,8 +255,8 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/mcp_server/mcp_security_test.py": 812,
     "autobot-backend/media/link/pipeline_test.py": 963,
     "autobot-backend/memory/manager.py": 979,
-    "autobot-backend/memory/ownership_reassign_test.py": 761,
-    "autobot-backend/memory/transparency.py": 609,
+    "autobot-backend/memory/ownership_reassign_test.py": 758,
+    "autobot-backend/memory/transparency.py": 606,
     "autobot-backend/middleware/audit_middleware.py": 652,
     "autobot-backend/middleware/extension_hooks_test.py": 802,
     "autobot-backend/migrations/versions/20260623_062_rbac_colon_to_dot_reconcile.py": 622,
@@ -264,7 +264,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/monitoring/alertmanager_webhook_test.py": 782,
     "autobot-backend/multimodal_processor/multimodal_integration_test.py": 633,
     "autobot-backend/multimodal_processor/processor.py": 774,
-    "autobot-backend/npu_semantic_search.py": 1506,
+    "autobot-backend/npu_semantic_search.py": 1496,
     # 984 -> 978 (#14039): the single-use _build_slm_ssl_context wrapper was
     # inlined onto autobot_shared.tls.get_internal_tls_context, its only body.
     "autobot-backend/orchestration/dag_executor.py": 978,
@@ -320,7 +320,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/services/graph_rag_service.py": 647,
     "autobot-backend/services/graph_rag_service_test.py": 890,
     "autobot-backend/services/knowledge/autonomous_loop.py": 798,
-    "autobot-backend/services/knowledge/code_indexer.py": 1063,
+    "autobot-backend/services/knowledge/code_indexer.py": 1060,
     "autobot-backend/services/knowledge/doc_indexer.py": 1098,
     "autobot-backend/services/knowledge/service.py": 849,  # train 48: #18935 merged onto #18945
     "autobot-backend/services/knowledge/test_autonomous_loop.py": 708,
@@ -387,7 +387,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/utils/claude_api_integration.py": 917,
     "autobot-backend/utils/error_catalog.py": 773,
     "autobot-backend/utils/file_categorization.py": 724,
-    "autobot-backend/utils/gpu_vector_search.py": 1221,
+    "autobot-backend/utils/gpu_vector_search.py": 1174,
     "autobot-backend/utils/hardware_metrics.py": 1267,
     "autobot-backend/utils/monitoring_alerts.py": 858,
     "autobot-backend/utils/operation_timeout_integration.py": 729,

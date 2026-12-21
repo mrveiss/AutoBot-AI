@@ -402,4 +402,14 @@ N_TO_Z: dict[str, tuple[str, str, str]] = {
         "NOT_PATHS",
         "register_hook subscriber sites (file:line), not files; no file enumeration counts them (#23162).",
     ),
+    "probe-singleton-peek-only-23426": (
+        ABSOLUTE,
+        "NOT_PATHS",
+        "Probe registration call sites (file:line), not files; no file enumeration counts them (#23426).",
+    ),
+    "chroma-get-bounded-23426": (
+        ABSOLUTE,
+        "NOT_PATHS",
+        "Collection get call sites (file:line), not files; no file enumeration counts them (#23426).",
+    ),
 }

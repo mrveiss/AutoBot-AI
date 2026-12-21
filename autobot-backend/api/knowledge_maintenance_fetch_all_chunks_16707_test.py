@@ -15,19 +15,19 @@ passing because a Mock auto-vivifies whatever is asked of it.
 
 import pytest
 
+from api import knowledge_lint_chunks
 from api.knowledge_maintenance import _fetch_all_chunks
+from tests.fixtures.paged_collection import PagedCollection
 
 
-class _FakeChromaCollection:
-    """A plain object, not a Mock -- accessing an attribute that doesn't
-    exist here raises AttributeError instead of returning another Mock."""
+class _FakeChromaCollection(PagedCollection):
+    """A plain object, not a Mock -- accessing an attribute that doesn't exist here raises AttributeError
+    instead of returning another Mock.  It holds the paged ``get`` contract: limit/offset asserted on every
+    read, rows sliced by them (#23426)."""
 
     def __init__(self, documents, metadatas):
-        self._documents = documents
-        self._metadatas = metadatas
-
-    def get(self, include=None):
-        return {"documents": self._documents, "metadatas": self._metadatas}
+        metas = metadatas or [{} for _ in documents]
+        super().__init__([(f"c{i}", m, d) for i, (d, m) in enumerate(zip(documents, metas))])
 
 
 class _FakeVectorStore:
@@ -73,3 +73,16 @@ def test_the_double_has_no_chroma_collection_attribute():
     """Control: proves the double would have caught the original bug."""
     kb = _FakeKnowledgeBase(_FakeChromaCollection([], []))
     assert not hasattr(kb, "chroma_collection")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("total", [5, 4, 0])
+async def test_fetch_all_chunks_reads_every_page(monkeypatch, total):
+    """5 chunks end on a short page, 4 on an exact multiple of the page (trailing empty read), 0 on none."""
+    monkeypatch.setattr(knowledge_lint_chunks, "METADATA_PAGE_SIZE", 2)
+    collection = _FakeChromaCollection([f"chunk {i}" for i in range(total)], [{"n": i} for i in range(total)])
+
+    chunks = await _fetch_all_chunks(_FakeKnowledgeBase(collection))
+
+    assert [c["text"] for c in chunks] == [f"chunk {i}" for i in range(total)]
+    assert collection.offsets() == [2 * k for k in range(total // 2 + 1)]

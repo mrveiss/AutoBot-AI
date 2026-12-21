@@ -386,6 +386,8 @@ async def stop_background_loops(app: FastAPI, report: "_ShutdownReport") -> None
     # #21010: the startup code-graph backfill runs on its own task: stop it before the executor and pools go.
     backfill = _stopped("initialization.code_graph_backfill", "stop_code_graph_backfill", app)
     await report.run("Code-graph backfill stop", backfill)
+    # #23426: the startup IVFPQ build runs on its own task too.
+    await report.run("IVFPQ build task cancel", _cancelled(lambda: [getattr(app.state, "ivfpq_build_task", None)]))
     # #16965: cancel the presence-registry sync loop.
     presence = _cancelled(lambda: [getattr(app.state, "agent_presence_sync_task", None)])
     await report.run("Agent presence sync task cancel", presence)

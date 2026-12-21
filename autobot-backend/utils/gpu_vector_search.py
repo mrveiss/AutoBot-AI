@@ -28,11 +28,13 @@ from typing import Any, Dict, List, Tuple
 import numpy as np
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config as ssot_config
 from knowledge.backends import BaseClient, BaseCollection
 from knowledge.backends.where_filter import matches_where
 from knowledge.hnsw_prefetch import attach_prefetcher
 from llm_shared.torch_loader import LazyAttr, modules_available
 from utils.async_initializable import AsyncInitializable
+from utils.chroma_paging import EMBEDDING_PAGE_SIZE, iter_collection_pages, threaded_read
 
 # FAISS and ChromaDB are imported as whole-module objects (faiss.IndexFlatL2(),
 # faiss.StandardGpuResources(), etc.) so optional_import() — which extracts
@@ -100,7 +102,8 @@ class VectorSearchConfig:
     ivfpq_m_pq: int = 96  # sub-vectors for PQ (dim/8)
     ivfpq_nbits: int = 8  # bits per sub-code
     ivfpq_nprobe: int = 64  # cells to probe at search time
-    ivfpq_index_dir: str = "/tmp/autobot_faiss_indexes"  # nosec B108  # test/controlled code uses tmpdir intentionally
+    # Persisted under the SSOT data dir so a built index survives a restart (#23426).
+    ivfpq_index_dir: str = field(default_factory=lambda: str(ssot_config.path.data_path / "faiss_indexes"))
     ivfpq_min_vectors: int = 100_000  # threshold to activate IVFPQ
 
     # Persistence
@@ -801,8 +804,8 @@ class HybridVectorSearch(AsyncInitializable):
         self.chromadb = chromadb_client
         self.config = config or VectorSearchConfig()
         self.gpu_index = GPUVectorIndex(self.config)
-        # Issue #8357: per-collection IVFPQ indexes built/loaded at startup for
-        # large collections (≥ ivfpq_min_vectors).
+        # Issue #8357: per-collection IVFPQ indexes for large collections (≥ ivfpq_min_vectors),
+        # filled by utils/ivfpq_startup.py from the startup task (#23426), never by initialize().
         self._ivfpq_indexes: Dict[str, Any] = {}
 
     async def _initialize_impl(self) -> bool:
@@ -814,67 +817,13 @@ class HybridVectorSearch(AsyncInitializable):
         else:
             logger.info("Hybrid Vector Search initialized (ChromaDB fallback)")
 
-        # Issue #8357: build or load IVFPQ indexes for each large collection.
-        if self.chromadb is not None and FAISS_AVAILABLE:
-            await self._init_ivfpq_indexes()
-
+        # #23426: the IVFPQ build (reads every vector of a large collection) is NOT part of
+        # initialization -- it runs once from the startup task in initialization/ivfpq_warmup.py.
         return True
 
-    async def _init_ivfpq_indexes(self) -> None:
-        """Build or load a FAISSIVFPQBuilder index for each large ChromaDB collection.
-
-        Issue #8357: called once at startup.  For collections with a persisted
-        index the builder loads from disk (fast).  For new large collections it
-        trains and persists (slow, once).  Collections below ivfpq_min_vectors
-        are skipped — the flat/IVF FAISS index is sufficient.
-        """
-        from utils.faiss_ivfpq_builder import FAISSIVFPQBuilder
-
-        try:
-            collections = await asyncio.to_thread(self.chromadb.list_collections)
-        except Exception as exc:
-            logger.warning("IVFPQ startup: could not list collections (%s)", exc)
-            return
-
-        for coll in collections:
-            name = coll.name if hasattr(coll, "name") else str(coll)
-            try:
-                collection: BaseCollection = await asyncio.to_thread(self.chromadb.get_collection, name)
-                count = await asyncio.to_thread(collection.count)
-
-                if count < self.config.ivfpq_min_vectors:
-                    logger.debug(
-                        "IVFPQ startup: skipping %s (%d < %d vectors)",
-                        name,
-                        count,
-                        self.config.ivfpq_min_vectors,
-                    )
-                    continue
-
-                builder = FAISSIVFPQBuilder(
-                    dim=self.config.embedding_dim,
-                    index_dir=self.config.ivfpq_index_dir,
-                    collection_name=name,
-                )
-
-                # Try to load persisted index first; only fetch vectors when training.
-                index = await builder.load()
-                if index is None:
-                    all_data = await asyncio.to_thread(collection.get, include=["embeddings"])
-                    if all_data.get("embeddings"):
-                        vectors = np.array(all_data["embeddings"], dtype=np.float32)
-                        index = await builder.build_or_load(vectors)
-
-                if index is not None:
-                    self._ivfpq_indexes[name] = index
-                    logger.info(
-                        "IVFPQ startup: index ready for collection '%s' (%d vectors)",
-                        name,
-                        count,
-                    )
-
-            except Exception as exc:
-                logger.warning("IVFPQ startup: failed for collection '%s' (%s)", name, exc)
+    def set_ivfpq_index(self, collection_name: str, index: Any) -> None:
+        """Record the IVFPQ index built or loaded for ``collection_name`` (#8357, #23426)."""
+        self._ivfpq_indexes[collection_name] = index
 
     async def add_documents(
         self,
@@ -1114,38 +1063,42 @@ class HybridVectorSearch(AsyncInitializable):
         """Check metadata against a ChromaDB ``where`` filter (shared evaluator, #18874)."""
         return matches_where(metadata, filter_dict)
 
+    async def _sync_page(self, page: Dict[str, Any]) -> int:
+        """Add one page of ChromaDB embeddings to the FAISS index (known ids skipped); returns the number added."""
+        embeddings = page.get("embeddings")
+        if embeddings is None or len(embeddings) == 0:
+            return 0
+        keep = [i for i, doc_id in enumerate(page["ids"]) if doc_id not in self.gpu_index.reverse_id_map]
+        if not keep:
+            return 0
+        vectors = np.array([embeddings[i] for i in keep], dtype=np.float32)
+        return await self.gpu_index.add_vectors(vectors, [page["ids"][i] for i in keep], normalize=True)
+
     async def sync_from_chromadb(self, collection_name: str = "default") -> int:
         """
         Sync FAISS index from ChromaDB collection.
 
-        Useful for rebuilding GPU index from persistent ChromaDB data.
+        Useful for rebuilding GPU index from persistent ChromaDB data. A failure mid-scan is raised, never
+        reported as a count: the vectors already added stay, and a retry skips them (#23426).
         """
         if self.chromadb is None:
             logger.warning("ChromaDB not available for sync")
             return 0
 
+        added = 0
         try:
             collection: BaseCollection = await asyncio.to_thread(self.chromadb.get_collection, collection_name)
-
-            # Get all embeddings from ChromaDB
-            all_data = await asyncio.to_thread(collection.get, include=["embeddings"])
-
-            if not all_data["ids"] or not all_data["embeddings"]:
-                logger.info("No data in ChromaDB collection to sync")
-                return 0
-
-            embeddings = np.array(all_data["embeddings"], dtype=np.float32)
-            doc_ids = all_data["ids"]
-
-            # Add to FAISS index
-            added = await self.gpu_index.add_vectors(embeddings, doc_ids, normalize=True)
-
+            # Page the embeddings (#23426): a limit-less get materialises the whole collection at once
+            pages = iter_collection_pages(
+                threaded_read(collection.get), page_size=EMBEDDING_PAGE_SIZE, include=["embeddings"]
+            )
+            async for page in pages:
+                added += await self._sync_page(page)
             logger.info("✅ Synced %s vectors from ChromaDB to FAISS index", added)
             return added
-
         except Exception as e:
-            logger.error("Failed to sync from ChromaDB: %s", e)
-            return 0
+            logger.error("ChromaDB sync failed after adding %d vectors (a retry skips them): %s", added, e)
+            raise
 
     def get_stats(self) -> Dict[str, Any]:
         """Get combined statistics."""
