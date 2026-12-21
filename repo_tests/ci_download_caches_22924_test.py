@@ -131,6 +131,7 @@ def test_the_converted_jobs_are_exactly_the_expected_ones() -> None:
         "_gate-startup-import-smoke.yml": 1,
         "company-os-workflow-e2e.yml": 1,
         "import-hermeticity-sweep.yml": 1,
+        "cache-warm.yml": 1,  # #23497: warms the venv caches from main
     }
 
 
@@ -206,9 +207,19 @@ def test_the_suite_can_skip_the_system_packages() -> None:
     assert "SYSTEM_PACKAGES:-true" in apt["run"]
 
 
+_APT_KEY_ACTION = ".github/actions/apt-archive-key/action.yml"  # the one computation of the key (#23497)
+
+
+def _apt_key_run() -> str:
+    """The script that computes the apt archive key; ci.yml and cache-warm.yml both call its action."""
+    (step,) = _steps(_APT_KEY_ACTION)
+    return step["run"]
+
+
 def test_the_apt_archive_key_is_content_addressed_and_saves_nothing_on_a_hit() -> None:
     steps = _steps(".github/workflows/ci.yml", "provision-packages")
-    image = _step(steps, "Runner image for the apt cache key (#19308)")
+    image = {"run": _apt_key_run()}
+    assert _step(steps, "Runner image for the apt cache key (#19308)")["uses"] == "./.github/actions/apt-archive-key"
     restore = _step(steps, "Restore the apt archive cache (#18102)")
     save = _step(steps, "Save the apt archive cache (#18102)")
     stage = _step(steps, "Stage the apt archive for the cache (#18102)")
@@ -231,8 +242,7 @@ def test_the_apt_key_hashes_the_install_lines_and_nothing_else_in_the_action() -
     lines = _APT_LINES.findall(text)
     assert len(lines) >= 4, "the population (apt-get install lines) must not read as empty"
     assert all("ffmpeg" in line or "tesseract-ocr" in line for line in lines)
-    steps = _steps(".github/workflows/ci.yml", "provision-packages")
-    run = _step(steps, "Runner image for the apt cache key (#19308)")["run"]
+    run = _apt_key_run()
     assert "grep -ohE 'apt-get install -y[^\\\\]*' \"$suite\"" in run
     assert "setup-python-suite/action.yml" in run
 

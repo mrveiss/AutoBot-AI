@@ -175,6 +175,21 @@ _REGISTRY: dict[str, PinnedModel] = {
             "pytorch_model.bin": "3ae17b87eda3d184502a821fddff43d82feb7c206f665a851c491ec715b497ed",
         },
     ),
+    # Bumped by: mrveiss, 2026-12-19, via the procedure in this module's docstring (#23316).
+    # The TTS worker's optional audio watermark. AudioSeal code and weights: MIT (upstream README 2024-04-02
+    # 'full MIT license (including the license for the model weights)'; HF card license: mit). The worker
+    # cannot import this module, so ``tts-watermark.py.j2`` carries copies of these values; a repo test
+    # asserts they are equal.
+    "facebook/audioseal": PinnedModel(
+        repo_id="facebook/audioseal",
+        revision="3c19eba53390776cf2cc9ed5f6c9ac67ce72ecba",  # pragma: allowlist secret
+        weight_digests={
+            # pragma: allowlist nextline secret
+            "generator_base.pth": "7a845b5fbe9364a63a3909d8ab3fe064d13a76ae4c2e983573e08c69b7b51748",
+            # pragma: allowlist nextline secret
+            "detector_base.pth": "8a78e8a83584113523e161fc599fcab10fd0e94c04d2eb9d2fa1e9ec91ab69d9",
+        },
+    ),
 }
 
 

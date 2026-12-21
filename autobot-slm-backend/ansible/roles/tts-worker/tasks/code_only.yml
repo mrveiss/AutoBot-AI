@@ -41,6 +41,16 @@
   notify: restart tts-worker
   tags: ['tts', 'deploy']
 
+- name: "TTS Worker | Deploy tts-watermark.py (#23316)"
+  ansible.builtin.template:
+    src: tts-watermark.py.j2
+    dest: "{{ tts_install_dir }}/tts-watermark.py"
+    mode: "0644"
+    owner: "{{ tts_user }}"
+    group: "{{ tts_group }}"
+  notify: restart tts-worker
+  tags: ['tts', 'deploy']
+
 - name: "TTS Worker | Deploy .env file"
   ansible.builtin.template:
     src: tts-worker.env.j2
