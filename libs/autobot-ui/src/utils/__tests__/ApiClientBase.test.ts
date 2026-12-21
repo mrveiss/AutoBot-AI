@@ -433,9 +433,14 @@ describe('ApiClientBase body deadline (#23071)', () => {
   }
   const abortErr = () => Object.assign(new Error('aborted'), { name: 'AbortError' })
   // A transport that honours its signal while the headers are pending, rejecting with its reason as fetch does.
+  // An already-aborted signal rejects at once, as fetch does.
   const pendingHeaders = (_u: string, init: RequestInit) =>
-    new Promise<Response>((_r, reject) =>
-      init.signal!.addEventListener('abort', () => reject(init.signal!.reason ?? abortErr())))
+    new Promise<Response>((_r, reject) => {
+      const signal = init.signal!
+      const fail = () => reject(signal.reason ?? abortErr())
+      if (signal.aborted) fail()
+      else signal.addEventListener('abort', fail)
+    })
   let fetchMock: ReturnType<typeof vi.fn>
   beforeEach(() => {
     vi.useFakeTimers()
@@ -494,7 +499,9 @@ describe('ApiClientBase body deadline (#23071)', () => {
     const controller = new AbortController()
     const pending = new TestClient().rawRequest('/x', { signal: controller.signal }).catch((e: unknown) => e)
     controller.abort('unmounted')
-    expect(((await pending) as Error).name).toBe('AbortError')
+    const error = await pending
+    expect(error).not.toBe('unmounted')
+    expect((error as Error).name).toBe('AbortError')
   })
 
   it('an override that rebuilds the options (dropping the deadline marker) still yields RequestTimeoutError', async () => {
