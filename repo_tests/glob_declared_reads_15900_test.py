@@ -566,6 +566,8 @@ def test_a_repo_glob_beside_a_temporary_directory_is_still_a_declaration() -> No
         ("a negative parents index", 'def test_x(tmp_path):\n    tmp_path.parents[-1].rglob("*.yaml")\n'),
         ("a non-constant parents index", 'def test_x(tmp_path):\n    tmp_path.parents[n].rglob("*.yaml")\n'),
         ("a parents index past the temp tree", 'def test_x(tmp_path):\n    tmp_path.parents[2].rglob("*.yaml")\n'),
+        ("a bool parents index", 'def test_x(tmp_path):\n    tmp_path.parents[True].rglob("*.yaml")\n'),
+        ("a sliced parents", 'def test_x(tmp_path):\n    tmp_path.parents[0:1].rglob("*.yaml")\n'),
         ("a subscript of another attribute", 'def test_x(tmp_path):\n    tmp_path.parent[0].rglob("*.yaml")\n'),
         (
             "a case capture rebinding the alias",
