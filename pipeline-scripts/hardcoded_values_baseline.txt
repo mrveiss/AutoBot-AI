@@ -1152,7 +1152,6 @@
 1|other|autobot-slm-frontend/src/views/settings/admin/SSOSettings.vue|https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token
 1|other|autobot-slm-frontend/src/views/settings/admin/SSOSettings.vue|https://oauth2.googleapis.com/token
 1|other|autobot-slm-frontend/src/views/settings/admin/SSOSettings.vue|https://openidconnect.googleapis.com/v1/userinfo
-2|other|autobot-slm-frontend/src/views/settings/admin/UserManagementSettings.vue|'user'
 1|other|autobot_shared/auth/mcp_tool_permissions.py|"user"
 1|other|autobot_shared/env_registry.py|http://otel-collector:4317
 1|ssot|autobot_shared/env_registry.py|:11434
