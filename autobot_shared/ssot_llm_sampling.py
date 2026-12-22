@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import math
+import sys
 from typing import Any
 
 from pydantic import Field, field_validator
@@ -30,6 +31,23 @@ from autobot_shared.paths import project_root
 
 # stdlib logger: this is a leaf under ssot_config, and get_logger reads config (an import cycle, #23026)
 logger = logging.getLogger(__name__)
+
+
+def register_logger() -> None:
+    """Register this module's logger with the logging manager once the config import is over (#23538).
+
+    ``get_logger`` re-enters config, so it cannot run while this module is imported; a stdlib logger left
+    unregistered never gets the shared file handler, and a warning after startup would miss the backend log. It
+    is the same logger object either way: this only attaches the handlers. While config is still loading (or
+    where no ``config_manager`` exists) it does nothing, and the warning goes to the root handlers as before.
+    """
+    config_module = sys.modules.get("config")
+    if config_module is None or not hasattr(config_module, "config_manager"):
+        return
+    from autobot_shared.logging_manager import get_logger
+
+    get_logger(__name__)
+
 
 DEFAULT_TEMPERATURE: float = 0.7
 DEFAULT_TOP_P: float = 0.9
@@ -107,6 +125,7 @@ def coerce_sampling(value: Any, default: float, name: str) -> float:
     except (TypeError, ValueError):
         number = math.nan
     if not math.isfinite(number):
+        register_logger()
         logger.warning("Ignoring invalid %s value %r; using the default %s", name, value, default)
         return default
     return number
