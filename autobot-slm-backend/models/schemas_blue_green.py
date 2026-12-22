@@ -91,7 +91,7 @@ class BlueGreenListResponse(BaseModel):
 
 
 class BlueGreenActionResponse(BaseModel):
-    """Blue-green action response."""
+    """Outcome of a switch, rollback, cancel, retry or stop-monitoring action, and the status it left."""
 
     action: str
     bg_deployment_id: str
@@ -129,7 +129,7 @@ class RolePurgeRequest(BaseModel):
 
 
 class RolePurgeResponse(BaseModel):
-    """Role purge response."""
+    """Which roles were purged from the node and which services had to stop for it."""
 
     success: bool
     message: str

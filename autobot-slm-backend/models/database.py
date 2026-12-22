@@ -27,14 +27,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase
 
-# Top-level for the same reason as status_enums below and service_status.py (#16019): the migration
-# gate execs this file by path with no parent package, so a relative import fails there (#23540).
-import blue_green_defaults  # noqa: E402
+import blue_green_defaults  # noqa: E402 -- top-level, not under models/: same reason as status_enums (#23540)
 from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
 
 # Re-exported so ``models.database`` stays the historical import site for
 # these names -- 67 modules import them from here.
-#
 # Top-level module, NOT ``models.enums``: importing anything from the models
 # package runs models/__init__.py, which drags in user_management and thence
 # autobot_shared, and the migration gate loads THIS file by path with no
