@@ -28,7 +28,6 @@ import {
 import {
   useSsoApi,
   type SSOProviderResponse,
-  type SSOProviderCreate,
 } from '@/composables/useSsoApi'
 import PasswordChangeForm from '@shared/components/PasswordChangeForm.vue'
 import { BaseAlert, BaseModal } from '@autobot/ui'
@@ -58,7 +57,6 @@ const selectedUser = ref<SlmUserResponse | null>(null)
 const selectedUserType = ref<'slm' | 'autobot'>('slm')
 const showCreateUserModal = ref(false)
 const showCreateTeamModal = ref(false)
-const showCreateProviderModal = ref(false)
 const showChangePasswordModal = ref(false)
 const showRbacModal = ref(false)
 
@@ -82,16 +80,6 @@ const newUserForm = reactive({
 const newTeamForm = reactive({
   name: '',
   description: '',
-})
-
-// New SSO provider form
-const newProviderForm = reactive({
-  provider_type: 'google',
-  name: '',
-  config: {} as Record<string, unknown>,
-  is_active: true,
-  allow_user_creation: true,
-  default_role: 'user',
 })
 
 // RBAC state
@@ -382,35 +370,6 @@ function resetNewUserForm(): void {
   newUserForm.roles = ['user']
 }
 
-async function createSsoProvider(): Promise<void> {
-  saving.value = true
-  error.value = null
-
-  try {
-    const payload: SSOProviderCreate = {
-      provider_type: newProviderForm.provider_type,
-      name: newProviderForm.name,
-      config: newProviderForm.config,
-      is_active: newProviderForm.is_active,
-      allow_user_creation: newProviderForm.allow_user_creation,
-      default_role: newProviderForm.default_role,
-      // This form does not collect `is_social`; the contract requires it, so
-      // state the backend default explicitly rather than relying on omission.
-      is_social: false,
-    }
-
-    await ssoApi.createProvider(payload)
-    showSuccess(t('settings.admin.userManagementSettings.ssoProviderCreated'))
-    showCreateProviderModal.value = false
-    resetNewProviderForm()
-    await loadSsoProviders()
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : t('settings.admin.userManagementSettings.failedToCreateSsoProvider')
-  } finally {
-    saving.value = false
-  }
-}
-
 async function deleteSsoProvider(providerId: string): Promise<void> {
   if (!confirm(t('settings.admin.userManagementSettings.confirmDeleteSsoProvider'))) return
 
@@ -437,15 +396,6 @@ async function testSsoProvider(providerId: string): Promise<void> {
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('settings.admin.userManagementSettings.failedToTestSsoProvider')
   }
-}
-
-function resetNewProviderForm(): void {
-  newProviderForm.provider_type = 'google'
-  newProviderForm.name = ''
-  newProviderForm.config = {}
-  newProviderForm.is_active = true
-  newProviderForm.allow_user_creation = true
-  newProviderForm.default_role = 'user'
 }
 
 async function refreshActiveTab(): Promise<void> {
@@ -777,12 +727,13 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
             <h2 class="text-lg font-semibold text-autobot-text-primary">{{ $t('settings.admin.userManagementSettings.sSOProviders') }}</h2>
             <p class="text-sm text-autobot-text-tertiary">{{ $t('settings.admin.userManagementSettings.configureOAuth2LDAPAnd') }}</p>
           </div>
-          <button @click="showCreateProviderModal = true" class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover flex items-center gap-2">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-            </svg>
-            {{ $t('settings.admin.userManagementSettings.addProvider') }}
-          </button>
+          <router-link
+            :to="{ name: 'settings-admin-sso' }"
+            class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover"
+            data-testid="manage-sso-providers-link"
+          >
+            {{ $t('settings.admin.userManagementSettings.manageSsoProviders') }}
+          </router-link>
         </div>
 
         <div class="overflow-x-auto">
@@ -1003,54 +954,6 @@ watch(() => authStore.user, (newUser: typeof authStore.user) => {
           </svg>
           {{ $t('settings.admin.userManagementSettings.initializeRBAC') }}
         </button>
-      </template>
-    </BaseModal>
-
-    <!-- Create SSO Provider Modal -->
-    <BaseModal
-      :close-on-esc="!saving"
-      v-model="showCreateProviderModal"
-      :title="$t('settings.admin.userManagementSettings.addSSOProvider')"
-      width="32rem"
-      :close-label="$t('ui.modal.closeDialog')"
-    >
-      <div class="space-y-4">
-        <div>
-          <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('settings.admin.userManagementSettings.providerType') }}</label>
-          <select v-model="newProviderForm.provider_type" class="w-full px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary">
-            <option value="google">{{ $t('settings.admin.userManagementSettings.googleOAuth') }}</option>
-            <option value="github">{{ $t('settings.admin.userManagementSettings.gitHub') }}</option>
-            <option value="microsoft_entra">{{ $t('settings.admin.userManagementSettings.microsoftEntraID') }}</option>
-            <option value="ldap">{{ $t('settings.admin.userManagementSettings.lDAP') }}</option>
-            <option value="active_directory">{{ $t('settings.admin.userManagementSettings.activeDirectory') }}</option>
-            <option value="saml">{{ $t('settings.admin.userManagementSettings.sAML20') }}</option>
-            <option value="google_workspace">{{ $t('settings.admin.userManagementSettings.googleWorkspace') }}</option>
-          </select>
-        </div>
-        <div>
-          <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('settings.admin.userManagementSettings.displayName') }}</label>
-          <input v-model="newProviderForm.name" type="text" :placeholder="$t('settings.admin.userManagementSettings.eGCompanyGoogleSSO')" class="w-full px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary" />
-        </div>
-        <div>
-          <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('settings.admin.userManagementSettings.clientID') }}</label>
-          <input v-model="(newProviderForm.config as Record<string, string>).client_id" type="text" class="w-full px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary" />
-        </div>
-        <div>
-          <label class="block text-sm font-medium text-autobot-text-secondary mb-1">{{ $t('settings.admin.userManagementSettings.clientSecret') }}</label>
-          <input v-model="(newProviderForm.config as Record<string, string>).client_secret" type="password" class="w-full px-3 py-2 border border-autobot-border-strong rounded-lg focus:ring-2 focus:ring-autobot-primary" />
-        </div>
-        <div class="flex items-center gap-3">
-          <input id="sso-active" v-model="newProviderForm.is_active" type="checkbox" class="w-4 h-4 text-autobot-primary border-autobot-border-strong rounded-sm focus:ring-autobot-primary" />
-          <label for="sso-active" class="text-sm text-autobot-text-secondary">{{ $t('settings.admin.userManagementSettings.active') }}</label>
-        </div>
-        <div class="flex items-center gap-3">
-          <input id="sso-provision" v-model="newProviderForm.allow_user_creation" type="checkbox" class="w-4 h-4 text-autobot-primary border-autobot-border-strong rounded-sm focus:ring-autobot-primary" />
-          <label for="sso-provision" class="text-sm text-autobot-text-secondary">{{ $t('settings.admin.userManagementSettings.allowAutomaticUserCreation') }}</label>
-        </div>
-      </div>
-      <template #actions>
-        <button @click="showCreateProviderModal = false" class="px-4 py-2 bg-autobot-bg-tertiary text-autobot-text-secondary rounded-lg hover:bg-autobot-bg-active">{{ $t('settings.admin.userManagementSettings.cancel') }}</button>
-        <button @click="createSsoProvider" :disabled="saving" class="px-4 py-2 bg-autobot-primary text-autobot-text-on-primary rounded-lg hover:bg-autobot-primary-hover disabled:opacity-50">{{ $t('settings.admin.userManagementSettings.createProvider') }}</button>
       </template>
     </BaseModal>
   </div>
