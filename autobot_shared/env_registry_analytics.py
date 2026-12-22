@@ -482,3 +482,28 @@ register_env_var(
         range=(1, CODEBASE_CACHE_DELETE_CHUNK_MAX),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_ANTI_PATTERN_CACHE_TTL",
+        type=int,
+        default=3600,
+        description=(
+            "Seconds the latest anti-pattern report stays cached; "
+            "per-root reports use AUTOBOT_ANTI_PATTERN_ROOT_REPORT_TTL (#22359)."
+        ),
+        component="backend",
+        range=(1, 604800),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_ANTI_PATTERN_ROOT_REPORT_TTL",
+        type=int,
+        default=2592000,
+        description="Seconds a per-root anti-pattern report is kept; matches the debt result lifetime (#22359).",
+        component="backend",
+        range=(1, 31104000),
+    )
+)
