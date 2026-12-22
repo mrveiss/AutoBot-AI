@@ -375,7 +375,9 @@ async def get_current_user_or_registry_service(
     x_internal_api_key: str | None = Header(None, alias="X-Internal-API-Key"),
     credentials: HTTPAuthorizationCredentials | None = Depends(_optional_security),
 ) -> dict:
-    """Session gate for the few read/redeem routes the main backend's VNC registry client calls (#22144).
+    """Session gate for the few read/redeem routes the main backend's SLM client calls (#22144; #23533).
+
+    Those are the VNC registry routes and the read-only role-owner and node-service listings.
 
     The internal service key authenticates that machine caller; every other caller goes through
     :func:`get_current_user` unchanged (admin session required). The general service JWT is NOT widened.

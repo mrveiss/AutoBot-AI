@@ -10,7 +10,6 @@ real-time metrics of this very process (services/compose_fleet.py) -- while a
 genuinely stale + unreachable remote node is still correctly demoted.
 """
 
-import importlib.util
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,6 +17,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+from autobot_shared.testkit.module_loader import load_module_stubbed
 
 # ---------------------------------------------------------------------------
 # Path bootstrap (mirrors main_ensure_local_node_test.py's #11798 fix)
@@ -62,19 +63,8 @@ class _AlwaysComparableColumn:
         return True
 
 
-_MODULE_CACHE: dict = {}
-
-
-def _load_module():
-    """Load services/reconciler.py with its heavy module-level imports stubbed.
-
-    Follows the isolated-load pattern established in
-    main_ensure_local_node_test.py (#11798) so the real function body under
-    test runs unmodified, without pulling in sqlalchemy/models/config.
-    """
-    if "isolated_reconciler" in _MODULE_CACHE:
-        return _MODULE_CACHE["isolated_reconciler"]
-
+def _reconciler_stubs() -> dict:
+    """The stand-ins reconciler.py needs to import without sqlalchemy/models/config (#11798 isolated load)."""
     stubs = {
         "sqlalchemy": MagicMock(),
         "sqlalchemy.ext": MagicMock(),
@@ -97,20 +87,16 @@ def _load_module():
     # tolerates the operators the query actually uses.
     stubs["models.database"].Node.last_heartbeat = _AlwaysComparableColumn()
 
-    with patch.dict(sys.modules, stubs):
-        spec = importlib.util.spec_from_file_location("isolated_reconciler", _SLM_ROOT / "services" / "reconciler.py")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-
-    _MODULE_CACHE["isolated_reconciler"] = mod
-    return mod
+    return stubs
 
 
 class TestCheckNodeHealthManagerExclusion:
     """ReconcilerService._check_node_health() manager-node exclusion (#11963)."""
 
     def setup_method(self):
-        self._mod = _load_module()
+        self._mod = load_module_stubbed(
+            "isolated_reconciler", _SLM_ROOT / "services" / "reconciler.py", _reconciler_stubs()
+        )
 
     def _make_service(self, nodes, is_manager_side_effect):
         """Build a ReconcilerService instance wired to a fake DB session."""

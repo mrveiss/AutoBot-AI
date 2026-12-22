@@ -250,7 +250,7 @@ class SuggestionsMixin:
         top_category = suggestions[0]
         if top_category["confidence"] >= min_confidence:
             assign_result = await self.assign_fact_to_category(fact_id, top_category["category_path"])
-            if assign_result.get("status") == "success":
+            if assign_result.get("success"):  # assign_fact_to_category returns {"success": ...}, not "status" (#23544)
                 result["applied_category"] = top_category["category_path"]
             else:
                 result["category_error"] = assign_result.get("message")

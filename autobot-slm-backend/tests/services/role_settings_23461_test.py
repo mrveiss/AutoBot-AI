@@ -214,11 +214,14 @@ def test_the_scanner_is_the_one_the_secrets_use(ansible_dir):
 async def test_apply_role_config_runs_the_playbook_and_counts_the_nodes(monkeypatch):
     executor = SimpleNamespace(execute_playbook=AsyncMock(return_value={"success": True, "output": "ok"}))
     monkeypatch.setattr("services.playbook_executor.get_playbook_executor", lambda: executor)
-    monkeypatch.setattr(role_settings, "_resolve_limit", AsyncMock(return_value=(["n1"], 1)))
+    resolve = AsyncMock(return_value=(["n1"], 1))
+    monkeypatch.setattr(role_settings, "_resolve_limit", resolve)
+    db, gate = object(), frozenset({"tts-worker"})
 
-    result = await role_settings.apply_role_config(object(), "playbooks/x.yml", ["t"], {"v": "1"}, ["n1"])
+    result = await role_settings.apply_role_config(db, "playbooks/x.yml", ["t"], {"v": "1"}, ["n1"], gate)
 
     assert result == {"success": True, "message": "Apply complete", "node_count": 1, "output": "ok"}
+    resolve.assert_awaited_once_with(db, ["n1"], gate)
     executor.execute_playbook.assert_awaited_once_with(
         playbook_name="playbooks/x.yml", limit=["n1"], tags=["t"], extra_vars={"v": "1"}
     )

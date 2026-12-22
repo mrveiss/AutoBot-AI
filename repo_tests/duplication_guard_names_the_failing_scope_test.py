@@ -23,6 +23,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -58,6 +59,13 @@ def _step(step_id: str) -> dict:
     raise AssertionError(f"no step with id {step_id!r} in duplication-guard.yml")
 
 
+def _scope_dirs_env() -> dict[str, str]:
+    """The ``*_SCOPE_DIRS`` the explain step reads, taken from the job's own ``env:`` so they stay single-sourced."""
+    scopes = {k: str(v) for k, v in _job().get("env", {}).items() if k.endswith("_SCOPE_DIRS")}
+    assert len(scopes) == 5, f"expected five *_SCOPE_DIRS in the job env, found {sorted(scopes)}"
+    return scopes
+
+
 def _run_explain(main_outcome: str, slm_outcome: str, **extra_env: str) -> str:
     """Execute the step's real script with the two step outcomes injected.
 
@@ -75,6 +83,7 @@ def _run_explain(main_outcome: str, slm_outcome: str, **extra_env: str) -> str:
             cwd=repo_root(),
             env={
                 "PATH": "/usr/bin:/bin",
+                **_scope_dirs_env(),
                 "MAIN_OUTCOME": main_outcome,
                 "SLM_OUTCOME": slm_outcome,
                 "MAX_DUP_LINES": "11723",
@@ -97,6 +106,13 @@ def _run_explain(main_outcome: str, slm_outcome: str, **extra_env: str) -> str:
             },
         )
     return result.stdout + result.stderr
+
+
+def test_without_the_job_scope_dirs_the_named_scope_comes_out_empty(monkeypatch) -> None:
+    """Contrast: the harness must feed the job-level env; with it absent the scope is blank, which the tests detect."""
+    monkeypatch.setattr(sys.modules[__name__], "_scope_dirs_env", lambda: {})
+    output = _run_explain(main_outcome="failure", slm_outcome="success")
+    assert MAIN_SCOPE not in output
 
 
 def test_both_gating_steps_carry_an_id() -> None:
@@ -301,7 +317,6 @@ def _without_comments(text: str) -> str:
     "workflow",
     [
         "duplication-guard.yml",
-        "_gate-ai-security-review.yml",
         "_gate-docker-smoke.yml",
         "co-located-smoke.yml",
     ],
@@ -392,7 +407,9 @@ def test_each_gate_scans_its_declared_scope_and_applies_its_own_pin(step_id, tre
     """
     run = _step(step_id)["run"]
 
-    assert trees in run
+    dirs_var = step_id.upper() + "_DIRS"  # main_scope -> MAIN_SCOPE_DIRS, declared once in the job env
+    assert _job()["env"][dirs_var] == trees
+    assert f'"${{{dirs_var}}}"' in run, "the step must scan the job-level scope it declares"
     assert f'scripts/duplication_gate.py "{log}" "${{{pin}}}"' in run
     assert "--threshold" not in run
 

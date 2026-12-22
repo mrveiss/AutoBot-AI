@@ -63,7 +63,6 @@ def copy_id_or_none(raw: object, *, label: str) -> uuid.UUID | None:
 # ---------------------------------------------------------------------------
 # Module-level configuration — read once from env, never hard-coded.
 # ---------------------------------------------------------------------------
-_INTERNAL_API_KEY: str = node_proxy.internal_api_key()  # primary auth (#10492 Option A)
 _SERVICE_ID: str = os.getenv("SLM_SERVICE_ID", "slm-backend")
 _SERVICE_KEY: str = os.getenv(
     "SLM_SERVICE_KEY", ""
@@ -88,12 +87,12 @@ def is_configured() -> bool:
     HMAC fallback: ``SLM_SERVICE_KEY`` (per-service key stored in Redis).
     Callers use this to gate the vault path vs the legacy local store.
     """
-    return bool(_INTERNAL_API_KEY or _SERVICE_KEY)
+    return bool(node_proxy.key_headers() or _SERVICE_KEY)
 
 
 def _check_configured() -> None:
     """Raise early with a clear message when no auth credential is configured."""
-    if not (_INTERNAL_API_KEY or _SERVICE_KEY):
+    if not is_configured():
         raise VaultClientError(
             "No vault auth credential configured; set AUTOBOT_INTERNAL_API_KEY (shared internal key) "
             "or SLM_SERVICE_KEY (hex-encoded 256-bit HMAC key) in slm-secrets.env."
@@ -106,8 +105,11 @@ def _auth_headers(method: str, path: str) -> dict[str, str]:
     Preference order: X-Internal-API-Key (Option A, #10492) when available; fall
     back to HMAC X-Service-* headers when only SLM_SERVICE_KEY is set.
     """
-    if _INTERNAL_API_KEY:
-        return {"X-Internal-API-Key": _INTERNAL_API_KEY}
+    key_headers = node_proxy.key_headers()  # one source, read per call; {} when unset, never an empty header
+    if key_headers:
+        return key_headers
+    if not _SERVICE_KEY:  # fail closed: never sign with an empty key
+        raise VaultClientError("No vault auth credential configured (AUTOBOT_INTERNAL_API_KEY or SLM_SERVICE_KEY).")
     return sign_request(_SERVICE_ID, _SERVICE_KEY, method, path, int(time.time()))
 
 

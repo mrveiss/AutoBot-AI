@@ -44,7 +44,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import text
 
 from autobot_shared.logging_manager import get_logger
-from knowledge.collections import NOT_FOUND
+from knowledge.collection_bulk import NOT_FOUND
 from models.approval import Approval, ApprovalComment, ApprovalType
 from services.approval_execution import ActionRefused, register_post_approval_action, verified_decider
 from services.audit.taxonomy import AuditAction
