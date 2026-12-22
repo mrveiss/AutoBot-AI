@@ -276,9 +276,9 @@ async def test_the_registered_desktop_origin_passes_the_egress_policy_and_others
 
 def test_registry_calls_carry_the_internal_service_key_only_when_configured(monkeypatch):
     monkeypatch.setattr(reg.node_proxy, "internal_api_key", lambda: "k")
-    assert reg._registry_headers() == {"X-Internal-API-Key": "k"}
+    assert reg.node_proxy.key_headers() == {"X-Internal-API-Key": "k"}
     monkeypatch.setattr(reg.node_proxy, "internal_api_key", lambda: "")
-    assert reg._registry_headers() == {}
+    assert reg.node_proxy.key_headers() == {}
 
 
 @pytest.mark.asyncio

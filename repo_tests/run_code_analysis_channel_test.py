@@ -35,7 +35,6 @@ same fix, as ``infra_scripts_live_defects_14507_test.py`` and #14131 (the
 broader collection-gap tracking issue; this file's move does not close it).
 """
 
-import importlib.util
 import json
 import pathlib
 import re
@@ -45,31 +44,14 @@ import sys
 import pytest
 from repo_tests._paths import repo_root
 
+from autobot_shared.testkit.module_loader import load_module_from_path
+
 _REPO_ROOT = repo_root()
 _MODULE_PATH = _REPO_ROOT / "autobot-infrastructure" / "shared" / "scripts" / "run_code_analysis.py"
 
 
-def _load_module():
-    """Import run_code_analysis by path -- its directory is not a package."""
-    spec = importlib.util.spec_from_file_location("run_code_analysis", _MODULE_PATH)
-    module = importlib.util.module_from_spec(spec)
-    # The ``sys.modules`` entry exists only so ``exec_module`` can resolve the
-    # script's self-references; it is removed again immediately (#15076). Leaving
-    # it installed trips the session-finish leak guard (#13361), which fails the
-    # run *after* every test passes -- a failure with no failing test in the log.
-    previous = sys.modules.get("run_code_analysis")
-    sys.modules["run_code_analysis"] = module
-    try:
-        spec.loader.exec_module(module)
-        return module
-    finally:
-        if previous is None:
-            sys.modules.pop("run_code_analysis", None)
-        else:
-            sys.modules["run_code_analysis"] = previous
-
-
-rca = _load_module()
+# Transient (#15076): a lingering ``sys.modules`` entry trips the session-finish leak guard (#13361).
+rca = load_module_from_path("run_code_analysis", _MODULE_PATH, transient=True)
 
 # Captured before any test monkeypatches ``rca._ANALYSIS_SCRIPTS_DIR`` --
 # this is the orchestrator's own resolution of where the real sub-scripts
