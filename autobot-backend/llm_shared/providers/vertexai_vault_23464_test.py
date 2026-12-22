@@ -169,3 +169,51 @@ def test_no_config_read_remains():
     import inspect
 
     assert "vertex_ai_service_account_json" not in inspect.getsource(vmod)
+
+
+class _StatefulInit:
+    """Like the SDK initializer: credentials passed to ``init`` stay in force until replaced."""
+
+    def __init__(self):
+        self.credentials = None
+
+    def init(self, **kwargs):
+        if "credentials" in kwargs:
+            self.credentials = kwargs["credentials"]
+
+
+def test_a_key_rotated_to_invalid_stops_working_and_is_not_configured(vault):
+    provider = VertexAIProvider()
+    good = object()
+    sdk = _StatefulInit()
+    fake_sdk = types.SimpleNamespace(init=sdk.init)
+    vault(_sa("good"))
+    with patch.dict("sys.modules", {"vertexai": fake_sdk}):
+        with patch(_FROM_INFO, return_value=good):
+            provider._ensure_vertexai()
+        assert sdk.credentials is good
+        vault("/some/key/file.json")
+        with pytest.raises(ValueError, match="not configured"):
+            provider._ensure_vertexai()
+    assert sdk.credentials is good  # init was not called again: nothing is served from the provider
+    fake_anthropic = types.SimpleNamespace(AsyncAnthropicVertex=MagicMock())
+    with patch.dict("sys.modules", {"anthropic": fake_anthropic}):
+        with pytest.raises(ValueError, match="not configured"):
+            provider._ensure_anthropic_vertex_client()
+    fake_anthropic.AsyncAnthropicVertex.assert_not_called()
+
+
+def test_a_key_removed_is_replaced_by_fresh_adc_not_left_in_the_sdk(vault):
+    provider = VertexAIProvider()
+    good, adc = object(), object()
+    sdk = _StatefulInit()
+    fake_sdk = types.SimpleNamespace(init=sdk.init)
+    vault(_sa("good"))
+    with patch.dict("sys.modules", {"vertexai": fake_sdk}):
+        with patch(_FROM_INFO, return_value=good):
+            provider._ensure_vertexai()
+        vault("")
+        fake_auth = types.SimpleNamespace(default=MagicMock(return_value=(adc, "p")))
+        with patch.dict("sys.modules", {"google.auth": fake_auth}), patch("google.auth", fake_auth, create=True):
+            provider._ensure_vertexai()
+    assert sdk.credentials is adc

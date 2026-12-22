@@ -480,9 +480,19 @@ async def _enforce_read_scope(
 
 
 def _extract_keys(args: dict) -> list[str]:
-    """Extract all keys from tool arguments for namespace validation."""
-    if "key" in args:
-        return [args["key"]]
-    if "keys" in args and args["keys"]:
-        return list(args["keys"])
-    return []
+    """Every key the call names, for namespace validation: the union of ``key`` and ``keys`` (#23347).
+
+    A handler may read either field, so the validator reads both. A value that is not a string (``key``) or
+    a list of strings (``keys``) is a 400, never coerced.
+    """
+    names: list[str] = []
+    if args.get("key") is not None:
+        if not isinstance(args["key"], str):
+            raise HTTPException(status_code=400, detail="'key' must be a string")
+        names.append(args["key"])
+    if args.get("keys") is not None:
+        keys = args["keys"]
+        if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+            raise HTTPException(status_code=400, detail="'keys' must be a list of strings")
+        names.extend(keys)
+    return names

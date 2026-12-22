@@ -103,6 +103,7 @@ class VertexAIProvider(BaseProvider):
         self._credentials = None  # google.auth credentials object
         self._vertexai_initialized = False
         self._anthropic_vertex_client = None
+        self._sdk_holds_credentials = False  # the SDK initializer keeps the last credentials it was given
         self._credentials_source: str | None = None  # the vaulted JSON the credentials were built from
         self._lock = threading.Lock()  # guards credentials, their source and the two SDK clients (#23464)
 
@@ -138,6 +139,14 @@ class VertexAIProvider(BaseProvider):
         self._vertexai_initialized = False  # the SDK and the Claude client hold the old credentials
         self._anthropic_vertex_client = None
 
+    def _require_configured(self) -> None:
+        """Refuse to serve when the vaulted value is set but unusable; call with ``self._lock`` held (#23464).
+
+        A rotated-out or invalid key must stop working: never fall back to old or ambient credentials for it.
+        """
+        if self._credentials is None and self._credentials_source:
+            raise ValueError(f"Vertex AI is not configured: vault value {_SA_JSON_NAME} is not a usable service account")
+
     @staticmethod
     def _build_credentials(sa_json: str):
         """Credentials from *sa_json*, or None when unset or unusable (name-only log, never raises)."""
@@ -170,6 +179,7 @@ class VertexAIProvider(BaseProvider):
 
         with self._lock:
             self._sync_credentials()
+            self._require_configured()
             if self._vertexai_initialized:
                 return
             project = self._resolve_project()
@@ -177,7 +187,13 @@ class VertexAIProvider(BaseProvider):
             kwargs: Dict[str, Any] = {k: v for k, v in (("project", project), ("location", location)) if v}
             if self._credentials is not None:
                 kwargs["credentials"] = self._credentials
+            elif self._sdk_holds_credentials:
+                # The SDK keeps its previous credentials when none are passed: replace them with fresh ADC.
+                import google.auth  # type: ignore[import]
+
+                kwargs["credentials"] = google.auth.default(scopes=_CLOUD_SCOPES)[0]
             vertexai.init(**kwargs)
+            self._sdk_holds_credentials = "credentials" in kwargs
             self._vertexai_initialized = True
             logger.debug("Vertex AI SDK initialized (project=%s, location=%s)", project, location)
 
@@ -190,6 +206,7 @@ class VertexAIProvider(BaseProvider):
 
         with self._lock:
             self._sync_credentials()
+            self._require_configured()
             if self._anthropic_vertex_client is not None:
                 return self._anthropic_vertex_client
             project = self._resolve_project()
