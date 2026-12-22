@@ -114,6 +114,7 @@ import { useUserStore } from '@/stores/useUserStore'
 import type { components } from '@/types/generated/api'
 import { useI18n } from 'vue-i18n'
 import { BaseModal } from '@autobot/ui'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 
 const props = defineProps<{ companyId?: string }>()
 
@@ -135,6 +136,8 @@ const rotateName = ref<string | null>(null)
 const saving = ref(false)
 const editorError = ref('')
 const form = ref({ name: '', value: '' })
+// Each editor-open owns a session; a save may close the editor or touch `saving` only while it still owns it.
+const editorSession = useLatestRequest()
 
 function displayDate(iso?: string | null) {
   return formatDateTime(iso) || '—'
@@ -159,6 +162,8 @@ async function loadSecrets() {
 }
 
 function openCreate() {
+  editorSession.begin()
+  saving.value = false
   rotateName.value = null
   editorError.value = ''
   form.value = { name: '', value: '' }
@@ -166,6 +171,8 @@ function openCreate() {
 }
 
 function openRotate(secret: SecretSummary) {
+  editorSession.begin()
+  saving.value = false
   rotateName.value = secret.name
   editorError.value = ''
   form.value = { name: secret.name, value: '' }
@@ -173,11 +180,14 @@ function openRotate(secret: SecretSummary) {
 }
 
 function closeEditor() {
+  editorSession.invalidate()
+  saving.value = false
   editorOpen.value = false
 }
 
 async function submitEditor() {
   if (!props.companyId) return
+  const session = editorSession.begin()
   saving.value = true
   editorError.value = ''
   try {
@@ -186,13 +196,13 @@ async function submitEditor() {
       value: form.value.value,
       actor: actor(),
     })
-    editorOpen.value = false
+    if (editorSession.isCurrent(session)) editorOpen.value = false
     await loadSecrets()
   } catch (err) {
     logger.error('Failed to save secret', err)
-    editorError.value = t('llc.secrets.saveFailed')
+    if (editorSession.isCurrent(session)) editorError.value = t('llc.secrets.saveFailed')
   } finally {
-    saving.value = false
+    if (editorSession.isCurrent(session)) saving.value = false
   }
 }
 

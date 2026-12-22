@@ -130,9 +130,10 @@
       :title="$t('llc.routines.runHistoryTitle', { name: selectedRoutine?.name ?? '' })"
       width="28rem"
       :close-label="$t('common.close')"
-      @update:model-value="selectedRoutine = null"
+      @update:model-value="closeHistory"
     >
       <div v-if="historyLoading" class="state-msg">{{ $t('llc.routines.loadingRuns') }}</div>
+      <div v-else-if="historyError" class="state-msg state-error">{{ historyError }}</div>
       <div v-else-if="runHistory.length === 0" class="state-msg">{{ $t('llc.routines.noRuns') }}</div>
       <div v-else class="run-list">
         <div v-for="run in runHistory" :key="run.id" class="run-item">
@@ -154,6 +155,7 @@ import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { formatDateTime, formatDuration } from '@/utils/formatHelpers'
 import { useI18n } from 'vue-i18n'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { BaseDrawer, BaseModal, type ScheduleSpec } from '@autobot/ui'
 import SchedulePickerField from '@/components/schedule/SchedulePickerField.vue'
 import { agentLabelMap, agentOptionText, type LabelledAgent } from '@/composables/llc/agentLabels'
@@ -206,6 +208,9 @@ const mutating = ref<Set<string>>(new Set())
 const selectedRoutine = ref<Routine | null>(null)
 const runHistory = ref<RoutineRun[]>([])
 const historyLoading = ref(false)
+const historyError = ref('')
+// Per-request token: closing and reopening the same routine must also discard the earlier response.
+const historyRequest = useLatestRequest()
 
 const editorOpen = ref(false)
 const editingId = ref<string | null>(null)
@@ -385,16 +390,26 @@ async function removeRoutine(routine: Routine) {
   }
 }
 
+function closeHistory() {
+  historyRequest.invalidate()
+  historyLoading.value = false
+  selectedRoutine.value = null
+}
+
 async function openHistory(routine: Routine) {
+  const token = historyRequest.begin()
   selectedRoutine.value = routine
   historyLoading.value = true
+  historyError.value = ''
   runHistory.value = []
   try {
-    runHistory.value = await api.get<RoutineRun[]>(`/api/llc/routines/${routine.id}/runs`)
+    const runs = await api.get<RoutineRun[]>(`/api/llc/routines/${routine.id}/runs`)
+    if (historyRequest.isCurrent(token)) runHistory.value = runs
   } catch (err) {
     logger.error('Failed to load routine runs', err)
+    if (historyRequest.isCurrent(token)) historyError.value = t('llc.routines.loadRunsFailed')
   } finally {
-    historyLoading.value = false
+    if (historyRequest.isCurrent(token)) historyLoading.value = false
   }
 }
 
