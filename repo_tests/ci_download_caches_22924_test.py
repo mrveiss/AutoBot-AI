@@ -241,9 +241,11 @@ def test_the_apt_key_hashes_the_install_lines_and_nothing_else_in_the_action() -
     text = _text(".github/actions/setup-python-suite/action.yml")
     lines = _APT_LINES.findall(text)
     assert len(lines) >= 4, "the population (apt-get install lines) must not read as empty"
-    assert all("ffmpeg" in line or "tesseract-ocr" in line for line in lines)
+    assert all("ffmpeg" in line or "tesseract-ocr" in line or "$PILLOW_DEV_PACKAGES" in line for line in lines)
+    assert any("$PILLOW_DEV_PACKAGES" in line for line in lines), "the pillow dev package lines are in the population"
     run = _apt_key_run()
-    assert "grep -ohE 'apt-get install -y[^\\\\]*' \"$suite\"" in run
+    assert "grep -ohE 'apt-get install -y[^\\\\]*|readonly PILLOW_DEV_PACKAGES=.*' \"$suite\"" in run
+    assert re.search(r"^\s*readonly PILLOW_DEV_PACKAGES=", text, re.M), "the hashed definition must exist"
     assert "setup-python-suite/action.yml" in run
 
 

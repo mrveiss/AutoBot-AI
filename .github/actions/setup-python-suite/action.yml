@@ -253,15 +253,17 @@ runs:
             echo "::error title=self-hosted host lacks pkg-config::install pkgconf on the host; jobs never run apt there" >&2
             exit 1
           fi
+          # HOST_INCLUDE_ROOT exists so the host test can fake a header tree; on the host it is /usr/include.
+          include_root="${HOST_INCLUDE_ROOT:-/usr/include}"
           multiarch="$(gcc -dumpmachine)"
           for header in jpeglib.h zlib.h webp/decode.h tiff.h freetype2/ft2build.h lcms2.h; do
-            if [ -e "/usr/include/${header}" ] || [ -e "/usr/include/${multiarch}/${header}" ]; then
+            if [ -e "${include_root}/${header}" ] || [ -e "${include_root}/${multiarch}/${header}" ]; then
               continue
             fi
             echo "::error title=self-hosted host lacks ${header}::install ${PILLOW_DEV_PACKAGES} on the host; jobs never run apt there" >&2
             exit 1
           done
-          if ! compgen -G "/usr/include/openjpeg-2.*/openjpeg.h" >/dev/null; then
+          if ! compgen -G "${include_root}/openjpeg-2.*/openjpeg.h" >/dev/null; then
             echo "::error title=self-hosted host lacks openjpeg.h::install ${PILLOW_DEV_PACKAGES} on the host; jobs never run apt there" >&2
             exit 1
           fi

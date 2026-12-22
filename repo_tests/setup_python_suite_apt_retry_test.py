@@ -29,6 +29,9 @@ _ACTION = repo_root() / ".github/actions/setup-python-suite/action.yml"
 _NETWORK_CONFIG = repo_root() / "scripts/ci/apt_network_config.sh"
 _STEP = "Install CI system packages (#14550, #13896)"
 _BASH = shutil.which("bash")
+_PILLOW_DEV = (
+    "pkgconf libjpeg-dev zlib1g-dev libwebp-dev libtiff-dev libfreetype-dev liblcms2-dev libopenjp2-7-dev".split()
+)
 
 #: The apt-get stand-in. ``KILL`` lists the unpack calls (1-based) to kill, or
 #: ``all``. ``UPDATE_EXIT`` is what ``update`` returns; ``--download-only`` fetches succeed.
@@ -133,7 +136,8 @@ def test_both_packages_are_downloaded_before_dpkg_unpacks_anything(tmp_path: Pat
     apt = [call for call in calls if call.startswith("apt-get")]
     downloads = [i for i, call in enumerate(apt) if "--download-only" in call]
     assert apt[0].startswith("apt-get update") and max(downloads) < min(_unpacks(apt)), apt
-    assert {apt[i].split()[-1] for i in downloads} == {"ffmpeg", "tesseract-ocr"}
+    fetched = {name for i in downloads for name in apt[i].split() if not name.startswith(("apt-get", "install", "-"))}
+    assert fetched == {"ffmpeg", "tesseract-ocr", *_PILLOW_DEV}, "the pillow headers take the same download-first path"
 
     conf = (state / "apt.conf").read_text(encoding="utf-8")
     assert 'Acquire::Retries "3";' in conf and 'Acquire::http::Timeout "30";' in conf
@@ -147,4 +151,4 @@ def test_a_failing_update_warns_and_the_installs_still_decide(tmp_path: Path) ->
     assert result.returncode == 0, result.stderr
     assert "::warning title=apt update failed (continuing)::update failed 3 times, last exit 100" in result.stderr
     assert "::error" not in result.stderr
-    assert sum(call.startswith("apt-get install") for call in calls) == 4, calls
+    assert sum(call.startswith("apt-get install") for call in calls) == 6, calls
