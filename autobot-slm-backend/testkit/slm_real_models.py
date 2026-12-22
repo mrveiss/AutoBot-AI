@@ -44,6 +44,8 @@ def load_real_model_schemas() -> None:
     # #22030: models/manifest.py (imported by api/nodes.py via services/role_removal_dir.py) imports only pydantic
     # and autobot_shared; real in sys.modules, it resolves even after a test swaps the ``models`` stub.
     # #23171: models/schemas_code_sync.py (imported by api/code_sync.py) imports only pydantic and datetime.
+    # #23540: models/schemas.py re-exports models/schemas_blue_green.py, which imports blue_green_defaults
+    # (no imports) at exec time -- so the defaults load first. Both need only pydantic and datetime.
     _real = (
         "npu_schemas",
         "gpu_schemas",
@@ -52,6 +54,8 @@ def load_real_model_schemas() -> None:
         "enrollment_skip",
         "manifest",
         "schemas_code_sync",
+        "blue_green_defaults",
+        "schemas_blue_green",
     )
     for _schema in _real:
         _schema_path = _SLM_ROOT / "models" / f"{_schema}.py"
