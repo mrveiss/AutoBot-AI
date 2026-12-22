@@ -81,6 +81,21 @@ class SyncOperationsMixin:
             except (KeyError, TypeError):
                 return default
 
+    def get_nested_loaded(self, path: str, default: Any = None) -> Any:
+        """:meth:`get_nested` over the configuration already in memory: never reloads, so never touches disk.
+
+        For a per-request hot path such as the egress check (#23502), where a stale-cache reload would block the
+        event loop. The value is at most one reload old; :meth:`get_nested` callers refresh it as before.
+        """
+        with self._get_sync_lock():
+            current = self._config
+            try:
+                for key in path.split("."):
+                    current = current[key]
+                return current
+            except (KeyError, TypeError):
+                return default
+
     def set(self, key: str, value: Any) -> None:
         """Set a configuration value (synchronous)"""
         with self._get_sync_lock():

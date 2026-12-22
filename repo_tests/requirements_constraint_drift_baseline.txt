@@ -36,5 +36,3 @@
 # lists every constrained package bare under `-c ../constraints/shared.txt`, so 38 entries
 # agreed and left. What remains is outside constraints/shared.txt by design (EXEMPT in
 # scripts/check_constraint_drift.py): websockets on both backends (SLM redis cap <8.2 lifted at #22120).
-autobot-backend/requirements.txt::websockets
-autobot-slm-backend/requirements.txt::websockets

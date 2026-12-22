@@ -28,6 +28,7 @@ from typing import Any, Dict, List
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.text_tokens import word_token_list
+from utils.chroma_paging import gather_pages
 
 logger = get_logger(__name__)
 
@@ -492,10 +493,7 @@ class VerbatimStore:
         where = {"session_id": {"$eq": session_id}}
 
         # Count before delete for the return value
-        existing = await collection.get(
-            where=where,
-            include=["documents"],
-        )
+        existing = await gather_pages(collection.get, where=where, include=["documents"])
         existing_ids = existing.get("ids", [])
         count = len(existing_ids)
 

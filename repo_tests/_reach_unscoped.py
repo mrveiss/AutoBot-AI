@@ -21,6 +21,9 @@ from __future__ import annotations
 #: comment, and a reviewer caught it; the names are frozen here instead.
 UNSCOPED = frozenset(
     {
+        # #22192: every tracked .py file, since an undocumented _load_module copy could be written in any
+        # component; the population is the whole tree by suffix, not a set of prefixes.
+        "load-module-one-home-22192",
         "ansible-apt-repo-budget-override-sweep",
         # #17419: the population is the AUTOBOT_* alias NAMES the census extracts, not paths, so no prefix
         # describes it; its file reach is the scoped "env-alias-registry-gap" declaration in the same guard.
@@ -171,5 +174,9 @@ UNSCOPED = frozenset(
         # #22110: every tracked non-test .py file, since a second with_error_handling can be defined in any
         # component; the population is the whole tree by suffix, not a set of prefixes.
         "with-error-handling-tracked-sources",
+        # #23426: the items are probe registration call sites ("path:line"), not paths, so no prefix describes them.
+        "probe-singleton-peek-only-23426",
+        # #23426: the items are collection .get call sites ("path:line"), not paths, so no prefix describes them.
+        "chroma-get-bounded-23426",
     }
 )

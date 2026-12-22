@@ -7,6 +7,7 @@ What a CI runner host needs beyond the GitHub runner agent itself, and why.
 ```bash
 scripts/provision-runner-host.sh --check    # reports gaps, changes nothing
 scripts/provision-runner-host.sh --apply    # installs what is missing
+scripts/provision-runner-host.sh --check --laptop-power   # also the laptop power rows (opt-in)
 ```
 
 Idempotent — every step checks before acting. `--check` exits non-zero when something is missing, so it works as a gate.
@@ -45,7 +46,7 @@ The deadsnakes PPA is the narrower one, and it is what the rest of the platform 
 | `python3.14-venv` | separate package on Debian/Ubuntu, and it fails at *use* time rather than install time |
 | `python3.14-dev` | headers, for packages that build native extensions |
 
-That is the whole list. `setup-python-ci` builds a **venv** from that interpreter inside `RUNNER_TEMP` and puts it first on `PATH`, which means the host needs no pip of its own and no `PATH` edit:
+That is the whole list **for Python**; the host settings that keep a runner alive under shard load are in [Host settings that keep a runner alive](#host-settings-that-keep-a-runner-alive-23208). `setup-python-ci` builds a **venv** from that interpreter inside `RUNNER_TEMP` and puts it first on `PATH`, which means the host needs no pip of its own and no `PATH` edit:
 
 - **PEP 668 does not apply.** Debian/Ubuntu mark system Python installs externally-managed, so `pip install` into system site-packages is refused. Installing into a venv is the route the error message itself recommends. This was observed as an *intermittent* failure: one runner refused, its sibling did not, because the two hosts had been provisioned differently — so a job passed or failed depending on which runner picked it up.
 - **pip comes with the venv.** `python -m venv` runs `ensurepip` internally, so the venv has pip even when the system interpreter does not.
@@ -70,6 +71,21 @@ This is now handled by the action rather than by host configuration, so it shoul
 The general rule this suggests: when a tool is missing on a runner, check whether its `setup-*` action distributes OS-agnostic binaries. If it does, add the action and leave the host alone.
 
 Docker is deliberately **not** listed. Image builds stay on GitHub-hosted runners, where Docker and buildx ship preinstalled and hosted concurrency is worth more than runner locality (#15310).
+
+## Host settings that keep a runner alive (#23208)
+
+These used to be applied by hand on each host and existed only there, so a new pool host was built from memory. `scripts/provision-runner-host.sh` now writes and verifies each one; `--check` reports every row per runner unit and exits non-zero on any gap, `--apply` fixes them and re-checks. Units are the `actions.runner.*.service` units of the host. The steps live in `scripts/lib/runner_provision_*.sh`; `repo_tests/provision_runner_host_check_test.py` runs the script against a fake host.
+
+| Row | Why it is needed | Where it is written |
+|---|---|---|
+| `MemoryMax`, `MemorySwapMax`, `OOMPolicy=continue` | The default `OOMPolicy=stop` stops the whole runner service on one worker OOM. `MemoryMax` is 90% of host RAM and `MemorySwapMax` a quarter of it (`RUNNER_MEMORY_MAX_MB`, `RUNNER_SWAP_MAX_MB` override) | systemd drop-in `10-autobot-ci.conf` per unit |
+| `PrivateTmp=no`, `BindPaths=<disk dir>:/tmp`, `ExecStartPre` wipe | Where `/tmp` is tmpfs, job temp files are charged to the runner cgroup as shmem and never freed; this caused the repeated OOMs of 2026-12-08. The disk dir (`RUNNER_DISK_TMP_ROOT`) is wiped on every start | the same drop-in; the dir is created by `--apply` |
+| `PYTEST_XDIST_AUTO_NUM_WORKERS`, `RUNNER_TOOL_CACHE` | `-n auto` starts one ~2 GB worker per core, so the worker count is the smaller of the core count and what `MemoryMax` holds (`RUNNER_WORKER_MB`, `RUNNER_XDIST_WORKERS`); the tool cache is shared across runners (`RUNNER_TOOL_CACHE_DIR`) | the runner directory's `.env` |
+| Tool-cache Python | When the OS ships the same `libpython3.14`, an interpreter that resolves the OS copy loads a mismatched stdlib and loses pip. `--apply` verifies a python-versions archive (`RUNNER_TOOLCACHE_PYTHON_ARCHIVE`, `RUNNER_TOOLCACHE_PYTHON_VERSION`) against the pinned SHA-256 in `RUNNER_TOOLCACHE_PYTHON_SHA256` (downloaded to a temp file first, never piped into `tar`), unpacks it, and runs `ensurepip` with `LD_LIBRARY_PATH=<x64>/lib`; the check imports pip with the interpreter as a job runs it | `<tool cache>/Python/<version>/x64` |
+| Hosted-image packages (`RUNNER_APT_PACKAGES`: `tesseract-ocr`, `ffmpeg`, `ansible`, `jq`, plus `build-essential`, `python3-dev`, `pkgconf` and the pillow codec `-dev` packages that the `setup-python-suite` preflight checks for) | Any gap is a red shard, or a red preflight on every suite job | apt |
+| Laptop power (`--laptop-power`) | One lid close takes the runner offline. Covers the logind drop-in (lid and idle ignored), the desktop power manager (dconf: never sleep) and the masked `sleep`, `suspend`, `hibernate` and `hybrid-sleep` targets | `/etc/systemd/logind.conf.d`, `/etc/dconf/db/local.d`, systemd masks |
+
+A changed drop-in takes effect when the unit restarts; `--apply` runs `daemon-reload` and says so, but never restarts a runner that may be mid-job. If no tool-cache Python is present and no archive, version and digest are given, `--apply` fails that row with the variables it needs rather than skipping it; a digest that does not match is refused and nothing is extracted. A tool-cache Python that cannot import pip is reinstalled over with the same variables, not left in place.
 
 ## Runner pools: heavy work and summary gates (#23074)
 
@@ -105,6 +121,10 @@ The `route` step in `ci.yml` splits a trusted run's python shards over three tie
 - **`HEAVY_RUNNER_CAPACITY`:** shards 1 to CAPACITY stay on the pool runners; later shards go hosted. Unset or non-numeric means every shard stays on the pools.
 - **`HEAVY_RUNNER_KALI_SHARDS` (K):** shards 1 to K go to the `autobot-kali` label (the second self-hosted host, kali runners), shards K+1 to CAPACITY go to `autobot-heavy`. Unset or non-numeric means 0. K is clamped to the effective pool size, so it never exceeds the pooled shards.
 - Example: CAPACITY 4, K 2 gives 2 shards on the kali runners, 2 on the shared-host pool and the rest hosted.
+
+## Stack test selection: `TEST_SELECTION_FULL_EVERY` (#23551)
+
+A stack run selects the python tests its diff can reach (`pipeline-scripts/targeted_tests.py stack`, driven by `scripts/ci/stack_selection.sh`) instead of running the suite; `repo_tests/` always runs. The whole suite runs when the diff touches the root conftest, a testkit, requirements or constraints, pytest config, or a workflow, action or path-filter file under `.github/`, and whenever the selector cannot decide. The repository variable `TEST_SELECTION_FULL_EVERY` (N, default 5 when unset or empty) makes every N-th stack run the whole suite, so a selector miss turns a later stack red. A change under `autobot_shared/` selects the tests that import the changed module (transitively); it runs the whole suite when a conftest imports it, when the selection exceeds `TEST_SELECTION_MAX_CLOSURE` test files (default 1000), or when the import graph cannot be built. The stack's number is the optional `stack_ordinal` workflow input, passed by the dispatcher (stack-land) and counted per stack; without it the run falls back to `github.run_number`, which counts every `ci.yml` run, so the safety net then fires on the wrong cadence. A re-run of a workflow run keeps its `run_number` (and its dispatch inputs), so it repeats the same full or selected choice. A diff that selects no test and is not only documentation (`docs/`, `*.md`) or frontend code runs the whole suite, as does a selection with no test under a directory the job collects. An SLM shard with no selected tests ends as an empty shard (notice, exit 0).
 
 ## Per-host memory pool and shard lease (#23210)
 

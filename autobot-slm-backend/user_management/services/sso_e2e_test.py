@@ -102,7 +102,6 @@ try:
     # AUTOBOT_INTERNAL_API_KEY / SLM_SERVICE_KEY set would flip is_configured()
     # and route store/retrieve to live HTTP vault calls.  This mutates only our
     # private real-loaded instance, never the conftest stub other files see.
-    _real_vc._INTERNAL_API_KEY = ""
     _real_vc._SERVICE_KEY = ""
     _real_sso = _load_real_module(
         "user_management.services.sso_secrets",
@@ -141,6 +140,7 @@ def _real_modules_swapped():
 @pytest.fixture(autouse=True)
 def slm(monkeypatch):
     """The SLM vault over in-memory rows (#22630); saves write it, reads fall back to legacy rows until then."""
+    monkeypatch.delenv("AUTOBOT_INTERNAL_API_KEY", raising=False)
     with _real_modules_swapped():
         yield _slm_double.install(monkeypatch)
 

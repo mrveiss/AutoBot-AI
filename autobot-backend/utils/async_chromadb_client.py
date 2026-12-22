@@ -57,7 +57,8 @@ logger = get_logger(__name__)
 
 # Issue #380: Module-level tuples for ChromaDB default includes
 _DEFAULT_QUERY_INCLUDE = ["documents", "metadatas", "distances"]
-_DEFAULT_GET_INCLUDE = ["documents", "metadatas", "embeddings"]
+# #23426: no embeddings by default (a vector per row is the expensive part); a caller that needs them asks.
+_DEFAULT_GET_INCLUDE = ["documents", "metadatas"]
 
 
 class AsyncChromaCollection:

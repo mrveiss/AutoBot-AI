@@ -43,9 +43,11 @@ try:
 except ImportError:
     Browser = BrowserContext = Page = async_playwright = None  # type: ignore[assignment]
     PLAYWRIGHT_AVAILABLE = False
+from agents.browser.captcha_solve_first import cancel_escalation, solve_or_escalate
 from autobot_shared.logging_manager import get_logger
 from constants.security_constants import SecurityConstants
 from constants.threshold_constants import TimingConstants
+from research_browser_interaction import JS_INTERACTION_DETECTION, is_captcha_interaction
 from source_attribution import SourceKind, track_source
 from utils.display_utils import get_playwright_config
 
@@ -87,62 +89,6 @@ _JS_EXTRACT_STRUCTURED = """
     data.description = metaDesc ? metaDesc.getAttribute('content') : '';
     return data;
 }
-"""
-
-# Issue #620: JavaScript snippet for CAPTCHA and interaction detection
-_JS_INTERACTION_DETECTION = """
-// Detect common CAPTCHA patterns
-const captchaSelectors = [
-    'iframe[src*="recaptcha"]',
-    '.g-recaptcha',
-    '[data-testid="captcha"]',
-    '.captcha',
-    '.hcaptcha',
-    '.cf-challenge-form',
-    '[class*="captcha"]'
-];
-
-function checkForInteraction() {
-    const hasCaptcha = captchaSelectors.some(selector =>
-        document.querySelector(selector) !== null
-    );
-
-    if (hasCaptcha) {
-        window.autobot_interaction_required = {
-            type: 'captcha',
-            message: 'CAPTCHA detected - user interaction required',
-            timestamp: Date.now()
-        };
-    }
-
-    // Check for other common interaction patterns
-    const commonInteractionTexts = [
-        'verify you are human',
-        'click to continue',
-        'press and hold',
-        'solve the puzzle',
-        'complete the challenge'
-    ];
-
-    const bodyText = document.body.innerText.toLowerCase();
-    for (const text of commonInteractionTexts) {
-        if (bodyText.includes(text)) {
-            window.autobot_interaction_required = {
-                type: 'verification',
-                message: `Interaction required: ${text}`,
-                timestamp: Date.now()
-            };
-            break;
-        }
-    }
-}
-
-// Check immediately and on DOM changes
-checkForInteraction();
-new MutationObserver(checkForInteraction).observe(document.body, {
-    childList: true,
-    subtree: true
-});
 """
 
 
@@ -242,7 +188,7 @@ class ResearchBrowserSession:
         if not self.page:
             return
 
-        await self.page.add_init_script(_JS_INTERACTION_DETECTION)
+        await self.page.add_init_script(JS_INTERACTION_DETECTION)
 
     async def _check_interaction_required(self, url: str) -> Dict[str, Any] | None:
         """
@@ -251,6 +197,8 @@ class ResearchBrowserSession:
         Returns response dict if interaction needed, None otherwise. Issue #620.
         """
         interaction_data = await self.page.evaluate("window.autobot_interaction_required")
+        if is_captcha_interaction(interaction_data) and await solve_or_escalate(self, url):
+            return None
         if interaction_data:
             self.interaction_required = True
             self.interaction_message = interaction_data.get("message", "User interaction required")
@@ -435,6 +383,7 @@ class ResearchBrowserSession:
 
     async def close(self):
         """Close the browser session"""
+        cancel_escalation(self.session_id)
         try:
             if self.page:
                 await self.page.close()

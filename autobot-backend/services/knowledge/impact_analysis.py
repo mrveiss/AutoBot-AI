@@ -36,7 +36,6 @@ Honesty requirements this module exists to satisfy (#13471):
     complete (the #13468 defect this issue explicitly calls out avoiding).
 """
 
-import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -46,6 +45,7 @@ from autobot_shared.ssot_config import config
 from services.knowledge.code_call_sites import decode_edge_metadata
 from services.knowledge.code_graph_records import find_callers
 from services.knowledge.code_graph_scope import graph_where
+from utils.chroma_paging import gather_pages, threaded_read
 
 logger = get_logger(__name__)
 
@@ -122,8 +122,8 @@ async def _find_member_ids(collection: Any, root_id: str, source_id: str) -> lis
     matching node's metadata — no dependency on the ``ids`` array a
     ``collection.get(where=...)`` call also returns.
     """
-    result = await asyncio.to_thread(
-        collection.get,
+    result = await gather_pages(
+        threaded_read(collection.get),
         where=graph_where(source_id, {"record_type": {"$eq": "node"}}, {"parent": {"$eq": root_id}}),
         include=["metadatas"],
     )
@@ -141,8 +141,8 @@ async def _find_skipped_edges(collection: Any, node_id: str, source_id: str) -> 
     instead of pretending the incoming-edge count is complete (#13471).
     """
     bare_name = node_id.rsplit(".", 1)[-1]
-    result = await asyncio.to_thread(
-        collection.get,
+    result = await gather_pages(
+        threaded_read(collection.get),
         where=graph_where(
             source_id,
             {"record_type": {"$eq": "edge"}},

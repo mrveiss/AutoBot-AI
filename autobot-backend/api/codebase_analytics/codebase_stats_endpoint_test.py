@@ -269,7 +269,12 @@ class TestRecreateChromaDBCollection:
             result = await _recreate_chromadb_collection("test-task", source_id="src-1")
 
         assert result is collection
-        collection.get.assert_awaited_once_with(where={"source_id": "src-1"}, include=[])
+        from utils.chroma_paging import METADATA_PAGE_SIZE
+
+        # #23426: the source's documents are read as one bounded page (limit + offset), never an unbounded get
+        collection.get.assert_awaited_once_with(
+            where={"source_id": "src-1"}, include=[], limit=METADATA_PAGE_SIZE, offset=0
+        )
         collection.delete.assert_awaited_once_with(ids=["a", "b"])
         mock_client.delete_collection.assert_not_called()
 

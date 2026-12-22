@@ -93,11 +93,14 @@ class _FakeCollection:
             new_meta = {**(metadata or {}), **(metadatas[idx] if metadatas else {})}
             self.records[rid] = (documents[idx] if documents else document, new_meta)
 
-    def get(self, ids=None, where=None, include=None):
+    def get(self, ids=None, where=None, include=None, limit=None, offset=0):
+        """Paged ``get`` (#23426): a ``where`` read without ``limit`` is refused, rows are sliced by offset/limit."""
         if ids is not None:
             present = [rid for rid in ids if rid in self.records]
             return {"ids": present, "metadatas": [self.records[rid][1] for rid in present]}
+        assert limit is not None, "unbounded collection.get"
         matched = [rid for rid, (_doc, meta) in self.records.items() if _where_matches(meta or {}, where)]
+        matched = matched[offset : offset + limit]
         return {"ids": matched, "metadatas": [self.records[rid][1] for rid in matched]}
 
     def metadata_of(self, record_id: str) -> dict:

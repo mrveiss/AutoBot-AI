@@ -15,7 +15,7 @@ not seen: two alias sites, ``ssot_config.py`` ``AliasChoices(*_profile.ENV_NAMES
 ``AUTOBOT_ENVIRONMENT``, both registered) and ``ssot_hosted_models.py`` ``_override_field`` (its names are not
 ``AUTOBOT_*``); and five registry sites that take the name from a helper or loop (every whole-name string in
 such a file counts as registered). Both are pinned per file, by count, below. Derived by reading the files as
-text on the date this guard landed; 403 entries.
+text on the date this guard landed; 401 entries.
 """
 
 from __future__ import annotations
@@ -109,7 +109,6 @@ UNREGISTERED_ALIASES = frozenset(
         "AUTOBOT_CHAT_SSOT_STRICT",
         "AUTOBOT_CHAT_TEMPLATE",
         "AUTOBOT_CHAT_TIERED_ROUTING",
-        "AUTOBOT_CHAT_TIMEOUT",
         "AUTOBOT_CHROMADB_AUTH_TOKEN",
         "AUTOBOT_CHROMADB_COLLECTION",
         "AUTOBOT_CHROMADB_HOST",
@@ -264,7 +263,6 @@ UNREGISTERED_ALIASES = frozenset(
         "AUTOBOT_LLM_PROVIDER",
         "AUTOBOT_LLM_REQUEST_TIMEOUT",
         "AUTOBOT_LLM_RESPONSE_CACHE",
-        "AUTOBOT_LLM_TEMPERATURE",
         "AUTOBOT_LLM_TIMEOUT",
         "AUTOBOT_LOG_BACKUP_COUNT",
         "AUTOBOT_LOG_LEVEL",

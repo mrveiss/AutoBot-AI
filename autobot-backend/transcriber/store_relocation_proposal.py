@@ -1,0 +1,89 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Proposes, once at startup, copying an existing transcriber store into the data dir (#23526, #17038).
+
+``upload_security._warn_if_legacy_store_unmoved`` only logs. This raises the ``destructive_action`` approval a
+human decides on; nothing is copied here. Idempotent: a pending proposal is reused, never duplicated (a partial
+unique index makes the second of two racing workers' inserts fail, and it returns the winner), and a
+rejected one is never raised again for the same pair.
+Importing the module registers the handler, so it is in place before any approval can reach it.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from autobot_shared.logging_manager import get_logger
+from services.transcriber_store_relocation_action import (
+    ACTION,
+    pending_relocation,
+    register_transcriber_store_relocation,
+)
+
+logger = get_logger(__name__)
+
+register_transcriber_store_relocation()
+
+
+async def _prior_proposal(db, old: Path, new: Path) -> tuple[str, str] | None:
+    """``(id, status)`` of a pending or REJECTED proposal for this old/new pair; a human's "no" is not re-asked."""
+    from models.approval import Approval, ApprovalStatus
+
+    query = select(Approval.id, Approval.status).where(
+        Approval.status.in_([ApprovalStatus.PENDING.value, ApprovalStatus.REJECTED.value]),
+        Approval.context["action"].astext == ACTION,
+        Approval.context["old"].astext == str(old),
+        Approval.context["new"].astext == str(new),
+    )
+    found = (await db.execute(query)).first()
+    return (str(found[0]), str(found[1])) if found else None
+
+
+async def _create_proposal(db, old: Path, new: Path) -> str:
+    from models.approval import ApprovalType
+    from services.approval_gate_service import ApprovalGateService
+
+    approval = await ApprovalGateService(db).create_approval(
+        title="Copy the transcriber store into the data directory",
+        approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
+        description=(
+            "The transcriber store default moved under the data directory (#23511). Approving COPIES the old "
+            "store, verified, beside the new location and rewrites the recording paths; the copy takes effect "
+            "at the next backend start, only while the new location is still unused. The old store stays in place."
+        ),
+        context={"action": ACTION, "old": str(old), "new": str(new)},
+    )
+    return str(approval.id)
+
+
+async def propose_store_relocation() -> str | None:
+    """Raise (or reuse the pending) proposal when an old store awaits relocation; ``None`` when none does.
+
+    Also ``None`` when a human already rejected this pair. A relocation that succeeded leaves a used store at
+    the destination, so :func:`pending_relocation` is already ``None`` and nothing is proposed.
+    """
+    plan = pending_relocation()
+    if plan is None:
+        return None
+    from models.approval import ApprovalStatus
+    from user_management.database import get_async_session_factory
+
+    async with get_async_session_factory()() as db:
+        if prior := await _prior_proposal(db, *plan):
+            gate_id, status = prior
+            return gate_id if status == ApprovalStatus.PENDING.value else None
+        try:
+            gate_id = await _create_proposal(db, *plan)
+        except IntegrityError:
+            await db.rollback()  # uq_approvals_pending_transcriber_store_relocate: another worker's proposal won
+            winner = await _prior_proposal(db, *plan)
+            if winner is None:
+                raise  # nothing won the index, so this is not that race: the error is real
+            return winner[0] if winner[1] == ApprovalStatus.PENDING.value else None
+    logger.warning("Proposed relocation of the transcriber store (approval %s, #23526)", gate_id)
+    return gate_id

@@ -21,6 +21,7 @@ from agents.kb_librarian.stable_ids import IMPORT_HASH_FIELD, SystemFactIds, sys
 from agents.system_knowledge_manager import SystemKnowledgeManager
 from autobot_shared.paths import project_root
 from autobot_shared.system_knowledge_paths import system_knowledge_templates_dir
+from knowledge.fact_delete import FACT_NOT_FOUND
 
 
 class _FakeKB:
@@ -61,7 +62,7 @@ class _FakeKB:
 
     async def update_fact(self, fact_id, content=None, metadata=None):
         if self.fail or fact_id not in self.meta:
-            return {"status": "error", "message": "Fact not found"}
+            return {"status": "error", "message": FACT_NOT_FOUND}
         self.updated += 1
         if content is not None:
             self.facts[fact_id] = content
