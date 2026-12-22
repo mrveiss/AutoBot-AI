@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict
 
 from autobot_shared.logging_manager import get_logger
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.write_scope import internal_write_scope
 
 if TYPE_CHECKING:  # WatchFolderConfig lives in the watcher, which imports this module.
@@ -228,9 +229,6 @@ def ingest_stored(result: Dict[str, Any]) -> bool:
     return result.get("status") in STORED_STATUSES
 
 
-_FACT_NOT_FOUND = "Fact not found"  # delete_fact's message when the row is already gone
-
-
 async def _delete_one(kb: Any, fact_id: str) -> "str | None":
     """Delete one fact; return None when it is gone, else a failure description (#20183).
 
@@ -245,7 +243,7 @@ async def _delete_one(kb: Any, fact_id: str) -> "str | None":
         return f"{type(exc).__name__}: {exc}"
     status = (result or {}).get("status")
     message = (result or {}).get("message")
-    if status == "success" or message == _FACT_NOT_FOUND:
+    if status == "success" or message == FACT_NOT_FOUND:
         return None
     logger.error("watched-file removal: delete_fact failed for %s: %s", fact_id, message or status)
     return f"delete_fact returned {status}: {message}"
