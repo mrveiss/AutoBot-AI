@@ -98,9 +98,10 @@ class _GraphStore:
     def __init__(self) -> None:
         self.records = {f"{sid}:n{i}": sid for sid in ("src-a", "src-b") for i in range(3)}
 
-    def get(self, where=None, include=None) -> dict:
+    def get(self, where=None, include=None, limit=None, offset=0) -> dict:
         wanted = where["source_id"]["$eq"]
-        return {"ids": [rid for rid, sid in self.records.items() if sid == wanted]}
+        ids = [rid for rid, sid in self.records.items() if sid == wanted]
+        return {"ids": ids[offset : offset + limit] if limit else ids[offset:]}
 
     def delete(self, ids) -> None:
         for rid in ids:

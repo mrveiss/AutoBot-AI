@@ -58,8 +58,9 @@ class _Graph:
         self.owner = {f"{sid}:n{i}": sid for sid in ("src-a", "src-b") for i in range(3)}
         self.fail_delete = False
 
-    def get(self, where=None, include=None) -> dict:
-        return {"ids": [rid for rid, sid in self.owner.items() if sid == where["source_id"]["$eq"]]}
+    def get(self, where=None, include=None, limit=None, offset=0) -> dict:
+        ids = [rid for rid, sid in self.owner.items() if sid == where["source_id"]["$eq"]]
+        return {"ids": ids[offset : offset + limit] if limit else ids[offset:]}
 
     def delete(self, ids) -> None:
         if self.fail_delete:
