@@ -1,0 +1,136 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Stages a copy of an existing transcriber store for the data dir, only behind an approved request (#23526, #17038).
+
+#23511 moved the transcriber store's default under the configured data dir. A host whose store sits at the old
+``<base_dir>/data/transcriber`` keeps it there until a human approves its relocation. The proposal
+(``transcriber/store_relocation_proposal.py``) is an ordinary approval-gate request,
+``approval_type=destructive_action``, whose context names this action and both paths::
+
+    {"action": "transcriber_store_relocate", "old": "...", "new": "..."}
+
+Approving it runs :func:`execute_transcriber_store_relocate`, which only STAGES: it COPIES the store (the database
+through the sqlite backup API, the uploads file by file) into ``<new>.relocating``, checks the copy, rewrites each
+recording's absolute ``filepath`` to the new prefix, and leaves the old store in place -- deleting it is a
+separate approved gate. Nothing is swapped in the running process, which holds the destination's database open;
+the staged copy takes the destination's place at the NEXT backend start (``transcriber/store_startup.py``), and
+only while the destination is still unused. The paths are re-derived from configuration, never trusted from the
+context. Every run, refused or not, leaves a comment on the approval and an audit entry (#17038 rule 3).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config
+from models.approval import ApprovalComment
+from services.approval_execution import register_post_approval_action
+from services.audit.taxonomy import AuditAction
+from services.audit_logger import audit_log
+from services.transcriber_store_transfer import StoreRelocationRefused, destination_is_unused, is_staged, stage_store
+from transcriber.upload_security import (
+    LEGACY_TRANSCRIBER_DATA_SUBDIR,
+    TRANSCRIBER_DB_NAME,
+    store_location_overridden,
+    transcriber_data_dir,
+)
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from models.approval import Approval
+
+logger = get_logger(__name__)
+
+#: The ``context["action"]`` value a proposal names to route here.
+ACTION = "transcriber_store_relocate"
+
+#: The production module that PROPOSES this action (#17315).
+PROPOSED_BY = "transcriber.store_relocation_proposal"
+
+
+def pending_relocation() -> tuple[Path, Path] | None:
+    """``(old, new)`` when a pre-#23511 store exists, the new location holds no used store and no copy is staged.
+
+    ``None`` when an explicit setting pins the store's location (nothing moved under the default), or a
+    verified copy already waits for the next backend start.
+    """
+    if store_location_overridden():
+        return None
+    old = config.path.resolve(LEGACY_TRANSCRIBER_DATA_SUBDIR).resolve()
+    new = transcriber_data_dir()
+    if old == new or not (old / TRANSCRIBER_DB_NAME).is_file() or is_staged(new):
+        return None
+    return (old, new) if destination_is_unused(new) else None
+
+
+def _context_matches(approval: "Approval", old: Path, new: Path) -> bool:
+    ctx = approval.context or {}
+    return ctx.get("old") == str(old) and ctx.get("new") == str(new)
+
+
+def _plan_for(approval: "Approval") -> tuple[Path, Path]:
+    """The paths to copy: re-derived from configuration, and refused when the approval names different ones."""
+    plan = pending_relocation()
+    if plan is None:
+        raise StoreRelocationRefused(
+            "there is no old transcriber store to relocate, the new one is already used, or a copy is already staged"
+        )
+    if not _context_matches(approval, *plan):
+        raise StoreRelocationRefused("the approved paths no longer match the configured ones; propose again")
+    return plan
+
+
+async def _record(approval: "Approval", session: "AsyncSession", *, ok: bool, body: str) -> None:
+    """The comment on the approval and the audit entry, written for every run (a failed comment keeps the audit)."""
+    try:
+        session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
+        await session.commit()
+    except Exception:
+        logger.exception("Could not write the relocation comment on approval %s", approval.id)
+    await audit_log(
+        AuditAction.TRANSCRIBER_STORE_RELOCATE.value,
+        result="success" if ok else "failed",
+        user_id=approval.decided_by_user,
+        resource="transcriber_store",
+        details={"approval_id": str(approval.id), "outcome": body},
+    )
+
+
+async def execute_transcriber_store_relocate(approval: "Approval", session: "AsyncSession") -> None:
+    """Stage the store an approved gate named (verified, paths rewritten) and record what happened."""
+    try:
+        old, new = _plan_for(approval)
+        outcome = await asyncio.to_thread(stage_store, old, new)
+    except Exception as exc:  # any failure is recorded, then re-raised for the dispatcher
+        reason = exc if isinstance(exc, (StoreRelocationRefused, OSError, sqlite3.Error)) else type(exc).__name__
+        await _record(approval, session, ok=False, body=f"Transcriber store relocation did NOT run: {reason}")
+        raise  # #17141: the dispatcher records the failure durably too
+    body = (
+        f"Staged {outcome.files_copied} files of the transcriber store and rewrote {outcome.recordings_rewritten} "
+        "recording paths; the copy is verified. It takes effect at the next backend start, and only while the new "
+        "location is still unused. The old store is untouched."
+    )
+    await _record(approval, session, ok=True, body=body)
+
+
+def register_transcriber_store_relocation() -> None:
+    """Idempotent: re-registering replaces the same key with an equal handler."""
+    register_post_approval_action(
+        ACTION, execute_transcriber_store_relocate, proposed_by=PROPOSED_BY, server_only=True, admin_only=True
+    )
+
+
+__all__ = [
+    "ACTION",
+    "PROPOSED_BY",
+    "execute_transcriber_store_relocate",
+    "pending_relocation",
+    "register_transcriber_store_relocation",
+]

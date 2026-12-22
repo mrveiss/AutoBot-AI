@@ -4,7 +4,7 @@
 
 `frontend-test.yml`'s `unit-tests` job used to run `vue-tsc --noEmit -p
 tsconfig.app.json` twice: once directly (`npm run type-check`) and once more
-inside `check-ts-delta.sh` (`npm run check-ts-delta`). The first compile took
+inside `check-ts-delta.sh` (`npm run check-ts-delta`; both retired by #23520, the one gate is "Run type checking"). The first compile took
 215s; the second, running while the runner was busy, exceeded its 600s budget
 and was killed — reddening the required "Unit & Integration Tests" context
 with no failing test and no error output (#14481).
@@ -53,7 +53,7 @@ WORKFLOW_DIR = REPO_ROOT / ".github" / "workflows"
 # Matches a line that actually RUNS the compiler against a tsconfig project —
 # either the literal `vue-tsc` command, or the resolved-binary-path idiom this
 # repo uses instead of `npx` (`"$TSC_BIN"` / `"${TSC_BIN}"`, see
-# autobot-frontend/scripts/check-ts-delta.sh). A bare assignment such as
+# the retired autobot-frontend/scripts/check-ts-delta.sh). A bare assignment such as
 # `TSC_BIN=".../vue-tsc"` has neither `--noEmit` nor `-p <tsconfig>` on the
 # same line, so it is not a match — this only fires on an actual invocation.
 COMPILE_PATTERN = re.compile(r'(?:\bvue-tsc\b|"\$\{?TSC_BIN\}?")[^\n]*--noEmit[^\n]*-p\s+\S*tsconfig')
@@ -98,7 +98,7 @@ def _executable_lines(text: str) -> str:
     """Drop lines that only PRINT a command name, never run it.
 
     Several workflows tell the operator what to run locally inside an `echo`
-    (e.g. frontend-typecheck-regression.yml prints "Run `npm run type-check`
+    (e.g. the retired frontend-typecheck-regression.yml printed "Run `npm run type-check`
     ... to inspect") — a real command word inside a string literal, not an
     invocation. Without this, resolving `npm run <script>` against such a
     line would credit that job with a compile it never runs, hiding a real
@@ -180,31 +180,23 @@ def test_the_scan_actually_finds_jobs():
     assert len(jobs) >= 10, f"only {len(jobs)} job(s) found — the scan is broken"
 
 
-def test_the_scan_actually_resolves_the_check_ts_delta_script():
-    """Prove the one-hop npm-script + .sh-file resolution really fires.
+def test_the_scan_actually_resolves_the_type_check_script():
+    """Prove the one-hop npm-script resolution really fires, and that `unit-tests` compiles exactly once.
 
-    Without this, a path or regex typo could make `_texts_for_step` silently
-    return only the step's own `run:` text forever, and every assertion below
-    would still "pass" without ever having looked at check-ts-delta.sh.
+    Without this, a path or regex typo could make `_texts_for_step` silently return only the step's own
+    `run:` text forever, and every assertion below would still "pass" without ever having looked at what
+    `npm run type-check` resolves to. #23520 retired the `check-ts-delta` step, so "Run type checking" is the
+    one gate and the one compile site of the job.
     """
     job = _unit_tests_job()
-    delta_step = next(s for s in job["steps"] if s.get("name") == "Check TypeScript error delta")
-    texts = _texts_for_step(job, delta_step)
+    type_step = next(s for s in job["steps"] if s.get("name") == "Run type checking")
+    texts = _texts_for_step(job, type_step)
     assert len(texts) >= 2, (
-        "resolving 'npm run check-ts-delta' should yield the step's own run text "
+        "resolving 'npm run type-check' should yield the step's own run text "
         "plus the resolved package.json script value at minimum"
     )
-    combined = "\n".join(texts)
-    assert "vue-tsc" in combined, (
-        "the resolved texts never reached scripts/check-ts-delta.sh's own "
-        "content — the .sh-file hop is not firing, so this guard cannot see "
-        "the duplicate compile it exists to catch"
-    )
-    assert REUSE_MARKER in combined, (
-        f"scripts/check-ts-delta.sh no longer mentions {REUSE_MARKER} — either "
-        "the #14481 reuse contract was removed (reintroducing the duplicate "
-        "compile) or renamed without updating this guard's REUSE_MARKER"
-    )
+    assert "vue-tsc" in "\n".join(texts), "the npm-script hop is not firing, so this guard cannot see the compile"
+    assert _compile_site_count(job) == 1, "unit-tests must compile the vue-tsc project exactly once (#14481, #23520)"
 
 
 def test_no_job_compiles_the_same_vue_tsc_project_more_than_once():

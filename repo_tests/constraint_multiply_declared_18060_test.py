@@ -56,6 +56,7 @@ def test_a_pin_with_extras_for_a_constrained_package_is_named(guard, tmp_path):
 
 def test_bare_names_and_a_single_declaration_are_clean(guard, tmp_path, monkeypatch):
     monkeypatch.setattr(guard, "EXEMPT", {})
+    monkeypatch.setattr(guard, "DIRECT_URL_PINS", {})
     files = {"a.txt": "shared-pkg\nonly-here>=1.0\n", "b.txt": "shared-pkg\n"}
     assert _violations(guard, tmp_path, files, {"shared-pkg"}) == []
 
@@ -80,7 +81,7 @@ def test_the_guard_reads_the_real_manifests_and_the_tree_is_clean(guard):
 def _ci_site(guard, path: str, raw: str) -> list[str]:
     decls = {"planted-pkg": [(Path(path), 1, raw, bool(guard._SPEC.match(raw)))]}
     found = guard.find_violations(decls, {"planted-pkg"})
-    return [v for v in found if "stale EXEMPT" not in v]
+    return [v for v in found if "stale EXEMPT" not in v and "stale DIRECT_URL_PINS" not in v]
 
 
 _PLANES = ["requirements-ci/x.txt", "requirements-ci-test.txt", "autobot-backend/requirements.txt"]
@@ -116,6 +117,7 @@ def test_a_versioned_requirement_in_any_spelling_counts_as_a_declaration_with_a_
 
 def test_a_bare_requirement_with_a_marker_stays_clean(guard, tmp_path, monkeypatch):
     monkeypatch.setattr(guard, "EXEMPT", {})
+    monkeypatch.setattr(guard, "DIRECT_URL_PINS", {})
     files = {"a.txt": "shared-pkg; python_version<'3.12'\n", "b.txt": "shared-pkg\n"}
     assert _violations(guard, tmp_path, files, {"shared-pkg"}) == []
 
@@ -233,3 +235,31 @@ def test_an_empty_scan_set_fails_instead_of_printing_ok(guard, monkeypatch, caps
     captured = capsys.readouterr()
     assert "OK:" not in captured.out
     assert "no requirements files found" in captured.err
+
+
+_URL = "gone-pkg @ git+https://example.invalid/org/gone-pkg@" + "a" * 40 + "\n"
+
+
+def test_a_stale_direct_url_pin_is_an_error(guard, tmp_path, monkeypatch):
+    monkeypatch.setattr(guard, "DIRECT_URL_PINS", {"gone-pkg": "reason"})
+    found = _violations(guard, tmp_path, {"a.txt": "gone-pkg>=1.0\n"}, {"gone-pkg"})
+    assert any("stale DIRECT_URL_PINS" in v for v in found), found
+
+
+def test_a_live_direct_url_pin_is_clean(guard, tmp_path, monkeypatch):
+    monkeypatch.setattr(guard, "EXEMPT", {})
+    monkeypatch.setattr(guard, "DIRECT_URL_PINS", {"gone-pkg": "reason"})
+    assert _violations(guard, tmp_path, {"a.txt": _URL}, {"gone-pkg"}) == []
+
+
+def test_a_direct_url_that_differs_from_its_siblings_is_a_re_pin(guard, tmp_path, monkeypatch):
+    """#23538 review: any ``git+https`` url was exempt, so one file could move to HEAD while the others kept the pin."""
+    monkeypatch.setattr(guard, "EXEMPT", {})
+    monkeypatch.setattr(guard, "DIRECT_URL_PINS", {"gone-pkg": "reason"})
+    head = "gone-pkg @ git+https://example.invalid/org/gone-pkg@HEAD\n"
+    found = _violations(guard, tmp_path, {"a.txt": _URL, "b.txt": head}, {"gone-pkg"})
+    assert any("b.txt:1" in v and "re-pins" in v for v in found), found
+    other = "gone-pkg @ git+https://example.invalid/org/gone-pkg@" + "b" * 40 + "\n"
+    found = _violations(guard, tmp_path, {"a.txt": _URL, "c.txt": other}, {"gone-pkg"})
+    assert any("a.txt:1" in v for v in found) and any("c.txt:1" in v for v in found), found  # two revisions
+    assert _violations(guard, tmp_path, {"a.txt": _URL, "d.txt": _URL}, {"gone-pkg"}) == []  # contrast: identical

@@ -8,7 +8,7 @@ It runs ``vitest related`` on the files a pull request changes, so a spec that c
 after the whole frontend suite. This file pins what that early signal depends on:
 
 * the job runs only on a ready, un-held pull request, and starts after ``changes`` and ``short-check`` (#20552);
-* it sets up the toolchain through the one shared action, with the same package the suite installs;
+* it sets up the toolchain through the one shared action, with both apps' lockfiles as the cache key;
 * it runs ``vitest related --run --passWithNoTests`` and passes no ``--`` before the files
   (Vitest 5's ``related`` command reads its files from the arguments before ``--``;
   the ones after it never reach it);
@@ -55,8 +55,9 @@ def test_the_job_uses_the_shared_setup_action_with_the_suites_package(jobs) -> N
     setup = next(s for s in jobs["frontend-related-specs"]["steps"] if s.get("uses") == _ACTION)
     assert setup["with"]["package-dirs"] == "${{ steps.files.outputs.apps }}"
     assert "autobot-frontend/package-lock.json" in setup["with"]["cache-dependency-path"]
-    suite = next(s for s in jobs["frontend-tests"]["steps"] if s.get("uses") == _ACTION)
-    assert suite["with"]["package-dirs"] == "autobot-frontend"
+    assert "frontend-tests" not in jobs, "#23520: the inline suite job is gone; _gate-frontend-test.yml is its one home"
+    assert "run-frontend-test" in jobs["deployment-check"]["needs"], "deployment-check waits for the one suite"
+    assert "frontend-tests" not in jobs["deployment-check"]["needs"]
 
 
 def test_the_job_runs_vitest_related_on_the_files_without_a_double_dash(jobs) -> None:
