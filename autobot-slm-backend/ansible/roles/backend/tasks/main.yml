@@ -566,6 +566,14 @@
         - build-essential
         - libssl-dev
         - zlib1g-dev
+        # pillow is built from source until its 13.1.0 release (#23594): headers for every codec the wheel bundles
+        - pkgconf  # without it pillow's build silently skips libtiff
+        - libjpeg-dev
+        - libwebp-dev
+        - libtiff-dev
+        - libfreetype-dev
+        - liblcms2-dev
+        - libopenjp2-7-dev
         - libbz2-dev
         - libreadline-dev
         - libsqlite3-dev

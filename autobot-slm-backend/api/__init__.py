@@ -49,6 +49,7 @@ from .secrets_backup_status import router as secrets_backup_status_router
 from .security import router as security_router
 from .self_model import router as self_model_router
 from .services import fleet_router as fleet_services_router
+from .services import read_router as services_read_router
 from .services import router as services_router
 from .settings import router as settings_router
 from .setup_wizard import router as setup_wizard_router
@@ -129,6 +130,7 @@ __all__ = [
     "updates_router",
     "websocket_router",
     "services_router",
+    "services_read_router",
     "fleet_services_router",
     "maintenance_router",
     "mfa_router",

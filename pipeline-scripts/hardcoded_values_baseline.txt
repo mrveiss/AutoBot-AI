@@ -1091,7 +1091,6 @@
 1|other|autobot-slm-backend/ansible/verify-backup-restore.yml|"/tmp/autobot-restore-verify-{{ ansible_facts[
 1|other|autobot-slm-backend/api/code_sync.py|100
 5|other|autobot-slm-backend/api/code_sync.py|120
-1|other|autobot-slm-backend/api/code_sync.py|300
 2|other|autobot-slm-backend/api/code_sync.py|60
 1|ssot|autobot-slm-backend/api/code_sync.py|:8001
 1|other|autobot-slm-backend/api/errors.py|50
@@ -1154,7 +1153,6 @@
 1|other|autobot-slm-frontend/src/views/settings/admin/SSOSettings.vue|https://openidconnect.googleapis.com/v1/userinfo
 2|other|autobot-slm-frontend/src/views/settings/admin/UserManagementSettings.vue|'user'
 1|other|autobot_shared/auth/mcp_tool_permissions.py|"user"
-1|other|autobot_shared/env_registry.py|http://otel-collector:4317
 1|ssot|autobot_shared/env_registry.py|:11434
 1|ssot|autobot_shared/env_registry.py|gemma2:2b
 1|ssot|autobot_shared/env_registry.py|llama3.2:1b

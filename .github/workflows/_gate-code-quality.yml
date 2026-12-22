@@ -154,12 +154,35 @@ jobs:
           exit 1
         }
 
+    # #23520: the ONE bandit run in CI. It folds in what `_gate-security.yml` ran (the JSON report, the
+    # security_scan_gate.py verdict and its severity table in the job summary, the uploaded report), on top of this
+    # step's own -c .bandit over the four trees, so removing that copy and the pre-commit hook loses no check.
     - name: Security check with bandit
       run: |
-        python3 -m bandit -c .bandit -r autobot-backend/ autobot-slm-backend/ autobot_shared/ autobot-npu-worker/ || {
-          echo "⚠️ Security issues detected - review bandit output"
-          exit 1
-        }
+        set -euo pipefail
+        # bandit exits 0 clean, 1 when it found something, 2 or more when it could not run. Findings are the gate's
+        # to judge below (verdict and severity table); an error must fail HERE, loudly, never read as "no report".
+        status=0
+        python3 -m bandit -c .bandit -r autobot-backend/ autobot-slm-backend/ autobot_shared/ autobot-npu-worker/ \
+          -f json -o bandit-report.json || status=$?
+        if [ "$status" -gt 1 ]; then
+          echo "::error::bandit failed to run (exit $status), so nothing was scanned"
+          exit "$status"
+        fi
+        python3 pipeline-scripts/security_scan_gate.py \
+          --format bandit \
+          --report bandit-report.json \
+          --title "Static analysis (bandit)" \
+          --fail-on any
+
+    - name: Upload the bandit report
+      uses: actions/upload-artifact@v7.0.2
+      if: always()
+      with:
+        name: bandit-report
+        path: bandit-report.json
+        if-no-files-found: ignore
+        retention-days: 30
 
   type-check:
     name: Code Quality - type check

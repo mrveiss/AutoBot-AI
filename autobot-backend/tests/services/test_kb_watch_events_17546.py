@@ -30,6 +30,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from knowledge.fact_delete import FACT_NOT_FOUND
 from services import kb_folder_events
 from services.kb_folder_events import KBFolderChangeHandler
 
@@ -246,7 +247,7 @@ async def test_a_delete_returning_error_status_is_not_counted_as_removed(remove)
             if fact_id == "b":
                 return {"status": "error", "message": "vector delete failed"}
             if fact_id == "c":
-                return {"status": "error", "message": "Fact not found"}
+                return {"status": "error", "message": FACT_NOT_FOUND}
             return await super().delete_fact(fact_id)
 
     kb = _FailingKB({"status": "success", "fact_ids": ["a", "b", "c"], "count": 3})
