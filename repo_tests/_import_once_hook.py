@@ -41,6 +41,7 @@ _ROOTS = [_os.path.realpath(_r) for _r in @ROOTS@]
 _HEAVY = frozenset(@HEAVY@)
 _EXECUTED = {}
 _DOUBLE = []
+_ABORTED = {}
 
 
 def _tracked(name, origin):
@@ -55,7 +56,19 @@ def _record(name, origin):
     names = _EXECUTED.setdefault(origin, [])
     names.append(name)
     if len(names) == 2:
-        _DOUBLE.append("%s executed twice, first as %r then as %r" % (origin, names[0], names[1]))
+        why = _ABORTED.get(origin)
+        # The first run abandoned part-way is what makes a same-name second run happen (#23026): name it.
+        tail = "; the first run was aborted by %s" % why if why else ""
+        _DOUBLE.append("%s executed twice, first as %r then as %r%s" % (origin, names[0], names[1], tail))
+
+
+def _describe(exc):
+    # An exception whose __str__ raises must still reach the caller as itself (#23538 review): fall back to its type.
+    try:
+        text = repr(str(exc)[:300])[1:-1]  # repr escapes line separators (probe reads last line)
+        return "%s: %s" % (type(exc).__name__, text)
+    except Exception:
+        return type(exc).__name__
 
 
 def _watch(spec):
@@ -67,7 +80,11 @@ def _watch(spec):
 
     def exec_module(module, _run=run, _name=spec.name, _origin=origin):
         _record(_name, _origin)
-        return _run(module)
+        try:
+            return _run(module)
+        except BaseException as exc:
+            _ABORTED.setdefault(_origin, _describe(exc))
+            raise
 
     try:
         loader.exec_module = exec_module

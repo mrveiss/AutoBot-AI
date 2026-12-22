@@ -18,7 +18,7 @@ copies are unavoidable. This guard is what stops them being *silent*.
 
 #18208 MOVED THE FILTERS' CONSUMER. ci.yml has one `changes` job that loads every file in
 `.github/filters/`, and no `on.*.paths` of its own, so the per-workflow `paths:` copies of the
-canonical sets that this guard policed (security, ai-security-review, startup-import-smoke,
+canonical sets that this guard policed (security, startup-import-smoke,
 api-wiring, code-quality, verify-generated-types) no longer exist. What is left to police:
 the two workflows that still carry a literal copy (``INLINE_CONSUMERS``), the one filter key in
 `gate-paths.yml` that is a copy of the canonical set (``FILTER_KEY_COPIES``), and the

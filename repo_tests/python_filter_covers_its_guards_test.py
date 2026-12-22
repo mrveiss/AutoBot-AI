@@ -554,6 +554,22 @@ def test_this_modules_own_reads_are_swept() -> None:
     )
 
 
+def _shell_known_large() -> list[str]:
+    """The keys of ``KNOWN_LARGE`` in the shell size gate, read as a literal (scripts/ is not importable)."""
+    tree = parse_cache.parse((_REPO_ROOT / "scripts" / "check_shell_file_size.py").read_text(encoding="utf-8"))
+    table = next(n.value for n in ast.walk(tree) if isinstance(n, ast.AnnAssign) and n.target.id == "KNOWN_LARGE")
+    return list(ast.literal_eval(table))
+
+
+def test_a_change_to_a_shell_file_with_a_size_ceiling_runs_the_python_suite() -> None:
+    """#23534: editing a capped shell file must run the ceiling guards; reads KNOWN_LARGE, so a new entry is checked."""
+    patterns = _filter_patterns()
+    names = _shell_known_large()
+    assert len(set(names)) == len(names) and all((_REPO_ROOT / n).is_file() for n in names), "KNOWN_LARGE is stale"
+    assert [n for n in names if not _is_covered(n, patterns)] == []
+    assert not _is_covered("scripts/not-a-capped-file.sh", patterns), "contrast: an unlisted shell file is not covered"
+
+
 def test_the_workflow_sweep_reaches_the_gated_jobs() -> None:
     """The second population's reach: the python-gated jobs exist and are read."""
     workflow = yaml.safe_load(_CI_WORKFLOW.read_text(encoding="utf-8"))
