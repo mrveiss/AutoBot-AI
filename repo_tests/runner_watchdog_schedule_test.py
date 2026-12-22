@@ -40,13 +40,14 @@ def test_real_inventory_and_templates_pass_clean():
     assert reached >= checker.INVENTORY_FLOOR
 
 
-def test_real_inventory_lists_both_currently_registered_runners():
+def test_real_inventory_lists_the_live_runners_not_retired_ones():
     data = checker.load_inventory()
     names = {entry["name"] for entry in data["runners"]}
-    # mrveiss confirmed both online via `gh api .../actions/runners` (#15309
-    # comment, 2026-08-29). A rename or removal here without a matching
-    # inventory update is exactly what the staleness floor exists to catch.
-    assert {"Little-Slave", "Second-Little-Slave"} <= names
+    # Names come from `gh api .../actions/runners --jq '.runners[].name'` (#23075); the
+    # runner-watchdog.sh divergence check keeps the file honest on the hosts. The retired
+    # Little-Slave runners must not be pinned here again.
+    assert {"kali-1", "kali-2", "sidepiece-1"} <= names
+    assert not {"Little-Slave", "Second-Little-Slave"} & names
 
 
 # --------------------------------------------------------------------------

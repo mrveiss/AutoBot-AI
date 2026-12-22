@@ -83,29 +83,52 @@ def _record(root: Path) -> dict[str, float]:
         return {}
 
 
-def guard_durations(root: Path) -> dict[str, float]:
-    """The part of ``.test_durations`` that sits under the guard roots."""
-    return {node: seconds for node, seconds in _record(root).items() if under_roots(node)}
+#: Always collected on a stack run that selected a subset (#23551), whatever was selected.
+ALWAYS_RUN_ROOTS = ("repo_tests",)
 
 
-def required_files(root: Path) -> list[str]:
-    """Recorded test files under the guard roots that exist in the tested tree: each must produce a test."""
-    files = {node.split("::", 1)[0] for node in guard_durations(root)}
+def in_selection(path: str, selection: frozenset[str]) -> bool:
+    """Whether the run collected *path*: always-run roots, or a selected file or a file under a selected directory."""
+    if under_roots(path, ALWAYS_RUN_ROOTS):
+        return True
+    return any(path == sel or path.startswith(sel.rstrip("/") + "/") for sel in selection)
+
+
+def read_selection(path: str) -> frozenset[str] | None:
+    """The selected test paths in the selection file *path*; ``None`` (the whole suite ran) when no file is given."""
+    if not path:
+        return None
+    lines = Path(path).read_text(encoding="utf-8").splitlines()
+    return frozenset(line.strip() for line in lines if line.strip())
+
+
+def guard_durations(root: Path, selection: frozenset[str] | None = None) -> dict[str, float]:
+    """The part of ``.test_durations`` under the guard roots that the run collected (all when no *selection*)."""
+    return {
+        node: seconds
+        for node, seconds in _record(root).items()
+        if under_roots(node) and (selection is None or in_selection(node.split("::", 1)[0], selection))
+    }
+
+
+def required_files(root: Path, selection: frozenset[str] | None = None) -> list[str]:
+    """Recorded test files the run collected that exist in the tested tree: each must produce a test."""
+    files = {node.split("::", 1)[0] for node in guard_durations(root, selection)}
     return sorted(f for f in files if (root / f).is_file())
 
 
-def floor_for(root: Path, ratio: float = FLOOR_RATIO) -> int:
-    """The executed-test floor: a share of the recorded tests, and 1 (something must run) on a cold cache."""
-    return max(1, math.floor(len(guard_durations(root)) * ratio))
+def floor_for(root: Path, ratio: float = FLOOR_RATIO, selection: frozenset[str] | None = None) -> int:
+    """The executed-test floor: a share of the collected recorded tests, and 1 (something must run) on a cold cache."""
+    return max(1, math.floor(len(guard_durations(root, selection)) * ratio))
 
 
-def build_meta(root: Path, shard: int, splits: int) -> dict[str, Any]:
-    """What one shard records about the tree it tested."""
+def build_meta(root: Path, shard: int, splits: int, selection: frozenset[str] | None = None) -> dict[str, Any]:
+    """What one shard records about the tree it tested; *selection* is what a stack run chose to collect (#23588)."""
     return {
         "shard": shard,
         "splits": splits,
-        "floor": floor_for(root),
-        "required_files": required_files(root),
+        "floor": floor_for(root, selection=selection),
+        "required_files": required_files(root, selection),
     }
 
 
@@ -284,7 +307,7 @@ def _check(args: argparse.Namespace) -> int:
 
 
 def _write_meta(args: argparse.Namespace) -> int:
-    meta = build_meta(Path.cwd(), args.shard, args.splits)
+    meta = build_meta(Path.cwd(), args.shard, args.splits, read_selection(args.selection))
     Path(args.out).write_text(json.dumps(meta) + "\n", encoding="utf-8")
     return 0
 
@@ -296,6 +319,7 @@ def _parser() -> argparse.ArgumentParser:
     meta.add_argument("--shard", type=int, required=True)
     meta.add_argument("--splits", type=int, required=True)
     meta.add_argument("--out", required=True)
+    meta.add_argument("--selection", default="", help="the stack run's selection file; empty = the whole suite ran")
     check = sub.add_parser("check")
     check.add_argument("--shards", required=True)
     check.add_argument("--splits", type=int, default=0)
