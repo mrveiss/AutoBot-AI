@@ -618,7 +618,8 @@
       "interrupted": "^C (صارف نے عمل روک دیا)",
       "error": "خرابی: {error}"
     },
-    "urlCopied": "ٹرمینل URL کلپ بورڈ پر کاپی ہو گیا!"
+    "urlCopied": "ٹرمینل URL کلپ بورڈ پر کاپی ہو گیا!",
+    "connectionError": "کنکشن کی خرابی"
   },
   "desktop": {
     "interface": {

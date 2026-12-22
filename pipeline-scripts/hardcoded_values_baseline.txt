@@ -566,7 +566,6 @@
 1|other|autobot-frontend/src/components/chat/CitationsDisplay.stories.ts|https://vitejs.dev/guide/
 1|other|autobot-frontend/src/components/chat/CitationsDisplay.stories.ts|https://vuejs.org/guide/extras/composition-api-faq.html
 1|other|autobot-frontend/src/components/chat/PresetFormBody.vue|offset=0
-1|other|autobot-frontend/src/components/chat/VisualBrowserPanel.vue|https://www.google.com
 1|other|autobot-frontend/src/components/desktop/PopoutChromiumBrowser.stories.ts|https://anthropic.com
 1|other|autobot-frontend/src/components/desktop/PopoutChromiumBrowser.vue|https://duckduckgo.com/?q=${encodeURIComponent(targetUrl
 1|other|autobot-frontend/src/components/file-browser/FilePathNavigation.stories.ts|'/opt/autobot/autobot-frontend/src/components/file-browser

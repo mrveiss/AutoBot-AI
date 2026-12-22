@@ -2431,7 +2431,8 @@
       "interrupted": "^C (Proces przerwany przez użytkownika)",
       "error": "Błąd: {error}"
     },
-    "urlCopied": "Skopiowano adres URL terminala do schowka!"
+    "urlCopied": "Skopiowano adres URL terminala do schowka!",
+    "connectionError": "Błąd połączenia"
   },
   "llm": {
     "unavailable": "Niedostępny",

@@ -36,3 +36,37 @@ def test_input_delay_is_always_finite_and_bounded(monkeypatch, raw):
     finally:
         monkeypatch.delenv("AUTOBOT_VNC_INPUT_STEP_DELAY_S")
         importlib.reload(actions)
+
+
+@pytest.mark.asyncio
+async def test_context_action_reports_the_hosts_screen_size_only():
+    class _Session:
+        width, height = 1280, 720
+
+    result = await actions._dispatch(_Session(), "context", {})
+    assert result["resolution"] == "1280x720"
+    assert result["status"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_desktop_context_requires_a_secrets_host_and_never_reads_the_local_display(monkeypatch):
+    from fastapi import HTTPException
+
+    from api import vnc_manager
+
+    def refuse(host_id):
+        raise HTTPException(status_code=404, detail="host_not_found")
+
+    monkeypatch.setattr(vnc_manager, "resolve_host_id", refuse)
+    with pytest.raises(HTTPException) as exc:
+        await vnc_manager._host_desktop_context("fleet-node-1")
+    assert exc.value.status_code == 404
+
+    async def fake_run(host_id, action, **params):
+        return {"status": "success", "message": "Context read", "resolution": "800x600"}
+
+    monkeypatch.setattr(vnc_manager, "resolve_host_id", lambda h: h)
+    monkeypatch.setattr(vnc_manager, "run_on_host", fake_run)
+    ctx = await vnc_manager._host_desktop_context("h1")
+    assert ctx["desktop"] == {"resolution": "800x600"}
+    assert ctx["system"] == {} and ctx["processes"] == []

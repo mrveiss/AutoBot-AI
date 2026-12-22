@@ -1180,7 +1180,8 @@
       "interrupted": "^C (قاطع المستخدم العملية)",
       "error": "خطأ: {error}"
     },
-    "urlCopied": "تم نسخ عنوان URL الخاص بالطرفية إلى الحافظة!"
+    "urlCopied": "تم نسخ عنوان URL الخاص بالطرفية إلى الحافظة!",
+    "connectionError": "خطأ في الاتصال"
   },
   "profile": {
     "tabGeneral": "عام",

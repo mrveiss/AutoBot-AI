@@ -2434,7 +2434,8 @@
       "interrupted": "^C (Processo interrompido pelo usuário)",
       "error": "Erro: {error}"
     },
-    "urlCopied": "URL do terminal copiada para a área de transferência!"
+    "urlCopied": "URL do terminal copiada para a área de transferência!",
+    "connectionError": "Erro de conexão"
   },
   "llm": {
     "unavailable": "Indisponível",

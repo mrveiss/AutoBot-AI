@@ -13,18 +13,20 @@ import { BaseAlert, formatFileSize } from '@autobot/ui'
 
 import { ref, computed, onMounted } from 'vue'
 import { useAutobotApi } from '@/composables/useAutobotApi'
+import { useAdminFileRoots } from '@/composables/useAdminFileRoots'
 import { useI18n } from 'vue-i18n'
 import { downloadAdminFile, downloadErrorKey } from '@/composables/adminFileDownload'
 import { formatFleetDateTime } from '@/composables/useTimezone'
 
 const api = useAutobotApi()
+const { listFileRoots } = useAdminFileRoots()
 const { t } = useI18n()
 
 // State
 const loading = ref(false)
 const error = ref<string | null>(null)
-const currentPath = ref('/home/autobot') // noqa
-const pathInput = ref('/home/autobot') // noqa
+const currentPath = ref('')
+const pathInput = ref('')
 
 interface FileEntry {
   name: string
@@ -155,8 +157,13 @@ function closeEditor(): void {
   fileContent.value = ''
 }
 
-onMounted(() => {
-  loadDirectory(currentPath.value)
+onMounted(async () => {
+  try {
+    const [start] = await listFileRoots()
+    await loadDirectory(start)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : t('tools.admin.fileBrowserTool.rootsFailed')
+  }
 })
 </script>
 

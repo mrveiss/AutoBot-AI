@@ -2800,7 +2800,8 @@
       "interrupted": "^C (Processus interrompu par l'utilisateur)",
       "error": "Erreur : {error}"
     },
-    "urlCopied": "URL du terminal copiée dans le presse-papiers !"
+    "urlCopied": "URL du terminal copiée dans le presse-papiers !",
+    "connectionError": "Erreur de connexion"
   },
   "llm": {
     "unavailable": "Indisponible",

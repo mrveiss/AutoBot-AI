@@ -19,7 +19,7 @@
 
     <div v-else-if="context" class="context-sections">
       <!-- System Info -->
-      <div class="context-section">
+      <div v-if="Object.keys(context.system).length > 0" class="context-section">
         <h4 class="section-title">{{ $t('desktop.contextPanel.system') }}</h4>
         <div class="info-grid">
           <div class="info-item">
@@ -122,6 +122,8 @@ interface DesktopContext {
   timestamp: string
 }
 
+const props = defineProps<{ hostId: string }>()
+
 const context = ref<DesktopContext | null>(null)
 const loading = ref(false)
 const error = ref<string | null>(null)
@@ -131,7 +133,9 @@ const { start: startContextPolling } = usePollingJob<DesktopContext | null>(
     loading.value = true
     error.value = null
     try {
-      const data = await ApiClient.get<DesktopContext>('/api/vnc/desktop/context')
+      const data = await ApiClient.get<DesktopContext>(
+        `/api/vnc/desktop/context?host_id=${encodeURIComponent(props.hostId)}`
+      )
       context.value = data
       return data
     } catch (err: unknown) {

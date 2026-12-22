@@ -2411,7 +2411,8 @@
       "interrupted": "^C (Lietotājs pārtrauca procesu)",
       "error": "Kļūda: {error}"
     },
-    "urlCopied": "Termināļa URL nokopēts starpliktuvē!"
+    "urlCopied": "Termināļa URL nokopēts starpliktuvē!",
+    "connectionError": "Savienojuma kļūda"
   },
   "llm": {
     "unavailable": "Nav pieejams",

@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPBearer
 
+from api.schemas_admin_files import AdminFileRootsResponse
 from api.schemas_system import (
     AdminFileListResponse,
     AdminFileReadResponse,
@@ -39,7 +40,7 @@ from api.schemas_system import (
 )
 from auth_middleware import check_admin_permission, get_auth_middleware
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
-from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
+from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_http import require_contained_relative_path
 from autobot_shared.security.path_validator import (
@@ -47,6 +48,7 @@ from autobot_shared.security.path_validator import (
     SandboxPathError,
     resolve_within_sandbox,
 )
+from autobot_shared.ssot_config import config
 from constants.error_constants import (
     ERR_DIRECTORY_NOT_FOUND,
     ERR_FILE_NOT_FOUND,
@@ -1128,17 +1130,13 @@ async def get_file_stats(request: Request):
 
 # SLM Admin File Browser (Issue #984) ==========================================
 
-_ADMIN_ALLOWED_DIRS = (
-    FLEET_INSTALL_ROOT,
-    "/home/autobot",  # noqa: ssot-path
-    "/var/log/autobot",
-    "/etc/autobot",
-)
-_ADMIN_MAX_READ_BYTES = 1 * 1024 * 1024  # 1 MB cap for inline reads
 
-#: Directory the admin browser opens on when the caller supplies no path.
-#: Referenced through a factory at the endpoint so it never reaches the schema.
-_ADMIN_DEFAULT_BROWSE_DIR = "/home/autobot"  # noqa: ssot-path
+def _admin_roots() -> list[str]:
+    """Browse roots of the SLM admin file browser: the install base and the logs directory (#22149)."""
+    return [str(config.path.base_dir), str(resolve_logs_dir(config.path.logs_dir))]
+
+
+_ADMIN_MAX_READ_BYTES = 1 * 1024 * 1024  # 1 MB cap for inline reads
 
 
 def _validate_admin_path(path: str) -> Path:
@@ -1152,7 +1150,7 @@ def _validate_admin_path(path: str) -> Path:
     # boundary they had hit.
     from autobot_shared.security.path_http import require_contained_path
 
-    return require_contained_path(path, allowed_roots=list(_ADMIN_ALLOWED_DIRS))
+    return require_contained_path(path, allowed_roots=_admin_roots())
 
 
 def _entry_to_file_item(entry: Path) -> dict:
@@ -1179,6 +1177,12 @@ def _entry_to_file_item(entry: Path) -> dict:
         }
 
 
+@router.get("/roots", summary="Browse roots of the SLM admin file browser", response_model=AdminFileRootsResponse)
+async def admin_browse_roots(_: bool = Depends(check_admin_permission)) -> dict:
+    """The directories the admin browser may open; the first is where it starts."""
+    return {"roots": _admin_roots()}
+
+
 @router.get("", summary="List directory for SLM admin file browser", response_model=AdminFileListResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -1186,11 +1190,7 @@ def _entry_to_file_item(entry: Path) -> dict:
     error_code_prefix="FILES",
 )
 async def admin_list_directory(
-    # #13572: default_factory keeps this out of the published OpenAPI schema.
-    # As a plain default it was dumped into the contract and shipped in the
-    # committed frontend types, disclosing the service account's home directory
-    # to every API consumer. Runtime behaviour is unchanged.
-    path: str = Query(default_factory=lambda: _ADMIN_DEFAULT_BROWSE_DIR),
+    path: str = Query(..., min_length=1),
     _: bool = Depends(check_admin_permission),
 ) -> dict:
     """List directory contents at an absolute path.

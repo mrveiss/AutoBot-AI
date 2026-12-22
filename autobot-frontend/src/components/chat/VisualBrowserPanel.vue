@@ -23,6 +23,7 @@ import type { AutomationOpportunity } from '@/types/visionMultimodal'
 import { createLogger } from '@/utils/debugUtils'
 import { normalizeUrl } from '@/utils/urlUtils'
 import Icon from '@/components/ui/Icon.vue'
+import { BROWSER_DEFAULT_URL, BROWSER_VIEWPORT_WIDTH, BROWSER_VIEWPORT_HEIGHT } from '@/config/browser-panel'
 
 const { t } = useI18n()
 const logger = createLogger('VisualBrowserPanel')
@@ -37,14 +38,13 @@ const props = defineProps<{ sessionId?: string | null }>()
 
 const loading = ref(false)
 const error = ref<string | null>(null)
-const url = ref('https://www.google.com')
+const url = ref(BROWSER_DEFAULT_URL)
 const screenshot = ref<string | null>(null)
 const currentUrl = ref<string | null>(null)
 const pageTitle = ref<string | null>(null)
 const isConnected = ref(false)
 const statusChecked = ref(false)
-const viewportWidth = ref(1280)
-const viewportHeight = ref(720)
+const [viewportWidth, viewportHeight] = [ref(BROWSER_VIEWPORT_WIDTH), ref(BROWSER_VIEWPORT_HEIGHT)]
 
 // GUI Automation panel state (#1242)
 const showAutomation = ref(false)

@@ -25,11 +25,13 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
+import { useI18n } from 'vue-i18n'
 import { createLogger } from '@/utils/debugUtils'
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { useWebSocket } from '@/composables/useWebSocket'
 
+const { t } = useI18n()
 const logger = createLogger('SSHTerminal')
 
 // Props
@@ -94,8 +96,8 @@ const { send: wsSend, connect: wsConnect, disconnect: wsDisconnect, isConnected:
   },
   onError: () => {
     connectionState.value = 'error'
-    errorMessage.value = 'Connection error'
-    emit('error', 'Connection error')
+    errorMessage.value = t('terminal.connectionError')
+    emit('error', t('terminal.connectionError'))
   },
   onClose: (event, info) => {
     logger.info('SSH WebSocket closed:', { code: event.code, reason: event.reason })
