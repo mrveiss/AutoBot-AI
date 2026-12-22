@@ -24,23 +24,74 @@ _HELPER = "repo_root_bootstrap.py"
 _USERS = ("deployment_registry.py", "deployment_rollback.py", "secrets_manager.py")
 
 
+# Directories from this directory up to the repo root: ``Path(__file__).parents[3]`` / four ``.parent``.
+_ROOT_DEPTH = 4
+
+
+def _climb(node: ast.AST) -> int:
+    """How many directories *node* (an expression over ``__file__``) climbs: ``parents[k]`` is k+1, each ``.parent`` 1."""
+    depth = sum(isinstance(n, ast.Attribute) and n.attr == "parent" for n in ast.walk(node))
+    for n in ast.walk(node):
+        if isinstance(n, ast.Subscript) and ast.unparse(n.value).endswith(".parents"):
+            index = n.slice
+            depth = max(
+                depth, index.value + 1 if isinstance(index, ast.Constant) and isinstance(index.value, int) else 0
+            )
+    return depth
+
+
 def _own_root_bootstraps(source: str) -> list[int]:
-    """Lines of a module-level ``_REPO_ROOT`` / ``REPO_ROOT`` assignment that climbs from ``__file__``."""
+    """Lines of a private repo-root bootstrap: a module-level ``_REPO_ROOT`` / ``REPO_ROOT`` assignment that
+    climbs from ``__file__``, or a ``sys.path.insert/append`` whose argument climbs from ``__file__`` to the repo
+    root (directly, or through any module-level name assigned from it, e.g. ``ROOT = Path(__file__)...``). A
+    shallower climb (a script's own or sibling directory) is not a repo-root bootstrap."""
+    tree = ast.parse(source)
+    deep = {}  # name -> assigned a __file__ climb of repo-root depth
     hits = []
-    for node in ast.parse(source).body:
-        if isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id in ("_REPO_ROOT", "REPO_ROOT") for t in node.targets
-        ):
-            if "__file__" in ast.unparse(node.value):
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and "__file__" in ast.unparse(node.value):
+            names = {t.id for t in node.targets if isinstance(t, ast.Name)}
+            deep.update({name: _climb(node.value) >= _ROOT_DEPTH for name in names})
+            if names & {"_REPO_ROOT", "REPO_ROOT"}:
                 hits.append(node.lineno)
-    return hits
+
+    def reaches_root(arg: ast.AST) -> bool:
+        if "__file__" in ast.unparse(arg) and _climb(arg) >= _ROOT_DEPTH:
+            return True
+        return any(isinstance(n, ast.Name) and deep.get(n.id) for n in ast.walk(arg))
+
+    for call in ast.walk(tree):
+        if (
+            isinstance(call, ast.Call)
+            and ast.unparse(call.func) in ("sys.path.insert", "sys.path.append")
+            and any(reaches_root(arg) for arg in call.args)
+            and call.lineno not in hits
+        ):
+            hits.append(call.lineno)
+    return sorted(hits)
 
 
-# Scripts that still carry their own copy: only what an open PR owns (one file, one PR), so it
-# cannot be converted here. Shrink-only: convert it and delete its line; a new name is refused.
-_FROZEN_COPIES = frozenset({"validation_dashboard_generator.py"})
+# Scripts that still carry their own copy: what an open PR owns (one file, one PR) or what the
+# sys.path-insert detector found after it was widened (#22566 tracks converting them). Shrink-only: convert it and delete its line; a new name is refused.
+_FROZEN_COPIES = frozenset(
+    {
+        "export_service_keys.py",
+        "gen_frontend_types.py",
+        "generate_service_keys.py",
+        "validation_dashboard_generator.py",
+        "verify-service-auth.py",
+    }
+)
 # What this file may declare when it is introduced (no base copy to compare with): at most this set.
-_INTRODUCTION_SET = frozenset({"validation_dashboard_generator.py"})
+_INTRODUCTION_SET = frozenset(
+    {
+        "export_service_keys.py",
+        "gen_frontend_types.py",
+        "generate_service_keys.py",
+        "validation_dashboard_generator.py",
+        "verify-service-auth.py",
+    }
+)
 
 
 def test_helper_puts_the_repo_root_on_sys_path_idempotently():
@@ -129,3 +180,26 @@ def test_add_backend_to_path_is_idempotent(monkeypatch):
     before = list(sys.path)
     helper.add_backend_to_path(ahead_of_root=True)
     assert sys.path == before
+
+
+@pytest.mark.parametrize(
+    "planted, lines",
+    [
+        (
+            "import sys\nfrom pathlib import Path\nROOT = Path(__file__).resolve().parents[3]\nsys.path.insert(0, str(ROOT))\n",
+            [4],
+        ),
+        ("import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).parents[3]))\n", [3]),
+        ("import sys\nfrom pathlib import Path\nHERE = Path(__file__).parent\nsys.path.append(str(HERE))\n", []),
+        (
+            "import sys\nfrom pathlib import Path\nsys.path.append(str(Path(__file__).parent.parent.parent.parent))\n",
+            [3],
+        ),
+        (
+            "import sys\nfrom pathlib import Path\nHERE = Path(__file__).parent\nsys.path.insert(0, '/opt/x')\nprint(HERE)\n",
+            [],
+        ),
+    ],
+)
+def test_the_guard_detects_other_private_bootstrap_shapes(planted, lines):
+    assert _own_root_bootstraps(planted) == lines
