@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from autobot_shared.api_routing.route_order import RouteOrder, slm_routes
+from repo_tests._route_order import RouteOrder, slm_routes
 
 _ROUTER = (
     "from fastapi import APIRouter\n\n"

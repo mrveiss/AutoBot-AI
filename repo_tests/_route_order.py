@@ -37,7 +37,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from autobot_shared.api_routing import route_order_scope as reads
+from repo_tests import _route_order_scope as reads
+
 from autobot_shared.testfile_names import is_test_filename
 
 __all__ = ["OrderedRoute", "RouteOrder", "shadowed_literals"]

@@ -9,7 +9,7 @@ Starlette tries routes in registration order and the first FULL match wins. A ``
 the anonymous embed widget got the authenticated chat handler (401), the plugin audit panel got "plugin
 'audit' not found", the SLM node conflicts list got "node not found". Per-router tests mount one router and
 cannot see it; this reads the REAL registration order of both apps from source
-(``autobot_shared/api_routing/route_order.py``) and asks Starlette's own compiled path regex.
+(``repo_tests/_route_order.py``) and asks Starlette's own compiled path regex.
 
 Two checks:
 
@@ -33,15 +33,14 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
-from starlette.routing import compile_path
-
-from autobot_shared.api_routing.route_order import (
+from repo_tests._route_order import (
     OrderedRoute,
     RouteOrder,
     backend_routes,
     shadowed_literals,
     slm_routes,
 )
+from starlette.routing import compile_path
 
 _BACKEND = "autobot-backend"
 _SLM = "autobot-slm-backend"
