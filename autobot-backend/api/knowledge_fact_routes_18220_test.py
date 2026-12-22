@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from api import knowledge_audit as audit
 from api import knowledge_collaboration as collab
 from api import knowledge_ownership as own
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.ownership import KnowledgeOwnership
 
 ALICE = {"user_id": "alice", "role": "user"}
@@ -79,7 +80,7 @@ async def _err(route, kb):
 async def test_a_non_reader_gets_the_response_for_a_missing_fact(route):
     existing = await _err(route, _kb(PRIVATE))
     missing = await _err(route, _kb(None))
-    assert (existing.status_code, existing.detail) == (missing.status_code, missing.detail) == (404, "Fact not found")
+    assert (existing.status_code, existing.detail) == (missing.status_code, missing.detail) == (404, FACT_NOT_FOUND)
 
 
 @pytest.mark.asyncio
@@ -94,7 +95,7 @@ async def test_a_reader_who_is_not_the_owner_keeps_403(route):
 @pytest.mark.parametrize("raw", SHAPES)
 async def test_non_object_metadata_is_the_404_never_a_500(route, raw):
     err = await _err(route, _kb(raw))
-    assert (err.status_code, err.detail) == (404, "Fact not found")
+    assert (err.status_code, err.detail) == (404, FACT_NOT_FOUND)
 
 
 # --- admin routes (share/unshare on the canonical route, visibility on the ownership one): an admin passes the read check on non-object metadata ---

@@ -28,11 +28,13 @@ vi.mock('@/composables/useConfirmDialog', () => ({
 }))
 vi.mock('@/composables/useBackoffPoller', () => ({ useBackoffPoller: mocks.poller }))
 // The real module pulls in @/i18n (createI18n), which the vue-i18n mock above does not provide.
-vi.mock('@/utils/errorExtract', () => ({
-  extractApiErrorMessage: (err: unknown, fallback: string) =>
-    err instanceof Error ? err.message : fallback,
-}))
+// The #23023 contract: an HttpError shows its backend detail or the fallback, never its `HTTP <status>` log text.
+vi.mock('@/utils/errorExtract', async () => {
+  const { httpErrorText } = await import('@autobot/ui')
+  return { extractApiErrorMessage: (err: unknown, fallback: string) => httpErrorText(err, fallback) }
+})
 
+import { HttpError } from '@autobot/ui'
 import EmbeddingSwitchManager from '../EmbeddingSwitchManager.vue'
 import { BaseSelectMenu } from '@autobot/ui'
 
@@ -168,6 +170,19 @@ describe('EmbeddingSwitchManager', () => {
     expect(wrapper.get('[data-testid="switch-error"]').text()).toContain(
       'an embedding-model switch is already running',
     )
+  })
+
+  it('shows the translated fallback, never blank or HTTP log text, for a refusal without a detail (#23023)', async () => {
+    const wrapper = await mountView(status('idle'))
+    wrapper.getComponent(BaseSelectMenu).vm.$emit('update:modelValue', 'model-b')
+    await flushPromises()
+    mocks.confirm.mockResolvedValue(true)
+    mocks.callRaw.mockRejectedValueOnce(new HttpError(500, 'Internal Server Error'))
+    await buttonByKey(wrapper, 'knowledge.embeddingSwitch.start')!.trigger('click')
+    await flushPromises()
+    const shown = wrapper.get('[data-testid="switch-error"]').text()
+    expect(shown).toContain('knowledge.embeddingSwitch.actionFailed')
+    expect(shown).not.toContain('HTTP 500')
   })
 
   it('hides cancel when idle and cancels while a switch is active', async () => {

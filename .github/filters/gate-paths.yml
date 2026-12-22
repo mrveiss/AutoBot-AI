@@ -197,6 +197,8 @@ security_scope:
   - 'autobot_shared/pyproject.toml'
   - '**/package*.json'
   - '.secrets.baseline'  # #17067: a baseline-only PR must trigger the whole-tree secret scan too
+  - 'pipeline-scripts/npm_audit_gate.py'  # the npm audit scan reads these two
+  - 'pipeline-scripts/npm_audit_exceptions.py'
 
 # ci.yml CodeQL gate: one key per language, and the matrix analyses the ones that matched.
 codeql_python:

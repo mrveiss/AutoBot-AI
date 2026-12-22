@@ -2386,7 +2386,7 @@ class TestGetFactByKeyEndpoint:
         assert "if not fact_data:" in source
         # Should raise 404 HTTPException
         assert "status_code=404" in source
-        assert "Fact not found" in source
+        assert "FACT_NOT_FOUND" in source
 
     @pytest.mark.asyncio
     async def test_get_fact_by_key_preserves_metadata_extraction(self):

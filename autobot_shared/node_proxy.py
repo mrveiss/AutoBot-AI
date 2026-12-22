@@ -138,6 +138,17 @@ def verify_tls() -> bool:
     return tls_verify_enabled()
 
 
+def key_headers() -> Dict[str, str]:
+    """The machine caller's credential for the SLM's key-or-session routes: the internal key, or ``{}`` when unset.
+
+    Never an empty header value, so a missing key surfaces as the SLM's 401 and not as a mismatch. The key holds all
+    of an internal caller's powers: read-only scope exists only through which routes admit it (#23533). The service
+    JWT the SLM client mints has no admin claim and is never a session there.
+    """
+    key = internal_api_key()
+    return {INTERNAL_KEY_HEADER: key} if key else {}
+
+
 def internal_headers(content_type: Optional[str] = None) -> Dict[str, str]:
     """Headers for a node call: the internal key, plus a forwarded content type."""
     headers = {INTERNAL_KEY_HEADER: internal_api_key()}

@@ -5,13 +5,14 @@
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 #
-# provision-runner-host.sh — install what a self-hosted CI runner needs (#15310).
+# provision-runner-host.sh — install what a self-hosted CI runner needs (#15310, #23208).
 #
 # Run ON a runner host. Idempotent: every step checks before acting, so a second
 # run reports and changes nothing.
 #
-#   --check    report what is missing and exit non-zero if anything is; changes nothing
-#   --apply    install what is missing
+#   --check          report what is missing and exit non-zero if anything is; changes nothing
+#   --apply          install what is missing
+#   --laptop-power   also cover the laptop power step (lid, idle, sleep targets); opt-in
 #
 # WHY THIS EXISTS
 #
@@ -30,110 +31,84 @@
 #
 # The deadsnakes PPA is deliberate and matches the rest of the platform: it
 # publishes for non-LTS releases, so the runner OS does not have to change.
+#
+# Beyond the interpreter (#23208) it provisions what shard load needs, per runner unit:
+# the systemd drop-in (MemoryMax, MemorySwapMax, OOMPolicy=continue, disk-backed /tmp),
+# the runner .env, the hosted-image packages and the tool-cache Python. The steps live in
+# scripts/lib/runner_provision_*.sh; docs/developer/RUNNER_PROVISIONING.md says why each exists.
 
 set -euo pipefail
 
 PYTHON_VERSION="${RUNNER_PYTHON_VERSION:-3.14}"
 PY_BIN="python${PYTHON_VERSION}"
 MODE=""
+LAPTOP=0
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-case "${1:-}" in
-  --check) MODE=check ;;
-  --apply) MODE=apply ;;
-  -h|--help) sed -n '8,14p' "$0"; exit 0 ;;
-  *) echo "usage: $(basename "$0") {--check|--apply}" >&2; exit 2 ;;
-esac
-
-RED=$'\033[0;31m'; GREEN=$'\033[0;32m'; YELLOW=$'\033[1;33m'; NC=$'\033[0m'
-ok()   { echo "${GREEN}[OK]${NC} $*"; }
-warn() { echo "${YELLOW}[--]${NC} $*"; }
-bad()  { echo "${RED}[!!]${NC} $*"; }
-
-missing=0
-
-# --- the interpreter -------------------------------------------------------
-# Checked by name, not by `python3 --version`: the shared setup action resolves
-# the versioned binary specifically, and a host whose default python3 happens to
-# be 3.14 still fails if `python3.14` is absent from PATH.
-if command -v "$PY_BIN" >/dev/null 2>&1; then
-  ok "$PY_BIN present ($("$PY_BIN" --version 2>&1))"
-else
-  bad "$PY_BIN NOT on PATH — this is what fails CI jobs on this host"
-  missing=1
+for arg in "$@"; do
+  case "$arg" in
+    --check) MODE=check ;;
+    --apply) MODE=apply ;;
+    --laptop-power) LAPTOP=1 ;;
+    -h|--help) sed -n '8,15p' "$0"; exit 0 ;;
+    *) MODE="" ; break ;;
+  esac
+done
+if [ -z "$MODE" ]; then
+  echo "usage: $(basename "$0") {--check|--apply} [--laptop-power]" >&2
+  exit 2
 fi
 
-# `python3.14 -m venv` is a separate package on Debian/Ubuntu and fails at USE
-# time, not install time, so check it by actually creating one.
-#
-# NOT `-m venv --help`: that exits through argparse before `create()` runs, so
-# it proves only that the venv module imports. Debian keeps `venv` in the stdlib
-# while shipping `ensurepip` in python3.x-venv, so a host missing that package
-# answers --help happily and then fails the first real creation with
-# "ensurepip is not available" — a false pass in the one check meant to prevent it.
-if command -v "$PY_BIN" >/dev/null 2>&1; then
-  _probe="$(mktemp -d)"
-  if "$PY_BIN" -m venv "$_probe/v" >/dev/null 2>&1; then
-    ok "$PY_BIN -m venv works (created and removed a throwaway venv)"
-  else
-    bad "$PY_BIN present but creating a venv fails — install python${PYTHON_VERSION}-venv"
-    missing=1
-  fi
-  rm -rf "$_probe"
-fi
+# shellcheck source=scripts/lib/runner_provision_common.sh
+source "$HERE/lib/runner_provision_common.sh"
+# shellcheck source=scripts/lib/runner_provision_python.sh
+source "$HERE/lib/runner_provision_python.sh"
+# shellcheck source=scripts/lib/runner_provision_units.sh
+source "$HERE/lib/runner_provision_units.sh"
+# shellcheck source=scripts/lib/runner_provision_host.sh
+source "$HERE/lib/runner_provision_host.sh"
 
-# NOTE: pip on the host is deliberately NOT checked. setup-python-ci builds a
-# venv from this interpreter and installs into that, so the venv supplies its
-# own pip (via ensurepip) and its own script directory. A host pip would be
-# unused, and installing into it would hit PEP 668's externally-managed guard
-# anyway (#15310).
+SUDO=""
 
+run_checks() {
+  missing=0
+  check_python
+  check_packages
+  check_toolcache_python
+  check_units
+  [ "$LAPTOP" -eq 1 ] && check_laptop_power
+  return 0
+}
+
+run_applies() {
+  apply_python
+  apply_packages
+  apply_toolcache_python || missing=1
+  apply_units
+  [ "$LAPTOP" -eq 1 ] && apply_laptop_power
+  return 0
+}
+
+run_checks
 if [ "$MODE" = check ]; then
-  if [ "$missing" -eq 0 ]; then
-    ok "runner host is provisioned for CI"
-    exit 0
-  fi
+  if [ "$missing" -eq 0 ]; then ok "runner host is provisioned for CI"; exit 0; fi
   warn "re-run with --apply to install the missing pieces"
   exit 1
 fi
 
-# --- apply -----------------------------------------------------------------
-if [ "$missing" -eq 0 ]; then
-  ok "nothing to do"
-  exit 0
-fi
+if [ "$missing" -eq 0 ]; then ok "nothing to do"; exit 0; fi
 
 if [ "$(id -u)" -ne 0 ] && ! command -v sudo >/dev/null 2>&1; then
   bad "need root or sudo to install packages"
   exit 1
 fi
-SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
+[ "$(id -u)" -ne 0 ] && SUDO="sudo"
 
-# Same PPA the rest of the platform uses (install.sh:398). Added only when no
-# deadsnakes source is already configured, so a device-shipped repo is preserved.
-if grep -rqsE "deadsnakes" /etc/apt/sources.list.d/ 2>/dev/null; then
-  ok "deadsnakes PPA already configured"
-else
-  warn "adding deadsnakes PPA"
-  $SUDO add-apt-repository -y ppa:deadsnakes/ppa
-fi
-
-$SUDO apt-get update -qq
-DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -qq \
-  "$PY_BIN" "${PY_BIN}-venv" "${PY_BIN}-dev"
-
-# Bootstrap pip into the interpreter. apt does not provide a python3.14-pip
-# package; ensurepip (from python3.14-venv) is the supported route.
-if ! "$PY_BIN" -m pip --version >/dev/null 2>&1; then
-  warn "bootstrapping pip via ensurepip"
-  "$PY_BIN" -m ensurepip --upgrade || $SUDO "$PY_BIN" -m ensurepip --upgrade
-fi
-
-# Verify by the same tests the check mode uses, rather than trusting apt's exit.
-if command -v "$PY_BIN" >/dev/null 2>&1 \
-   && "$PY_BIN" -m venv --help >/dev/null 2>&1 \
-   && "$PY_BIN" -m pip --version >/dev/null 2>&1; then
-  ok "$PY_BIN installed ($("$PY_BIN" --version 2>&1)), venv and pip work"
-else
-  bad "install completed but $PY_BIN is still not usable — check apt output above"
+run_applies
+# Verify by the same checks --check uses, not by trusting each command's exit status.
+run_checks
+if [ "$missing" -ne 0 ]; then
+  bad "apply completed but the host is still missing pieces — see the lines above"
   exit 1
 fi
+ok "runner host is provisioned for CI"
