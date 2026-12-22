@@ -398,19 +398,23 @@ def bridge_client(monkeypatch):
     import httpx
     from fastapi import FastAPI
 
-    import auth_middleware
+    from tests.conftest import load_real_auth_middleware
 
+    # Under pytest ``auth_middleware`` is a stub that admits everyone; this test needs the real gate (#17343).
+    real = load_real_auth_middleware()
     monkeypatch.setenv("RUN_JWT_SECRET", "x" * 48)
     app = FastAPI()
     app.include_router(router_module.router, prefix="/api/redis")
+    app.dependency_overrides[router_module.get_current_user] = real.get_current_user
     middleware = SimpleNamespace(
         get_user_from_request=lambda request: None,
-        _extract_user_from_run_jwt=lambda request: auth_middleware.AuthenticationMiddleware._extract_user_from_run_jwt(
+        _extract_user_from_run_jwt=lambda request: real.AuthenticationMiddleware._extract_user_from_run_jwt(
             None, request
         ),
+        _extract_user_from_device_jwt=AsyncMock(return_value=None),
     )
+    monkeypatch.setattr(real, "get_auth_middleware", lambda: middleware)
     with (
-        patch.object(auth_middleware, "get_auth_middleware", return_value=middleware),
         patch("services.run_jwt._is_denied", AsyncMock(return_value=False)),
         patch("services.run_jwt.audit_record"),
     ):
