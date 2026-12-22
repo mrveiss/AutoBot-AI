@@ -64,6 +64,9 @@ class _ConfigStub:
     def get_nested(self, key, default=None):
         return default
 
+    def get_nested_loaded(self, key, default=None):
+        return default
+
     def get_redis_config(self):
         """SSOT fallback so redis_client.get_redis_client() survives re-entry (#3491).
 
