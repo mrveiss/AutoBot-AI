@@ -250,3 +250,16 @@ def test_a_live_direct_url_pin_is_clean(guard, tmp_path, monkeypatch):
     monkeypatch.setattr(guard, "EXEMPT", {})
     monkeypatch.setattr(guard, "DIRECT_URL_PINS", {"gone-pkg": "reason"})
     assert _violations(guard, tmp_path, {"a.txt": _URL}, {"gone-pkg"}) == []
+
+
+def test_a_direct_url_that_differs_from_its_siblings_is_a_re_pin(guard, tmp_path, monkeypatch):
+    """#23538 review: any ``git+https`` url was exempt, so one file could move to HEAD while the others kept the pin."""
+    monkeypatch.setattr(guard, "EXEMPT", {})
+    monkeypatch.setattr(guard, "DIRECT_URL_PINS", {"gone-pkg": "reason"})
+    head = "gone-pkg @ git+https://example.invalid/org/gone-pkg@HEAD\n"
+    found = _violations(guard, tmp_path, {"a.txt": _URL, "b.txt": head}, {"gone-pkg"})
+    assert any("b.txt:1" in v and "re-pins" in v for v in found), found
+    other = "gone-pkg @ git+https://example.invalid/org/gone-pkg@" + "b" * 40 + "\n"
+    found = _violations(guard, tmp_path, {"a.txt": _URL, "c.txt": other}, {"gone-pkg"})
+    assert any("a.txt:1" in v for v in found) and any("c.txt:1" in v for v in found), found  # two revisions
+    assert _violations(guard, tmp_path, {"a.txt": _URL, "d.txt": _URL}, {"gone-pkg"}) == []  # contrast: identical

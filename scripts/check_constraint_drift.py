@@ -80,7 +80,9 @@ EXEMPT = {
 }
 # Constrained packages whose requirement files carry a direct URL on purpose: pip rejects a direct URL in a
 # ``-c`` constraints file, so the URL cannot live in constraints/shared.txt (which keeps the compatible range).
-# Only the exact ``pkg @ git+...`` form is allowed; an entry leaves when its release ships, a stale one is an error.
+# Only ``pkg @ git+https://...@<full 40-hex commit>`` is allowed (an immutable revision, never a branch or HEAD), and
+# every declaration of the package must carry the SAME url, so one file cannot move while the others keep the pin.
+# An entry leaves when its release ships, a stale one is an error.
 DIRECT_URL_PINS = {
     "pillow": "upstream fix commit for CVE-2026-137940 until the 13.1.0 release (#23594)",
 }
@@ -222,9 +224,19 @@ def constraint_specs() -> dict[str, str]:
     return specs
 
 
-def _is_direct_url(raw: str) -> bool:
-    """True for a ``pkg @ git+https://...`` requirement line (comment ignored)."""
-    return re.match(r"^\s*[A-Za-z0-9][A-Za-z0-9._-]*\s*@\s*git\+https://\S+\s*(?:#.*)?$", raw) is not None
+_DIRECT_URL = re.compile(r"^\s*[A-Za-z0-9][A-Za-z0-9._-]*\s*@\s*(git\+https://\S+@[0-9a-f]{40})\s*(?:#.*)?$")
+
+
+def _direct_url(raw: str) -> str | None:
+    """The url of a ``pkg @ git+https://...@<commit>`` requirement line (comment ignored), else None."""
+    m = _DIRECT_URL.match(raw)
+    return m.group(1) if m else None
+
+
+def _is_permitted_direct_url(pkg: str, raw: str, sites: list) -> bool:
+    """A pinned-commit direct url that every declaration of *pkg* repeats exactly."""
+    url = _direct_url(raw)
+    return pkg in DIRECT_URL_PINS and url is not None and {_direct_url(r) for _, _, r, _ in sites} == {url}
 
 
 def find_violations(decls, pinned: set[str]) -> list[str]:
@@ -236,7 +248,7 @@ def find_violations(decls, pinned: set[str]) -> list[str]:
             out += [
                 f"{f}:{n}: '{raw}' re-pins a constrained package"
                 for f, n, raw, spec in sites
-                if spec and not (pkg in DIRECT_URL_PINS and _is_direct_url(raw))
+                if spec and not _is_permitted_direct_url(pkg, raw, sites)
             ]
         elif pkg not in EXEMPT and len({f for f, *_ in sites}) >= 2 and any(s for *_, s in sites):
             where = ", ".join(sorted({str(f) for f, *_ in sites}))
@@ -244,7 +256,7 @@ def find_violations(decls, pinned: set[str]) -> list[str]:
                 f"{pkg}: declared in {len({f for f, *_ in sites})} files ({where}) but absent from {CONSTRAINTS}"
             )
     for pkg in sorted(DIRECT_URL_PINS):
-        if not any(_is_direct_url(raw) for _, _, raw, _ in decls.get(pkg, [])):
+        if not any(_direct_url(raw) for _, _, raw, _ in decls.get(pkg, [])):
             out.append(f"{pkg}: stale DIRECT_URL_PINS entry -- no direct URL left; remove it")
     for pkg in sorted(EXEMPT):
         if pkg in pinned or len({f for f, *_ in decls.get(pkg, [])}) < 2:
