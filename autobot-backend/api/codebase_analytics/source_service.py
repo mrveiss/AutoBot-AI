@@ -62,10 +62,10 @@ async def delete_source_and_cleanup(source_id: str, source: CodeSource | None = 
                 await save_source(source)
                 return False
     await _purge_source_index(source_id)
-    await _purge_source_graph(source_id, source.name)
     ok = await delete_source(source_id)
     logger.info("Deleted code source %s (clone+index+record)", source_id)
-    if ok:
+    if ok:  # the graph goes only once the source is confirmed gone: a failed delete keeps a registered source whole
+        await _purge_source_graph(source_id, source.name)
         await _propose_run_record_removal(source_id, source.name)
     return ok
 

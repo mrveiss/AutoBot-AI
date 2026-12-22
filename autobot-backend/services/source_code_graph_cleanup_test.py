@@ -76,6 +76,14 @@ def graph(monkeypatch):
     return store
 
 
+@pytest.fixture(autouse=True)
+def source_gone(monkeypatch):
+    """By default the proposal's source is absent from the registry, as it is after a successful delete."""
+    lookup = AsyncMock(return_value=None)
+    monkeypatch.setattr("api.codebase_analytics.source_storage.get_source", lookup)
+    return lookup
+
+
 @pytest.fixture
 def audit(monkeypatch):
     sink = AsyncMock(return_value=True)
@@ -108,3 +116,24 @@ async def test_a_failed_delete_is_recorded_as_failed_and_raised(graph, audit) ->
     assert len(graph.owner) == 6
     assert audit.await_args.kwargs["result"] == "failed"
     assert "did NOT run" in session.add.call_args.args[0].body
+
+
+async def test_a_source_that_is_still_registered_keeps_its_graph(graph, audit, source_gone) -> None:
+    source_gone.return_value = SimpleNamespace(id="src-a")
+    session = MagicMock(commit=AsyncMock())
+
+    with pytest.raises(RuntimeError, match="did not complete"):
+        await action.execute_source_code_graph_cleanup(_approval("src-a"), session)
+
+    assert len(graph.owner) == 6
+    assert audit.await_args.kwargs["result"] == "failed"
+
+
+async def test_a_failed_registry_lookup_fails_closed(graph, audit, source_gone) -> None:
+    source_gone.side_effect = RuntimeError("redis down")
+    session = MagicMock(commit=AsyncMock())
+
+    with pytest.raises(RuntimeError, match="did not complete"):
+        await action.execute_source_code_graph_cleanup(_approval("src-a"), session)
+
+    assert len(graph.owner) == 6

@@ -106,7 +106,11 @@ async def test_a_proposal_is_created_with_the_agent_context_and_a_bounded_title(
 
 async def test_a_lost_unique_index_race_rolls_back_and_returns_none() -> None:
     db = MagicMock(rollback=AsyncMock())
-    service = SimpleNamespace(create_approval=AsyncMock(side_effect=IntegrityError("insert", {}, Exception("dup"))))
+    service = SimpleNamespace(
+        create_approval=AsyncMock(
+            side_effect=IntegrityError("insert", {}, Exception("UNIQUE constraint failed: approvals"))
+        )
+    )
 
     created = await create_proposal_or_none(
         db, service, requested_by=AGENT, title="t", description="d", context={"action": ACTION}
@@ -127,3 +131,16 @@ async def test_propose_logged_returns_the_result_and_logs_a_failure_at_error(cap
     with caplog.at_level("ERROR"):
         assert await propose_logged(broken(), "things", "items") is None
     assert "things" in caplog.text and "items kept" in caplog.text and "db down" in caplog.text
+
+
+async def test_an_integrity_error_that_is_not_a_unique_violation_propagates() -> None:
+    db = MagicMock(rollback=AsyncMock())
+    failure = IntegrityError("insert", {}, Exception("FOREIGN KEY constraint failed"))
+    service = SimpleNamespace(create_approval=AsyncMock(side_effect=failure))
+
+    with pytest.raises(IntegrityError):
+        await create_proposal_or_none(
+            db, service, requested_by=AGENT, title="t", description="d", context={"action": ACTION}
+        )
+
+    db.rollback.assert_awaited_once()

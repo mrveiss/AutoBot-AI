@@ -94,3 +94,20 @@ def test_the_lock_and_lease_outlive_one_full_call():
 
     assert rs._LOCK_TTL_SECONDS > summarizer_deadline_seconds()
     assert co._COMPACTION_LEASE_TTL_MS >= 2000 * summarizer_deadline_seconds()
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_capability_lookup_is_inside_the_deadline():
+    gateway = MagicMock()
+    gateway.chat = AsyncMock()
+
+    async def stall(*_a, **_kw):
+        await asyncio.sleep(30)
+
+    with patch("chat_history.summarization_prompt.summarizer_deadline_seconds", return_value=0.05):
+        with patch("chat_workflow.reasoning_kwargs.resolve_model_supports_thinking", stall):
+            with pytest.raises(SummarizationFailed, match="timed out"):
+                await ConversationSummarizer(gateway=gateway).summarize_messages(
+                    [{"role": "user", "content": "x"}], "m"
+                )
+    gateway.chat.assert_not_awaited()

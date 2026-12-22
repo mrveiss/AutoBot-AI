@@ -447,7 +447,7 @@ class CodeIndexer:
         # Node ids known to the collection plus everything indexed so far this run; lazily seeded (#13469) so
         # cross-file/cross-run call resolution does not require reprocessing every source file on every run.
         self._known_ids: set[str] | None = None
-        self._pruner = GraphPruner(self._read, self._write, collection, self._source_id)  # #23514
+        self._pruner = GraphPruner(self._read, self._write, collection, self._source_id, self._forget_file)  # #23514
         # #22985: during index_directory, file -> (caller id, edge, first resolution) of its unresolved calls
         self._late_edges: dict[str, list[tuple[str, dict, ResolvedCall]]] | None = None
         self._failed_node_ids: set[str] = set()  # this run's nodes whose store failed: their callers retry
@@ -490,7 +490,8 @@ class CodeIndexer:
         refreshed = extracted.get("shape_unchanged") and await self._refresh_line_ranges(rel_path, extracted, result)
         if not refreshed:
             await self._index_extraction(rel_path, extracted, result)
-            await self._pruner.prune_file(rel_path, extracted, result)  # #23514: records it no longer produces
+            if not (result.failed or result.errors):  # a failed write keeps the old records (#23514)
+                await self._pruner.prune_file(rel_path, extracted, result)
         if result.failed or result.errors:
             self._forget_file(rel_path)  # a file with a failed write is not indexed: the next run retries it (#22435)
         else:

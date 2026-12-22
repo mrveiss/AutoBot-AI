@@ -242,6 +242,18 @@ async def proposed_values(db: "AsyncSession", requested_by: str, action: str, ke
     return {str(c[key]) for c in await standing_contexts(db, requested_by, action) if c.get(key)}
 
 
+_UNIQUE_SQLSTATE = "23505"
+
+
+def _is_unique_violation(exc: IntegrityError) -> bool:
+    """True for a unique-constraint failure: the SQLSTATE on the driver error or its cause, else its wording."""
+    orig = exc.orig
+    for err in (orig, getattr(orig, "__cause__", None)):
+        if getattr(err, "sqlstate", None) == _UNIQUE_SQLSTATE:
+            return True
+    return "unique" in str(orig).lower() or "duplicate key" in str(orig).lower()
+
+
 async def create_proposal_or_none(
     db: "AsyncSession",
     service: "ApprovalGateService",
@@ -264,8 +276,10 @@ async def create_proposal_or_none(
             requested_by_agent=requested_by,
             context=context,
         )
-    except IntegrityError:
+    except IntegrityError as exc:
         await db.rollback()
+        if not _is_unique_violation(exc):
+            raise  # a foreign-key, not-null or check failure is a defect, not "already proposed"
         logger.info("Cleanup proposal %s already pending (raised concurrently)", context.get("action"))
         return None
 

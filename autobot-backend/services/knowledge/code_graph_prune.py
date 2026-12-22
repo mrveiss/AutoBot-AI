@@ -69,8 +69,16 @@ def _log_prune(source_id: str, what: str, counts: dict[str, int]) -> None:
 class GraphPruner:
     """Prunes one source's stale graph records through the indexer's own fenced read and write."""
 
-    def __init__(self, read: Read, write: Write, collection: Any, source_id: str) -> None:
-        self._read, self._write, self._collection, self._source_id = read, write, collection, source_id
+    def __init__(
+        self, read: Read, write: Write, collection: Any, source_id: str, forget: Callable[[str], None] = lambda _p: None
+    ) -> None:
+        self._read, self._write, self._collection, self._source_id, self._forget = (
+            read,
+            write,
+            collection,
+            source_id,
+            forget,
+        )
 
     async def keep_stored_provenance(self, record_id: str, document: str, metadata: dict) -> bool:
         """True when the stored provenance record already has *document* and needs no embedding (#23514)."""
@@ -101,28 +109,36 @@ class GraphPruner:
         The walk that built *live_paths* skips a directory it cannot read, so a path missing from it is only a
         candidate: a record goes only when its file is also absent on disk. An empty walk prunes nothing: an
         unreadable or missing checkout looks the same as a source with no code, and wiping the graph on that
-        evidence is not recoverable without a full re-embed.
+        evidence is not recoverable without a full re-embed. The paths whose records went are passed to the
+        ``forget`` the indexer gave this pruner, so restoring identical bytes re-indexes instead of hash-skipping.
         """
         if not live_paths:
             logger.warning("code graph prune: source %s has no indexable files, keeping its records", self._source_id)
             return
+        removed: set[str] = set()
 
         async def pick(stored: Stored) -> Stored:
             candidates = {m.get("source_path") for _, m in stored if m.get("source_path") not in live_paths}
             missing = await asyncio.to_thread(_missing_on_disk, Path(root_dir), {c for c in candidates if c})
+            removed.update(missing)
             return [(rid, meta) for rid, meta in stored if meta.get("source_path") in missing]
 
-        await self._guarded(result, "the source", None, pick, "deleted files")
+        if await self._guarded(result, "the source", None, pick, "deleted files"):
+            for rel_path in removed:
+                self._forget(rel_path)
 
-    async def _guarded(self, result: Any, label: str, where: dict | None, pick: Callable, what: str) -> None:
+    async def _guarded(self, result: Any, label: str, where: dict | None, pick: Callable, what: str) -> bool:
+        """True when the prune completed."""
         try:
             stored = await _stored_records(self._read, self._source_id, *((where,) if where else ()))
             await self._remove(await pick(stored), what)
+            return True
         except WriteFenced:
             raise
         except Exception as exc:
             logger.warning("code graph prune of %s in source %s failed: %s", label, self._source_id, exc)
             result.errors.append(f"{label}: stale graph records not pruned: {exc}")
+            return False
 
 
 def _missing_on_disk(root: Path, rel_paths: set[str]) -> set[str]:

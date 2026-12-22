@@ -209,21 +209,22 @@ async def summarizer_metadata(model_name: Optional[str]) -> Dict[str, Dict[str, 
     return {"metadata": think} if think else {}
 
 
-async def _chat_within_deadline(get_gateway, prompt, model_name, max_tokens, deadline: float) -> Any:
-    """The gateway response, or ``asyncio.TimeoutError`` at *deadline*."""
+async def _chat_once(get_gateway, prompt, model_name, max_tokens, deadline: float) -> Any:
     gateway = await get_gateway()
     think = await summarizer_metadata(model_name)
-    return await asyncio.wait_for(
-        gateway.chat(
-            messages=[{"role": CategoryDefaults.ROLE_USER, "content": prompt}],
-            temperature=0.3,  # Low temp for consistent summaries
-            timeout=int(deadline),
-            **think,
-            **optional_model_name(model_name),
-            **optional_max_tokens(max_tokens),
-        ),
-        timeout=deadline,
+    return await gateway.chat(
+        messages=[{"role": CategoryDefaults.ROLE_USER, "content": prompt}],
+        temperature=0.3,  # Low temp for consistent summaries
+        timeout=int(deadline),
+        **think,
+        **optional_model_name(model_name),
+        **optional_max_tokens(max_tokens),
     )
+
+
+async def _chat_within_deadline(get_gateway, prompt, model_name, max_tokens, deadline: float) -> Any:
+    """The gateway response, or ``asyncio.TimeoutError`` at *deadline*; it bounds gateway and capability lookups too."""
+    return await asyncio.wait_for(_chat_once(get_gateway, prompt, model_name, max_tokens, deadline), timeout=deadline)
 
 
 async def call_gateway(

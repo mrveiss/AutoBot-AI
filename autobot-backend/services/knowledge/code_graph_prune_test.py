@@ -316,3 +316,34 @@ async def test_a_file_missing_from_the_walk_but_present_on_disk_is_not_pruned(tm
     assert f"{SOURCE}:b.gone" not in store.records
     assert {f"{SOURCE}:a.keep", f"{SOURCE}:orphan", provenance_id(SOURCE)} <= set(store.records)
     assert result.errors == []
+
+
+async def test_a_failed_write_of_the_replacement_keeps_the_renamed_functions_old_record(tmp_path) -> None:
+    store = _Store()
+    root = await _tree(tmp_path, {"a.py": "def old_name():\n    pass\n"})
+    indexer = _indexer(store, tmp_path)
+    await indexer.index_directory(str(root))
+    store.refuse_upsert.add(f"{SOURCE}:a.new_name")
+    await asyncio.to_thread(_write, root, {"a.py": "def new_name():\n    pass\n"})
+
+    result = await indexer.index_file(str(root / "a.py"), str(root))
+
+    assert result.failed == 1
+    assert f"{SOURCE}:a.old_name" in store.records, "a failed rename must not leave the file with neither record"
+
+
+async def test_a_deleted_file_restored_with_identical_bytes_is_indexed_again(tmp_path) -> None:
+    store = _Store()
+    body = "def keep():\n    pass\n"
+    root = await _tree(tmp_path, {"a.py": body, "b.py": "def other():\n    pass\n"})
+    indexer = _indexer(store, tmp_path)
+    await indexer.index_directory(str(root))
+
+    await asyncio.to_thread((root / "a.py").unlink)
+    await indexer.index_directory(str(root))
+    assert f"{SOURCE}:a.keep" not in store.records
+
+    await asyncio.to_thread(_write, root, {"a.py": body})
+    await indexer.index_directory(str(root))
+
+    assert f"{SOURCE}:a.keep" in store.records, "the stale hash must not skip the restored file"

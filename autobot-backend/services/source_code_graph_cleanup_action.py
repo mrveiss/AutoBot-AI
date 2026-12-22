@@ -46,11 +46,23 @@ async def _delete_graph(source_id: str) -> int:
     return await delete_source_graph(await require_code_graph_collection(), source_id, write=fenced_write)
 
 
+class SourceStillRegistered(RuntimeError):
+    """The proposal names a source that still exists: its graph is live, not orphaned."""
+
+
+async def _source_exists(source_id: str) -> bool:
+    from api.codebase_analytics.source_storage import get_source  # noqa: PLC0415
+
+    return await get_source(source_id) is not None
+
+
 async def execute_source_code_graph_cleanup(approval: "Approval", session: "AsyncSession") -> None:
     """Remove the graph an approved gate named, record what happened, and raise when it did not happen."""
     (source_id,) = require_context(approval, "source_id")
     removed, reason = 0, None
     try:
+        if await _source_exists(source_id):  # fail closed: a lookup error raises into the outcome below
+            raise SourceStillRegistered(source_id)
         removed = await _delete_graph(source_id)
     except Exception as exc:
         logger.error("Approved code-graph cleanup of source %s failed: %s", source_id, exc)

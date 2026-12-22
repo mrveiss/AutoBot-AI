@@ -151,6 +151,25 @@ class TestDeletingASourceDeletesItsCodeGraph:
         purge.assert_awaited_once_with("src-3", "z")
 
     @pytest.mark.asyncio
+    async def test_a_failed_source_delete_keeps_the_graph(self, monkeypatch, tmp_path):
+        (tmp_path / "clone-4").mkdir()
+        source = CodeSource(name="z", clone_path=str(tmp_path / "clone-4"))
+        monkeypatch.setattr(source_paths, "CODE_SOURCES_BASE", tmp_path)
+        purge = AsyncMock()
+
+        async def fake_delete_source(_source_id):
+            return False
+
+        monkeypatch.setattr(source_storage, "delete_source", fake_delete_source)
+        monkeypatch.setattr(source_service, "_purge_source_index", AsyncMock())
+        monkeypatch.setattr(source_service, "_purge_source_graph", purge)
+        monkeypatch.setattr(source_service, "_propose_run_record_removal", AsyncMock())
+
+        assert await source_service.delete_source_and_cleanup("src-4", source=source) is False
+
+        purge.assert_not_awaited()
+
+    @pytest.mark.asyncio
     async def test_a_failed_purge_is_logged_at_error_and_proposed_for_removal(self, monkeypatch, caplog):
         import services.source_code_graph_cleanup_proposals as proposals
 
