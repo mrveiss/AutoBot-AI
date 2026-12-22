@@ -85,7 +85,7 @@ from chat_workflow.tool_dispatch_guards import (
     llc_scope_error,
     unknown_tool_error,
 )
-from chat_workflow.tool_permission_gate import caller_identity, permission_denial
+from chat_workflow.tool_permission_gate import caller_identity, dispatch_bridge_call, permission_denial
 from chat_workflow.web_search_results import WEB_SEARCH_MAX_RESULTS as _SEARCH_MAX
 from chat_workflow.web_search_results import (
     cap_entries,
@@ -956,7 +956,7 @@ async def _try_mcp_dispatch(
     tool = dispatcher.find_tool(tool_name)
     if tool is None:
         return None
-    if (held := await enforce_ai_line({**tool_call, "name": tool_name}, ctx, execution_results)) is not None:
+    if (held := await enforce_ai_line(call := {**tool_call, "name": tool_name}, ctx, execution_results)) is not None:
         return held
 
     arguments = tool_call.get("arguments", {})
@@ -972,7 +972,7 @@ async def _try_mcp_dispatch(
         return cancellation_message
 
     try:
-        mcp_result = await dispatcher.dispatch(tool_name, arguments, role=role, **caller_identity(ctx, session_id))
+        mcp_result = await dispatch_bridge_call(dispatcher, tool_name, arguments, role, ctx, session_id, call)
         bridge = mcp_result.get("bridge", "unknown")
         success = mcp_result.get("success", False)
         raw_result = mcp_result.get("result", "")
