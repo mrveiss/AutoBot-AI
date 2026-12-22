@@ -153,14 +153,12 @@
         name: slm_manager
         tasks_from: load_defaults
         public: true
-      become_user: root
 
     - name: Load the postgresql role defaults
       ansible.builtin.include_role:
         name: postgresql
         tasks_from: load_defaults
         public: true
-      become_user: root
 
     - name: Display RBAC setup information
       debug:

@@ -52,6 +52,18 @@ _ROOT_REQS_CP_TIMEOUT_S: float = env_float("AUTOBOT_ROOT_REQS_CP_TIMEOUT_S", 10.
 #: Seconds `alembic upgrade heads` may run before it is abandoned (#11255).
 _ALEMBIC_UPGRADE_TIMEOUT_S: float = env_float("AUTOBOT_ALEMBIC_UPGRADE_TIMEOUT_S", 300.0)
 
+# Timeout (seconds) for `npm ci` (dependency install).  Windows-generated
+# package-lock.json on WSL can be slow; 300 s default matches pip (#11351).
+_NPM_INSTALL_TIMEOUT: float = env_float("AUTOBOT_NPM_INSTALL_TIMEOUT", 300.0)
+
+# Timeout (seconds) for the interpreter-provisioning playbook run and for `pg_dump`; the enforcing
+# `wait_for` and the timeout message read the same constant, so they cannot drift (#18056).
+_PYTHON_PROVISION_TIMEOUT: float = env_float("AUTOBOT_PYTHON_PROVISION_TIMEOUT", 600.0)
+_PG_DUMP_TIMEOUT: float = env_float("AUTOBOT_PG_DUMP_TIMEOUT", 300.0)
+
+# Timeout (seconds) for `npm run <build>` (vite build step) (#11351).
+_NPM_BUILD_TIMEOUT: float = env_float("AUTOBOT_NPM_BUILD_TIMEOUT", 300.0)
+
 
 async def _deploy_constraints_dir(source_root: str, steps: List[str]) -> None:
     """Rsync top-level constraints/ to /opt/autobot/constraints/ before pip (#11322).

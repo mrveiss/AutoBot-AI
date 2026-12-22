@@ -29,6 +29,9 @@ _ACTION = repo_root() / ".github/actions/setup-python-suite/action.yml"
 _NETWORK_CONFIG = repo_root() / "scripts/ci/apt_network_config.sh"
 _STEP = "Install CI system packages (#14550, #13896)"
 _BASH = shutil.which("bash")
+_PILLOW_DEV = (
+    "pkgconf libjpeg-dev zlib1g-dev libwebp-dev libtiff-dev libfreetype-dev liblcms2-dev libopenjp2-7-dev".split()
+)
 
 #: The apt-get stand-in. ``KILL`` lists the unpack calls (1-based) to kill, or
 #: ``all``. ``UPDATE_EXIT`` is what ``update`` returns; ``--download-only`` fetches succeed.
@@ -70,12 +73,18 @@ def _step_script() -> str:
     return scripts[0]
 
 
-def _run(tmp_path: Path, kill: str, update_exit: str = "0") -> Tuple[subprocess.CompletedProcess, List[str], Path]:
+def _run(
+    tmp_path: Path,
+    kill: str,
+    update_exit: str = "0",
+    system_packages: str = "true",
+    present: Tuple[str, ...] = (),
+) -> Tuple[subprocess.CompletedProcess, List[str], Path]:
     """Run the step with only the stand-ins on PATH; return the result, the calls made, and the state dir."""
     bin_dir, state = tmp_path / "bin", tmp_path / "state"
     bin_dir.mkdir()
     state.mkdir()
-    for name, body in _STAND_INS.items():
+    for name, body in {**_STAND_INS, **{tool: "exit 0" for tool in present}}.items():
         stand_in = bin_dir / name
         stand_in.write_text(f"#!{_BASH}\n{body}\n", encoding="utf-8")
         stand_in.chmod(0o755)
@@ -88,6 +97,7 @@ def _run(tmp_path: Path, kill: str, update_exit: str = "0") -> Tuple[subprocess.
             "STATE": str(state),
             "KILL": kill,
             "UPDATE_EXIT": update_exit,
+            "SYSTEM_PACKAGES": system_packages,
             "APT_NETWORK_CONFIG_SCRIPT": str(_NETWORK_CONFIG),
         },
         capture_output=True,
@@ -133,7 +143,8 @@ def test_both_packages_are_downloaded_before_dpkg_unpacks_anything(tmp_path: Pat
     apt = [call for call in calls if call.startswith("apt-get")]
     downloads = [i for i, call in enumerate(apt) if "--download-only" in call]
     assert apt[0].startswith("apt-get update") and max(downloads) < min(_unpacks(apt)), apt
-    assert {apt[i].split()[-1] for i in downloads} == {"ffmpeg", "tesseract-ocr"}
+    fetched = {name for i in downloads for name in apt[i].split() if not name.startswith(("apt-get", "install", "-"))}
+    assert fetched == {"ffmpeg", "tesseract-ocr", *_PILLOW_DEV}, "the pillow headers take the same download-first path"
 
     conf = (state / "apt.conf").read_text(encoding="utf-8")
     assert 'Acquire::Retries "3";' in conf and 'Acquire::http::Timeout "30";' in conf
@@ -147,4 +158,34 @@ def test_a_failing_update_warns_and_the_installs_still_decide(tmp_path: Path) ->
     assert result.returncode == 0, result.stderr
     assert "::warning title=apt update failed (continuing)::update failed 3 times, last exit 100" in result.stderr
     assert "::error" not in result.stderr
-    assert sum(call.startswith("apt-get install") for call in calls) == 4, calls
+    assert sum(call.startswith("apt-get install") for call in calls) == 6, calls
+
+
+def _installed_names(calls: List[str]) -> set:
+    """Package names any apt-get install call (download or unpack) in the recorded calls names."""
+    return {
+        name
+        for call in calls
+        if call.startswith("apt-get install")
+        for name in call.split()
+        if not name.startswith(("apt-get", "install", "-"))
+    }
+
+
+@pytest.mark.parametrize("present", [(), ("ffmpeg", "tesseract")], ids=["tools-absent", "tools-present"])
+def test_system_packages_false_on_hosted_installs_only_the_pillow_headers(tmp_path: Path, present: tuple) -> None:
+    """#23520: the headers are a venv build dependency; the input drops ffmpeg and tesseract, never them."""
+    result, calls, _ = _run(tmp_path, kill="", system_packages="false", present=present)
+
+    assert result.returncode == 0, result.stderr
+    assert _installed_names(calls) == set(_PILLOW_DEV), calls
+    assert "skip (system-packages=false)" not in result.stdout
+
+
+def test_hosted_with_ffmpeg_and_tesseract_present_still_installs_the_pillow_headers(tmp_path: Path) -> None:
+    """The second hole of #23520: the already-present early exit used to skip the headers too."""
+    result, calls, _ = _run(tmp_path, kill="", present=("ffmpeg", "tesseract"))
+
+    assert result.returncode == 0, result.stderr
+    assert "ffmpeg and tesseract already present" in result.stdout
+    assert _installed_names(calls) == set(_PILLOW_DEV), calls

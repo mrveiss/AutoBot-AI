@@ -23,7 +23,7 @@ from typing_extensions import Annotated
 from api._post_sync_plan import ordered_post_sync_plan
 from api._role_procedure_vars import role_procedure_extra_vars
 from models.database import Node, NodeRole, Role, RoleStatus, SyncType
-from services.auth import get_current_user
+from services.auth import get_current_user, get_current_user_or_registry_service
 from services.database import get_db
 from services.role_nodes import RoleNodeHealth, get_role_owners, get_roles_with_nodes_down, with_nodes_down
 from services.role_registry import MULTI_NODE_ROLES, get_role_definitions, list_roles
@@ -169,9 +169,9 @@ async def get_definitions_for_agents() -> List[dict]:
 @router.get("/owners")
 async def get_role_owners_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
-    _: Annotated[dict, Depends(get_current_user)],
+    _: Annotated[dict, Depends(get_current_user_or_registry_service)],
 ) -> dict:
-    """Return role -> node ids, and which roles may hold several (#1389, #19706)."""
+    """Role -> node ids, and which roles may hold several (#1389, #19706); the internal key too (#23533)."""
     return {"owners": await get_role_owners(db), "multi_node_roles": sorted(MULTI_NODE_ROLES)}
 
 

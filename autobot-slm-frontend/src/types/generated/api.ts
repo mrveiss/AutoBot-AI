@@ -19999,7 +19999,9 @@ export interface operations {
                 page?: number;
                 per_page?: number;
             };
-            header?: never;
+            header?: {
+                "X-Internal-API-Key"?: string | null;
+            };
             path: {
                 node_id: string;
             };

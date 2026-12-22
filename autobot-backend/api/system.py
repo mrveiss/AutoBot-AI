@@ -312,7 +312,7 @@ async def get_frontend_config(admin_check: bool = Depends(check_admin_permission
 # #10776: split GET/HEAD into single-method routes with distinct explicit
 # operation_ids. A single api_route carrying both methods makes FastAPI reuse
 # ONE unique_id for both operations, producing a colliding operationId that
-# openapi-typescript emits twice (duplicate identifier → vue-tsc-baseline red).
+# openapi-typescript emits twice (duplicate identifier → the vue-tsc type-check red).
 @router.api_route("/health", methods=["GET"], response_model=ProbeHealthResponse, operation_id="get_system_health")
 @router.api_route("/health", methods=["HEAD"], response_model=ProbeHealthResponse, operation_id="head_system_health")
 @router.api_route(  # Frontend compatibility alias

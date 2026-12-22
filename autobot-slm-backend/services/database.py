@@ -17,6 +17,7 @@ from typing import AsyncGenerator
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from autobot_shared.audit_chain_writer import require_chain_key
+from autobot_shared.env_utils import env_registered
 from autobot_shared.ssot_config import config as config_ssot
 from config import settings
 from models.auth_revocation import PasswordEpoch, RevokedToken
@@ -36,6 +37,9 @@ _EXTRA_MODELS = (  # revocation #18663; vault #22630; pending backend copy delet
     PendingBackendCopyDelete,
     BackendCopyTombstone,  # #23199
 )
+
+# #10491/#23391: the one registered driver bound the shared engine uses (AUTOBOT_DB_DRIVER_TIMEOUT_SECONDS).
+_DRIVER_TIMEOUT_SECONDS = env_registered("AUTOBOT_DB_DRIVER_TIMEOUT_SECONDS", positive_finite=True)
 
 # SSOT-derived seed defaults — env vars match PortConfig/VMConfig aliases
 _BACKEND_HOST = config_ssot.vm.main
@@ -81,8 +85,8 @@ class DatabaseService:
             pool_pre_ping=True,  # Verify connections before use
             # #10491: command_timeout bounds the pre_ping SELECT 1 so a silently
             # dropped (WSL idle) connection fails fast instead of hanging ~30s on
-            # the dead socket. timeout=10 only covers new connects, not queries.
-            connect_args={"timeout": 10, "command_timeout": 10},
+            # the dead socket. timeout only covers new connects, not queries.
+            connect_args={"timeout": _DRIVER_TIMEOUT_SECONDS, "command_timeout": _DRIVER_TIMEOUT_SECONDS},
         )
 
         self.session_factory = async_sessionmaker(
