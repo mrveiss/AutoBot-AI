@@ -86,6 +86,14 @@ def test_tls_verification_is_on_by_default(monkeypatch) -> None:
     assert node_proxy.verify_tls() is True, "TLS verification ships OFF — the #14653 inversion is back"
 
 
+def test_key_headers_send_the_key_only_when_configured(monkeypatch) -> None:
+    """#23533: the one reader the SLM client and the VNC registry share; never an empty header value."""
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "k")
+    assert node_proxy.key_headers() == {"X-Internal-API-Key": "k"}
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "")
+    assert node_proxy.key_headers() == {}
+
+
 @pytest.mark.parametrize("value,expected", [("true", False), ("TRUE", False), ("false", True), ("", True)])
 def test_only_the_documented_opt_out_disables_verification(monkeypatch, value: str, expected: bool) -> None:
     monkeypatch.setenv("AUTOBOT_SKIP_TLS_VERIFY", value)

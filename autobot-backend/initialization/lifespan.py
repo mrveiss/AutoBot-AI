@@ -555,23 +555,9 @@ async def _init_transcriber_db(app: FastAPI) -> None:
     if not enabled:
         logger.info("Transcriber DB init skipped (TRANSCRIBER_ENABLED != true)")
         return
-    try:
-        from transcriber.database import Database
-        from transcriber.upload_security import get_upload_base_dir, transcriber_data_dir, transcriber_db_path
+    from transcriber.store_startup import init_transcriber_store
 
-        data_dir = transcriber_data_dir()
-        data_dir.mkdir(parents=True, exist_ok=True)
-        upload_dir = get_upload_base_dir()  # the one the path guard allows (#19823)
-        (data_dir / "processed").mkdir(exist_ok=True)
-        (data_dir / "exports").mkdir(exist_ok=True)
-        db = Database(str(transcriber_db_path()))  # the one file Celery opens too (#23454)
-        await db.connect()
-        app.state.transcriber_db = db
-        app.state.transcriber_upload_dir = str(upload_dir)
-        app.state.transcriber_export_dir = str(data_dir / "exports")
-        logger.info("Transcriber DB initialized")
-    except Exception as _tc_err:
-        logger.warning("Transcriber DB init failed (non-critical): %s", _tc_err)
+    await init_transcriber_store(app)  # opens the store, then proposes relocating an old one (#23526)
 
     # Register speech providers (GH#10128 F3). Non-critical — a single bad provider must not abort startup.
     try:

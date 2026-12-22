@@ -393,6 +393,18 @@
           - ninja-build
           - intel-opencl-icd
           - level-zero
+          # autobot-npu-worker/requirements.txt builds pillow from source (#23594, #23538 review): the same
+          # prerequisites as roles/npu-worker's main.yml, installed before the manifest below.
+          - python3-dev
+          - git
+          - pkgconf  # without it pillow's build silently skips libtiff
+          - libjpeg-dev
+          - zlib1g-dev
+          - libwebp-dev
+          - libtiff-dev
+          - libfreetype-dev
+          - liblcms2-dev
+          - libopenjp2-7-dev
         state: present
 
     - name: Install Intel graphics drivers and NPU runtime

@@ -143,7 +143,7 @@ constraint-drift:
   - '**/pyproject.toml'
   - '**/setup.py'
   - 'scripts/check_constraint_drift.py'
-  - 'scripts/check_websockets_cap.py'
+  - 'scripts/check_websockets_floor.py'
   - '.github/workflows/constraint-drift.yml'
 coverage:
   # #22910: the nightly-only workflow lost its push trigger; a stack that touches what it measures (`--cov=`) or the
@@ -233,12 +233,8 @@ frontend-codegen-drift:
   - '.github/workflows/frontend-codegen-drift.yml'
   - 'requirements-ci/framework.txt'
   - 'constraints/shared.txt'
-frontend-typecheck-regression:
-  - 'autobot-frontend/src/**/*.ts'
-  - 'autobot-frontend/src/**/*.vue'
-  - 'autobot-frontend/tsconfig*.json'
-  - 'autobot-frontend/package*.json'
-  - '.github/workflows/frontend-typecheck-regression.yml'
+# #23520: the frontend-typecheck-regression key is gone with its workflow (the same check at zero tolerance is
+# `npm run type-check` in _gate-frontend-test.yml); a key with no workflow file would 404 the fan-out dispatch.
 import-hermeticity-sweep:
   - 'autobot-backend/**'
   - 'autobot-slm-backend/**'
@@ -313,8 +309,14 @@ llm-optimization-real-torch:
   - 'autobot_shared/stream_logging.py'
   - 'autobot_shared/token_count.py'
   - 'autobot_shared/url_safety.py'
-  - 'requirements-ci/monitoring.txt'
+  # #23520: the job runs in the suite environment, so everything that environment is built from triggers it.
+  - 'requirements-ci.txt'
+  - 'requirements-ci/**'
+  - 'requirements-ci-test.txt'
   - 'constraints/shared.txt'
+  - '.python-version'
+  - '.github/actions/setup-python-suite/**'
+  - 'scripts/ci/host_venv_cache.sh'
   - '.github/workflows/llm-optimization-real-torch.yml'
 marker-tests:
   - '.github/workflows/marker-tests.yml'

@@ -71,9 +71,11 @@ async function fetchModels(
   activeModel.value = res.data?.active ?? ''
 }
 
+/** Runs `action` under `busy`; a failure shows its backend detail, else the translated `fallback` (#23023). */
 async function guarded(
   busy: Ref<boolean>,
   error: Ref<string>,
+  fallback: string,
   action: () => Promise<void>,
 ): Promise<void> {
   busy.value = true
@@ -81,7 +83,7 @@ async function guarded(
   try {
     await action()
   } catch (err) {
-    error.value = extractApiErrorMessage(err, '')
+    error.value = extractApiErrorMessage(err, fallback)
   } finally {
     busy.value = false
   }
@@ -93,9 +95,10 @@ function createActions(
   busy: Ref<boolean>,
   error: Ref<string>,
   gen: Generation,
+  fallback: string,
 ) {
   const startSwitch = (model: string) =>
-    guarded(busy, error, async () => {
+    guarded(busy, error, fallback, async () => {
       // The start replies 202, which the typed `call` does not read (JSON 200/201/204 only): callRaw + parse.
       const res = await apiClient.callRaw('post', '/api/embeddings/switch', { body: { model } })
       if (!res.ok) throw await httpErrorFrom(res)
@@ -104,7 +107,7 @@ function createActions(
       applyStatus(status, pollError, payload.data)
     })
   const cancelSwitch = () =>
-    guarded(busy, error, async () => {
+    guarded(busy, error, fallback, async () => {
       const res = await apiClient.call('delete', '/api/embeddings/switch')
       gen.value++
       applyStatus(status, pollError, res.data)
@@ -174,13 +177,14 @@ export function useEmbeddingSwitch() {
   const gen: Generation = { value: 0 }
   const poll = createPollFn(status, pollError, gen, t('knowledge.embeddingSwitch.pollFailed'))
   const poller = useBackoffPoller({ fn: poll, baseInterval: POLL_INTERVAL_MS })
-  const refreshModels = () => guarded(busy, error, () => fetchModels(models, activeModel))
+  const failed = t('knowledge.embeddingSwitch.actionFailed')
+  const refreshModels = () => guarded(busy, error, failed, () => fetchModels(models, activeModel))
   watchSwitch(derived, poller, pollError, gen, refreshModels)
   const load = () =>
-    guarded(busy, error, async () => {
+    guarded(busy, error, failed, async () => {
       await Promise.all([fetchStatus(status, pollError, gen), fetchModels(models, activeModel)])
     })
   onMounted(load)
-  const actions = createActions(status, pollError, busy, error, gen)
+  const actions = createActions(status, pollError, busy, error, gen, failed)
   return { status, models, activeModel, error, pollError, busy, ...derived, ...actions, load }
 }
