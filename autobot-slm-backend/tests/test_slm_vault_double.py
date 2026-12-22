@@ -29,6 +29,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from autobot_shared.testkit.module_loader import load_module_from_path
 from testkit.fake_async_session import FakeAsyncSession
 
 _BACKEND = Path(__file__).resolve().parents[1]
@@ -137,13 +138,6 @@ def _real_copy_id_or_none():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return lambda raw, *, label: module.parse_copy_id(raw, label=label)
-
-
-def _load_module():
-    spec = importlib.util.spec_from_file_location("services.slm_vault", _BACKEND / "services" / "slm_vault.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _load_rotation(monkeypatch, double: Double) -> None:
@@ -255,7 +249,7 @@ def install(monkeypatch, *consumers) -> Double:
     holder: list = [None]
     _make_packages_importable(monkeypatch)
     _stub_dependencies(monkeypatch, holder)
-    module = _load_module()
+    module = load_module_from_path("services.slm_vault", _BACKEND / "services" / "slm_vault.py", register=False)
     double = holder[0] = Double(module)
     _patch_rows(monkeypatch, double)
     monkeypatch.setitem(sys.modules, "services.slm_vault", module)

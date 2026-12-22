@@ -4,6 +4,7 @@ import type { ApiResponse, RequestOptions } from '@/types/models'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { describeFailedResponse, extractErrorMessage, isRequestTimeout } from '@/utils/errorExtract'
 import { getApiBase, getBackendUrl } from '@/config/ssot-config'
+import i18n from '@/i18n'
 
 // Note: Window.rum type is defined in @/utils/RumAgent.ts
 
@@ -212,7 +213,7 @@ export class ApiRepository {
         throw timeoutError
       }
 
-      const errMsg = extractErrorMessage(error, 'Unknown error')
+      const errMsg = extractErrorMessage(error, i18n.global.t('common.unknownError'))
       if (errMsg === 'Failed to fetch') {
         const networkError = new Error(`Network error: Cannot connect to ${this.baseUrl}`)
         this.trackApiCall(method, endpoint, startTime, endTime, 'network_error', networkError)
@@ -312,7 +313,7 @@ export class ApiRepository {
     } catch (error: unknown) {
       return {
         connected: false,
-        message: `Connection failed: ${extractErrorMessage(error, 'Unknown error')}`
+        message: `Connection failed: ${extractErrorMessage(error, i18n.global.t('common.unknownError'))}`
       }
     }
   }

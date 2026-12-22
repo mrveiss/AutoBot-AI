@@ -18,11 +18,12 @@ indistinguishable from the other five, which is exactly what #13677's
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 from pathlib import Path
 
 import pytest
+
+from autobot_shared.testkit.module_loader import load_module_from_path
 
 # Deliberately NOT co-located with the plugin: collecting a test from under
 # `plugins/` puts a real `plugins` module into sys.modules, which is precisely
@@ -31,18 +32,9 @@ import pytest
 _MAIN = Path(__file__).resolve().parents[2] / "plugins" / "core-plugins" / "logger-plugin" / "main.py"
 
 
-def _load_module():
-    """Load the plugin module by path — it is not on sys.path as a package."""
-    spec = importlib.util.spec_from_file_location("logger_plugin_main_13967", _MAIN)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 @pytest.fixture
 def mod():
-    module = _load_module()
+    module = load_module_from_path("logger_plugin_main_13967", _MAIN)
     yield module
     sys.modules.pop("logger_plugin_main_13967", None)
 

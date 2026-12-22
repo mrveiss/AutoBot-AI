@@ -1,0 +1,141 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The startup proposer raises one approval for an old store and never twice (#23526, #17038)."""
+
+import pathlib
+import types
+
+import pytest
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import IntegrityError
+
+from services import approval_execution
+from services import transcriber_store_relocation_action as action
+from testkit.fake_async_session import FakeAsyncSession
+from testkit.fake_result import FakeResult
+from transcriber import store_relocation_proposal as proposal
+
+
+def test_importing_the_proposer_registers_the_handler():
+    assert approval_execution.is_registered_action(action.ACTION)
+    assert approval_execution.is_server_only_action(action.ACTION)
+
+
+@pytest.mark.asyncio
+async def test_no_old_store_means_no_proposal(monkeypatch):
+    monkeypatch.setattr(proposal, "pending_relocation", lambda: None)
+    assert await proposal.propose_store_relocation() is None
+
+
+@pytest.mark.asyncio
+async def test_a_pending_gate_is_reused_not_proposed_again(monkeypatch):
+    old, new = pathlib.Path("/old"), pathlib.Path("/new")
+    monkeypatch.setattr(proposal, "pending_relocation", lambda: (old, new))
+    session = FakeAsyncSession(results=[FakeResult([("gate-1", "pending")])])
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
+    created = []
+
+    class _Gate:
+        def __init__(self, _db):
+            pass
+
+        async def create_approval(self, **kwargs):
+            created.append(kwargs)
+            return types.SimpleNamespace(id="new-gate")
+
+    monkeypatch.setattr("services.approval_gate_service.ApprovalGateService", _Gate)
+    assert await proposal.propose_store_relocation() == "gate-1"
+    assert created == []
+    session.results.append(FakeResult([]))
+    assert await proposal.propose_store_relocation() == "new-gate"
+    assert created[0]["context"] == {"action": action.ACTION, "old": "/old", "new": "/new"}
+
+
+def _wire(monkeypatch, session):
+    monkeypatch.setattr(proposal, "pending_relocation", lambda: (pathlib.Path("/old"), pathlib.Path("/new")))
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
+    created = []
+
+    class _Gate:
+        def __init__(self, _db):
+            pass
+
+        async def create_approval(self, **kwargs):
+            created.append(kwargs)
+            return types.SimpleNamespace(id="new-gate")
+
+    monkeypatch.setattr("services.approval_gate_service.ApprovalGateService", _Gate)
+    return created
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_proposal_for_the_same_pair_is_not_raised_again(monkeypatch):
+    session = FakeAsyncSession(results=[FakeResult([("gate-9", "rejected")])])
+    created = _wire(monkeypatch, session)
+    assert await proposal.propose_store_relocation() is None
+    assert created == []
+
+
+@pytest.mark.asyncio
+async def test_the_dedup_query_matches_the_pair_and_both_statuses(monkeypatch):
+    session = FakeAsyncSession(results=[FakeResult([])])
+    _wire(monkeypatch, session)
+    await proposal.propose_store_relocation()
+    sql = str(session.statements[0].compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert "rejected" in sql and "pending" in sql and "/old" in sql and "/new" in sql
+
+
+class _Scope:
+    def __init__(self, session):
+        self._session = session
+
+    async def __aenter__(self):
+        return self._session
+
+    async def __aexit__(self, *_exc):
+        return False
+
+
+@pytest.mark.asyncio
+async def test_a_racing_worker_that_loses_the_unique_index_returns_the_winner(monkeypatch):
+    """CodeRabbit on #23538: the second of two concurrent proposers hits the partial unique index, not a duplicate."""
+    session = FakeAsyncSession(results=[FakeResult([]), FakeResult([("gate-winner", "pending")])])
+    _wire(monkeypatch, session)
+    monkeypatch.setattr("services.approval_gate_service.ApprovalGateService", _Losing)
+    assert await proposal.propose_store_relocation() == "gate-winner"
+    assert session.rollbacks == 1
+
+
+@pytest.mark.asyncio
+async def test_an_integrity_error_with_no_winner_is_raised_not_swallowed(monkeypatch):
+    """With no pending proposal after the rollback, the insert failed for another reason, which must surface."""
+    session = FakeAsyncSession(results=[FakeResult([]), FakeResult([])])
+    _wire(monkeypatch, session)
+    monkeypatch.setattr("services.approval_gate_service.ApprovalGateService", _Losing)
+    with pytest.raises(IntegrityError):
+        await proposal.propose_store_relocation()
+    assert session.rollbacks == 1
+
+
+class _Losing:
+    """An approval gate whose insert always violates a constraint."""
+
+    def __init__(self, _db):
+        pass
+
+    async def create_approval(self, **_kwargs):
+        raise IntegrityError("INSERT", {}, Exception("uq_approvals_pending_transcriber_store_relocate"))
+
+
+def test_the_pair_index_is_in_a_migration_and_its_adoption_marker():
+    from migrations import baseline
+
+    migration = (
+        pathlib.Path(__file__).resolve().parents[1]
+        / "migrations/versions/20261221_135_approvals_pending_transcriber_store_relocate_unique.py"
+    ).read_text(encoding="utf-8")
+    index = "uq_approvals_pending_transcriber_store_relocate"
+    assert index in migration and action.ACTION in migration and "context ->> 'old'" in migration
+    assert ("approvals", index) in baseline.INDEX_MARKERS["20261221_135"]

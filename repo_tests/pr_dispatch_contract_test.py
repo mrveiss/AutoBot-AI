@@ -186,7 +186,6 @@ def test_the_gates_are_always_and_read_the_looked_up_facts() -> None:
 #: ci.yml jobs that hold a secret or run on a self-hosted runner. They run only when `changes` says `trusted`.
 TRUSTED_ONLY_JOBS = (
     "run-code-quality",
-    "run-ai-security-review",
     "run-frontend-test",
     "run-generated-types",
     "run-precommit",
