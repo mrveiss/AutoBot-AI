@@ -179,7 +179,7 @@ export class ChatController {
           return userMessageId // Success, exit retry loop
 
         } catch (error: unknown) {
-          lastError = error instanceof Error ? error : Object.assign(new Error(extractErrorMessage(error, 'Unknown error')), { cause: error }) // cause keeps a non-Error rejection's type
+          lastError = error instanceof Error ? error : Object.assign(new Error(extractErrorMessage(error, i18n.global.t('common.unknownError'))), { cause: error }) // cause keeps a non-Error rejection's type
           logger.warn(`Message send attempt ${attempt}/${this.retryAttempts} failed:`, lastError.message)
           // #23167: another company's chat is closed, never retried, and the send FAILS (the composer restores the draft)
           if (await closeOnCompanyRefusal(error, originSessionId, this.chatStore, () => this.loadChatSessions(true),
@@ -258,7 +258,7 @@ export class ChatController {
       // FIXED: Pass options parameter to preserve attachments and metadata
       return await chatRepository.sendMessage(request.message, request.chatId, request.options)
     } catch (error: unknown) {
-      const errMsg = extractErrorMessage(error, 'Unknown error')
+      const errMsg = extractErrorMessage(error, i18n.global.t('common.unknownError'))
       const errStatus = (error as { status?: number }).status
       // Enhanced error context for debugging
       logger.error(`Chat message send attempt ${attempt} failed:`, {
@@ -298,7 +298,7 @@ export class ChatController {
 
   private getUserFriendlyErrorMessage(error: unknown): string {
     const status = (error as { status?: number }).status
-    const message = extractErrorMessage(error, 'Unknown error')
+    const message = extractErrorMessage(error, i18n.global.t('common.unknownError'))
 
     if (status === 422) {
       return i18n.global.t('chat.errors.invalidFormat')
@@ -593,7 +593,7 @@ export class ChatController {
     } catch (error) {
       // Backend create failed - don't create local session if backend fails
       logger.error('Failed to create chat session on backend:', error)
-      this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.createFailed', { error: extractErrorMessage(error, 'Unknown error') }))
+      this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.createFailed', { error: extractErrorMessage(error, i18n.global.t('common.unknownError')) }))
       throw error
     }
 
@@ -631,7 +631,7 @@ export class ChatController {
     } catch (error: unknown) {
       logger.error('Failed to load chat sessions:', error)
       // Don't throw error, allow app to continue with local sessions
-      this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.loadSessionsFailed', { error: extractErrorMessage(error, 'Unknown error') }))
+      this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.loadSessionsFailed', { error: extractErrorMessage(error, i18n.global.t('common.unknownError')) }))
     }
   }
 
@@ -691,7 +691,7 @@ export class ChatController {
 
     } catch (error: unknown) {
       logger.error('Failed to load messages:', error)
-      this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.loadMessagesFailed', { error: extractErrorMessage(error, 'Unknown error') }))
+      this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.loadMessagesFailed', { error: extractErrorMessage(error, i18n.global.t('common.unknownError')) }))
     }
   }
 
@@ -714,7 +714,7 @@ export class ChatController {
 
     } catch (error: unknown) {
       logger.error('Failed to save chat session:', error)
-      this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.saveFailed', { error: extractErrorMessage(error, 'Unknown error') }))
+      this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.saveFailed', { error: extractErrorMessage(error, i18n.global.t('common.unknownError')) }))
     }
   }
 
@@ -817,7 +817,7 @@ export class ChatController {
     } catch (error: unknown) {
       logger.error('Store deletion failed:', error)
       this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.deleteFailed'))
-      throw new Error(`Failed to delete chat from local storage: ${extractErrorMessage(error, 'Unknown error')}`)
+      throw new Error(`Failed to delete chat from local storage: ${extractErrorMessage(error, i18n.global.t('common.unknownError'))}`)
     }
   }
 
@@ -858,7 +858,7 @@ export class ChatController {
       }
 
     } catch (error: unknown) {
-      this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.resetFailed', { error: extractErrorMessage(error, 'Unknown error') }))
+      this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.resetFailed', { error: extractErrorMessage(error, i18n.global.t('common.unknownError')) }))
       throw error
     }
   }
@@ -891,7 +891,7 @@ export class ChatController {
       logger.debug('All chats cleared successfully')
 
     } catch (error: unknown) {
-      this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.clearFailed', { error: extractErrorMessage(error, 'Unknown error') }))
+      this.getAppStore()?.setGlobalError(i18n.global.t('chat.errors.clearFailed', { error: extractErrorMessage(error, i18n.global.t('common.unknownError')) }))
       throw error
     }
   }

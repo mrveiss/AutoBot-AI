@@ -691,8 +691,9 @@ folder cannot read as a clean 0.
   Three other guards that comment names (`chromadb-bind-launch-sites` 4-2,
   `chromadb-bind-host-override-candidates` 38-15, `dpkg-ansible-registrations` 6-3) do not meet that
   premise and use computed floors.
-  `scripts/repin_reach_floors.py` now UNPINs every
-  literal floor the base can compute (it removes the `floor=` line), so a pin cannot go stale. A new
+  `scripts/repin_reach_floors.py` now UNPINs a
+  literal floor the base can compute once the computed floor reaches the pin (it removes the `floor=` line; a
+  computed floor below the pin keeps the pin, so no floor is lowered, #23582), so a pin cannot go stale. A new
   guard pins `floor=` in its own PR until the next repin workflow run unpins it.
 
 ## Path-filter entries are declared in place, not in a table (#21205)

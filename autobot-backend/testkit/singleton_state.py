@@ -7,6 +7,10 @@
 ``get_feature_flags()`` returns a process-wide ``FeatureFlags`` whose enforcement-mode and
 per-endpoint reads are cached for ``AUTOBOT_FEATURE_FLAG_CACHE_TTL_SECONDS``. Without a reset, a
 value one test stored (or a Redis failure it simulated) is served to the next test for that window.
+
+The KB retrieval-invalidation marker is the same kind of state (#23520): a bump that failed in one
+test leaves ``knowledge.retrieval_invalidation._pending`` set for the whole worker, ``cache_scope``
+then returns ``None`` and every RAG cache tier is skipped for every later test in that process.
 """
 
 from __future__ import annotations
@@ -27,12 +31,23 @@ def _reset_feature_flags() -> None:
     module._feature_flags = None
 
 
+def _reset_retrieval_invalidation() -> None:
+    """Clear the failed-bump marker, its generation and the retry guard. A no-op until a test imports the module."""
+    module = sys.modules.get("knowledge.retrieval_invalidation")
+    if module is None:
+        return
+    module._pending, module._failures = False, 0
+    module._retry_in_flight, module._suppressed = False, 0
+
+
 @pytest.fixture(autouse=True)
 def reset_feature_flags_singleton():
-    """Fresh ``_feature_flags`` singleton and empty cache before and after every test."""
+    """Fresh process-wide singletons (feature flags, retrieval-invalidation marker) before and after every test."""
     _reset_feature_flags()
+    _reset_retrieval_invalidation()
     yield
     _reset_feature_flags()
+    _reset_retrieval_invalidation()
 
 
 @pytest.fixture(autouse=True)

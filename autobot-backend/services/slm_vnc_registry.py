@@ -70,7 +70,6 @@ _pinned_node_id: str | None = None
 PIN_REDIS_KEY = "autobot:vnc:desktop_pin"
 SYSTEM_OF_RECORD = system_of_record("vnc_desktop_pin")
 _ORIGIN_SCHEMES = ("http", "https", "ws", "wss")
-INTERNAL_KEY_HEADER = "X-Internal-API-Key"
 _cache_lock = asyncio.Lock()  # one in-flight registry read; concurrent callers share its result
 
 
@@ -108,13 +107,6 @@ def reset_cache() -> None:
     invalidate_internal_origin_cache()
 
 
-def _registry_headers() -> dict[str, str]:
-    """The machine caller's credential: the SLM's registry routes accept the internal service key, which
-    the general service JWT (no admin claim) must never be widened to replace."""
-    key = node_proxy.internal_api_key()
-    return {INTERNAL_KEY_HEADER: key} if key else {}
-
-
 def _desktop_origins() -> list[str]:
     """Origins of the registered desktop node's noVNC/websockify port: what the proxy and probes call.
 
@@ -146,7 +138,7 @@ async def _request(method: str, path: str, params: dict | None = None) -> dict:
     await assert_egress_policy(url)
     try:
         async with session.request(
-            method, url, params=params, headers=_registry_headers(), allow_redirects=False
+            method, url, params=params, headers=node_proxy.key_headers(), allow_redirects=False
         ) as response:
             response.raise_for_status()
             return await response.json()

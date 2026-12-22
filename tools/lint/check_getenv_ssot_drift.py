@@ -54,7 +54,7 @@ assertions):
   warning threshold, same module. 0 makes ``abs(diff) > threshold`` true for
   almost every allocation. Pre-#7437: 500 / 1.
 - ``chat_timeout``: ``api/chat.py`` reads it unguarded; 0 timed out every
-  chat request immediately. Pre-#7437: 30.
+  chat request immediately. Pre-#7437: 30; now ``TimeoutConfig.llm_long`` (#23503).
 - ``cache_enabled``/``vllm_async_output``/``vllm_prefix_caching``:
   ``config/defaults.py`` guards all three with
   ``X if X is not None else True`` (or the ``"" if ... else True`` string

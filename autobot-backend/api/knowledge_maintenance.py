@@ -22,6 +22,7 @@ from pathlib import Path as PathLib
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request
 
+from api.knowledge_error_mapping import raise_fact_error
 from api.knowledge_lint_chunks import _fetch_all_chunks  # noqa: F401 -- stays importable from here (#16707)
 from api.quarantine_read_audit import audit_admin_quarantine_read, request_actor, request_person
 from api.schemas_knowledge import (
@@ -1405,10 +1406,7 @@ def _handle_update_fact_result(result: dict, fact_id: str) -> dict:
             "message": result.get("message", "Fact updated successfully"),
         }
 
-    error_message = result.get("message", "Unknown error")
-    if "not found" in error_message.lower():
-        raise HTTPException(status_code=404, detail=error_message)
-    raise HTTPException(status_code=500, detail=error_message)
+    raise_fact_error(result.get("message", "Unknown error"))
 
 
 @router.put("/fact/{fact_id}", response_model=UpdateFactResponse)

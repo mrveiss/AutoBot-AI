@@ -16,13 +16,14 @@ Covers:
 - Room/channel metrics
 """
 
-from prometheus_client import Counter, Gauge, Histogram
+import logging
 
-from autobot_shared.logging_manager import get_logger
+from prometheus_client import Counter, Gauge, Histogram
 
 from .base import BaseMetricsRecorder
 
-logger = get_logger(__name__)
+# stdlib logger: get_logger reads config, which reaches backend monitoring and re-enters this package (#23026)
+logger = logging.getLogger(__name__)
 
 # Drop-site namespaces and reasons (#17287). One distinct reason per site so
 # the counter can tell "no drops" from "nobody counted".

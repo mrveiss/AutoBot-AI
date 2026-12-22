@@ -18,7 +18,7 @@ from typing import Any, Dict, List
 from autobot_shared.fact_key_families import FACT_COLLECTIONS_PREFIX
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
-from knowledge.collections import _unapproved
+from knowledge.collection_bulk import _unapproved
 
 logger = get_logger(__name__)
 

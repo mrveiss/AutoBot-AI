@@ -36,6 +36,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_memory,
     env_registry_mesh_reembed,
     env_registry_npu,
+    env_registry_otel,
     env_registry_postgres,
     env_registry_rag,
     env_registry_rate_limit,
@@ -44,6 +45,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_self_model,
     env_registry_slm,
     env_registry_slm_client,
+    env_registry_slm_code_sync,
     env_registry_slm_health,
     env_registry_slm_rollback,
     env_registry_sqlite,
@@ -205,59 +207,6 @@ register_env_var(
         description="Timeout in seconds for knowledge-base HTTP requests.",
         component="kb",
         range=(1, 300),
-    )
-)
-
-# --- otel -------------------------------------------------------------------
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_OTEL_ENABLED",
-        type=bool,
-        default=False,
-        description="Enable OpenTelemetry tracing when truthy.",
-        component="otel",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_OTEL_ENDPOINT",
-        type=str,
-        default=None,
-        description="OTLP collector endpoint URL (e.g. http://otel-collector:4317).",
-        component="otel",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_OTEL_PROTOCOL",
-        type=str,
-        default="grpc",
-        description="OTLP export protocol: 'grpc' or 'http/protobuf'.",
-        component="otel",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_OTEL_SAMPLE_RATE",
-        type=float,
-        default=0.1,
-        description="Fraction of traces to sample (0.0–1.0).",
-        component="otel",
-        range=(0.0, 1.0),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_OTEL_SERVICE_VERSION",
-        type=str,
-        default="",
-        description="Service version tag attached to all OTel spans; unset omits `service.version` (#17821).",
-        component="otel",
     )
 )
 

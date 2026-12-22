@@ -15,7 +15,7 @@ Default behavior:
 
 **Only stop** if: specific issue has unresolved dependencies, architectural decision needed, or pre-flight finds a problem.
 
-**No open-PR cap (#19397):** there is no cap on how many PRs are open — push finished work rather than holding it local-only. Landing throughput is governed by merge trains and the CI slots.
+**Push, never hold (#19397):** push finished work rather than holding it local-only. How many PRs may be open is set by the open-PR throttle and the freeze register ([OWNER_RULES.md](OWNER_RULES.md) rows 38 and 40). Landing throughput is governed by merge trains and the CI slots.
 
 **Domain schema files (resolved #5799):** Parallel batches targeting different domain files can run concurrently without conflicts — see `schemas_terminal.py`, `schemas_analytics.py`, `schemas_agent.py`, `schemas_system.py`, `schemas_workflows.py`, `schemas_code.py`.
 
