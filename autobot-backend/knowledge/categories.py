@@ -30,12 +30,14 @@ from knowledge.category_quarantine import (
     remove_from_category,
     servable_fact_ids,
 )
+from knowledge.category_search import CategorySearchMixin
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.quarantine import drop_quarantined_hashes
 
 logger = get_logger(__name__)
 
 
-class CategoriesMixin:
+class CategoriesMixin(CategorySearchMixin):
     """
     Category management mixin for knowledge base (Issue #411).
 
@@ -560,7 +562,7 @@ class CategoriesMixin:
     async def _validate_fact_and_category(self, fact_id: str, category_id: str) -> tuple[Dict | None, str | None]:
         """Validate fact and category exist (Issue #398: extracted).
 
-        Returns: (category_data, error_message)
+        Returns: (category_data, error_message); a missing fact's message is exactly ``FACT_NOT_FOUND``.
         """
         category = await self._get_category_data(category_id)
         if not category:
@@ -568,7 +570,7 @@ class CategoriesMixin:
 
         fact_exists = await self.redis().exists(f"fact:{fact_id}")
         if not fact_exists:
-            return None, f"Fact not found: {fact_id}"
+            return None, FACT_NOT_FOUND
 
         return category, None
 
@@ -587,6 +589,8 @@ class CategoriesMixin:
         try:
             category, error = await self._validate_fact_and_category(fact_id, category_id)
             if error:
+                if error == FACT_NOT_FOUND:
+                    return {"success": False, "message": error, "fact_id": fact_id}
                 return {"success": False, "message": error}
 
             await self._remove_from_old_category(fact_id, category_id)
@@ -668,98 +672,6 @@ class CategoriesMixin:
         except Exception as e:
             logger.error("Failed to get facts for category '%s': %s", category_id, e)
             return {"success": False, "message": "Category operation failed"}
-
-    def _build_redis_path_pattern(self, path_pattern: str) -> str:
-        """Build Redis SCAN pattern from path pattern (Issue #398: extracted)."""
-        pattern = path_pattern.strip().lower()
-        if pattern.endswith("*"):
-            return f"category:path:{pattern}"
-        return f"category:path:{pattern}*"
-
-    async def _collect_matching_keys(self, redis_pattern: str, max_keys: int) -> List[str]:
-        """Collect Redis keys matching pattern. Issue #620.
-
-        Args:
-            redis_pattern: Redis key pattern to match
-            max_keys: Maximum number of keys to collect
-
-        Returns:
-            List of matching key strings
-        """
-        keys = []
-        async for key in self.redis().scan_iter(match=redis_pattern, count=100):
-            key = key.decode("utf-8") if isinstance(key, bytes) else key
-            keys.append(key)
-            if len(keys) >= max_keys:
-                break
-        return keys
-
-    async def _batch_fetch_category_data(self, category_ids: List[str], limit: int) -> List[Dict[str, Any]]:
-        """Batch fetch and decode category data. Issue #620.
-
-        Args:
-            category_ids: List of category IDs to fetch
-            limit: Maximum number of results
-
-        Returns:
-            List of decoded category data dicts
-        """
-        pipe = self.redis().pipeline()
-        for cat_id in category_ids:
-            pipe.hgetall(f"category:{cat_id}")
-        results = await pipe.execute()
-
-        matching = []
-        for result in results:
-            if result:
-                cat_data = self._decode_category_data(result)
-                if cat_data:
-                    matching.append(cat_data)
-            if len(matching) >= limit:
-                break
-        return matching
-
-    async def _scan_matching_categories(self, redis_pattern: str, limit: int) -> List[Dict[str, Any]]:
-        """Scan Redis for categories matching pattern (Issue #398: extracted)."""
-        keys = await self._collect_matching_keys(redis_pattern, limit * 2)
-        if not keys:
-            return []
-
-        pipe = self.redis().pipeline()
-        for key in keys:
-            pipe.get(key)
-        category_ids = await pipe.execute()
-
-        valid_ids = []
-        for cat_id in category_ids:
-            if cat_id:
-                cat_id = cat_id.decode("utf-8") if isinstance(cat_id, bytes) else cat_id
-                valid_ids.append(cat_id)
-            if len(valid_ids) >= limit:
-                break
-
-        if not valid_ids:
-            return []
-
-        matching = await self._batch_fetch_category_data(valid_ids, limit)
-        matching.sort(key=lambda x: x.get("path", ""))
-        return matching
-
-    def _decode_category_data(self, data: dict) -> Dict[str, Any] | None:
-        """Decode category data from Redis hash (helper for batched operations)."""
-        if not data:
-            return None
-        result = {}
-        for k, v in data.items():
-            key = k.decode("utf-8") if isinstance(k, bytes) else k
-            val = v.decode("utf-8") if isinstance(v, bytes) else v
-            if key in ("fact_count",):
-                try:
-                    val = int(val)
-                except ValueError:
-                    pass
-            result[key] = val
-        return result
 
     async def search_categories_by_path(self, path_pattern: str, limit: int = 50) -> Dict[str, Any]:
         """Search categories by path pattern (Issue #398: refactored)."""
