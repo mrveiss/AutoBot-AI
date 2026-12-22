@@ -103,7 +103,9 @@ def _fake_host(tmp_path: Path, missing: tuple) -> Path:
     return root
 
 
-def _run_apt_step(tmp_path: Path, environment: str, tools: tuple, missing: tuple = ()) -> tuple:
+def _run_apt_step(
+    tmp_path: Path, environment: str, tools: tuple, missing: tuple = (), env: dict | None = None
+) -> tuple:
     """Run the apt step with stand-ins: the named tools exist, apt-get and sudo record any call."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -133,6 +135,7 @@ def _run_apt_step(tmp_path: Path, environment: str, tools: tuple, missing: tuple
             "RUNNER_ENVIRONMENT": environment,
             "APT_FALLBACK_SCRIPT": str(stub_dir / "apt_fallback_mirror.sh"),
             "HOST_INCLUDE_ROOT": str(root),
+            **(env or {}),
         },
         capture_output=True,
         text=True,
@@ -178,12 +181,24 @@ def test_each_pillow_build_preflight_fails_when_its_piece_is_missing(
     assert "apt-get" not in calls and "install_pg_tools" not in calls
 
 
-def test_hosted_keeps_its_own_early_out(tmp_path: Path) -> None:
-    result, calls = _run_apt_step(tmp_path, "github-hosted", ("ffmpeg", "tesseract"))
-    assert result.returncode == 0
-    assert "ffmpeg and tesseract already present" in result.stdout
-    assert "apt cache verdict" not in result.stdout
-    assert "install_pg_tools" not in calls, "hosted images ship PostgreSQL"
+@pytest.mark.parametrize("tools", [_HOST_TOOLS[2:], _HOST_TOOLS], ids=["no-test-tools", "all-tools"])
+def test_self_hosted_system_packages_false_still_preflights_pillow_and_skips_pg_tools(
+    tmp_path: Path, tools: tuple
+) -> None:
+    """#23520: the venv may be built on the host, so the pillow preflight runs; the test tools are not required."""
+    result, calls = _run_apt_step(tmp_path, "self-hosted", (*tools, "python3"), env={"SYSTEM_PACKAGES": "false"})
+    assert result.returncode == 0, result.stderr
+    assert calls == "", "no apt, sudo or pg tools"
+    assert "pillow build preflight passed" in result.stdout
+
+
+def test_self_hosted_system_packages_false_fails_on_a_missing_pillow_header(tmp_path: Path) -> None:
+    result, calls = _run_apt_step(
+        tmp_path, "self-hosted", (*_HOST_TOOLS[2:], "python3"), ("tiff.h",), env={"SYSTEM_PACKAGES": "false"}
+    )
+    assert result.returncode == 1
+    assert "::error title=self-hosted host lacks tiff.h" in result.stderr
+    assert "apt-get" not in calls
 
 
 def _job_steps(job: str) -> list:

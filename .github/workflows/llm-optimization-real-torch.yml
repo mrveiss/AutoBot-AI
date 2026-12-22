@@ -97,6 +97,10 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "$pin" --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
           python -c "import torch; print('torch', torch.__version__)"
+      # #23520: the import closure of autobot-backend/conftest.py (its real-loaded llm_shared modules, autobot_shared.auth,
+      # redis_client and models.*) names fastapi/pydantic/starlette (framework), aiofiles/aiohttp/requests (networking),
+      # prometheus_client (monitoring), bcrypt/jwt (security), redis/sqlalchemy (storage) and yaml (utilities). Each
+      # file is listed whole, so the next module in that closure does not need another edit here.
       - name: Install backend test dependencies
         run: >
           python -m pip install --prefer-binary
@@ -105,6 +109,7 @@ jobs:
           -r requirements-ci/networking.txt
           -r requirements-ci/monitoring.txt
           -r requirements-ci/security.txt
+          -r requirements-ci/storage.txt
           -r requirements-ci-test.txt
       - name: Run the real-torch optimization tests
         run: >

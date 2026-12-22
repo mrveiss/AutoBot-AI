@@ -205,6 +205,9 @@ def test_the_suite_can_skip_the_system_packages() -> None:
     apt = _step(steps, "Install CI system packages (#14550, #13896)")
     assert apt["env"]["SYSTEM_PACKAGES"] == "${{ inputs.system-packages }}"
     assert "SYSTEM_PACKAGES:-true" in apt["run"]
+    # #23520: the input gates the TEST packages only; no exit may precede the pillow header definition.
+    before_pillow = apt["run"].split("readonly PILLOW_DEV_PACKAGES=")[0]
+    assert "exit 0" not in before_pillow and "test_pkgs=false" in before_pillow
 
 
 _APT_KEY_ACTION = ".github/actions/apt-archive-key/action.yml"  # the one computation of the key (#23497)
