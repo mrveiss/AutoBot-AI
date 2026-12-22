@@ -20,12 +20,12 @@ shape through ``_extract_codebase_metrics`` and asserts the real numbers come
 through -- not fallback constants.
 """
 
-import importlib.util
 import re
-import sys
 
 import pytest
 from repo_tests._paths import repo_root
+
+from autobot_shared.testkit.module_loader import load_module_from_path
 
 _REPO_ROOT = repo_root()
 _MODULE_PATH = _REPO_ROOT / "autobot-infrastructure" / "shared" / "scripts" / "run_code_analysis.py"
@@ -36,26 +36,6 @@ _DASHBOARD_PATH = _REPO_ROOT / "autobot-backend" / "code_analysis" / "src" / "co
 _QUALITY_METRICS_KEY_RE = re.compile(r'"([a-z_]+)":\s*qm\.\w+,')
 
 
-def _load_module():
-    """Import run_code_analysis by path -- its directory is not a package."""
-    spec = importlib.util.spec_from_file_location("run_code_analysis_14635", _MODULE_PATH)
-    module = importlib.util.module_from_spec(spec)
-    # The ``sys.modules`` entry exists only so ``exec_module`` can resolve the
-    # script's self-references; it is removed again immediately (#15076). Leaving
-    # it installed trips the session-finish leak guard (#13361), which fails the
-    # run *after* every test passes -- a failure with no failing test in the log.
-    previous = sys.modules.get("run_code_analysis_14635")
-    sys.modules["run_code_analysis_14635"] = module
-    try:
-        spec.loader.exec_module(module)
-        return module
-    finally:
-        if previous is None:
-            sys.modules.pop("run_code_analysis_14635", None)
-        else:
-            sys.modules["run_code_analysis_14635"] = previous
-
-
 def _real_quality_metrics_keys() -> set:
     """The key set the real dashboard's ``quality_metrics`` object carries."""
     source = _DASHBOARD_PATH.read_text(encoding="utf-8")
@@ -63,7 +43,8 @@ def _real_quality_metrics_keys() -> set:
     return set(_QUALITY_METRICS_KEY_RE.findall(block))
 
 
-rca = _load_module()
+# Transient (#15076): a lingering ``sys.modules`` entry trips the session-finish leak guard (#13361).
+rca = load_module_from_path("run_code_analysis_14635", _MODULE_PATH, transient=True)
 
 # A payload shaped exactly like the real ``generate_comprehensive_report``
 # output: scores nested under "quality_metrics", no top-level "complexity" /
