@@ -132,6 +132,7 @@ def test_the_converted_jobs_are_exactly_the_expected_ones() -> None:
         "company-os-workflow-e2e.yml": 1,
         "import-hermeticity-sweep.yml": 1,
         "cache-warm.yml": 1,  # #23497: warms the venv caches from main
+        "llm-optimization-real-torch.yml": 1,  # #23520: real torch comes from the suite env, not a forked install
     }
 
 

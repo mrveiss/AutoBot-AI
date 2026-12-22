@@ -101,7 +101,7 @@ python:
   # coverage_measures_every_tested_root_test.py reads the coverage workflow and codecov's build count (#23520).
   - '.github/workflows/coverage.yml'
   - 'codecov.yml'
-  # real_torch_job_covers_conftest_closure_23520_test.py reads the real-torch job's requirement files (#23520).
+  # real_torch_job_uses_the_suite_env_23520_test.py reads the real-torch job's steps (#23520).
   - '.github/workflows/llm-optimization-real-torch.yml'
   - '.github/actions/setup-python-suite/action.yml'
   - '.github/actions/apt-archive-key/action.yml'  # #23497: ci_download_caches reads the apt key from it

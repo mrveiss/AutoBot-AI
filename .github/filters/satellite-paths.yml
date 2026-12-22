@@ -309,8 +309,14 @@ llm-optimization-real-torch:
   - 'autobot_shared/stream_logging.py'
   - 'autobot_shared/token_count.py'
   - 'autobot_shared/url_safety.py'
-  - 'requirements-ci/monitoring.txt'
+  # #23520: the job runs in the suite environment, so everything that environment is built from triggers it.
+  - 'requirements-ci.txt'
+  - 'requirements-ci/**'
+  - 'requirements-ci-test.txt'
   - 'constraints/shared.txt'
+  - '.python-version'
+  - '.github/actions/setup-python-suite/**'
+  - 'scripts/ci/host_venv_cache.sh'
   - '.github/workflows/llm-optimization-real-torch.yml'
 marker-tests:
   - '.github/workflows/marker-tests.yml'

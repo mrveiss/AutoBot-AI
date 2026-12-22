@@ -86,31 +86,24 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false  # the job runs PR code and needs no authenticated git
-      - uses: actions/setup-python@v7
+      # #23520: the job runs in the suite's own environment, never a hand-picked subset of it. The shared virtualenv
+      # already carries the real CPU torch at the constraints/shared.txt pin (requirements-ci/ai-ml.txt), and
+      # autobot-backend/conftest.py real-loads services whose imports reach the whole requirements-ci set (sklearn
+      # via services/fact_extraction_service.py, bcrypt, sqlalchemy, ...). A per-file install list fell one import
+      # short each run; repo_tests/real_torch_job_uses_the_suite_env_23520_test.py keeps the job on the action.
+      - name: Set up the Python suite environment (cached virtualenv, #22924)
+        uses: ./.github/actions/setup-python-suite
         with:
-          python-version-file: '.python-version'
-      - name: Install CPU torch at the repo's declared pin
+          system-packages: 'false'
+          slm: 'false'
+      - name: Check torch is the real build at the declared pin
         run: |
           # One version, declared once: constraints/shared.txt (#19330).
-          pin="$(grep -m1 -E '^torch==[0-9][^ #]*' constraints/shared.txt | sed -E 's/^(torch==[^ #]+).*/\1/')"
+          pin="$(grep -m1 -E '^torch==[0-9][^ #]*' constraints/shared.txt | sed -E 's/^torch==([^ #]+).*/\1/')"
           test -n "$pin" || { echo "no torch== pin in constraints/shared.txt"; exit 1; }
-          python -m pip install --upgrade pip
-          python -m pip install "$pin" --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
-          python -c "import torch; print('torch', torch.__version__)"
-      # #23520: the import closure of autobot-backend/conftest.py (its real-loaded llm_shared modules, autobot_shared.auth,
-      # redis_client and models.*) names fastapi/pydantic/starlette (framework), aiofiles/aiohttp/requests (networking),
-      # prometheus_client (monitoring), bcrypt/jwt (security), redis/sqlalchemy (storage) and yaml (utilities). Each
-      # file is listed whole, so the next module in that closure does not need another edit here.
-      - name: Install backend test dependencies
-        run: >
-          python -m pip install --prefer-binary
-          -r requirements-ci/framework.txt
-          -r requirements-ci/utilities.txt
-          -r requirements-ci/networking.txt
-          -r requirements-ci/monitoring.txt
-          -r requirements-ci/security.txt
-          -r requirements-ci/storage.txt
-          -r requirements-ci-test.txt
+          got="$(python -c 'import torch; print(torch.__version__)')"
+          echo "torch $got (pin $pin)"
+          case "$got" in "$pin"|"$pin"+*) ;; *) echo "::error::torch $got is not the declared pin $pin"; exit 1 ;; esac
       - name: Run the real-torch optimization tests
         run: >
           python -m pytest
