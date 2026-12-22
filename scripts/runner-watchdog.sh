@@ -105,6 +105,19 @@ fetch_runners() {
 }
 RUNNER_JSON=$(fetch_runners)
 
+# How many Runner.Worker processes run locally. pgrep -c prints the count (0 included) and exits 1 when nothing
+# matched, which is a valid answer, not a failure; only an exit above 1 (bad option, no process table) means the
+# count is unknown, and a restart must not follow from an unknown count (#23538 review).
+count_worker_processes() {
+  local count rc=0
+  count=$(pgrep -c -f "Runner.Worker" 2>/dev/null) || rc=$?
+  if [[ "$rc" -gt 1 ]]; then
+    echo "$LOG_PREFIX ERROR: pgrep failed (exit $rc); the worker count is unknown, not restarting." >&2
+    return 1
+  fi
+  echo "${count:-0}"
+}
+
 DIVERGED=0
 report_divergence "$RUNNER_JSON" || DIVERGED=1
 
@@ -122,7 +135,7 @@ echo "$LOG_PREFIX runner=$RUNNER_NAME status=$RUNNER_STATUS busy=$BUSY"
 
 if [[ "$BUSY" == "true" ]]; then
   # Check whether a job process is actually running locally
-  RUNNER_PID_COUNT=$(pgrep -c -f "Runner.Worker" 2>/dev/null || echo "0")
+  RUNNER_PID_COUNT=$(count_worker_processes) || exit 1
   if [[ "$RUNNER_PID_COUNT" -eq 0 ]]; then
     echo "$LOG_PREFIX GHOST BUSY detected (busy=true, no Runner.Worker process). Restarting service."
     sudo systemctl restart "$SERVICE_NAME"
