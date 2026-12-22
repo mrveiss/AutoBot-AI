@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "api"))
 from _real_orm_import import SLM_ROOT, import_modules_with_real_orm  # noqa: E402
 
 _LOAD_BY_PATH = (
-    "models.blue_green_defaults",
+    "blue_green_defaults",
     "models.schemas_blue_green",
     "models.database",
     "models.schemas",

@@ -9,7 +9,7 @@ from typing import List
 
 from pydantic import BaseModel, Field
 
-from .blue_green_defaults import (
+from blue_green_defaults import (  # top-level: see models/database.py (#16019, #23540)
     DEFAULT_HEALTH_CHECK_INTERVAL,
     DEFAULT_HEALTH_CHECK_TIMEOUT,
     DEFAULT_HEALTH_FAILURE_THRESHOLD,

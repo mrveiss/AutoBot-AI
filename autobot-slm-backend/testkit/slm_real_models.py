@@ -44,8 +44,8 @@ def load_real_model_schemas() -> None:
     # #22030: models/manifest.py (imported by api/nodes.py via services/role_removal_dir.py) imports only pydantic
     # and autobot_shared; real in sys.modules, it resolves even after a test swaps the ``models`` stub.
     # #23171: models/schemas_code_sync.py (imported by api/code_sync.py) imports only pydantic and datetime.
-    # #23540: models/schemas.py re-exports models/schemas_blue_green.py, which imports blue_green_defaults
-    # (no imports) at exec time -- so the defaults load first. Both need only pydantic and datetime.
+    # #23540: models/schemas.py re-exports models/schemas_blue_green.py, which imports the top-level
+    # blue_green_defaults (no imports; on the SLM root path like status_enums). It needs only pydantic and datetime.
     _real = (
         "npu_schemas",
         "gpu_schemas",
@@ -54,9 +54,13 @@ def load_real_model_schemas() -> None:
         "enrollment_skip",
         "manifest",
         "schemas_code_sync",
-        "blue_green_defaults",
         "schemas_blue_green",
     )
+    # The SLM root is not on sys.path here, so the top-level defaults module loads by path first.
+    _bgd_spec = _ss_importlib_util.spec_from_file_location("blue_green_defaults", _SLM_ROOT / "blue_green_defaults.py")
+    _bgd_mod = _ss_importlib_util.module_from_spec(_bgd_spec)
+    sys.modules["blue_green_defaults"] = _bgd_mod
+    _bgd_spec.loader.exec_module(_bgd_mod)
     for _schema in _real:
         _schema_path = _SLM_ROOT / "models" / f"{_schema}.py"
         _schema_spec = _ss_importlib_util.spec_from_file_location(f"models.{_schema}", _schema_path)
