@@ -71,7 +71,7 @@
     "@vue/tsconfig": "^0.9.1",
     "eslint": "^10.14.0",
     "eslint-plugin-vue": "^10.12.1",
-    "jsdom": "^31.3.0",
+    "jsdom": "^30.0.1",
     "openapi-typescript": "^7.13.0",
     "postcss": "^8.5.32",
     "postcss-html": "^2.0.0",
