@@ -18,9 +18,26 @@ import sys
 import pytest
 from repo_tests._paths import repo_root
 from repo_tests._ratchet_base import base_text, literal_in
+from repo_tests._reach import declare
+
+from tools.lint import _parse_cache as parse_cache
 
 _SCRIPTS = repo_root() / "autobot-infrastructure/shared/scripts"
 _HELPER = "repo_root_bootstrap.py"
+
+
+def _discover_scripts(root):
+    """Every infrastructure script this guard sweeps for a private repo-root bootstrap."""
+    return sorted((root / "autobot-infrastructure/shared/scripts").glob("*.py"))
+
+
+#: 89 scripts (the helper included) on 2026-12-22.
+SCRIPTS = declare(
+    "repo-root-bootstrap-scripts",
+    discover=_discover_scripts,
+    floor=89,
+    what="autobot-infrastructure/shared/scripts/*.py swept for a private repo-root bootstrap (#22566)",
+)
 _USERS = ("deployment_registry.py", "deployment_rollback.py", "secrets_manager.py")
 
 
@@ -45,7 +62,7 @@ def _own_root_bootstraps(source: str) -> list[int]:
     climbs from ``__file__``, or a ``sys.path.insert/append`` whose argument climbs from ``__file__`` to the repo
     root (directly, or through any module-level name assigned from it, e.g. ``ROOT = Path(__file__)...``). A
     shallower climb (a script's own or sibling directory) is not a repo-root bootstrap."""
-    tree = ast.parse(source)
+    tree = parse_cache.parse(source)
     deep = {}  # name -> assigned a __file__ climb of repo-root depth
     hits = []
     for node in tree.body:
@@ -115,7 +132,7 @@ def test_scripts_use_the_helper_not_their_own_copy(name):
 def _offenders() -> set[str]:
     return {
         p.name
-        for p in _SCRIPTS.glob("*.py")
+        for p in SCRIPTS.examined(repo_root())
         if p.name != _HELPER and _own_root_bootstraps(p.read_text(encoding="utf-8"))
     }
 
