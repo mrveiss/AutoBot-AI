@@ -24,22 +24,24 @@ import aiofiles
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_relative_path
 from chat_history.file_io import run_in_chat_io_executor
+from chat_history.message_times import parse_message_timestamp
 from chat_history.session_lease import LeaseBudget, SessionLeaseTimeout, session_lease
 
 logger = get_logger(__name__)
 
 
 def _iso_utc(value: Any) -> str | None:
-    """Normalise a stored ISO timestamp to UTC ISO text; None when it is absent or unparseable."""
-    if not isinstance(value, str) or not value.strip():
-        return None
+    """A stored timestamp as UTC ISO text, read by the one convention for stored times; None when unusable.
+
+    ``parse_message_timestamp`` (message_times.py) owns it: ISO text per ``parse_utc_iso``, and the legacy
+    ``%Y-%m-%d %H:%M:%S`` text that ``created_time`` is written in as the server's local time. A value whose
+    UTC conversion leaves the datetime range (``OverflowError``) is unusable, not a failure of the listing.
+    """
     try:
-        parsed = datetime.fromisoformat(value.strip())
-    except ValueError:
+        parsed = parse_message_timestamp(value)
+        return parsed.astimezone(timezone.utc).isoformat() if parsed else None
+    except (OverflowError, ValueError, OSError):
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc).isoformat()
 
 
 def _stored_created_time(chat_data: Dict[str, Any]) -> str | None:

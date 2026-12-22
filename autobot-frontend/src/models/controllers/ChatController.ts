@@ -13,6 +13,7 @@ import { stripBracketTags } from '@/utils/llmProtocolTags'
 import { showAttachmentNotice } from '@/utils/attachmentNotice'
 import { keepUnansweredQuestions } from './stallQuestions'
 import { importLoadedSessions } from './loadedSessions'
+import { adoptCreatedSession } from './createdSession'
 import { currentSurfaceKey } from '@/stores/chatSurfaceSession'
 import { ActiveStreams } from './activeStreams'
 import { StreamThrottle } from './streamThrottle'
@@ -598,11 +599,7 @@ export class ChatController {
     }
 
     // Backend succeeded - now create the local session with the same UUID
-    const localSessionId = this.chatStore.createNewSession(title, sessionId, surface, !isCurrent())
-    if (localSessionId !== sessionId) {
-      // This shouldn't happen since we're passing the sessionId to createNewSession
-      logger.warn(`Session ID mismatch: generated ${sessionId}, store created ${localSessionId}`)
-    }
+    adoptCreatedSession(this.chatStore, title, sessionId, surface, !isCurrent(), metadata)
 
     return sessionId
   }

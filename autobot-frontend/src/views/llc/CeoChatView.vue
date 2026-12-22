@@ -71,11 +71,16 @@ const ceoTitle = (company: string) => i18n.global.t('llc.ceoChat.sessionTitle', 
 // Bumped by every enter and every leave: an enter whose awaits resolve after the visit ended (another company, or
 // /chat) applies nothing, or it would select its chat under the surface now shown.
 let generation = 0
+// Per company, the newest visit's number. A create is superseded only by a newer visit to ITS company (#23189), never
+// by leaving: a one-way departure keeps the late chat as that company's saved one (#23167).
+const latestVisit = new Map<string, number>()
 
 async function enterScope(id: string) {
   if (!id) return
   const mine = ++generation
   const isCurrent = () => mine === generation
+  latestVisit.set(id, mine)
+  const isNewestVisit = () => latestVisit.get(id) === mine
   chatStore.setActiveChatContext({ company_id: id })
   scoped = true
   try {
@@ -87,9 +92,9 @@ async function enterScope(id: string) {
     // #12685: stamp first-class tenancy scoping (company_id/session_kind) on the session, not just the display
     // title — the backend filters GET /api/chat/sessions on these fields so this company's CEO chat does not
     // leak into the operator's general chat list or another company's. The store keeps a late result with the
-    // surface that asked (createNewSession's origin surface); a round trip to this same company is the visit
-    // generation's job (#23189): a superseded create is listed but neither opened nor saved.
-    await controller.createNewSession(ceoTitle(id), { company_id: id, session_kind: 'agent' }, isCurrent)
+    // surface that asked (createNewSession's origin surface); a later visit to this same company supersedes
+    // the create (#23189): it is then listed but neither opened nor saved. Leaving alone does not.
+    await controller.createNewSession(ceoTitle(id), { company_id: id, session_kind: 'agent' }, isNewestVisit)
   } catch (err) {
     logger.error('Failed to open company CEO session', err)
   }
