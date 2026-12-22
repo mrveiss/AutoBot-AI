@@ -33,6 +33,7 @@ from autobot_shared.error_boundaries import error_boundary
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
 from constants.rag_graph_constants import RAG_GRAPH_TRAVERSAL_DEPTH, RAG_RELATION_DEPTH
+from knowledge.fact_delete import FACT_NOT_FOUND
 
 logger = get_logger(__name__)
 
@@ -46,6 +47,10 @@ logger = get_logger(__name__)
 # not the identity/activity names (owns, has_secret, ...) that only make sense
 # between memory-graph entities.
 KB_RELATION_TYPES: Set[str] = set(CORE_RELATION_TYPES)
+
+
+def _missing_fact(fact_id: str, role: str) -> Dict[str, Any]:
+    return {"success": False, "message": FACT_NOT_FOUND, "fact_id": fact_id, "role": role}
 
 
 def relations_by_direction(relations: List[Dict[str, Any]], direction: str) -> List[Dict[str, Any]]:
@@ -110,9 +115,7 @@ class RelationsMixin:
         """Create a relation between two knowledge-base facts."""
         self.ensure_initialized()
 
-        # #13452: accept the legacy "relates_to" spelling and store the
-        # canonical "related_to", so existing API clients keep working while
-        # only one spelling is ever written.
+        # #13452: accept legacy spellings but store only the canonical type.
         relation_type = canonical_relation_type(relation_type)
         if relation_type not in KB_RELATION_TYPES:
             return {
@@ -125,16 +128,13 @@ class RelationsMixin:
             self._fact_exists(target_fact_id),
         )
         if not src_exists:
-            return {
-                "success": False,
-                "message": f"Source fact not found: {source_fact_id}",
-            }
+            return _missing_fact(source_fact_id, "source")
         if not tgt_exists:
-            return {
-                "success": False,
-                "message": f"Target fact not found: {target_fact_id}",
-            }
+            return _missing_fact(target_fact_id, "target")
 
+        return await self._store_fact_relation(source_fact_id, target_fact_id, relation_type, metadata)
+
+    async def _store_fact_relation(self, source_fact_id, target_fact_id, relation_type, metadata):
         ts = int(datetime.now(tz=timezone.utc).timestamp() * 1000)
         out_entry = {
             "to": target_fact_id,
@@ -271,18 +271,24 @@ class RelationsMixin:
         self.ensure_initialized()
 
         if not await self._fact_exists(start_fact_id):
-            return {
-                "success": False,
-                "message": f"Start fact not found: {start_fact_id}",
-            }
+            return _missing_fact(start_fact_id, "start")
 
+        visited, nodes, edges = await self._walk_relations(
+            start_fact_id, max_depth, canonical_relation_filter(relation_types), include_fact_details
+        )
+        return {
+            "success": True,
+            "start_fact_id": start_fact_id,
+            "nodes_visited": len(visited),
+            "nodes": nodes if include_fact_details else [],
+            "edges": edges,
+        }
+
+    async def _walk_relations(self, start_fact_id, max_depth, wanted, include_fact_details):
         visited: set = set()
         queue: list = [(start_fact_id, 0)]
         nodes: list = []
         edges: list = []
-        # #13452: canonicalise the filter once so legacy-spelled stored edges match.
-        wanted = canonical_relation_filter(relation_types)
-
         while queue:
             current_id, depth = queue.pop(0)
             if current_id in visited or depth > max_depth:
@@ -302,23 +308,11 @@ class RelationsMixin:
                 entry = json.loads(entry_bytes)
                 if wanted is not None and canonical_relation_type(entry["type"]) not in wanted:
                     continue
-                edges.append(
-                    {
-                        "from": current_id,
-                        "to": entry["to"],
-                        "type": entry["type"],
-                    }
-                )
+                edges.append({"from": current_id, "to": entry["to"], "type": entry["type"]})
                 if entry["to"] not in visited:
                     queue.append((entry["to"], depth + 1))
 
-        return {
-            "success": True,
-            "start_fact_id": start_fact_id,
-            "nodes_visited": len(visited),
-            "nodes": nodes if include_fact_details else [],
-            "edges": edges,
-        }
+        return visited, nodes, edges
 
     # -- hybrid search ----------------------------------------------------
 
