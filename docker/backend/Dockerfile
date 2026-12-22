@@ -22,7 +22,7 @@ COPY docker/apt/apt-retry /usr/local/bin/apt-retry
 
 # Install build deps
 RUN apt-retry apt-get update && apt-retry apt-get install -y --no-install-recommends \
-    build-essential curl git \
+    build-essential curl git pkgconf \
     libjpeg-dev zlib1g-dev libwebp-dev libtiff-dev libfreetype-dev liblcms2-dev libopenjp2-7-dev \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m pip install --no-cache-dir --upgrade pip setuptools wheel

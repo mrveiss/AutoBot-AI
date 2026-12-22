@@ -91,6 +91,7 @@
       # pillow is built from source (git pin) until its 13.1.0 release (#23594)
       - build-essential
       - git
+      - pkgconf  # without it pillow's build silently skips libtiff
       - libjpeg-dev
       - zlib1g-dev
       - libwebp-dev

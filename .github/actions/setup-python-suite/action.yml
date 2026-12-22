@@ -227,7 +227,7 @@ runs:
         # queue on its dpkg lock). A missing tool is a host defect, named and failed, never silently skipped.
         # #23594: the headers pillow's source build needs for every codec the wheel bundles (jpeg, zlib, webp, tiff,
         # freetype, lcms2, openjpeg); the Debian/Ubuntu -dev names, installed beside ffmpeg and tesseract below.
-        readonly PILLOW_DEV_PACKAGES="libjpeg-dev zlib1g-dev libwebp-dev libtiff-dev libfreetype-dev liblcms2-dev libopenjp2-7-dev"
+        readonly PILLOW_DEV_PACKAGES="pkgconf libjpeg-dev zlib1g-dev libwebp-dev libtiff-dev libfreetype-dev liblcms2-dev libopenjp2-7-dev"
         if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
           for tool in ffmpeg tesseract git gcc; do
             command -v "$tool" >/dev/null 2>&1 && continue
@@ -237,6 +237,22 @@ runs:
           # #23594: pillow is built from its upstream fix commit until 13.1.0 ships, so the host needs the full
           # codec set's headers beside the compiler (a build silently drops any codec whose header is absent).
           # Named and failed here, not 400 lines into a build log.
+          # The build needs the compiler name Python's own build config uses (the triplet-named one build-essential
+          # ships, not just `gcc`), Python.h, and pkg-config (without it the build skips libtiff silently).
+          py_cc="$(python3 -c 'import sysconfig; print(sysconfig.get_config_var("CC").split()[0])')"
+          if ! command -v "$py_cc" >/dev/null 2>&1; then
+            echo "::error title=self-hosted host lacks ${py_cc}::install build-essential on the host; jobs never run apt there" >&2
+            exit 1
+          fi
+          py_include="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["include"])')"
+          if [ ! -e "${py_include}/Python.h" ]; then
+            echo "::error title=self-hosted host lacks Python.h::install the python3 -dev package on the host; jobs never run apt there" >&2
+            exit 1
+          fi
+          if ! command -v pkg-config >/dev/null 2>&1; then
+            echo "::error title=self-hosted host lacks pkg-config::install pkgconf on the host; jobs never run apt there" >&2
+            exit 1
+          fi
           multiarch="$(gcc -dumpmachine)"
           for header in jpeglib.h zlib.h webp/decode.h tiff.h freetype2/ft2build.h lcms2.h; do
             if [ -e "/usr/include/${header}" ] || [ -e "/usr/include/${multiarch}/${header}" ]; then
