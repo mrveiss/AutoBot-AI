@@ -20,6 +20,7 @@ from api.source_scope import source_scoped_prefix
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.redis_utils import decode_redis_value as _decode_redis_value
+from code_analysis.src.anti_pattern_cache import root_report_key
 from constants.ttl_constants import TTL_30_DAYS
 from utils.chroma_paging import METADATA_PAGE_SIZE, iter_collection_pages_sync
 
@@ -27,8 +28,6 @@ logger = get_logger(__name__)
 
 # Redis key prefix; always followed by a source id (see debt_prefix)
 DEBT_PREFIX = "debt:"
-# Anti-pattern results are read per source as well
-ANTIPATTERN_PREFIX = "antipattern:"
 
 
 def get_debt_redis():
@@ -68,18 +67,16 @@ def get_problems_from_chromadb(code_collection, source_id: str) -> List[Dict[str
         return []
 
 
-async def get_antipatterns_from_redis(redis_client, source_id: str) -> List[Dict[str, Any]]:
-    """Get ONE source's anti-patterns from Redis (Issue #315, #22198).
+async def get_antipatterns_from_redis(redis_client, scan_root) -> List[Dict[str, Any]]:
+    """Get the anti-patterns of ONE scan root from the detector's own cache (Issue #315, #22198, #22359).
 
-    #22359: nothing writes `antipattern:source_id:{id}:latest_results`; the analyzer caches under
-    `anti_pattern_analysis` keyed by directory content hash, so this is [] until that issue wires it.
+    The detector publishes every scan under ``root_report_key(<scanned root>)``; reading that key for
+    the source's checkout returns that project's last scan and never another project's.
     """
     if not redis_client:
         return []
     try:
-        key = f"{source_scoped_prefix(ANTIPATTERN_PREFIX, source_id)}latest_results"
-        # Issue #361 - avoid blocking
-        ap_data = await asyncio.to_thread(redis_client.get, key)
+        ap_data = await asyncio.to_thread(redis_client.get, root_report_key(scan_root))
         if not ap_data:
             return []
         if isinstance(ap_data, bytes):

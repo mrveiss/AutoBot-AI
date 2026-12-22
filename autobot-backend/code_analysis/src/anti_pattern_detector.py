@@ -34,6 +34,7 @@ from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.repo_path import to_repo_relative
 from autobot_shared.status_enums import Severity  # #7253: consolidated onto canonical (#6689)
+from code_analysis.src.anti_pattern_cache import ANTI_PATTERN_CACHE_KEY, latest_report_key, root_report_key
 from utils.file_categorization import SKIP_DIRS
 
 # Anti-pattern severity → 0-100 integer score. Kept as a module-level helper
@@ -472,7 +473,7 @@ class AntiPatternDetector:
         # instantiation now works in any context.
 
         # Cache keys
-        self.CACHE_KEY = "anti_pattern_analysis"
+        self.CACHE_KEY = ANTI_PATTERN_CACHE_KEY
         self.CACHE_TTL = 3600  # 1 hour
 
         # Analysis state
@@ -556,7 +557,7 @@ class AntiPatternDetector:
         report = self._generate_report(anti_patterns, analysis_time, runtime_risk)
 
         # Cache results
-        await self._cache_results(report)
+        await self._cache_results(report, root_path)
 
         logger.info(
             f"Anti-pattern analysis complete: {report.total_issues} issues found "
@@ -2311,15 +2312,16 @@ class AntiPatternDetector:
 
         return recommendations
 
-    async def _cache_results(self, report: AntiPatternReport) -> None:
-        """Cache analysis results in Redis"""
+    async def _cache_results(self, report: AntiPatternReport, root_path: str | None = None) -> None:
+        """Cache the report as the latest scan and, when the root is known, as that root's latest (#22359)."""
         if self.redis_client:
             try:
                 import json
 
-                key = f"{self.CACHE_KEY}:latest"
                 value = json.dumps(report.to_dict(), default=str)
-                await self.redis_client.setex(key, self.CACHE_TTL, value)
+                await self.redis_client.setex(latest_report_key(), self.CACHE_TTL, value)
+                if root_path is not None:
+                    await self.redis_client.setex(root_report_key(root_path), self.CACHE_TTL, value)
             except Exception as e:
                 logger.warning(f"Failed to cache results: {e}")
 
@@ -2329,7 +2331,7 @@ class AntiPatternDetector:
             try:
                 import json
 
-                key = f"{self.CACHE_KEY}:latest"
+                key = latest_report_key()
                 data = await self.redis_client.get(key)
                 if data:
                     return json.loads(data)
