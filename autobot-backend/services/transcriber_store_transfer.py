@@ -170,9 +170,24 @@ def _refuse_symlinks(old: Path) -> None:
             raise StoreRelocationRefused(f"the old store holds a symbolic link, which is not copied: {path}")
 
 
+def _refuse_overlap(old: Path, new: Path) -> None:
+    """Refuse a layout where the old store and any directory staging touches contain one another.
+
+    Staging clears its own leftover and the copy writes beside the destination, so a staging or set-aside
+    directory that holds the old store (or sits inside it) would have the old store deleted or copied into itself.
+    Sibling directories, the ordinary relocation, never overlap.
+    """
+    source = old.resolve()
+    for target in (new, store_staging_dir(new), aside_path(new)):
+        resolved = target.resolve()
+        if source == resolved or source in resolved.parents or resolved in source.parents:
+            raise StoreRelocationRefused(f"the old store {old} and {target} overlap; nothing was changed")
+
+
 def _refuse_if_blocked(old: Path, new: Path) -> None:
     if not (old / TRANSCRIBER_DB_NAME).is_file():
         raise StoreRelocationRefused("the old store has no transcriber database")
+    _refuse_overlap(old, new)
     if not destination_is_unused(new):
         raise StoreRelocationRefused(
             "the new location already holds a used transcriber store; it is never overwritten, "

@@ -30,23 +30,51 @@ HOLD_RETRY_SECONDS = float(env("AUTOBOT_TRANSCRIBER_STORE_HOLD_RETRY_SECONDS"))
 _held_fd: int | None = None
 
 
+def _open_lock_fd(store: Path) -> None:
+    """Open this process's lock file NEXT to the store directory (the swap renames the directory)."""
+    global _held_fd
+    if _held_fd is None:
+        store.parent.mkdir(parents=True, exist_ok=True)
+        _held_fd = os.open(store.with_name(store.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+
+
+def _acquire_shared_bounded() -> None:
+    """Take the shared hold without ever blocking: retry until ``HOLD_WAIT_SECONDS`` have passed, then time out.
+
+    The first attempt is immediate. Each retry sleeps at most the time left, so a long retry interval cannot
+    overshoot the deadline, and expiry is checked before every sleep.
+    """
+    deadline = time.monotonic() + HOLD_WAIT_SECONDS
+    while True:
+        try:
+            fcntl.flock(_held_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                logger.warning(
+                    "Timed out after %.1fs waiting for the transcriber store swap to finish", HOLD_WAIT_SECONDS
+                )
+                raise TimeoutError(
+                    f"transcriber store still locked for a swap after {HOLD_WAIT_SECONDS:g}s; not opening the database"
+                ) from None
+            time.sleep(min(HOLD_RETRY_SECONDS, remaining))
+
+
 def claim_store(store: Path) -> bool:
     """Take this process's hold on the store; True only when no other process held it, so a swap is safe.
 
     The backend runs several workers and restarts a dead one itself, so every worker's lifespan reaches the swap. A
     worker holds the lock for as long as it lives (shared after its swap step). Only one that gets it exclusively,
     with every other worker gone, may swap; a replacement worker cannot, because the survivors hold it, and it
-    leaves the staged copy for the next full start. On False the shared hold is already taken, after waiting for a
-    worker that is mid-swap. The lock file sits NEXT to the store directory: the swap renames the directory.
+    leaves the staged copy for the next full start. On False the shared hold is already taken, after waiting a
+    bounded time for a worker that is mid-swap; a swapper that never lets go raises ``TimeoutError`` (#23538).
     """
-    global _held_fd
-    if _held_fd is None:
-        store.parent.mkdir(parents=True, exist_ok=True)
-        _held_fd = os.open(store.with_name(store.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    _open_lock_fd(store)
     try:
         fcntl.flock(_held_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        fcntl.flock(_held_fd, fcntl.LOCK_SH)
+        _acquire_shared_bounded()
         return False
     return True
 
@@ -59,28 +87,12 @@ def hold_store_shared(store: Path) -> None:
     Nothing to hold when an explicit location pins the database outside the data directory. A swapper that never
     lets go raises ``TimeoutError`` after ``HOLD_WAIT_SECONDS`` instead of hanging every caller.
     """
-    global _held_fd
     from transcriber.upload_security import store_location_overridden
 
     if store_location_overridden():
         return  # the database is not under the data directory, so a swap of it cannot move this file
-    if _held_fd is None:
-        store.parent.mkdir(parents=True, exist_ok=True)
-        _held_fd = os.open(store.with_name(store.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
-    deadline = time.monotonic() + HOLD_WAIT_SECONDS
-    while True:
-        try:
-            fcntl.flock(_held_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            return
-        except BlockingIOError:
-            if time.monotonic() >= deadline:
-                logger.warning(
-                    "Timed out after %.1fs waiting for the transcriber store swap to finish", HOLD_WAIT_SECONDS
-                )
-                raise TimeoutError(
-                    f"transcriber store still locked for a swap after {HOLD_WAIT_SECONDS:g}s; not opening the database"
-                ) from None
-            time.sleep(HOLD_RETRY_SECONDS)
+    _open_lock_fd(store)
+    _acquire_shared_bounded()
 
 
 async def _open_store(app) -> None:
@@ -117,12 +129,33 @@ def _apply_staged_relocation() -> bool:
         fcntl.flock(_held_fd, fcntl.LOCK_SH)  # the swap step is over: later workers see the store in use
 
 
+async def _hold_after_failed_swap() -> bool:
+    """After a failed swap step, make sure this process holds the store shared; False means do not open it.
+
+    The database must never be opened without the lifetime shared hold a swapper checks (#23526). A failure that
+    left the hold taken is a no-op here; a timeout means a swapper still has the store, so startup skips it.
+    """
+    from transcriber.upload_security import transcriber_data_dir
+
+    try:
+        await asyncio.to_thread(lambda: hold_store_shared(transcriber_data_dir()))
+    except Exception as _hold_err:
+        logger.error("The transcriber store is not opened: no shared hold could be taken: %s", _hold_err)
+        return False
+    return True
+
+
 async def init_transcriber_store(app) -> None:
     """Apply a staged relocation, open the store, then propose one if an old store is left behind (#23526)."""
     try:
         await asyncio.to_thread(_apply_staged_relocation)
+    except TimeoutError as _busy_err:
+        logger.error("The transcriber store is not opened: a swapper still holds it: %s", _busy_err)
+        return
     except Exception as _swap_err:
         logger.error("Applying the staged transcriber store failed; the store opens as it is: %s", _swap_err)
+        if not await _hold_after_failed_swap():
+            return
     try:
         await _open_store(app)
     except Exception as _tc_err:

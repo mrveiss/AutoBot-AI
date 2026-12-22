@@ -131,3 +131,45 @@ def test_an_explicit_store_location_takes_no_shared_hold(tmp_path, monkeypatch):
     import os
 
     os.close(store_startup._held_fd)
+
+
+@pytest.mark.asyncio
+async def test_a_swapper_that_never_lets_go_stops_the_store_from_opening(monkeypatch):
+    """#23538 review: a timed-out shared hold must not fall back to opening the database without the hold."""
+    order = []
+
+    def _swap():
+        raise TimeoutError("still locked")
+
+    async def _open(_app):
+        order.append("open")
+
+    monkeypatch.setattr(store_startup, "_apply_staged_relocation", _swap)
+    monkeypatch.setattr(store_startup, "_open_store", _open)
+    await store_startup.init_transcriber_store(types.SimpleNamespace())
+    assert order == []  # contrast: test_a_failing_swap_does_not_stop_the_store_from_opening opens it
+
+
+def test_the_claim_waits_a_bounded_time_and_never_sleeps_past_the_deadline(tmp_path, monkeypatch):
+    """#23538 review: claim_store's shared wait was an unbounded LOCK_SH, and a long retry overshot a short wait."""
+    import fcntl
+    import os
+    import time
+
+    store = tmp_path / "transcriber"
+    monkeypatch.setattr(store_startup, "_held_fd", None)
+    monkeypatch.setattr(store_startup, "HOLD_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(store_startup, "HOLD_RETRY_SECONDS", 10.0)
+    swapper = os.open(tmp_path / "transcriber.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(swapper, fcntl.LOCK_EX)
+    try:
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            store_startup.claim_store(store)
+        assert time.monotonic() - started < 2  # a 10s retry sleep would have overshot the 0.2s wait
+        fcntl.flock(swapper, fcntl.LOCK_UN)
+        assert store_startup.claim_store(store) is True  # contrast: free lock is claimed exclusively
+    finally:
+        os.close(swapper)
+        if store_startup._held_fd is not None:
+            os.close(store_startup._held_fd)

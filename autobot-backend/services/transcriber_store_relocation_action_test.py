@@ -323,3 +323,25 @@ def test_a_database_read_failure_is_not_an_empty_store(stores):
     with pytest.raises(sqlite3.DatabaseError, match="not a database"):
         apply_staged_store(stores.new)
     assert _tree(stores.new) == before_new and _tree(_staging(stores)) == before_staging
+
+
+def test_a_staging_directory_that_holds_the_old_store_is_refused_before_anything_is_deleted(tmp_path):
+    """#23538 review: AUTOBOT_BASE_DIR=<new>.relocating made the staging cleanup delete the old store."""
+    new = tmp_path / "transcriber"
+    old = tmp_path / "transcriber.relocating" / "data" / "transcriber"
+    _make_old_store(old)
+    before = _tree(old)
+    with pytest.raises(StoreRelocationRefused, match="overlap"):
+        stage_store(old, new)
+    assert _tree(old) == before  # the old store is untouched
+    sibling = tmp_path / "elsewhere" / "transcriber"
+    _make_old_store(sibling)
+    stage_store(sibling, new)  # contrast: a sibling-directory relocation is staged
+    assert (tmp_path / "transcriber.relocating" / ".relocation-staged").is_file()
+
+
+def test_a_destination_inside_the_old_store_is_refused(tmp_path):
+    old = tmp_path / "transcriber"
+    _make_old_store(old)
+    with pytest.raises(StoreRelocationRefused, match="overlap"):
+        stage_store(old, old / "inner")
