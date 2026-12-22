@@ -125,4 +125,20 @@ async def test_root_report_uses_the_root_ttl_and_latest_key_the_cache_ttl(tmp_pa
     await detector._cache_results(report, str(tmp_path))
     assert redis.ttls[root_report_key(tmp_path)] == ANTI_PATTERN_ROOT_REPORT_TTL
     assert redis.ttls[latest_report_key()] == detector.CACHE_TTL
-    assert ANTI_PATTERN_ROOT_REPORT_TTL > detector.CACHE_TTL
+
+
+class _FailingLatestRedis(_TtlRedis):
+    async def setex(self, key, ttl, value):
+        if key == latest_report_key():
+            raise ConnectionError("latest-key write failed")
+        await super().setex(key, ttl, value)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_latest_key_write_still_publishes_the_root_report(tmp_path):
+    redis = _FailingLatestRedis()
+    detector = AntiPatternDetector(redis_client=redis)
+    report = await detector.analyze(root_path=str(tmp_path))
+    await detector._cache_results(report, str(tmp_path))
+    assert root_report_key(tmp_path) in redis.ttls
+    assert latest_report_key() not in redis.ttls

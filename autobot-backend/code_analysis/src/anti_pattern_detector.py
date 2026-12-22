@@ -2319,17 +2319,29 @@ class AntiPatternDetector:
         return recommendations
 
     async def _cache_results(self, report: AntiPatternReport, root_path: str | None = None) -> None:
-        """Cache the report as the latest scan and, when the root is known, as that root's latest (#22359)."""
-        if self.redis_client:
-            try:
-                import json
+        """Cache the report as the latest scan and, when the root is known, as that root's latest (#22359).
 
-                value = json.dumps(report.to_dict(), default=str)
-                await self.redis_client.setex(latest_report_key(), self.CACHE_TTL, value)
-                if root_path is not None:
-                    await self.redis_client.setex(root_report_key(root_path), ANTI_PATTERN_ROOT_REPORT_TTL, value)
-            except Exception as e:
-                logger.warning(f"Failed to cache results: {e}")
+        Each key is written on its own: a failed latest-key write never skips the root report debt reads.
+        """
+        if not self.redis_client:
+            return
+        import json
+
+        try:
+            value = json.dumps(report.to_dict(), default=str)
+        except (TypeError, ValueError) as e:
+            logger.warning("Failed to serialise the anti-pattern report: %s", e)
+            return
+        await self._cache_one(latest_report_key(), self.CACHE_TTL, value)
+        if root_path is not None:
+            await self._cache_one(root_report_key(root_path), ANTI_PATTERN_ROOT_REPORT_TTL, value)
+
+    async def _cache_one(self, key: str, ttl: int, value: str) -> None:
+        """Write one report key; a failure is logged and leaves the other key's write unaffected (#22359)."""
+        try:
+            await self.redis_client.setex(key, ttl, value)
+        except Exception as e:
+            logger.warning("Failed to cache anti-pattern report %s: %s", key, e)
 
     async def get_cached_report(self) -> AntiPatternReport | None:
         """Retrieve cached analysis report"""

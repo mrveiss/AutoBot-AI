@@ -488,7 +488,10 @@ register_env_var(
         name="AUTOBOT_ANTI_PATTERN_CACHE_TTL",
         type=int,
         default=3600,
-        description="Seconds an anti-pattern report stays cached, per scan root and as the latest scan (#22359).",
+        description=(
+            "Seconds the latest anti-pattern report stays cached; "
+            "per-root reports use AUTOBOT_ANTI_PATTERN_ROOT_REPORT_TTL (#22359)."
+        ),
         component="backend",
         range=(1, 604800),
     )
