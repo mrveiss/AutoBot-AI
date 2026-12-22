@@ -162,6 +162,7 @@ jobs:
 
       - uses: ./.github/actions/restore-test-durations  # #22743
       - uses: ./.github/actions/setup-python-suite
+        id: setup-python-suite
 
       # #13084: two separate interpreter sessions — autobot-backend/ and
       # autobot-slm-backend/ define identically named top-level packages, so
@@ -203,17 +204,26 @@ jobs:
             --tb=short \
             -q
 
+      # #23520: the SLM tests run under the SLM venv's own interpreter (#16394), as ci.yml's slm-backend step does: the
+      # shared venv has no authlib, so test_authlib_httpx_integration.py's subprocess import failed there. An empty
+      # pytest-split group (exit 5) is announced and tolerated only when no xdist worker crashed -- the same
+      # crash gate ci.yml uses (#23050); --max-worker-restart=0 makes a crash during collection visible to it.
       - name: Run unit tests with coverage — slm-backend
         if: ${{ !cancelled() }}
+        env:
+          SLM_PYTHON: ${{ steps.setup-python-suite.outputs.slm-venv }}/bin/python
         run: |
           # #23159: --cov targets come from the `testpaths` list of the repo-root ini (the one declared root list), not a
           # hand-kept second list that had drifted to two packages. The slm root is its own session (#13084).
           covs="$(python -I -c "import configparser as c; p = c.ConfigParser(); p.read('./pytest.ini', encoding='utf-8'); print(*['--cov=' + t for t in p[p.sections()[0]]['testpaths'].split() if (t == 'autobot-slm-backend') == True])")"
           [ -n "$covs" ] || { echo "::error::no --cov targets were derived from pytest.ini"; exit 1; }
           read -ra COV <<< "$covs"
-          python -m pytest \
+          pytest_log="$RUNNER_TEMP/pytest-slm.log"
+          set +e
+          "$SLM_PYTHON" -m pytest \
             autobot-slm-backend \
             -n auto --dist loadscope \
+            --max-worker-restart=0 \
             --splits 12 --group ${{ matrix.shard }} \
             --durations-path .test_durations_slm \
             -m "not integration and not slow and not distributed and not performance" \
@@ -222,7 +232,15 @@ jobs:
             --cov-append \
             --cov-report= \
             --tb=short \
-            -q
+            -q 2>&1 | tee "$pytest_log"
+          status=${PIPESTATUS[0]}
+          set -e
+          bash scripts/ci/pytest_crash_gate.sh "$status" "$pytest_log" --empty-ok || status=$?
+          if [ "$status" -eq 5 ]; then
+            echo "::notice::autobot-slm-backend coverage shard ${{ matrix.shard }}/12 collected no tests (pytest exit 5) — empty split group, see #13637"
+            exit 0
+          fi
+          exit "$status"
 
       # Test failures must not lose the data: a shard with failing tests still
       # covered the lines it executed, so the upload runs on failure. The test steps themselves fail the job
