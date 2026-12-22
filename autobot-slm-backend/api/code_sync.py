@@ -47,6 +47,10 @@ from api._rsync_paths import (  # noqa: F401 -- re-exported: callers and tests r
 # still import the constants from this module by their original name (#16713).
 from api.code_sync_paths import (  # noqa: F401
     _CONSTRAINTS_SOURCE_SUBDIR,
+    _NPM_BUILD_TIMEOUT,
+    _NPM_INSTALL_TIMEOUT,
+    _PG_DUMP_TIMEOUT,
+    _PYTHON_PROVISION_TIMEOUT,
     _REPO_ROOT_REQUIREMENT_FILES,
     _deploy_constraints_dir,
     _deploy_repo_root_requirements,
@@ -1636,13 +1640,6 @@ assert len(_ALL_COMPONENT_PIP_BINS) == len(
     set(_ALL_COMPONENT_PIP_BINS)
 ), "_COMPONENT_PIP_PATHS/_WORKER_COMPONENT_PIP map two components to the same venv (#15063)"
 
-# Timeout (seconds) for `npm ci` (dependency install).  Windows-generated
-# package-lock.json on WSL can be slow; 300 s default matches pip (#11351).
-_NPM_INSTALL_TIMEOUT: float = env_float("AUTOBOT_NPM_INSTALL_TIMEOUT", 300.0)
-
-# Timeout (seconds) for `npm run <build>` (vite build step) (#11351).
-_NPM_BUILD_TIMEOUT: float = env_float("AUTOBOT_NPM_BUILD_TIMEOUT", 300.0)
-
 # Marker file stored inside node_modules after a successful npm ci.  Holds the
 # sha256 hex-digest of the package-lock.json that was installed (#11351).
 _NPM_LOCK_HASH_MARKER: str = ".autobot-lock-hash"
@@ -1774,7 +1771,7 @@ async def _run_python_provision_playbook(target: str, steps: List[str]) -> bool:
             cwd=str(_ANSIBLE_DIR),
             env={**os.environ, "ANSIBLE_CONFIG": str(_ANSIBLE_CONFIG)},
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=600.0)
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_PYTHON_PROVISION_TIMEOUT)
         out = stdout.decode(errors="replace") if stdout else ""
         failure = ansible_run_failure(out, "localhost", proc.returncode)  # #19475: exit 0 is not proof
         if not failure:
@@ -1786,7 +1783,7 @@ async def _run_python_provision_playbook(target: str, steps: List[str]) -> bool:
         return False
     except asyncio.TimeoutError:
         logger.error("drift resolve: interpreter provision timed out for %s", target)
-        steps.append("python-provision: timed out after 600s")
+        steps.append(f"python-provision: timed out after {_PYTHON_PROVISION_TIMEOUT:g}s")
         return False
     except Exception as exc:
         logger.error("drift resolve: interpreter provision error for %s: %s", target, exc)
@@ -2099,7 +2096,7 @@ async def _pg_dump_before_migration(component: str, deployed_dir: str, steps: Li
             stderr=asyncio.subprocess.STDOUT,
             env=env,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=300.0)
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_PG_DUMP_TIMEOUT)
         out = stdout.decode(errors="replace") if stdout else ""
         if proc.returncode != 0:
             logger.error("pg_dump FAILED (rc=%d) for %s: %s", proc.returncode, component, out[-400:])
@@ -2113,7 +2110,7 @@ async def _pg_dump_before_migration(component: str, deployed_dir: str, steps: Li
         return str(dump_path)
     except asyncio.TimeoutError:
         logger.error("pg_dump: timed out for %s", component)
-        steps.append("pg_dump: timed out after 300s")
+        steps.append(f"pg_dump: timed out after {_PG_DUMP_TIMEOUT:g}s")
         return None
     except Exception as exc:
         logger.error("pg_dump: error for %s: %s", component, exc)

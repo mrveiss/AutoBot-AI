@@ -28,6 +28,7 @@ from autobot_shared.async_compat import pending_background_tasks
 from autobot_shared.leader_lease import LeaderLease
 from autobot_shared.system_knowledge_paths import system_knowledge_templates_dir
 from initialization import system_knowledge_import as ski
+from knowledge.fact_delete import FACT_NOT_FOUND
 
 _BACKEND = Path(__file__).resolve().parents[1]
 
@@ -51,7 +52,7 @@ class _FakeKB:
 
     async def update_fact(self, fact_id, content=None, metadata=None):
         if fact_id not in self.meta:
-            return {"status": "error", "message": "Fact not found"}
+            return {"status": "error", "message": FACT_NOT_FOUND}
         self.writes += 1
         self.facts[fact_id] = content if content is not None else self.facts[fact_id]
         self.meta[fact_id] = {**self.meta[fact_id], **(metadata or {})}

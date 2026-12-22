@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 
+from api.knowledge_error_mapping import raise_fact_error
 from api.schemas_knowledge import (
     KnowledgeVerificationApproveResponse,
     KnowledgeVerificationConfigResponse,
@@ -181,9 +182,7 @@ async def approve_fact(
     result = await kb.update_fact(fact_id=fact_id, metadata=update_meta)
     if result.get("status") != "success":
         msg = result.get("message", "Update failed")
-        if "not found" in msg.lower():
-            raise HTTPException(status_code=404, detail=msg)
-        raise HTTPException(status_code=500, detail=msg)
+        raise_fact_error(msg)
 
     logger.info("Fact '%s' approved by '%s' at %s", fact_id, body.user, now)
     return {
@@ -234,9 +233,7 @@ async def reject_fact(
                 "message": "Fact rejected and deleted from knowledge base",
             }
         msg = del_result.get("message", "Delete failed")
-        if "not found" in msg.lower():
-            raise HTTPException(status_code=404, detail=msg)
-        raise HTTPException(status_code=500, detail=msg)
+        raise_fact_error(msg)
 
     now = datetime.now(tz=timezone.utc).isoformat()
     update_meta = {
@@ -247,9 +244,7 @@ async def reject_fact(
     result = await kb.update_fact(fact_id=fact_id, metadata=update_meta)
     if result.get("status") != "success":
         msg = result.get("message", "Update failed")
-        if "not found" in msg.lower():
-            raise HTTPException(status_code=404, detail=msg)
-        raise HTTPException(status_code=500, detail=msg)
+        raise_fact_error(msg)
 
     logger.info("Fact '%s' rejected (kept) by '%s'", fact_id, body.user)
     return {

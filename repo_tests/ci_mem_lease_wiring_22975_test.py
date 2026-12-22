@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 import yaml
 from repo_tests._paths import repo_root
@@ -133,3 +135,22 @@ def test_vitest_workers_come_from_the_lease():
     unit = steps["Run unit tests with coverage"]
     assert unit["env"]["VITEST_WORKERS"] == "${{ steps.budget.outputs.workers }}"
     assert "--maxWorkers" in unit["run"]
+
+
+def _default_mb(value):
+    """The `|| 'N'` default of a `${{ vars.X || 'N' }}` workflow expression."""
+    return int(re.search(r"\|\|\s*'(\d+)'", value).group(1))
+
+
+def test_vitest_fork_budget_gives_parallelism_and_caps_heap_23520():
+    """One fork per 7168 MB lease ran the suite past its 30 min step bound; the budget is a vitest-sized fork, heap capped below it."""
+    _, job = _job("_gate-frontend-test.yml", "unit-tests")
+    env = job["env"]
+    worker_mb, heap_mb = _default_mb(env["CI_FRONTEND_WORKER_MB"]), _default_mb(env["CI_FRONTEND_WORKER_HEAP_MB"])
+    lease_mb, reserve_mb = _default_mb(env["CI_MEM_LEASE_FRONTEND_MB"]), _default_mb(env["CI_MEMORY_RESERVE_MB"])
+    assert (lease_mb - reserve_mb) // worker_mb >= 4
+    assert heap_mb < worker_mb
+    unit = next(s for s in job["steps"] if s.get("name") == "Run unit tests with coverage")
+    assert unit["env"]["VITEST_WORKER_HEAP_MB"] == "${{ env.CI_FRONTEND_WORKER_HEAP_MB }}"
+    config = (repo_root() / "autobot-frontend" / "vitest.config.ts").read_text(encoding="utf-8")
+    assert "VITEST_WORKER_HEAP_MB" in config and "--max-old-space-size" in config

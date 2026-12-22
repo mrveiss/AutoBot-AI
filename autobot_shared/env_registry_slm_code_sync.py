@@ -1,0 +1,73 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+"""SLM code-sync subprocess-timeout environment variable registrations (#15710, #18056).
+
+One home for the timeouts ``autobot-slm-backend/api/code_sync_paths.py`` reads, so a code-sync timeout and its
+registration sit together. Split out of ``env_registry_slm.py``, which sits just under the 600-line ceiling.
+"""
+
+from __future__ import annotations
+
+from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
+
+# --- #15710: os.environ.get-wrapped code-sync/venv-reconcile timeouts, sized
+# but never registered because the registry checker only ever saw os.getenv
+# and the env_utils helpers, not os.environ.get. -----------------------------
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_NPM_INSTALL_TIMEOUT",
+        type=float,
+        default=300.0,
+        description=(
+            "Timeout, in seconds, for `npm ci` (dependency install) during a "
+            "frontend component sync. A Windows-generated package-lock.json "
+            "read over WSL can be slow, which is why the default matches pip's. "
+            "Raising it tolerates a slower install; lowering it fails a stuck "
+            "install sooner (autobot-slm-backend/api/code_sync.py, #11351)."
+        ),
+        component="slm",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_NPM_BUILD_TIMEOUT",
+        type=float,
+        default=300.0,
+        description=(
+            "Timeout, in seconds, for `npm run <build>` (the vite build step) "
+            "during a frontend component sync. Raising it tolerates a slower "
+            "build; lowering it fails a stuck build sooner (autobot-slm-backend/api/code_sync.py, "
+            "#11351)."
+        ),
+        component="slm",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PYTHON_PROVISION_TIMEOUT",
+        type=float,
+        default=600.0,
+        description=(
+            "Timeout, in seconds, for the interpreter-provisioning playbook run during a drift "
+            "resolve. Raising it tolerates a slow install; lowering it fails a stuck one sooner. "
+            "The timeout message reports this value (autobot-slm-backend/api/code_sync_paths.py, #18056)."
+        ),
+        component="slm",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PG_DUMP_TIMEOUT",
+        type=float,
+        default=300.0,
+        description=(
+            "Timeout, in seconds, for the pre-update `pg_dump` backup of a component database. "
+            "The timeout message reports this value (autobot-slm-backend/api/code_sync_paths.py, #18056)."
+        ),
+        component="slm",
+    )
+)

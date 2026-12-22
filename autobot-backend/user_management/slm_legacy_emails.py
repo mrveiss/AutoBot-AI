@@ -23,7 +23,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from autobot_shared.user_management.legacy_email_scan import EmailScan
 from services.slm_client import SLMClient, get_slm_client
-from user_management.services.person_link_service import require_internal_key
+from user_management.services.person_link_service import require_internal_headers
 
 logger = get_logger(__name__)
 
@@ -47,7 +47,7 @@ async def _slm() -> AsyncIterator[SLMClient]:
 
 
 async def _request(method: str, path: str, consequence: str, **kwargs: object) -> dict | list:
-    key = require_internal_key(consequence)
+    headers = require_internal_headers(consequence)
     async with _slm() as client:
         session = await client._get_session()
         url = client._rest_url(path)
@@ -55,7 +55,7 @@ async def _request(method: str, path: str, consequence: str, **kwargs: object) -
         async with session.request(
             method,
             url,
-            headers={"X-Internal-API-Key": key},
+            headers=headers,
             allow_redirects=False,
             timeout=ClientTimeout(total=SLM_CALL_TIMEOUT_S),
             **kwargs,

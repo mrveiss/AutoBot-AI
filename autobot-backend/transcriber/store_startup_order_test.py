@@ -1,0 +1,175 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+"""A staged transcriber store is put in place before the store is opened, never under an open database."""
+
+import types
+
+import pytest
+
+from transcriber import store_startup
+
+
+@pytest.mark.asyncio
+async def test_the_swap_runs_before_the_store_is_opened(monkeypatch):
+    order = []
+
+    async def _open(_app):
+        order.append("open")
+
+    async def _propose():
+        order.append("propose")
+
+    monkeypatch.setattr(store_startup, "_apply_staged_relocation", lambda: order.append("swap") or True)
+    monkeypatch.setattr(store_startup, "_open_store", _open)
+    monkeypatch.setattr("transcriber.store_relocation_proposal.propose_store_relocation", _propose)
+    await store_startup.init_transcriber_store(types.SimpleNamespace())
+    assert order == ["swap", "open", "propose"]
+
+
+@pytest.mark.asyncio
+async def test_a_failing_swap_does_not_stop_the_store_from_opening(monkeypatch):
+    order = []
+
+    def _swap():
+        raise OSError("disk full")
+
+    async def _open(_app):
+        order.append("open")
+
+    monkeypatch.setattr(store_startup, "_apply_staged_relocation", _swap)
+    monkeypatch.setattr(store_startup, "_open_store", _open)
+    monkeypatch.setattr("transcriber.store_relocation_proposal.propose_store_relocation", _noop)
+    await store_startup.init_transcriber_store(types.SimpleNamespace())
+    assert order == ["open"]
+
+
+async def _noop():
+    return None
+
+
+def test_a_worker_that_finds_the_store_held_never_swaps(tmp_path, monkeypatch):
+    """CodeRabbit on #23538: a replacement worker must not swap under the workers that still have the store open."""
+    import fcntl
+    import os
+
+    from services import transcriber_store_transfer as transfer
+
+    store = tmp_path / "transcriber"
+    calls = []
+    monkeypatch.setattr("transcriber.upload_security.store_location_overridden", lambda: False)
+    monkeypatch.setattr("transcriber.upload_security.transcriber_data_dir", lambda: store)
+    monkeypatch.setattr(transfer, "apply_staged_store", lambda new: calls.append(new) or True)
+    monkeypatch.setattr(store_startup, "_held_fd", None)
+    survivor = os.open(tmp_path / "transcriber.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(survivor, fcntl.LOCK_SH)  # a surviving worker holds the store open
+    try:
+        assert store_startup._apply_staged_relocation() is False
+        assert calls == [], "the replacement worker swapped under a live store"
+        fcntl.flock(survivor, fcntl.LOCK_UN)
+        os.close(store_startup._held_fd)
+        monkeypatch.setattr(store_startup, "_held_fd", None)
+        assert store_startup._apply_staged_relocation() is True and calls == [store], "contrast: first worker swaps"
+    finally:
+        if store_startup._held_fd is not None:
+            os.close(store_startup._held_fd)
+        os.close(survivor)
+
+
+def test_a_process_that_only_opens_the_database_still_holds_the_store_shared(tmp_path, monkeypatch):
+    """CodeRabbit on #23538: the Celery worker opens the file without claim_store, so a backend swap must see it."""
+    import fcntl
+    import os
+
+    store = tmp_path / "transcriber"
+    monkeypatch.setattr("transcriber.upload_security.store_location_overridden", lambda: False)
+    monkeypatch.setattr(store_startup, "_held_fd", None)
+    store_startup.hold_store_shared(store)
+    probe = os.open(tmp_path / "transcriber.lock", os.O_RDWR)
+    try:
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)  # a would-be swapper cannot take it exclusively
+        os.close(store_startup._held_fd)
+        monkeypatch.setattr(store_startup, "_held_fd", None)
+        fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)  # contrast: with no hold the swapper succeeds
+    finally:
+        os.close(probe)
+
+
+def test_the_shared_hold_gives_up_on_a_swapper_that_never_lets_go(tmp_path, monkeypatch):
+    """#23538 review: a hung swapper must fail the open with a clear error, not hang every caller."""
+    import fcntl
+    import os
+
+    store = tmp_path / "transcriber"
+    monkeypatch.setattr("transcriber.upload_security.store_location_overridden", lambda: False)
+    monkeypatch.setattr(store_startup, "_held_fd", None)
+    monkeypatch.setattr(store_startup, "HOLD_WAIT_SECONDS", 0.3)
+    monkeypatch.setattr(store_startup, "HOLD_RETRY_SECONDS", 0.01)
+    swapper = os.open(tmp_path / "transcriber.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(swapper, fcntl.LOCK_EX)
+    try:
+        with pytest.raises(TimeoutError, match="still locked"):
+            store_startup.hold_store_shared(store)
+        fcntl.flock(swapper, fcntl.LOCK_UN)
+        store_startup.hold_store_shared(store)  # contrast: once the swapper lets go the hold is taken
+    finally:
+        os.close(swapper)
+        if store_startup._held_fd is not None:
+            os.close(store_startup._held_fd)
+
+
+def test_an_explicit_store_location_takes_no_shared_hold(tmp_path, monkeypatch):
+    """#23538 review: the database is outside the data directory then, so no lock file is made or held."""
+    store = tmp_path / "transcriber"
+    monkeypatch.setattr(store_startup, "_held_fd", None)
+    monkeypatch.setattr("transcriber.upload_security.store_location_overridden", lambda: True)
+    store_startup.hold_store_shared(store)
+    assert store_startup._held_fd is None and not (tmp_path / "transcriber.lock").exists()
+    monkeypatch.setattr("transcriber.upload_security.store_location_overridden", lambda: False)
+    store_startup.hold_store_shared(store)  # contrast: the default location is held
+    assert store_startup._held_fd is not None
+    import os
+
+    os.close(store_startup._held_fd)
+
+
+@pytest.mark.asyncio
+async def test_a_swapper_that_never_lets_go_stops_the_store_from_opening(monkeypatch):
+    """#23538 review: a timed-out shared hold must not fall back to opening the database without the hold."""
+    order = []
+
+    def _swap():
+        raise TimeoutError("still locked")
+
+    async def _open(_app):
+        order.append("open")
+
+    monkeypatch.setattr(store_startup, "_apply_staged_relocation", _swap)
+    monkeypatch.setattr(store_startup, "_open_store", _open)
+    await store_startup.init_transcriber_store(types.SimpleNamespace())
+    assert order == []  # contrast: test_a_failing_swap_does_not_stop_the_store_from_opening opens it
+
+
+def test_the_claim_waits_a_bounded_time_and_never_sleeps_past_the_deadline(tmp_path, monkeypatch):
+    """#23538 review: claim_store's shared wait was an unbounded LOCK_SH, and a long retry overshot a short wait."""
+    import fcntl
+    import os
+    import time
+
+    store = tmp_path / "transcriber"
+    monkeypatch.setattr(store_startup, "_held_fd", None)
+    monkeypatch.setattr(store_startup, "HOLD_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(store_startup, "HOLD_RETRY_SECONDS", 10.0)
+    swapper = os.open(tmp_path / "transcriber.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(swapper, fcntl.LOCK_EX)
+    try:
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            store_startup.claim_store(store)
+        assert time.monotonic() - started < 2  # a 10s retry sleep would have overshot the 0.2s wait
+        fcntl.flock(swapper, fcntl.LOCK_UN)
+        assert store_startup.claim_store(store) is True  # contrast: free lock is claimed exclusively
+    finally:
+        os.close(swapper)
+        if store_startup._held_fd is not None:
+            os.close(store_startup._held_fd)

@@ -195,3 +195,17 @@ register_env_var(
         range=(0.0, None),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DB_DRIVER_TIMEOUT_SECONDS",
+        type=float,
+        default=10.0,
+        description=(
+            "Seconds asyncpg waits to connect, and per command, on the pooled users-database engine (#10491, #23391): "
+            "bounds pool_pre_ping so a dropped idle connection fails fast instead of hanging on the dead socket."
+        ),
+        component="postgres",
+        range=(1.0, 600.0),
+    )
+)

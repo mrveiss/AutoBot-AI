@@ -144,7 +144,8 @@ def test_apply_builds_the_extra_vars_it_always_built(llm, monkeypatch):
     executor = SimpleNamespace(execute_playbook=AsyncMock(return_value={"success": True, "output": "o"}))
     stub = sys.modules["services.playbook_executor"]
     monkeypatch.setattr(stub, "get_playbook_executor", lambda: executor, raising=False)
-    monkeypatch.setattr(role_settings, "_resolve_limit", AsyncMock(return_value=(None, 2)))
+    resolve = AsyncMock(return_value=(None, 2))
+    monkeypatch.setattr(role_settings, "_resolve_limit", resolve)
     db = rt._Db(dict(_SAVED))
     app = FastAPI()
     app.include_router(llm_config.router)
@@ -157,6 +158,8 @@ def test_apply_builds_the_extra_vars_it_always_built(llm, monkeypatch):
 
     assert response.status_code == 200, response.text
     assert response.json() == {"success": True, "message": "Apply complete", "node_count": 2, "output": "o"}
+    # The LLM Apply gates on no role: every selected node counts (#23316 added the gate for TTS only).
+    resolve.assert_awaited_once_with(db, None, None)
     # The dict /apply built before #23461, key for key and type for type.
     executor.execute_playbook.assert_awaited_once_with(
         playbook_name="playbooks/update-llm-config.yml",
