@@ -83,18 +83,28 @@ def _steps() -> dict[str, dict]:
     return {step["id"]: step for step in job["steps"] if "id" in step}
 
 
-def _scanned_trees(run: str) -> tuple[str, ...]:
+def _scanned_trees(run: str, env: dict | None = None) -> tuple[str, ...]:
     """The trees jscpd scans: the positional paths between ``jscpd@...`` and the first flag.
 
     A scope is stated once, as the job-env value ``<NAME>_SCOPE_DIRS`` that the step reads into ``scope``
-    (#23125), so the positional is ``"${scope[@]}"`` and the trees are that env value.
+    (#23125), so the positional is ``"${scope[@]}"`` and the trees are that env value. *env* is the job's env
+    mapping (the real workflow's when omitted); a test passes its own to prove the contract tells scopes apart.
     """
     head = run.split('"jscpd@${JSCPD_VERSION}"', 1)[1].split(" -k ", 1)[0]
     positional = tuple(head.replace("\\", " ").split())
     if positional != ('"${scope[@]}"',):
         return positional
     var = re.search(r'<<< "\$\{(\w+_SCOPE_DIRS)\}"', run).group(1)
-    return tuple(_document()["jobs"]["duplication-guard"]["env"][var].split())
+    return tuple((env if env is not None else _document()["jobs"]["duplication-guard"]["env"])[var].split())
+
+
+def test_the_scope_contract_tells_a_missing_tree_in_the_env_value_from_the_right_one() -> None:
+    """#23538 review: the env-resolved scope had no contrast pair; a dropped directory must stop matching."""
+    run = _steps()["main_scope"]["run"]
+    trees, _pin, _log = EXPECTED_SCOPES["main_scope"]
+    var = re.search(r'<<< "\$\{(\w+_SCOPE_DIRS)\}"', run).group(1)
+    assert _scanned_trees(run, {var: " ".join(trees)}) == trees  # the valid value matches the contract
+    assert _scanned_trees(run, {var: " ".join(trees[:-1])}) != trees  # one directory removed no longer does
 
 
 def _flags(run: str) -> str:
