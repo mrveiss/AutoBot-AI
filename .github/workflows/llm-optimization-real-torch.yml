@@ -104,6 +104,7 @@ jobs:
           -r requirements-ci/utilities.txt
           -r requirements-ci/networking.txt
           -r requirements-ci/monitoring.txt
+          -r requirements-ci/security.txt
           -r requirements-ci-test.txt
       - name: Run the real-torch optimization tests
         run: >
