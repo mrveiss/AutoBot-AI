@@ -43,6 +43,9 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(1, str(Path(__file__).resolve().parent))
+
+import pip_audit_osv  # noqa: E402
 
 from autobot_shared.report_error import ReportError  # noqa: E402
 from autobot_shared.status_enums import Severity  # noqa: E402
@@ -64,7 +67,7 @@ class Finding:
     #: allowance has to match any of its names, not only the current primary one (#16222).
     aliases: tuple[str, ...] = ()
     skip_reason: str = ""
-    package_key: tuple[str, str] | None = None
+    package_key: tuple[str, str] | None = None  # (normalised name, version or "")
 
 
 def _normalise(raw: str) -> str:
@@ -150,56 +153,50 @@ def _pip_findings(dependencies: list[dict]) -> list[Finding]:
         if "skip_reason" in dependency:
             reason = str(dependency["skip_reason"] or "No reason supplied")
             findings.append(
-                Finding("unknown", "pip-audit-skip", location, skip_reason=reason, package_key=_pip_key(dependency))
+                Finding(
+                    "unknown",
+                    "pip-audit-skip",
+                    location,
+                    skip_reason=reason,
+                    package_key=pip_audit_osv.skip_key(dependency),
+                )
             )
-        for vuln in dependency.get("vulns") or ():
+        vulns = dependency.get("vulns", [])
+        if not isinstance(vulns, list):
+            raise ReportError(f"pip-audit row {location} has a non-list `vulns` ({type(vulns).__name__})")
+        for vuln in vulns:
             aliases = tuple(str(alias) for alias in vuln.get("aliases") or ())
             findings.append(Finding("unknown", str(vuln.get("id", "?")), location, aliases))
     return findings
 
 
-def _pip_key(dependency: dict) -> tuple[str, str] | None:
-    """Apply PEP 503 to the name only. Unversioned skips cannot be matched."""
-    name, version = dependency.get("name"), dependency.get("version")
-    if isinstance(name, str) and name and isinstance(version, str) and version:
-        return re.sub(r"[-_.]+", "-", name).lower(), version
-    return None
+def _apply_osv(findings: list[Finding], path: Path, installed_path: Path | None) -> tuple[list[Finding], list[str]]:
+    """Clear a skip only on a clean OSV row for the same package and version (#23596).
 
-
-def _apply_osv(findings: list[Finding], path: Path) -> tuple[list[Finding], list[str]]:
-    """Clear a skip only on a clean OSV row for the same package and version (#23596)."""
-    payload = path.read_text(encoding="utf-8")
+    An error document or unreadable report fails the gate."""
+    installed = pip_audit_osv.load_installed(installed_path) if installed_path else {}
     try:
-        return _reconcile_osv(findings, _pip_dependencies(payload))
-    except ReportError as exc:
-        # Keep all skips visible when OSV returned an error document.
-        print(f"::warning::OSV: {exc}", file=sys.stderr)  # noqa: print
-        return findings, []
+        rows = _pip_dependencies(path.read_text(encoding="utf-8"))
+        if not all(isinstance(d, dict) for d in rows):
+            raise TypeError("a row is not an object")
+        return _reconcile_osv(findings, rows, installed)
     except (json.JSONDecodeError, AttributeError, TypeError) as exc:
-        # A malformed OSV report proves nothing: a hard failure, as for the primary report.
         raise ReportError(f"{path} is not readable as an OSV pip-audit report: {exc}") from exc
 
 
-def _reconcile_osv(findings: list[Finding], dependencies: list[dict]) -> tuple[list[Finding], list[str]]:
-    skipped = {f.package_key for f in findings if f.skip_reason and f.package_key}
-    seen = set(findings)
-    clean, unresolved, additional = set(), set(), []
-    for dependency in dependencies:
-        key = _pip_key(dependency)
-        if key not in skipped:
-            continue
-        if "skip_reason" not in dependency and dependency.get("vulns") == []:
-            clean.add(key)
-            continue
-        unresolved.add(key)
-        # An advisory already in the primary report is counted once, not twice.
-        new = [f for f in _pip_findings([dependency]) if not f.skip_reason and f not in seen]
+def _reconcile_osv(
+    findings: list[Finding], dependencies: list[dict], installed: dict[str, str]
+) -> tuple[list[Finding], list[str]]:
+    findings = [pip_audit_osv.with_installed_version(f, installed) for f in findings]
+    skipped = {f.package_key for f in findings if f.skip_reason and f.package_key and f.package_key[1]}
+    clean, flagged = pip_audit_osv.clean_keys(skipped, dependencies, installed)
+    seen, additional = set(findings), []
+    for row in flagged:  # an advisory already in the primary report is counted once
+        new = [f for f in _pip_findings([row]) if not f.skip_reason and f not in seen]
         seen.update(new)
         additional.extend(new)
-    # Conflicting rows for the same package cannot prove a clean audit.
-    clean -= unresolved
-    cleared = [f.location for f in findings if f.package_key in clean]
-    return [f for f in findings if f.package_key not in clean] + additional, cleared
+    drop = [f for f in findings if f.skip_reason and f.package_key in clean]
+    return [f for f in findings if f not in drop] + additional, [f.location for f in drop]
 
 
 def parse_npm_audit(payload: str) -> list[Finding]:
@@ -515,6 +512,9 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--format", required=True, choices=sorted(PARSERS), help="report format to parse")
     parser.add_argument("--report", required=True, type=Path, help="path the scanner wrote")
+    parser.add_argument(
+        "--installed-versions", type=Path, metavar="PATH", help="{name: version} of the audited interpreter"
+    )
     parser.add_argument("--osv-report", type=Path, metavar="PATH", help="pip-audit -s osv JSON for skipped packages")
     parser.add_argument("--title", required=True, help="heading for the job-summary block")
     parser.add_argument(
@@ -565,7 +565,7 @@ def main(argv: list[str] | None = None) -> int:
             raise ReportError("--osv-report requires --format pip-audit")
         findings = read_report(args.report, args.format)
         if args.osv_report:
-            findings, cleared = _apply_osv(findings, args.osv_report)
+            findings, cleared = _apply_osv(findings, args.osv_report, args.installed_versions)
     except (ReportError, OSError, ValueError) as exc:
         print(f"::error::security scan gate: {exc}", file=sys.stderr)  # noqa: print
         return 1

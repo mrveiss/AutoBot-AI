@@ -38,6 +38,22 @@ def _write(path: Path, payload) -> Path:
     return path
 
 
+@pytest.fixture
+def osv_args(tmp_path, monkeypatch):
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    # pip-audit's own skip row: name and skip_reason only, no version (pip_audit/_format/json.py).
+    dep = {"name": "pillow", "skip_reason": "absent from PyPI"}
+    report = _write(tmp_path / "pip.json", {"dependencies": [dep]})
+    installed = _write(tmp_path / "installed.json", {"Pillow": "13.1.0.dev0", "My._Pkg": "1"})
+    return [
+        *["--format", "pip-audit", "--report", str(report), "--title", "t", "--fail-on", "any"],
+        "--installed-versions",
+        str(installed),
+        "--osv-report",
+        str(tmp_path / "osv.json"),
+    ]
+
+
 class TestSkippedDependencies:
     @staticmethod
     def _argv(report):
@@ -46,7 +62,7 @@ class TestSkippedDependencies:
     def test_skipped_dependencies_fail_and_all_appear_in_summary(self, tmp_path, monkeypatch, capsys):
         summary = tmp_path / "summary.md"
         monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
-        deps = [{"name": "pillow", "version": "13.1.0.dev0", "skip_reason": "version absent from PyPI"}]
+        deps = [{"name": "pillow", "skip_reason": "version absent from PyPI"}]
         deps.extend({"name": f"local-{i}", "skip_reason": "direct URL"} for i in range(11))
         report = _write(tmp_path / "pip.json", {"dependencies": deps})
 
@@ -55,7 +71,7 @@ class TestSkippedDependencies:
         markdown = summary.read_text(encoding="utf-8")
         assert "**FAIL** — 12 unallowed" in markdown
         assert "Skipped dependencies" in markdown
-        assert "`pillow==13.1.0.dev0` — version absent from PyPI" in markdown
+        assert "`pillow` — version absent from PyPI" in markdown
         assert "`local-10` — direct URL" in markdown
 
     def test_skip_cannot_be_allowed(self, tmp_path, monkeypatch, capsys):
@@ -64,15 +80,8 @@ class TestSkippedDependencies:
         assert main([*self._argv(report), "--allow-id", "pip-audit-skip"]) == 1
         assert "**FAIL** — 1 unallowed" in capsys.readouterr().out
 
-    @pytest.fixture
-    def osv_args(self, tmp_path, monkeypatch):
-        monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
-        dep = {"name": "pillow", "version": "13.1.0.dev0", "skip_reason": "absent from PyPI"}
-        report = _write(tmp_path / "pip.json", {"dependencies": [dep]})
-        return [*self._argv(report), "--osv-report", str(tmp_path / "osv.json")]
-
     def test_osv_clears_only_matching_clean_skips(self, osv_args, capsys):
-        extra = {"name": "My._Pkg", "version": "1", "skip_reason": "missing"}
+        extra = {"name": "My._Pkg", "skip_reason": "missing"}
         primary = Path(osv_args[3])
         deps = json.loads(primary.read_text())["dependencies"]
         _write(primary, [*deps, extra, {"name": "local", "skip_reason": "URL"}])
@@ -91,10 +100,9 @@ class TestSkippedDependencies:
     @pytest.mark.parametrize(
         "payload",
         [
-            {"error": "offline"},
             [],
             [{"name": "pillow", "version": "13.1.0.dev0"}],
-            [{"name": "pillow", "version": "13.1.0", "vulns": []}],
+            [{"name": "pillow", "version": "13.1.0", "vulns": []}],  # version mismatch
             [{"name": "pillow", "version": "13.1.0.dev0", "skip_reason": "offline", "vulns": []}],
         ],
     )
@@ -137,8 +145,52 @@ class TestSkippedDependencies:
     def test_osv_advisory_already_in_primary_is_counted_once(self, osv_args, capsys):
         vuln = {"id": "OSV-1", "aliases": []}
         primary = Path(osv_args[3])
-        dep = {"name": "pillow", "version": "13.1.0.dev0", "skip_reason": "absent", "vulns": [vuln]}
-        _write(primary, [dep])
+        _write(
+            primary,
+            [
+                {"name": "pillow", "skip_reason": "absent"},
+                {"name": "pillow", "version": "13.1.0.dev0", "vulns": [vuln]},
+            ],
+        )
         _write(Path(osv_args[-1]), [{"name": "pillow", "version": "13.1.0.dev0", "vulns": [vuln]}])
         assert main(osv_args) == 1
         assert "2 unallowed" in capsys.readouterr().out
+
+
+class TestFailClosedEvidence:
+    def test_osv_error_document_fails_the_gate(self, osv_args, capsys):
+        _write(Path(osv_args[3]), [])
+        _write(Path(osv_args[-1]), {"error": "offline"})
+        assert main(osv_args) == 1
+        assert "::error::" in capsys.readouterr().err
+
+    def test_version_unknown_keeps_skip(self, osv_args, tmp_path, capsys):
+        _write(Path(osv_args[osv_args.index("--installed-versions") + 1]), {"other": "1"})
+        _write(Path(osv_args[-1]), [{"name": "pillow", "version": "13.1.0.dev0", "vulns": []}])
+        assert main(osv_args) == 1
+        assert "`pillow` — absent from PyPI" in capsys.readouterr().out
+
+    def test_installed_version_mismatch_keeps_skip(self, osv_args, capsys):
+        _write(Path(osv_args[-1]), [{"name": "pillow", "version": "12.0.0", "vulns": []}])
+        assert main(osv_args) == 1
+        assert "`pillow==13.1.0.dev0` — absent from PyPI" in capsys.readouterr().out
+
+    def test_installed_evidence_is_required_to_clear(self, osv_args, capsys):
+        i = osv_args.index("--installed-versions")
+        argv = osv_args[:i] + osv_args[i + 2 :]
+        _write(Path(osv_args[-1]), [{"name": "pillow", "version": "13.1.0.dev0", "vulns": []}])
+        assert main(argv) == 1
+
+    def test_unreadable_installed_evidence_fails(self, osv_args, capsys):
+        _write(Path(osv_args[osv_args.index("--installed-versions") + 1]), "[1]")
+        _write(Path(osv_args[-1]), [])
+        assert main(osv_args) == 1
+        assert "installed-version evidence" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("vulns", [None, False, "x", {"id": "A"}])
+    def test_non_list_vulns_in_primary_report_fails(self, tmp_path, monkeypatch, capsys, vulns):
+        monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+        report = _write(tmp_path / "pip.json", [{"name": "a", "version": "1", "vulns": vulns}])
+        argv = ["--format", "pip-audit", "--report", str(report), "--title", "t", "--fail-on", "any"]
+        assert main(argv) == 1
+        assert "non-list `vulns`" in capsys.readouterr().err

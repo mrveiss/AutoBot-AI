@@ -22,3 +22,9 @@ def test_osv_pass_runs_against_the_project_interpreter():
 
 def test_gate_receives_the_osv_report():
     assert "--osv-report python-audit-osv.json" in _step()
+
+
+def test_installed_versions_are_written_by_the_project_interpreter_and_passed_to_the_gate():
+    step = _step()
+    assert '"$PROJECT_PYTHON" -c' in step and "python-installed-versions.json" in step
+    assert "--installed-versions python-installed-versions.json" in step

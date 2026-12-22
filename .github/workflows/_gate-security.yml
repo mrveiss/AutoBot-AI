@@ -158,6 +158,9 @@ jobs:
         # skip only on a clean OSV row for the same package and version, and fails on any other.
         PIPAPI_PYTHON_LOCATION="$PROJECT_PYTHON" \
           "$SCANNER_BIN/pip-audit" -s osv --format=json --output=python-audit-osv.json || true
+        # pip-audit writes a skipped dependency as {name, skip_reason} with NO version, so the version
+        # the gate reconciles against OSV comes from the audited interpreter itself, not from pip-audit.
+        "$PROJECT_PYTHON" -c 'import importlib.metadata as m, json; json.dump({d.metadata["Name"]: d.version for d in m.distributions() if d.metadata["Name"]}, open("python-installed-versions.json", "w"))'
         # Control: the report must describe the project interpreter. If
         # PIPAPI_PYTHON_LOCATION were ignored, pip-audit would audit the scanner
         # venv and the gate below would judge the wrong set without an error.
@@ -166,6 +169,7 @@ jobs:
           --format pip-audit \
           --report python-audit.json \
           --osv-report python-audit-osv.json \
+          --installed-versions python-installed-versions.json \
           --title "Python dependency audit (pip-audit)" \
           --fail-on any \
           --allow-id PYSEC-2026-311 \
@@ -353,6 +357,7 @@ jobs:
         path: |
           python-audit.json
           python-audit-osv.json
+          python-installed-versions.json
           safety-report.json
           autobot-frontend/npm-audit.json
           **/npm-audit.json
