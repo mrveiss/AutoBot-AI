@@ -167,6 +167,8 @@ jobs:
       # autobot-slm-backend/ define identically named top-level packages, so
       # collecting both in one session breaks whichever collects second.
       # --cov-append on the second merges its data onto the first's.
+      # --cov-fail-under=0 on each shard: a shard covers ~1/12 of the suite, so `.coveragerc` fail_under (50) would fail
+      # every shard; the threshold applies once, to the recombined report (#23520). Test failures still fail the shard.
       - name: Run unit tests with coverage — backend, shared, tts-worker, repo_tests
         run: |
           # #14917: `tools scripts pipeline-scripts` were wired into ci.yml by #13368,
@@ -196,6 +198,7 @@ jobs:
             --durations-path .test_durations \
             -m "not integration and not slow and not distributed and not performance" \
             "${COV[@]}" \
+            --cov-fail-under=0 \
             --cov-report= \
             --tb=short \
             -q
@@ -215,6 +218,7 @@ jobs:
             --durations-path .test_durations_slm \
             -m "not integration and not slow and not distributed and not performance" \
             "${COV[@]}" \
+            --cov-fail-under=0 \
             --cov-append \
             --cov-report= \
             --tb=short \
