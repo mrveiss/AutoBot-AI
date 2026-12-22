@@ -22,4 +22,3 @@ Code quality, type safety, and architecture audits for the AutoBot-AI codebase.
 | [[repository-shape-audit-5207]] | Repository shape audit (issue 5207) |
 | [[response_model_coverage]] | Response model coverage report |
 | [[sqlalchemy-datetime-column-audit]] | SQLAlchemy datetime column audit |
-| [[typescript-baseline]] | TypeScript baseline and type coverage report |

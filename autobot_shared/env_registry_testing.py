@@ -479,3 +479,18 @@ register_env_var(
         component="testing",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PR_BODY_GH_TIMEOUT_SECONDS",
+        type=int,
+        default=120,
+        description=(
+            "Seconds scripts/validate_pr_body.py waits for `gh pr view` before reporting the lookup as failed "
+            "(exit 2, the body not judged) rather than as a bad body (exit 1), so the pre-push hook can tell the "
+            "two apart (#23513). Clamped to at least 1."
+        ),
+        component="tooling",
+        range=(1, None),
+    )
+)

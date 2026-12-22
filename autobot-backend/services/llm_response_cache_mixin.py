@@ -142,6 +142,29 @@ class LLMResponseCacheMixin:
             )
         return None, cache_key
 
+    async def _optimized_lookup(self, request: LLMRequest, messages: List[Dict[str, str]], start_time: float) -> tuple:
+        """``chat_optimized``'s cache lookup, keyed like ``chat()``.
+
+        The key carries the temperature inference will use (#23502, not a fixed 0.7), ``max_tokens`` and
+        ``structured_output``, so requests differing only in those never share a reply.
+
+        A streamed request is never cached: ``(None, None)``. Otherwise ``(LLMResponse, key)`` on a hit and
+        ``(None, key)`` on a miss.
+        """
+        if request.stream:
+            return None, None
+        return await self._optimized_check_cache(
+            messages,
+            request.model_name,
+            "vllm",
+            request.request_id,
+            start_time,
+            temperature=request.temperature,
+            max_tokens=request.max_tokens,
+            structured_output=request.structured_output,
+            top_p=request.top_p,
+        )
+
     async def _optimized_store_cache(self, cache_key: str, response: LLMResponse, request_id: str) -> None:
         """Store a successful optimized-chat response in the L1/L2 cache."""
         await self._response_cache.set(

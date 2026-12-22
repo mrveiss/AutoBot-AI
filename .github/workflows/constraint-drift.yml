@@ -108,8 +108,7 @@ jobs:
       - name: Check single-source constraint compliance
         run: python3 scripts/check_constraint_drift.py
 
-      # #11030: fail fast with a clear message if autobot-backend's websockets pin
-      # is bumped past the langgraph-sdk <16 cap (the opaque ResolutionImpossible
-      # that dependabot #10997 caused). Auto-relaxes if langgraph is dropped.
-      - name: Check websockets <16 cap (langgraph-sdk)
-        run: python3 scripts/check_websockets_cap.py
+      # #23520: fail fast if autobot-backend's websockets requirement admits a
+      # release below the security fix (17.4). Replaces the old <16 langgraph-sdk cap (#11030).
+      - name: Check websockets >=17.4 security floor
+        run: python3 scripts/check_websockets_floor.py

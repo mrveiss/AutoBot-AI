@@ -16,6 +16,7 @@ import { useLoadingState } from '@/composables/useLoadingState'
 import { createLogger } from '@/utils/debugUtils'
 import { extractApiErrorMessage } from '@/utils/errorExtract'
 import { getApiBase } from '@/config/ssot-config'
+import i18n from '@/i18n'
 
 const logger = createLogger('useEvolution')
 
@@ -135,7 +136,7 @@ export function useEvolution(sourceId?: string | ComputedRef<string | undefined>
       logger.info('Evolution analysis complete', data)
       return true
     } catch (e: unknown) {
-      error.value = extractApiErrorMessage(e, 'Analysis failed')
+      error.value = extractApiErrorMessage(e, i18n.global.t('analytics.evolution.errors.analysisFailed'))
       logger.error('Evolution analysis failed:', e)
       return false
     }
@@ -172,7 +173,7 @@ export function useEvolution(sourceId?: string | ComputedRef<string | undefined>
 
       logger.info('Timeline data fetched', { count: timelineData.value.length })
     } catch (e: unknown) {
-      error.value = extractApiErrorMessage(e, 'Failed to fetch timeline')
+      error.value = extractApiErrorMessage(e, i18n.global.t('analytics.evolution.errors.fetchTimeline'))
       logger.error('Failed to fetch timeline:', e)
     }
   }
@@ -208,7 +209,7 @@ export function useEvolution(sourceId?: string | ComputedRef<string | undefined>
 
       logger.info('Pattern evolution data fetched', { count: Object.keys(patternData.value).length })
     } catch (e: unknown) {
-      error.value = extractApiErrorMessage(e, 'Failed to fetch pattern data')
+      error.value = extractApiErrorMessage(e, i18n.global.t('analytics.evolution.errors.fetchPatterns'))
       logger.error('Failed to fetch pattern evolution:', e)
     }
   }
@@ -282,7 +283,7 @@ export function useEvolution(sourceId?: string | ComputedRef<string | undefined>
       saveBlob(blob, `evolution_data_${isoDateStamp()}.${format}`)
       logger.info('Evolution data exported as', format)
     } catch (e: unknown) {
-      error.value = extractApiErrorMessage(e, 'Export failed')
+      error.value = extractApiErrorMessage(e, i18n.global.t('analytics.evolution.errors.exportFailed'))
       logger.error('Export failed:', e)
     }
   }

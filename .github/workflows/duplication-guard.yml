@@ -196,6 +196,13 @@ jobs:
       # autobot-backend + autobot-slm-backend + autobot_shared + plugins: 4,107 duplicated
       # lines, 274 clones, 933,488 lines in 3,003 files (#18559).
       JSCPD_VERSION: '5.0.6'
+      # The trees each gate scans, stated ONCE (#23125): the scan steps and "Explain failure" both read these, so
+      # a scope cannot be widened in one place and forgotten in the other (repo_tests/duplication_guard_scope_is_stated_once_test.py).
+      MAIN_SCOPE_DIRS: 'autobot-backend autobot-frontend/src'
+      SLM_SCOPE_DIRS: 'autobot_shared autobot-slm-backend autobot-slm-frontend/src'
+      TOOLING_SCOPE_DIRS: 'scripts tools pipeline-scripts'
+      CROSS_GUI_SCOPE_DIRS: 'autobot-frontend/src autobot-slm-frontend/src autobot-plugins libs/autobot-ui'
+      CROSS_BACKEND_SCOPE_DIRS: 'autobot-backend autobot-slm-backend autobot_shared plugins'
     steps:
       # #23274: the measured logs live in a directory made for THIS job. They were fixed /tmp
       # files, which a persistent runner keeps after the job; the next job on that machine then
@@ -225,8 +232,9 @@ jobs:
         id: main_scope
         run: |
           set -o pipefail
+          read -r -a scope <<< "${MAIN_SCOPE_DIRS}"
           npx --yes "jscpd@${JSCPD_VERSION}" \
-            autobot-backend autobot-frontend/src \
+            "${scope[@]}" \
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
@@ -245,8 +253,9 @@ jobs:
         id: slm_scope
         run: |
           set -o pipefail
+          read -r -a scope <<< "${SLM_SCOPE_DIRS}"
           npx --yes "jscpd@${JSCPD_VERSION}" \
-            autobot_shared autobot-slm-backend autobot-slm-frontend/src \
+            "${scope[@]}" \
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
@@ -257,8 +266,9 @@ jobs:
         id: tooling_scope
         run: |
           set -o pipefail
+          read -r -a scope <<< "${TOOLING_SCOPE_DIRS}"
           npx --yes "jscpd@${JSCPD_VERSION}" \
-            scripts tools pipeline-scripts \
+            "${scope[@]}" \
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
@@ -269,8 +279,9 @@ jobs:
         id: cross_gui_scope
         run: |
           set -o pipefail
+          read -r -a scope <<< "${CROSS_GUI_SCOPE_DIRS}"
           npx --yes "jscpd@${JSCPD_VERSION}" \
-            autobot-frontend/src autobot-slm-frontend/src autobot-plugins libs/autobot-ui \
+            "${scope[@]}" \
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
@@ -281,8 +292,9 @@ jobs:
         id: cross_backend_scope
         run: |
           set -o pipefail
+          read -r -a scope <<< "${CROSS_BACKEND_SCOPE_DIRS}"
           npx --yes "jscpd@${JSCPD_VERSION}" \
-            autobot-backend autobot-slm-backend autobot_shared plugins \
+            "${scope[@]}" \
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
@@ -342,27 +354,27 @@ jobs:
           if [ "${MAIN_OUTCOME}" = "failure" ]; then
             failed=1
             report "The backend/frontend duplication scope" "${MAIN_LOG:-${DUP_LOG_DIR}/main-dup.log}" "${MAX_DUP_LINES}" \
-              "autobot-backend + autobot-frontend/src" MAX_DUP_LINES
+              "${MAIN_SCOPE_DIRS// / + }" MAX_DUP_LINES
           fi
           if [ "${SLM_OUTCOME}" = "failure" ]; then
             failed=1
             report "The shared/SLM duplication scope" "${SLM_LOG:-${DUP_LOG_DIR}/slm-gate.log}" "${SLM_MAX_DUP_LINES}" \
-              "autobot_shared + autobot-slm-backend + autobot-slm-frontend/src" SLM_MAX_DUP_LINES
+              "${SLM_SCOPE_DIRS// / + }" SLM_MAX_DUP_LINES
           fi
           if [ "${TOOLING_OUTCOME}" = "failure" ]; then
             failed=1
             report "The tooling duplication scope" "${TOOLING_LOG:-${DUP_LOG_DIR}/tooling-gate.log}" "${TOOLING_MAX_DUP_LINES}" \
-              "scripts + tools + pipeline-scripts" TOOLING_MAX_DUP_LINES
+              "${TOOLING_SCOPE_DIRS// / + }" TOOLING_MAX_DUP_LINES
           fi
           if [ "${CROSS_GUI_OUTCOME}" = "failure" ]; then
             failed=1
             report "The cross-GUI duplication scope" "${CROSS_GUI_LOG:-${DUP_LOG_DIR}/cross-gui-gate.log}" "${CROSS_GUI_MAX_DUP_LINES}" \
-              "autobot-frontend/src + autobot-slm-frontend/src + autobot-plugins + libs/autobot-ui" CROSS_GUI_MAX_DUP_LINES
+              "${CROSS_GUI_SCOPE_DIRS// / + }" CROSS_GUI_MAX_DUP_LINES
           fi
           if [ "${CROSS_BACKEND_OUTCOME}" = "failure" ]; then
             failed=1
             report "The cross-backend duplication scope" "${CROSS_BACKEND_LOG:-${DUP_LOG_DIR}/cross-backend-gate.log}" "${CROSS_BACKEND_MAX_DUP_LINES}" \
-              "autobot-backend + autobot-slm-backend + autobot_shared + plugins" CROSS_BACKEND_MAX_DUP_LINES
+              "${CROSS_BACKEND_SCOPE_DIRS// / + }" CROSS_BACKEND_MAX_DUP_LINES
           fi
           if [ "${failed}" = "0" ]; then
             echo "::error::This job failed outside every duplication gate."
@@ -453,7 +465,9 @@ jobs:
           REMOTE_HEAD="$(git ls-remote "${REMOTE}" "refs/heads/${BRANCH}" | cut -f1)"
           git push --force-with-lease="${BRANCH}:${REMOTE_HEAD}" "${REMOTE}" "$BRANCH"
 
-          if retry_gh pr view "$BRANCH" --json number >/dev/null 2>&1; then
+          # Only an OPEN pull request counts (#23078, #20057): `gh pr view <branch>` also answers with the newest CLOSED
+          # one, which would report "updated" and never open the PR that carries the lowered pins.
+          if grep -q OPEN <<<"$(retry_gh pr view "$BRANCH" --json state --jq '.state')"; then
             echo "::notice::updated the existing pin-lowering PR"
           else
             BODY_FILE="$(mktemp)"

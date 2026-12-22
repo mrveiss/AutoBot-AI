@@ -720,7 +720,7 @@ class DesktopStreamingManager:
             _redis: Optional Redis client override (for tests / single-worker dev).
         """
         self.vnc_manager = VNCServerManager()
-        self.websocket_clients: dict[str, websockets.WebSocketServerProtocol] = {}
+        self.websocket_clients: dict[str, Any] = {}
         self.session_clients: dict[str, list[str]] = {}
         self._redis = _redis  # None = use get_async_redis_client(); set in tests
         # H2: per-process latch — once any Redis op fails, stay in fallback mode.
@@ -1019,14 +1019,14 @@ class DesktopStreamingManager:
             "websocket_endpoint": f"/ws/desktop/{session_id}",
         }
 
-    async def handle_websocket_client(self, websocket: websockets.WebSocketServerProtocol, path: str) -> None:
+    async def handle_websocket_client(self, websocket: Any, path: str) -> None:
         """
         Handle WebSocket connections for desktop streaming.
 
         Issue #401: Refactored to reduce complexity from C(11) to A.
 
         Args:
-            websocket: WebSocket connection.
+            websocket: WebSocket connection (a Starlette WebSocket).
             path: Connection path.
         """
         client_id = ""
@@ -1093,12 +1093,12 @@ class DesktopStreamingManager:
         """
         return session_id in self.session_clients
 
-    def _register_client(self, websocket: websockets.WebSocketServerProtocol, session_id: str) -> str:
+    def _register_client(self, websocket: Any, session_id: str) -> str:
         """
         Register a WebSocket client.
 
         Args:
-            websocket: WebSocket connection.
+            websocket: WebSocket connection (a Starlette WebSocket).
             session_id: Session to join.
 
         Returns:
@@ -1124,12 +1124,12 @@ class DesktopStreamingManager:
             if client_id in clients:
                 clients.remove(client_id)
 
-    async def _send_session_info(self, websocket: websockets.WebSocketServerProtocol, session_id: str) -> None:
+    async def _send_session_info(self, websocket: Any, session_id: str) -> None:
         """
         Send initial session info to client.
 
         Args:
-            websocket: WebSocket connection.
+            websocket: WebSocket connection (a Starlette WebSocket).
             session_id: Session ID.
         """
         session_info = self.vnc_manager.get_session_info(session_id)

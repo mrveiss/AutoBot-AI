@@ -73,7 +73,7 @@ _STALE_AFTER_S = int(os.environ.get("AUTOBOT_REACH_BASE_TTL_S", str(6 * 3600)))
 
 #: Declarations that keep a literal ``floor=`` for good (#19676); the repin script never unpins them. Every
 #: other declaration is measured at the base; a guard new in its PR pins until the next repin workflow run
-#: unpins it. Three sources, each entry says which:
+#: unpins it, once its computed floor reaches the pin (#23582). Three sources, each entry says which:
 #:
 #: * "named in #19676": the issue's comment 6624200387 lists fixed-floor guards kept on purpose because
 #:   "growth >= population, so a computed floor would be zero or less". Of its 11, the 8 below meet that
@@ -409,7 +409,8 @@ def base_population(reach: "Reach[Any]") -> int:
     if reach.name not in _BASE_COUNT:
         raise BaseUnavailable(
             f"[{reach.name}] the base has no declaration by this name ({_BASE_FAILED.get(reach.name)}): "
-            f"a guard new in this PR pins floor= until it lands, then the pin can go (#19676)."
+            f"a guard new in this PR pins floor= until it lands, then the pin can go "
+            f"once the computed floor reaches it (#19676, #23582)."
         )
     return _BASE_COUNT[reach.name]
 

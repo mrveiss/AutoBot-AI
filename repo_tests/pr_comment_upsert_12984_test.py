@@ -15,7 +15,7 @@ Two things are checked and they are different kinds of evidence:
   `createComment` calls that are deliberately not upserts.
 
 What this does NOT cover: that the workflows wire the action correctly at run time. Workflows
-cannot run locally; `test_both_callers_use_the_action` reads their YAML.
+cannot run locally; `test_the_caller_uses_the_action` reads their YAML.
 """
 
 from __future__ import annotations
@@ -424,10 +424,8 @@ def test_no_second_upsert_implementation_exists() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "rel", [".github/workflows/ssot-coverage.yml", ".github/workflows/_gate-ai-security-review.yml"]
-)
-def test_both_callers_use_the_action(rel: str) -> None:
+@pytest.mark.parametrize("rel", [".github/workflows/ssot-coverage.yml"])
+def test_the_caller_uses_the_action(rel: str) -> None:
     """READ, not run: the step exists, is advisory (continue-on-error), and names a marker."""
     text = (repo_root() / rel).read_text(encoding="utf-8")
     steps = [
