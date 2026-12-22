@@ -32,20 +32,10 @@ _SCANNED = (_BACKEND, _BACKEND.parent / "autobot_shared")
 _CALLS = frozenset({"chat", "chat_completion"})
 _EXCLUDED_PARTS = ("knowledge/pipeline/cognifiers/", "/tests/", "node_modules", "/venv/", "/.venv/")
 
-_NEXT = "next slice of #22602 (12-caller cap per PR)"
-_SKILL = "skills may not import llm_shared; helper needs an autobot_shared home"
-
 #: Callers still reading content unchecked. Value = why. Keys are `path-from-repo-root::function`.
 HELD = {
-    "autobot-backend/agents/librarian_assistant.py::_create_research_summary": "held by open PR #22460",
-    "autobot-backend/agents/librarian_assistant.py::assess_content_quality": "held by open PR #22460",
-    "autobot-backend/api/codebase_analytics/analyzers.py::detect_hardcodes_and_debt_with_llm": "held by open PR #22462",
+    "autobot-backend/api/codebase_analytics/analyzers.py::detect_hardcodes_and_debt_with_llm": "file over its size ceiling; split first",
     "autobot-backend/intelligence/intelligent_agent.py::_get_llm_analysis": "file at its 848-line ceiling; split first",
-    "autobot-backend/intelligence/streaming_executor.py::_provide_completion_commentary": "held by open PR #22390",
-    "autobot-backend/intelligence/streaming_executor.py::_provide_progress_commentary": "held by open PR #22390",
-    "autobot-backend/skills/builtin/skill_router.py::_llm_rerank": _SKILL,
-    "autobot-backend/skills/builtin/skill_researcher.py::_query_sources": _NEXT,
-    "autobot-backend/skills/builtin/skill_researcher.py::_synthesize": _NEXT,
 }
 
 
