@@ -99,7 +99,7 @@ class FactDeleteMixin:
         try:
             current = await self._read_fact_for_write(fact_id)
             if current is None:
-                return {"status": "error", "message": FACT_NOT_FOUND}
+                return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             if (failed := await self._vector_delete_or_none(fact_id)) is not None:
                 return failed  # nothing changed: no invalidation
         except Exception as e:
@@ -112,7 +112,7 @@ class FactDeleteMixin:
         decoded, metadata = current
         try:
             if not await self._delete_row_and_projections(fact_id, decoded.get("content", ""), metadata):
-                return {"status": "error", "message": FACT_NOT_FOUND}
+                return {"status": "error", "message": FACT_NOT_FOUND, "fact_id": fact_id}
             if not skip_bm25_refresh:
                 self._schedule_bm25_refresh()
             logger.info("Deleted fact %s", fact_id)

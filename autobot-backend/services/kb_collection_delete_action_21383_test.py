@@ -14,7 +14,7 @@ import pytest
 from fastapi import HTTPException
 
 from api import knowledge_collections as routes
-from knowledge.collections import _unapproved
+from knowledge.collection_bulk import _unapproved
 from services import kb_collection_delete_action as action
 from services import kb_collection_delete_request as request
 from services.approval_execution import (
@@ -37,7 +37,7 @@ class FakeKB:
         self.events = events
 
     def _refusal(self, collection_id, approved, found, deletes_facts):
-        """The real knowledge base's own check (``knowledge.collections._unapproved``), not a copy of it."""
+        """The real knowledge base's own check (``knowledge.collection_bulk._unapproved``), not a copy of it."""
         return _unapproved(approved, {"created_at": self.created[collection_id]}, found, deletes_facts)
 
     async def get_collection(self, collection_id):

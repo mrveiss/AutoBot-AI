@@ -114,7 +114,7 @@ async def test_a_404_from_the_slm_says_so_in_the_log() -> None:
     with (
         patch("services.slm_client.get_slm_client", return_value=client),
         patch.object(service, "assert_egress_policy", AsyncMock()),
-        patch.object(service, "internal_api_key", return_value="k"),
+        patch("autobot_shared.node_proxy.internal_api_key", return_value="k"),
         patch.object(service, "logger") as logger,
     ):
         assert await service.fetch_first_slm_admin() is None
@@ -134,7 +134,7 @@ async def test_a_missing_internal_key_is_an_error_and_sends_nothing() -> None:
     with (
         patch("services.slm_client.get_slm_client", return_value=client),
         patch.object(service, "assert_egress_policy", AsyncMock()),
-        patch.object(service, "internal_api_key", return_value=""),
+        patch("autobot_shared.node_proxy.internal_api_key", return_value=""),
         patch.object(service, "logger") as logger,
     ):
         with pytest.raises(service.FirstAdminLinkError) as raised:
@@ -149,7 +149,7 @@ async def test_a_403_from_the_slm_is_reported_as_an_error() -> None:
     with (
         patch("services.slm_client.get_slm_client", return_value=client),
         patch.object(service, "assert_egress_policy", AsyncMock()),
-        patch.object(service, "internal_api_key", return_value="k"),
+        patch("autobot_shared.node_proxy.internal_api_key", return_value="k"),
         patch.object(service, "logger") as logger,
     ):
         with pytest.raises(service.FirstAdminLinkError) as raised:

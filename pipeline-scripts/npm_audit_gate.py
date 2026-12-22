@@ -4,7 +4,8 @@
 # Author: mrveiss
 """Gate the frontend dependency audit on ONE ``npm audit --json`` report (#16337).
 
-The Security Scan job used to call npm's audit service twice: ``npm audit
+The frontend Security Scan job (now the ``dependency-security`` job of ``_gate-security.yml``, #23520)
+used to call npm's audit service twice: ``npm audit
 --json`` for the artifact, then ``npm audit --audit-level=high`` as the gate.
 
 Attribution is per ``via`` ENTRY, not per package (#17889, second review). Three defects

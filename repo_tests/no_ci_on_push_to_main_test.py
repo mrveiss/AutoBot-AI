@@ -43,7 +43,7 @@ POST_MERGE_AUTOMATION: Dict[str, str] = {
 FORMER_PUSH_CHECKS = (
     "actionlint", "ansible-file-references", "ansible-role-facts-test", "company-os-contract",
     "company-os-workflow-e2e", "constraint-drift", "coverage", "docs-liquid-tags", "duplication-guard",
-    "frontend-codegen-drift", "frontend-typecheck-regression", "hardened-smoke-test", "import-hermeticity-sweep",
+    "frontend-codegen-drift", "hardened-smoke-test", "import-hermeticity-sweep",
     "llm-optimization-real-torch", "marker-tests", "mcp-dxt-pack", "phase_validation", "pr-merge-conflict-gate",
     "ratchet-base-guard", "slm-migration-gate", "slm-postgres-copy", "ssot-coverage",
     "trajectory-eval", "ci",
@@ -73,7 +73,8 @@ def test_no_former_push_check_listens_to_a_push() -> None:
         doc = load(WORKFLOWS / f"{name}.yml")
         assert _push(doc) is None and "push" not in triggers(doc), f"{name}.yml listens to a push"
         checked += 1
-    assert checked == len(FORMER_PUSH_CHECKS) >= 24
+    # 24 -> 23: frontend-typecheck-regression.yml is retired (#23520), so its name left FORMER_PUSH_CHECKS.
+    assert checked == len(FORMER_PUSH_CHECKS) >= 23
 
 
 def test_ci_has_no_push_trigger_and_keeps_its_dispatch_and_merge_group() -> None:

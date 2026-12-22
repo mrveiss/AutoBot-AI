@@ -231,3 +231,13 @@ def test_api_route_without_methods_is_a_get_route(tmp_path: Path) -> None:
     order = _api_route_app(tmp_path, '@router.api_route("/x")\ndef a(): ...\n')
     assert [(r.method, r.path) for r in slm_routes(order)] == [("GET", "/api/p/x")]
     assert not order.unresolved
+
+
+def test_routes_mounted_through_the_app_helper_are_seen_in_main_order() -> None:
+    """#23533: ``main.py`` mounts the services and roles routers through ``mount_backend_read_routers``; the reader
+    follows it, so the order is read, not lost (a lost router made /api/nodes/conflicts look shadowed)."""
+    routes = _apps(_ROOT)[_SLM].routes
+    owners = first_match(routes, "GET", "/api/roles/owners")
+    listing = first_match(routes, "GET", "/api/nodes/n1/services")
+    assert owners is not None and owners.site.startswith("api.roles:")
+    assert listing is not None and listing.site.startswith("api.services:")

@@ -147,6 +147,12 @@ REACH_ROOTS = {
         "tools",
     ),
     "repo_tests/repo_root_bootstrap_22566_test.py": ("autobot-infrastructure/shared/scripts",),
+    "repo_tests/restated_literal_one_home_test.py": (
+        "autobot-backend",
+        "autobot-infrastructure",
+        "autobot-slm-backend",
+        "autobot_shared",
+    ),
     "repo_tests/role_source_paths_depth_proof_20509_test.py": ("autobot-slm-backend/ansible/roles",),
     "repo_tests/root_constant_single_source_18101_test.py": (
         ".github",
@@ -261,12 +267,6 @@ REACH_ROOTS = {
         "repo_tests",
         "scripts",
         "tools",
-    ),
-    "repo_tests/timeout_message_from_constant_18056_test.py": (
-        "autobot-backend",
-        "autobot-infrastructure",
-        "autobot-slm-backend",
-        "autobot_shared",
     ),
     "repo_tests/tool_effect_single_source_18294_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "repo_tests/torch_pair_one_home_19330_test.py": (

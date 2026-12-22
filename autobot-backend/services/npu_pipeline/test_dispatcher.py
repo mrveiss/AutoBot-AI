@@ -6,13 +6,14 @@
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 from pathlib import Path
 from typing import List
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+from autobot_shared.testkit.module_loader import load_module_from_path
 
 # Load the real modules from file, bypassing sys.modules stubs that the
 # root conftest installs for services.npu_pipeline.*.
@@ -26,7 +27,8 @@ _REAL_LOAD_KEYS = (
 )
 
 
-def _load_module(name: str, filename: str):
+def _real_module(name: str, filename: str):
+    """The real ``services.npu_pipeline`` module *name*: the one already loaded, else loaded from *filename*."""
     # Probe __dict__ rather than using hasattr: the root conftest's package
     # stubs define a module-level __getattr__ that answers EVERY attribute
     # with a MagicMock, so hasattr(stub, "__file__") is always True and the
@@ -34,12 +36,7 @@ def _load_module(name: str, filename: str):
     existing = sys.modules.get(name)
     if existing is not None and existing.__dict__.get("__file__"):
         return existing
-    spec = importlib.util.spec_from_file_location(name, str(_PKG_DIR / filename))
-    mod = importlib.util.module_from_spec(spec)
-    mod.__package__ = "services.npu_pipeline"
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+    return load_module_from_path(name, _PKG_DIR / filename, package="services.npu_pipeline")
 
 
 def _load_real_modules():
@@ -56,8 +53,8 @@ def _load_real_modules():
     prior = {key: sys.modules.get(key, _MISSING) for key in _REAL_LOAD_KEYS}
     try:
         return (
-            _load_module("services.npu_pipeline.shard_planner", "shard_planner.py"),
-            _load_module("services.npu_pipeline.dispatcher", "dispatcher.py"),
+            _real_module("services.npu_pipeline.shard_planner", "shard_planner.py"),
+            _real_module("services.npu_pipeline.dispatcher", "dispatcher.py"),
         )
     finally:
         for key, module in prior.items():
