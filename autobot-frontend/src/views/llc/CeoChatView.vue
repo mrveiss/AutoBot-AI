@@ -87,8 +87,9 @@ async function enterScope(id: string) {
     // #12685: stamp first-class tenancy scoping (company_id/session_kind) on the session, not just the display
     // title — the backend filters GET /api/chat/sessions on these fields so this company's CEO chat does not
     // leak into the operator's general chat list or another company's. The store keeps a late result with the
-    // surface that asked (createNewSession's origin surface), so no guard is needed after this await.
-    await controller.createNewSession(ceoTitle(id), { company_id: id, session_kind: 'agent' })
+    // surface that asked (createNewSession's origin surface); a round trip to this same company is the visit
+    // generation's job (#23189): a superseded create is listed but neither opened nor saved.
+    await controller.createNewSession(ceoTitle(id), { company_id: id, session_kind: 'agent' }, isCurrent)
   } catch (err) {
     logger.error('Failed to open company CEO session', err)
   }
