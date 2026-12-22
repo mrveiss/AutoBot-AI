@@ -142,8 +142,8 @@ psycopg2-binary>=2.9.13,<3.0.0
 pydantic==2.14.4
 pydantic-core==2.50.5  # exact, schema-shaping (#22726); moves with pydantic
 pyjwt>=2.15.1
-# pypdf 7.x held (#21472); CI resolves through this file, so this cap keeps it out (#21471).
-pypdf>=6.21.4,<7
+# pypdf 7.x taken (#21472, #21699); >=7.2.0 clears CVE-2026-150312 (#23619). Only PdfReader/.pages/.metadata/extract_text are used.
+pypdf>=7.2.0,<8
 pypdfium2>=5.15.2
 pyside6>=6.12.1
 pytesseract>=0.3.13
