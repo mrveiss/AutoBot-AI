@@ -4,29 +4,34 @@
 # Author: mrveiss
 """Keep blue-green request and database defaults aligned (#23540)."""
 
+import sys
 from pathlib import Path
 
 import pytest
 
-from testkit.module_stubs import StubSet
+sys.path.insert(0, str(Path(__file__).resolve().parent / "api"))
+from _real_orm_import import SLM_ROOT, import_modules_with_real_orm  # noqa: E402
+
+_LOAD_BY_PATH = (
+    "models.blue_green_defaults",
+    "models.schemas_blue_green",
+    "models.database",
+    "models.schemas",
+)
 
 
 @pytest.fixture(scope="module")
 def blue_green_models():
-    """Load real models in isolation from the SLM conftest stubs."""
-    modules = StubSet()
-    try:
-        modules.evict("models")
-        modules.evict("sqlalchemy", only_stubs=True)
-        modules.import_real("sqlalchemy.orm")
-        root = Path(__file__).resolve().parents[1] / "models"
-        modules.install_package("models", root)
-        database = modules.import_real("models.database")
-        schemas = modules.import_real("models.schemas")
-        defaults = modules.import_real("models.blue_green_defaults")
-        yield database.BlueGreenDeployment, schemas.BlueGreenCreate, defaults
-    finally:
-        modules.restore()
+    """The real ORM model, request schema and defaults module, held by reference.
+
+    The root conftest binds ``models`` and ``sqlalchemy`` to stubs, so the shared helper loads each real file and
+    restores ``sys.modules`` before returning; nothing outlives the call (#23540).
+    """
+    defaults, _, database, schemas = import_modules_with_real_orm(
+        import_names=(),
+        path_loaded={name: SLM_ROOT.joinpath(*name.split(".")).with_suffix(".py") for name in _LOAD_BY_PATH},
+    )
+    return database.BlueGreenDeployment, schemas.BlueGreenCreate, defaults
 
 
 @pytest.mark.parametrize(
