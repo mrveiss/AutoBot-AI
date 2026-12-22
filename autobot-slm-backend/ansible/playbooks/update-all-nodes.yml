@@ -1728,6 +1728,7 @@
       ansible.builtin.apt:
         name:
           - build-essential
+          - python3-dev
           - git
           - pkgconf
           - libjpeg-dev

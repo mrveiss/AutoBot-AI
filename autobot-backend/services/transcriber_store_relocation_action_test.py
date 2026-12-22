@@ -345,3 +345,14 @@ def test_a_destination_inside_the_old_store_is_refused(tmp_path):
     _make_old_store(old)
     with pytest.raises(StoreRelocationRefused, match="overlap"):
         stage_store(old, old / "inner")
+
+
+def test_a_refused_overlap_creates_no_directory_and_no_lock_file(tmp_path):
+    """The overlap check runs before the staging lock, so a refusal leaves the filesystem exactly as it was."""
+    old = tmp_path / "transcriber"
+    _make_old_store(old)
+    new = old / "deeper" / "transcriber"  # its parent does not exist yet; taking the lock would create it
+    before = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*"))
+    with pytest.raises(StoreRelocationRefused, match="overlap"):
+        stage_store(old, new)
+    assert sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*")) == before

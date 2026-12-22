@@ -14,6 +14,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 _ANSIBLE = _ROOT / "autobot-slm-backend" / "ansible"
 _NEEDED = {
     "build-essential",
+    "python3-dev",
     "pkgconf",
     "libjpeg-dev",
     "zlib1g-dev",

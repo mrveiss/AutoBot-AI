@@ -90,6 +90,7 @@
       - python3-venv
       # pillow is built from source (git pin) until its 13.1.0 release (#23594)
       - build-essential
+      - python3-dev
       - git
       - pkgconf  # without it pillow's build silently skips libtiff
       - libjpeg-dev

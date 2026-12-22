@@ -5,6 +5,7 @@
 """#23575: CI runs mechanical checks only; no file under .github/workflows or .github/actions calls Claude Code."""
 
 import re
+import shlex
 from pathlib import Path
 
 from repo_tests._paths import repo_root
@@ -16,35 +17,63 @@ _ROOTS = (".github/workflows", ".github/actions")
 
 #: Each way a CI file installs, invokes or authenticates Claude Code.
 _CLAUDE_USE = re.compile(r"@anthropic-ai/claude-code|claude-code-action|CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY")
-#: ``claude`` (or ``npx [-y] claude``) as the COMMAND of a shell statement, with or without flags or arguments: at the
-#: start of the text, after ``;``, ``&&``, ``||``, ``|``, ``(``, or a wrapper such as ``sudo`` / ``exec``. The word
-#: after ``echo`` or inside a string is a message, not a call (those are masked before this runs).
+#: ``claude`` (or ``npx [-y] claude``) as the COMMAND of a shell statement, with or without flags or arguments: after
+#: the start of the text, ``;``, ``&&``, ``||``, ``|``, ``(`` or a backtick, and any run of prefixes that leave the next
+#: word the command (``sudo``, ``exec``, ``time``, ``env``, ``then``/``do``/``else``, ``VAR=value``). The word after
+#: ``echo`` or inside a string is a message, not a call (string literals are masked before this runs).
 _CLAUDE_CLI = re.compile(
-    r"(?:^|[;&|(]\s*|\b(?:sudo|exec|xargs|nohup|command)\s+)(?:npx\s+(?:(?:-y|--yes)\s+)?)?claude(?:\s|$)"
+    r"(?:^|[;&|(`]\s*)(?:(?:sudo|exec|xargs|nohup|command|time|env|then|do|else|elif|\w+=\S*)\s+)*"
+    r"(?:npx\s+(?:(?:-y|--yes)\s+)?)?claude(?:\s|$)"
 )
+#: ``claude -p`` / ``claude --print`` anywhere in the (masked) code: the print flag is never prose in a command.
+_CLAUDE_PRINT = re.compile(r"\bclaude\s+(?:-p|--print)\b")
 #: ``sh -c '...'``: the quoted text IS a command, so it is judged as one.
 _SHELL_C = re.compile(r"""\b(?:ba|z|da)?sh\s+-c\s+(["'])(.*?)\1""")
-_QUOTED = re.compile(r"""(["']).*?\1""")
-_WHOLE_QUOTED = re.compile(r"""(["'])(.*)\1""")
+
+
+def _unwrap(text: str) -> str:
+    """The text of a YAML scalar that is ONE quoted word; anything else (``"a" && claude -p "b"``) is left whole."""
+    try:
+        words = shlex.split(text)
+    except ValueError:
+        return text
+    return words[0] if len(words) == 1 and text[:1] in "\"'" else text
 
 
 def _code(line: str) -> str:
     """The line as YAML decodes it: without a ``run:`` key, a comment, or the quotes around a whole scalar."""
     text = re.sub(r"^\s*(?:-\s+)?(?:run:\s*[|>]?-?\s*)?", "", line)
-    text = strip_trailing_comment(text, ("#",)).strip()
-    whole = _WHOLE_QUOTED.fullmatch(text)
-    return whole.group(2) if whole else text
+    return _unwrap(strip_trailing_comment(text, ("#",)).strip())
+
+
+def _masked(code: str) -> str | None:
+    """*code* tokenised the way a shell does, each string literal replaced by ``""``; None when it does not tokenise."""
+    lexer = shlex.shlex(code.replace("`", " ; "), posix=False, punctuation_chars=True)
+    lexer.whitespace_split = False
+    try:
+        return " ".join('""' if tok[:1] in "\"'" else tok for tok in lexer)
+    except ValueError:  # an unbalanced quote (``echo don't; claude -p "it's"``): nothing can be masked safely
+        return None
 
 
 def _commands(code: str) -> list[str]:
-    """The shell commands in *code*: each ``sh -c`` payload, and the rest with its string literals masked."""
+    """The shell commands in *code*: each ``sh -c`` payload, and the rest with its string literals masked.
+
+    When the code does not tokenise, the unmasked text is judged instead, so an unbalanced quote can hide nothing.
+    """
     inner = [c for _, c in _SHELL_C.findall(code)]
-    return [_QUOTED.sub('""', _SHELL_C.sub("sh", code)), *inner]
+    rest = _SHELL_C.sub("sh", code)
+    masked = _masked(rest)
+    return [rest.replace("`", " ; ") if masked is None else masked, *inner]
+
+
+def _is_call(command: str) -> bool:
+    return bool(_CLAUDE_CLI.search(command) or _CLAUDE_PRINT.search(command))
 
 
 def _uses_claude(line: str) -> bool:
     code = _code(line)
-    return bool(_CLAUDE_USE.search(code) or any(_CLAUDE_CLI.search(c) for c in _commands(code)))
+    return bool(_CLAUDE_USE.search(code) or any(_is_call(c) for c in _commands(code)))
 
 
 def _offenders(root: Path) -> list[str]:
@@ -114,6 +143,14 @@ def test_a_bare_cli_call_in_any_file_type_is_caught_and_prose_is_not(tmp_path: P
         "x | claude",
         "sudo claude init",
         "bash -c 'claude hi'",
+        "if x; then claude -p y",
+        "do claude -p x",
+        "time claude -p hi",
+        "env A=1 claude -p hi",
+        "FOO=1 claude -p x",
+        "out=`claude -p hi`",
+        "echo don't; claude -p \"it's\"",
+        '"a" && claude -p "b"',
     ]
     for i, call in enumerate(calls):
         (wf / f"call{i}.sh").write_text(f"#!/bin/sh\n{call}\n", encoding="utf-8")

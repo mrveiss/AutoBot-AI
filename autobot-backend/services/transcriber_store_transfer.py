@@ -228,6 +228,7 @@ def stage_store(old: Path, new: Path) -> CopyOutcome:
     it) and the copy is made again.
     """
     staging = store_staging_dir(new)
+    _refuse_overlap(old, new)  # before the lock: a refused relocation creates no directory and no lock file
     with _staging_lock(new):
         _refuse_if_blocked(old, new)
         if staging.exists():
