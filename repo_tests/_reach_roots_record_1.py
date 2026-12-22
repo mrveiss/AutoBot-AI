@@ -146,6 +146,7 @@ REACH_ROOTS = {
         "scripts",
         "tools",
     ),
+    "repo_tests/repo_root_bootstrap_22566_test.py": ("autobot-infrastructure/shared/scripts",),
     "repo_tests/role_source_paths_depth_proof_20509_test.py": ("autobot-slm-backend/ansible/roles",),
     "repo_tests/root_constant_single_source_18101_test.py": (
         ".github",

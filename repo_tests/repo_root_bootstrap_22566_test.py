@@ -36,7 +36,8 @@ SCRIPTS = declare(
     "repo-root-bootstrap-scripts",
     discover=_discover_scripts,
     floor=89,
-    what="autobot-infrastructure/shared/scripts/*.py swept for a private repo-root bootstrap (#22566)",
+    what="scripts swept for a private repo-root bootstrap (#22566)",
+    roots=("autobot-infrastructure/shared/scripts",),
 )
 _USERS = ("deployment_registry.py", "deployment_rollback.py", "secrets_manager.py")
 
