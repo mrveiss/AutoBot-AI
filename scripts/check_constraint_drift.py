@@ -78,6 +78,12 @@ EXEMPT = {
     "redis": "declared >=8.1 in six manifests but the backend has no spec and a transitive redisvl "
     "(via langgraph-checkpoint-redis) that requires redis<8.0 -- a shared >=8.1 would major-bump the backend",
 }
+# Constrained packages whose requirement files carry a direct URL on purpose: pip rejects a direct URL in a
+# ``-c`` constraints file, so the URL cannot live in constraints/shared.txt (which keeps the compatible range).
+# Only the exact ``pkg @ git+...`` form is allowed; an entry leaves when its release ships, a stale one is an error.
+DIRECT_URL_PINS = {
+    "pillow": "upstream fix commit for CVE-2026-137940 until the 13.1.0 release (#23594)",
+}
 _EXCLUDE_DIRS = ("node_modules", ".worktrees", ".git", "__pycache__", "venv", ".venv", "site-packages")
 MANIFESTS = ("pyproject.toml", "setup.py")
 # A quoted requirement carrying a version: ``"httpx>=0.27"``; the specifier runs to the closing quote.
@@ -216,18 +222,30 @@ def constraint_specs() -> dict[str, str]:
     return specs
 
 
+def _is_direct_url(raw: str) -> bool:
+    """True for a ``pkg @ git+https://...`` requirement line (comment ignored)."""
+    return re.match(r"^\s*[A-Za-z0-9][A-Za-z0-9._-]*\s*@\s*git\+https://\S+\s*(?:#.*)?$", raw) is not None
+
+
 def find_violations(decls, pinned: set[str]) -> list[str]:
     """Re-pins of a constrained package in ANY requirements file (the CI plane included, #21471), and
     multiply-declared packages outside the constraints."""
     out: list[str] = []
     for pkg, sites in sorted(decls.items()):
         if pkg in pinned:
-            out += [f"{f}:{n}: '{raw}' re-pins a constrained package" for f, n, raw, spec in sites if spec]
+            out += [
+                f"{f}:{n}: '{raw}' re-pins a constrained package"
+                for f, n, raw, spec in sites
+                if spec and not (pkg in DIRECT_URL_PINS and _is_direct_url(raw))
+            ]
         elif pkg not in EXEMPT and len({f for f, *_ in sites}) >= 2 and any(s for *_, s in sites):
             where = ", ".join(sorted({str(f) for f, *_ in sites}))
             out.append(
                 f"{pkg}: declared in {len({f for f, *_ in sites})} files ({where}) but absent from {CONSTRAINTS}"
             )
+    for pkg in sorted(DIRECT_URL_PINS):
+        if not any(_is_direct_url(raw) for _, _, raw, _ in decls.get(pkg, [])):
+            out.append(f"{pkg}: stale DIRECT_URL_PINS entry -- no direct URL left; remove it")
     for pkg in sorted(EXEMPT):
         if pkg in pinned or len({f for f, *_ in decls.get(pkg, [])}) < 2:
             out.append(f"{pkg}: stale EXEMPT entry -- it no longer needs the exemption; remove it")

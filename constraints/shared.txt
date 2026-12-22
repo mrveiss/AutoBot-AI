@@ -133,7 +133,7 @@ opentelemetry-proto==1.45.2
 opentelemetry-sdk==1.45.2
 paramiko>=5.1.0
 pdfplumber>=0.11.11
-pillow==13.1.0.dev0  # upstream nightly wheel with the CVE-2026-137940 fix; back to `pillow>=13.1.0` when it ships (#23594)
+pillow>=13.0.0  # URL-less on purpose: pip rejects a direct URL in -c; the manifests pin the fix commit (#23594)
 playwright>=1.65.3
 prometheus-client>=0.26.0
 protobuf>=7.36.2,<8.0.0

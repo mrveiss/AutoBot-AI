@@ -225,12 +225,30 @@ runs:
         fi
         # #22912: the self-hosted host carries both tools; it never runs apt here (six concurrent jobs would
         # queue on its dpkg lock). A missing tool is a host defect, named and failed, never silently skipped.
+        # #23594: the headers pillow's source build needs for every codec the wheel bundles (jpeg, zlib, webp, tiff,
+        # freetype, lcms2, openjpeg); the Debian/Ubuntu -dev names, installed beside ffmpeg and tesseract below.
+        readonly PILLOW_DEV_PACKAGES="libjpeg-dev zlib1g-dev libwebp-dev libtiff-dev libfreetype-dev liblcms2-dev libopenjp2-7-dev"
         if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
-          for tool in ffmpeg tesseract; do
+          for tool in ffmpeg tesseract git gcc; do
             command -v "$tool" >/dev/null 2>&1 && continue
             echo "::error title=self-hosted host lacks ${tool}::install it on the host; jobs never run apt there" >&2
             exit 1
           done
+          # #23594: pillow is built from its upstream fix commit until 13.1.0 ships, so the host needs the full
+          # codec set's headers beside the compiler (a build silently drops any codec whose header is absent).
+          # Named and failed here, not 400 lines into a build log.
+          multiarch="$(gcc -dumpmachine)"
+          for header in jpeglib.h zlib.h webp/decode.h tiff.h freetype2/ft2build.h lcms2.h; do
+            if [ -e "/usr/include/${header}" ] || [ -e "/usr/include/${multiarch}/${header}" ]; then
+              continue
+            fi
+            echo "::error title=self-hosted host lacks ${header}::install ${PILLOW_DEV_PACKAGES} on the host; jobs never run apt there" >&2
+            exit 1
+          done
+          if ! compgen -G "/usr/include/openjpeg-2.*/openjpeg.h" >/dev/null; then
+            echo "::error title=self-hosted host lacks openjpeg.h::install ${PILLOW_DEV_PACKAGES} on the host; jobs never run apt there" >&2
+            exit 1
+          fi
           # #22910: the host carries no PostgreSQL; the live-psql tests need a real initdb/pg_ctl/psql, so the
           # binaries come unprivileged from the host tool cache, never from an apt install on the shared host.
           bash "${APT_FALLBACK_SCRIPT%/*}/install_pg_tools.sh"
@@ -395,8 +413,10 @@ runs:
           sudo cp "$PREFETCHED_DEBS"/*.deb /var/cache/apt/archives/
           # Installed exactly as they were downloaded: ffmpeg without recommends and
           # tesseract-ocr with them, so the cached set matches what apt resolves here.
+          # shellcheck disable=SC2086 -- the package list is deliberately word-split
           if sudo apt-get install -y --no-download --no-install-recommends ffmpeg \
-            && sudo apt-get install -y --no-download tesseract-ocr; then
+            && sudo apt-get install -y --no-download tesseract-ocr \
+            && sudo apt-get install -y --no-download --no-install-recommends $PILLOW_DEV_PACKAGES; then
             echo "installed: $(ffmpeg -version | head -1); $(tesseract --version 2>&1 | head -1)"
             exit 0
           fi
@@ -407,7 +427,9 @@ runs:
           APT_TRIES=$1 apt_retry "download ffmpeg" \
             timeout "$APT_DOWNLOAD_TIMEOUT_S" sudo apt-get install -y --download-only --no-install-recommends ffmpeg \
             && APT_TRIES=$1 apt_retry "download tesseract-ocr" \
-              timeout "$APT_DOWNLOAD_TIMEOUT_S" sudo apt-get install -y --download-only tesseract-ocr
+              timeout "$APT_DOWNLOAD_TIMEOUT_S" sudo apt-get install -y --download-only tesseract-ocr \
+            && APT_TRIES=$1 apt_retry "download pillow build headers" \
+              timeout "$APT_DOWNLOAD_TIMEOUT_S" sudo apt-get install -y --download-only --no-install-recommends $PILLOW_DEV_PACKAGES
         }
         # #19308: scripts/ci/apt_fallback_mirror.sh edits the runner's mirror list (the
         # archive is `mirror+file:/etc/apt/apt-mirrors.txt` on GitHub's images) and any plain
@@ -434,6 +456,8 @@ runs:
         fi
         apt_retry "install ffmpeg" timeout "$APT_TIMEOUT_S" sudo apt-get install -y --no-install-recommends ffmpeg
         apt_retry "install tesseract-ocr" timeout "$APT_TIMEOUT_S" sudo apt-get install -y tesseract-ocr
+        apt_retry "install pillow build headers" timeout "$APT_TIMEOUT_S" \
+          sudo apt-get install -y --no-install-recommends $PILLOW_DEV_PACKAGES
         echo "installed: $(ffmpeg -version | head -1); $(tesseract --version 2>&1 | head -1)"
 
     # The venv lives OUTSIDE the workspace on purpose. Inside it, `actions/

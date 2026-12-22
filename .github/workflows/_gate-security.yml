@@ -139,8 +139,8 @@ jobs:
     # hard-requires orjson, so it stays installed until chromadb leaves (#23048, also a
     # sub-issue of #23595). langsmith and langgraph-sdk no longer pull it in themselves.
     #
-    # #23520 — fixed rather than allowed: pillow CVE-2026-137940 (requirements pin the upstream nightly wheel carrying the
-    # fix until the 13.1.0 release, #23594) and the lupa test dependency (left out of the
+    # #23520 — fixed rather than allowed: pillow CVE-2026-137940 (requirements pin the upstream fix
+    # commit until the 13.1.0 release, #23594; unaudited by pip-audit until #23596 lands) and the lupa test dependency (left out of the
     # audited environment, requirements-ci/utilities.txt).
     #
     # #15520 — the PYSEC-2026-3740 (nltk) allowance is retired: nltk 3.10.4 is no longer reported.

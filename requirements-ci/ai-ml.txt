@@ -11,11 +11,10 @@ transformers==5.26.0
 sentence-transformers
 -c ../constraints/shared.txt  # single source of truth for shared versions (#10524)
 numpy  # version from constraints/shared.txt
-# pillow 13.1.0.dev0 is the upstream project's own nightly wheel (built by python-pillow/Pillow wheels.yml, published to the
-# scientific-python nightly index); it carries the CVE-2026-137940 fix (upstream PR 10641) and every bundled codec.
-# Switch back to the PyPI release `pillow>=13.1.0` and drop this index line once it ships (#23594).
---extra-index-url https://pypi.anaconda.org/scientific-python-nightly-wheels/simple
-pillow
+# pillow is built from the immutable upstream commit carrying the CVE-2026-137940 fix (PR 10641, tree 13.1.0.dev0) until the
+# 13.1.0 release; switch back to the PyPI release `pillow>=13.1.0` then (#23594). Unaudited by pip-audit until #23596 lands;
+# the version is checked by OSV query. Building needs every codec's -dev headers (see docker/backend/Dockerfile).
+pillow @ git+https://github.com/python-pillow/Pillow@f1d7ae17507a9131ee5f7599dd045a6ef4d40e08
 # Mirrors autobot-backend/requirements.txt:42. training/evaluator.py imports it at
 # module level, so without it completion_trainer_test.py's 17 tests never run —
 # including the torch.load weights_only=True RCE regression test (#13086).

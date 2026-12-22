@@ -88,6 +88,16 @@
       - python3
       - python3-pip
       - python3-venv
+      # pillow is built from source (git pin) until its 13.1.0 release (#23594)
+      - build-essential
+      - git
+      - libjpeg-dev
+      - zlib1g-dev
+      - libwebp-dev
+      - libtiff-dev
+      - libfreetype-dev
+      - liblcms2-dev
+      - libopenjp2-7-dev
       # NumPy / SciPy / OpenVINO linear algebra acceleration
       - libopenblas-dev
       - libblas-dev
