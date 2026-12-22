@@ -83,22 +83,16 @@ def test_backend_import():
     print(f"📋 App type: {type(main.app)}")
     print(f"📋 App class: {main.app.__class__.__name__}")
 
-    print("\n🚀 Reading the FastAPI app...")
-    app_start = time.time()
     actual_app = main.app
-    app_duration = time.time() - app_start
     assert hasattr(actual_app, "routes"), type(actual_app)
-
-    print(f"✅ FastAPI app created in: {app_duration:.3f}s")
     print(f"📋 Actual app type: {type(actual_app)}")
 
     total_time = time.time() - start_time
     print("\n🎯 SUMMARY:")
-    print(f"Import time       : {import_duration:6.3f}s ({import_duration/total_time*100:4.1f}%)")
-    print(f"App creation time : {app_duration:6.3f}s ({app_duration/total_time*100:4.1f}%)")
+    print(f"Import + app creation : {import_duration:6.3f}s ({import_duration/total_time*100:4.1f}%)")
     print(f"Total time        : {total_time:6.3f}s")
 
-    return import_duration, app_duration
+    return import_duration
 
 
 @_leaves_main_as_found
@@ -116,19 +110,19 @@ def test_uvicorn_startup():
 
     import_time = time.time() - start_time
 
-    # 2. Access app attributes (this should trigger lazy creation)
+    # 2. Access app attributes
     access_start = time.time()
-    app_type = type(main.app)  # This might trigger app creation
+    app_type = type(main.app)
     # Counted through the mount-aware traversal (#15093): `len(main.app.routes)`
     # counts deferred include_router entries, not endpoints, so it under-reports
     # by orders of magnitude on the declared fastapi floor.
-    routes = effective_route_count(main.app)  # accessing app.routes is what triggers creation
+    routes = effective_route_count(main.app)
     access_time = time.time() - access_start
 
     total_time = time.time() - start_time
 
     print(f"✅ Module import      : {import_time:6.3f}s")
-    print(f"✅ App access/creation: {access_time:6.3f}s")
+    print(f"✅ App access          : {access_time:6.3f}s")
     print(f"📋 App has {routes} routes ({app_type.__module__}.{app_type.__name__})")
     print(f"🎯 Total uvicorn-style: {total_time:6.3f}s")
 
@@ -136,24 +130,16 @@ def test_uvicorn_startup():
 
 
 if __name__ == "__main__":
-    import_dur, app_dur = test_backend_import()
+    import_dur = test_backend_import()
     uvicorn_total = test_uvicorn_startup()
 
     print("\n🏆 PERFORMANCE ANALYSIS:")
-    print(f"Just importing backend: {import_dur:6.3f}s")
-    print(f"Full app creation:      {app_dur:6.3f}s")
+    print(f"Backend import + app creation: {import_dur:6.3f}s")
     print(f"Uvicorn simulation:     {uvicorn_total:6.3f}s")
 
-    if import_dur < 1.0:
-        print("✅ Import speed is GOOD (< 1s)")
-    elif import_dur < 5.0:
-        print("⚠️  Import speed is OK (1-5s)")
+    if import_dur < 10.0:
+        print("✅ Import + app creation speed is GOOD (< 10s)")
+    elif import_dur < 30.0:
+        print("⚠️  Import + app creation speed is OK (10-30s)")
     else:
-        print("❌ Import speed is SLOW (> 5s)")
-
-    if app_dur < 10.0:
-        print("✅ App creation speed is GOOD (< 10s)")
-    elif app_dur < 30.0:
-        print("⚠️  App creation speed is OK (10-30s)")
-    else:
-        print("❌ App creation speed is SLOW (> 30s)")
+        print("❌ Import + app creation speed is SLOW (> 30s)")

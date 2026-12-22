@@ -27,12 +27,17 @@ from middleware.llm_awareness_middleware import get_awareness_injector
 
 
 async def test_awareness_system(monkeypatch):
-    """Test the LLM awareness system components"""
+    """Pytest entry: stub the tracker's background loop, then run the fixture-free body."""
     # The tracker starts an hourly fire_and_forget loop on construction; a test body must not return with
     # it pending (#23031), and this test needs no snapshots. Same stub as project_state_tracking/tracker_test.py.
     from project_state_tracking import tracker as tracker_module
 
     monkeypatch.setattr(tracker_module.ProjectStateTracker, "_start_background_tracking", lambda self: None)
+    await run_awareness_system()
+
+
+async def run_awareness_system():
+    """Test the LLM awareness system components (fixture-free; the standalone runner calls this)"""
     logger.info("🤖 Testing AutoBot LLM Self-Awareness System\n")
 
     try:
@@ -166,7 +171,7 @@ if __name__ == "__main__":
     logger.info("=" * 50)
 
     # Run main awareness system test
-    asyncio.run(test_awareness_system())
+    asyncio.run(run_awareness_system())
 
     # Test API integration if backend is running
     try:
