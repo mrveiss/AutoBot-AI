@@ -25,12 +25,27 @@ import re
 import sys
 
 from packaging.requirements import Requirement
+from packaging.version import Version
 
 _BACKEND_REQ = pathlib.Path("constraints/shared.txt")
-# Releases still affected (oldest supported through the newest affected); a safe requirement excludes all.
-_VULNERABLE_VERSIONS = ("14.0", "15.0.1", "16.0", "17.3")
 _FIXED_VERSION = "17.4"
 _PKG = "websockets"
+# Every version a requirement could still admit below the fix is probed: all ``major.minor.patch`` triples up to the
+# fixed release (so an exclusion such as ``!=17.3`` cannot hide ``17.2``), plus each one's pre-release.
+_PROBE_MINOR = 12
+_PROBE_PATCH = 3
+
+
+def _versions_below_fix() -> list[str]:
+    fixed = Version(_FIXED_VERSION)
+    probes = [
+        f"{major}.{minor}.{patch}{pre}"
+        for major in range(fixed.major + 1)
+        for minor in range(_PROBE_MINOR)
+        for patch in range(_PROBE_PATCH)
+        for pre in ("", ".dev0")
+    ]
+    return [v for v in probes if Version(v) < fixed]
 
 
 def _requirement_for(pkg: str, path: pathlib.Path) -> Requirement | None:
@@ -52,6 +67,13 @@ def _requirement_for(pkg: str, path: pathlib.Path) -> Requirement | None:
     return None
 
 
+def _describe(admitted: list[str]) -> str:
+    """What the requirement wrongly admits: the lowest probe and how many more, or that it admits none."""
+    if not admitted:
+        return "admits none below the fix"
+    return f"admits {admitted[0]} and {len(admitted) - 1} more below the fix"
+
+
 def main() -> int:
     if not _BACKEND_REQ.exists():
         print(f"ERROR: {_BACKEND_REQ} not found — run from the repo root.", file=sys.stderr)
@@ -62,11 +84,11 @@ def main() -> int:
             f"ERROR: {_BACKEND_REQ} declares no explicit '{_PKG}' requirement; it must carry >=17.4.", file=sys.stderr
         )
         return 1
-    admitted = [v for v in _VULNERABLE_VERSIONS if ws.specifier.contains(v, prereleases=True)]
+    admitted = [v for v in _versions_below_fix() if ws.specifier.contains(v, prereleases=True)]
     if admitted or not ws.specifier.contains(_FIXED_VERSION, prereleases=True):
         print(
             f"ERROR: {_BACKEND_REQ} declares {_PKG} {ws.specifier}: it must admit {_FIXED_VERSION} and exclude "
-            f"affected releases (admits {admitted or 'none'}; advisory fixed in 17.4). "
+            f"affected releases ({_describe(admitted)}; advisory fixed in 17.4). "
             f"Keep '{_PKG}>=17.4,<18'. See #23520.",
             file=sys.stderr,
         )

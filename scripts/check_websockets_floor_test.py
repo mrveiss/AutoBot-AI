@@ -23,6 +23,7 @@ _SCRIPT = Path(__file__).resolve().parent / "check_websockets_floor.py"
 
 _GOOD = "langgraph>=1.2.7,<2.0.0\nwebsockets>=17.4,<18\n"
 _BAD = "langgraph>=1.2.7,<2.0.0\nwebsockets>=15.0,<16\n"
+_EXCLUSION = "langgraph>=1.2.7,<2.0.0\nwebsockets>=17.0,<18,!=17.3\n"
 _MISSING_WS = "langgraph>=1.2.7,<2.0.0\n"
 
 
@@ -48,6 +49,13 @@ def test_vulnerable_range_fails_with_clear_message(tmp_path: Path) -> None:
     res = _run(tmp_path, _BAD)
     assert res.returncode == 1
     assert "advisory fixed in 17.4" in res.stderr
+
+
+def test_an_exclusion_range_that_still_admits_an_older_release_fails(tmp_path: Path) -> None:
+    """#23538 review: four sampled versions all missed ``>=17.0,!=17.3``, which admits every 17.x below the fix but 17.3."""
+    res = _run(tmp_path, _EXCLUSION)
+    assert res.returncode == 1
+    assert "admits 17.0.0 and" in res.stderr  # contrast: the compliant ``>=17.4,<18`` range passes above
 
 
 def test_missing_websockets_pin_fails(tmp_path: Path) -> None:
