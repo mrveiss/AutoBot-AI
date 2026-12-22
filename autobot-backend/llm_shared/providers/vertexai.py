@@ -145,7 +145,9 @@ class VertexAIProvider(BaseProvider):
         A rotated-out or invalid key must stop working: never fall back to old or ambient credentials for it.
         """
         if self._credentials is None and self._credentials_source:
-            raise ValueError(f"Vertex AI is not configured: vault value {_SA_JSON_NAME} is not a usable service account")
+            raise ValueError(
+                f"Vertex AI is not configured: vault value {_SA_JSON_NAME} is not a usable service account"
+            )
 
     @staticmethod
     def _build_credentials(sa_json: str):
