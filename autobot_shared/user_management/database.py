@@ -22,14 +22,15 @@ from typing import AsyncGenerator, Awaitable, Callable
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from autobot_shared.env_utils import env_registered
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import database_pool_settings
 
 logger = get_logger(__name__)
 
 # #10491: command_timeout bounds pool_pre_ping so a WSL-dropped idle connection fails
-# fast instead of hanging ~30s on the dead socket.
-_DRIVER_TIMEOUT_SECONDS = 10
+# fast instead of hanging ~30s on the dead socket. Env-backed, not a literal (#23391).
+_DRIVER_TIMEOUT_SECONDS = env_registered("AUTOBOT_DB_DRIVER_TIMEOUT_SECONDS", positive_finite=True)
 
 # PostgreSQL SQLSTATEs that signal a permanent credential / config fault where
 # retrying can never succeed (#12293):

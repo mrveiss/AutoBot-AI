@@ -74,3 +74,28 @@ register_env_var(
         component="voice",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_STORE_HOLD_WAIT_SECONDS",
+        type=float,
+        default=30.0,
+        description=(
+            "Seconds a process waits for a backend that is swapping the transcriber store before it gives up "
+            "opening the database with an error (transcriber/store_startup.py hold_store_shared, #23538)."
+        ),
+        component="voice",
+        range=(0.1, 3600.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_STORE_HOLD_RETRY_SECONDS",
+        type=float,
+        default=0.1,
+        description="Pause between non-blocking attempts at the shared hold on the transcriber store (#23538).",
+        component="voice",
+        range=(0.01, 10.0),
+    )
+)

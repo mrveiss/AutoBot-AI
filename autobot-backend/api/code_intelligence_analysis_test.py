@@ -52,6 +52,17 @@ def client(fake):
 _record = analysis_record
 
 
+def _own_background_tasks():
+    """The retained background tasks that belong to THIS test's loop.
+
+    ``pending_background_tasks()`` is process-wide: a task another test left on its
+    already-closed loop stays in the set, and ``asyncio.gather`` refuses a task from
+    a different loop (#23520).
+    """
+    loop = asyncio.get_running_loop()
+    return [task for task in pending_background_tasks() if task.get_loop() is loop]
+
+
 def _save(analysis_id, **kwargs):
     record = _record(analysis_id, **kwargs)
     asyncio.run(store.save_analysis(record, record["code"]))
@@ -63,7 +74,7 @@ async def test_analyze_records_the_inline_result_in_the_store(fake):
 
     request = SimpleNamespace(code="def f():\n    pass\n", language=None, filename="x.py")
     response = await code_intelligence.analyze_code_anti_patterns(request, admin_check=True)
-    await asyncio.gather(*pending_background_tasks())  # the history write is scheduled, not awaited
+    await asyncio.gather(*_own_background_tasks())  # the history write is scheduled, not awaited
     body = json.loads(response.body)
     stored = await store.get_analysis(body["id"])
     assert stored["code"] == request.code and stored["quality_score"] == body["quality_score"]
@@ -80,9 +91,9 @@ async def test_a_hanging_history_write_does_not_delay_the_analyze_response():
     response = SimpleNamespace(body=json.dumps(_record("slow")).encode("utf-8"))
     with patch.object(store, "_write_record", _hang):
         returned = await asyncio.wait_for(store.save_inline_analysis(response, "code"), timeout=1)
-        assert returned is response and pending_background_tasks()
+        assert returned is response and _own_background_tasks()
         release.set()
-        await asyncio.gather(*pending_background_tasks())
+        await asyncio.gather(*_own_background_tasks())
 
 
 @pytest.mark.asyncio
@@ -93,8 +104,8 @@ async def test_a_failing_history_write_neither_fails_the_response_nor_leaks_the_
     response = SimpleNamespace(body=json.dumps(_record("bad")).encode("utf-8"))
     with patch.object(store, "_write_record", _boom):
         assert await store.save_inline_analysis(response, "code") is response
-        await asyncio.gather(*pending_background_tasks())
-    assert not pending_background_tasks()
+        await asyncio.gather(*_own_background_tasks())
+    assert not _own_background_tasks()
 
 
 @pytest.mark.asyncio
@@ -491,5 +502,5 @@ async def test_analyze_stores_whether_the_caller_named_the_file(fake):
     for name, expected in (("inline", True), (None, False)):
         request = SimpleNamespace(code="x = 1\n", language=None, filename=name)
         response = await code_intelligence.analyze_code_anti_patterns(request, admin_check=True)
-        await asyncio.gather(*pending_background_tasks())
+        await asyncio.gather(*_own_background_tasks())
         assert (await store.get_analysis(json.loads(response.body)["id"]))["named"] is expected
