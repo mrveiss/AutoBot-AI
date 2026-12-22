@@ -63,6 +63,8 @@ class Finding:
     #: re-key an advisory (CVE -> PYSEC) with no new vulnerability behind it, so an
     #: allowance has to match any of its names, not only the current primary one (#16222).
     aliases: tuple[str, ...] = ()
+    skip_reason: str = ""
+    package_key: tuple[str, str] | None = None
 
 
 def _normalise(raw: str) -> str:
@@ -114,6 +116,10 @@ def parse_pip_audit(payload: str) -> list[Finding]:
     That is why the workflow gates it with ``--fail-on any``: filtering by a
     severity the tool never emits would silently pass everything.
     """
+    return _pip_findings(_pip_dependencies(payload))
+
+
+def _pip_dependencies(payload: str) -> list[dict]:
     document = json.loads(payload)
     # A MAPPING with no `dependencies` is an error document, not an empty scan
     # (#16185). The bare-list form is pip-audit's real alternative shape and stays
@@ -131,17 +137,69 @@ def parse_pip_audit(payload: str) -> list[Finding]:
     # shape the default is written for -- raised AttributeError instead of being
     # used. The fallback lived inside the call it was meant to protect, so the list
     # form has never worked.
-    dependencies = document if isinstance(document, list) else document.get("dependencies", [])
-    return [
-        Finding(
-            severity="unknown",
-            identifier=str(vuln.get("id", "?")),
-            location=f"{dependency.get('name', '?')}=={dependency.get('version', '?')}",
-            aliases=tuple(str(alias) for alias in vuln.get("aliases") or ()),
-        )
-        for dependency in dependencies
-        for vuln in dependency.get("vulns", [])
-    ]
+    return document if isinstance(document, list) else document.get("dependencies", [])
+
+
+def _pip_findings(dependencies: list[dict]) -> list[Finding]:
+    """Count both reported vulnerabilities and gaps in audit coverage (#23596)."""
+    findings = []
+    for dependency in dependencies:
+        location = dependency.get("name") or "?"
+        if dependency.get("version"):
+            location += f"=={dependency['version']}"
+        if "skip_reason" in dependency:
+            reason = str(dependency["skip_reason"] or "No reason supplied")
+            findings.append(
+                Finding("unknown", "pip-audit-skip", location, skip_reason=reason, package_key=_pip_key(dependency))
+            )
+        for vuln in dependency.get("vulns") or ():
+            aliases = tuple(str(alias) for alias in vuln.get("aliases") or ())
+            findings.append(Finding("unknown", str(vuln.get("id", "?")), location, aliases))
+    return findings
+
+
+def _pip_key(dependency: dict) -> tuple[str, str] | None:
+    """Apply PEP 503 to the name only. Unversioned skips cannot be matched."""
+    name, version = dependency.get("name"), dependency.get("version")
+    if isinstance(name, str) and name and isinstance(version, str) and version:
+        return re.sub(r"[-_.]+", "-", name).lower(), version
+    return None
+
+
+def _apply_osv(findings: list[Finding], path: Path) -> tuple[list[Finding], list[str]]:
+    """Clear a skip only on a clean OSV row for the same package and version (#23596)."""
+    payload = path.read_text(encoding="utf-8")
+    try:
+        return _reconcile_osv(findings, _pip_dependencies(payload))
+    except ReportError as exc:
+        # Keep all skips visible when OSV returned an error document.
+        print(f"::warning::OSV: {exc}", file=sys.stderr)  # noqa: print
+        return findings, []
+    except (json.JSONDecodeError, AttributeError, TypeError) as exc:
+        # A malformed OSV report proves nothing: a hard failure, as for the primary report.
+        raise ReportError(f"{path} is not readable as an OSV pip-audit report: {exc}") from exc
+
+
+def _reconcile_osv(findings: list[Finding], dependencies: list[dict]) -> tuple[list[Finding], list[str]]:
+    skipped = {f.package_key for f in findings if f.skip_reason and f.package_key}
+    seen = set(findings)
+    clean, unresolved, additional = set(), set(), []
+    for dependency in dependencies:
+        key = _pip_key(dependency)
+        if key not in skipped:
+            continue
+        if "skip_reason" not in dependency and dependency.get("vulns") == []:
+            clean.add(key)
+            continue
+        unresolved.add(key)
+        # An advisory already in the primary report is counted once, not twice.
+        new = [f for f in _pip_findings([dependency]) if not f.skip_reason and f not in seen]
+        seen.update(new)
+        additional.extend(new)
+    # Conflicting rows for the same package cannot prove a clean audit.
+    clean -= unresolved
+    cleared = [f.location for f in findings if f.package_key in clean]
+    return [f for f in findings if f.package_key not in clean] + additional, cleared
 
 
 def parse_npm_audit(payload: str) -> list[Finding]:
@@ -334,17 +392,22 @@ def counts_by_severity(findings: list[Finding]) -> dict[str, int]:
 
 
 def at_or_above(findings: list[Finding], threshold: str) -> list[Finding]:
-    """Findings the gate judges. ``any`` takes everything; ``never`` takes nothing."""
+    """Findings the gate judges. ``any`` takes everything; ``never`` takes nothing.
+
+    ``never`` is report-only: skips are listed in the summary but judged by nothing (#23596)."""
     if threshold == "never":
         return []
     if threshold == "any":
         return list(findings)
     ceiling = SEVERITIES.index(threshold)
-    return [f for f in findings if SEVERITIES.index(f.severity) <= ceiling]
+    return [f for f in findings if f.skip_reason or SEVERITIES.index(f.severity) <= ceiling]
 
 
 def _names(finding: Finding) -> set[str]:
     """Every identifier a finding answers to: its primary id and its aliases (#16222)."""
+    # An allowance can acknowledge an advisory, never missing audit coverage.
+    if finding.skip_reason:
+        return set()
     return {finding.identifier, *finding.aliases}
 
 
@@ -383,6 +446,7 @@ def render(
     threshold: str,
     allowed_ids: set[str],
     sample: int = 10,
+    osv_cleared: list[str] | None = None,
 ) -> str:
     """The markdown block written to the run page and the log."""
     counts = counts_by_severity(findings)
@@ -393,6 +457,12 @@ def render(
     lines.append(_verdict_line(threshold, len(judged), allowed_ids))
     if allowed_ids:
         lines += ["", f"Recorded allowances: {', '.join('`' + i + '`' for i in sorted(allowed_ids))}"]
+    if osv_cleared:
+        lines += ["", "Skips cleared by OSV", "", *(f"- `{location}`" for location in osv_cleared)]
+    if skipped := [f for f in findings if f.skip_reason]:
+        lines += ["", "Skipped dependencies remaining (unaudited or unresolved)", ""]
+        lines += [f"- `{f.location}` — {f.skip_reason}" for f in skipped]
+        judged = [f for f in judged if not f.skip_reason]
     if judged:
         lines += ["", f"Findings judged by this gate (first {sample}):", ""]
         lines += [f"- `{f.identifier}` [{f.severity}] {f.location}" for f in judged[:sample]]
@@ -445,6 +515,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--format", required=True, choices=sorted(PARSERS), help="report format to parse")
     parser.add_argument("--report", required=True, type=Path, help="path the scanner wrote")
+    parser.add_argument("--osv-report", type=Path, metavar="PATH", help="pip-audit -s osv JSON for skipped packages")
     parser.add_argument("--title", required=True, help="heading for the job-summary block")
     parser.add_argument(
         "--fail-on",
@@ -465,17 +536,13 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
-    allowed_ids = set(args.allow_id)
-
+def _recorded_ids(fmt: str) -> set[str]:
     # Honour the recorded exceptions; `npm_audit_gate.py` still POLICES them.
     # Staleness is deliberately not re-checked here -- two enforcement points
     # for one record means two places to fix when an advisory clears.
     recorded: set[str] = set()
-    if args.format == "npm-audit":
+    if fmt == "npm-audit":
         recorded, expired = recorded_npm_allowances()
-        allowed_ids |= recorded
         for advisory_id in expired:
             print(  # noqa: print
                 f"::warning::security scan gate: recorded exception {advisory_id} EXPIRED — "
@@ -483,14 +550,31 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
 
+    return recorded
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    allowed_ids = set(args.allow_id)
+
+    recorded = _recorded_ids(args.format)
+    allowed_ids |= recorded
+    cleared = []
     try:
+        if args.osv_report and args.format != "pip-audit":
+            raise ReportError("--osv-report requires --format pip-audit")
         findings = read_report(args.report, args.format)
-    except ReportError as exc:
+        if args.osv_report:
+            findings, cleared = _apply_osv(findings, args.osv_report)
+    except (ReportError, OSError, ValueError) as exc:
         print(f"::error::security scan gate: {exc}", file=sys.stderr)  # noqa: print
         return 1
 
-    emit(render(args.title, findings, args.fail_on, allowed_ids))
+    emit(render(args.title, findings, args.fail_on, allowed_ids, osv_cleared=cleared))
+    return _exit_code(args, findings, allowed_ids, recorded)
 
+
+def _exit_code(args: argparse.Namespace, findings: list[Finding], allowed_ids: set[str], recorded: set[str]) -> int:
     stale = stale_allowances(findings, allowed_ids - recorded)
     if stale:
         print(  # noqa: print

@@ -269,6 +269,11 @@ class TestNamedAllowances:
     def _argv(report):
         return ["--format", "pip-audit", "--report", str(report), "--title", "t", "--fail-on", "any"]
 
+    def test_clean_pip_report_passes(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+        report = _write(tmp_path / "pip.json", {"dependencies": [{"name": "x", "version": "1", "vulns": []}]})
+        assert main(self._argv(report)) == 0
+
     def test_naming_every_finding_passes(self, two_advisories, monkeypatch):
         monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
 
