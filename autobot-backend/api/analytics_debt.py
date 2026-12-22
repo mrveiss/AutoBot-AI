@@ -327,8 +327,9 @@ async def _gather_debt_inputs(source_id: str) -> Dict[str, Any]:
 
     code_collection = get_code_collection()
     redis_client = await get_redis_connection()
+    scan_root = await resolve_scan_root(source_id)
     return {
-        "anti_patterns": await get_antipatterns_from_redis(redis_client, source_id),
+        "anti_patterns": await get_antipatterns_from_redis(redis_client, scan_root),
         "problems": get_problems_from_chromadb(code_collection, source_id),
         "hardcodes": [],
         "complexity": {},
