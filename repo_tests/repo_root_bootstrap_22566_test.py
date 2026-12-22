@@ -46,47 +46,55 @@ _USERS = ("deployment_registry.py", "deployment_rollback.py", "secrets_manager.p
 _ROOT_DEPTH = 4
 
 
-def _climb(node: ast.AST) -> int:
-    """How many directories *node* (an expression over ``__file__``) climbs: ``parents[k]`` is k+1, each ``.parent`` 1."""
-    depth = sum(isinstance(n, ast.Attribute) and n.attr == "parent" for n in ast.walk(node))
-    for n in ast.walk(node):
-        if isinstance(n, ast.Subscript) and ast.unparse(n.value).endswith(".parents"):
-            index = n.slice
-            depth = max(
-                depth, index.value + 1 if isinstance(index, ast.Constant) and isinstance(index.value, int) else 0
-            )
-    return depth
+def _climb(node: ast.AST, bound: dict[str, int] | None = None) -> int | None:
+    """Directories *node* climbs up from ``__file__`` along its receiver chain, or None if it is not derived from
+    ``__file__``. ``parents[k]`` adds k+1, each ``.parent`` adds 1, so ``parents[2].parent`` composes to 4. A name
+    resolves through *bound* (the module-level climbs assigned so far)."""
+    if isinstance(node, ast.Name):
+        return 0 if node.id == "__file__" else (bound or {}).get(node.id)
+    if isinstance(node, ast.Attribute):
+        inner = _climb(node.value, bound)
+        return None if inner is None else inner + (node.attr == "parent")
+    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Attribute) and node.value.attr == "parents":
+        inner, index = _climb(node.value.value, bound), node.slice
+        if inner is None or not (isinstance(index, ast.Constant) and isinstance(index.value, int)):
+            return inner
+        return inner + index.value + 1
+    if isinstance(node, ast.BinOp):  # ``ROOT / "autobot-backend"`` keeps ROOT's climb
+        depths = [d for d in (_climb(node.left, bound), _climb(node.right, bound)) if d is not None]
+        return max(depths, default=None)
+    if isinstance(node, ast.Call):
+        receiver = [node.func.value] if isinstance(node.func, ast.Attribute) else []
+        depths = [d for d in (_climb(n, bound) for n in [*receiver, *node.args]) if d is not None]
+        return max(depths, default=None)
+    return None
 
 
 def _own_root_bootstraps(source: str) -> list[int]:
     """Lines of a private repo-root bootstrap: a module-level ``_REPO_ROOT`` / ``REPO_ROOT`` assignment that
     climbs from ``__file__``, or a ``sys.path.insert/append`` whose argument climbs from ``__file__`` to the repo
-    root (directly, or through any module-level name assigned from it, e.g. ``ROOT = Path(__file__)...``). A
+    root (directly, or through a module-level name bound at that point, e.g. ``ROOT = Path(__file__)...``).
+    Statements are read in execution order, so a later rebinding does not hide an earlier insertion. A
     shallower climb (a script's own or sibling directory) is not a repo-root bootstrap."""
     tree = parse_cache.parse(source)
-    deep = {}  # name -> assigned a __file__ climb of repo-root depth
+    bound: dict[str, int] = {}  # module-level name -> its __file__ climb, as of the statement being read
     hits = []
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and "__file__" in ast.unparse(node.value):
-            names = {t.id for t in node.targets if isinstance(t, ast.Name)}
-            deep.update({name: _climb(node.value) >= _ROOT_DEPTH for name in names})
+    for stmt in tree.body:
+        for call in (n for n in ast.walk(stmt) if isinstance(n, ast.Call)):
+            if ast.unparse(call.func) in ("sys.path.insert", "sys.path.append") and any(
+                (_climb(arg, bound) or 0) >= _ROOT_DEPTH for arg in call.args
+            ):
+                hits.append(call.lineno)
+        if isinstance(stmt, ast.Assign) and (depth := _climb(stmt.value, bound)) is not None:
+            names = {t.id for t in stmt.targets if isinstance(t, ast.Name)}
+            bound.update(dict.fromkeys(names, depth))
             if names & {"_REPO_ROOT", "REPO_ROOT"}:
-                hits.append(node.lineno)
-
-    def reaches_root(arg: ast.AST) -> bool:
-        if "__file__" in ast.unparse(arg) and _climb(arg) >= _ROOT_DEPTH:
-            return True
-        return any(isinstance(n, ast.Name) and deep.get(n.id) for n in ast.walk(arg))
-
-    for call in ast.walk(tree):
-        if (
-            isinstance(call, ast.Call)
-            and ast.unparse(call.func) in ("sys.path.insert", "sys.path.append")
-            and any(reaches_root(arg) for arg in call.args)
-            and call.lineno not in hits
-        ):
-            hits.append(call.lineno)
-    return sorted(hits)
+                hits.append(stmt.lineno)
+        elif isinstance(stmt, ast.Assign):
+            for t in stmt.targets:
+                if isinstance(t, ast.Name):
+                    bound.pop(t.id, None)
+    return sorted(set(hits))
 
 
 # Scripts that still carry their own copy: what an open PR owns (one file, one PR) or what the
@@ -96,6 +104,7 @@ _FROZEN_COPIES = frozenset(
         "export_service_keys.py",
         "gen_frontend_types.py",
         "generate_service_keys.py",
+        "monitor_services.py",
         "validation_dashboard_generator.py",
         "verify-service-auth.py",
     }
@@ -106,6 +115,7 @@ _INTRODUCTION_SET = frozenset(
         "export_service_keys.py",
         "gen_frontend_types.py",
         "generate_service_keys.py",
+        "monitor_services.py",
         "validation_dashboard_generator.py",
         "verify-service-auth.py",
     }
@@ -213,6 +223,12 @@ def test_add_backend_to_path_is_idempotent(monkeypatch):
             "import sys\nfrom pathlib import Path\nsys.path.append(str(Path(__file__).parent.parent.parent.parent))\n",
             [3],
         ),
+        ("import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).parents[2].parent))\n", [3]),
+        (
+            "import sys\nfrom pathlib import Path\nROOT = Path(__file__).parents[3]\nsys.path.insert(0, str(ROOT))\nROOT = Path(__file__).parent\n",
+            [4],
+        ),
+        ("import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).parents[1].parent))\n", []),
         (
             "import sys\nfrom pathlib import Path\nHERE = Path(__file__).parent\nsys.path.insert(0, '/opt/x')\nprint(HERE)\n",
             [],
