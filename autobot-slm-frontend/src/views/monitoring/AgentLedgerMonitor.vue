@@ -24,7 +24,8 @@
 
     <div class="flex gap-2 border-b border-(--aui-color-border)" role="tablist" :aria-label="t('monitoring.agentLedger.tabsAria')">
       <button
-        v-for="(tab, i) in tabs" :id="`slm-ledger-tab-${tab.id}`" :key="tab.id" ref="tabEls" type="button" role="tab"
+        v-for="(tab, i) in tabs" :id="`slm-ledger-tab-${tab.id}`" :key="tab.id"
+        :ref="el => { if (el) tabEls[i] = el as HTMLButtonElement }" type="button" role="tab"
         :aria-controls="`slm-ledger-panel-${tab.id}`" :aria-selected="active === tab.id" :tabindex="active === tab.id ? 0 : -1"
         class="px-3 py-2 text-(--aui-color-text-muted) aria-selected:text-(--aui-color-text) aria-selected:border-b-2 aria-selected:border-(--aui-color-primary)"
         :data-testid="`slm-ledger-tab-${tab.id}`" @click="active = tab.id" @keydown="onTabKey($event, i)"
