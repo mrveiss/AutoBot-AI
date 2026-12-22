@@ -7,7 +7,7 @@ openai
 # reached CI green. Its range lives once, in constraints/shared.txt (#21471).
 anthropic
 tiktoken  # >=0.13 ships cp314 wheels (0.11 builds pyo3-ffi from source, caps at py3.13) — #9825
-transformers==5.19.0
+transformers==5.26.0
 sentence-transformers
 -c ../constraints/shared.txt  # single source of truth for shared versions (#10524)
 numpy  # version from constraints/shared.txt
