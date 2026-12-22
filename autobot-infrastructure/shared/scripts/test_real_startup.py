@@ -7,6 +7,7 @@
 Test real AutoBot startup time without importing heavy libraries
 """
 
+import functools
 import os
 import sys
 import time
@@ -21,6 +22,24 @@ import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (
 repo_root_bootstrap.add_backend_to_path()
 
 from autobot_shared.api_routing.router_routes import effective_route_count  # noqa: E402
+
+
+def _leaves_main_as_found(test):
+    """Put ``sys.modules['main']`` back as the test found it (or absent): the backend ``main`` it imports is
+    this test's, and must not stay installed for whatever runs next (the sys.modules leak guard)."""
+
+    @functools.wraps(test)
+    def wrapper(*args, **kwargs):
+        had, prior = "main" in sys.modules, sys.modules.get("main")
+        try:
+            return test(*args, **kwargs)
+        finally:
+            if had:
+                sys.modules["main"] = prior
+            else:
+                sys.modules.pop("main", None)
+
+    return wrapper
 
 
 def _backend_main():
@@ -43,6 +62,7 @@ def _backend_main():
     return main
 
 
+@_leaves_main_as_found
 def test_backend_import():
     """Test just importing backend without creating app"""
     print("🔍 Testing AutoBot Backend Import Speed")
@@ -81,6 +101,7 @@ def test_backend_import():
     return import_duration, app_duration
 
 
+@_leaves_main_as_found
 def test_uvicorn_startup():
     """Test uvicorn startup simulation"""
     print("\n\n🚀 Testing Uvicorn-style Startup")
