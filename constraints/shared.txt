@@ -65,7 +65,7 @@ pydantic-settings>=2.16.4
 # One floor (the highest any declaring file asked for, with any #20649 patch bump) plus the
 # tightest cap any file carried. Component files list these BARE and carry `-c <rel>/constraints/shared.txt`;
 # scripts/check_constraint_drift.py fails any PR that re-declares one or adds a second declaration outside here.
-# Exempt (a real, recorded conflict between planes -- see EXEMPT in the guard): websockets, huggingface-hub,
+# Exempt (a real, recorded conflict between planes -- see EXEMPT in the guard): huggingface-hub,
 # transformers, tokenizers, pandas, redis.
 aiofiles>=25.1.0
 aiohttp>=3.14.5
@@ -101,6 +101,7 @@ jsonschema>=4.26.0
 langchain>=1.5.2,<2.0.0
 langchain-community>=0.4.2,<0.5.0
 langchain-core>=1.9.1,<2.0.0
+langgraph-sdk>=0.4.17,<1.0.0  # >=0.4.17 uncaps websockets (>=14) and moves off orjson to meteorjson (#23520)
 ldap3>=2.9.1
 llama-index>=0.14.26,<0.15.0
 llama-index-core>=0.14.26,<0.15.0
@@ -173,6 +174,7 @@ typing-extensions>=4.16.0
 uvicorn>=0.55.0
 # watchdog 7.x held (#21472); CI resolves through this file, so this cap keeps it out (#21471).
 watchdog>=6.0.0,<7
+websockets>=17.4,<18  # security floor, advisory fixed in 17.4 (#23520); scripts/check_websockets_floor.py guards it
 weasyprint>=70.0
 xxhash>=4.1.0  # LLM cache hashing (autobot-backend); also imported by the fast guards on the remote test node (#20935)
 yt-dlp>=2026.12.6
