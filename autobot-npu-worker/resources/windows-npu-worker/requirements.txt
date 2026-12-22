@@ -45,7 +45,7 @@ openvino  # version from constraints/shared.txt
 # The three `from_pretrained` calls in app/npu_worker.py (AutoTokenizer x2, AutoModel)
 # pass only `trust_remote_code`, which 5.16.1 still accepts (verified against PyPI
 # metadata, no execution) -- the same read-only method #15054 used.
-transformers==5.16.1
+transformers==5.25.0
 tokenizers>=0.23.1,<0.24  # #17838: every transformers this file can resolve to (==5.16.1) declares
                           # `tokenizers<0.24.0,>=0.23.1` (PyPI requires_dist), so the honest floor is
                           # 0.23.1. The older `<=0.23.0` cap (#10331) ended with transformers 5.15.1.
