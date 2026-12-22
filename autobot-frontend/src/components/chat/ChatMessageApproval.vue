@@ -197,10 +197,12 @@ const confirmed = computed(() => CONFIRMED[meta.value.approval_status ?? ''])
 const statusClass = computed(() => (meta.value.approval_status ?? '').replace('_', '-'))
 /** One `tool {params}` line per call, so the human sees every call they approve (#23376). */
 const callLines = computed(() =>
-  (Array.isArray(meta.value.calls) ? meta.value.calls : []).map((call) => {
-    const params = call.params && Object.keys(call.params).length > 0 ? ` ${JSON.stringify(call.params)}` : ''
-    return `${call.tool ?? ''}${params}`.trim()
-  }).filter((line) => line.length > 0),
+  (Array.isArray(meta.value.calls) ? meta.value.calls : [])
+    .map((call) => {
+      const params = call.params && Object.keys(call.params).length > 0 ? ` ${JSON.stringify(call.params)}` : ''
+      const tool = (call.tool ?? '').trim() || t('chat.approval.unnamedTool')
+      return `${tool}${params}`
+    }),
 )
 const sessionId = computed(() => meta.value.terminal_session_id as string)
 const locked = computed(() => processingApproval.value || showCommentInput.value)
