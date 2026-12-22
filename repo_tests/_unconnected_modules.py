@@ -33,8 +33,9 @@ scanning the directory, and ``orphaned_database_migrations_test`` owns that wiri
 
 WHAT THIS CANNOT SEE
 --------------------
-* **Transitive death**: ``A`` imported only by ``B``, ``B`` imported by nobody, counts ``A`` as
-  connected. Only the leaf is reported.
+* **Cyclic death**: ``A`` and ``B`` importing only each other, imported by nobody else, stay connected: the
+  set grows from modules with no caller, so a cycle never enters it. (A chain ``A`` <- ``B`` <- nobody is
+  reported whole, #23090.)
 * **Name collisions**: backend and SLM modules share dotted names (``api.foo``); an import of
   either marks both connected, the safe direction for a guard that must not false-fail.
 * **Loading by directory scan** (``pkgutil.iter_modules``, glob-and-import, plugin directories):
@@ -183,21 +184,42 @@ def _launcher_tokens(tree: Tree) -> set[str]:
     return out
 
 
-def unconnected(tree: Tree, cands: list[str] | None = None) -> list[str]:
-    """Candidates with no production caller, sorted."""
-    cands = candidates(tree) if cands is None else cands
-    wanted = {candidate_import_name(rel): rel for rel in cands}
-    called: set[str] = set()
+def _importers(tree: Tree, wanted: dict[str, str]) -> dict[str, set[str]]:
+    """Candidate dotted name -> the production files (other than itself) that import it."""
+    found: dict[str, set[str]] = {name: set() for name in wanted}
     for rel in tree.select(".py"):
         for ref in import_refs(rel, tree.text(rel)):
             if ref in wanted and wanted[ref] != rel:
-                called.add(ref)
+                found[ref].add(rel)
+    return found
+
+
+def _launched(tree: Tree, wanted: dict[str, str]) -> set[str]:
+    """Candidate names a launcher file (workflow, script, unit) starts by name or path."""
     suffixes, tokens = _path_suffixes(tree), _launcher_tokens(tree)
-    out = []
+    out = set()
     for name, rel in wanted.items():
         in_root = rel.split("/", 1)[1] if rel.split("/")[0] in _NON_PACKAGE_ROOTS else rel
         # `in_root` is `x.py` for a module at the top of its import root, so a bare `python x.py` names it.
-        launched = name in tokens or rel in suffixes or in_root in suffixes
-        if name not in called and not launched:
-            out.append(rel)
-    return sorted(out)
+        if name in tokens or rel in suffixes or in_root in suffixes:
+            out.add(name)
+    return out
+
+
+def unconnected(tree: Tree, cands: list[str] | None = None) -> list[str]:
+    """Candidates no live production file reaches, sorted.
+
+    A module imported only by unconnected modules is itself unconnected (#23090): the set grows to a fixed point.
+    Only a candidate already in the set stops counting as a caller; anything else (an ``__init__``, a ``__main__``
+    script, a migration, a test-free non-candidate) stays a live root.
+    """
+    cands = candidates(tree) if cands is None else cands
+    wanted = {candidate_import_name(rel): rel for rel in cands}
+    importers, launched = _importers(tree, wanted), _launched(tree, wanted)
+    dead = {name for name in wanted if name not in launched and not importers[name]}
+    while True:
+        dead_rels = {wanted[name] for name in dead}
+        grown = {name for name in wanted if name not in launched and name not in dead and importers[name] <= dead_rels}
+        if not grown:
+            return sorted(wanted[name] for name in dead)
+        dead |= grown

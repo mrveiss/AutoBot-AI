@@ -13,7 +13,6 @@ Covers:
 - Middleware does not propagate metric recording failures.
 """
 
-import importlib.util
 import sys
 import types
 from pathlib import Path
@@ -76,19 +75,13 @@ for _name in [
 _repo_root = _slm_root.parent
 
 
-def _load_module(name, path):
-    spec = importlib.util.spec_from_file_location(name, str(path))
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+from autobot_shared.testkit.module_loader import load_module_from_path  # noqa: E402
 
-
-_base_mod = _load_module(
+_base_mod = load_module_from_path(
     "autobot_shared.monitoring.metrics.base",
     _repo_root / "autobot_shared" / "monitoring" / "metrics" / "base.py",
 )
-_rec_mod = _load_module(
+_rec_mod = load_module_from_path(
     "autobot_shared.monitoring.metrics.api_requests",
     _repo_root / "autobot_shared" / "monitoring" / "metrics" / "api_requests.py",
 )

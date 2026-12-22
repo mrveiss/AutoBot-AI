@@ -187,7 +187,7 @@ def test_declared_entries_describe_the_live_references() -> None:
     )
 
 
-#: The frozen one-time re-measures, one list per ruling (#20910, #21428, #21651, #21927, #21366): the ONLY baseline
+#: The frozen one-time re-measures, one list per ruling (#20910, #21428, #21651, #21927, #21366, #23090): the ONLY baseline
 #: additions ever allowed against a base. Adding a list here is a decision a reviewer sees; every list is also held to
 #: "never grows".
 REMEASURE_RELS = (
@@ -197,6 +197,7 @@ REMEASURE_RELS = (
     "repo_tests/unconnected_code_remeasure_21583.txt",
     "repo_tests/unconnected_code_remeasure_21927.txt",
     "repo_tests/unconnected_code_remeasure_21366.txt",
+    "repo_tests/unconnected_code_remeasure_transitive_importers.txt",
 )
 
 
@@ -453,10 +454,14 @@ def test_the_module_detector_finds_a_real_module_once_its_importers_are_removed(
     """Known positive on real files: `autobot_shared/paths.py` is connected; alone, it is not."""
     root, name = repo_root(), "autobot_shared.paths"
     tree = _state(root)[0]
+    # A live-root importer (not a candidate): a candidate with no caller is dead (#23090), and so is what only it imports.
+    candidates = set(modules.candidates(tree))
     importer = next(
         rel
         for rel in tree.select(".py")
-        if rel != "autobot_shared/paths.py" and name in modules.import_refs(rel, tree.text(rel))
+        if rel != "autobot_shared/paths.py"
+        and rel not in candidates
+        and name in modules.import_refs(rel, tree.text(rel))
     )
     real = {rel: tree.text(rel) for rel in ("autobot_shared/paths.py", importer)}
     assert "autobot_shared/paths.py" not in modules.unconnected(Tree.of_files(real))
@@ -475,3 +480,27 @@ def test_a_parenthesised_import_with_comments_keeps_every_name_20907() -> None:
     )
     refs = modules.import_refs("autobot-backend/x.py", text)
     assert {"autobot_shared.alpha", "autobot_shared.beta", "autobot_shared.gamma"} <= refs, refs
+
+
+_DEAD_LEAF = "autobot-backend/services/dead_leaf.py"
+_DEAD_MID = "autobot-backend/services/dead_mid.py"
+_PACKAGE_INIT = "autobot-backend/services/__init__.py"
+
+
+def _chain(package_init: str) -> list[str]:
+    files = {
+        _DEAD_LEAF: "VALUE = 1\n",
+        _DEAD_MID: "from services import dead_leaf\n",
+        _PACKAGE_INIT: package_init,
+    }
+    return modules.unconnected(Tree.of_files(files))
+
+
+def test_a_module_imported_only_by_an_unconnected_module_is_unconnected_23090() -> None:
+    """leaf <- mid <- nobody: mid is the old one-hop leaf, and leaf (imported only by mid) is now reported too."""
+    assert _chain("") == [_DEAD_LEAF, _DEAD_MID]
+
+
+def test_a_module_imported_by_a_connected_module_stays_connected_23090() -> None:
+    """The contrast: a package ``__init__`` is a live root, so what it imports is connected, and so is mid's import."""
+    assert _chain("from services import dead_mid\n") == []

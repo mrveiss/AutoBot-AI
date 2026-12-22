@@ -187,3 +187,21 @@ def test_the_chat_routes_send_the_gui_paths_sampling_not_the_general_tier(monkey
     built, gui = _route_request(entry), _service_request(LLMType.CHAT)  # the GUI path asks for CHAT (llm_failover)
     assert built["llm_type"] is LLMType.CHAT
     assert _sampling(built) == _sampling(gui) == (0.15, 0.45)
+
+
+def test_an_invalid_sampling_value_registers_its_logger_once_config_is_loaded(monkeypatch):
+    """#23538 review: the stdlib logger was never registered, so the warning missed the backend log file."""
+    import sys
+    import types
+
+    from autobot_shared import logging_manager, ssot_llm_sampling
+
+    registered = []
+    monkeypatch.setattr(logging_manager, "get_logger", lambda name, *a: registered.append(name))
+    monkeypatch.setitem(sys.modules, "config", types.SimpleNamespace(config_manager=object()))
+    assert ssot_llm_sampling.coerce_sampling("abc", 0.7, "t") == 0.7
+    assert registered == [ssot_llm_sampling.__name__]
+    registered.clear()
+    monkeypatch.setitem(sys.modules, "config", types.SimpleNamespace())  # contrast: config still loading
+    assert ssot_llm_sampling.coerce_sampling("abc", 0.7, "t") == 0.7
+    assert registered == []

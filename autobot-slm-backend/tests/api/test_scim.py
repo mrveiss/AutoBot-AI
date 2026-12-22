@@ -28,8 +28,8 @@ import pytest
 # Path setup: ensure autobot-slm-backend is importable
 # ---------------------------------------------------------------------------
 _SLM_BACKEND = Path(__file__).parent.parent.parent
-_SHARED = _SLM_BACKEND.parent / "autobot_shared"
-for _p in [str(_SLM_BACKEND), str(_SHARED)]:
+# autobot_shared/ itself never goes in front: its user_management would shadow the SLM's own package (#23533)
+for _p in [str(_SLM_BACKEND)]:
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
