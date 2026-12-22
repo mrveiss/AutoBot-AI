@@ -10,6 +10,9 @@ server-chosen, but is not always the SSOT ``ollama_url``: the config manager's `
 and ``gpu_endpoint`` and the SLM-discovered Ollama host reach it too. This provider lists those so chat keeps
 working on a private-network deployment; the SSOT ``ollama_gpu_endpoint`` is a static origin there.
 
+The origins are a synchronous source (:func:`register_internal_origin_source`): they are read on every check and
+never cached, so a config reload or a new discovery is seen by the very next check.
+
 Every origin is shaped by :func:`autobot_shared.egress_allowlist.strict_origin`. Nothing here makes a network
 call: the config manager is in memory, and the discovered host is the one :func:`discover_ollama_url` last
 returned, from whichever source answered (SLM, cache or the ``OLLAMA_URL`` env fallback).
@@ -20,11 +23,7 @@ from __future__ import annotations
 import threading
 from typing import List, Optional
 
-from autobot_shared.egress_allowlist import (
-    invalidate_internal_origin_cache,
-    register_internal_origin_provider,
-    strict_origin,
-)
+from autobot_shared.egress_allowlist import register_internal_origin_source, strict_origin
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from dependencies import provide_config_manager
@@ -60,8 +59,8 @@ def _config_origins() -> List[str]:
     return [origin for origin in map(_request_origin, urls) if origin]
 
 
-async def _ollama_origins() -> List[str]:
-    """The provider: the config-manager origins plus the discovered one; a failing config read keeps the latter."""
+def _ollama_origins() -> List[str]:
+    """The source: the config-manager origins plus the discovered one; a failing config read keeps the latter."""
     origins: List[str] = []
     try:
         origins += _config_origins()
@@ -74,18 +73,14 @@ async def _ollama_origins() -> List[str]:
 
 
 async def discover_ollama_url() -> str:
-    """``discover_service("ollama")``; its origin becomes internal, and the origin cache drops only when it changed."""
+    """``discover_service("ollama")`` as the request path sends it; its origin becomes internal at once."""
     from services.slm_client import discover_service
 
     global _discovered_origin
-    url = await discover_service(SLM_OLLAMA_SERVICE)
-    origin = _request_origin(url)
+    url = _normalize_outbound_url(await discover_service(SLM_OLLAMA_SERVICE))
     with _state_lock:
-        changed = origin != _discovered_origin
-        _discovered_origin = origin
-    if changed:
-        invalidate_internal_origin_cache()  # a provider result cached before this discovery lacks the origin
+        _discovered_origin = _request_origin(url)
     return url
 
 
-register_internal_origin_provider(_ollama_origins)
+register_internal_origin_source(_ollama_origins)

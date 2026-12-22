@@ -27,7 +27,7 @@ UNRELATED = "http://10.0.0.9:11434"
 def _providers(monkeypatch):
     al.reset_internal_origin_state()
     monkeypatch.setattr(mod, "_discovered_origin", None)
-    al.register_internal_origin_provider(mod._ollama_origins)
+    al.register_internal_origin_source(mod._ollama_origins)
     yield
     al.reset_internal_origin_state()
 
@@ -71,22 +71,17 @@ async def test_an_unrelated_private_origin_is_still_refused(monkeypatch):
 
 async def test_a_badly_shaped_config_url_is_not_trusted(monkeypatch):
     _config_manager(monkeypatch, endpoint="http://10.0.0.6:11434@evil.example:80/")
-    assert "http://10.0.0.6:11434" not in await mod._ollama_origins()
-    assert "http://evil.example:80" not in await mod._ollama_origins()
+    assert "http://10.0.0.6:11434" not in mod._ollama_origins()
+    assert "http://evil.example:80" not in mod._ollama_origins()
 
 
-async def test_a_repeat_discovery_of_the_same_url_does_not_invalidate_a_changed_one_does(monkeypatch):
-    discover = AsyncMock(return_value="http://10.0.0.7:11434")
-    monkeypatch.setattr("services.slm_client.discover_service", discover)
-    with patch.object(mod, "invalidate_internal_origin_cache") as invalidate:
-        assert await mod.discover_ollama_url() == "http://10.0.0.7:11434"
-        invalidate.assert_called_once_with()
-        await mod.discover_ollama_url()
-        invalidate.assert_called_once_with()  # same origin: the cache is kept
-        discover.return_value = "http://10.0.0.8:11434"
-        await mod.discover_ollama_url()
-        assert invalidate.call_count == 2
-    discover.assert_awaited_with("ollama")
+async def test_a_changed_config_endpoint_is_seen_by_the_very_next_check(monkeypatch):
+    _config_manager(monkeypatch, endpoint=CONFIGURED)
+    await assert_egress_policy(CONFIGURED + "/api/generate")
+    _config_manager(monkeypatch, endpoint=UNRELATED)
+    await assert_egress_policy(UNRELATED + "/api/generate")
+    with pytest.raises(EgressBlockedError):
+        await assert_egress_policy(CONFIGURED + "/api/generate")
 
 
 async def test_a_raising_config_manager_keeps_the_discovered_origin(monkeypatch, caplog):
@@ -97,7 +92,7 @@ async def test_a_raising_config_manager_keeps_the_discovered_origin(monkeypatch,
     monkeypatch.setattr("services.slm_client.discover_service", AsyncMock(return_value="http://10.0.0.7:11434"))
     await mod.discover_ollama_url()
     with caplog.at_level("WARNING"):
-        assert await mod._ollama_origins() == ["http://10.0.0.7:11434"]
+        assert mod._ollama_origins() == ["http://10.0.0.7:11434"]
     assert "config unreadable" in caplog.text
 
 
@@ -107,8 +102,9 @@ async def test_a_wildcard_bind_endpoint_is_trusted_as_the_loopback_the_request_g
     await assert_egress_policy("http://127.0.0.1:11435/api/generate")
 
 
-async def test_a_wildcard_bind_discovered_url_is_trusted_as_loopback(monkeypatch):
+async def test_a_wildcard_bind_discovered_url_is_returned_as_the_loopback_it_is_admitted_as(monkeypatch):
     _config_manager(monkeypatch)
     monkeypatch.setattr("services.slm_client.discover_service", AsyncMock(return_value="http://0.0.0.0:11436"))
-    await mod.discover_ollama_url()
-    await assert_egress_policy("http://127.0.0.1:11436/api/generate")
+    url = await mod.discover_ollama_url()
+    assert url == "http://127.0.0.1:11436"
+    await assert_egress_policy(url + "/api/generate")

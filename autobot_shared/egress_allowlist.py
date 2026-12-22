@@ -67,8 +67,10 @@ EGRESS_PROVIDER_TIMEOUT_S: int = env_int("AUTOBOT_EGRESS_PROVIDER_TIMEOUT_S", 5)
 _DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
 
 OriginProvider = Callable[[], Awaitable[Iterable[str]]]
+OriginSource = Callable[[], Iterable[str]]
 
 _providers: list[OriginProvider] = []
+_sources: list[OriginSource] = []  # sync, in-memory, uncached: read on every check (#23502)
 _cache: tuple[float, frozenset[str], bool] | None = None  # (expiry, provider origins, every provider answered)
 _generation = 0  # bumped by every registration/invalidation; a refresh that straddles a bump is not cached
 _state_lock = threading.Lock()  # guards the cache publish and every mutation; invalidation can come from any thread
@@ -190,9 +192,22 @@ def _server_called_urls() -> list[str]:
     ]
 
 
+def _source_origins() -> frozenset[str]:
+    """Origins of every registered sync source, read now; a raising source loses only its own (fails closed)."""
+    with _state_lock:
+        sources = list(_sources)
+    found: set[str] = set()
+    for source in sources:
+        try:
+            found |= _normalized(source())
+        except Exception:
+            logger.warning("Internal-origin source %r failed; its origins are not admitted", source, exc_info=True)
+    return frozenset(found)
+
+
 def static_internal_origins() -> frozenset[str]:
-    """Origins derived from the SSOT, recomputed on every call (config may reload)."""
-    return _normalized(_ssot_service_urls())
+    """Origins derived from the SSOT plus the sync sources, recomputed on every call (config may reload)."""
+    return _normalized(_ssot_service_urls()) | _source_origins()
 
 
 def internal_origins_snapshot() -> frozenset[str]:
@@ -243,6 +258,17 @@ def register_internal_origin_provider(provider: OriginProvider) -> None:
             _providers.append(provider)
         _cache = None
         _generation += 1
+
+
+def register_internal_origin_source(source: OriginSource) -> None:
+    """Add a synchronous callable yielding extra internal URLs/origins from in-memory state (no I/O).
+
+    Unlike a provider it is never cached: :func:`static_internal_origins` calls it on every check, so a change
+    in its source is seen at once. It does not touch the provider cache or its completeness flag.
+    """
+    with _state_lock:
+        if source not in _sources:
+            _sources.append(source)
 
 
 def invalidate_internal_origin_cache() -> None:
@@ -321,9 +347,10 @@ async def is_internal_origin(url: str) -> bool:
 
 
 def reset_internal_origin_state() -> None:
-    """Drop providers and the cache (test isolation)."""
+    """Drop providers, sources and the cache (test isolation)."""
     global _cache, _generation
     with _state_lock:
         _providers.clear()
+        _sources.clear()
         _cache = None
         _generation += 1
