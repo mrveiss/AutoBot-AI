@@ -8,8 +8,13 @@
 # Host-wide steps of scripts/provision-runner-host.sh (#23208): the hosted-image package
 # list, the tool-cache Python, and the opt-in laptop power step. Sourced.
 
-# Packages the hosted image carries and a shard needs; any gap is a red shard.
-runner_packages() { echo "${RUNNER_APT_PACKAGES:-tesseract-ocr ffmpeg ansible jq}"; }
+# Packages the hosted image carries and a shard needs; any gap is a red shard. The second line is what the
+# setup-python-suite preflight demands of a self-hosted host (it never runs apt there): the compiler and Python.h, and
+# the codec headers of its pillow source build (its PILLOW_DEV_PACKAGES; a repo test keeps the two in step) (#23594).
+runner_packages() {
+  echo "${RUNNER_APT_PACKAGES:-tesseract-ocr ffmpeg ansible jq build-essential python3-dev pkgconf libjpeg-dev \
+zlib1g-dev libwebp-dev libtiff-dev libfreetype-dev liblcms2-dev libopenjp2-7-dev}"
+}
 
 check_packages() {
   local pkg

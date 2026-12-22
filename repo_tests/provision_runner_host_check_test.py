@@ -216,3 +216,15 @@ def test_the_runner_env_keeps_its_mode_after_the_rewrite(host: dict[str, str]) -
     assert _run(host, "--apply").returncode == 0
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o640
     assert "KEEP=1" in env_file.read_text(encoding="utf-8")
+
+
+def test_the_default_package_list_covers_what_the_suite_preflight_demands(host: dict[str, str]) -> None:
+    """#23538 review: a host the provisioner calls ready must not fail setup-python-suite's pillow preflight."""
+    import re
+
+    action = (_SCRIPT.parents[1] / ".github/actions/setup-python-suite/action.yml").read_text(encoding="utf-8")
+    wanted = re.search(r'readonly PILLOW_DEV_PACKAGES="([^"]+)"', action).group(1).split()
+    out = _run(host, "--check").stdout
+    for pkg in (*wanted, "build-essential", "python3-dev"):
+        assert f"package {pkg} " in out, f"--check does not cover {pkg}:\n{out}"
+    assert _run({**host, "RUNNER_APT_PACKAGES": "jq"}, "--check").stdout.count("package ") == 1  # contrast
