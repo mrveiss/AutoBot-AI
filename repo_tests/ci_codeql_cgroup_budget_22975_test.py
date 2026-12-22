@@ -115,3 +115,9 @@ def test_a_memory_lease_replaces_the_cgroup_limit(tmp_path):
     """CI_MEM_LEASED_MB (scripts/ci/mem_lease.sh) wins over the runner's own, host-wide cap: lease - reserve."""
     got = _budget(tmp_path, "/a", {"a": 10 * 1024 * _MIB}, reserve=1536, worker_mb=3584, leased_mb=5120)
     assert got == {"ram": "3584", "threads": "4", "workers": "1"}
+
+
+def test_a_vitest_lease_sizes_four_forks_23520(tmp_path):
+    """The frontend lease (7168 MB - 1536 reserve) / 1280 MB per vitest fork = 4 forks, not the 1 of the 3584 pytest figure."""
+    got = _budget(tmp_path, "/a", {"a": 10 * 1024 * _MIB}, reserve=1536, worker_mb=1280, leased_mb=7168)
+    assert got == {"ram": "5632", "threads": "4", "workers": "4"}

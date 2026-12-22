@@ -69,7 +69,6 @@ _EXCLUDE_TOP = ("repo_tests",)
 # Packages declared in 2+ files that CANNOT share one pin yet. Each entry is a recorded conflict
 # between planes; an entry leaves when the conflict is resolved, and a stale one is an error.
 EXEMPT = {
-    "websockets": "backend caps <16 (langgraph-sdk needs <16); the SLM backend floors >=17.3 -- no single range",
     "huggingface-hub": "tts-worker needs >=2.2,<3; ai-stack and npu-worker cap <2.0 -- no single range",
     "transformers": "the Windows NPU worker is exact-pinned to the vetted release (#15298); others float",
     "tokenizers": "ai-stack and npu-worker cap <0.24, which implies huggingface-hub<2.0; tts-worker gets tokenizers "
@@ -78,6 +77,14 @@ EXEMPT = {
     "(every release up to 0.7.0) declares pandas<3 -- a shared constraint is unsatisfiable in the CI install",
     "redis": "declared >=8.1 in six manifests but the backend has no spec and a transitive redisvl "
     "(via langgraph-checkpoint-redis) that requires redis<8.0 -- a shared >=8.1 would major-bump the backend",
+}
+# Constrained packages whose requirement files carry a direct URL on purpose: pip rejects a direct URL in a
+# ``-c`` constraints file, so the URL cannot live in constraints/shared.txt (which keeps the compatible range).
+# Only ``pkg @ git+https://...@<full 40-hex commit>`` is allowed (an immutable revision, never a branch or HEAD), and
+# every declaration of the package must carry the SAME url, so one file cannot move while the others keep the pin.
+# An entry leaves when its release ships, a stale one is an error.
+DIRECT_URL_PINS = {
+    "pillow": "upstream fix commit for CVE-2026-137940 until the 13.1.0 release (#23594)",
 }
 _EXCLUDE_DIRS = ("node_modules", ".worktrees", ".git", "__pycache__", "venv", ".venv", "site-packages")
 MANIFESTS = ("pyproject.toml", "setup.py")
@@ -217,18 +224,40 @@ def constraint_specs() -> dict[str, str]:
     return specs
 
 
+_DIRECT_URL = re.compile(r"^\s*[A-Za-z0-9][A-Za-z0-9._-]*\s*@\s*(git\+https://\S+@[0-9a-f]{40})\s*(?:#.*)?$")
+
+
+def _direct_url(raw: str) -> str | None:
+    """The url of a ``pkg @ git+https://...@<commit>`` requirement line (comment ignored), else None."""
+    m = _DIRECT_URL.match(raw)
+    return m.group(1) if m else None
+
+
+def _is_permitted_direct_url(pkg: str, raw: str, sites: list) -> bool:
+    """A pinned-commit direct url that every declaration of *pkg* repeats exactly."""
+    url = _direct_url(raw)
+    return pkg in DIRECT_URL_PINS and url is not None and {_direct_url(r) for _, _, r, _ in sites} == {url}
+
+
 def find_violations(decls, pinned: set[str]) -> list[str]:
     """Re-pins of a constrained package in ANY requirements file (the CI plane included, #21471), and
     multiply-declared packages outside the constraints."""
     out: list[str] = []
     for pkg, sites in sorted(decls.items()):
         if pkg in pinned:
-            out += [f"{f}:{n}: '{raw}' re-pins a constrained package" for f, n, raw, spec in sites if spec]
+            out += [
+                f"{f}:{n}: '{raw}' re-pins a constrained package"
+                for f, n, raw, spec in sites
+                if spec and not _is_permitted_direct_url(pkg, raw, sites)
+            ]
         elif pkg not in EXEMPT and len({f for f, *_ in sites}) >= 2 and any(s for *_, s in sites):
             where = ", ".join(sorted({str(f) for f, *_ in sites}))
             out.append(
                 f"{pkg}: declared in {len({f for f, *_ in sites})} files ({where}) but absent from {CONSTRAINTS}"
             )
+    for pkg in sorted(DIRECT_URL_PINS):
+        if not any(_direct_url(raw) for _, _, raw, _ in decls.get(pkg, [])):
+            out.append(f"{pkg}: stale DIRECT_URL_PINS entry -- no direct URL left; remove it")
     for pkg in sorted(EXEMPT):
         if pkg in pinned or len({f for f, *_ in decls.get(pkg, [])}) < 2:
             out.append(f"{pkg}: stale EXEMPT entry -- it no longer needs the exemption; remove it")
