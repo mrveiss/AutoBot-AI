@@ -103,6 +103,16 @@ def test_the_required_gate_regenerates_then_diffs_workflow_ts():
     assert diff < dump, "workflow.ts must be judged before the whole-backend OpenAPI dump can mask it"
 
 
+def test_each_openapi_dump_failure_names_both_causes():
+    """A dump exits 1 on an import failure AND on a refused spec pattern (publishable_spec); name both (#23076)."""
+    text = _VERIFY.read_text(encoding="utf-8")
+    messages = re.findall(r'echo "::error::[^"]*OpenAPI dump failed[^"]*"\n(?:\s*echo "[^"]*"\n)+', text)
+    assert len(messages) == 2, "backend and SLM dump steps each carry one failure message"
+    for message in messages:
+        assert "does not import cleanly" in message
+        assert "publishable_spec refused a spec pattern" in message
+
+
 def test_no_new_required_context_was_added():
     """The decision: extend verify-generated-types, do not add a context."""
     names = {job.get("name", key) for key, job in _verify_doc()["jobs"].items()}

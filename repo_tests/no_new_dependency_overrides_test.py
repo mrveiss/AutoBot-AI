@@ -71,7 +71,6 @@ EXCEPTIONS: dict[tuple[str, str], tuple[str, str]] = {
     (_SLM, "overrides:js-yaml"): (_S3, "parents @redocly/openapi-core and cosmiconfig; upgrade those"),
     (_SLM, "overrides:brace-expansion@5"): (_S4, _REDOCLY),
     (_SLM, "overrides:undici"): (_S4, _UNMEASURED),
-    (_SLM, "overrides:minimatch@<10 > brace-expansion"): (_S4, _REDOCLY),
     (_SLM, "overrides:openapi-typescript > typescript"): (_S5, _TS),
     (_UI, "overrides:brace-expansion"): (_S4, _UNMEASURED),
     (_UI, "overrides:glob"): (_S4, _UNMEASURED),

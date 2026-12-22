@@ -132,6 +132,7 @@ def test_the_converted_jobs_are_exactly_the_expected_ones() -> None:
         "company-os-workflow-e2e.yml": 1,
         "import-hermeticity-sweep.yml": 1,
         "cache-warm.yml": 1,  # #23497: warms the venv caches from main
+        "llm-optimization-real-torch.yml": 1,  # #23520: real torch comes from the suite env, not a forked install
     }
 
 
@@ -205,6 +206,9 @@ def test_the_suite_can_skip_the_system_packages() -> None:
     apt = _step(steps, "Install CI system packages (#14550, #13896)")
     assert apt["env"]["SYSTEM_PACKAGES"] == "${{ inputs.system-packages }}"
     assert "SYSTEM_PACKAGES:-true" in apt["run"]
+    # #23520: the input gates the TEST packages only; no exit may precede the pillow header definition.
+    before_pillow = apt["run"].split("readonly PILLOW_DEV_PACKAGES=")[0]
+    assert "exit 0" not in before_pillow and "test_pkgs=false" in before_pillow
 
 
 _APT_KEY_ACTION = ".github/actions/apt-archive-key/action.yml"  # the one computation of the key (#23497)
@@ -241,9 +245,11 @@ def test_the_apt_key_hashes_the_install_lines_and_nothing_else_in_the_action() -
     text = _text(".github/actions/setup-python-suite/action.yml")
     lines = _APT_LINES.findall(text)
     assert len(lines) >= 4, "the population (apt-get install lines) must not read as empty"
-    assert all("ffmpeg" in line or "tesseract-ocr" in line for line in lines)
+    assert all("ffmpeg" in line or "tesseract-ocr" in line or "$PILLOW_DEV_PACKAGES" in line for line in lines)
+    assert any("$PILLOW_DEV_PACKAGES" in line for line in lines), "the pillow dev package lines are in the population"
     run = _apt_key_run()
-    assert "grep -ohE 'apt-get install -y[^\\\\]*' \"$suite\"" in run
+    assert "grep -ohE 'apt-get install -y[^\\\\]*|readonly PILLOW_DEV_PACKAGES=.*' \"$suite\"" in run
+    assert re.search(r"^\s*readonly PILLOW_DEV_PACKAGES=", text, re.M), "the hashed definition must exist"
     assert "setup-python-suite/action.yml" in run
 
 

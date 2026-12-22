@@ -26,8 +26,8 @@ runs:
       run: |
         echo "image=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
         # #22924: the package list is the `apt-get install` lines of the suite's install step (names and flags). Only a
-        # change to those lines mints a new archive key; any other edit to the action leaves the entry as it is.
+        # change to those lines, or to the PILLOW_DEV_PACKAGES list they expand (#23594), mints a new archive key; any other edit to the action leaves the entry as it is.
         suite=.github/actions/setup-python-suite/action.yml
-        pkgs=$(grep -ohE 'apt-get install -y[^\\]*' "$suite" | LC_ALL=C sort | sha256sum | cut -c1-16)
+        pkgs=$(grep -ohE 'apt-get install -y[^\\]*|readonly PILLOW_DEV_PACKAGES=.*' "$suite" | LC_ALL=C sort | sha256sum | cut -c1-16)
         test -n "$pkgs"
         echo "key=ci-apt-archives-${RUNNER_OS}-${ImageOS}-${ImageVersion}-${pkgs}" >> "$GITHUB_OUTPUT"

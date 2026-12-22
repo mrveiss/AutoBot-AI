@@ -20,7 +20,7 @@ pass by the walker having read nothing.
 import ast
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Set, Tuple
+from typing import Dict, FrozenSet, Iterator, Set, Tuple
 
 import pytest
 
@@ -52,16 +52,13 @@ _RUN_CONSTRUCTORS = {"llc/scheduler/heartbeat_scheduler.py", "llc/services/repla
 _DISPATCH_RUN_CALLERS = {"llc/scheduler/event_wake.py", "llc/api/agents.py", "llc/api/replay.py"}
 
 
-@lru_cache(maxsize=1)
-def _sources() -> Tuple[Tuple[str, Tuple[ast.AST, ...]], ...]:
-    """Every non-test backend module as ``(path, its AST nodes)``, parsed once."""
-    parsed = []
+def _backend_modules() -> Iterator[Tuple[str, Path]]:
+    """Every non-test backend module as ``(rel path, path)``."""
     for path in sorted(_BACKEND.rglob("*.py")):
         rel = path.relative_to(_BACKEND).as_posix()
         if "/tests/" in f"/{rel}" or rel.endswith("_test.py") or "/node_modules/" in rel:
             continue
-        parsed.append((rel, tuple(ast.walk(ast.parse(path.read_text(encoding="utf-8"))))))
-    return tuple(parsed)
+        yield rel, path
 
 
 def _function(rel: str, cls: str, name: str) -> ast.AST:
@@ -88,10 +85,6 @@ def test_each_wake_path_reaches_the_one_dispatcher(site: Tuple[str, str, str]) -
     assert "wake_agent" in _called_names(_function(*site))
 
 
-def _files_where(predicate) -> Set[str]:  # noqa: ANN001
-    return {rel for rel, nodes in _sources() if any(predicate(n) for n in nodes)}
-
-
 def _names_event_source(node: ast.AST) -> bool:
     """``HeartbeatInvocationSource.<event>`` (``ActivityEventType`` shares some member names)."""
     return (
@@ -107,6 +100,29 @@ def _constructs_run(node: ast.AST) -> bool:
 
 def _calls_dispatch_run(node: ast.AST) -> bool:
     return isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "dispatch_run"
+
+
+@lru_cache(maxsize=1)
+def _facts() -> Tuple[int, Dict[str, FrozenSet[str]]]:
+    """``(modules read, {predicate name: files it matches})``, one module's tree live at a time.
+
+    Keeping only these facts, not every module's node tuple, bounds the memory this
+    guard holds; the node tuples were +908 MB on one pytest worker (#23021).
+    """
+    predicates = {p.__name__: p for p in (_names_event_source, _constructs_run, _calls_dispatch_run)}
+    hits: Dict[str, Set[str]] = {name: set() for name in predicates}
+    count = 0
+    for rel, path in _backend_modules():
+        nodes = list(ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
+        count += 1
+        for name, predicate in predicates.items():
+            if any(predicate(n) for n in nodes):
+                hits[name].add(rel)
+    return count, {name: frozenset(files) for name, files in hits.items()}
+
+
+def _files_where(predicate) -> Set[str]:  # noqa: ANN001
+    return set(_facts()[1][predicate.__name__])
 
 
 def test_only_the_dispatcher_and_its_callers_name_an_event_source() -> None:
@@ -127,4 +143,10 @@ def test_the_walker_sees_a_planted_second_dispatcher() -> None:
     nodes = list(ast.walk(planted))
     assert any(map(_constructs_run, nodes)) and any(map(_calls_dispatch_run, nodes))
     assert any(map(_names_event_source, nodes))
-    assert len(_sources()) > 500  # the walk read the backend, not an empty tree
+    assert _facts()[0] > 500  # the walk read the backend, not an empty tree
+
+
+def test_the_cached_facts_hold_file_names_not_syntax_trees() -> None:
+    """Memory bound (#23021): the cache keeps paths per predicate, never ``ast`` nodes."""
+    _, hits = _facts()
+    assert all(isinstance(rel, str) for files in hits.values() for rel in files)
