@@ -16,16 +16,42 @@
 # cannot run any job using setup-python-ci.
 #
 # Keep in sync with the registered runners:
-#   gh api repos/mrveiss/AutoBot-AI/actions/runners
+#   gh api repos/mrveiss/AutoBot-AI/actions/runners --jq '.runners[].name'
+# scripts/runner-watchdog.sh compares this list with the live one on every run and
+# fails its unit on any difference (#23075). Names only: no hostnames or addresses.
 # Update `verified` (ISO date) whenever you re-confirm an entry against that
 # command. check_runner_watchdog_schedule.py fails once any entry's
 # `verified` date is more than max_verified_age_days old, so a forgotten
 # re-check is a red required job, not a doc nobody looks at again.
 max_verified_age_days: 120
 runners:
-  - name: Little-Slave
-    service: actions.runner.mrveiss-AutoBot-AI.Little-Slave.service
-    verified: "2026-08-29"
-  - name: Second-Little-Slave
-    service: actions.runner.mrveiss-AutoBot-AI.Second-Little-Slave.service
-    verified: "2026-08-29"
+  - name: kali-1
+    service: actions.runner.mrveiss-AutoBot-AI.kali-1.service
+    verified: "2026-12-20"
+  - name: kali-2
+    service: actions.runner.mrveiss-AutoBot-AI.kali-2.service
+    verified: "2026-12-20"
+  - name: sidepiece-1
+    service: actions.runner.mrveiss-AutoBot-AI.sidepiece-1.service
+    verified: "2026-12-20"
+  - name: sidepiece-2
+    service: actions.runner.mrveiss-AutoBot-AI.sidepiece-2.service
+    verified: "2026-12-20"
+  - name: sidepiece-3
+    service: actions.runner.mrveiss-AutoBot-AI.sidepiece-3.service
+    verified: "2026-12-20"
+  - name: sidepiece-4
+    service: actions.runner.mrveiss-AutoBot-AI.sidepiece-4.service
+    verified: "2026-12-20"
+  - name: sidepiece-light
+    service: actions.runner.mrveiss-AutoBot-AI.sidepiece-light.service
+    verified: "2026-12-20"
+  - name: sidepiece-light-2
+    service: actions.runner.mrveiss-AutoBot-AI.sidepiece-light-2.service
+    verified: "2026-12-20"
+  - name: sidepiece-light-3
+    service: actions.runner.mrveiss-AutoBot-AI.sidepiece-light-3.service
+    verified: "2026-12-20"
+  - name: sidepiece-light-4
+    service: actions.runner.mrveiss-AutoBot-AI.sidepiece-light-4.service
+    verified: "2026-12-20"

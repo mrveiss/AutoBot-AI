@@ -39,6 +39,7 @@ def base(tmp_path: Path, monkeypatch) -> Path:
     """An SSOT base_dir, a different working directory, no overrides, and both openers recorded."""
     root = tmp_path / "install"
     monkeypatch.setattr(config.path, "base_dir", str(root))
+    monkeypatch.setattr(config.path, "data_dir", "data")  # the default store is <data_dir>/transcriber (#23511)
     monkeypatch.chdir(tmp_path)  # the old cwd-relative default would land here, outside base_dir
     for name in ("TRANSCRIBER_DATA_DIR", "AUTOBOT_TRANSCRIBER_DB_PATH"):
         monkeypatch.delenv(name, raising=False)
