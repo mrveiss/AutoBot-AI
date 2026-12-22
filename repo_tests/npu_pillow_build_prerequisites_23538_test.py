@@ -66,6 +66,7 @@ def test_the_fleet_updater_installs_them_before_it_installs_the_npu_manifest():
 
 def test_the_reference_role_list_is_what_the_other_two_copy():
     names = set()
-    for task in _tasks(_ANSIBLE / "roles" / "npu-worker" / "tasks" / "main.yml"):
+    role_tasks = yaml.safe_load((_ANSIBLE / "roles" / "npu-worker" / "tasks" / "main.yml").read_text(encoding="utf-8"))
+    for task in role_tasks:  # a role's task file is a task list, not a list of plays
         names |= _apt_names(task)
     assert _NEEDED <= names, sorted(_NEEDED - names)
