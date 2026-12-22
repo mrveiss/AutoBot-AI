@@ -37,8 +37,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from autobot_shared.api_routing import route_order_scope as reads
+from repo_tests import _route_order_scope as reads
+
 from autobot_shared.testfile_names import is_test_filename
+from tools.lint import _parse_cache as parse_cache
 
 __all__ = ["OrderedRoute", "RouteOrder", "shadowed_literals"]
 
@@ -106,7 +108,7 @@ class RouteOrder:
         if path is None:
             return None
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
+            tree = parse_cache.parse(path.read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError):
             self.unresolved.append(f"{dotted}: unparseable")
             return None
@@ -159,7 +161,7 @@ class RouteOrder:
         if ".include_router(" not in text:
             return
         dotted = _dotted(path.relative_to(self.root))
-        tree = ast.parse(text)
+        tree = parse_cache.parse(text)
         calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and _is_include(n)]
         owner = reads.enclosing_functions(tree)
         for call in sorted(calls, key=lambda c: c.lineno):
@@ -187,7 +189,7 @@ class RouteOrder:
             handoffs: list = []
             for path in sorted(self.root.rglob("*.py")):
                 if not is_test_path(path.relative_to(self.root)):
-                    tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+                    tree = parse_cache.parse(path.read_text(encoding="utf-8", errors="replace"))
                     handoffs.extend(reads.handoffs(tree, _dotted(path.relative_to(self.root))))
             ids: set = set()
             memo: Dict[Tuple[str, str], Optional[Key]] = {}
@@ -341,7 +343,7 @@ def backend_routes(order: RouteOrder) -> List[OrderedRoute]:
         if path is None:
             order.unresolved.append(f"{dotted}: registry missing")
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = parse_cache.parse(path.read_text(encoding="utf-8"))
         tuples = sorted((n for n in ast.walk(tree) if isinstance(n, ast.Tuple)), key=lambda n: (n.lineno, n.col_offset))
         for node in tuples:
             entry = _registry_entry(node.elts)
@@ -395,7 +397,7 @@ def _tree_of(order: RouteOrder, dotted: str) -> Optional[Tuple[ast.Module, bool]
     path = order.module_file(dotted) or RouteOrder(order.root.parent).module_file(dotted)
     if path is None:
         return None
-    return ast.parse(path.read_text(encoding="utf-8")), path.name == "__init__.py"
+    return parse_cache.parse(path.read_text(encoding="utf-8")), path.name == "__init__.py"
 
 
 def _imports_of(tree: ast.Module, dotted: str, is_package: bool) -> Dict[str, Key]:
@@ -515,7 +517,7 @@ def slm_routes(order: RouteOrder) -> List[OrderedRoute]:
     if path is None:
         order.unresolved.append("main: missing")
         return []
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = parse_cache.parse(path.read_text(encoding="utf-8"))
     out: List[OrderedRoute] = []
     for key, prefix in _expand(order, "main", tree, "app", 0):
         out.extend(order.mount(key, prefix))

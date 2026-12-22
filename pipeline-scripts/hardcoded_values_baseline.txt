@@ -347,7 +347,7 @@
 1|other|autobot-backend/llm_shared/providers/huggingface.py|https://api-inference.huggingface.co
 2|other|autobot-backend/llm_shared/providers/mistral.py|https://api.mistral.ai/v1
 1|other|autobot-backend/llm_shared/providers/nous_portal.py|https://api-inference.huggingface.co/v1
-2|other|autobot-backend/llm_shared/providers/ollama.py|"assistant"
+1|other|autobot-backend/llm_shared/providers/ollama.py|"assistant"
 1|ssot|autobot-backend/llm_shared/providers/ollama_provider.py|:11434
 2|other|autobot-backend/llm_shared/providers/openrouter.py|https://openrouter.ai/api/v1
 1|other|autobot-backend/llm_shared/providers/vertexai.py|"assistant"

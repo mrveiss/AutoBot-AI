@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from autobot_shared.api_routing.route_order import RouteOrder, slm_routes
+from repo_tests._route_order import RouteOrder, is_test_path, slm_routes
 
 _ROUTER = (
     "from fastapi import APIRouter\n\n"
@@ -219,3 +219,8 @@ def test_a_deep_expression_around_an_include_does_not_hit_the_recursion_limit(tm
     )
     assert _paths(order) == ["/api/b/{x}"]
     assert any("deep:" in line for line in order.unresolved)
+
+
+def test_route_order_uses_the_canonical_rule_plus_its_directory_rule():
+    assert is_test_path(Path("api/x_test.py")) and is_test_path(Path("tests/helpers.py"))
+    assert is_test_path(Path("api/conftest.py")) and not is_test_path(Path("api/users.py"))

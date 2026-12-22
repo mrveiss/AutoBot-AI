@@ -363,3 +363,16 @@ register_env_var(
         component="chat",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_TIMEOUT",
+        type=int,
+        default=120,
+        description=(
+            "Seconds POST /api/chat waits for one whole turn (api/chat.py, #1907). Unset, it "
+            "follows AUTOBOT_TIMEOUT_LLM_LONG (#23503): the old fixed 30 s cut a local-model turn."
+        ),
+        component="chat",
+    )
+)
