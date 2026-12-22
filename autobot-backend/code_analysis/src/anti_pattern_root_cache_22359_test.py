@@ -80,3 +80,17 @@ async def test_calculate_inputs_read_the_key_of_the_sources_scan_root(tmp_path):
     ):
         inputs = await debt._gather_debt_inputs("src-1")
     assert inputs["anti_patterns"]
+
+
+def test_the_cache_ttl_reads_its_env_var_and_defaults_to_an_hour(monkeypatch):
+    import importlib
+
+    from code_analysis.src import anti_pattern_cache as cache
+
+    try:
+        monkeypatch.setenv("AUTOBOT_ANTI_PATTERN_CACHE_TTL", "120")
+        assert importlib.reload(cache).ANTI_PATTERN_CACHE_TTL == 120
+        monkeypatch.delenv("AUTOBOT_ANTI_PATTERN_CACHE_TTL")
+        assert importlib.reload(cache).ANTI_PATTERN_CACHE_TTL == 3600
+    finally:
+        importlib.reload(cache)

@@ -34,7 +34,12 @@ from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.repo_path import to_repo_relative
 from autobot_shared.status_enums import Severity  # #7253: consolidated onto canonical (#6689)
-from code_analysis.src.anti_pattern_cache import ANTI_PATTERN_CACHE_KEY, latest_report_key, root_report_key
+from code_analysis.src.anti_pattern_cache import (
+    ANTI_PATTERN_CACHE_KEY,
+    ANTI_PATTERN_CACHE_TTL,
+    latest_report_key,
+    root_report_key,
+)
 from utils.file_categorization import SKIP_DIRS
 
 # Anti-pattern severity → 0-100 integer score. Kept as a module-level helper
@@ -474,7 +479,7 @@ class AntiPatternDetector:
 
         # Cache keys
         self.CACHE_KEY = ANTI_PATTERN_CACHE_KEY
-        self.CACHE_TTL = 3600  # 1 hour
+        self.CACHE_TTL = ANTI_PATTERN_CACHE_TTL
 
         # Analysis state
         self.modules: Dict[str, ModuleInfo] = {}

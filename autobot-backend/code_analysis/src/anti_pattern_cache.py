@@ -13,7 +13,10 @@ root, so a reader that knows the root reads exactly that project's report.
 import hashlib
 from pathlib import Path
 
+from autobot_shared.env_utils import env_int_clamped
+
 ANTI_PATTERN_CACHE_KEY = "anti_pattern_analysis"
+ANTI_PATTERN_CACHE_TTL = env_int_clamped("AUTOBOT_ANTI_PATTERN_CACHE_TTL", 3600, min_v=1, max_v=604800)
 
 
 def latest_report_key() -> str:

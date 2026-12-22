@@ -482,3 +482,14 @@ register_env_var(
         range=(1, CODEBASE_CACHE_DELETE_CHUNK_MAX),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_ANTI_PATTERN_CACHE_TTL",
+        type=int,
+        default=3600,
+        description="Seconds an anti-pattern report stays cached, per scan root and as the latest scan (#22359).",
+        component="backend",
+        range=(1, 604800),
+    )
+)
