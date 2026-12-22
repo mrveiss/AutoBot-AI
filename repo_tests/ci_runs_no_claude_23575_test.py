@@ -21,10 +21,12 @@ _CLAUDE_USE = re.compile(r"@anthropic-ai/claude-code|claude-code-action|CLAUDE_C
 #: the start of the text, ``;``, ``&&``, ``||``, ``|``, ``(`` or a backtick, and any run of prefixes that leave the next
 #: word the command (``sudo``, ``exec``, ``time``, ``env``, ``then``/``do``/``else``, ``VAR=value``). The word after
 #: ``echo`` or inside a string is a message, not a call (string literals are masked before this runs).
-_CLAUDE_CLI = re.compile(
-    r"(?:^|[;&|(`]\s*)(?:(?:sudo|exec|xargs|nohup|command|time|env|then|do|else|elif|\w+=\S*)\s+)*"
-    r"(?:npx\s+(?:(?:-y|--yes)\s+)?)?claude(?:\s|$)"
-)
+#: Read word by word (_cli_call), never by one nested-repeat regex: that form backtracks exponentially (CodeQL
+#: py/redos, alert 1390).
+_PIECES = re.compile(r"[;&|(`]+|[^\s;&|(`]+")
+_PREFIX_WORDS = frozenset({"sudo", "exec", "xargs", "nohup", "command", "time", "env", "then", "do", "else", "elif"})
+_ASSIGNMENT = re.compile(r"\w+=")
+_NPX_YES = frozenset({"-y", "--yes"})
 #: ``claude -p`` / ``claude --print`` anywhere in the (masked) code: the print flag is never prose in a command.
 _CLAUDE_PRINT = re.compile(r"\bclaude\s+(?:-p|--print)\b")
 #: ``sh -c '...'``: the quoted text IS a command, so it is judged as one.
@@ -67,8 +69,27 @@ def _commands(code: str) -> list[str]:
     return [rest.replace("`", " ; ") if masked is None else masked, *inner]
 
 
+def _cli_call(command: str) -> bool:
+    """``claude`` (or ``npx [-y] claude``) is the command word of some statement in *command* (linear scan)."""
+    at_command, after_npx = True, False
+    for piece in _PIECES.findall(command):
+        if piece[0] in ";&|(`":
+            at_command, after_npx = True, False
+        elif at_command and piece == "claude":
+            return True
+        elif after_npx and piece in _NPX_YES:
+            continue
+        elif at_command and not after_npx and (piece in _PREFIX_WORDS or _ASSIGNMENT.match(piece)):
+            continue
+        elif at_command and not after_npx and piece == "npx":
+            after_npx = True
+        else:
+            at_command, after_npx = False, False
+    return False
+
+
 def _is_call(command: str) -> bool:
-    return bool(_CLAUDE_CLI.search(command) or _CLAUDE_PRINT.search(command))
+    return bool(_cli_call(command) or _CLAUDE_PRINT.search(command))
 
 
 def _uses_claude(line: str) -> bool:

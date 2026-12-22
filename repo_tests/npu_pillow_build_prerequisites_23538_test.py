@@ -9,8 +9,9 @@ headers silently drops codecs or fails. roles/npu-worker/tasks/main.yml is the r
 from pathlib import Path
 
 import yaml
+from repo_tests._paths import repo_root
 
-_ROOT = Path(__file__).resolve().parents[1]
+_ROOT = repo_root()
 _ANSIBLE = _ROOT / "autobot-slm-backend" / "ansible"
 _NEEDED = {
     "build-essential",
