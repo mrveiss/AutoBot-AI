@@ -51,7 +51,7 @@ symbol, on extraction PRs · 8 Outbound HTTP goes through the guarded fetch (egr
 - **No agent cleans up data or credentials on its own.** Deleting, rewriting or rotating stored data or credentials is only *proposed* by an agent. A human approves it through an always-available review queue (the approval gates), it is never auto-approved, and it always leaves a durable paper trail — [#17038](https://github.com/mrveiss/AutoBot-AI/issues/17038).
 - **Security reviews are findings-first** — one-line verdict, then a severity/`file:line`/issue/fix table, within 3 tool calls. Verify *after*; never explore before the verdict lands. Skill: `secreview`.
 - **Nothing internal in outward artifacts** — no IPs, hostnames, secrets, tokens, or internal filesystem paths in issues, PRs, comments or logs. Redact to a generic role or node reference.
-- **Open-PR throttle** — at 25 or more open PRs no new PR and no new implementation: drain only (main-blockers and live-system defects exempt; a standing freeze also applies). Finished local work is still pushed, never held local-only. Landing is in arrival order and belongs to the PR coordinator ([`OWNER_RULES.md`](docs/developer/OWNER_RULES.md) rows 33, 38–40).
+- **Open-PR throttle** — at 25 or more open PRs, drain only; exemptions and the push-never-hold rule are in [`OWNER_RULES.md`](docs/developer/OWNER_RULES.md) row 38.
 - **Every PR gets an `autobot-dev-skills:reviewer` pass before merge** (code-reviewer lens: `/autobot-dev-skills:review code-reviewer`).
 - **Same file ⇒ ONE PR, ONE agent** — check the open PRs touching a file before editing it; batching, append-before-open and the sweep point → [`CLAUDE_REVIEW.md`](docs/developer/CLAUDE_REVIEW.md#pr-granularity).
 
