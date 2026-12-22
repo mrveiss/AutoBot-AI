@@ -49,7 +49,8 @@ def _config_origins() -> List[str]:
     The SSOT ``ollama_url`` is the request path's fallback endpoint and ``ollama_gpu_endpoint`` its GPU twin; both
     are rewritten on the way out like the config values, so their rewritten origin is what must be internal.
     """
-    ollama_cfg = provide_config_manager().get_nested("backend.llm.ollama", {}) or {}
+    # loaded config only: this runs on every egress check, where a stale-cache reload would block (#23502)
+    ollama_cfg = provide_config_manager().get_nested_loaded("backend.llm.ollama", {}) or {}
     urls = (
         ollama_cfg.get("endpoint"),
         ollama_cfg.get("gpu_endpoint"),

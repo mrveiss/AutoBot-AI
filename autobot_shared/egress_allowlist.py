@@ -265,6 +265,11 @@ def register_internal_origin_source(source: OriginSource) -> None:
 
     Unlike a provider it is never cached: :func:`static_internal_origins` calls it on every check, so a change
     in its source is seen at once. It does not touch the provider cache or its completeness flag.
+
+    Contract: a source reads memory only. It does no I/O and never blocks, because it runs inline on every
+    egress check, with no timeout (a provider has one). Anything slower belongs in a provider.
+    Note that :func:`reset_internal_origin_state` drops every source, so a test that resets re-registers
+    what it needs.
     """
     with _state_lock:
         if source not in _sources:

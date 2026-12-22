@@ -33,8 +33,12 @@ def _providers(monkeypatch):
 
 
 def _config_manager(monkeypatch, **ollama_cfg):
+    def _refreshing_read(path, default=None):
+        raise AssertionError("the egress path must not use the refreshing get_nested (#23502)")
+
     manager = SimpleNamespace(
-        get_nested=lambda path, default=None: ollama_cfg if path == "backend.llm.ollama" else default
+        get_nested=_refreshing_read,
+        get_nested_loaded=lambda path, default=None: ollama_cfg if path == "backend.llm.ollama" else default,
     )
     monkeypatch.setattr(mod, "provide_config_manager", lambda: manager)
 
