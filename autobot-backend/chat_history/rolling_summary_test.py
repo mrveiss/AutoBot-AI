@@ -313,7 +313,7 @@ async def test_a_hung_summariser_call_times_out_as_a_summarisation_failure():
         await asyncio.sleep(30)
 
     gateway.chat = hang
-    with patch("chat_history.summarization_prompt.SUMMARIZER_TIMEOUT_SECONDS", 0.05):
+    with patch("chat_history.summarization_prompt.summarizer_deadline_seconds", return_value=0.05):
         with pytest.raises(SummarizationFailed):
             await ConversationSummarizer(gateway=gateway).summarize_messages([{"role": "user", "content": "x"}], "m")
 

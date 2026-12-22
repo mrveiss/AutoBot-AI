@@ -88,14 +88,15 @@ async def test_the_lock_is_renewed_before_each_gateway_call_of_one_chunk(env):
     for i in range(5):
         env.durable.append({"user": f"q{i} {big}", "assistant": f"a{i}"})
     calls = []
+    step = rs._LOCK_TTL_SECONDS / 2 + 1  # each call alone fits the lock; three together do not
 
     async def slow_chat(**_kw):
         calls.append(1)
-        now[0] += 50.0
+        now[0] += step
         return SimpleNamespace(content="summary", usage=None)
 
     summarizer = ConversationSummarizer(gateway=SimpleNamespace(chat=slow_chat))
-    assert 3 * 50.0 > rs._LOCK_TTL_SECONDS  # without per-call renewal the lock would be gone by the store
+    assert 3 * step > rs._LOCK_TTL_SECONDS  # without per-call renewal the lock would be gone by the store
     await rs.refresh_summary(SID, "m", summarizer, now=1000.0)
     assert len(calls) >= 3
     entry = rs._entry_from(env.redis.data[f"{rs._SUMMARY_KEY_PREFIX}{SID}"])

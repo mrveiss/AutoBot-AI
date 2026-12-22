@@ -144,7 +144,22 @@ register_env_var(
         type=float,
         default=60.0,
         description=(
-            "Seconds one summariser LLM call may take before it is abandoned and counted as a " "summarisation failure."
+            "Fixed overhead, in seconds, of one summariser LLM call's deadline (model load, prompt processing); "
+            "the output cap divided by AUTOBOT_SUMMARIZER_MIN_TOKENS_PER_SECOND is added to it."
+        ),
+        component="chat",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SUMMARIZER_MIN_TOKENS_PER_SECOND",
+        type=float,
+        default=1.0,
+        description=(
+            "Slowest generation rate, in tokens per second, a summariser call is still waited for: its deadline is "
+            "AUTOBOT_SUMMARIZER_TIMEOUT_SECONDS plus max_tokens / this. The rolling-summary lock and the "
+            "compaction lease are sized from the same deadline."
         ),
         component="chat",
     )
