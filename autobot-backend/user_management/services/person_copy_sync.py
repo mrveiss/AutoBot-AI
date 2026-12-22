@@ -37,7 +37,7 @@ from autobot_shared.user_management.last_platform_admin import LAST_PLATFORM_ADM
 from autobot_shared.user_management.login_eligibility import login_refusal
 from user_management.models import User
 from user_management.models.person_link import PersonLink
-from user_management.services.person_link_service import require_internal_key
+from user_management.services.person_link_service import require_internal_headers
 
 logger = get_logger(__name__)
 
@@ -89,7 +89,7 @@ async def _post_copy(slm_user_id: uuid.UUID, user: User) -> None:
     client = get_slm_client()
     if client is None:
         raise RuntimeError("SLM control link is not initialised")
-    key = require_internal_key("a person's copy cannot be pushed to the SLM")
+    headers = require_internal_headers("a person's copy cannot be pushed to the SLM")
     session = await client._get_session()
     url = client._rest_url(_COPY_PATH)
     await assert_egress_policy(url)
@@ -98,7 +98,6 @@ async def _post_copy(slm_user_id: uuid.UUID, user: User) -> None:
         "password_hash": user.password_hash,
         "is_active": login_refusal(user) is None,
     }
-    headers = {"X-Internal-API-Key": key}
     async with session.post(
         url, json=payload, headers=headers, allow_redirects=False, timeout=ClientTimeout(total=_POST_TIMEOUT_S)
     ) as response:

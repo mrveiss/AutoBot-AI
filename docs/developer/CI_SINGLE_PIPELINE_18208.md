@@ -8,12 +8,18 @@ shim" in a second workflow. A reusable workflow runs once per calling workflow r
 cross-workflow `needs:`, so the row count could only fall by merging the workflows. `ci.yml` is now the
 one workflow that runs on a pull request, a merge group and a push to a base branch.
 
+## Rule: CI is mechanical only (#23575)
+
+CI runs mechanical checks only. No job, workflow or composite action under `.github/` installs or calls Claude
+Code, and none holds a model credential. Security review runs in sessions, through the `secreview` skill and the
+reviewer agents, before merge. `repo_tests/ci_runs_no_claude_23575_test.py` fails when a file under
+`.github/workflows` or `.github/actions` brings one back.
+
 ## Job graph
 
 ```
 changes (Detect changed paths)           one job, one dorny/paths-filter step per .github/filters/ file
  |-- provision-packages -- python-shard x8 -- python-suite        gate
- |-- frontend-tests
  |-- run-code-quality            (_gate-code-quality.yml)    --  code-quality               gate
  |-- run-startup-import-smoke    (_gate-startup-import-smoke.yml) -- startup-import-smoke   gate
  |-- run-frontend-test           (_gate-frontend-test.yml)   --  Unit & Integration Tests   gate
@@ -22,7 +28,7 @@ changes (Detect changed paths)           one job, one dorny/paths-filter step pe
  |-- run-migration-gate          (_gate-migration.yml)       --  migration-matrix           gate
  |-- run-generated-types         (_gate-generated-types.yml) --  verify-generated-types     gate
  |-- run-precommit               (_gate-precommit.yml)       --  verify-precommit-config    gate
- |-- run-security, run-codeql, run-ai-security-review, run-npm-package-tests, run-slm-frontend
+ |-- run-security, run-codeql, run-npm-package-tests, run-slm-frontend
  '-- deployment-check -- notify
 ```
 
@@ -76,7 +82,7 @@ protection holds (it cannot be read offline); a change to the protected set must
 
 ## Check names that change (for landing tools and anything that reads check runs)
 
-Unchanged: `python-suite shard N/8`, `provision-packages`, `frontend-tests`, `deployment-check`, `notify`,
+Unchanged: `python-suite shard N/8`, `provision-packages`, `deployment-check`, `notify`,
 `autofix-types` (own workflow), `Company OS workflow end-to-end`, `No commit trailers`, the 11 gate names above,
 and `Detect changed paths` (bare, from `ci.yml`).
 
@@ -87,10 +93,10 @@ and `Detect changed paths` (bare, from `ci.yml`).
 | `migration-tests` | `run-migration-gate / Migration Matrix Tests` |
 | `verify-types-run` | `run-generated-types / verify-types-run` |
 | `verify-generated-types-slm` | `run-generated-types / verify-generated-types-slm` |
-| `Security Scan`, `Build Test`, `Test Summary` (frontend suite) | `run-frontend-test / Security Scan`, `run-frontend-test / Build Test`, `run-frontend-test / Test Summary` |
+| `Security Scan`, `Build Test`, `Test Summary` (frontend suite) | `run-frontend-test / Build Test`, `run-frontend-test / Test Summary`; `Security Scan` was removed by #23520 (its npm audit is `run-security / Dependency Security Scan`) |
 | `Dependency Security Scan`, `Static Application Security Testing (SAST)`, `Secret Detection (whole tree)`, `Security Compliance Check`, `Security Summary Report` | the same names prefixed `run-security / ` |
 | `Analyze (<language>)` | `run-codeql / Analyze (<language>)` |
-| `Security Review` (AI review) | `run-ai-security-review / Security Review` |
+| `Security Review` (AI review) | removed by #23575: CI is mechanical only, security review runs in sessions |
 | `NPM Package Tests` | `run-npm-package-tests / NPM Package Tests` |
 | `SLM Frontend Check` | `run-slm-frontend / SLM Frontend Check` |
 | `Backend Startup Import Smoke` and `API Wiring Audit` work jobs | `run-startup-import-smoke / Backend Startup Import Smoke`, `run-api-wiring / API Wiring Audit` |

@@ -23,9 +23,11 @@
 import apiClient from '@/utils/ApiClient';
 import type { ApiClient } from '@/utils/ApiClient';
 import { createLogger } from '@/utils/debugUtils';
+import { isHttpError } from '@autobot/ui';
 import { extractErrorMessage } from '@/utils/errorExtract';
 import { getApiBase } from '@/config/ssot-config';
 import type { operations } from '@/types/generated/api';
+import i18n from '@/i18n';
 
 // Request/response shape of POST /api/batch-jobs/load, derived from the generated OpenAPI types.
 type BatchLoadOp = operations['batch_load_api_batch_jobs_load_post'];
@@ -45,6 +47,12 @@ interface BatchLoadItem {
 
 // Create scoped logger for BatchApiService
 const logger = createLogger('BatchApiService');
+
+/** What a developer needs from a failed call: the shown text plus the HttpError's status and detail (its message is log text). */
+function failureContext(error: unknown, message: string): { error: string; status?: number; details?: unknown } {
+  if (!isHttpError(error)) return { error: message };
+  return { error: message, status: error.status, details: error.details };
+}
 
 // Type definitions
 interface ApiResponse<T = unknown> {
@@ -223,8 +231,8 @@ export class BatchApiService {
       const items = (response.results ?? []) as BatchLoadItem[];
       return requests.map((r, n) => (items[n]?.refused ? null : this.toBatchResult(r, items[n])));
     } catch (error: unknown) {
-      const message = extractErrorMessage(error, 'Unknown error');
-      logger.warn('Batch load failed:', message);
+      const message = extractErrorMessage(error, i18n.global.t('common.unknownError'));
+      logger.warn('Batch load failed:', failureContext(error, message));
       return requests.map(r => ({ endpoint: r.endpoint, method: r.method, success: false, error: message }));
     }
   }
@@ -262,8 +270,9 @@ export class BatchApiService {
       }
       return { endpoint, method, success: true, data: response };
     } catch (error: unknown) {
-      logger.warn(`Failed request ${method} ${endpoint}:`, extractErrorMessage(error, 'Unknown error'));
-      return { endpoint, method, success: false, error: extractErrorMessage(error, 'Unknown error') };
+      const message = extractErrorMessage(error, i18n.global.t('common.unknownError'));
+      logger.warn(`Failed request ${method} ${endpoint}:`, failureContext(error, message));
+      return { endpoint, method, success: false, error: message };
     }
   }
 

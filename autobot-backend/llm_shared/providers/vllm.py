@@ -16,6 +16,7 @@ import time
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from llm_shared.models import VLLM_UNSET_TOP_P, vllm_top_p
 from llm_shared.torch_loader import LazyAttr, modules_available
 
 # vLLM imports torch: resolved on first use through the shared loader (#22946).
@@ -161,7 +162,7 @@ class VLLMProvider:
         return SamplingParams(
             temperature=kwargs.get("temperature", 0.7),
             max_tokens=kwargs.get("max_tokens", 512),
-            top_p=kwargs.get("top_p", 0.95),
+            top_p=vllm_top_p(kwargs.get("top_p", VLLM_UNSET_TOP_P)),
             top_k=kwargs.get("top_k", -1),
             frequency_penalty=kwargs.get("frequency_penalty", 0.0),
             presence_penalty=kwargs.get("presence_penalty", 0.0),
