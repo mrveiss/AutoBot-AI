@@ -91,7 +91,9 @@ _FILTER_KEY_RE = re.compile(r"^backend:\s*$")
 
 
 def _load_module(root: pathlib.Path, rel_path: str):
-    """Load a guarded checker by location, registered so dataclasses resolve.
+    """Own loader: stdlib-only, because this checker runs in `code-quality`, which installs linters, not autobot_shared.
+
+    Loads a guarded checker by location, registered so dataclasses resolve.
 
     The ``sys.modules`` assignment before ``exec_module`` is required, not
     incidental: ``@dataclass`` resolves its annotations through

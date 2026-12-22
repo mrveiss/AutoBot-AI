@@ -42,6 +42,8 @@ _IMPORT_NAMES = (
     "user_management",
     "user_management.models",
     "user_management.models.api_key",
+    # ``Organization`` names ``SSOProvider``; a sibling module's ``setdefault`` MagicMock for this one must not win.
+    "user_management.models.sso",
     "user_management.models.user",
     *USER_SERVICE_BASE_LAYER,
     "autobot_shared.user_management.user_service",

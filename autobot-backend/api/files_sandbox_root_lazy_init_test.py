@@ -23,18 +23,16 @@ clears its cache, so sandbox_root() deterministically resolves under this
 test's own tmp_path.
 """
 
-import importlib.util
-import sys
-import types
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from pydantic import BaseModel
 
 import utils.paths_manager as paths_manager_module
+from testkit.api_module_loader import load_api_module
 
 _BACKEND_ROOT = Path(__file__).resolve().parents[1]
+_API_FILES = _BACKEND_ROOT / "api/files.py"
 
 
 def _point_paths_manager_at(monkeypatch, data_dir: Path) -> None:
@@ -51,72 +49,12 @@ def _point_paths_manager_at(monkeypatch, data_dir: Path) -> None:
     monkeypatch.setattr(paths_manager_module.PathsManager, "_cache_timestamp", None)
 
 
-def _load_module(mod_name: str, rel_path: str):
-    """Load an api module by file path with heavy deps stubbed.
-
-    Mirrors files_root_path_test.py's loader (#11833). ``utils.paths_manager``
-    is deliberately left out of ``stub_names`` — it must resolve for real
-    (see module docstring), controlled instead via
-    ``_point_paths_manager_at``.
-    """
-    stub_names = [
-        "config",
-        "config.manager",
-        "services",
-        "services.auth",
-        "auth_middleware",
-        "utils",
-        "utils.error_handling",
-        "utils.path_validation",
-        "models",
-    ]
-    saved = {n: sys.modules.get(n) for n in stub_names}
-    saved_api = {n: m for n, m in sys.modules.items() if n == "api" or n.startswith("api.")}
-    try:
-        for n in saved_api:
-            del sys.modules[n]
-        api_pkg = types.ModuleType("api")
-        api_pkg.__path__ = []  # type: ignore[attr-defined]
-        api_pkg.__package__ = "api"
-        api_pkg.__spec__ = None  # type: ignore[attr-defined]
-        sys.modules["api"] = api_pkg
-
-        schemas_stub = types.ModuleType("api.schemas_system")
-        _schema_cache: dict = {}
-
-        def _make_schema(name: str):
-            if name.startswith("__"):
-                raise AttributeError(name)
-            return _schema_cache.setdefault(name, type(name, (BaseModel,), {}))
-
-        schemas_stub.__getattr__ = _make_schema  # type: ignore[attr-defined]  # PEP 562
-        sys.modules["api.schemas_system"] = schemas_stub
-        api_pkg.schemas_system = schemas_stub  # type: ignore[attr-defined]
-
-        for n in stub_names:
-            sys.modules.setdefault(n, MagicMock())
-        spec = importlib.util.spec_from_file_location(mod_name, _BACKEND_ROOT / rel_path)
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[mod_name] = mod
-        spec.loader.exec_module(mod)
-        return mod
-    finally:
-        for n in [k for k in sys.modules if k == "api" or k.startswith("api.")]:
-            del sys.modules[n]
-        sys.modules.update(saved_api)
-        for n, orig in saved.items():
-            if orig is None:
-                sys.modules.pop(n, None)
-            else:
-                sys.modules[n] = orig
-
-
 def test_import_alone_creates_nothing_on_disk(tmp_path, monkeypatch):
     """Loading the module (equivalent to a fresh import) must be inert."""
     data_dir = tmp_path / "data"
     _point_paths_manager_at(monkeypatch, data_dir)
 
-    _load_module("_files_lazy_init_import_test", "api/files.py")
+    load_api_module("_files_lazy_init_import_test", _API_FILES)
 
     assert not data_dir.exists(), "importing api/files.py must not create the data directory"
 
@@ -125,7 +63,7 @@ def test_ensure_sandbox_root_creates_exactly_the_intended_root(tmp_path, monkeyp
     """The explicit init call creates the sandbox root and nothing else."""
     data_dir = tmp_path / "data"
     _point_paths_manager_at(monkeypatch, data_dir)
-    mod = _load_module("_files_lazy_init_ensure_test", "api/files.py")
+    mod = load_api_module("_files_lazy_init_ensure_test", _API_FILES)
 
     mod.ensure_sandbox_root()
 
@@ -139,7 +77,7 @@ def test_ensure_sandbox_root_is_idempotent(tmp_path, monkeypatch):
     """Calling it repeatedly (once per request) must not error or duplicate work."""
     data_dir = tmp_path / "data"
     _point_paths_manager_at(monkeypatch, data_dir)
-    mod = _load_module("_files_lazy_init_idempotent_test", "api/files.py")
+    mod = load_api_module("_files_lazy_init_idempotent_test", _API_FILES)
 
     mod.ensure_sandbox_root()
     mod.ensure_sandbox_root()
@@ -154,7 +92,7 @@ def test_relative_traversal_is_rejected_and_creates_nothing_outside_root(tmp_pat
 
     data_dir = tmp_path / "data"
     _point_paths_manager_at(monkeypatch, data_dir)
-    mod = _load_module("_files_lazy_init_traversal_test", "api/files.py")
+    mod = load_api_module("_files_lazy_init_traversal_test", _API_FILES)
     mod.ensure_sandbox_root()
 
     with pytest.raises(HTTPException) as exc:
@@ -180,7 +118,7 @@ def test_an_absolute_path_is_contained_not_escaped(tmp_path, monkeypatch):
     """
     data_dir = tmp_path / "data"
     _point_paths_manager_at(monkeypatch, data_dir)
-    mod = _load_module("_files_lazy_init_absolute_test", "api/files.py")
+    mod = load_api_module("_files_lazy_init_absolute_test", _API_FILES)
     mod.ensure_sandbox_root()
 
     resolved = mod.validate_and_resolve_path("/etc/passwd")
