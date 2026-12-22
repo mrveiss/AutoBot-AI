@@ -27,7 +27,7 @@ register_env_var(
         name="AUTOBOT_OTEL_ENDPOINT",
         type=str,
         default=None,
-        description="OTLP collector endpoint URL (e.g. http://otel-collector:4317).",
+        description="OTLP collector endpoint URL; falls back to AUTOBOT_JAEGER_ENDPOINT when unset.",
         component="otel",
     )
 )
