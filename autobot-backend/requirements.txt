@@ -151,7 +151,11 @@ httpx  # Issue #4412: hub registry fetches (async HTTP)
 httpx2  # starlette TestClient uses it; without it starlette warns and falls back to deprecated httpx (#22933)
 pywebpush>=2.5.0        # VAPID/RFC8291 browser push delivery (GH#4459)
 beautifulsoup4  # HTML parsing for link pipeline
-pillow @ git+https://github.com/python-pillow/Pillow@f1d7ae17507a9131ee5f7599dd045a6ef4d40e08  # SECURITY: GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 fixed upstream (PR 10641, tree 13.1.0.dev0), no release yet; switch back to the PyPI release `pillow>=13.1.0` once it ships (#23594)
+# pillow 13.1.0.dev0 is the upstream project's own nightly wheel (built by python-pillow/Pillow wheels.yml, published to the
+# scientific-python nightly index); it carries the CVE-2026-137940 fix (upstream PR 10641) and every bundled codec.
+# Switch back to the PyPI release `pillow>=13.1.0` and drop this index line once it ships (#23594).
+--extra-index-url https://pypi.anaconda.org/scientific-python-nightly-wheels/simple
+pillow  # version from constraints/shared.txt (#23594); SECURITY: GHSA-rr9w-vmjp-9cg9
 # OCR binding (#13885). MUST stay paired with the tesseract-ocr / libtesseract-dev
 # system packages installed by ansible (roles/backend/tasks/main.yml). Without this
 # line the binary ships on every host and no Python caller can reach it: /api/vision/ocr,

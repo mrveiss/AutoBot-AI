@@ -226,16 +226,9 @@ runs:
         # #22912: the self-hosted host carries both tools; it never runs apt here (six concurrent jobs would
         # queue on its dpkg lock). A missing tool is a host defect, named and failed, never silently skipped.
         if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
-          for tool in ffmpeg tesseract git gcc; do
+          for tool in ffmpeg tesseract; do
             command -v "$tool" >/dev/null 2>&1 && continue
             echo "::error title=self-hosted host lacks ${tool}::install it on the host; jobs never run apt there" >&2
-            exit 1
-          done
-          # #23594: pillow is built from its upstream fix commit until 13.1.0 ships, so the host needs the
-          # image libraries' headers beside the compiler. Named and failed here, not 400 lines into a build log.
-          for header in jpeglib.h zlib.h; do
-            [ -e "/usr/include/$header" ] || [ -e "/usr/include/$(gcc -dumpmachine)/$header" ] && continue
-            echo "::error title=self-hosted host lacks ${header}::install libjpeg-dev and zlib1g-dev on the host; jobs never run apt there" >&2
             exit 1
           done
           # #22910: the host carries no PostgreSQL; the live-psql tests need a real initdb/pg_ctl/psql, so the

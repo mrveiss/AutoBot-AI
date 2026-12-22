@@ -566,7 +566,6 @@
         - build-essential
         - libssl-dev
         - zlib1g-dev
-        - libjpeg-dev  # pillow is built from source until its 13.1.0 release (#23594)
         - libbz2-dev
         - libreadline-dev
         - libsqlite3-dev
