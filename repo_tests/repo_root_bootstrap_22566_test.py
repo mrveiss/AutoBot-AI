@@ -39,6 +39,8 @@ def _own_root_bootstraps(source: str) -> list[int]:
 # Scripts that still carry their own copy: only what an open PR owns (one file, one PR), so it
 # cannot be converted here. Shrink-only: convert it and delete its line; a new name is refused.
 _FROZEN_COPIES = frozenset({"validation_dashboard_generator.py"})
+# What this file may declare when it is introduced (no base copy to compare with): at most this set.
+_INTRODUCTION_SET = frozenset({"validation_dashboard_generator.py"})
 
 
 def test_helper_puts_the_repo_root_on_sys_path_idempotently():
@@ -82,6 +84,9 @@ def test_frozen_copies_never_grow_past_main():
     rel = "repo_tests/repo_root_bootstrap_22566_test.py"
     source = base_text(repo_root(), rel)
     if source is None:  # a proven base commit without this file: the set is being introduced here
+        assert (
+            _FROZEN_COPIES <= _INTRODUCTION_SET
+        ), f"introduced beyond the pinned set: {sorted(_FROZEN_COPIES - _INTRODUCTION_SET)}"
         return
     base = literal_in(source, "_FROZEN_COPIES")  # BaseHasNoTable if the base file lost the declaration
     assert _FROZEN_COPIES <= base, f"the frozen set may only shrink; added: {sorted(_FROZEN_COPIES - base)}"
