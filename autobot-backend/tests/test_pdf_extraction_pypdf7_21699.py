@@ -30,7 +30,7 @@ def _blank_pdf_with_metadata(pages: int) -> bytes:
 
 def test_pypdf_is_on_the_seven_line_that_clears_the_advisory():
     major, minor = (int(part) for part in pypdf.__version__.split(".")[:2])
-    assert (major, minor) >= (7, 2)
+    assert (7, 2) <= (major, minor) < (8, 0)  # constraints/shared.txt: pypdf>=7.2.0,<8
 
 
 def test_pages_are_counted_and_textless_pages_are_kept():
