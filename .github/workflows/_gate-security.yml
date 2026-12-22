@@ -160,7 +160,7 @@ jobs:
           "$SCANNER_BIN/pip-audit" -s osv --format=json --output=python-audit-osv.json || true
         # pip-audit writes a skipped dependency as {name, skip_reason} with NO version, so the version
         # the gate reconciles against OSV comes from the audited interpreter itself, not from pip-audit.
-        "$PROJECT_PYTHON" -c 'import importlib.metadata as m, json; json.dump({d.metadata["Name"]: d.version for d in m.distributions() if d.metadata["Name"]}, open("python-installed-versions.json", "w"))'
+        "$PROJECT_PYTHON" pipeline-scripts/pip_audit_osv.py python-installed-versions.json
         # Control: the report must describe the project interpreter. If
         # PIPAPI_PYTHON_LOCATION were ignored, pip-audit would audit the scanner
         # venv and the gate below would judge the wrong set without an error.

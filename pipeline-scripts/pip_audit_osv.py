@@ -12,14 +12,27 @@ cannot be established is never cleared. Plain dict-level helpers, so the gate ke
 import dataclasses
 import json
 import re
+import sys
 from pathlib import Path
 
-from autobot_shared.report_error import ReportError
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from autobot_shared.report_error import ReportError  # noqa: E402
 
 
 def normalise(name: str) -> str:
     """PEP 503 name normalisation."""
     return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _normalised_versions(pairs) -> dict[str, str]:
+    """Normalise every name; two equivalent names with different versions are a conflict (fail)."""
+    versions: dict[str, str] = {}
+    for name, version in pairs:
+        key = normalise(name)
+        if versions.setdefault(key, version) != version:
+            raise ReportError(f"conflicting installed versions for {key}: {versions[key]} and {version}")
+    return versions
 
 
 def load_installed(path: Path) -> dict[str, str]:
@@ -30,7 +43,25 @@ def load_installed(path: Path) -> dict[str, str]:
             raise TypeError("expected a name -> version mapping")
     except (OSError, ValueError, TypeError) as exc:
         raise ReportError(f"{path} is not readable as installed-version evidence: {exc}") from exc
-    return {normalise(name): version for name, version in document.items()}
+    return _normalised_versions(document.items())
+
+
+def collect_installed() -> dict[str, str]:
+    """Installed distributions of THIS interpreter, PEP 503 names, conflicts rejected."""
+    import importlib.metadata as metadata
+
+    pairs = [(d.metadata["Name"], d.version) for d in metadata.distributions() if d.metadata["Name"]]
+    return _normalised_versions(pairs)
+
+
+def main(argv: list[str]) -> int:
+    """``python pip_audit_osv.py OUT.json``: write the evidence the gate's ``--installed-versions`` reads."""
+    try:
+        Path(argv[0]).write_text(json.dumps(collect_installed()), encoding="utf-8")
+    except ReportError as exc:
+        print(f"::error::installed-version evidence: {exc}", file=sys.stderr)  # noqa: print
+        return 1
+    return 0
 
 
 def resolve_key(dependency: dict, installed: dict[str, str]) -> tuple[str, str] | None:
@@ -43,13 +74,16 @@ def resolve_key(dependency: dict, installed: dict[str, str]) -> tuple[str, str] 
 
 
 def clean_keys(skipped: set[tuple[str, str]], osv_rows: list[dict], installed: dict[str, str]):
-    """Return ``(clean, rows_with_findings)``: keys with one clean OSV row and no conflicting row."""
+    """Return ``(clean, rows_with_findings)``: keys with one clean OSV row and no conflicting row.
+
+    A clean row must carry its own explicit version: one inherited from the installed evidence
+    would let a row that names no version vouch for whatever is installed."""
     clean, unresolved, flagged = set(), set(), []
     for row in osv_rows:
         key = resolve_key(row, installed)
         if key not in skipped:
             continue
-        if "skip_reason" not in row and row.get("vulns") == []:
+        if "skip_reason" not in row and row.get("vulns") == [] and row.get("version"):
             clean.add(key)
             continue
         unresolved.add(key)
@@ -75,3 +109,7 @@ def with_installed_version(finding, installed: dict[str, str]):
     return dataclasses.replace(
         finding, location=f"{finding.location}=={version}", package_key=(finding.package_key[0], version)
     )
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -101,7 +101,6 @@ class TestSkippedDependencies:
         "payload",
         [
             [],
-            [{"name": "pillow", "version": "13.1.0.dev0"}],
             [{"name": "pillow", "version": "13.1.0", "vulns": []}],  # version mismatch
             [{"name": "pillow", "version": "13.1.0.dev0", "skip_reason": "offline", "vulns": []}],
         ],
@@ -193,4 +192,44 @@ class TestFailClosedEvidence:
         report = _write(tmp_path / "pip.json", [{"name": "a", "version": "1", "vulns": vulns}])
         argv = ["--format", "pip-audit", "--report", str(report), "--title", "t", "--fail-on", "any"]
         assert main(argv) == 1
+        assert "non-list `vulns`" in capsys.readouterr().err
+
+
+class TestResolvedRowsNeedEvidence:
+    def test_resolved_primary_row_without_vulns_fails(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+        report = _write(tmp_path / "pip.json", [{"name": "a", "version": "1"}])
+        argv = ["--format", "pip-audit", "--report", str(report), "--title", "t", "--fail-on", "any"]
+        assert main(argv) == 1
+        assert "non-list `vulns`" in capsys.readouterr().err
+
+    def test_osv_row_without_version_cannot_clear_a_skip(self, osv_args, capsys):
+        _write(Path(osv_args[-1]), [{"name": "pillow", "vulns": []}])
+        assert main(osv_args) == 1
+        assert "`pillow==13.1.0.dev0` — absent from PyPI" in capsys.readouterr().out
+
+    def test_equivalent_names_with_conflicting_versions_fail(self, osv_args, capsys):
+        _write(Path(osv_args[osv_args.index("--installed-versions") + 1]), {"My_Pkg": "1", "my-pkg": "2"})
+        _write(Path(osv_args[-1]), [])
+        assert main(osv_args) == 1
+        assert "conflicting installed versions" in capsys.readouterr().err
+
+    def test_collector_normalises_and_rejects_conflicts(self, tmp_path, monkeypatch):
+        import importlib.metadata as metadata
+
+        import pip_audit_osv as osv
+
+        def dist(name, version):
+            return type("D", (), {"metadata": {"Name": name}, "version": version})()
+
+        monkeypatch.setattr(metadata, "distributions", lambda: [dist("Foo_Bar", "1"), dist("foo.bar", "1")])
+        assert osv.collect_installed() == {"foo-bar": "1"}
+        out = tmp_path / "o.json"
+        assert osv.main([str(out)]) == 0 and json.loads(out.read_text()) == {"foo-bar": "1"}
+        monkeypatch.setattr(metadata, "distributions", lambda: [dist("Foo_Bar", "1"), dist("foo.bar", "2")])
+        assert osv.main([str(out)]) == 1
+
+    def test_osv_resolved_row_without_vulns_fails(self, osv_args, capsys):
+        _write(Path(osv_args[-1]), [{"name": "pillow", "version": "13.1.0.dev0"}])
+        assert main(osv_args) == 1
         assert "non-list `vulns`" in capsys.readouterr().err

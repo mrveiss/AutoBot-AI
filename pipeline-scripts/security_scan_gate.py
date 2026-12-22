@@ -161,7 +161,7 @@ def _pip_findings(dependencies: list[dict]) -> list[Finding]:
                     package_key=pip_audit_osv.skip_key(dependency),
                 )
             )
-        vulns = dependency.get("vulns", [])
+        vulns = dependency.get("vulns", [] if "skip_reason" in dependency else None)  # resolved rows need a list
         if not isinstance(vulns, list):
             raise ReportError(f"pip-audit row {location} has a non-list `vulns` ({type(vulns).__name__})")
         for vuln in vulns:
