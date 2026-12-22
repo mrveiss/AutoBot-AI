@@ -25,11 +25,11 @@ from typing import Any
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
-from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.paths import project_root
 
-logger = get_logger(__name__)
+# stdlib logger: this is a leaf under ssot_config, and get_logger reads config (an import cycle, #23026)
+logger = logging.getLogger(__name__)
 
 DEFAULT_TEMPERATURE: float = 0.7
 DEFAULT_TOP_P: float = 0.9
