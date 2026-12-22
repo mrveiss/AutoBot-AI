@@ -27,6 +27,8 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.worker_loop import run_in_worker_loop
 from llc.models.enums import ApprovalStatus
 from llc.models.sprint import LLCProject
+from llc.services.approval import ApprovalService
+from llc.services.code_source_removal import drain_removals, propose_stuck
 from llc.services.project_disposal import commit_and_drain, dispose
 from models.approval import Approval
 from user_management.database import get_async_session_factory
@@ -83,8 +85,19 @@ async def _async_sweep() -> int:
             removals.append(await dispose(project, session))
             disposed += 1
         await commit_and_drain(session, removals)  # #20160: unlink only after the commit
+        await _retry_source_removals(session)
     logger.info("Disposal sweep disposed %d project(s)", disposed)
     return disposed
+
+
+async def _retry_source_removals(session: object) -> None:
+    """Retry owed code-source removals (#22642); entries stuck past the attempt limit are proposed to a person."""
+    counts = await drain_removals(session)
+    approval = await propose_stuck(session)
+    await session.commit()
+    logger.info("#22642: code source removal sweep %s", counts)
+    if approval is not None:
+        await ApprovalService().publish_requested(approval)
 
 
 async def _is_disposal_allowed(project: LLCProject, session: object) -> bool:

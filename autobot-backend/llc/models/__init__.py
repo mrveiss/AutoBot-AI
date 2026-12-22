@@ -12,6 +12,7 @@ from .attachment import LLCWorkItemAttachment
 from .attachment_deletion import LLCAttachmentFileDeletion
 from .board import LLCBoard, LLCBoardColumn
 from .budget import LLCAgentBudget
+from .code_source_removal import LLCCodeSourceRemoval
 from .company import (
     CompanyAncestor,
     CompanyCreate,
@@ -100,6 +101,7 @@ __all__ = [
     "LLCRunReplayLog",
     "LLCApproval",
     "LLCAttachmentFileDeletion",
+    "LLCCodeSourceRemoval",
     "LLCWorkItemAttachment",
     "LLCBase",
     "LLCBoard",
