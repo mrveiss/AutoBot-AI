@@ -426,10 +426,7 @@ class CollectionsMixin(CollectionBulkMixin):
         fact_data = await self.redis().hgetall(f"fact:{fid}")
         if not fact_data:
             return None
-        decoded = {
-            (decode_redis_value(k)): (decode_redis_value(v))
-            for k, v in fact_data.items()
-        }
+        decoded = {(decode_redis_value(k)): (decode_redis_value(v)) for k, v in fact_data.items()}
         result = {
             "id": fid,
             "category": decoded.get("category", ""),

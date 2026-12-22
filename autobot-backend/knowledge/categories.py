@@ -621,12 +621,7 @@ class CategoriesMixin(CategorySearchMixin):
         for fid in fact_ids:
             fact_data = await self.redis().hgetall(f"fact:{fid}")
             if fact_data:
-                decoded = {
-                    (decode_redis_value(k)): (
-                        decode_redis_value(v)
-                    )
-                    for k, v in fact_data.items()
-                }
+                decoded = {(decode_redis_value(k)): (decode_redis_value(v)) for k, v in fact_data.items()}
                 decoded["id"] = fid
                 facts.append(decoded)
         return facts
