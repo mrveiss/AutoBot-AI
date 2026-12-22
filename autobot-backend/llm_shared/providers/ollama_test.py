@@ -25,7 +25,7 @@ _TOOL = ToolDefinition(
 
 
 def _make_provider() -> OllamaRequestExecutor:
-    settings = LLMSettings()
+    settings = LLMSettings(_env_file=None)
     streaming_manager = MagicMock()
     streaming_manager.should_use_streaming.return_value = False
     return OllamaRequestExecutor(settings=settings, streaming_manager=streaming_manager)
@@ -276,6 +276,16 @@ class TestPrepareCharRequestToolAwareness:
 
         assert data["format"] == "json"
         assert "tools" not in data
+
+
+class TestExecutorHasNoResolverOfItsOwn:
+    def test_a_request_without_a_model_is_refused_not_defaulted(self):
+        """#23502: the executor does not fall back to LLMSettings.default_model; the provider resolves it."""
+        provider = _make_provider()
+        provider.ollama_host = "http://localhost:11434"  # canonical: ignore py-hardcoded-url — test fixture/mock URL, not an executable default
+
+        with pytest.raises(ValueError, match="resolved model_name"):
+            provider._prepare_chat_request(_make_request(model=None))
 
 
 # ---------------------------------------------------------------------------

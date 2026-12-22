@@ -22,7 +22,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_principal_id
 from autobot_shared.time_utils import utc_timestamp
 from chat_workflow.delta_stream import STREAM_FORMAT_DELTA, STREAM_FORMATS, delta_stream_scope
-from chat_workflow.reasoning_kwargs import hosted_request_extras
+from chat_workflow.reasoning_kwargs import chat_turn_request_kwargs
 from services.chat_budget_gate import ChatBudgetExceeded
 
 logger = get_logger(__name__)
@@ -276,7 +276,7 @@ def _sse(event: dict) -> str:
 
 async def _stream_turn_text(llm_service, message, turn, request_id: str, usage: dict) -> AsyncIterator[str]:
     """The turn's text chunks from the one ``LLMService.stream``; ``usage`` is filled from the final chunk."""
-    extras = hosted_request_extras(turn.reasoning_effort, *turn.thinking)  # #20922: thinking reaches the provider
+    extras = chat_turn_request_kwargs(turn.reasoning_effort, *turn.thinking)  # #20922 thinking, #23428 CHAT tier
     async for text in llm_service.stream(
         turn.llm_context,
         conversation_id=message.session_id,

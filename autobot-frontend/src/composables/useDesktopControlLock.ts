@@ -22,6 +22,7 @@ import ApiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { extractErrorMessage } from '@/utils/errorExtract'
 import { useUserStore } from '@/stores/useUserStore'
+import i18n from '@/i18n'
 
 const logger = createLogger('useDesktopControlLock')
 
@@ -138,7 +139,7 @@ export function useDesktopControlLock(hostId: MaybeRefOrGetter<string | null | u
     } catch (err: unknown) {
       logger.error('Failed to fetch control-lock status:', err)
       if (startedIn !== generation) return null
-      error.value = extractErrorMessage(err, 'Failed to fetch control status')
+      error.value = extractErrorMessage(err, i18n.global.t('desktop.controlLock.errors.fetchStatus'))
       return null
     }
   }
@@ -176,7 +177,7 @@ export function useDesktopControlLock(hostId: MaybeRefOrGetter<string | null | u
         logger.error('Failed to acquire desktop control:', err)
       }
       if (startedIn !== generation) return null
-      error.value = extractErrorMessage(err, 'Failed to take control')
+      error.value = extractErrorMessage(err, i18n.global.t('desktop.controlLock.errors.takeControl'))
       return null
     } finally {
       if (!silent) {
@@ -216,7 +217,7 @@ export function useDesktopControlLock(hostId: MaybeRefOrGetter<string | null | u
     } catch (err: unknown) {
       logger.error('Failed to release desktop control:', err)
       if (startedIn !== generation) return null
-      error.value = extractErrorMessage(err, 'Failed to release control')
+      error.value = extractErrorMessage(err, i18n.global.t('desktop.controlLock.errors.releaseControl'))
       return null
     } finally {
       loading.value = false

@@ -111,13 +111,21 @@ def _load_real_auth():
     import sys
     import types
 
+    keys = ("multipart", "multipart.multipart")
+    saved = {k: sys.modules[k] for k in keys if k in sys.modules}
     if "multipart" in sys.modules and not hasattr(sys.modules["multipart"], "multipart"):
         sys.modules.pop("multipart", None)
     _mp = types.ModuleType("multipart")
     _mp.multipart = types.ModuleType("multipart.multipart")  # type: ignore[attr-defined]
     sys.modules.setdefault("multipart", _mp)
     sys.modules.setdefault("multipart.multipart", _mp.multipart)  # type: ignore[attr-defined]
-    mod = importlib.import_module("services.auth")
+    try:
+        mod = importlib.import_module("services.auth")
+    finally:
+        # The stub is only needed while services.auth is imported (#22684).
+        for k in keys:
+            sys.modules.pop(k, None)
+        sys.modules.update(saved)
     fn = getattr(mod, "verify_internal_api_key", None)
     if not callable(fn) or type(fn).__name__ == "MagicMock":
         raise RuntimeError("services.auth not real-loadable in this env")

@@ -49,6 +49,7 @@ from .secrets_backup_status import router as secrets_backup_status_router
 from .security import router as security_router
 from .self_model import router as self_model_router
 from .services import fleet_router as fleet_services_router
+from .services import read_router as services_read_router
 from .services import router as services_router
 from .settings import router as settings_router
 from .setup_wizard import router as setup_wizard_router
@@ -59,6 +60,7 @@ from .stale_sync_files import router as stale_sync_files_router
 from .stale_sync_files_internal import router as stale_sync_files_internal_router
 from .stateful import router as stateful_router
 from .tls import node_tls_router, tls_router
+from .tts_worker_config import router as tts_worker_config_router
 from .update_report import router as update_report_router
 from .updates import router as updates_router
 from .vnc import node_vnc_router, vnc_router
@@ -128,6 +130,7 @@ __all__ = [
     "updates_router",
     "websocket_router",
     "services_router",
+    "services_read_router",
     "fleet_services_router",
     "maintenance_router",
     "mfa_router",
@@ -140,6 +143,7 @@ __all__ = [
     "vnc_router",
     "node_tls_router",
     "tls_router",
+    "tts_worker_config_router",
     "security_router",
     "code_sync_router",
     "orchestration_router",

@@ -194,6 +194,7 @@
       "copy": "Copy message",
       "delete": "Delete message",
       "saveAsDocument": "Save as document",
+      "toolOutputToggle": "Show tool output ({count} characters)",
       "tokens": "{count} tokens",
       "thinking": {
         "badge": "🧠 Extended thinking ({count} tokens)",
@@ -2119,6 +2120,12 @@
         "cancel": "Cancel",
         "analyzing": "Analyzing...",
         "startAnalysis": "Start Analysis"
+      },
+      "errors": {
+        "analysisFailed": "Analysis failed",
+        "fetchTimeline": "Failed to fetch timeline",
+        "fetchPatterns": "Failed to fetch pattern data",
+        "exportFailed": "Export failed"
       }
     },
     "bi": {
@@ -3462,7 +3469,8 @@
         "stale": "Stale",
         "orphaned": "Orphaned",
         "unknown": "Unknown"
-      }
+      },
+      "actionFailed": "The embedding switch action failed"
     },
     "failedVectorizations": {
       "title": "Failed Vectorizations",
@@ -4877,6 +4885,19 @@
       "free": "Free upload",
       "freeFailed": "The upload could not be freed.",
       "confirm": "Free this abandoned upload? Its staged data is removed and the decision is recorded."
+    },
+    "collaboration": {
+      "errors": {
+        "fetchFacts": "Failed to fetch facts",
+        "fetchOrganizationFacts": "Failed to fetch organization facts",
+        "fetchGroupFacts": "Failed to fetch group facts",
+        "share": "Failed to share knowledge",
+        "unshare": "Failed to unshare knowledge",
+        "updatePermissions": "Failed to update permissions",
+        "accessInfo": "Failed to get access information",
+        "accessibleScopes": "Failed to get accessible scopes",
+        "search": "Search failed"
+      }
     }
   },
   "workflow": {
@@ -8836,7 +8857,12 @@
       "userHasControl": "{user} has control",
       "unknown": "Control status unknown",
       "acquireFailed": "Failed to take control: {error}",
-      "releaseFailed": "Failed to release control: {error}"
+      "releaseFailed": "Failed to release control: {error}",
+      "errors": {
+        "fetchStatus": "Failed to fetch control status",
+        "takeControl": "Failed to take control",
+        "releaseControl": "Failed to release control"
+      }
     },
     "accessDenied": {
       "title": "Remote desktop is not available for your role",
@@ -10872,6 +10898,11 @@
         "present": "The column is still in this database.",
         "absent": "The column is not in this database."
       },
+      "logEnvOverrides": {
+        "title": "Credential values in old rotated logs",
+        "description": "Older backend log lines recorded mapped environment overrides with their values. Approving removes those lines from rotated log files only; the live log is skipped until it rotates. Rotating the credentials stays a manual step. Values are never shown.",
+        "files": "In {count} rotated file(s)."
+      },
       "secretDuplicates": {
         "title": "Duplicated stored credentials",
         "description": "Several stored credentials share one name and vault. Each copy is checked against what it connects to; the proposal asks an administrator to remove the copies that do not work, or to choose when that cannot be told. Names and values are never shown.",
@@ -11684,6 +11715,22 @@
   "sandboxFileTree": {
     "label": "Sandbox file tree",
     "empty": "Sandbox is empty",
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "errors": {
+      "viewFile": "Failed to view file",
+      "previewFile": "Failed to preview file",
+      "loadTree": "Failed to load tree",
+      "loadStats": "Failed to load stats",
+      "rename": "Rename failed",
+      "delete": "Delete failed",
+      "createDirectory": "Failed to create directory"
+    }
+  },
+  "autoResearch": {
+    "errors": {
+      "fetchExperiments": "Failed to fetch experiments",
+      "fetchExperimentStats": "Failed to fetch experiment stats",
+      "fetchOptimizerStatus": "Failed to fetch optimizer status"
+    }
   }
 }

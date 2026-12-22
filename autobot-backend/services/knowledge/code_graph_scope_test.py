@@ -72,7 +72,7 @@ async def _run_with_indexer_raising(exc: BaseException):
         patch("services.knowledge.task_status_manager.TaskStatusManager.fail_task", fail),
     ):
         try:
-            return await run_code_index("t1", "src-a", "/x", False), fail
+            return await run_code_index("t1", "src-a", "/x", False, trigger="route"), fail
         except BaseException as raised:  # noqa: BLE001 -- the test inspects what escaped
             return raised, fail
 

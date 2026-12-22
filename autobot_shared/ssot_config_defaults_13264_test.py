@@ -42,7 +42,30 @@ class TestMemoryAndCacheDefaultsRestored13264:
         from autobot_shared.ssot_config import MiscConfig
 
         with patch.dict(os.environ, {}, clear=True):
-            assert MiscConfig(_env_file=None).chat_timeout == 30
+            assert MiscConfig(_env_file=None).chat_timeout == 120  # TimeoutConfig.llm_long default (#23503)
+
+    def test_chat_timeout_follows_llm_long_and_env_override(self) -> None:
+        from autobot_shared.ssot_config import MiscConfig
+
+        with patch.dict(os.environ, {"AUTOBOT_TIMEOUT_LLM_LONG": "200"}, clear=True):
+            assert MiscConfig(_env_file=None).chat_timeout == 200
+        with patch.dict(os.environ, {"AUTOBOT_CHAT_TIMEOUT": "45"}, clear=True):
+            assert MiscConfig(_env_file=None).chat_timeout == 45
+
+    def test_a_sub_second_llm_long_does_not_give_a_zero_chat_timeout(self) -> None:
+        from autobot_shared.ssot_config import MIN_LLM_TIMEOUT_SECONDS, MiscConfig
+
+        with patch.dict(os.environ, {"AUTOBOT_TIMEOUT_LLM_LONG": "0.5"}, clear=True):
+            assert MiscConfig(_env_file=None).chat_timeout == MIN_LLM_TIMEOUT_SECONDS
+
+    def test_chat_timeout_reads_the_dotenv_selection_of_its_own_config(self, tmp_path) -> None:
+        from autobot_shared.ssot_config import MiscConfig
+
+        env_file = tmp_path / "misc.env"
+        env_file.write_text("AUTOBOT_TIMEOUT_LLM_LONG=200\n", encoding="utf-8")
+        with patch.dict(os.environ, {}, clear=True):
+            assert MiscConfig(_env_file=str(env_file)).chat_timeout == 200
+            assert MiscConfig(_env_file=None).chat_timeout == 120  # excluded file is not read for the derived default
 
     def test_cache_and_vllm_bool_defaults(self) -> None:
         from autobot_shared.ssot_config import MiscConfig

@@ -1721,6 +1721,31 @@
         'npu' in group_names
       tags: [npu, npu-worker]
 
+    # autobot-npu-worker/requirements.txt builds pillow from source (#23594, #23538 review). This path installs
+    # the manifest without running roles/npu-worker's main.yml, so a node never provisioned through that role
+    # would fail the build for want of the compiler and codec headers.
+    - name: "[PLAY 2] NPU | Install the packages pillow's source build needs"
+      ansible.builtin.apt:
+        name:
+          - build-essential
+          - python3-dev
+          - git
+          - pkgconf
+          - libjpeg-dev
+          - zlib1g-dev
+          - libwebp-dev
+          - libtiff-dev
+          - libfreetype-dev
+          - liblcms2-dev
+          - libopenjp2-7-dev
+        state: present
+      become: true
+      when:
+        - >-
+          'npu' in group_names
+        - hostvars['localhost']['python_deps_changed'] | bool
+      tags: [npu, npu-worker, deps]
+
     - name: "[PLAY 2] NPU | Install Python dependencies"
       command:
         cmd: >-

@@ -16,12 +16,14 @@ from typing import Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.paths import project_root
 from autobot_shared.status_enums import LLMProvider
 
-logger = get_logger(__name__)
+# stdlib logger on purpose: ssot_config imports this module while it is half-loaded, and
+# logging_manager.get_logger reaches the backend `config` package, which imports ssot_config back. That
+# cycle aborted `config` mid-import and re-executed it for every later importer (#23026).
+logger = logging.getLogger(__name__)
 
 DEFAULT_LLM_PROVIDER = LLMProvider.OLLAMA.value
 

@@ -185,6 +185,11 @@ jobs:
       - name: Every CI download is cached by content
         run: python3 -m pytest repo_tests/ci_download_caches_22924_test.py -q
 
+      # #23497: an Actions cache saved on a stack/* ref is never read again, so apt and venv saves are gated to the
+      # default branch. The guard reads every workflow and composite action, so it runs here, where both trees fire.
+      - name: Apt and venv caches are saved only from the default branch
+        run: python3 -m pytest repo_tests/cache_saves_only_on_default_branch_test.py -q
+
       # #22975: every ci.yml job reaches the self-hosted runners only through the trust gate; the guard reads every
       # workflow, so it runs here (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
       - name: Self-hosted runners are reached only through the trust gate

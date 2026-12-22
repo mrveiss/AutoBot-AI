@@ -23,6 +23,7 @@ from knowledge.platform_docs import PLATFORM_DOCS_GRANT
 from knowledge.quarantine import without_quarantine
 from knowledge.serving import SUPERSEDED_WHERE
 from knowledge.where_combine import and_where
+from tests.fixtures.paged_collection import PagedCollection
 
 _REPO = Path(__file__).resolve().parents[2]
 _CLAUSE = {"collection": {"$ne": config.research_quarantine_collection}}
@@ -30,13 +31,35 @@ _CLAUSE = {"collection": {"$ne": config.research_quarantine_collection}}
 
 @pytest.mark.asyncio
 async def test_unenriched_scan_excludes_quarantined_chunks():
-    collection = MagicMock()
-    collection.get = AsyncMock(return_value={"ids": []})
+    collection = PagedCollection([], is_async=True)
 
     await knowledge_vectorization._fetch_unenriched_ids(collection, 10)
 
-    assert collection.get.await_args.kwargs["where"] == without_quarantine({"has_context": {"$ne": True}})
-    assert _CLAUSE in collection.get.await_args.kwargs["where"]["$and"]
+    (call,) = collection.calls
+    assert call["where"] == without_quarantine({"has_context": {"$ne": True}})
+    assert _CLAUSE in call["where"]["$and"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("total", [7, 6, 0])
+async def test_unenriched_scan_pages_with_the_caller_batch_size(total):
+    rows = [(f"c{i}", {"has_context": False}, "") for i in range(total)]
+    collection = PagedCollection(rows, is_async=True, filter_where=False)
+
+    ids = await knowledge_vectorization._fetch_unenriched_ids(collection, 3)
+
+    assert ids == [f"c{i}" for i in range(total)]
+    assert collection.offsets() == [3 * k for k in range(total // 3 + 1)]
+    assert all(c["limit"] == 3 and c["include"] == [] for c in collection.calls)
+
+
+@pytest.mark.asyncio
+async def test_unenriched_scan_failure_mid_scan_raises_as_before():
+    collection = PagedCollection(
+        [(f"c{i}", {}, "") for i in range(7)], is_async=True, filter_where=False, fail_at_call=2
+    )
+    with pytest.raises(ConnectionError):
+        await knowledge_vectorization._fetch_unenriched_ids(collection, 3)
 
 
 @pytest.mark.asyncio

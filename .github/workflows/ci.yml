@@ -63,6 +63,10 @@ on:
         description: Merge base of the head with the PR's base branch; change detection and ratchets diff from it
         required: true
         type: string
+      stack_ordinal:
+        description: "A stack run: this stack's number, counted by the dispatcher (every N-th stack runs the whole suite, #23551); empty falls back to the run number"
+        required: false
+        type: string
       # #22975: "trusted" for the self-hosted pool means code WE worked on. The coordinator sets it to `true` only when
       # every pull request in this run is ours (a stack's whole PR list); empty or `false` is hosted (fail closed).
       ours:
@@ -241,7 +245,6 @@ jobs:
       run_python_suite: ${{ steps.gp.outputs.self == 'true' || steps.suite.outputs.python == 'true' }}
       # #22584: only frontend paths changed (PR into main, no `ci:full`). Empty (step failed) means the full suite.
       frontend_only: ${{ steps.guard_subjects.outputs.frontend_only }}
-      run_frontend_tests: ${{ steps.gp.outputs.self == 'true' || steps.fe.outputs.frontend == 'true' }}
       run_code_quality: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.cq.outputs.backend == 'true' }}
       run_startup_smoke: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.startup_smoke == 'true' }}
       run_unit_tests: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.fe.outputs.frontend == 'true' }}
@@ -268,14 +271,17 @@ jobs:
       run_slm_types: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.slm_types != 'false' }}
       # verify-precommit-config is never filtered; only its repo-wide sweep is scoped.
       run_precommit_sweep: ${{ steps.docs.outputs.precommit_sweep == 'true' }}
+      # #23520: the frontend Security Scan this check absorbed ran on merge_group; a merge_group has no PR-sized diff.
       run_security: >-
         ${{ steps.pr.outputs.is-stack == 'true'
+            || github.event_name == 'merge_group'
+            || steps.fe.outputs.frontend == 'true'
             || (steps.pr.outputs.is-pr == 'true'
                 && (steps.gp.outputs.self == 'true' || steps.gp.outputs.security_scope == 'true')) }}
-      run_deps_scan: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' }}
+      # #23520: the frontend npm audit moved into this scan from the frontend suite, which ran it on frontend source.
+      run_deps_scan: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' || steps.fe.outputs.frontend == 'true' }}
       run_static_analysis: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.static_analysis == 'true' }}
       codeql_languages: ${{ steps.langs.outputs.languages }}
-      run_ai_review: ${{ steps.pr.outputs.is-pr == 'true' && (steps.gp.outputs.self == 'true' || steps.bp.outputs.reviewable == 'true') }}
       run_npm: >-
         ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.npm_browser_worker == 'true'
             || steps.gp.outputs.npm_mcp == 'true' || steps.gp.outputs.npm_sdk_ts == 'true'
@@ -716,18 +722,11 @@ jobs:
     # #19308: `env.ImageVersion` was always empty -- ImageOS/ImageVersion are runner
     # environment variables, not entries of the `env` context -- so every key read
     # `ci-apt-archives-Linux--<run>` and debs from any runner image were restored alike.
+    # The key is computed once, in the action cache-warm.yml also uses (#23497).
     - name: "Runner image for the apt cache key (#19308)"
       id: image
       if: runner.environment != 'self-hosted'
-      shell: bash
-      run: |
-        echo "image=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
-        # #22924: the package list is the `apt-get install` lines of the suite's install step (names and flags). Only a
-        # change to those lines mints a new archive key; any other edit to the action leaves the entry as it is.
-        suite=.github/actions/setup-python-suite/action.yml
-        pkgs=$(grep -ohE 'apt-get install -y[^\\]*' "$suite" | LC_ALL=C sort | sha256sum | cut -c1-16)
-        test -n "$pkgs"
-        echo "key=ci-apt-archives-${RUNNER_OS}-${ImageOS}-${ImageVersion}-${pkgs}" >> "$GITHUB_OUTPUT"
+      uses: ./.github/actions/apt-archive-key
 
     # #22924: the key is the image plus a hash of the suite's `apt-get install` lines (the package list), so a
     # second run with the same image and package set is an EXACT hit: nothing is saved (the
@@ -766,18 +765,15 @@ jobs:
       if: success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
       shell: bash
       run: |
-        set -euo pipefail
-        dst="${RUNNER_TEMP}/apt-archive-cache"
-        rm -rf "$dst" && mkdir -p "$dst/partial"
-        sudo cp /var/cache/apt/archives/*.deb "$dst"/ 2>/dev/null || true
-        sudo cp /var/cache/apt/archives/partial/* "$dst/partial"/ 2>/dev/null || true
-        sudo chown -R "$(id -u):$(id -g)" "$dst"
-        echo "staged $(find "$dst" -maxdepth 1 -name '*.deb' | wc -l) .deb(s), $(du -sb "$dst" | cut -f1) bytes"
+        bash scripts/ci/stage_apt_archive.sh "${RUNNER_TEMP}/apt-archive-cache"
 
     # Saved only on success and only on a miss: the key is content-addressed, so a partial archive saved under
-    # it would be an exact hit forever after (#22924).
+    # it would be an exact hit forever after (#22924). Only the default branch saves (#23497): a stack branch is
+    # new every run and never reads another's entries; cache-warm.yml saves it on main, where every stack reads it.
     - name: "Save the apt archive cache (#18102)"
-      if: success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
+      if: >-
+        success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
+        && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/apt-archive-cache
@@ -1212,6 +1208,17 @@ jobs:
         CI_WORKER_MB: ${{ env.PYTEST_WORKER_MB }}
       run: bash scripts/ci/cgroup_memory_budget.sh
 
+    # #23551: a stack run selects the python tests its diff can reach instead of running the suite; STACK_SELECTION
+    # (env, for the two steps below) is `false` for a full run. Every N-th stack (repo variable
+    # TEST_SELECTION_FULL_EVERY, default 5) is a full run, so a selector miss turns a later stack red.
+    - name: Select the stack's tests (#23551)
+      timeout-minutes: 35
+      if: ${{ needs.changes.outputs.is_stack == 'true' }}
+      env:
+        TEST_SELECTION_FULL_EVERY: ${{ vars.TEST_SELECTION_FULL_EVERY }}
+        STACK_ORDINAL: ${{ inputs.stack_ordinal || github.run_number }}  # env, never inlined in the script (#23551)
+      run: bash scripts/ci/stack_selection.sh "$AUTOBOT_RATCHET_BASE_SHA" "$STACK_ORDINAL" "$RUNNER_TEMP/stack-selection.txt"
+
     - name: Run unit tests — backend, shared, tts-worker, repo_tests
       timeout-minutes: 35
       env:
@@ -1298,8 +1305,20 @@ jobs:
         export PYTEST_INFLIGHT_DIR="$RUNNER_TEMP/pytest-inflight/backend"
         rm -rf "$PYTEST_INFLIGHT_DIR"  # a previous job's leftovers would read as hung tests
         set +e
+        targets=(autobot-backend autobot_shared autobot-tts-worker repo_tests tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit autobot-infrastructure/shared/tests libs plugins/core-plugins)
+        if [ "${STACK_SELECTION:-false}" = "true" ]; then  # #23551: the selected tests replace the directory list; repo_tests/ always runs
+          mapfile -t selected < <(bash scripts/ci/stack_selection_targets.sh "$RUNNER_TEMP/stack-selection.txt" "${targets[@]}")
+          slm_selected=$(bash scripts/ci/stack_selection_targets.sh "$RUNNER_TEMP/stack-selection.txt" autobot-slm-backend)
+          if [ -s "$RUNNER_TEMP/stack-selection.txt" ] && [ "${#selected[@]}" -eq 0 ] && [ -z "$slm_selected" ]; then
+            # tests were selected but none sits under a directory this job collects: that is no selection, run it all
+            echo "::warning::stack selection chose tests outside every collected directory: running the whole suite (#23551)"
+            echo "STACK_SELECTION=false" >> "$GITHUB_ENV"
+          else
+            targets=(repo_tests "${selected[@]}")
+          fi
+        fi
         python -m pytest \
-          autobot-backend autobot_shared autobot-tts-worker repo_tests tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit autobot-infrastructure/shared/tests libs plugins/core-plugins \
+          "${targets[@]}" \
           -n "${XDIST_WORKERS:-auto}" --dist loadscope \
           -p repo_tests.stable_shard -p repo_tests.inflight_test_watch \
           --shard-splits ${{ strategy.job-total }} --shard-group ${{ matrix.shard }} \
@@ -1357,8 +1376,16 @@ jobs:
         export PYTEST_INFLIGHT_DIR="$RUNNER_TEMP/pytest-inflight/slm"  # #23190
         rm -rf "$PYTEST_INFLIGHT_DIR"
         set +e
+        targets=(autobot-slm-backend)
+        if [ "${STACK_SELECTION:-false}" = "true" ]; then  # #23551: the selected SLM tests replace the directory
+          mapfile -t targets < <(bash scripts/ci/stack_selection_targets.sh "$RUNNER_TEMP/stack-selection.txt" autobot-slm-backend)
+          if [ "${#targets[@]}" -eq 0 ]; then
+            echo "::notice::stack selection chose no autobot-slm-backend tests (#23551)"
+            exit 0
+          fi
+        fi
         "$SLM_PYTHON" -m pytest \
-          autobot-slm-backend \
+          "${targets[@]}" \
           -n "${XDIST_WORKERS:-auto}" --dist loadscope \
           -p repo_tests.stable_shard -p repo_tests.inflight_test_watch \
           --shard-splits ${{ strategy.job-total }} --shard-group ${{ matrix.shard }} \
@@ -1414,7 +1441,12 @@ jobs:
         else
           git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
         fi
-        out=$(python -m pytest scripts/lint_conventions_test.py repo_tests/python_filter_covers_its_guards_test.py -q -rs) || { echo "$out"; exit 1; }
+        # #23520: only the two tests that skip in a shallow checkout (the allowlist's two history entries); the
+        # rest of both files already ran once in the shards.
+        out=$(python -m pytest \
+          scripts/lint_conventions_test.py::test_every_sha_exemption_names_a_commit_that_exists \
+          repo_tests/python_filter_covers_its_guards_test.py::test_the_ceiling_may_not_rise_above_the_base_revision \
+          -q -rs) || { echo "$out"; exit 1; }
         echo "$out"
         if grep -q SKIPPED <<< "$out"; then
           echo "::error::a git-history guard was skipped"
@@ -1427,8 +1459,12 @@ jobs:
     - name: Record this shard's evidence
       timeout-minutes: 35
       run: |
+        # #23588: a stack run that selected tests collected only repo_tests/ plus the selection, so the required files
+        # and the floor are over that scope; STACK_SELECTION is already false after the whole-suite fallback above.
+        selection=""
+        [ "${STACK_SELECTION:-false}" = "true" ] && selection="$RUNNER_TEMP/stack-selection.txt"
         python3 pipeline-scripts/suite_evidence.py meta --shard "$SHARD" --splits "$SPLITS" \
-          --out "$RUNNER_TEMP/python-suite-evidence/shard-meta.json"
+          --selection "$selection" --out "$RUNNER_TEMP/python-suite-evidence/shard-meta.json"
       env:
         SHARD: ${{ matrix.shard }}
         SPLITS: ${{ strategy.job-total }}
@@ -1642,61 +1678,6 @@ jobs:
             echo "::endgroup::"
           done
           exit "$rc"
-
-  frontend-tests:
-    needs: [changes, short-check]
-    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_frontend_tests == 'true' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
-    steps:
-    - uses: actions/checkout@v7
-
-    - name: Set up the frontend toolchain
-      uses: ./.github/actions/setup-frontend
-      with:
-        package-dirs: autobot-frontend
-        cache-dependency-path: autobot-frontend/package-lock.json
-
-    - name: Run frontend linting
-      run: |
-        cd autobot-frontend
-        npm run lint
-
-    - name: Check i18n keys
-      run: |
-        cd autobot-frontend
-        npm run check:i18n
-
-    - name: Run frontend type checking
-      env:
-        # Baseline from #7227: known type-debt. Same gate as frontend-typecheck-regression.yml.
-        BASELINE: 240
-      run: |
-        cd autobot-frontend
-        set +e
-        ERRORS=$(npx vue-tsc --noEmit -p tsconfig.app.json 2>&1 | grep -cE "error TS")
-        echo "Type error baseline: $BASELINE  current: $ERRORS"
-        if [ "$ERRORS" -gt "$BASELINE" ]; then
-          echo "Regression: $ERRORS > $BASELINE type errors"
-          exit 1
-        fi
-        echo "Type check passed ($ERRORS errors within baseline of $BASELINE)"
-
-    - name: Build frontend
-      run: |
-        cd autobot-frontend
-        npm run build
-
-    - name: Run frontend unit tests with coverage gate
-      run: |
-        cd autobot-frontend
-        # test:coverage enforces the floors in autobot-frontend/vitest.config.ts
-        # (source of truth, #17324); 70% is the long-term target, not the enforced value.
-        npm run test:coverage
-
-    - name: Cleanup
-      if: always()
-      run: |
-        rm -rf autobot-frontend/node_modules autobot-frontend/dist || true
 
   # Work behind the `code-quality` gate. Only the body's one secret is passed, by name (never `secrets: inherit`).
   run-code-quality:
@@ -2089,21 +2070,6 @@ jobs:
       draft: ${{ needs.changes.outputs.draft }}
       runner: ${{ needs.changes.outputs.runner }}
 
-  run-ai-security-review:
-    needs: [changes, short-check]
-    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.run_ai_review == 'true' }}
-    uses: ./.github/workflows/_gate-ai-security-review.yml
-    with:
-      runner: ${{ needs.changes.outputs.runner }}
-      pr_number: ${{ needs.changes.outputs.pr_number }}
-      base_sha: ${{ needs.changes.outputs.base_sha }}
-      head_sha: ${{ needs.changes.outputs.head_sha }}
-    secrets:
-      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-    permissions:
-      contents: read
-      pull-requests: write
-
   run-npm-package-tests:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_npm == 'true' }}
@@ -2135,13 +2101,13 @@ jobs:
 
   deployment-check:
     runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
-    needs: [changes, short-check, python-suite, frontend-tests]
+    needs: [changes, short-check, python-suite, run-frontend-test]
     # The ref test that limited this to a push to main or release is gone with the push trigger (that run never
     # exists now); it runs after the suites on every run that has them.
     if: |
       needs.changes.outputs.ready == 'true' &&
       (needs.python-suite.result == 'success' || needs.python-suite.result == 'skipped') &&
-      (needs.frontend-tests.result == 'success' || needs.frontend-tests.result == 'skipped')
+      (needs.run-frontend-test.result == 'success' || needs.run-frontend-test.result == 'skipped')
 
     steps:
     - uses: actions/checkout@v7

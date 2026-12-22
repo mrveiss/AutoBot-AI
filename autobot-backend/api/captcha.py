@@ -33,6 +33,7 @@ from api.system_health import register_singleton_probe
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.singleton_factory import peek_module_slot
 from autobot_shared.time_utils import utc_timestamp
 from services.captcha_human_loop import CaptchaResolutionStatus, get_captcha_human_loop
 from utils.response_helpers import create_success_response
@@ -192,4 +193,4 @@ async def get_pending_captchas() -> DataResponse[CaptchaPendingData]:
         )
 
 
-register_singleton_probe("captcha", get_captcha_human_loop)
+register_singleton_probe("captcha", peek_module_slot("services.captcha_human_loop", "_captcha_human_loop"))

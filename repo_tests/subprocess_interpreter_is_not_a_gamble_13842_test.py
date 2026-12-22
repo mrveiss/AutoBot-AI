@@ -38,6 +38,7 @@ rather than grepped.
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -188,8 +189,11 @@ def _production_modules() -> list[str]:
     return found
 
 
-def _parsed_production_modules() -> list[tuple[str, ast.AST]]:
+def _parsed_production_modules() -> Iterator[tuple[str, ast.AST]]:
     """Every production module, PARSED -- an unparseable one is a failure, not a skip.
+
+    A generator: the unparseable/reach assertions fire once the caller has
+    consumed every module, so a caller must iterate to the end.
 
     `len(discovered)` is a claim about the filesystem walk. The guard's reach is
     the number of files it actually parsed, and the two differ precisely when
@@ -197,21 +201,23 @@ def _parsed_production_modules() -> list[tuple[str, ast.AST]]:
     the guard while still counting toward the floor (CodeRabbit, #13916).
     """
     root = repo_root()
-    parsed: list[tuple[str, ast.AST]] = []
+    parsed = 0
     unreadable: list[str] = []
     for rel in _production_modules():
         try:
-            parsed.append((rel, parse_cache.parse((root / rel).read_text(encoding="utf-8"))))
+            tree = parse_cache.parse((root / rel).read_text(encoding="utf-8"))
         except (OSError, SyntaxError, UnicodeDecodeError) as exc:
             unreadable.append(f"{rel}: {type(exc).__name__}: {exc}")
+            continue
+        parsed += 1
+        yield rel, tree  # streamed, never held: a list of every tree was +936 MB (#23021)
 
     assert not unreadable, (
         f"{len(unreadable)} production module(s) could not be parsed, so this guard did not "
         "examine them:\n  " + "\n  ".join(unreadable) + "\n\nAn unreadable file is a "
         "violation, not a skip -- skipping it reports 'no bare spawn' about a file nobody read."
     )
-    assert len(parsed) > 500, f"only {len(parsed)} production modules PARSED -- the guard's reach collapsed"
-    return parsed
+    assert parsed > 500, f"only {parsed} production modules PARSED -- the guard's reach collapsed"
 
 
 def test_no_new_bare_python3_spawn() -> None:
