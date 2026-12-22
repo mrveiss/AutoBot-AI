@@ -22,7 +22,7 @@ COPY docker/apt/apt-retry /usr/local/bin/apt-retry
 
 # Install build deps
 RUN apt-retry apt-get update && apt-retry apt-get install -y --no-install-recommends \
-    build-essential curl \
+    build-essential curl git libjpeg-dev zlib1g-dev \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m pip install --no-cache-dir --upgrade pip setuptools wheel
 
@@ -104,7 +104,7 @@ ARG AUTOBOT_WORKSPACES_DIR=/var/lib/autobot-workspaces
 # resolve, so an install regression fails the build instead of silently
 # breaking LLC dispatch.
 RUN apt-retry apt-get update && apt-retry apt-get install -y --no-install-recommends \
-    curl ca-certificates \
+    curl ca-certificates libjpeg62-turbo \
     && install -m 0755 -d /etc/apt/keyrings \
     # gh — official GitHub signed apt repo
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \

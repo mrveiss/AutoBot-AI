@@ -37,7 +37,7 @@ uvicorn[standard]
 # pillow carries the floor `autobot-backend/requirements.txt` states for it
 # (SECURITY UPDATE - OOB write fix); the role installed it unpinned, so a fresh
 # provision could land below that fix.
-pillow
+pillow @ git+https://github.com/python-pillow/Pillow@f1d7ae17507a9131ee5f7599dd045a6ef4d40e08  # switch back to `pillow>=13.1.0` once it ships (#23594)
 # transformers is deliberately BARE, unlike every other manifest in this repo,
 # which states `>=5.16.1`. `optimum[openvino]` below pulls `optimum-intel`,
 # whose newest release (2.1.0) requires `transformers<5.6,>=4.51` -- so
