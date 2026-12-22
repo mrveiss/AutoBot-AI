@@ -47,6 +47,8 @@ from status_enums import (  # noqa: E402,F401
     SyncType,
 )
 
+from . import blue_green_defaults
+
 
 class Base(DeclarativeBase):
     """Base class for all models."""
@@ -574,13 +576,13 @@ class BlueGreenDeployment(Base):
     # Deployment configuration
     deployment_type = Column(String(32), default="upgrade")  # upgrade, migration, failover
     health_check_url = Column(String(512), nullable=True)  # Optional health endpoint
-    health_check_interval = Column(Integer, default=10)  # Seconds between checks
-    health_check_timeout = Column(Integer, default=300)  # Max time for health verification
+    health_check_interval = Column(Integer, default=blue_green_defaults.DEFAULT_HEALTH_CHECK_INTERVAL)
+    health_check_timeout = Column(Integer, default=blue_green_defaults.DEFAULT_HEALTH_CHECK_TIMEOUT)
     auto_rollback = Column(Boolean, default=True)  # Rollback on health failure
 
     # Post-deployment health monitoring (Issue #726 Phase 3)
-    post_deploy_monitor_duration = Column(Integer, default=1800)  # 30 min monitoring after switch
-    health_failure_threshold = Column(Integer, default=3)  # Consecutive failures before rollback
+    post_deploy_monitor_duration = Column(Integer, default=blue_green_defaults.DEFAULT_POST_DEPLOY_MONITOR_DURATION)
+    health_failure_threshold = Column(Integer, default=blue_green_defaults.DEFAULT_HEALTH_FAILURE_THRESHOLD)
     health_failures = Column(Integer, default=0)  # Current consecutive failure count
     monitoring_started_at = Column(DateTime(timezone=True), nullable=True)  # When monitoring started
 
