@@ -37,6 +37,7 @@ from autobot_shared.status_enums import Severity  # #7253: consolidated onto can
 from code_analysis.src.anti_pattern_cache import (
     ANTI_PATTERN_CACHE_KEY,
     ANTI_PATTERN_CACHE_TTL,
+    ANTI_PATTERN_ROOT_REPORT_TTL,
     latest_report_key,
     root_report_key,
 )
@@ -2326,7 +2327,7 @@ class AntiPatternDetector:
                 value = json.dumps(report.to_dict(), default=str)
                 await self.redis_client.setex(latest_report_key(), self.CACHE_TTL, value)
                 if root_path is not None:
-                    await self.redis_client.setex(root_report_key(root_path), self.CACHE_TTL, value)
+                    await self.redis_client.setex(root_report_key(root_path), ANTI_PATTERN_ROOT_REPORT_TTL, value)
             except Exception as e:
                 logger.warning(f"Failed to cache results: {e}")
 

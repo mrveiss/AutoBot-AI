@@ -67,6 +67,12 @@ def get_problems_from_chromadb(code_collection, source_id: str) -> List[Dict[str
         return []
 
 
+def detector_record_to_debt_input(record: Dict[str, Any]) -> Dict[str, Any]:
+    """Map a detector record (``pattern_type``/``suggestion``) to the debt input (``type``/``recommendation``)."""
+    renamed = {"pattern_type": "type", "suggestion": "recommendation"}
+    return {renamed.get(k, k): v for k, v in record.items()}
+
+
 async def get_antipatterns_from_redis(redis_client, scan_root) -> List[Dict[str, Any]]:
     """Get the anti-patterns of ONE scan root from the detector's own cache (Issue #315, #22198, #22359).
 
@@ -81,7 +87,7 @@ async def get_antipatterns_from_redis(redis_client, scan_root) -> List[Dict[str,
             return []
         if isinstance(ap_data, bytes):
             ap_data = ap_data.decode("utf-8")
-        return json.loads(ap_data).get("anti_patterns", [])
+        return [detector_record_to_debt_input(r) for r in json.loads(ap_data).get("anti_patterns", [])]
     except Exception as e:
         logger.warning("Redis anti-pattern fetch failed: %s", e)
         return []

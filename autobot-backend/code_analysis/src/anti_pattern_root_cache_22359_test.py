@@ -11,7 +11,7 @@ import pytest
 
 from api import analytics_debt as debt
 from api import analytics_debt_store as store
-from code_analysis.src.anti_pattern_cache import latest_report_key, root_report_key
+from code_analysis.src.anti_pattern_cache import ANTI_PATTERN_ROOT_REPORT_TTL, latest_report_key, root_report_key
 from code_analysis.src.anti_pattern_detector import AntiPatternDetector
 
 
@@ -94,3 +94,35 @@ def test_the_cache_ttl_reads_its_env_var_and_defaults_to_an_hour(monkeypatch):
         assert importlib.reload(cache).ANTI_PATTERN_CACHE_TTL == 3600
     finally:
         importlib.reload(cache)
+
+
+@pytest.mark.asyncio
+async def test_a_cached_god_class_record_reaches_debt_as_hard_with_its_tag_and_suggestion(tmp_path):
+    _god_class_tree(tmp_path)
+    redis = _AsyncRedis()
+    await AntiPatternDetector(redis_client=redis).analyze(root_path=str(tmp_path))
+    records = await store.get_antipatterns_from_redis(_SyncRedis(redis.data), tmp_path)
+    god = next(r for r in records if r["type"] == "god_class")
+    item = debt._process_anti_patterns([god])[0]
+    assert item.fix_complexity == "hard"
+    assert item.tags == ["god_class"]
+    assert item.recommendation == json.loads(redis.data[root_report_key(tmp_path)])["anti_patterns"][0]["suggestion"]
+
+
+class _TtlRedis:
+    def __init__(self):
+        self.ttls: dict[str, int] = {}
+
+    async def setex(self, key, ttl, value):
+        self.ttls[key] = ttl
+
+
+@pytest.mark.asyncio
+async def test_root_report_uses_the_root_ttl_and_latest_key_the_cache_ttl(tmp_path):
+    redis = _TtlRedis()
+    detector = AntiPatternDetector(redis_client=redis)
+    report = await detector.analyze(root_path=str(tmp_path))
+    await detector._cache_results(report, str(tmp_path))
+    assert redis.ttls[root_report_key(tmp_path)] == ANTI_PATTERN_ROOT_REPORT_TTL
+    assert redis.ttls[latest_report_key()] == detector.CACHE_TTL
+    assert ANTI_PATTERN_ROOT_REPORT_TTL > detector.CACHE_TTL

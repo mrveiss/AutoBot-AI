@@ -14,9 +14,15 @@ import hashlib
 from pathlib import Path
 
 from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.ssot_constants import TTL_30_DAYS
 
 ANTI_PATTERN_CACHE_KEY = "anti_pattern_analysis"
 ANTI_PATTERN_CACHE_TTL = env_int_clamped("AUTOBOT_ANTI_PATTERN_CACHE_TTL", 3600, min_v=1, max_v=604800)
+# A per-root report outlives the latest-scan key: debt calculation never triggers a scan, so a source
+# that is not the install root must keep its anti-patterns as long as the debt store keeps its results.
+ANTI_PATTERN_ROOT_REPORT_TTL = env_int_clamped(
+    "AUTOBOT_ANTI_PATTERN_ROOT_REPORT_TTL", TTL_30_DAYS, min_v=1, max_v=TTL_30_DAYS * 12
+)
 
 
 def latest_report_key() -> str:
