@@ -1,0 +1,108 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Chat reply parsing: bare tag in prose, prompt example, fenced calls, mismatched reasoning, no-answer fallback (#23296)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from chat_workflow.graph_parse_feedback import apply_parse_feedback
+from chat_workflow.manager import ChatWorkflowManager
+from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
+from chat_workflow.thought_markers import TOOL_CALL_MARK, split_reasoning_blocks
+from chat_workflow.tool_call_args import (
+    mark_tool_calls,
+    parse_failure_step,
+    parse_tool_args,
+    tool_call_parse_report,
+    visible_answer,
+)
+from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN
+
+CALL = '<TOOL_CALL name="execute_command" params=\'{"command":"echo hi"}\'>say hi</TOOL_CALL>'
+
+
+def test_a_bare_tag_in_prose_is_not_a_failed_call_and_spends_no_retry():  # #23295
+    text = "I use the `<TOOL_CALL>` tag to run tools."
+    report = tool_call_parse_report(text)
+    assert report.failed == 0 and not report.tag_present
+    assert parse_failure_step(text, 2) is None
+
+
+def test_a_malformed_call_with_a_name_is_still_reported():  # #23295
+    report = tool_call_parse_report('<TOOL_CALL name="web_search" params=\'{"q": \'>x')
+    assert report.failed == 1
+
+
+def test_the_prompt_example_parses_and_both_quote_kinds_are_accepted():  # #23294
+    prompt = Path(__file__).parents[1] / "resources/prompts/chat/system_prompt.md"
+    text = prompt.read_text(encoding="utf-8")
+    calls = TOOL_CALL_PATTERN.findall(text)
+    assert calls and all(parse_tool_args(c[2]) for c in calls)
+    assert not [c for c in calls if "'" in c[2]]  # no nested single quotes left in any example
+    assert "escape every double quote" in text
+    assert tool_call_parse_report(CALL.replace("echo hi", 'echo \\"it\'s\\"')).failed == 0
+
+
+def test_a_fenced_parsed_call_is_stored_without_markup_or_empty_fence():  # #23174
+    out = mark_tool_calls(f"Plan:\n```\n{CALL}\n```\nDone.", TOOL_CALL_MARK)
+    assert "TOOL_CALL" not in out and "```" not in out
+    assert out.replace(TOOL_CALL_MARK, "") == "Plan:\n\nDone."
+
+
+def test_a_fence_without_a_call_is_unchanged():  # #23174
+    text = "Run:\n```\nls -la\n```\nbye"
+    assert mark_tool_calls(text, TOOL_CALL_MARK) == text
+
+
+def test_a_fence_with_a_call_and_code_keeps_the_code():  # #23174
+    out = mark_tool_calls(f"```\nls\n{CALL}\n```", TOOL_CALL_MARK)
+    assert "ls" in out and "TOOL_CALL" not in out
+
+
+def test_a_thought_closed_by_think_is_reasoning_not_answer():  # #23173
+    blocks, answer = split_reasoning_blocks("[THOUGHT] no more commands\n</think>\n\nThe search is done.")
+    assert blocks == [("thought", "no more commands")] and answer == "The search is done."
+
+
+def test_well_formed_reasoning_blocks_are_unchanged():  # #23173
+    assert split_reasoning_blocks("[THOUGHT]a[/THOUGHT]\nanswer") == ([("thought", "a")], "answer")
+    assert split_reasoning_blocks("plain answer") == ([], "plain answer")
+
+
+def test_visible_answer_is_empty_for_thought_only_replies():  # #23296
+    assert visible_answer("[THOUGHT] I will ask the user first") == ""
+    assert visible_answer("[THOUGHT]ask[/THOUGHT]") == ""
+    assert visible_answer("") == ""
+    assert visible_answer("Where are you?") == "Where are you?"
+
+
+def _update(text: str) -> dict:
+    return {
+        "llm_response": text,
+        "iteration_count": 2,
+        "all_llm_responses": [text],
+        "workflow_messages": [],
+        "tool_calls": [],
+    }
+
+
+def test_graph_thought_only_final_iteration_gets_the_fallback_whatever_the_verdict():  # #23296
+    out = apply_parse_feedback({}, _update("[THOUGHT] I will ask the user for their location"))
+    assert out["workflow_messages"][-1]["content"] == NO_ANSWER_FALLBACK and out["llm_response"] == ""
+    kept = apply_parse_feedback({}, _update("Which city are you in?"))
+    assert kept["llm_response"] == "Which city are you in?" and not kept["workflow_messages"]
+
+
+class _Ctx:
+    workflow_messages: list = []
+
+
+def test_manager_thought_only_reply_gets_the_fallback():  # #23296
+    ctx = _Ctx()
+    ctx.workflow_messages = []
+    message = ChatWorkflowManager._parse_exhausted_fallback(ctx, "[THOUGHT] ask first", 3)
+    assert message is not None and message.content == NO_ANSWER_FALLBACK
+    assert ChatWorkflowManager._parse_exhausted_fallback(ctx, "an answer", 3) is None

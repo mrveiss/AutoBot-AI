@@ -21,10 +21,10 @@ from typing import Any
 
 import chat_workflow.limits as limits
 from autobot_shared.logging_manager import get_logger
-from chat_workflow.thought_markers import mask_code_regions, unwrap_invented_tags
+from chat_workflow.thought_markers import drop_unclosed_reasoning, split_reasoning_blocks, unwrap_invented_tags
 from chat_workflow.tool_call_grammar import (
     TOOL_CALL_COMPLETE_RE,
-    TOOL_CALL_OPENING_RE,
+    TOOL_CALL_NAMED_OPENING_RE,
     TOOL_CALL_PATTERN,
     TOOL_CALL_TRUNCATED_OPENING_RE,
     normalize_tool_call_brackets,
@@ -117,16 +117,17 @@ class ToolCallParseReport:
 def tool_call_parse_report(text: str) -> ToolCallParseReport:
     """Parse *text*'s TOOL_CALL tags and report ``tag present, N parsed, M failed`` to the caller. (#21843)
 
-    Covers a well-formed tag whose args are invalid, and an opening tag that never
-    matched the full grammar. A tag that parses cleanly counts as parsed.
+    Covers a well-formed tag whose args are invalid, and an opening tag with ``name=`` that never matched the
+    full grammar. A tag that parses cleanly counts as parsed. A bare ``<TOOL_CALL>`` is prose about the tag, not a
+    call, and is no failure (#23295).
     """
-    if not text or not (TOOL_CALL_OPENING_RE.search(text) or TOOL_CALL_TRUNCATED_OPENING_RE.search(text)):
+    if not text or not (TOOL_CALL_NAMED_OPENING_RE.search(text) or TOOL_CALL_TRUNCATED_OPENING_RE.search(text)):
         return ToolCallParseReport(False, 0)
     matches = list(TOOL_CALL_PATTERN.finditer(text))
     failures = _param_failures(matches)
     parsed = len(matches) - len(failures)
     outside = _outside_calls(text, matches)
-    if TOOL_CALL_OPENING_RE.search(outside):  # an opening beside complete calls never closed
+    if TOOL_CALL_NAMED_OPENING_RE.search(outside):  # an opening beside complete calls never closed
         failures.append("a TOOL_CALL tag was not closed or is malformed, so no tool ran")
     elif TOOL_CALL_TRUNCATED_OPENING_RE.search(outside):  # generation stopped before the tag's `>`
         failures.append("a TOOL_CALL tag was cut off before its closing '>', so no tool ran")
@@ -237,24 +238,35 @@ def _drop_unmatched_fragments(text: str) -> str:
     """*text* without opening/closing tag fragments that sit outside every complete call (kept calls untouched)."""
     out, pos = [], 0
     for match in TOOL_CALL_PATTERN.finditer(text):
-        out.append(TOOL_CALL_COMPLETE_RE.sub("", TOOL_CALL_OPENING_RE.sub("", text[pos : match.start()])))
+        out.append(TOOL_CALL_COMPLETE_RE.sub("", TOOL_CALL_NAMED_OPENING_RE.sub("", text[pos : match.start()])))
         out.append(match.group(0))
         pos = match.end()
-    tail = TOOL_CALL_COMPLETE_RE.sub("", TOOL_CALL_OPENING_RE.sub("", text[pos:]))
+    tail = TOOL_CALL_COMPLETE_RE.sub("", TOOL_CALL_NAMED_OPENING_RE.sub("", text[pos:]))
     out.append(TOOL_CALL_TRUNCATED_OPENING_RE.sub("", tail))  # a tag cut off before its `>` (#21843)
     return "".join(out)
 
 
 def mark_tool_calls(text: str, mark: str) -> str:
-    """*text* with every complete tool call replaced by *mark* (#21880), except calls inside a code region.
+    """*text* with every complete tool call replaced by *mark* (#21880), and a fence left holding only calls dropped.
 
     A sibling of ``clean_reply_text``, which keeps parsed calls and which other callers rely on. Only the stored
     reply (``reply_persistence``) uses this: a stored reply never carries a call, the call is a step, not prose.
-    A call quoted in a fenced block or code span is an example in the prose, not a call: it keeps its text.
+    The parser runs on the unmasked text, so a call inside a code fence or span is executed like any other; it is
+    removed the same way, and the then-empty fence with it (#23174).
     """
     normalized = normalize_tool_call_brackets(text or "")
-    out, pos = [], 0
-    for match in TOOL_CALL_PATTERN.finditer(mask_code_regions(normalized)):
-        out.append(normalized[pos : match.start()] + mark)
-        pos = match.end()
-    return "".join(out) + normalized[pos:]
+    return _drop_call_only_fences(TOOL_CALL_PATTERN.sub(mark, normalized), mark)
+
+
+def _drop_call_only_fences(text: str, mark: str) -> str:
+    """*text* with each fence whose body is only *mark*s and blanks replaced by one *mark* (#23174)."""
+    empty_fence = re.compile(
+        rf"^[ \t]*(`{{3,}}|~{{3,}})[^\n]*\n(?:\s*{re.escape(mark)})+\s*^[ \t]*\1[`~]*[ \t]*$", re.MULTILINE
+    )
+    return empty_fence.sub(mark, text)
+
+
+def visible_answer(text: str) -> str:
+    """The part of a no-tool-call reply a user can read: no markup, no reasoning block, no call (#23296)."""
+    answer = split_reasoning_blocks(TOOL_CALL_PATTERN.sub("", clean_reply_text(text)))[1]
+    return drop_unclosed_reasoning(answer)

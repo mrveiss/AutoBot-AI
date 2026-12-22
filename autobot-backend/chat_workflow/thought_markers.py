@@ -57,7 +57,10 @@ from typing import Dict, FrozenSet, List, Optional, Tuple
 BLOCK_CONTENT_TYPES: FrozenSet[str] = frozenset({"thought", "planning"})
 
 THOUGHT_TAG_PATTERN = re.compile(r"\[THOUGHT\]", re.IGNORECASE)
-THOUGHT_END_PATTERN = re.compile(r"\[/THOUGHT\]", re.IGNORECASE)
+#: A reasoning block ends at its own closer or at ``</think>``: models open with one marker family and close with
+#: the other (#23173).
+REASONING_ALT_CLOSE = r"</think>"
+THOUGHT_END_PATTERN = re.compile(rf"\[/THOUGHT\]|{REASONING_ALT_CLOSE}", re.IGNORECASE)
 PLANNING_TAG_PATTERN = re.compile(r"\[PLANNING\]", re.IGNORECASE)
 PLANNING_END_PATTERN = re.compile(r"\[/PLANNING\]", re.IGNORECASE)
 
@@ -269,7 +272,7 @@ def find_new_segment_start(llm_response: str, new_type: str, previous_type: str 
 TOOL_CALL_MARK = "\ue000"
 
 _REASONING_BLOCK_RE = re.compile(
-    rf"\[(THOUGHT|PLANNING)\](.*?)(?:\[/\1\]|(?=\[(?:THOUGHT|PLANNING)\]|{TOOL_CALL_MARK}))",
+    rf"\[(THOUGHT|PLANNING)\](.*?)(?:\[/\1\]|{REASONING_ALT_CLOSE}|(?=\[(?:THOUGHT|PLANNING)\]|{TOOL_CALL_MARK}))",
     re.IGNORECASE | re.DOTALL,
 )
 
@@ -296,6 +299,15 @@ def split_reasoning_blocks(text: str) -> tuple[list[tuple[str, str]], str]:
         pos = match.end()
     rest.append(text[pos:])
     return blocks, "".join(rest).strip()
+
+
+_OPEN_MARKER_RE = re.compile(r"\[(?:THOUGHT|PLANNING)\]", re.IGNORECASE)
+
+
+def drop_unclosed_reasoning(text: str) -> str:
+    """*text* up to an opener whose block never closed (the answer cannot follow reasoning left open, #23296)."""
+    opener = _OPEN_MARKER_RE.search(mask_code_regions(text))
+    return text[: opener.start()].strip() if opener else text
 
 
 #: Wrapper tags the model invents (``[TAG]x[/TAG]``, #22249): a PAIRED upper-case word, ``[X]...[/X]``.

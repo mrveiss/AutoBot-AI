@@ -50,7 +50,7 @@ from chat_workflow.stream_identity import (
     streamed_prose_usage,
     usage_marker,
 )
-from chat_workflow.tool_call_args import clean_reply_text, parse_failure_step, record_parse_failure
+from chat_workflow.tool_call_args import clean_reply_text, record_parse_failure, visible_answer
 from chat_workflow.tool_call_grammar import (
     TOOL_CALL_BARE_CLOSE_RE,
     TOOL_CALL_COMPLETE_RE,
@@ -2383,12 +2383,13 @@ before summarizing.
 
     @staticmethod
     def _parse_exhausted_fallback(ctx, llm_response: str, iteration: int) -> WorkflowMessage | None:
-        """The readable fallback when the last permitted iteration left only an unparsed TOOL_CALL (#21843).
+        """The readable fallback when the turn's last reply holds no answer: an unparsed TOOL_CALL (#21843), or
+        only reasoning or nothing (#23296).
 
-        Cleaning removes the call, so without this the turn would store no reply at all; the graph path
-        substitutes the same ``NO_ANSWER_FALLBACK`` (``graph_parse_feedback``).
+        Cleaning removes the call and the reasoning, so without this the turn would end with no reply a user can
+        read; the graph path substitutes the same ``NO_ANSWER_FALLBACK`` (``graph_parse_feedback``).
         """
-        if clean_reply_text(llm_response) or parse_failure_step(llm_response, iteration) is None:
+        if visible_answer(llm_response):
             return None
         message = WorkflowMessage(
             type="response", content=NO_ANSWER_FALLBACK, metadata={"parse_fallback": True, "iteration": iteration}
