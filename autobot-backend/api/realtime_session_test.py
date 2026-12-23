@@ -468,6 +468,7 @@ class TestTelemetryWriteFailureDegrades:
         from services.voice_realtime_telemetry import CapBreachError, DisconnectReason
 
         t = MagicMock()
+        t.get_session = AsyncMock(return_value=None)  # no record: the write is allowed (#23695)
         t.record_response_done = AsyncMock(side_effect=write_error)
         t.session_end = AsyncMock(side_effect=write_error)
         exc = CapBreachError(DisconnectReason.COST_CAP, "session ended: cost limit reached") if breach else None

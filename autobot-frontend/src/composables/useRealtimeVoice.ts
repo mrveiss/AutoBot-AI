@@ -10,6 +10,8 @@
  */
 
 import { ref } from 'vue'
+import { useToast } from '@autobot/ui'
+import i18n from '@/i18n'
 import { getApiBase } from '@/config/ssot-config'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
@@ -108,20 +110,31 @@ async function _registerTools(tools: RealtimeTool[]): Promise<void> {
   logger.debug('Registered %d tools via session.update', tools.length)
 }
 
-async function _fetchTools(): Promise<RealtimeTool[]> {
+// `[]` means no tools are configured; `null` means the request failed (#17734).
+async function _fetchTools(): Promise<RealtimeTool[] | null> {
   try {
     const res = await fetchWithAuth(`${getApiBase()}/voice/realtime/tools`, {
       method: 'GET',
     })
     if (!res.ok) {
       logger.warn('Failed to fetch realtime tools: %s', res.status)
-      return []
+      return null
     }
     const data = await res.json() as { tools?: RealtimeTool[] }
-    return data.tools ?? []
+    return data.tools ?? null
   } catch (e) {
     logger.warn('Tool fetch error:', e)
-    return []
+    return null
+  }
+}
+
+// The call carries on without tools; the user is told why none can be used.
+async function _loadTools(): Promise<void> {
+  const tools = await _fetchTools()
+  if (tools) {
+    await _registerTools(tools)
+  } else if (_dataChannel) {
+    useToast().showToast(i18n.global.t('llc.orgChart.canvasToolsUnavailable'), 'warning')
   }
 }
 
@@ -136,7 +149,10 @@ async function _dispatchToolCall(call: OaiToolCall): Promise<void> {
       body: JSON.stringify({
         call_id: call.call_id,
         name: call.name,
-        arguments: call.arguments,
+        // The model sends a JSON string; the route takes an object.
+        arguments: JSON.parse(call.arguments || '{}') as Record<string, unknown>,
+        // Attributes the call to this session in the audit record and telemetry (#17736).
+        session_id: _sessionId,
       }),
       signal: ctrl.signal,
     })
@@ -281,7 +297,7 @@ export function useRealtimeVoice() {
       _dataChannel = _peerConnection.createDataChannel('oai-events')
       _dataChannel.onopen = () => {
         logger.debug('oai-events data channel open')
-        void _fetchTools().then((tools) => _registerTools(tools))
+        void _loadTools()
       }
       _dataChannel.onmessage = (ev) => _handleDataChannelMessage(ev.data as string)
       _dataChannel.onclose = () => logger.debug('oai-events data channel closed')

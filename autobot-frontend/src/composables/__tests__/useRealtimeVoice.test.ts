@@ -29,6 +29,15 @@ vi.mock('@/utils/fetchWithAuth', () => ({
   fetchWithAuth: (...args: unknown[]) => mockFetchWithAuth(...args),
 }))
 
+const mockShowToast = vi.fn()
+vi.mock('@autobot/ui', () => ({
+  useToast: () => ({ showToast: mockShowToast }),
+}))
+
+vi.mock('@/i18n', () => ({
+  default: { global: { t: (key: string) => key } },
+}))
+
 // ─── Browser API mocks ───────────────────────────────────
 
 const sentMessages: string[] = []
@@ -123,6 +132,8 @@ describe('useRealtimeVoice', () => {
     mockPC.setRemoteDescription.mockClear().mockResolvedValue(undefined)
     mockPC.close.mockClear()
     mockTrack.stop.mockClear()
+    mockShowToast.mockClear()
+    mockFetchWithAuth.mockClear()
     ;(navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>)
       .mockClear()
       .mockResolvedValue(mockStream)
@@ -205,7 +216,7 @@ describe('useRealtimeVoice', () => {
     expect(msg.session.tools[0]).toMatchObject({ type: 'function', name: 'search', description: 'Search KB' })
   })
 
-  it('skips session.update when tool list is empty', async () => {
+  it('skips session.update without a failure notice when no tools are configured', async () => {
     setFetchMock({ session: { sdp: 'answer-sdp' }, tools: [] })
     await rtv.connect()
     mockDC.onopen?.()
@@ -216,6 +227,24 @@ describe('useRealtimeVoice', () => {
       try { return (JSON.parse(m) as { type: string }).type === 'session.update' } catch { return false }
     })
     expect(raw).toBeUndefined()
+    expect(mockShowToast).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['an HTTP error', async () => makeJsonResponse({}, false)],
+    ['a network error', async () => { throw new TypeError('network down') }],
+  ])('tells the user and registers nothing when the tool request hits %s', async (_label, toolsFetch) => {
+    mockFetchWithAuth.mockImplementation(async (url: string) => {
+      if (url.includes('/voice/realtime/tools')) return toolsFetch()
+      return makeJsonResponse({ sdp: 'answer-sdp' })
+    })
+    await rtv.connect()
+    mockDC.onopen?.()
+    await new Promise((r) => setTimeout(r, 20))
+
+    expect(mockShowToast).toHaveBeenCalledWith('llc.orgChart.canvasToolsUnavailable', 'warning')
+    expect(sentMessages).toHaveLength(0)
+    expect(rtv.connectionState.value).not.toBe('failed')
   })
 
   // ── Tool-call routing ────────────────────────────────
@@ -247,6 +276,28 @@ describe('useRealtimeVoice', () => {
     const out = JSON.parse(raw!) as { item: { type: string; call_id: string; output: string } }
     expect(out.item).toMatchObject({ type: 'function_call_output', call_id: 'call_abc' })
     expect(JSON.parse(out.item.output)).toEqual({ answer: 42 })
+  })
+
+  it('sends object arguments and the session id with a tool call', async () => {
+    mockFetchWithAuth.mockImplementation(async (url: string) => {
+      const response = makeJsonResponse(url.includes('/tools/call') ? {} : { sdp: 'answer-sdp' })
+      return { ...response, headers: { get: () => 'sess-9' } } as unknown as Response
+    })
+    await rtv.connect()
+
+    mockDC.onmessage?.({ data: JSON.stringify({
+      type: 'response.function_call_arguments.done',
+      call_id: 'call_abc',
+      name: 'search',
+      arguments: '{"query":"hello"}',
+    }) })
+    await new Promise((r) => setTimeout(r, 20))
+
+    const call = mockFetchWithAuth.mock.calls.find(([url]) => String(url).includes('/tools/call'))
+    expect(JSON.parse((call![1] as { body: string }).body)).toMatchObject({
+      arguments: { query: 'hello' },
+      session_id: 'sess-9',
+    })
   })
 
   it('sends error output when tool call backend returns non-200', async () => {
