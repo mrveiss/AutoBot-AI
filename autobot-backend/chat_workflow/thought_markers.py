@@ -216,6 +216,21 @@ def _split_fence_line(line: str, mark: str, fence: Optional[str]) -> str:
     return "\n".join(part for part in parts if part) + line[len(body) :]
 
 
+def drop_mark_lines_in_fences(text: str, mark: str) -> str:
+    """*text* without the lines inside a fence that hold only call *mark*s (#23296).
+
+    Removing just the mark from such a line would leave a blank line in the code box.
+    """
+    out: List[str] = []
+    fence: Optional[str] = None
+    for match in _LINE_RE.finditer(text):
+        line = match.group()
+        if not (fence and mark in line and not line.replace(mark, "").strip()):
+            out.append(line)
+        fence = scan_code_regions(line, fence)[1]
+    return "".join(out)
+
+
 def find_last_tag_positions(content: str) -> Dict[str, int]:
     """Last position of each marker, ignoring markers inside code regions.
 

@@ -36,7 +36,11 @@ import uuid
 from typing import Any, Callable, Dict, Iterable, List
 
 from autobot_shared.text_tokens import word_token_list
-from chat_workflow.thought_markers import TOOL_CALL_MARK, split_reasoning_blocks
+from chat_workflow.thought_markers import (
+    TOOL_CALL_MARK,
+    drop_mark_lines_in_fences,
+    split_reasoning_blocks,
+)
 from chat_workflow.tool_call_args import clean_reply_text, mark_tool_calls
 
 UNKNOWN_MODEL = "unknown"
@@ -46,7 +50,7 @@ COMPLETED_KEY = "completed"
 
 
 def _unmarked(text: str) -> str:
-    return text.replace(TOOL_CALL_MARK, "").strip()
+    return drop_mark_lines_in_fences(text, TOOL_CALL_MARK).replace(TOOL_CALL_MARK, "").strip()
 
 
 def reply_prose_text(text: str | None) -> str:

@@ -19,6 +19,7 @@ from chat_workflow import final_pass, limits
 from chat_workflow.graph_parse_feedback import apply_parse_feedback
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
+from chat_workflow.reply_persistence import reply_prose_text
 from chat_workflow.thought_markers import (
     TOOL_CALL_MARK,
     detect_content_type,
@@ -89,6 +90,15 @@ def test_a_call_between_two_code_blocks_leaves_both_blocks_intact():  # #23174
 def test_a_fence_with_a_call_and_code_keeps_the_code():  # #23174
     out = mark_tool_calls(f"```\nls\n{CALL}\n```", TOOL_CALL_MARK)
     assert "ls" in out and "TOOL_CALL" not in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [f"```bash\nls\n{CALL}```", f"```bash{CALL}\nls\n```", f"```bash\nls\n{CALL}\n```"],
+    ids=["on-closer", "on-opener", "own-line"],
+)
+def test_a_removed_call_leaves_no_blank_line_in_a_code_box(text):  # #23626 review
+    assert reply_prose_text(text) == "```bash\nls\n```"
 
 
 @pytest.mark.parametrize(
