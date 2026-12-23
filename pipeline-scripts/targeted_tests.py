@@ -400,7 +400,7 @@ def cmd_select(args: argparse.Namespace) -> int:
     sys.stdout.write(f"{len(changed)} changed file(s); selected {len(python)} python test file(s)\n")
     sys.stdout.write(f"frontend packages: {sorted(selection['frontend'])}\n")  # type: ignore[call-overload]
     if selection.get("too_broad"):
-        sys.stdout.write(f"TOO BROAD: {selection['too_broad']}; only direct-rule files run there. NOT a pass: PR unchecked.\n")
+        sys.stdout.write(f"TOO BROAD: {selection['too_broad']}; only direct-rule files run there. NOT a pass.\n")
     elif is_empty(selection):
         sys.stdout.write("NOTHING TO CHECK: no changed file selects a test. This is NOT a pass: the PR is unchecked.\n")
     return 0
