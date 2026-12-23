@@ -56,6 +56,7 @@ from autobot_shared.log_dir import LOGS_DIR_DEFAULT, resolve_logs_dir
 from autobot_shared.paths import install_base_dir, project_root
 from autobot_shared.secret_redaction import RedactedReprMixin
 from autobot_shared.ssot_chat_graph_settings import ChatGraphSettings
+from autobot_shared.ssot_claude_cli import ClaudeCliSettings
 from autobot_shared.ssot_company_os_flags import CompanyOsFeatureFlags
 from autobot_shared.ssot_llm_oauth_config import LlmOAuthConfig
 from autobot_shared.ssot_misc_settings import MiscSplitSettings
@@ -1217,7 +1218,7 @@ class DatabasePoolConfig(RedactedSettings):
     )
 
 
-class PathConfig(RedactedSettings, SSHIdentitySettings):
+class PathConfig(RedactedSettings, SSHIdentitySettings, ClaudeCliSettings):
     """File-system path configuration.
 
     Provides a single source of truth for well-known AutoBot directories so
@@ -1282,13 +1283,6 @@ class PathConfig(RedactedSettings, SSHIdentitySettings):
     )
 
     system_config_dir: str = Field(default="/etc/autobot", alias="AUTOBOT_SYSTEM_CONFIG_DIR")  # secret env files
-    # Override for the `claude` CLI binary (LLC claude_code adapter, GH#12478); empty =
-    # PATH, then per-user install locations (set it when ~/.local/bin is off the service PATH).
-    claude_cli_path: str = Field(default="", alias="AUTOBOT_CLAUDE_CLI_PATH")
-    # Claude Code user-level config dir (agents/, skills/); empty = ~/.claude of the backend account.
-    claude_config_dir: str = Field(
-        default="", validation_alias=AliasChoices("AUTOBOT_CLAUDE_CONFIG_DIR", "CLAUDE_CONFIG_DIR")
-    )
 
     def resolve(self, relative: str) -> Path:
         """Resolve a path relative to base_dir."""
