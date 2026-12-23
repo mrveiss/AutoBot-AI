@@ -311,6 +311,19 @@ def test_text_outside_an_unparsed_call_is_still_an_answer():  # #23296
     assert visible_answer('<TOOL_CALL tool="x">x</TOOL_CALL> Done.') == "Done."
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"[THOUGHT] I will run ```{CALL}```\n[/THOUGHT]",
+        f"[THOUGHT] a\n```{CALL}``` next\n[/THOUGHT]",
+        f"{CALL}```bash\n```\n{THOUGHT_ONLY}",
+    ],
+    ids=["span-closing-a-line", "span-opening-a-line", "call-before-an-opener-with-info"],
+)
+def test_only_a_fence_line_is_split_at_a_call(text):  # #23626 review
+    assert visible_answer(text) == ""
+
+
 def _manager_replying(text: str) -> ChatWorkflowManager:
     """A real manager whose model call returns *text* with no parsed tool call."""
 

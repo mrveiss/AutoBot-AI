@@ -332,20 +332,23 @@ def _close_open_fence(before: str, head: str) -> str:
     return head if fence is None else f"{head}\n{fence}\n"
 
 
-_FENCE_RUN = r"[ \t]*(?:`{3,}|~{3,})[ \t]*"
+# A match is the part of a fence line that stays above the newline ``_marks_off_fence_lines`` inserts.
 _MARK_ON_FENCE_LINE_RE = re.compile(
-    rf"(?m)^({_FENCE_RUN})(?={re.escape(TOOL_CALL_MARK)})|(?<={re.escape(TOOL_CALL_MARK)})({_FENCE_RUN}\r?)$"
+    rf"(?m)^(?:(?:[ \t]*{TOOL_CALL_MARK})+(?=[ \t]*(?:`{{3,}}|~{{3,}})[\w+#.-]*[ \t]*\r?$)"
+    rf"|[ \t]*(?:`{{3,}}(?=[^`\n]*$)|~{{3,}})[ \t]*(?={TOOL_CALL_MARK}))"
 )
 
 
 def _marks_off_fence_lines(text: str) -> str:
-    """*text* with each call mark that shares a line with a fence run moved off that line (#23296).
+    """*text* with each call mark that shares a fence line moved off that line (#23296).
 
     A closer with a mark glued to it no longer closes its fence, so the mark would read as code and reasoning left
-    open before it would not end there. Split apart, the closer closes; an opener opens the same fence, the mark in
-    its body.
+    open before it would not end there. Split apart, the closer closes; an opener opens the same fence. Only a fence
+    line is split: marks then a run (and at most a one-word info string) from the line start, or a run then a mark
+    with no further backtick run on the line. Anything else is an inline span or prose, and splitting it would open
+    a fence the reply never had.
     """
-    return _MARK_ON_FENCE_LINE_RE.sub(lambda m: f"{m[1]}\n" if m[1] is not None else f"\n{m[2]}", text)
+    return _MARK_ON_FENCE_LINE_RE.sub(r"\g<0>\n", text)
 
 
 def lacks_answer(text: str, iteration: int) -> bool:
