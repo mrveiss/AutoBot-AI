@@ -47,6 +47,7 @@ from fastapi import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.knowledge_audio import AudioIngestRequest, audio_ingest_message, form_whisper_model
 from api.knowledge_chunked_upload import router as chunked_upload_router
 from api.knowledge_docs_filter import _filter_docs, _paginate_docs, _sort_docs
 from api.knowledge_office_upload import OFFICE_EXTENSIONS, extract_office_upload, verified_upload_extension
@@ -54,7 +55,6 @@ from api.knowledge_upload_limit import router as upload_limit_router
 from api.schemas_knowledge import (
     AddFactsRequest,
     AddUrlRequest,
-    AudioIngestRequest,
     DocsBrowseRequest,
     OrgKnowledgeConfigPayload,
     WatchFolderControlRequest,
@@ -1345,7 +1345,7 @@ async def _ingest_audio_source(
         document_id=fact_id,
         title=effective_title,
         word_count=word_count,
-        message=f"Audio transcribed and indexed ({word_count} words)",
+        message=audio_ingest_message(whisper_model, word_count),
     )
 
 
@@ -1445,7 +1445,7 @@ async def upload_audio_file(
 
     title = form.get("title", "") or filename
     category = form.get("category", "audio")
-    whisper_model = form.get("whisper_model") or ""  # blank: the connector picks the pinned size (#18477)
+    whisper_model = form_whisper_model(form.get("whisper_model"))  # blank: the pinned size (#18477)
     language = form.get("language") or None
     tags = _parse_upload_tags(form.get("tags", "[]"))
 

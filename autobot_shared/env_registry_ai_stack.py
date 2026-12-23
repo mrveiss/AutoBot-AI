@@ -50,3 +50,16 @@ register_env_var(
         component="ai_stack",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_AUDIO_MAX_SECONDS",
+        type=float,
+        default=21600.0,
+        description=(
+            "Longest recording, in seconds, knowledge ingest decodes and transcribes; ffmpeg stops one second "
+            "past it and a longer recording is refused (media/audio/recording_energy.py, #23678)."
+        ),
+        component="voice",
+    )
+)

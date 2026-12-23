@@ -1,0 +1,117 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A speech engine is loaded only by its owner module (#23678).
+
+A module that imports an engine package, or builds a transformers speech-recognition pipeline, is a second
+engine unless it is listed here. Sources are parsed with ``ast``, not imported.
+
+What it cannot see: an engine loaded through a name computed at run time, an engine package this list does
+not name, and code outside ``autobot-backend`` and ``autobot_shared`` (the TTS and NPU workers are engines).
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+from repo_tests._paths import repo_root
+
+from autobot_shared.testfile_names import is_test_filename
+from tools.lint import _parse_cache as parse_cache
+
+_ROOT = repo_root()
+_SCANNED = ("autobot-backend", "autobot_shared")
+_ENGINE_PACKAGES = frozenset(
+    {"whisper", "faster_whisper", "whisperx", "pyttsx3", "vosk", "TTS", "gtts", "edge_tts", "speech_recognition"}
+    | {"pocket_tts"}
+)
+_ASR_TASK = "automatic-speech-recognition"
+
+#: module -> the engine it owns
+_OWNERS = {
+    "autobot-backend/media/audio/pipeline.py": "the pinned Whisper pipeline",
+    "autobot-backend/media/audio/microphone.py": "speech_recognition, for capture only",
+    "autobot-backend/services/offline_speech.py": "pyttsx3",
+    "autobot-backend/services/reserve_speech.py": "Coqui and gTTS",
+    "autobot-backend/voice_processing/speech_recognition.py": "the Generic provider's Google and Sphinx",
+    "autobot-backend/voice_processing/providers/vosk_provider.py": "Vosk",
+}
+#: Owners that arrive with another branch (#23665); not required to exist.
+_PENDING_OWNERS = frozenset({"autobot-backend/media/audio/recorded_model.py"})
+
+
+def _imported_roots(node: ast.AST) -> list[str]:
+    if isinstance(node, ast.Import):
+        return [alias.name.split(".")[0] for alias in node.names]
+    if isinstance(node, ast.ImportFrom) and not node.level:
+        return [(node.module or "").split(".")[0]]
+    if isinstance(node, ast.Call):
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+        if name in ("import_module", "__import__") and node.args and isinstance(node.args[0], ast.Constant):
+            return [str(node.args[0].value).split(".")[0]]
+    return []
+
+
+def _loads_engine(tree: ast.AST) -> bool:
+    for node in ast.walk(tree):
+        if _ENGINE_PACKAGES.intersection(_imported_roots(node)):
+            return True
+        if isinstance(node, ast.Call):
+            args = [*node.args, *(keyword.value for keyword in node.keywords)]
+            if any(isinstance(arg, ast.Constant) and arg.value == _ASR_TASK for arg in args):
+                return True
+    return False
+
+
+def _sources() -> list[Path]:
+    return [
+        path
+        for root in _SCANNED
+        for path in sorted((_ROOT / root).rglob("*.py"))
+        if not is_test_filename(path.name) and "tests" not in path.relative_to(_ROOT).parts
+    ]
+
+
+def _engine_modules() -> set[str]:
+    found = set()
+    for path in _sources():
+        if _loads_engine(parse_cache.parse(path.read_text(encoding="utf-8"), str(path))):
+            found.add(path.relative_to(_ROOT).as_posix())
+    return found
+
+
+def test_only_the_owners_load_a_speech_engine() -> None:
+    extra = sorted(_engine_modules() - set(_OWNERS) - _PENDING_OWNERS)
+    assert not extra, (
+        f"{extra} load a speech engine. Use media/audio/pipeline.py or the speech provider registry to "
+        "transcribe, and services/tts_client.py (or services/offline_speech.py) to speak (#23678)."
+    )
+
+
+def test_every_owner_still_loads_its_engine() -> None:
+    """Keeps the list honest, and proves the scan reaches and recognises each owner."""
+    assert sorted(set(_OWNERS) - _engine_modules()) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import whisper",
+        "def f():\n    from vosk import Model",
+        "from TTS.api import TTS",
+        "importlib.import_module('pyttsx3')",
+        "pipeline('automatic-speech-recognition', model=m)",
+        "pipeline(task='automatic-speech-recognition')",
+    ],
+)
+def test_the_detector_sees_each_way_of_loading_an_engine(source: str) -> None:
+    assert _loads_engine(ast.parse(source))
+
+
+@pytest.mark.parametrize("source", ["x = 'whisper'", "from .whisper import y", "from whisper_utils import z"])
+def test_contrast_a_mention_is_not_a_load(source: str) -> None:
+    assert not _loads_engine(ast.parse(source))

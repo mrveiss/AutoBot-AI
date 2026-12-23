@@ -83,7 +83,7 @@ async def decode_audio_bytes_async(data: bytes, target_rate: int = STT_SAMPLE_RA
 
 async def _transcode_then_decode(data: bytes, target_rate: int) -> np.ndarray:
     """ffmpeg -> 16 kHz mono PCM WAV in a temp file -> the stdlib WAV path."""
-    suffix = _sniff_suffix(data)
+    suffix = sniff_suffix(data)
     in_fd, in_path = tempfile.mkstemp(suffix=suffix, prefix="upload_")
     out_fd, out_path = tempfile.mkstemp(suffix=".wav", prefix="decoded_")
     os.close(out_fd)
@@ -124,7 +124,7 @@ def _check_output_bounds(out_path: str, target_rate: int, max_seconds: float) ->
         raise ValueError(f"Decoded audio is {seconds:.0f}s, over the {max_seconds:.0f}s cap")
 
 
-def _sniff_suffix(data: bytes) -> str:
+def sniff_suffix(data: bytes) -> str:
     """Temp-file suffix for the container *data* appears to be; ``ValueError`` if unknown."""
     for magic, offset, suffix in _MAGIC:
         if data[offset : offset + len(magic)] == magic:

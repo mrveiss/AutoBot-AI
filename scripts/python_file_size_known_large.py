@@ -123,7 +123,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/schemas_analytics.py": 3532,
     "autobot-backend/api/schemas_chat.py": 702,
     "autobot-backend/api/schemas_code.py": 3242,
-    "autobot-backend/api/schemas_knowledge.py": 5108,
+    "autobot-backend/api/schemas_knowledge.py": 5082,
     "autobot-backend/api/schemas_system.py": 4065,  # #18734 -> 4176; #17731 -> 4175; #21136 -> 4117
     "autobot-backend/api/schemas_workflows.py": 2787,
     "autobot-backend/api/secrets.py": 1135,  # #20557 (was 1145); #19476; vault writes: secrets_system_vault.py; #21204
@@ -399,7 +399,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/utils/todowrite_optimizer.py": 806,
     "autobot-backend/utils/tool_pattern_analyzer.py": 917,
     "autobot-backend/utils/validators.py": 695,
-    "autobot-backend/voice_interface.py": 903,
     "autobot-backend/workers/audit_tasks.py": 991,
     "autobot-backend/workers/audit_tasks_test.py": 1197,
     "autobot-backend/workflow_scheduler.py": 1070,
