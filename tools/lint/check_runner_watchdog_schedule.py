@@ -35,11 +35,13 @@ true for the host-side schedule to even be installable:
   GitHub-hosted image; every item of a list, or of a bracketed JSON route in
   any string, that names ``self-hosted``; and, by the ``autobot-`` prefix every
   custom inventory label carries, a label quoted in a ``runs-on`` expression, a
-  value of a matrix key that ``runs-on`` reads, and a runner input (a ``with:``
-  value, or an input's ``default`` or ``options``, named ``runner`` or
-  ``*_runner``). Not read: a label without that prefix in those three places,
-  a scalar label a script computes, and a label that reaches ``runs-on``
-  through a repository variable or a matrix an expression builds.
+  value of a matrix key that ``runs-on`` reads (nested too: ``matrix.a.b`` or
+  ``matrix['a']['b']``), and a runner input (a ``with:`` value, or an input's
+  ``default`` or ``options``, named ``runner`` or ``*_runner``). Not read: a
+  label without that prefix in those three places, a scalar label a script
+  computes, a matrix reference by a numeric or computed index or a ``*``
+  filter, and a label that reaches ``runs-on`` through a repository variable
+  or a matrix an expression builds.
 - No inventory entry's ``verified`` date has gone stale past
   ``max_verified_age_days`` — the SSOT is only trustworthy if someone keeps
   re-confirming it against ``gh api repos/:owner/:repo/actions/runners``, and
@@ -117,8 +119,10 @@ CUSTOM_LABEL_PREFIX = "autobot-"
 #: A custom label quoted inside a string: ``'autobot-x'`` in an expression, or the JSON ``"autobot-x"``.
 _QUOTED_CUSTOM_RE = re.compile(rf"""["']({re.escape(CUSTOM_LABEL_PREFIX)}[A-Za-z0-9_.-]+)["']""")
 
-#: A ``matrix.<key>`` reference in a ``runs-on``.
-_MATRIX_REF_RE = re.compile(r"\bmatrix\.([A-Za-z_][A-Za-z0-9_-]*)")
+#: A matrix key, and a ``matrix`` reference in a ``runs-on``: one or more ``.key`` or ``['key']`` segments.
+_MATRIX_KEY = r"[A-Za-z_][A-Za-z0-9_-]*"
+_MATRIX_KEY_RE = re.compile(_MATRIX_KEY)
+_MATRIX_REF_RE = re.compile(rf"\bmatrix((?:\.{_MATRIX_KEY}|\[\s*'{_MATRIX_KEY}'\s*\])+)")
 
 #: An input that carries a runner: ``runner``, or a name ending ``_runner`` or ``-runner``.
 _RUNNER_INPUT_RE = re.compile(r"^(?:.*[_-])?runner$", re.IGNORECASE)
@@ -340,17 +344,30 @@ def _runs_on_labels(runs_on: object) -> set[str]:
     return literal | _custom_labels(values)
 
 
+def _matrix_values(node: object, path: list[str]) -> list[object]:
+    """Values at ``path`` under a matrix node; a list on the way is read item by item, and a mapping at the end
+    of the path is a ``runs-on`` object, read by its ``labels``."""
+    if isinstance(node, list):
+        return [value for item in node for value in _matrix_values(item, path)]
+    if not path:
+        return [node.get("labels") if isinstance(node, dict) else node]
+    if isinstance(node, dict) and path[0] in node:
+        return _matrix_values(node[path[0]], path[1:])
+    return []
+
+
 def _matrix_labels(job: dict) -> set[str]:
-    """``autobot-*`` labels among the values of every ``strategy.matrix`` key the job's ``runs-on`` reads as
-    ``matrix.<key>``, in the matrix itself and in its ``include`` rows. A matrix built by an expression is not read."""
+    """``autobot-*`` labels among the ``strategy.matrix`` values the job's ``runs-on`` reads as ``matrix.<key>``,
+    nested keys included, in the matrix itself and in its ``include`` rows. A matrix built by an expression is
+    not read."""
     strategy = job.get("strategy")
     matrix = strategy.get("matrix") if isinstance(strategy, dict) else None
     if not isinstance(matrix, dict):
         return set()
     include = matrix.get("include")
     rows = [matrix, *(row for row in include if isinstance(row, dict))] if isinstance(include, list) else [matrix]
-    keys = set(_MATRIX_REF_RE.findall(str(job.get("runs-on"))))
-    return _custom_labels([row[key] for row in rows for key in keys if key in row])
+    paths = [_MATRIX_KEY_RE.findall(ref) for ref in _MATRIX_REF_RE.findall(str(job.get("runs-on")))]
+    return _custom_labels([value for row in rows for path in paths for value in _matrix_values(row, path)])
 
 
 def _runner_input_labels(node: dict) -> set[str]:

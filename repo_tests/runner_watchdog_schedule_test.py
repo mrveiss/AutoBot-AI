@@ -223,6 +223,11 @@ def test_the_real_routes_name_only_declared_labels():
         """runs-on: ${{ fromJSON('"autobot-gone"') }}""",
         "strategy: {matrix: {runner: [autobot-gone]}}\n    runs-on: ${{ matrix.runner }}",
         "strategy: {matrix: {include: [{runner: autobot-gone}]}}\n    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}",
+        # A nested matrix reference, from a key's list, from an include row, by index, and as a runs-on object.
+        "strategy: {matrix: {target: [{runner: autobot-gone}]}}\n    runs-on: ${{ matrix.target.runner }}",
+        "strategy: {matrix: {include: [{target: {runner: autobot-gone}}]}}\n    runs-on: ${{ matrix.target.runner }}",
+        "strategy: {matrix: {target: [{runner: autobot-gone}]}}\n    runs-on: ${{ matrix['target']['runner'] }}",
+        "strategy: {matrix: {target: [{labels: [autobot-gone]}]}}\n    runs-on: ${{ matrix.target }}",
         """uses: ./.github/workflows/w.yml\n    with: {runner: '"autobot-gone"'}""",
         "steps: [{uses: ./.github/actions/a, with: {gate_runner: autobot-gone}}]",
     ],
