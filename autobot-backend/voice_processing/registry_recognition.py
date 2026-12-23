@@ -44,14 +44,12 @@ def write_wav(audio_input: AudioInput, path: str) -> None:
 class RegistryRecognitionEngine(SpeechRecognitionEngine):
     """:class:`SpeechRecognitionEngine` whose transcript comes from the provider registry."""
 
-    async def _run_parallel_analysis(self, audio_input: AudioInput, language: str = "en") -> tuple:
-        """Always transcribes: the registry does not depend on this engine's own recognizer."""
-        return await asyncio.gather(
-            self._analyze_audio_quality(audio_input),
-            self._calculate_noise_level(audio_input),
-            self._perform_speech_recognition(audio_input, language),
-            self._detect_speech_segments(audio_input),
-        )
+    engine_name = "speech_provider_registry"
+
+    @property
+    def has_recognition(self) -> bool:
+        """Always: the registry does not depend on this engine's own recognizer."""
+        return True
 
     async def _perform_speech_recognition(self, audio_input: AudioInput, language: str = "en") -> Dict[str, Any]:
         """The registry's answer for *language*; raises when no provider can run."""

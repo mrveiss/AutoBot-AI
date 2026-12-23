@@ -14,6 +14,7 @@ from voice_processing.models import AudioInput
 from voice_processing.providers import ProviderTranscription, TranscriptSegment
 from voice_processing.registry_recognition import RegistryRecognitionEngine, write_wav
 from voice_processing.system import VoiceProcessingSystem
+from voice_processing.types import SpeechQuality
 
 
 def _input(data) -> AudioInput:
@@ -43,3 +44,15 @@ def test_float_samples_are_written_as_sixteen_bit_pcm(tmp_path):
     write_wav(_input(np.full(100, 0.5, dtype=np.float32)), path)
     with wave.open(path, "rb") as wav:
         assert (wav.getframerate(), wav.getsampwidth(), wav.getnframes()) == (16000, 2, 100)
+
+
+def test_without_the_speech_library_the_registry_text_is_still_filtered_and_reported():
+    engine = RegistryRecognitionEngine()
+    engine.recognizer = None
+    heard = {"transcription": "Subtitles by the Amara.org community", "confidence": 0.9, "language": "en"}
+    filtered = engine._discard_silence_artifacts(heard, _input(np.full(1600, 0.5, dtype=np.float32)))
+    assert filtered["transcription"] == "" and filtered["silence_artifact_discarded"] is True
+    result = engine._build_recognition_result(
+        _input(b""), {**filtered, "alternatives": []}, [], SpeechQuality.GOOD, 0.0, 0.0
+    )
+    assert engine.has_recognition and result.metadata["engine"] == "speech_provider_registry"

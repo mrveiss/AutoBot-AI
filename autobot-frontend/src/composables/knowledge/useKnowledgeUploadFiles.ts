@@ -54,6 +54,10 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
   const dragValid = ref(true)
   const dragCounter = ref(0)
 
+  /** A completed file stays listed only to show its missing ranges; it is not sent again. */
+  const waitingFiles = () => selectedFiles.value.filter((f) => f.status !== 'completed')
+  const waitingCount = computed(() => waitingFiles().length)
+
   const hasAutoCategories = computed(() => selectedFiles.value.some((f) => f.suggestedCategory !== null))
   const dropZoneIcon = computed(() => {
     if (isDragging.value) return dragValid.value ? 'download' : 'ban'
@@ -110,7 +114,8 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
     return null
   }
 
-  const isDuplicate = (file: File) => selectedFiles.value.some((f) => f.file.name === file.name && f.file.size === file.size)
+  const isSameFile = (item: UploadFileItem, file: File) => item.file.name === file.name && item.file.size === file.size
+  const isDuplicate = (file: File) => waitingFiles().some((f) => isSameFile(f, file))
 
   function toFileItem(file: File): UploadFileItem {
     return {
@@ -128,7 +133,8 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
       if (rejection || isDuplicate(file)) continue
       const item = toFileItem(file)
       if (item.previewAvailable) void loadFilePreview(item)
-      selectedFiles.value.push(item)
+      // Picking a completed file again replaces its kept row, so it is never listed twice.
+      selectedFiles.value = [...selectedFiles.value.filter((f) => !isSameFile(f, file)), item]
     }
   }
 
@@ -186,9 +192,6 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
     }
   }
 
-  /** A completed file stays listed only to show its missing ranges; it is not sent again. */
-  const waitingFiles = () => selectedFiles.value.filter((f) => f.status !== 'completed')
-
   async function runUploads(total: number, tags: string[]): Promise<number> {
     let done = 0
     let uploaded = 0
@@ -236,7 +239,7 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
   }
 
   return {
-    fileEntry, selectedFiles, fileInput, isDragging, dragValid, hasAutoCategories, dropZoneIcon,
+    fileEntry, selectedFiles, waitingCount, fileInput, isDragging, dragValid, hasAutoCategories, dropZoneIcon,
     uploadAccept: chunked.uploadAccept, isFileExpanded: isExpanded,
     onDragOver, onDragEnter, onDragLeave, onDrop, onFileSelect,
     removeFile, clearAllFiles, toggleFilePreview, uploadFiles, onMount,

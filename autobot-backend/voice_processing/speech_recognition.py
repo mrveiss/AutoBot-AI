@@ -34,6 +34,14 @@ class SpeechRecognitionEngine:
     #: Whether audio may go to Google. Only a caller the user explicitly chose sets it (#18229, 2026-10-31).
     use_google = False
 
+    #: What results report as their engine.
+    engine_name = "speech_recognition"
+
+    @property
+    def has_recognition(self) -> bool:
+        """Whether transcripts come from a real recognizer rather than the placeholder."""
+        return self.recognizer is not None
+
     def __init__(self, use_google: bool = False):
         """Initialize the recognizer; local Sphinx only unless *use_google*."""
         self.use_google = use_google
@@ -79,7 +87,7 @@ class SpeechRecognitionEngine:
         Run audio analysis operations in parallel for better performance.
         All operations are independent and only read from audio_input.
         """
-        if self.recognizer is not None:
+        if self.has_recognition:
             return await asyncio.gather(
                 self._analyze_audio_quality(audio_input),
                 self._calculate_noise_level(audio_input),
@@ -127,7 +135,7 @@ class SpeechRecognitionEngine:
             metadata={
                 "original_metadata": audio_input.metadata,
                 "processing_timestamp": time.time(),
-                "engine": "speech_recognition" if self.recognizer else "placeholder",
+                "engine": self.engine_name if self.has_recognition else "placeholder",
             },
         )
 
@@ -154,7 +162,7 @@ class SpeechRecognitionEngine:
         quality, noise level and segment metadata intact for callers, while
         ensuring no phantom turn is committed from ambient noise.
         """
-        if self.recognizer is None:
+        if not self.has_recognition:
             # The placeholder transcript is diagnostic text, not a user turn.
             return transcription_result
 
