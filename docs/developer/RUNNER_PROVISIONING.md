@@ -16,11 +16,13 @@ Runner hosts are listed in [`scripts/runner-watchdog-inventory.yaml`](../../scri
 
 ## Why a runner needs Python installed at all
 
-`actions/setup-python` resolves a version by downloading a build from `actions/python-versions`. That publisher ships builds for **LTS Ubuntu only** — 22.04, 24.04, 26.04. The runners are on 25.10, a non-LTS release, so there is nothing to fetch and the step fails outright (#15313):
+`actions/setup-python` resolves a version by downloading a build from `actions/python-versions`. That publisher ships builds for **LTS Ubuntu only** — 22.04, 24.04, 26.04. On a non-LTS host there is nothing to fetch, so the step fails outright. That was #15313, when the runners were on 25.10:
 
 ```
 ##[error]The version '3.14' with architecture 'x64' was not found for Ubuntu 25.10.
 ```
+
+A host's release is not recorded here, because a reinstall changes it. Read `/etc/os-release` on each host ([Runner host OS](RUNNER_WATCHDOG.md#runner-host-os-15313)).
 
 GitHub-hosted runners never hit this: their images ship the tool cache pre-populated, so `setup-python` finds 3.14 locally and never downloads.
 
@@ -34,7 +36,7 @@ So the order is always: install the interpreter, then build the venv. That is th
 
 ## Why deadsnakes rather than changing the runner OS
 
-Moving the runners to an LTS release would also fix this, and fixes the whole class for every tool-cache-backed action (`setup-node`, `setup-go`, …). It is the broader fix and is tracked in #15313.
+An LTS release on the host also avoids this, for every tool-cache-backed action (`setup-node`, `setup-go`, …). It is the broader fix #15313 preferred, but it is chosen when a host is installed, and this repository cannot apply it.
 
 The deadsnakes PPA is the narrower one, and it is what the rest of the platform already uses. It publishes for non-LTS releases, so the runner OS does not have to change. Every other AutoBot host gets its Python this way.
 
