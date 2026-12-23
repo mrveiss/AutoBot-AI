@@ -3243,7 +3243,6 @@
     "connecting": "Conectando con el host...",
     "connected": "Conectado",
     "disconnected": "Desconectado",
-    "statusError": "Error: {message}",
     "notAuthenticated": "No autenticado"
   },
   "llm": {
