@@ -73,7 +73,15 @@ from typing import Sequence
 #: reads and test fixtures left the baseline with them (google_provider.py: 1,
 #: test_cloud_providers.py: 4, test_selection.py: 1). Lowered in the change that removes the
 #: entries, as this file's own rule requires.
-FLOOR = 956
+#:
+#: 922 counted 2026-12-23: the committed baseline once both halves of #23632 are merged (this change
+#: and #23634), a zero margin. DOWN from 956 because #23632 builds key-shaped test values at run time
+#: (autobot_shared/fake_credentials.py) instead of holding them as literals: 41 findings in 21 files left
+#: the baseline with them (Base64 High Entropy String: 17, Secret Keyword: 15, AWS Access Key: 4,
+#: Private Key: 3, JSON Web Token: 1, GitLab Token: 1). #23634 takes four more off SecretsManager.vue
+#: and adds eleven audited `Secret Keyword` entries on the locale placeholder strings that replace them.
+#: Lowered in the change that removes the entries, as this file's own rule requires.
+FLOOR = 922
 
 
 def count_findings(baseline: object) -> int:

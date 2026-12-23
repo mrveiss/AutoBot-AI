@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import time
+import tracemalloc
 
 import pytest
 
@@ -34,3 +35,27 @@ def test_a_long_line_is_searched_quickly(unit: str) -> None:
     started = time.perf_counter()
     list(JWT_RE.finditer(line))
     assert time.perf_counter() - started < 1.0
+
+
+def _peak_bytes_searching(text: str) -> int:
+    """Peak bytes allocated while ``JWT_RE`` walks *text*, its matches not kept."""
+    started_here = not tracemalloc.is_tracing()
+    if started_here:
+        tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        before = tracemalloc.get_traced_memory()[0]
+        for _match in JWT_RE.finditer(text):
+            pass
+        return tracemalloc.get_traced_memory()[1] - before
+    finally:
+        if started_here:
+            tracemalloc.stop()
+
+
+@pytest.mark.parametrize("unit", ["a", "-", "_eyJ", "a1b2"])
+def test_a_long_run_is_searched_without_per_character_state(unit: str) -> None:
+    """Under one byte per character walked; the greedy ``*`` walk kept about 79, so memory grew with the run."""
+    run = (unit * (1_000_000 // len(unit) + 1))[:1_000_000]
+    peak = _peak_bytes_searching(run)
+    assert peak < len(run), f"{peak:,} bytes allocated walking a {len(run):,}-character run"

@@ -47,7 +47,7 @@ SHAPES: dict[str, re.Pattern[str]] = {
         "sendgrid-key": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
         "telegram-bot-token": r"(?<![0-9])[0-9]{8,10}:AA[A-Za-z0-9_-]{33}",
         "jwt": (
-            r"(?<![A-Za-z0-9_-])(?:(?!\beyJ)[A-Za-z0-9_-])*"
+            r"(?<![A-Za-z0-9_-])(?:(?!\beyJ)[A-Za-z0-9_-])*+"
             r"(?P<jwt>\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b)"
         ),
         "pem-private-key": r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----",
