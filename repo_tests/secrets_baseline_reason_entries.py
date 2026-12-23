@@ -584,3 +584,9 @@ SPECIFIC_REASONS.update(WORKFLOW_REASONS)
 from repo_tests.secrets_baseline_reason_entries_slm_labels import SLM_LABEL_REASONS  # noqa: E402  (#18863)
 
 SPECIFIC_REASONS.update(SLM_LABEL_REASONS)
+
+from repo_tests.secrets_baseline_reason_entries_secrets_placeholders import (  # noqa: E402  (#23632)
+    SECRETS_PLACEHOLDER_REASONS,
+)
+
+SPECIFIC_REASONS.update(SECRETS_PLACEHOLDER_REASONS)
