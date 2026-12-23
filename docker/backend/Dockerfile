@@ -52,6 +52,11 @@ COPY constraints/shared.txt /app/constraints/shared.txt
 # deployments add CUDA torch via requirements-gpu-torch.txt and vLLM via
 # requirements-gpu.txt, independent of each other (#15162).
 COPY autobot-backend/requirements.txt /tmp/requirements.txt
+# Audio and speaker-separation libraries (#23661). torchaudio and torchcodec come from the CPU index with
+# torch: their PyPI builds expect CUDA libraries this image does not carry.
+COPY autobot-backend/requirements-media.txt /tmp/requirements-media.txt
+ARG TORCHAUDIO_VERSION=2.11.1
+ARG TORCHCODEC_VERSION=1.0.0
 RUN grep -v -E "(autobot.shared|^-r |^-c |^torch(vision)?([[:space:]=<>~!#]|$))" /tmp/requirements.txt \
         > /app/requirements-filtered.txt \
     && python3 -m pip install --no-cache-dir -c /app/constraints/shared.txt -r /app/requirements-root.txt \
@@ -62,13 +67,16 @@ RUN grep -v -E "(autobot.shared|^-r |^-c |^torch(vision)?([[:space:]=<>~!#]|$))"
     && for i in 1 2 3 4 5; do \
            python3 -m pip install --no-cache-dir --retries 5 --timeout 120 \
                $(grep -E '^torch(vision)?==' /app/constraints/shared.txt) \
+               "torchaudio==${TORCHAUDIO_VERSION}" "torchcodec==${TORCHCODEC_VERSION}" \
                --index-url https://download.pytorch.org/whl/cpu \
            && break; \
            echo "torch install attempt $i failed (network/TLS); retrying in $((i*10))s..."; \
            sleep $((i*10)); \
        done \
-    && python3 -c "import torch, torchvision" \
-    && python3 -m pip install --no-cache-dir -c /app/constraints/shared.txt -r /app/requirements-filtered.txt
+    && python3 -c "import torch, torchvision, torchaudio" \
+    && grep -v -E "^-c " /tmp/requirements-media.txt > /app/requirements-media.txt \
+    && python3 -m pip install --no-cache-dir -c /app/constraints/shared.txt \
+           -r /app/requirements-filtered.txt -r /app/requirements-media.txt
 
 
 # ---- Production stage ----
@@ -106,6 +114,7 @@ ARG AUTOBOT_WORKSPACES_DIR=/var/lib/autobot-workspaces
 # breaking LLC dispatch.
 RUN apt-retry apt-get update && apt-retry apt-get install -y --no-install-recommends \
     curl ca-certificates \
+    ffmpeg libsndfile1 \
     libjpeg62-turbo libwebp7 libwebpdemux2 libwebpmux3 libtiff6 libfreetype6 liblcms2-2 libopenjp2-7 \
     && install -m 0755 -d /etc/apt/keyrings \
     # gh — official GitHub signed apt repo

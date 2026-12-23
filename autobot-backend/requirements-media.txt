@@ -1,13 +1,12 @@
 # Optional media extra — enables the audio and video multimodal pipelines (#15035).
 #
-# NOT installed in the default backend image. These are large wheels with system
-# library dependencies (ffmpeg/libsndfile for audio decoding, the OpenCV runtime
-# for frame extraction) and the pipelines they power are opt-in, so they are
-# declared here rather than in requirements.txt — which requirements-ci/ would
-# then have to mirror for a suite that does not exercise them.
+# Installed beside requirements.txt on every deployed backend (#23661): the Ansible role and the code-sync
+# updater (scripts/build-filtered-requirements.sh), the fleet update playbook, the bare-metal installer and
+# the Docker backend image. Kept in its own file because requirements-ci/ does not mirror these large
+# wheels for a suite that does not exercise them. About 175 MB of downloads beyond requirements.txt
+# (opencv-python 79 MB, llvmlite 60 MB, matplotlib 11 MB, torchcodec 10 MB). Needs ffmpeg and libsndfile.
 #
-# To enable:
-#   pip install -r requirements-media.txt
+# For a development checkout: pip install -r requirements-media.txt
 #
 # Replaces the commented-out block that sat under "Optional (install separately
 # for full media support)" in requirements.txt. A comment is not a declaration:

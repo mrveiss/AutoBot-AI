@@ -332,7 +332,7 @@ setup_venv() {
 
     # Install requirements
     sudo -u "${AUTOBOT_USER}" "${venv_dir}/bin/pip" install \
-        -r "${requirements_file}" --prefer-binary -q
+        -r "${requirements_file}" "${@:3}" --prefer-binary -q
 
     log_info "Installed $(${venv_dir}/bin/pip list --format=columns 2>/dev/null | wc -l) packages for ${service_name}"
 }
@@ -342,7 +342,7 @@ install_backend() {
 
     local code_dir="${INSTALL_DIR}/code"
 
-    setup_venv "backend" "${code_dir}/autobot-backend/requirements.txt"
+    setup_venv "backend" "${code_dir}/autobot-backend/requirements.txt" -r "${code_dir}/autobot-backend/requirements-media.txt"
 }
 
 install_slm() {

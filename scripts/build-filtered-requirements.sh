@@ -40,6 +40,9 @@
 # reads and installs on one machine (services/role_registry.py's post_sync_cmd,
 # which runs on the SLM manager where code_source is genuinely present).
 #
+# Media libraries (#23661): a manifest with a requirements-media.txt beside it installs that too, so a
+# deployed host has speaker separation and audio decoding. Named at its place under the rewrite root.
+#
 # Usage:
 #   build-filtered-requirements.sh <requirements_file> <code_source_dir> [rewrite_root]
 #
@@ -62,3 +65,8 @@ rewrite_root="${3:-${code_source_dir}}"
 #   ERROR: Could not open constraint file: '/constraints/shared.txt'
 grep -Ev '^-e.*autobot[-_]shared' "${requirements_file}" \
   | sed -E "s|^-c (\\.\\./)*constraints/|-c ${rewrite_root}/constraints/|; s|^-r (\\.\\./)+requirements\\.txt|-r ${rewrite_root}/requirements.txt|"
+
+media_dir="$(dirname "${requirements_file}")"
+if [ -f "${media_dir}/requirements-media.txt" ]; then
+  echo "-r ${rewrite_root}/$(basename "${media_dir}")/requirements-media.txt"
+fi

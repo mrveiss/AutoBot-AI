@@ -4,6 +4,8 @@
 # Author: mrveiss
 """A recording says whether speaker separation ran, and the loader names what to do (#23661)."""
 
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -64,3 +66,20 @@ def test_a_refusal_names_the_step_and_never_the_token(status, reason, caplog):
     assert caught.value.reason == reason
     assert token not in str(caught.value)
     assert token not in caplog.text
+
+
+def test_every_install_path_of_the_backend_includes_the_media_libraries(tmp_path):
+    """Speaker separation is absent on a standard install unless each path installs them (#23661)."""
+    root = Path(__file__).resolve().parents[3]
+    script = root / "scripts" / "build-filtered-requirements.sh"
+    manifest = root / "autobot-backend" / "requirements.txt"
+    built = subprocess.run(
+        ["bash", str(script), str(manifest), str(root), str(tmp_path)], capture_output=True, text=True, check=True
+    )
+    assert f"-r {tmp_path}/autobot-backend/requirements-media.txt" in built.stdout.splitlines()
+    for installer in (
+        "autobot-slm-backend/ansible/playbooks/update-all-nodes.yml",
+        "autobot-infrastructure/shared/scripts/install-bare-metal.sh",
+        "docker/backend/Dockerfile",
+    ):
+        assert "autobot-backend/requirements-media.txt" in (root / installer).read_text(encoding="utf-8"), installer

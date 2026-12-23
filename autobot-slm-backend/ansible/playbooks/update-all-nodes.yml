@@ -249,7 +249,7 @@
       shell: >-
         git -c safe.directory={{ git_repo_root }} -C {{ git_repo_root }} diff --name-only
         {{ deps_diff_base }} HEAD
-        -- '*/requirements.txt' 'requirements.txt' 'constraints/' 'autobot_shared/pyproject.toml'
+        -- '*/requirements.txt' '*/requirements-media.txt' 'requirements.txt' 'constraints/' 'autobot_shared/pyproject.toml'
       when: deps_diff_base | length > 0
       register: python_deps_diff
       changed_when: false
@@ -294,7 +294,7 @@
         [ -x "{{ autobot.base_dir }}/$c/venv/bin/pip" ] || continue;
         cd "{{ git_repo_root }}/$c" || continue;
         "{{ autobot.base_dir }}/$c/venv/bin/pip" install --dry-run --disable-pip-version-check --retries 0
-        -r requirements.txt 2>/dev/null
+        -r requirements.txt $([ -f requirements-media.txt ] && echo "-r requirements-media.txt") 2>/dev/null
         | grep '^Would install' | sed -E 's/ autobot[_-]shared-[^ ]+//' | grep -v '^Would install$';
         done
       register: python_tree_check
@@ -1106,6 +1106,7 @@
         cmd: >-
              {{ autobot.base_dir }}/autobot-backend/venv/bin/pip install
              -r {{ autobot.base_dir }}/autobot-backend/requirements.txt
+             -r {{ autobot.base_dir }}/autobot-backend/requirements-media.txt
              -c {{ autobot.base_dir }}/constraints/shared.txt
              --quiet --timeout 120
         # #15733: pip resolves a relative editable in a requirements file
