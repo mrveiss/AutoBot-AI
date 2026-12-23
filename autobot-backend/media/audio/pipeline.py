@@ -317,12 +317,50 @@ def identify_language_path(pipe: Any, path: str) -> LanguageGuess | None:
 
 def best_language(logits: Any, lang_to_id: dict) -> LanguageGuess:
     """The highest-probability language among *lang_to_id*'s ``<|xx|>`` tokens in a first-step *logits* row."""
+    return ranked_languages(logits, lang_to_id)[0]
+
+
+def ranked_languages(logits: Any, lang_to_id: dict) -> list[LanguageGuess]:
+    """Every language in *lang_to_id* with its probability, most likely first."""
     tokens = list(lang_to_id)
     scores = np.array([float(logits[lang_to_id[token]]) for token in tokens], dtype=np.float64)
     probabilities = np.exp(scores - scores.max())
     probabilities /= probabilities.sum()
-    best = int(probabilities.argmax())
-    return LanguageGuess(code=tokens[best].strip("<|>"), confidence=float(probabilities[best]))
+    order = np.argsort(-probabilities, kind="stable")
+    return [LanguageGuess(code=tokens[i].strip("<|>"), confidence=float(probabilities[i])) for i in order]
+
+
+def language_ranking_path(pipe: Any, path: str) -> list[LanguageGuess]:
+    """Like :func:`identify_language_path`, but every candidate; empty when it cannot run. BLOCKING."""
+    lang_to_id = getattr(getattr(pipe.model, "generation_config", None), "lang_to_id", None)
+    clip = _leading_clip(path, SHORT_FORM_SECONDS)
+    if clip is None or not lang_to_id:
+        return []
+    return ranked_languages(_first_step_logits(pipe, clip), lang_to_id)
+
+
+def transcription_score(pipe: Any, path: str, language: str) -> float | None:
+    """Mean log-probability per token of transcribing *path* as *language*; ``None`` if unmeasurable. BLOCKING.
+
+    A measured value from the engine, used to choose between two candidate languages (#23663).
+    """
+    clip = _leading_clip(path, SHORT_FORM_SECONDS)
+    if clip is None:
+        return None
+    torch = lazy_torch()
+    try:
+        features = pipe.feature_extractor(clip, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt").input_features
+        features = features.to(device=pipe.model.device, dtype=pipe.model.dtype)
+        with _whisper_inference_lock, torch.no_grad():
+            out = pipe.model.generate(
+                features, language=language, task="transcribe", return_dict_in_generate=True, output_scores=True
+            )
+            scores = pipe.model.compute_transition_scores(out.sequences, out.scores, normalize_logits=True)
+        finite = scores[torch.isfinite(scores)]
+        return float(finite.mean()) if finite.numel() else None
+    except Exception as exc:
+        logger.warning("Could not score a transcription: %s", type(exc).__name__)
+        return None
 
 
 def _first_step_logits(pipe: Any, clip: np.ndarray) -> np.ndarray:

@@ -6,11 +6,14 @@
 
 
 class RecordingRoute:
-    """Every turn follows the recording's one language decision."""
+    """Every turn follows one language: the one the user named for this run (#23663)."""
 
     def __init__(self, routing: str, language: str | None) -> None:
         self.recording_route = routing
         self._language = language
+
+    async def prepare(self, turns: list) -> None:
+        return None
 
     async def transcribe(self, registry, path: str, turn, session):
         return await registry.transcribe_with_fallback(path, self.recording_route, session)

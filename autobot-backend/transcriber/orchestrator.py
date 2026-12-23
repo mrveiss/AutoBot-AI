@@ -23,6 +23,7 @@ from transcriber.draft import SINGLE_SPEAKER_LABEL, Draft, store_draft
 from transcriber.models import RecordingStatus
 from transcriber.per_turn import draft_per_turn
 from transcriber.separation import SeparationResult, library_missing, run_separation
+from transcriber.turn_language import TurnLanguageRoute
 from transcriber.turn_route import RecordingRoute
 from transcriber.turns import speaker_of
 from transcriber.whole_file import draft_from_provider, draft_from_whole_file, provider_diarizes
@@ -178,9 +179,15 @@ class TranscriberOrchestrator:
             return await self._whole_file_draft(wav_path, routing, expected, None)
         separation = await self._diarize(wav_path, expected)
         if env("AUTOBOT_TRANSCRIBER_SEGMENTATION") != "whole_file" and separation.turns:
-            route = RecordingRoute(routing, language)
+            route = self._turn_route(recording, wav_path, routing, language)
             return await draft_per_turn(self.provider_registry, wav_path, separation, route, _no_heartbeat)
         return await self._whole_file_draft(wav_path, routing, expected, separation)
+
+    def _turn_route(self, recording: dict, wav_path: str, routing: str, language: str | None):
+        """A language the user asked for holds for every turn; otherwise each turn is heard (#23663)."""
+        if recording.get("requested_language"):
+            return RecordingRoute(routing, language)
+        return TurnLanguageRoute(wav_path, routing, language)
 
     async def _whole_file_draft(
         self, wav_path: str, routing: str, expected: int | None, separation: SeparationResult | None

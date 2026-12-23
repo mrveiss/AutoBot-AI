@@ -87,6 +87,7 @@ def readable_turns(separation: SeparationResult) -> list:
 async def draft_per_turn(registry, wav_path: str, separation: SeparationResult, route, heartbeat) -> Draft:
     """Transcribe every turn of *separation* using the language *route* gives it."""
     turns = await asyncio.to_thread(readable_turns, separation)
+    await route.prepare(turns)
     session, tally = ExternalSession(), _Tally()
     for turn in turns:
         await _transcribe_turn(registry, wav_path, turn, route, session, tally)

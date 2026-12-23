@@ -1,0 +1,125 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Which language each speaker turn is in (#23663).
+
+A long turn decides its own language from the audio. A short one never does: it takes its speaker's
+language from that speaker's longer turns, else the recording's. A doubtful long turn is tried in the
+likeliest languages on this host and the better-scoring one is kept; it is never sent to another party.
+No decoder prompt is used anywhere, so no prompt text can be transcribed as speech.
+"""
+
+import asyncio
+import time
+from collections import defaultdict
+from dataclasses import dataclass
+
+from autobot_shared.env_registry import env
+from autobot_shared.logging_manager import get_logger
+from media.audio.pipeline import LanguageGuess, get_whisper_pipeline, language_ranking_path, transcription_score
+from transcriber.audio_slices import turn_slice
+from voice_processing.providers import AUTO_LANGUAGE
+
+logger = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class TurnLanguage:
+    code: str | None
+    decided: bool  # False: nothing decided it, so the turn stays on this host
+
+
+class WhisperEar:
+    """Language ranking and transcription scores from the local model. Both calls BLOCK."""
+
+    def rank(self, path: str) -> list[LanguageGuess]:
+        pipe = get_whisper_pipeline()
+        return [] if pipe is None else language_ranking_path(pipe, path)
+
+    def score(self, path: str, code: str) -> float | None:
+        pipe = get_whisper_pipeline()
+        return None if pipe is None else transcription_score(pipe, path, code)
+
+
+def configured_languages() -> set[str]:
+    raw = env("AUTOBOT_TRANSCRIBER_TURN_LANGUAGES")
+    return {code.strip().lower() for code in raw.split(",") if code.strip()}
+
+
+def _is_short(turn) -> bool:
+    return turn.end_time - turn.start_time < env("AUTOBOT_TRANSCRIBER_SHORT_TURN_SECONDS")
+
+
+def _hear_turn(ear, wav_path: str, turn) -> TurnLanguage | None:
+    """What the turn's own audio says; ``None`` when the model cannot tell anything at all. BLOCKING."""
+    allowed = configured_languages()
+    with turn_slice(wav_path, turn.start_time, turn.end_time) as (path, _rms):
+        guesses = [g for g in ear.rank(path) if not allowed or g.code in allowed]
+        if not guesses:
+            return None
+        if guesses[0].confidence >= env("AUTOBOT_TRANSCRIBER_LANGUAGE_ID_MIN_CONFIDENCE"):
+            return TurnLanguage(guesses[0].code, True)
+        tries = guesses[: env("AUTOBOT_TRANSCRIBER_TURN_LANGUAGE_TRIES")]
+        scored = [(ear.score(path, g.code), g.code) for g in tries]
+    measured = [(score, code) for score, code in scored if score is not None]
+    best = max(measured)[1] if measured else guesses[0].code
+    return TurnLanguage(best, False)
+
+
+def speaker_majorities(turns: list, heard: dict[int, TurnLanguage]) -> dict[str, str]:
+    """Each speaker's language by speaking time, over their own decided turns."""
+    seconds: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for index, language in heard.items():
+        if language.decided and language.code:
+            turn = turns[index]
+            seconds[turn.speaker_label][language.code] += turn.end_time - turn.start_time
+    return {label: max(totals, key=totals.get) for label, totals in seconds.items()}
+
+
+def plan_languages(ear, wav_path: str, turns: list, recording_language: str | None) -> tuple[list, dict]:
+    """``(language per turn, language per speaker)``. BLOCKING."""
+    started = time.monotonic()
+    heard = {}
+    for index, turn in enumerate(turns):
+        if not _is_short(turn):
+            language = _hear_turn(ear, wav_path, turn)
+            if language is not None:
+                heard[index] = language
+    speakers = speaker_majorities(turns, heard)
+    plan = []
+    for index, turn in enumerate(turns):
+        inherited = speakers.get(turn.speaker_label) or recording_language
+        plan.append(heard.get(index) or TurnLanguage(inherited, inherited is not None))
+    logger.info("Turn languages: %d turns planned in %.1fs", len(turns), time.monotonic() - started)
+    return plan, speakers
+
+
+class TurnLanguageRoute:
+    """Transcribe each turn in its planned language, holding the external-provider rules."""
+
+    def __init__(self, wav_path: str, recording_route: str, recording_language: str | None, ear=None) -> None:
+        self._wav_path = wav_path
+        self.recording_route = recording_route
+        self._recording_language = recording_language
+        self._ear = ear or WhisperEar()
+        self._plan: dict[tuple[float, float], TurnLanguage] = {}
+        self._speakers: dict[str, str] = {}
+
+    async def prepare(self, turns: list) -> None:
+        plan, self._speakers = await asyncio.to_thread(
+            plan_languages, self._ear, self._wav_path, turns, self._recording_language
+        )
+        self._plan = {(t.start_time, t.end_time): language for t, language in zip(turns, plan)}
+
+    async def transcribe(self, registry, path: str, turn, session):
+        language = self._plan[(turn.start_time, turn.end_time)]
+        if language.decided and registry.get_all_providers(language.code):
+            return await registry.transcribe_with_fallback(path, language.code, session)
+        return await registry.transcribe_local(path, language.code or AUTO_LANGUAGE)
+
+    def language_of(self, turn) -> str | None:
+        return self._plan[(turn.start_time, turn.end_time)].code
+
+    def speaker_languages(self) -> dict[str, str]:
+        return self._speakers

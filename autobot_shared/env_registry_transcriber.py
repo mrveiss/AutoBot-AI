@@ -155,3 +155,43 @@ register_env_var(
         component="voice",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_SHORT_TURN_SECONDS",
+        type=float,
+        default=2.0,
+        description=(
+            "A speaker turn shorter than this never decides a language: it takes the speaker's from longer "
+            "turns, else the recording's (#23663)."
+        ),
+        component="voice",
+        range=(0.0, 30.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_TURN_LANGUAGES",
+        type=str,
+        default="",
+        description=(
+            "Comma-separated language codes a speaker turn may be decided as; empty: any language the model "
+            "knows (#23663)."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_TURN_LANGUAGE_TRIES",
+        type=int,
+        default=2,
+        description=(
+            "How many likely languages are transcribed and compared when a turn's language is doubtful " "(#23663)."
+        ),
+        component="voice",
+        range=(1, 5),
+    )
+)
