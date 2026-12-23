@@ -20,6 +20,9 @@ from autobot_shared.secret_redaction import is_credential_file_stem
 #: File-name shapes of keys, keystores and env files, matched case-insensitively.
 SECRET_FILE_GLOBS: tuple[str, ...] = (
     "*.key", "*.pem", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx",
+    # Private keys and keystores in their other formats (#23641). ``.der``, like ``.pem``, holds a private key as
+    # often as a certificate and the name does not tell which; ``.crt`` and ``.cer`` are certificates, not secrets.
+    "*.der", "*.p8", "*.pk8", "*.ppk", "*.pvk", "*.snk", "*.jceks", "*.bks", "*.keytab", "*.kdb",
     "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
     ".env", ".env.*", "*.env", "*.env.*", ".netrc", ".pgpass", ".htpasswd",
     ".npmrc", ".pypirc", "shadow", "gshadow", "credentials*.json",

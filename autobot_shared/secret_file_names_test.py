@@ -76,3 +76,20 @@ def test_credential_stores_are_matched_19974(name):
 @pytest.mark.parametrize("name", ["shadow.css", "shadows.py", "docker-compose.yml", "kube.md", "ssh.md"])
 def test_names_near_a_credential_store_are_not_19974(name):
     assert not is_secret_file_name(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "server.der", "AuthKey_ABC123.p8", "platform.pk8", "deploy.ppk", "codesign.pvk", "signing.snk",
+        "hadoop.jceks", "client.bks", "service.keytab", "vault.kdb", "SERVER.P8",
+    ],
+)  # fmt: skip
+def test_private_keys_and_keystores_in_other_formats_are_matched_23641(name):
+    assert is_secret_file_name(name)
+
+
+@pytest.mark.parametrize("name", ["server.crt", "ca.cer", "order.txt", "folder.md", "keytab.md"])
+def test_public_certificates_and_names_near_a_key_format_are_not_23641(name):
+    """Public certificates are not secrets (#23641), and a name merely ending in ``der`` is not a key."""
+    assert not is_secret_file_name(name)

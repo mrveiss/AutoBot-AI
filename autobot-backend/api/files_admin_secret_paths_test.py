@@ -17,6 +17,9 @@ _SECRETS = (
     "prod.env",
     "server.key",
     "server.pem",
+    "server.der",
+    "server.p8",
+    "deploy.ppk",
     "secrets.key",
     "id_rsa",
     "id_ed25519",
@@ -82,6 +85,15 @@ def test_an_ordinary_file_is_still_served(client, root, route):
     target = _write(root, "notes.txt")
     assert client.get(route, params={"path": str(target)}).status_code == 200
     assert _listed(client, root) == ["notes.txt"]
+
+
+@pytest.mark.parametrize("name", ["server.crt", "ca.cer"])
+def test_a_public_certificate_is_still_served(client, root, name):
+    """Public certificates are not secrets (#23641); ``.der`` can hold a private key, so it is refused above."""
+    target = _write(root, name)
+    for route in ("/files/read", "/files/raw"):
+        assert client.get(route, params={"path": str(target)}).status_code == 200
+    assert _listed(client, root) == [name]
 
 
 @pytest.mark.parametrize(("link", "destination"), [("notes.txt", ".env"), (".env", "notes.txt")])

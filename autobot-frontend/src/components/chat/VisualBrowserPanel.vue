@@ -130,7 +130,7 @@ async function captureScreenshot(): Promise<void> {
   }
 }
 
-// Back, forward and reload differ only in the endpoint and the failure message.
+// Back, forward and reload differ in the endpoint, the failure message, and that a reload keeps an unsubmitted address.
 async function navStep(step: 'back' | 'forward' | 'reload', failure: string): Promise<void> {
   if (!isConnected.value) return
   loading.value = true
@@ -139,7 +139,7 @@ async function navStep(step: 'back' | 'forward' | 'reload', failure: string): Pr
     const nav = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/${step}`, {
       session_id: props.sessionId || undefined
     })
-    if (nav.url) showPageUrl(nav.url as string)
+    if (nav.url) showPageUrl(nav.url as string, { reload: step === 'reload' })
     if (nav.title) pageTitle.value = nav.title as string
     if (nav.screenshot) screenshot.value = nav.screenshot as string
     applyViewport(nav)

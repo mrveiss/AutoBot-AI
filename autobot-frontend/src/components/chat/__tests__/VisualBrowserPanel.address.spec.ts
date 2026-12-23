@@ -1,7 +1,8 @@
 // Copyright 2025-2026 mrveiss
 // SPDX-License-Identifier: Apache-2.0
 //
-// VisualBrowserPanel address bar (#22142): Reload shows the page's URL, but never over one the user is typing.
+// VisualBrowserPanel address bar (#22142): page responses show the page's URL, never over one the user
+// is typing. An edit the user walked away from survives a reload only, and Escape drops it.
 import { describe, it, expect, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
@@ -28,12 +29,22 @@ async function render() {
   })
   await flushPromises()
   const input = wrapper.get<HTMLInputElement>('input.url-input')
-  const reload = async () => {
-    await wrapper.get(`button[aria-label="${en.chat.visualBrowser.reload}"]`).trigger('click')
+  const press = async (label: string) => {
+    await wrapper.get(`button[aria-label="${label}"]`).trigger('click')
     await flushPromises()
-    expect(wrapper.get('.page-title').text()).toBe('Page') // the reload really ran
+    expect(wrapper.get('.page-title').text()).toBe('Page') // the step really ran
   }
-  return { input, reload }
+  const walkAwayFrom = async (typed: string) => {
+    await input.trigger('focus')
+    await input.setValue(typed)
+    await input.trigger('blur')
+  }
+  return {
+    input,
+    walkAwayFrom,
+    reload: () => press(en.chat.visualBrowser.reload),
+    back: () => press(en.chat.visualBrowser.back)
+  }
 }
 
 describe('VisualBrowserPanel address bar', () => {
@@ -44,12 +55,17 @@ describe('VisualBrowserPanel address bar', () => {
   })
 
   it('keeps a typed address after the field lost focus', async () => {
-    const { input, reload } = await render()
-    await input.trigger('focus')
-    await input.setValue('half-typed.exa')
-    await input.trigger('blur')
+    const { input, walkAwayFrom, reload } = await render()
+    await walkAwayFrom('half-typed.exa')
     await reload()
     expect(input.element.value).toBe('half-typed.exa')
+  })
+
+  it('shows where Back went over an edit the user walked away from', async () => {
+    const { input, walkAwayFrom, back } = await render()
+    await walkAwayFrom('abc')
+    await back()
+    expect(input.element.value).toBe('https://page.example/')
   })
 
   it('leaves a focused field alone', async () => {
@@ -58,5 +74,14 @@ describe('VisualBrowserPanel address bar', () => {
     await input.trigger('focus')
     await reload()
     expect(input.element.value).toBe(before)
+  })
+
+  it('gives the field back to the page on Escape', async () => {
+    const { input, reload } = await render()
+    await reload()
+    await input.trigger('focus')
+    await input.setValue('abc')
+    await input.trigger('keydown', { key: 'Escape' })
+    expect(input.element.value).toBe('https://page.example/')
   })
 })
