@@ -57,6 +57,9 @@ fastapi==0.165.2
 # `==2.14.1` also matches the CPU index's `2.14.1+cpu` and CUDA builds' `2.14.1+cuNNN` local versions.
 torch==2.14.1
 torchvision==0.29.2
+# #23661: speaker separation (pyannote.audio). Pinned here so the image and every host install the same ones.
+torchaudio==2.11.1
+torchcodec==1.0.0
 
 # #20092: autobot_shared and the SLM both need it, and declared different floors.
 pydantic-settings>=2.16.4

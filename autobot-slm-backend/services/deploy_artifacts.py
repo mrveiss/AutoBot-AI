@@ -117,6 +117,16 @@ SYSTEMD_UNIT_DIR = Path(os.getenv("SLM_SYSTEMD_UNIT_DIR", "/etc/systemd/system")
 STAGED_PUBLISH_HELPER = "autobot-infrastructure/autobot-slm-frontend/templates/build-publish-slm-frontend.sh"
 
 
+def optional_media_install(base_dir: str) -> str:
+    """Shell appended to the backend's post-sync command: media libraries that never fail it (#23661)."""
+    filtered = "/tmp/requirements-filtered-media.txt"
+    return (
+        f" && {{ bash {base_dir}/code_source/scripts/build-filtered-requirements.sh requirements-media.txt "
+        f"{base_dir}/code_source > {filtered} && venv/bin/pip install -r {filtered} "
+        "|| echo 'WARNING: optional media libraries were not installed; the next update retries'; }"
+    )
+
+
 def staged_frontend_publish(base_dir: str, workdir: str, build_script: str = "") -> str:
     """The post-sync command of a frontend role: build and publish through the one staged helper (#15889).
 

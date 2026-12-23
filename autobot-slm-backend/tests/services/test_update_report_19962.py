@@ -125,3 +125,16 @@ def test_a_task_name_or_stage_carrying_a_secret_is_redacted(tmp_path):
         encoding="utf-8",
     )
     assert _SECRET not in json.dumps(build_update_report(log, None, []))
+
+
+def test_a_warning_that_did_not_fail_the_update_is_listed(tmp_path):
+    log = tmp_path / "update.log"
+    log.write_text(
+        "SELF-UPDATE RUN STARTED 2026-10-30T08:50:00+00:00\n"
+        "TASK [[PLAY 2] Backend | Warn that the media libraries are missing (#23661)] ****\n"
+        'ok: [node] => {\n    "msg": "WARNING: optional media libraries were not installed on node"\n}\n',
+        encoding="utf-8",
+    )
+    report = build_update_report(log, None, [])
+    assert report["warnings"] == ["WARNING: optional media libraries were not installed on node"]
+    assert report["failed_task"] is None

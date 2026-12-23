@@ -38,6 +38,11 @@ _EXPECTED_POST_SYNC = {
         "requirements.txt {b}/code_source > /tmp/requirements-filtered-slm.txt && "
         "PIP_USE_DEPRECATED=legacy-resolver PIP_DEFAULT_TIMEOUT=120 "
         "venv/bin/pip install -r /tmp/requirements-filtered-slm.txt && venv/bin/alembic upgrade head"
+        # #23661: optional media libraries, after the migrations and never failing the command
+        " && {{ bash {b}/code_source/scripts/build-filtered-requirements.sh requirements-media.txt "
+        "{b}/code_source > /tmp/requirements-filtered-media.txt && "
+        "venv/bin/pip install -r /tmp/requirements-filtered-media.txt "
+        "|| echo 'WARNING: optional media libraries were not installed; the next update retries'; }}"
     ),
     "ai-stack": (
         "cd {b}/autobot-ai-stack && "

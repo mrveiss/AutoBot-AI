@@ -55,8 +55,6 @@ COPY autobot-backend/requirements.txt /tmp/requirements.txt
 # Audio and speaker-separation libraries (#23661). torchaudio and torchcodec come from the CPU index with
 # torch: their PyPI builds expect CUDA libraries this image does not carry.
 COPY autobot-backend/requirements-media.txt /tmp/requirements-media.txt
-ARG TORCHAUDIO_VERSION=2.11.1
-ARG TORCHCODEC_VERSION=1.0.0
 RUN grep -v -E "(autobot.shared|^-r |^-c |^torch(vision)?([[:space:]=<>~!#]|$))" /tmp/requirements.txt \
         > /app/requirements-filtered.txt \
     && python3 -m pip install --no-cache-dir -c /app/constraints/shared.txt -r /app/requirements-root.txt \
@@ -66,8 +64,7 @@ RUN grep -v -E "(autobot.shared|^-r |^-c |^torch(vision)?([[:space:]=<>~!#]|$))"
     # loop still fails the build (a bare for-loop exits 0 even if every try failed).
     && for i in 1 2 3 4 5; do \
            python3 -m pip install --no-cache-dir --retries 5 --timeout 120 \
-               $(grep -E '^torch(vision)?==' /app/constraints/shared.txt) \
-               "torchaudio==${TORCHAUDIO_VERSION}" "torchcodec==${TORCHCODEC_VERSION}" \
+               $(grep -E '^torch(vision|audio|codec)?==' /app/constraints/shared.txt) \
                --index-url https://download.pytorch.org/whl/cpu \
            && break; \
            echo "torch install attempt $i failed (network/TLS); retrying in $((i*10))s..."; \

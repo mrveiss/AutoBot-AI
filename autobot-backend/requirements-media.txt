@@ -1,10 +1,10 @@
 # Optional media extra — enables the audio and video multimodal pipelines (#15035).
 #
-# Installed beside requirements.txt on every deployed backend (#23661): the Ansible role and the code-sync
-# updater (scripts/build-filtered-requirements.sh), the fleet update playbook, the bare-metal installer and
-# the Docker backend image. Kept in its own file because requirements-ci/ does not mirror these large
-# wheels for a suite that does not exercise them. About 175 MB of downloads beyond requirements.txt
-# (opencv-python 79 MB, llvmlite 60 MB, matplotlib 11 MB, torchcodec 10 MB). Needs ffmpeg and libsndfile.
+# Installed beside requirements.txt on every deployed backend (#23661), each time as a separate step that
+# warns and never fails the install: the Ansible role, the fleet update playbook, the component sync, the
+# role post-sync command and the bare-metal installer. The Docker image installs it with the rest. Kept in
+# its own file because requirements-ci/ does not mirror these large wheels for a suite that does not
+# exercise them. Needs ffmpeg and libsndfile. OpenCV (cv2) is opencv-python-headless in requirements.txt.
 #
 # For a development checkout: pip install -r requirements-media.txt
 #
@@ -27,15 +27,6 @@ librosa>=1.0.1
 # librosa pulls scipy in transitively, but this is a direct import, so it is declared
 # (no constraints file pins it; one version, declared once -- here).
 scipy
-
-# Same guarded block in voice.py (Whisper + Wav2Vec2), and the vision processor
-# multimodal_processor/processors/vision.py raises on its own flag too. Kept in
-# step with the other pinned sites (autobot-tts-worker/requirements.txt:3,
-# autobot-infrastructure/shared/docker/ai-stack/requirements-ai.txt:19).
-transformers>=5.26.0
-
-# Frame extraction for the video pipeline. Import name is cv2.
-opencv-python
 
 # Speaker separation in the transcriber: media/audio/diarization_service.py (#23661). Without it every
 # recording is transcribed as one speaker and is marked "separation unavailable". Install into the venv of

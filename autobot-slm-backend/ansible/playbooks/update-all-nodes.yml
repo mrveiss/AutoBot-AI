@@ -294,7 +294,11 @@
         [ -x "{{ autobot.base_dir }}/$c/venv/bin/pip" ] || continue;
         cd "{{ git_repo_root }}/$c" || continue;
         "{{ autobot.base_dir }}/$c/venv/bin/pip" install --dry-run --disable-pip-version-check --retries 0
-        -r requirements.txt $([ -f requirements-media.txt ] && echo "-r requirements-media.txt") 2>/dev/null
+        -r requirements.txt 2>/dev/null
+        | grep '^Would install' | sed -E 's/ autobot[_-]shared-[^ ]+//' | grep -v '^Would install$';
+        [ -f requirements-media.txt ] || continue;
+        "{{ autobot.base_dir }}/$c/venv/bin/pip" install --dry-run --disable-pip-version-check --retries 0
+        -r requirements-media.txt 2>/dev/null
         | grep '^Would install' | sed -E 's/ autobot[_-]shared-[^ ]+//' | grep -v '^Would install$';
         done
       register: python_tree_check
@@ -1106,7 +1110,6 @@
         cmd: >-
              {{ autobot.base_dir }}/autobot-backend/venv/bin/pip install
              -r {{ autobot.base_dir }}/autobot-backend/requirements.txt
-             -r {{ autobot.base_dir }}/autobot-backend/requirements-media.txt
              -c {{ autobot.base_dir }}/constraints/shared.txt
              --quiet --timeout 120
         # #15733: pip resolves a relative editable in a requirements file
@@ -1123,6 +1126,45 @@
         - "'backend' in group_names"
         - hostvars['localhost']['python_deps_changed'] | bool
       register: backend_pip_install
+      tags: [backend, deps]
+
+    # #23661: optional, so it never gates the update. It runs on every update, so a failed one is retried.
+    - name: "[PLAY 2] Backend | Optional media libraries (#23661)"
+      block:
+        - name: "[PLAY 2] Backend | Install media libraries (#23661)"
+          command:
+            cmd: >-
+                 {{ autobot.base_dir }}/autobot-backend/venv/bin/pip install
+                 -r {{ autobot.base_dir }}/autobot-backend/requirements-media.txt
+                 -c {{ autobot.base_dir }}/constraints/shared.txt
+                 --quiet --timeout 120
+            chdir: "{{ autobot.base_dir }}/autobot-backend"
+          become: true
+          become_user: autobot
+          environment:
+            PIP_DEFAULT_TIMEOUT: "120"
+          timeout: 600
+          register: backend_media_pip
+          changed_when: false
+          failed_when: false
+        - name: "[PLAY 2] Backend | Warn that the media libraries are missing (#23661)"
+          ansible.builtin.debug:
+            msg: >-
+              WARNING: optional media libraries were not installed on {{ inventory_hostname }}; the next
+              update retries. {{ backend_media_pip.stderr | default('') | truncate(300) }}
+          when: backend_media_pip.rc | default(1) != 0
+        - name: "[PLAY 2] Backend | Note the media result for the summary (#23661)"
+          ansible.builtin.set_fact:
+            media_install_warning: "{{ inventory_hostname }}: not installed, retried by the next update"
+          when: backend_media_pip.rc | default(1) != 0
+      rescue:
+        - name: "[PLAY 2] Backend | Media install did not finish (#23661)"
+          ansible.builtin.set_fact:
+            media_install_warning: "{{ inventory_hostname }}: did not finish, retried by the next update"
+        - name: "[PLAY 2] Backend | Warn that the media install did not finish (#23661)"
+          ansible.builtin.debug:
+            msg: "WARNING: optional media libraries: {{ media_install_warning }}"
+      when: "'backend' in group_names"
       tags: [backend, deps]
 
     # #12907/#12959: the credential-store reconciliation is owned by
@@ -2669,5 +2711,6 @@
           - "  SLM Admin:     https://{{ slm_host | default('(not-deployed)') }}/"
           - "  User Frontend: https://{{ frontend_host | default('(not-deployed)') }}/"
           - ""
+          - "  Media libraries: {{ groups['backend'] | default([]) | map('extract', hostvars, 'media_install_warning') | select('defined') | join(' | ') or 'no problem reported' }}"
           - "  Credential re-alignment: {{ internal_key_realign_lines | default([]) | join(' | ') or 'nothing pending' }}"
           - ""

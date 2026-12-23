@@ -68,18 +68,29 @@ def test_a_refusal_names_the_step_and_never_the_token(status, reason, caplog):
     assert token not in caplog.text
 
 
-def test_every_install_path_of_the_backend_includes_the_media_libraries(tmp_path):
-    """Speaker separation is absent on a standard install unless each path installs them (#23661)."""
+def test_every_install_path_adds_the_media_libraries_as_its_own_step(tmp_path):
+    """Separation is absent unless each path installs them, and a failure must not stop the update (#23661)."""
     root = Path(__file__).resolve().parents[3]
     script = root / "scripts" / "build-filtered-requirements.sh"
     manifest = root / "autobot-backend" / "requirements.txt"
     built = subprocess.run(
         ["bash", str(script), str(manifest), str(root), str(tmp_path)], capture_output=True, text=True, check=True
     )
-    assert f"-r {tmp_path}/autobot-backend/requirements-media.txt" in built.stdout.splitlines()
+    assert "requirements-media.txt" not in built.stdout, "the required install must not depend on the media one"
     for installer in (
         "autobot-slm-backend/ansible/playbooks/update-all-nodes.yml",
+        "autobot-slm-backend/ansible/roles/backend/tasks/main.yml",
+        "autobot-slm-backend/api/venv_reconcile.py",
+        "autobot-slm-backend/services/deploy_artifacts.py",
         "autobot-infrastructure/shared/scripts/install-bare-metal.sh",
         "docker/backend/Dockerfile",
     ):
-        assert "autobot-backend/requirements-media.txt" in (root / installer).read_text(encoding="utf-8"), installer
+        assert "requirements-media.txt" in (root / installer).read_text(encoding="utf-8"), installer
+
+
+def test_transformers_is_a_required_dependency_of_the_backend():
+    backend = Path(__file__).resolve().parents[2]
+    required = (backend / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    optional = (backend / "requirements-media.txt").read_text(encoding="utf-8").splitlines()
+    assert "transformers>=5.26.0" in required
+    assert not [line for line in optional if line.startswith("transformers")]
