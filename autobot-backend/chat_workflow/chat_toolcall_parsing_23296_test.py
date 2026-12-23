@@ -13,6 +13,7 @@ from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
 from chat_workflow.thought_markers import TOOL_CALL_MARK, split_reasoning_blocks
 from chat_workflow.tool_call_args import (
+    clean_reply_text,
     mark_tool_calls,
     parse_failure_step,
     parse_tool_args,
@@ -36,6 +37,12 @@ def test_a_malformed_call_with_a_name_is_still_reported():  # #23295
     assert report.failed == 1
 
 
+def test_a_call_with_reordered_attributes_is_still_reported_and_cleaned():  # #23295
+    text = """<TOOL_CALL params='{}' name="web_search">x</TOOL_CALL>"""
+    assert tool_call_parse_report(text).failed == 1
+    assert "TOOL_CALL" not in clean_reply_text(text)
+
+
 def test_the_prompt_example_parses_and_both_quote_kinds_are_accepted():  # #23294
     prompt = Path(__file__).parents[1] / "resources/prompts/chat/system_prompt.md"
     text = prompt.read_text(encoding="utf-8")
@@ -57,6 +64,11 @@ def test_a_fence_without_a_call_is_unchanged():  # #23174
     assert mark_tool_calls(text, TOOL_CALL_MARK) == text
 
 
+def test_a_call_between_two_code_blocks_leaves_both_blocks_intact():  # #23174
+    text = f"```\nls\n```\n{CALL}\n```\nout\n```"
+    assert mark_tool_calls(text, TOOL_CALL_MARK) == f"```\nls\n```\n{TOOL_CALL_MARK}\n```\nout\n```"
+
+
 def test_a_fence_with_a_call_and_code_keeps_the_code():  # #23174
     out = mark_tool_calls(f"```\nls\n{CALL}\n```", TOOL_CALL_MARK)
     assert "ls" in out and "TOOL_CALL" not in out
@@ -76,6 +88,7 @@ def test_visible_answer_is_empty_for_thought_only_replies():  # #23296
     assert visible_answer("[THOUGHT] I will ask the user first") == ""
     assert visible_answer("[THOUGHT]ask[/THOUGHT]") == ""
     assert visible_answer("") == ""
+    assert visible_answer("<think>ask the user</think>") == ""
     assert visible_answer("Where are you?") == "Where are you?"
 
 

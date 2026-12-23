@@ -246,6 +246,13 @@ def _drop_unmatched_fragments(text: str) -> str:
     return "".join(out)
 
 
+#: Every closed fence, matched in order, so one block's closer is never read as the next block's opener (#23174).
+_FENCED_BLOCK_RE = re.compile(
+    r"^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*\n(?P<body>.*?)^[ \t]*(?P=fence)[`~]*[ \t]*$", re.MULTILINE | re.DOTALL
+)
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+
+
 def mark_tool_calls(text: str, mark: str) -> str:
     """*text* with every complete tool call replaced by *mark* (#21880), and a fence left holding only calls dropped.
 
@@ -260,13 +267,16 @@ def mark_tool_calls(text: str, mark: str) -> str:
 
 def _drop_call_only_fences(text: str, mark: str) -> str:
     """*text* with each fence whose body is only *mark*s and blanks replaced by one *mark* (#23174)."""
-    empty_fence = re.compile(
-        rf"^[ \t]*(`{{3,}}|~{{3,}})[^\n]*\n(?:\s*{re.escape(mark)})+\s*^[ \t]*\1[`~]*[ \t]*$", re.MULTILINE
-    )
-    return empty_fence.sub(mark, text)
+
+    def _collapse(match: re.Match) -> str:
+        body = match.group("body")
+        return mark if mark in body and not body.replace(mark, "").strip() else match.group(0)
+
+    return _FENCED_BLOCK_RE.sub(_collapse, text)
 
 
 def visible_answer(text: str) -> str:
     """The part of a no-tool-call reply a user can read: no markup, no reasoning block, no call (#23296)."""
-    answer = split_reasoning_blocks(TOOL_CALL_PATTERN.sub("", clean_reply_text(text)))[1]
+    spoken = _THINK_BLOCK_RE.sub("", TOOL_CALL_PATTERN.sub("", clean_reply_text(text)))
+    answer = split_reasoning_blocks(spoken)[1]
     return drop_unclosed_reasoning(answer)

@@ -184,7 +184,7 @@ User: "Check disk space on frontend VM"
 
 User: "Find all Python files in backend directory"
 ```
-<TOOL_CALL name="execute_command" params='{"command":"grep -rl \"import os\" --include=\"*.py\" backend","host":"main"}'>Find Python files in backend that import os</TOOL_CALL>
+<TOOL_CALL name="execute_command" params='{"command":"find backend -name \"*.py\" -type f","host":"main"}'>Find Python files in backend</TOOL_CALL>
 ```
 
 Quoting rule: `params` is strict JSON, so escape every double quote inside a value as `\"`; never put a single quote around the value of `params` itself and another inside it.
