@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPBearer
 
+from api.files_admin_paths import _admin_roots, _validate_admin_path, _visible_entries
 from api.schemas_admin_files import AdminFileRootsResponse
 from api.schemas_system import (
     AdminFileListResponse,
@@ -40,7 +41,6 @@ from api.schemas_system import (
 )
 from auth_middleware import check_admin_permission, get_auth_middleware
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
-from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_http import require_contained_relative_path
 from autobot_shared.security.path_validator import (
@@ -48,7 +48,6 @@ from autobot_shared.security.path_validator import (
     SandboxPathError,
     resolve_within_sandbox,
 )
-from autobot_shared.ssot_config import config
 from constants.error_constants import (
     ERR_DIRECTORY_NOT_FOUND,
     ERR_FILE_NOT_FOUND,
@@ -1131,30 +1130,7 @@ async def get_file_stats(request: Request):
 # SLM Admin File Browser (Issue #984) ==========================================
 
 
-def _admin_roots() -> list[str]:
-    """Browse roots of the SLM admin file browser: the install base and the logs directory (#22149).
-
-    The system config directory is deliberately not a root (owner decision 2026-12-23): its env files
-    hold secrets, which are reached only through the secrets manager.
-    """
-    return [str(config.path.base_dir), str(resolve_logs_dir(config.path.logs_dir))]
-
-
 _ADMIN_MAX_READ_BYTES = 1 * 1024 * 1024  # 1 MB cap for inline reads
-
-
-def _validate_admin_path(path: str) -> Path:
-    """Resolve and validate an absolute path for the SLM admin file browser.
-
-    Restricts access to pre-approved base directories (Issue #984).
-    Uses shared path validator (#1721).
-    """
-    # #13579: was 403 "Path outside allowed directories" -- which both
-    # disagreed with the other call sites and told the caller exactly which
-    # boundary they had hit.
-    from autobot_shared.security.path_http import require_contained_path
-
-    return require_contained_path(path, allowed_roots=_admin_roots())
 
 
 def _entry_to_file_item(entry: Path) -> dict:
@@ -1207,8 +1183,7 @@ async def admin_list_directory(
     if not target.is_dir():
         raise HTTPException(status_code=400, detail="Path is not a directory")
     try:
-        entries = sorted(target.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower()))
-        return {"files": [_entry_to_file_item(e) for e in entries]}
+        return {"files": [_entry_to_file_item(e) for e in _visible_entries(target)]}
     except PermissionError:
         raise HTTPException(status_code=403, detail="Permission denied")
 

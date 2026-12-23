@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import api.files as files_api
+import api.files_admin_paths as files_admin_paths
 import auth_middleware as _stub_auth
 from middleware.service_auth_enforcement import is_path_exempt
 
@@ -38,7 +39,7 @@ def client(real_auth_middleware, monkeypatch, tmp_path):
         _extract_user_from_device_jwt=_no_token,
     )
     monkeypatch.setattr(real_auth_middleware, "get_auth_middleware", lambda: middleware)
-    monkeypatch.setattr(files_api, "_admin_roots", lambda: [str(tmp_path)])
+    monkeypatch.setattr(files_admin_paths, "_admin_roots", lambda: [str(tmp_path)])
     (tmp_path / "note.txt").write_text("hello", encoding="utf-8")
     app = FastAPI()
     app.include_router(files_api.router, prefix="/api/files")

@@ -1,0 +1,100 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The SLM admin file browser never lists, reads or downloads secret material (#23641)."""
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from api import files, files_admin_paths, files_admin_raw
+
+_SECRETS = (
+    ".env",
+    ".env.local",
+    "prod.env",
+    "server.key",
+    "server.pem",
+    "secrets.key",
+    "id_rsa",
+    "id_ed25519",
+    "credentials.json",
+    "credentials2.json",
+    "data/secrets/blob.bin",
+    "service-keys/main-backend.txt",
+)
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch):
+    allowed = tmp_path / "root"
+    allowed.mkdir()
+    monkeypatch.setattr(files_admin_paths, "_admin_roots", lambda: [str(allowed)])
+    return allowed
+
+
+@pytest.fixture
+def client():
+    app = FastAPI()
+    app.include_router(files.router, prefix="/files")
+    app.include_router(files_admin_raw.router, prefix="/files")
+    app.dependency_overrides[files.check_admin_permission] = lambda: True
+    app.dependency_overrides[files_admin_raw.check_admin_permission] = lambda: True
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def _write(root, relative):
+    target = root / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("value", encoding="utf-8")
+    return target
+
+
+def _listed(client, directory):
+    return [f["name"] for f in client.get("/files", params={"path": str(directory)}).json()["files"]]
+
+
+@pytest.mark.parametrize("relative", _SECRETS)
+@pytest.mark.parametrize("route", ["/files/read", "/files/raw"])
+def test_a_secret_file_is_refused(client, root, route, relative):
+    target = _write(root, relative)
+    assert client.get(route, params={"path": str(target)}).status_code == 400
+
+
+@pytest.mark.parametrize("relative", _SECRETS)
+def test_a_secret_entry_is_not_listed(client, root, relative):
+    target = _write(root, relative)
+    top = relative.split("/")[-2 if "/" in relative else -1]
+    parent = target.parent.parent if "/" in relative else target.parent
+    assert top not in _listed(client, parent)
+
+
+@pytest.mark.parametrize("directory", ["data/secrets", "service-keys"])
+def test_a_secret_directory_cannot_be_listed(client, root, directory):
+    (root / directory).mkdir(parents=True)
+    assert client.get("/files", params={"path": str(root / directory)}).status_code == 400
+
+
+@pytest.mark.parametrize("route", ["/files/read", "/files/raw"])
+def test_an_ordinary_file_is_still_served(client, root, route):
+    target = _write(root, "notes.txt")
+    assert client.get(route, params={"path": str(target)}).status_code == 200
+    assert _listed(client, root) == ["notes.txt"]
+
+
+@pytest.mark.parametrize(("link", "destination"), [("notes.txt", ".env"), (".env", "notes.txt")])
+def test_a_link_to_or_named_as_a_secret_is_refused(client, root, link, destination):
+    _write(root, destination)
+    (root / link).symlink_to(root / destination)
+    for route in ("/files/read", "/files/raw"):
+        assert client.get(route, params={"path": str(root / link)}).status_code == 400
+    assert link not in _listed(client, root)
+
+
+def test_a_root_with_a_secret_looking_name_still_serves_its_files(client, tmp_path, monkeypatch):
+    allowed = tmp_path / "secrets"
+    allowed.mkdir()
+    monkeypatch.setattr(files_admin_paths, "_admin_roots", lambda: [str(allowed)])
+    target = _write(allowed, "notes.txt")
+    assert client.get("/files/read", params={"path": str(target)}).status_code == 200

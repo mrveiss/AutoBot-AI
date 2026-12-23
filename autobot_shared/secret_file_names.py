@@ -22,7 +22,7 @@ SECRET_FILE_GLOBS: tuple[str, ...] = (
     "*.key", "*.pem", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx",
     "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
     ".env", ".env.*", "*.env", "*.env.*", ".netrc", ".pgpass", ".htpasswd",
-    ".npmrc", ".pypirc", "shadow", "gshadow",
+    ".npmrc", ".pypirc", "shadow", "gshadow", "credentials*.json",
     # Directories whose ordinary-looking files (``.kube/config``) hold credentials: a path check tests each part.
     ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker",
 )  # fmt: skip

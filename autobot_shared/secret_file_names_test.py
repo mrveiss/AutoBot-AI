@@ -13,7 +13,7 @@ from autobot_shared.secret_file_names import is_secret_file_name
         "credentials.json", "secrets.toml", "api-token.txt", "db_password.conf", "my.private.key.txt",
         "server.pem", "tls.key", "id_rsa", "id_ed25519.pub", ".env", ".env.local", "prod.env",
         ".netrc", "API_KEY.yaml", "apikeys.json", "service-account-key.json", "key.json", "keys.json",
-        "ssh_key", "gcp.service_account.key.json",
+        "ssh_key", "gcp.service_account.key.json", "credentials2.json",
     ],
 )  # fmt: skip
 def test_a_secret_shaped_name_is_matched(name: str) -> None:

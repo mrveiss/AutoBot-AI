@@ -10,7 +10,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from api import files, files_admin_raw
+from api import files, files_admin_paths, files_admin_raw
 from autobot_shared.ssot_config import config
 
 _SYSTEM_CONFIG_DIR = Path("/etc/autobot")
@@ -22,7 +22,7 @@ _SYSTEM_CONFIG_PATHS = (
 
 
 def test_no_root_contains_the_system_config_directory():
-    for root in files._admin_roots():
+    for root in files_admin_paths._admin_roots():
         assert not _SYSTEM_CONFIG_DIR.is_relative_to(root)
         assert not Path(root).is_relative_to(_SYSTEM_CONFIG_DIR)
 
@@ -40,17 +40,17 @@ def test_system_config_paths_are_refused(route, path):
 
 
 def test_roots_are_the_install_base_then_the_logs_directory():
-    roots = files._admin_roots()
+    roots = files_admin_paths._admin_roots()
     assert roots[0] == str(config.path.base_dir)
     assert len(roots) == 2
 
 
 @pytest.mark.asyncio
 async def test_roots_endpoint_serves_the_roots():
-    assert await files.admin_browse_roots(True) == {"roots": files._admin_roots()}
+    assert await files.admin_browse_roots(True) == {"roots": files_admin_paths._admin_roots()}
 
 
 def test_a_home_directory_is_not_browsable(tmp_path, monkeypatch):
-    monkeypatch.setattr(files, "_admin_roots", lambda: [str(tmp_path / "base")])
+    monkeypatch.setattr(files_admin_paths, "_admin_roots", lambda: [str(tmp_path / "base")])
     with pytest.raises(HTTPException):
-        files._validate_admin_path(str(tmp_path / "home" / "x"))
+        files_admin_paths._validate_admin_path(str(tmp_path / "home" / "x"))
