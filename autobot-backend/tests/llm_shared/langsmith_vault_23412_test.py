@@ -77,6 +77,19 @@ def test_a_removed_key_stops_tracing_instead_of_keeping_the_old_client(vault):
     assert observer._client is None and client_cls.call_count == 1
 
 
+def test_a_failed_rebuild_never_keeps_the_old_keys_client(vault):
+    first, third = MagicMock(), MagicMock()
+    client_cls = MagicMock(side_effect=[first, ValueError("boom"), third])
+    vault("key-one")
+    with patch.dict("sys.modules", {"langsmith": MagicMock(Client=client_cls)}):
+        observer = LangSmithObserver(LangSmithTracingConfig())
+        vault("key-two")
+        with pytest.raises(ValueError):
+            observer._refresh_client()
+        assert observer._client is None
+        assert observer._refresh_client() and observer._client is third
+
+
 def test_an_unavailable_vault_is_logged_once_not_on_every_request(caplog):
     """``api_key`` is read per request, so a vault outage must not log an error per call (#23412)."""
     reset_log_once(tracing_config.logger)

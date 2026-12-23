@@ -46,12 +46,13 @@ class LangSmithObserver:
             # Egress gap (#20144): langsmith builds a separate httpx sub-client for its v2 openapi APIs
             # (_get_langsmith_api*), which bypasses Session.send and so GuardedTracingSession. This
             # observer therefore only calls create_run/update_run; a test pins that set of calls.
+            # Drop the old client first: if the rebuild raises, the rotated-out key must not stay in use.
+            self._client, self._client_key = None, None
+            if key:
+                self._client = self._langsmith.Client(
+                    api_url=self._config.api_url, api_key=key, session=GuardedTracingSession()
+                )
             self._client_key = key
-            self._client = (
-                self._langsmith.Client(api_url=self._config.api_url, api_key=key, session=GuardedTracingSession())
-                if key
-                else None
-            )
         return self._client is not None
 
     async def on_request(self, request, metadata: dict) -> None:
