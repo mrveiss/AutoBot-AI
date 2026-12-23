@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, AsyncGenerator, Dict, FrozenSet, List
 
+from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
@@ -496,11 +497,10 @@ class IntelligentAgent:
         chat() + .content extraction (Phase 2D #3185).
         """
         system_prompt = self._build_llm_system_prompt(user_input)
-        response = await self.llm_interface.chat(
-            [{"role": "user", "content": system_prompt}],
-            temperature=0.3,
-            max_tokens=500,
-        )
+        messages = [{"role": "user", "content": system_prompt}]
+        response = await self.llm_interface.chat(messages, temperature=0.3, max_tokens=500)
+        if response_failed(response, what="goal analysis"):
+            raise RuntimeError("the AI analysis call failed")  # user-facing chunk; the detail is logged
         return response.content
 
     def _create_analysis_result_chunk(self, llm_response: str) -> ExecChunk:
