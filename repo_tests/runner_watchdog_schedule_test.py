@@ -13,6 +13,7 @@ import datetime
 import importlib.util
 import textwrap
 
+import pytest
 from repo_tests._paths import repo_root
 
 REPO_ROOT = repo_root()
@@ -46,7 +47,7 @@ def test_real_inventory_lists_the_live_runners_not_retired_ones():
     # Names come from `gh api .../actions/runners --jq '.runners[].name'` (#23075); the
     # runner-watchdog.sh divergence check keeps the file honest on the hosts. The retired
     # Little-Slave runners must not be pinned here again.
-    assert {"kali-1", "kali-2", "sidepiece-1"} <= names
+    assert {"pavadonis-1", "sidepiece-1"} <= names
     assert not {"Little-Slave", "Second-Little-Slave"} & names
 
 
@@ -185,3 +186,64 @@ def test_duplicate_runner_names_fail(tmp_path):
     )
     reached, problems = checker.audit(inventory_path=inventory, today=datetime.date(2026, 8, 30))
     assert any("duplicate" in p for p in problems)
+
+
+# --------------------------------------------------------------------------
+# Routed labels (#23650): a route to a label no inventory runner declares is red
+# --------------------------------------------------------------------------
+
+
+def _github_tree(tmp_path, workflow: str, action: str = ""):
+    (tmp_path / "workflows").mkdir()
+    (tmp_path / "workflows" / "w.yml").write_text(textwrap.dedent(workflow), encoding="utf-8")
+    if action:
+        (tmp_path / "actions" / "a").mkdir(parents=True)
+        (tmp_path / "actions" / "a" / "action.yml").write_text(textwrap.dedent(action), encoding="utf-8")
+    inventory = tmp_path / "inv.yaml"
+    inventory.write_text("runners:\n  - name: r\n    labels: [self-hosted, autobot-heavy]\n", encoding="utf-8")
+    return inventory
+
+
+def test_the_real_routes_name_only_declared_labels():
+    labels, problems = checker.audit_routes()
+    assert problems == []
+    assert labels >= 3  # self-hosted, autobot-heavy, autobot-light: the scan reached the real routes
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        "runs-on: [self-hosted, autobot-gone]",
+        "runs-on: autobot-gone",
+        "runs-on: {labels: [autobot-gone]}",
+        """runs-on: ${{ fromJSON('["self-hosted","autobot-gone"]') }}""",
+        """steps: [{run: 'route="\\"runner\\":[\\"self-hosted\\",\\"autobot-gone\\"]"'}]""",
+    ],
+)
+def test_a_route_to_an_undeclared_label_goes_red(tmp_path, job):
+    inventory = _github_tree(tmp_path, f"jobs:\n  j:\n    {job}\n")
+
+    _, problems = checker.audit_routes(inventory, tmp_path)
+
+    assert len(problems) == 1 and "'autobot-gone'" in problems[0]
+
+
+def test_a_composite_action_route_is_read_and_hosted_labels_are_ignored(tmp_path):
+    action = """\
+        runs:
+          steps:
+            - run: echo 'runner=["self-hosted","autobot-gone"]'
+        """
+    inventory = _github_tree(tmp_path, "jobs:\n  j:\n    runs-on: ubuntu-24.04\n", action)
+
+    labels, problems = checker.audit_routes(inventory, tmp_path)
+
+    assert labels == 2 and len(problems) == 1 and "action.yml" in problems[0]
+
+
+def test_a_scan_that_finds_no_route_fails(tmp_path):
+    inventory = _github_tree(tmp_path, "jobs:\n  j:\n    runs-on: ubuntu-latest\n")
+
+    _, problems = checker.audit_routes(inventory, tmp_path)
+
+    assert any("asserted nothing" in p for p in problems)

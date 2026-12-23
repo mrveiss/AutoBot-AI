@@ -98,7 +98,7 @@ A trusted run routes every job through one decision in `ci.yml` (`changes` → `
 
 Both outputs are `ubuntu-latest` on an untrusted run. A summary gate only queues once all its upstream jobs are done. When several landing stacks run at once, the oldest job queued for the heavy pool wins, so a finished stack's gates used to wait behind sibling stacks' shards.
 
-- **Dedicated runners:** the `autobot-light` label has 4 small runners of its own, so up to 4 gates run in parallel and each starts in seconds.
+- **Dedicated runners:** each host has 4 small `autobot-light` runners of its own, so up to 8 gates run in parallel and each starts in seconds.
 - **Fallback:** the heavy runners also carry `autobot-light`, so a gate still runs if the light runner is offline.
 - **Same provisioning as the heavy runners:** the light runners share the host tool cache, `jq` and `python3.14`, and the gates need all three (`setup-gh`, `setup-python`).
 - **The light runner must never carry `autobot-heavy`.** Shard memory budgets assume only heavy runners take shards.
@@ -108,19 +108,19 @@ Both outputs are `ubuntu-latest` on an untrusted run. A summary gate only queues
 
 The python-suite shards route one by one. The `route` step emits `shard_routes`, which python-shard's matrix attaches through `include`.
 
-- **Pool:** shards 1 to `HEAVY_RUNNER_CAPACITY` (a repository variable; 2 = what the host's memory holds at once) of a trusted run.
+- **Pool:** shards 1 to `HEAVY_RUNNER_CAPACITY` (a repository variable; 2 = what a host's memory holds at once) of a trusted run.
 - **Hosted:** every later shard runs on GitHub-hosted runners in parallel, so a stack's shards no longer serialise behind each other.
 - **A hosted shard:** maps Redis on the fixed port and passes `trusted: false`, so it never publishes the host venv cache.
 - **Unset or non-numeric:** every shard of a trusted run stays on the pool.
 - **Guard:** `repo_tests/ci_shard_overflow_23081_test.py` runs the route script itself.
 
-### Heavy runner tiers: `HEAVY_RUNNER_KALI_SHARDS` (#23081, #23210)
+### Heavy runner hosts and tiers (#23081, #23210)
 
-The `route` step in `ci.yml` splits a trusted run's python shards over three tiers. Two repository variables set it:
+There are two self-hosted hosts. Each runs 4 heavy runners (`autobot-heavy` and `autobot-light`) and 4 light runners (`autobot-light` only); the inventory lists them with their labels. Jobs are routed by capability label, never by host.
 
-- **`HEAVY_RUNNER_CAPACITY`:** shards 1 to CAPACITY stay on the pool runners; later shards go hosted. Unset or non-numeric means every shard stays on the pools.
-- **`HEAVY_RUNNER_KALI_SHARDS` (K):** shards 1 to K go to the `autobot-kali` label (the second self-hosted host, kali runners), shards K+1 to CAPACITY go to `autobot-heavy`. Unset or non-numeric means 0. K is clamped to the effective pool size, so it never exceeds the pooled shards.
-- Example: CAPACITY 4, K 2 gives 2 shards on the kali runners, 2 on the shared-host pool and the rest hosted.
+The `route` step in `ci.yml` splits a trusted run's python shards over two tiers, pool then hosted. `HEAVY_RUNNER_CAPACITY` sets the split: shards 1 to CAPACITY go to `autobot-heavy` (never more than the runners online), later shards go hosted. Unset or non-numeric means every shard goes to the pool.
+
+A workflow that routes to a self-hosted label no inventory runner declares fails `tools/lint/check_runner_watchdog_schedule.py --audit`.
 
 ## Stack test selection: `TEST_SELECTION_FULL_EVERY` (#23551)
 

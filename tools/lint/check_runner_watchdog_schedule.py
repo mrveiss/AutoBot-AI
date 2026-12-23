@@ -28,6 +28,9 @@ true for the host-side schedule to even be installable:
   (``scripts/systemd/runner-watchdog@.service`` /
   ``.timer``) exist and are tracked, so "install the watchdog" has something
   concrete to install rather than a description of what someone should write.
+- Every self-hosted label a workflow or composite action under ``.github/``
+  routes to is declared by some inventory runner's ``labels`` (#23650): a route
+  naming a retired host's label otherwise queues, or clamps to nothing, silently.
 - No inventory entry's ``verified`` date has gone stale past
   ``max_verified_age_days`` — the SSOT is only trustworthy if someone keeps
   re-confirming it against ``gh api repos/:owner/:repo/actions/runners``, and
@@ -86,6 +89,17 @@ TIMER_TEMPLATE_PATH = _REPO_ROOT / "scripts" / "systemd" / "runner-watchdog@.tim
 #: a target -- raise it if the fleet grows and this should track headcount.
 INVENTORY_FLOOR = 1
 
+GITHUB_DIR = _REPO_ROOT / ".github"
+
+#: ``runs-on`` prefixes of GitHub-hosted images: out of scope for the label check.
+_HOSTED_PREFIXES = ("ubuntu-", "windows-", "macos-")
+
+#: One list item that is a label, optionally quoted.
+_LABEL_RE = re.compile(r"""^["']?[A-Za-z0-9_.-]+["']?$""")
+
+#: A flow list naming ``self-hosted`` inside a string: ``fromJSON('[...]')`` or a JSON route built by a script.
+_ROUTE_LIST_RE = re.compile(r"\[([^\[\]]*\bself-hosted\b[^\[\]]*)\]")
+
 #: Read by check_code_quality_guard_reach.py --audit (registered in
 #: _GUARDED_CHECKERS there). This checker's real inputs are all UNDER
 #: tools/lint/** or repo_tests/** except the inventory itself and the
@@ -95,6 +109,8 @@ INVENTORY_FLOOR = 1
 #: change it exists to catch (#14550/#14551's shape).
 GUARD_INPUT_PATHS = (
     "scripts/runner-watchdog-inventory.yaml",
+    ".github/workflows/**",
+    ".github/actions/**",
     "scripts/systemd/runner-watchdog@.service",
     "scripts/systemd/runner-watchdog@.timer",
 )
@@ -259,6 +275,64 @@ def audit(
     return reached, problems
 
 
+def _labels_in(node: object) -> set[str]:
+    """Self-hosted labels named anywhere under a parsed workflow node."""
+    found: set[str] = set()
+    if isinstance(node, dict):
+        found |= _runs_on_labels(node.get("runs-on"))
+        for value in node.values():
+            found |= _labels_in(value)
+    elif isinstance(node, list):
+        if "self-hosted" in node:
+            found |= {str(item) for item in node}
+        for item in node:
+            found |= _labels_in(item)
+    elif isinstance(node, str):
+        for body in _ROUTE_LIST_RE.findall(node.replace('\\"', '"')):
+            parts = [part.strip() for part in body.split(",") if part.strip()]
+            if all(_LABEL_RE.match(part) for part in parts):  # not a shell `[ "$x" = "self-hosted" ]` test
+                found |= {part.strip("\"'") for part in parts}
+    return found
+
+
+def _runs_on_labels(runs_on: object) -> set[str]:
+    """Labels of a literal ``runs-on`` that is not GitHub-hosted. Expressions are read as strings."""
+    if isinstance(runs_on, dict):
+        runs_on = runs_on.get("labels")
+    values = runs_on if isinstance(runs_on, list) else [runs_on]
+    return {v for v in values if isinstance(v, str) and "${{" not in v and not v.startswith(_HOSTED_PREFIXES)}
+
+
+def routed_labels(github_dir: pathlib.Path = GITHUB_DIR) -> dict[str, list[str]]:
+    """``{label: files routing to it}`` over every workflow and composite action."""
+    files = [*github_dir.glob("workflows/*.y*ml"), *github_dir.glob("actions/**/action.y*ml")]
+    routed: dict[str, list[str]] = {}
+    for path in sorted(files):
+        for label in _labels_in(yaml.safe_load(path.read_text(encoding="utf-8"))):
+            routed.setdefault(label, []).append(_rel(path))
+    return routed
+
+
+def audit_routes(
+    inventory_path: pathlib.Path = INVENTORY_PATH, github_dir: pathlib.Path = GITHUB_DIR
+) -> tuple[int, list[str]]:
+    """Returns (distinct labels routed to, problems) for labels no inventory runner declares (#23650)."""
+    try:
+        runners = load_inventory(inventory_path).get("runners") or []
+        routed = routed_labels(github_dir)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        return 0, [f"could not check routed runner labels: {exc}"]
+    if not routed:
+        return 0, [f"no self-hosted route found under {_rel(github_dir)}: the label check asserted nothing."]
+    declared = {str(label).lower() for r in runners if isinstance(r, dict) for label in (r.get("labels") or [])}
+    return len(routed), [
+        f"label '{label}' is routed to by {', '.join(files)} but no runner in {_rel(inventory_path)} "
+        "declares it: register the runner and list it, or remove the route (#23650)."
+        for label, files in sorted(routed.items())
+        if label.lower() not in declared
+    ]
+
+
 def main(argv: list[str]) -> int:
     configure_logging(logger)
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -273,7 +347,9 @@ def main(argv: list[str]) -> int:
         parser.error("nothing to do — pass --audit")
 
     reached, problems = audit()
-    scope = f"{reached} runner(s) in the watchdog inventory"
+    labels, route_problems = audit_routes()
+    problems += route_problems
+    scope = f"{reached} runner(s) in the watchdog inventory and {labels} routed label(s)"
 
     if problems:
         logger.error("%s", "\n\n".join(problems))

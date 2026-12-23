@@ -115,9 +115,9 @@ env:
 jobs:
   # #22945: which self-hosted tiers have a runner ONLINE right now, asked BEFORE any job is placed on one. A tiny hosted job
   # of its own, because `changes` picks its own runner and the query cannot run on the runner it is deciding whether to
-  # use. An offline pool takes jobs and queues them for ever (the kali host, 2026-12-18: every trusted run held a queued
-  # provision-packages (kali) job), so `changes` runs on the pool only when one is online, and the `route` step routes a
-  # shard only to a tier with an online runner (kali -> pooled -> hosted).
+  # use. An offline pool takes jobs and queues them for ever (2026-12-18: every trusted run held a queued
+  # provision-packages job on an offline host), so `changes` runs on the pool only when one is online, and the `route`
+  # step routes a shard to the pool only while a pool runner is online (pooled -> hosted).
   # `/actions/runners` needs the repository's Administration: read permission, which neither GITHUB_TOKEN nor the push
   # PAT has (403 on every run after #23330). #23452: the query reads only AUTOBOT_RUNNER_READ_TOKEN, a dedicated
   # read-only secret the owner creates for this count and nothing else (least privilege; no fallback to a push token).
@@ -132,7 +132,6 @@ jobs:
     permissions:
       contents: read
     outputs:
-      kali_online: ${{ steps.live.outputs.kali_online }}
       pool_online: ${{ steps.live.outputs.pool_online }}
       light_online: ${{ steps.live.outputs.light_online }}
     steps:
@@ -152,7 +151,6 @@ jobs:
           # A nightly (#23643) routes hosted whatever the count and is passed no secret: nothing to query.
           HEAVY_ON: ${{ vars.HEAVY_RUNNER == 'on' && inputs.nightly != true }}
         run: |
-          kali=0
           heavy=0
           light=0
           why=""
@@ -162,7 +160,6 @@ jobs:
             source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
             if names=$(retry_gh api --paginate "repos/${REPO}/actions/runners?per_page=100" \
               --jq '.runners[] | select(.status == "online") | .labels[].name' 2>"${RUNNER_TEMP}/runners.err"); then
-              kali=$(printf '%s\n' "${names}" | grep -cx 'autobot-kali' || true)
               heavy=$(printf '%s\n' "${names}" | grep -cx 'autobot-heavy' || true)
               light=$(printf '%s\n' "${names}" | grep -cx 'autobot-light' || true)
             else
@@ -178,7 +175,6 @@ jobs:
               >> "$GITHUB_STEP_SUMMARY"
           fi
           {
-            echo "kali_online=${kali}"
             echo "pool_online=${heavy}"
             echo "light_online=${light}"
           } >> "$GITHUB_OUTPUT"
@@ -355,21 +351,14 @@ jobs:
             (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') &&
             ((steps.pr.outputs.is-pr == 'true' && steps.pr.outputs.author == github.repository_owner) ||
             (steps.pr.outputs.is-stack == 'true' && inputs.ours == 'true')) }}
-          # #23081, owner 2026-12-15: three tiers on a trusted run. Shards 1..HEAVY_RUNNER_KALI_SHARDS go to the kali
-          # runners on the second host (labels autobot-heavy + autobot-kali), the next shards up to
-          # HEAVY_RUNNER_CAPACITY to the shared-host pool, and the rest overflow to hosted runners in parallel.
-          # Recommended: KALI 2, CAPACITY 4 = 2 kali, 2 shared-host and 4 hosted shards. Unset or non-numeric
-          # CAPACITY = every shard on the pools; unset or non-numeric KALI = 0. KALI is clamped to the effective
-          # pool size (CAPACITY, itself at most SHARD_COUNT), so kali shards are never more than the pooled ones.
-          # An untrusted run is all hosted. SHARD_COUNT is held equal to python-shard's `shard:` list (the shard
-          # count) by ci_shard_overflow_23081_test.py.
+          # #23081: two tiers on a trusted run. Shards 1..HEAVY_RUNNER_CAPACITY go to the self-hosted pool and the rest
+          # overflow to hosted runners in parallel. Unset or non-numeric CAPACITY = every shard on the pool. An untrusted
+          # run is all hosted. SHARD_COUNT is held equal to python-shard's `shard:` list (the shard count) by
+          # ci_shard_overflow_23081_test.py.
           POOL_SHARDS: ${{ vars.HEAVY_RUNNER_CAPACITY }}
-          KALI_SHARDS: ${{ vars.HEAVY_RUNNER_KALI_SHARDS }}
-          # #22945: online runners per label (the `live` job). A tier with none gets no shards; its shards fall through
-          # kali -> pooled -> hosted. Non-numeric = 0 (hosted). The label autobot-heavy is on the kali runners too, so
-          # the shared-host count is POOL_ONLINE - KALI_ONLINE. The run-wide `runner` is the pool only while one
+          # #22945: online runners per label (the `live` job). The pool gets no more shards than it has online runners;
+          # the rest fall through to hosted. Non-numeric = 0 (hosted). The run-wide `runner` is the pool only while one
           # heavy-capable runner is online, and `gate_runner` only while an `autobot-light` runner is.
-          KALI_ONLINE: ${{ needs.live.outputs.kali_online }}
           POOL_ONLINE: ${{ needs.live.outputs.pool_online }}
           LIGHT_ONLINE: ${{ needs.live.outputs.light_online }}
           SHARD_COUNT: '8'
@@ -377,30 +366,16 @@ jobs:
           pool="${POOL_SHARDS}"
           case "${pool}" in ''|*[!0-9]*) pool="${SHARD_COUNT}" ;; esac
           [ "${pool}" -le "${SHARD_COUNT}" ] || pool="${SHARD_COUNT}"
-          kali="${KALI_SHARDS}"
-          case "${kali}" in ''|*[!0-9]*) kali=0 ;; esac
-          [ "${kali}" -le "${pool}" ] || kali="${pool}"
-          case "${KALI_ONLINE}" in ''|*[!0-9]*) KALI_ONLINE=0 ;; esac
           case "${POOL_ONLINE}" in ''|*[!0-9]*) POOL_ONLINE=0 ;; esac
           case "${LIGHT_ONLINE}" in ''|*[!0-9]*) LIGHT_ONLINE=0 ;; esac
-          shared=$(( POOL_ONLINE - KALI_ONLINE ))
-          [ "${shared}" -ge 0 ] || shared=0
-          [ "${kali}" -le "${KALI_ONLINE}" ] || kali="${KALI_ONLINE}"
-          pooled=$(( pool - kali ))
-          [ "${pooled}" -le "${shared}" ] || pooled="${shared}"
-          pool=$(( kali + pooled ))
-          kali_route="\"runner\":[\"self-hosted\",\"autobot-kali\"],\"pool\":true"
+          [ "${pool}" -le "${POOL_ONLINE}" ] || pool="${POOL_ONLINE}"
           pooled_route="\"runner\":[\"self-hosted\",\"autobot-heavy\"],\"pool\":true"
           hosted_route="\"runner\":\"ubuntu-latest\",\"pool\":false"
           routes=""
-          seen_kali=""
           seen_pooled=""
           seen_hosted=""
           for shard in $(seq 1 "${SHARD_COUNT}"); do
-            if [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${kali}" ]; then
-              route="${kali_route}"
-              seen_kali="{${kali_route}}"
-            elif [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${pool}" ]; then
+            if [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${pool}" ]; then
               route="${pooled_route}"
               seen_pooled="{${pooled_route}}"
             else
@@ -411,11 +386,11 @@ jobs:
           done
           echo "shard_routes=[${routes}]" >> "$GITHUB_OUTPUT"
           # One provision-packages per DISTINCT runner kind the shards use: each pool kind warms its own host's venv
-          # cache (the shared host and the kali host do not share one), the hosted one fetches the .debs a hosted
+          # cache (hosts do not share one), the hosted one fetches the .debs a hosted
           # shard installs offline (#18102). Each kind is recorded once in its own variable, so no ordering or
           # pattern matching is involved in the dedupe.
           provision=""
-          for kind in "${seen_pooled}" "${seen_kali}" "${seen_hosted}"; do
+          for kind in "${seen_pooled}" "${seen_hosted}"; do
             [ -z "${kind}" ] || provision="${provision:+${provision},}${kind}"
           done
           echo "provision_routes=[${provision}]" >> "$GITHUB_OUTPUT"
@@ -428,7 +403,7 @@ jobs:
           echo "runner=${runner}" >> "$GITHUB_OUTPUT"
           echo "gate_runner=${gate_runner}" >> "$GITHUB_OUTPUT"
           if [ "${HEAVY}" = "true" ]; then
-            echo "Heavy routing (#22945): online runners kali=${KALI_ONLINE} heavy-labelled=${POOL_ONLINE} light=${LIGHT_ONLINE}; shards kali=${kali} pooled=${pooled} hosted=$(( SHARD_COUNT - pool )); runner=${runner} gate_runner=${gate_runner}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            echo "Heavy routing (#22945): online runners heavy-labelled=${POOL_ONLINE} light=${LIGHT_ONLINE}; shards pooled=${pool} hosted=$(( SHARD_COUNT - pool )); runner=${runner} gate_runner=${gate_runner}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           fi
 
       # #16320: one of four python-suite shard lanes per pull request. Fails open to lane 0 on a non-numeric number.
@@ -728,9 +703,7 @@ jobs:
   # #18102: fetch the CI system packages ONCE per run, not once per shard (a slow mirror reddened random shards).
   # This job runs the setup action UNCHANGED, not a second copy of its apt retry logic, and warms the venv cache.
   provision-packages:
-    name: >-
-      provision-packages${{ matrix.pool &&
-      (contains(toJSON(matrix.runner), 'autobot-kali') && ' (kali)' || ' (pool)') || '' }}
+    name: provision-packages${{ matrix.pool && ' (pool)' || '' }}
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.run_python_suite == 'true' && (needs.changes.outputs.ready == 'true' || inputs.nightly == true) }}
     # #22912 / #23081: one entry per runner kind the shards route to. On the self-hosted host it builds the host
