@@ -12,6 +12,7 @@ Verifies that all Slack API operations properly handle:
 - Redis storage errors
 """
 
+from autobot_shared.fake_credentials import slack_bot_token
 import json
 from unittest.mock import AsyncMock, patch
 
@@ -30,7 +31,7 @@ def slack_config():
     return IntegrationConfig(
         name="slack",
         provider="slack",
-        token="xoxb-test-token",
+        token=slack_bot_token(),
         base_url="https://slack.com/api",
     )
 

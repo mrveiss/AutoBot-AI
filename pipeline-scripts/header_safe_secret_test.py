@@ -21,18 +21,17 @@ import http.client
 
 import ci_dispatch_watchdog as watchdog
 import pytest
+from autobot_shared.fake_credentials import github_token
 from header_safe_secret import HeaderUnsafeSecret, require_header_safe
 
 # Distinctive so a substring check cannot pass by accident, and shaped like the
 # real failure: a token with a stray character from a bad paste or a truncation.
 #
 # Fabricated, never issued, and shaped like a GitHub PAT on purpose -- a fixture
-# that did not look like the real thing would not exercise the header check. The
-# allowlist pragmas are what detect-secrets reads; without them the whole-tree
-# scan reports two Base64HighEntropyString findings that are not in the audited
-# baseline, and every PR carrying this file fails Secret Detection (#16444).
-LEAKY = "ghp_AaBbCcDd1234567890EeFfGg"  # pragma: allowlist secret
-GOOD = "ghp_0123456789abcdefghijklmnopqrstuvwx"  # pragma: allowlist secret
+# that did not look like the real thing would not exercise the header check. Both
+# are built at run time, so no scanner reads a token from this file (#23632).
+LEAKY = github_token(24)
+GOOD = github_token()
 
 MALFORMED = {
     "newline": f"{LEAKY}\nX-Injected: 1",

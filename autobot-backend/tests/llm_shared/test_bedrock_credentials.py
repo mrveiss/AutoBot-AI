@@ -5,8 +5,8 @@
 """
 Unit tests for AWS Bedrock credential validation (GH#9640, #20084).
 
-They exercise production's ``validate_credential_pair``. The key values are AWS's published
-``EXAMPLE`` placeholders and malformed variants of them: fake inputs, not credentials.
+They exercise production's ``validate_credential_pair``. The key values are built at run time by
+``autobot_shared.fake_credentials``, with malformed variants: fake inputs, not credentials.
 
 Tests cover:
 - Valid IAM user credentials (AKIA prefix)
@@ -17,14 +17,15 @@ Tests cover:
 - Security warnings for long-lived credentials
 """
 
+from autobot_shared.fake_credentials import aws_access_key_id, aws_secret_access_key
 import logging
 
 import pytest
 
 from llm_shared.providers.bedrock_credentials import validate_credential_pair
 
-_ACCESS_KEY = "AKIAIOSFODNN7EXAMPLE"
-_SECRET_KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+_ACCESS_KEY = aws_access_key_id()
+_SECRET_KEY = aws_secret_access_key()
 _LOGGER = "llm_shared.providers.bedrock_credentials"
 
 
@@ -40,7 +41,7 @@ class TestBedrockCredentialValidation:
     def test_valid_sts_temporary_credentials(self, caplog):
         """Valid STS temporary credentials (ASIA prefix) pass with an info message."""
         with caplog.at_level(logging.INFO, logger=_LOGGER):
-            validate_credential_pair("ASIAIOSFODNN7EXAMPLE", _SECRET_KEY)  # pragma: allowlist secret
+            validate_credential_pair(aws_access_key_id("ASIA"), _SECRET_KEY)
         assert any("STS temporary credentials" in record.message for record in caplog.records)
 
     @pytest.mark.parametrize(("access_key", "secret_key"), [(None, None), ("", "")])
@@ -53,12 +54,12 @@ class TestBedrockCredentialValidation:
     @pytest.mark.parametrize(
         "access_key",
         [
-            "ZKIAIOSFODNN7EXAMPLE",  # prefix is neither AKIA nor ASIA
-            "AKIAIOSFODNN7EX",  # too short
-            "AKIAiosfodnn7example",  # lowercase after the prefix
-            "akiaIOSFODNN7EXAMPLE",  # lowercase AKIA
-            "asiaIOSFODNN7EXAMPLE",  # lowercase ASIA
-            "AKIA-IOSFODNN7EXAMP",  # special character
+            aws_access_key_id("ZKIA"),  # prefix is neither AKIA nor ASIA
+            _ACCESS_KEY[:-5],  # too short
+            "AKIA" + _ACCESS_KEY[4:].lower(),  # lowercase after the prefix
+            aws_access_key_id("akia"),  # lowercase AKIA
+            aws_access_key_id("asia"),  # lowercase ASIA
+            aws_access_key_id("AKIA-")[:-2],  # special character
             12345,  # not a string: reachable through a vault row's json.loads
         ],
     )
@@ -69,9 +70,9 @@ class TestBedrockCredentialValidation:
     @pytest.mark.parametrize(
         "secret_key",
         [
-            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEX",  # too short
-            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEYEXTRA",  # too long
-            "wJalrXUtnFEMI/K7MDEN@/bPxRfiCYEXAMPLEKEY",  # 40 characters, @ is not base64
+            _SECRET_KEY[:-8],  # too short
+            _SECRET_KEY + "EXTRA",  # too long
+            _SECRET_KEY.replace("G/", "@/"),  # 40 characters, @ is not base64
         ],
     )
     def test_invalid_secret_key_is_refused_without_quoting_it(self, secret_key):

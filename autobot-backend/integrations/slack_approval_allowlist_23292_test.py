@@ -4,6 +4,7 @@
 # Author: mrveiss
 """#23292: a Slack thread verdict counts only from an allowed approver (fail closed)."""
 
+from autobot_shared.fake_credentials import slack_bot_token
 from unittest.mock import AsyncMock
 
 import pytest
@@ -15,7 +16,7 @@ from integrations.slack_integration import SlackNotificationIntegration
 @pytest.fixture
 def slack():
     return SlackNotificationIntegration(
-        IntegrationConfig(name="slack", provider="slack", token="xoxb-test-token", base_url="https://slack.com/api")
+        IntegrationConfig(name="slack", provider="slack", token=slack_bot_token(), base_url="https://slack.com/api")
     )
 
 

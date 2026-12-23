@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Elevation session tokens must never reach logs (#19082)."""
 
+from autobot_shared.fake_credentials import openai_api_key
 import logging
 from unittest.mock import AsyncMock, patch
 
@@ -75,7 +76,7 @@ def test_fingerprint_is_short_and_deterministic():
     assert len(fp) == 8 and fp == elevation._token_fingerprint("abc")
 
 
-_SECRET = "sk-ABCDEF1234567890ABCDEF12"  # pragma: allowlist secret
+_SECRET = openai_api_key(24)
 
 
 async def test_executed_command_secret_not_logged():

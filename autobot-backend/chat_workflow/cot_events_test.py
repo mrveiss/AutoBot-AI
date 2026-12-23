@@ -16,6 +16,7 @@ Tests verify:
 """
 
 # Import only the module under test (cot_events.py is pure Python with minimal deps)
+from autobot_shared.fake_credentials import jwt_token
 import importlib.util
 import sys
 from pathlib import Path
@@ -475,7 +476,7 @@ class TestSessionScopedPublishing:
 class TestQuantityNamesAreValueAware:
     """Only the template export unmasks a count; this caller masks it as it did on main (#17336)."""
 
-    _JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop"  # pragma: allowlist secret
+    _JWT = jwt_token()
 
     def test_a_real_number_under_a_credential_noun_is_still_masked(self):
         # origin/main masked max_tokens here (substring match); #17337 AC2: nothing leaves the masked set.

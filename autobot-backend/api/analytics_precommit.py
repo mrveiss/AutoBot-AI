@@ -31,6 +31,7 @@ from api.schemas_analytics import (
     PrecommitSummaryResponse,
 )
 from auth_middleware import check_admin_permission
+from autobot_shared.fake_credentials import openai_api_key
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.git_probe import run_git
 from autobot_shared.logging_manager import get_logger
@@ -746,7 +747,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 
 # Configuration
 password = "admin123"  # noqa: S105 — intentional demo credential for analyzer testing
-api_key = "sk-1234567890abcdef1234567890abcdef"  # noqa: S105 — intentional demo credential
+api_key = "__DEMO_API_KEY__"  # noqa: S105 — intentional demo credential
 
 def process_data(items):
     for item in items:
@@ -757,10 +758,9 @@ def process_data(items):
             pass  # Empty except block
 
     return 42  # Magic number
-
 def helper():
     pass
-"""
+""".replace("__DEMO_API_KEY__", openai_api_key())
     elif filepath.endswith(".js") or filepath.endswith(".ts"):
         return """
 const API_KEY = "secret-api-key-12345678901234";

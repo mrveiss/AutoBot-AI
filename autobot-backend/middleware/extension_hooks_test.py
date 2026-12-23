@@ -13,6 +13,7 @@ Tests verify:
 5. Built-in extensions (logging, secret masking)
 """
 
+from autobot_shared.fake_credentials import aws_access_key_id, openai_api_key
 import pytest
 
 from middleware.base import Extension, HookContext
@@ -671,7 +672,7 @@ class TestSecretMaskingExtension:
     def test_mask_api_key(self):
         """Should mask API keys."""
         ext = SecretMaskingExtension()
-        text = "API_KEY=sk-1234567890abcdefghijklmnopqrstuvwxyz123456"
+        text = f"API_KEY={openai_api_key(42)}"
         masked = ext.mask_secrets(text)
 
         # Should contain mask characters
@@ -690,7 +691,7 @@ class TestSecretMaskingExtension:
     def test_mask_aws_key(self):
         """Should mask AWS access keys."""
         ext = SecretMaskingExtension()
-        text = "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE"
+        text = f"AWS_ACCESS_KEY_ID={aws_access_key_id()}"
         masked = ext.mask_secrets(text)
 
         assert "****" in masked
@@ -726,7 +727,7 @@ class TestSecretMaskingExtension:
         ext = SecretMaskingExtension()
         ctx = HookContext()
         # Use a longer secret that matches the API key pattern (20+ chars)
-        secret = "sk-1234567890abcdefghijklmnopqrstuvwxyz123456"
+        secret = openai_api_key(42)
         ctx.set("response", f"Your API key is: api_key={secret}")
 
         result = await ext.on_before_response_send(ctx)
@@ -739,7 +740,7 @@ class TestSecretMaskingExtension:
     def test_get_statistics(self):
         """get_statistics() should return masking stats."""
         ext = SecretMaskingExtension()
-        ext.mask_secrets("api_key=sk-1234567890abcdefghijklmnop")
+        ext.mask_secrets(f"api_key={openai_api_key(26)}")
 
         stats = ext.get_statistics()
 
@@ -766,7 +767,7 @@ class TestExtensionIntegration:
         )
 
         ctx = HookContext(session_id="test", message="Hello")
-        ctx.set("response", "api_key=sk-1234567890abcdefghijklmnop")
+        ctx.set("response", f"api_key={openai_api_key(26)}")
 
         # Invoke hook
         results = await manager.invoke_hook(HookPoint.BEFORE_RESPONSE_SEND, ctx)

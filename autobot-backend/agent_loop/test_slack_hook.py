@@ -20,6 +20,7 @@ Covers:
   - SLACK_APPROVALS_CHANNEL falls back to SLACK_NOTIFICATIONS_CHANNEL
 """
 
+from autobot_shared.fake_credentials import slack_bot_token
 from contextlib import contextmanager
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -123,7 +124,7 @@ class TestGetSlackHookWithToken:
     """get_slack_hook() builds a _SlackHook when SLACK_BOT_TOKEN is present."""
 
     @contextmanager
-    def _slack_env(self, *, token: str = "xoxb-test-token", notifications: str = "", approvals: str = ""):
+    def _slack_env(self, *, token: str = slack_bot_token(), notifications: str = "", approvals: str = ""):
         """Patch the SSOT config values get_slack_hook reads and the integration
         classes _SlackHook builds.
 

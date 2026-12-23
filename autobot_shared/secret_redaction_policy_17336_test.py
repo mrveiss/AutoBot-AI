@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """One vocabulary, two named policies (#17336, #17337): nothing may leave the masked set."""
 
+from autobot_shared.fake_credentials import jwt_token
 import re
 from pathlib import Path
 
@@ -147,7 +148,7 @@ def test_the_quantity_rule_never_exempts_a_secret_looking_name(name: str, policy
 # Value-aware quantity exemption (#17336)
 # ---------------------------------------------------------------------------
 
-_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop"  # pragma: allowlist secret
+_JWT = jwt_token()
 
 
 @pytest.mark.parametrize("policy", list(MatchPolicy))

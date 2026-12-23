@@ -5,6 +5,7 @@
 The 'before' is pinned DATA (generated once from main c5279ee366's own code), so vocabulary drift cannot move it.
 """
 
+from autobot_shared.fake_credentials import jwt_token
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ _HERE = Path(__file__).parent
 _CORPUS = _HERE / "redaction_corpus_17336.txt"
 _BASE = _HERE / "redact_nested_base_masked_names_c5279ee366.txt"
 _PW = "Zq7" * 6  # pragma: allowlist secret
-_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop"  # pragma: allowlist secret
+_JWT = jwt_token()
 _VALUES = {
     "int": (4821, None),
     "digits": ("4821", None),

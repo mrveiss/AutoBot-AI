@@ -22,6 +22,7 @@ Covers:
  15. M6 redact_dict list recursion.
 """
 
+from autobot_shared.fake_credentials import openai_api_key
 import json
 import uuid
 from datetime import datetime, timezone
@@ -90,7 +91,7 @@ class TestLogToDict:
         assert d["replay_of_run_id"] is None
 
     def test_redact_pii_strips_sensitive_key(self):
-        log = _make_log(inputs_snapshot={"title": "task", "agent_api_key": "sk-secret1234567890abcdef"})
+        log = _make_log(inputs_snapshot={"title": "task", "agent_api_key": openai_api_key(22)})
         # Provide a minimal redact_dict / redact_string stub so the test does
         # not require llm_shared (which pulls in PyTorch at import time).
         import sys
@@ -544,7 +545,7 @@ class TestRedactDictListRecursion:
         redact_dict = _load_redact_dict()
         data = {
             "messages": [
-                {"role": "user", "api_key": "sk-secret12345678901234567890abcdef"},
+                {"role": "user", "api_key": openai_api_key()},
                 {"role": "assistant", "content": "hello"},
             ]
         }
@@ -552,7 +553,7 @@ class TestRedactDictListRecursion:
         msgs = result["messages"]
         assert isinstance(msgs, list)
         # api_key inside a list dict must be redacted
-        assert msgs[0]["api_key"] != "sk-secret12345678901234567890abcdef"
+        assert msgs[0]["api_key"] != openai_api_key()
         # Safe field untouched
         assert msgs[1]["content"] == "hello"
 

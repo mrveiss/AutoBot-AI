@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Tests for credential redaction (GH#9037)."""
 
+from autobot_shared.fake_credentials import jwt_token, openai_api_key
 from pathlib import Path
 
 import pytest
@@ -27,12 +28,13 @@ def test_redact_api_key():
 
 def test_redact_string():
     """Test string redaction for embedded API keys."""
-    text = "Using API key sk-1234567890abcdefghij for requests"
+    key = openai_api_key(20)
+    text = f"Using API key {key} for requests"
     redacted = redact_string(text)
-    assert "sk-1234567890abcdefghij" not in redacted
+    assert key not in redacted
     assert "Using API key" in redacted
     # #18205: neither end of the key is revealed.
-    assert "sk-1" not in redacted and "ghij" not in redacted
+    assert key[:4] not in redacted and key[-4:] not in redacted
     assert REDACTED_PLACEHOLDER in redacted
 
 
@@ -222,7 +224,7 @@ def test_redact_dict_still_masks_a_count_of_a_credential_noun() -> None:
 
 _SECRET = "sk-" + "Zq7" * 8  # pragma: allowlist secret
 _CORPUS = Path(__file__).resolve().parents[3] / "autobot_shared" / "redaction_corpus_17336.txt"
-_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop"  # pragma: allowlist secret
+_JWT = jwt_token()
 
 
 def test_a_credential_string_is_masked_with_the_fixed_width_placeholder_not_a_fragment() -> None:
