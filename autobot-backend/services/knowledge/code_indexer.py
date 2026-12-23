@@ -1027,18 +1027,17 @@ class CodeIndexer:
     def _load_cache(self) -> dict[str, str]:
         """Load the per-file content-hash cache, discarding it on a version bump.
 
-        #13508: a content hash answers "did this file change", never "did the
-        thing that reads it change". Without this gate, bumping
-        ``EXTRACTOR_VERSION`` would leave every unchanged file skipped and the
-        graph permanently built by the old extractor.
+        #13508: bumping ``EXTRACTOR_VERSION`` must re-extract unchanged files too.
         """
-        if not self._cache_file.exists():
-            return {}
-        try:
-            cached = json.loads(self._cache_file.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
-        if not isinstance(cached, dict):
+        reason = "missing"
+        if self._cache_file.exists():
+            try:
+                cached = json.loads(self._cache_file.read_text(encoding="utf-8"))
+                reason = "" if isinstance(cached, dict) else "malformed"
+            except Exception as exc:
+                reason = "unreadable" if isinstance(exc, OSError) else "malformed"
+        if reason:
+            logger.warning("code_indexer: hash cache %s, source %s: embedding every file", reason, self._source_id)
             return {}
         written_by = cached.pop(_CACHE_VERSION_KEY, None)
         if written_by != self._cache_version:

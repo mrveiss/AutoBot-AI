@@ -6,7 +6,7 @@
 
 import asyncio
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -572,3 +572,23 @@ async def test_known_ids_seeded_across_reindex_runs(tmp_path) -> None:
     callers = await find_callers(collection, target_id=_n("helpers.helper"), source_id=SOURCE)
     caller_ids = {edge["caller_id"] for edge in callers}
     assert _n("service_c.run_c") in caller_ids
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [(None, "missing"), ("directory", "unreadable"), (b"{not json", "malformed"), (b"[1]", "malformed")],
+)
+def test_a_discarded_hash_cache_is_logged_with_source_and_reason(tmp_path, content, reason) -> None:
+    """#23514 AC3: the next run embeds every file, so the log has to say why."""
+    cache_file = tmp_path / "cache.json"
+    if content == "directory":
+        cache_file.mkdir()  # exists, and reading it raises OSError
+    elif content is not None:
+        cache_file.write_bytes(content)
+
+    with patch("services.knowledge.code_indexer.logger") as log:
+        indexer = CodeIndexer(collection=MagicMock(), embed_model=MagicMock(), source_id=SOURCE, cache_file=cache_file)
+
+    assert indexer._hash_cache == {}
+    log.warning.assert_called_once()
+    assert log.warning.call_args.args[1:] == (reason, SOURCE)
