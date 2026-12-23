@@ -15,6 +15,7 @@ which would change the very state under measurement.
 
 from __future__ import annotations
 
+import contextlib
 import gc
 import json
 import os
@@ -114,8 +115,10 @@ def _describe_and_exit(scope_conftests: list[str], out: Path) -> None:
     except BaseException:  # noqa: B036 - reported through stderr and the exit status
         traceback.print_exc()
     finally:
-        sys.stderr.flush()
-        os._exit(status)
+        try:
+            sys.stderr.flush()
+        finally:
+            os._exit(status)  # a failed flush must not let the child carry on as the parent
 
 
 def _fork_table(scope_conftests: list[str], out: Path) -> int:
@@ -126,6 +129,14 @@ def _fork_table(scope_conftests: list[str], out: Path) -> int:
     if pid == 0:
         _describe_and_exit(scope_conftests, out)
     return pid
+
+
+def _kill_and_reap(running: deque[tuple[int, list[str]]]) -> None:
+    """Kill and wait every fork still running: each one holds the captured pipes until it is gone."""
+    for pid, _scope in running:
+        with contextlib.suppress(ProcessLookupError, ChildProcessError):  # already reaped
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
 
 
 def _forked_tables(scopes: list[list[str]], outdir: Path) -> list[dict[str, dict[str, Any]]]:
@@ -139,12 +150,15 @@ def _forked_tables(scopes: list[list[str]], outdir: Path) -> list[dict[str, dict
         if code != 0:
             raise RuntimeError(f"stub table fork failed ({code}) for scope {scope}")
 
-    for scope, out in zip(scopes, outs, strict=True):
-        if len(running) == _FORKS:
+    try:
+        for scope, out in zip(scopes, outs, strict=True):
+            if len(running) == _FORKS:
+                reap()
+            running.append((_fork_table(scope, out), scope))
+        while running:
             reap()
-        running.append((_fork_table(scope, out), scope))
-    while running:
-        reap()
+    finally:
+        _kill_and_reap(running)
     return [json.loads(out.read_text(encoding="utf-8")) for out in outs]
 
 
