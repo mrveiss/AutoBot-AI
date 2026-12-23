@@ -55,8 +55,6 @@ def _provider(name, *, external=False, text=None):
     type(provider).provider_name = name
     provider.is_available.return_value = True
     provider.is_external = external
-    provider.external_when_local_unavailable = False
-    provider.is_default_local = not external
 
     async def said(path, language=None):
         return [TranscriptSegment(text or f"words in {language}", 0.0, 0.0, 0.9)]
@@ -72,6 +70,7 @@ def _registry(*codes, external=None):
     for code in codes:
         if external is not None:
             registry.register(code, external, priority=10)
+            registry.declare_opt_in(external, lambda: True)
         registry.register(code, local, priority=1)
     return registry, local
 

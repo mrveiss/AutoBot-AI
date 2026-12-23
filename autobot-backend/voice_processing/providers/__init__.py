@@ -13,9 +13,8 @@ import asyncio
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Dict, Iterator, List, Optional
+from typing import Callable, Dict, Iterator, List, Optional
 
-from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError
 
@@ -55,16 +54,9 @@ class SpeechProvider(ABC):
             List of transcript segments with timing
         """
 
-    #: True when the audio leaves this host (cloud ASR, Tilde, recognize_google). The
-    #: fallback loop never hands audio to a second external provider by default.
+    #: True when the audio leaves this host (cloud ASR, Tilde, recognize_google). Such a provider is
+    #: in a chain only while the user has chosen it (:meth:`SpeechProviderRegistry.declare_opt_in`).
     is_external: bool = False
-
-    #: True for the one owner-decided fallthrough (#17781 AC3): the provider may take
-    #: over, even though external, once the local default (Whisper) was UNAVAILABLE.
-    external_when_local_unavailable: bool = False
-
-    #: True for the local default whose UNAVAILABILITY unlocks that exception (Whisper).
-    is_default_local: bool = False
 
     def is_available(self) -> bool:
         """Whether the provider can transcribe right now (default: yes).
@@ -94,31 +86,8 @@ _NEVER_FALL_THROUGH = (ModelIntegrityError, TypeError, AttributeError, NameError
 
 _RAN, _UNAVAILABLE, _RAISED = "ran", "unavailable", "raised"
 
-
-def _may_fall_through(
-    candidate: SpeechProvider,
-    local_unavailable: bool,
-    local_failed: bool = False,
-    primary: bool = False,
-    external_attempted: bool = False,
-) -> bool:
-    """Whether a later *candidate* may receive audio after an earlier provider could not run.
-
-    *primary*: the candidate is the language's declared primary external provider; it may take
-    over once a local engine of that chain was unavailable or raised (*local_failed*).
-    Both exceptions apply only while no external provider has been ATTEMPTED in this chain
-    (*external_attempted*): audio that already reached one third party never reaches a second
-    without ``AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH``.
-    """
-    if not candidate.is_external:
-        return True
-    if env("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH"):
-        return True
-    if external_attempted:
-        return False
-    if primary and local_failed:
-        return True
-    return candidate.external_when_local_unavailable and local_unavailable
+#: Added to "no provider could transcribe" when no external provider was in the chain.
+CHOOSE_CLOUD_HINT = "No cloud provider is selected; one can be chosen in the transcriber settings."
 
 
 class ProviderFailed(RuntimeError):
@@ -154,10 +123,11 @@ def failures_as_provider_failed(name: str) -> Iterator[None]:
 class TranscriptionUnavailableError(RuntimeError):
     """No provider produced a transcript and at least one could not run or raised."""
 
-    def __init__(self, language: str, reasons: List[str]):
+    def __init__(self, language: str, reasons: List[str], hint: str = ""):
         self.language = language
         self.reasons = list(reasons)
-        super().__init__(f"No speech provider could transcribe language {language!r}: " + "; ".join(self.reasons))
+        message = f"No speech provider could transcribe language {language!r}: " + "; ".join(self.reasons)
+        super().__init__(f"{message}. {hint}" if hint else message)
 
 
 @dataclass
@@ -175,10 +145,8 @@ class ExternalSession:
     provider: Optional[SpeechProvider] = None
 
     def refuses(self, candidate: SpeechProvider) -> bool:
-        """True for a second external provider, unless external fallthrough is switched on."""
-        if not candidate.is_external or self.provider is None or candidate is self.provider:
-            return False
-        return not env("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH")
+        """True for a second external provider: one recording reaches one third party at most."""
+        return candidate.is_external and self.provider is not None and candidate is not self.provider
 
     def note(self, candidate: SpeechProvider, status: str) -> None:
         if candidate.is_external and status != _UNAVAILABLE:
@@ -196,27 +164,38 @@ class SpeechProviderRegistry:
     def __init__(self):
         """Initialize empty provider registry."""
         self._providers: Dict[str, List[SpeechProvider]] = {}
-        self._primary_external: Dict[str, SpeechProvider] = {}
+        self._opt_in: Dict[SpeechProvider, Callable[[], bool]] = {}
         self.defaults_registered = False
 
     @contextmanager
     def all_or_nothing(self) -> Iterator[None]:
         """Undo every registration of the block if it raises, so a retry registers each provider once (#23504)."""
         providers = {language: list(chain) for language, chain in self._providers.items()}
-        primary = dict(self._primary_external)
+        opt_in = dict(self._opt_in)
         try:
             yield
         except BaseException:
-            self._providers, self._primary_external = providers, primary
+            self._providers, self._opt_in = providers, opt_in
             raise
 
-    def declare_primary_external(self, language: str, provider: SpeechProvider) -> None:
-        """Declare *provider* the primary external provider of *language* (owner decision, #17778).
+    def declare_opt_in(self, provider: SpeechProvider, chosen: Callable[[], bool]) -> None:
+        """Say how to tell whether the user has chosen an external *provider* (#18233).
 
-        It alone may receive audio after the language's local engine is unavailable or raised,
-        without ``AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH``. Declared once, beside the chain's registration.
+        Asked at each call, so a choice made after startup takes effect in this process without a restart.
+        An external provider with no such declaration is never in a chain.
         """
-        self._primary_external[language] = provider
+        self._opt_in[provider] = chosen
+
+    def _chain(self, language: str) -> List[tuple]:
+        """The registered ``(provider, priority)`` pairs that may be used now.
+
+        Owner ruling of 2026-10-30/31: audio reaches an external provider only when the user chose it.
+        """
+        return [
+            (p, priority)
+            for p, priority in self._providers.get(language, [])
+            if not p.is_external or (p in self._opt_in and self._opt_in[p]())
+        ]
 
     def register(self, language: str, provider: SpeechProvider, priority: int = 0):
         """Register a provider for a language.
@@ -250,7 +229,7 @@ class SpeechProviderRegistry:
         Returns:
             Provider instance or None if no provider registered
         """
-        providers = self._providers.get(language)
+        providers = self._chain(language)
         if not providers:
             logger.warning(f"No provider registered for language: {language}")
             return None
@@ -269,45 +248,35 @@ class SpeechProviderRegistry:
         Returns:
             List of provider instances (highest priority first)
         """
-        providers = self._providers.get(language, [])
-        return [p for p, _ in providers]
+        return [p for p, _ in self._chain(language)]
 
     async def transcribe_with_fallback(
         self, audio_path: str, language: str, session: Optional[ExternalSession] = None
     ) -> ProviderTranscription:
-        """Transcribe with the first provider that RUNS for *language* (Issues #17778, #17781).
+        """Transcribe with the first provider that RUNS for *language* (#17778, #17781, #18233).
 
-        Fall through ONLY when a provider is unavailable or raised; the first provider
-        that ran ends the chain, an empty result (no speech) included, so the same audio
-        is never replayed to another party. Beyond that, audio is never handed to a
-        non-selected EXTERNAL provider unless ``AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH`` is
-        on. A failed selected cloud therefore goes to local providers (Whisper) and
-        stops. The one owner-decided exception is Generic when Whisper is UNAVAILABLE
-        (:attr:`SpeechProvider.external_when_local_unavailable`, #17781 AC3), and a language's
-        declared primary external provider (:meth:`declare_primary_external`, Latvian -> Tilde)
-        once its local engine failed.
+        Fall through ONLY when a provider is unavailable or raised; the first provider that ran ends
+        the chain, an empty result (no speech) included, so the same audio is never replayed. The chain
+        holds local providers and at most the external one the user chose, so a failed chosen provider
+        falls back to local engines, and audio never reaches a second third party.
 
-        Returns ``ProviderTranscription(provider, segments)``; ``provider`` is the one
-        that ran (segments may be empty: a genuine empty transcript).
+        Returns ``ProviderTranscription(provider, segments)``; ``provider`` is the one that ran
+        (segments may be empty: a genuine empty transcript).
 
         Raises:
             ValueError: no provider is registered for *language*.
             TranscriptionUnavailableError: nothing ran; carries every reason.
-            ModelIntegrityError, TypeError, AttributeError, NameError: propagated at
-                once, never disguised as a provider failure.
+            ModelIntegrityError, TypeError, AttributeError, NameError: propagated at once,
+                never disguised as a provider failure.
         """
-        providers = self.get_all_providers(language)
-        if not providers:
+        if not self._providers.get(language):
             raise ValueError(f"No speech provider available for language: {language}")
+        providers = self.get_all_providers(language)
         reasons: List[str] = []
-        local_unavailable = local_failed = external_attempted = False
-        primary = self._primary_external.get(language)
-        for index, provider in enumerate(providers):
-            pinned = session is not None and session.provider is provider
-            refused = index and not _may_fall_through(
-                provider, local_unavailable, local_failed, provider is primary, external_attempted
-            )
-            if not pinned and (refused or (session is not None and session.refuses(provider))):
+        external_attempted = False
+        for provider in providers:
+            second = external_attempted or (session is not None and session.refuses(provider))
+            if provider.is_external and second:
                 reasons.append(f"{provider.provider_name}: external fallthrough refused")
                 continue
             status, segments = await self._attempt(provider, audio_path, language, reasons)
@@ -315,10 +284,9 @@ class SpeechProviderRegistry:
                 session.note(provider, status)
             if status == _RAN:
                 return ProviderTranscription(provider, segments)
-            local_unavailable = local_unavailable or (status == _UNAVAILABLE and provider.is_default_local)
-            local_failed = local_failed or not provider.is_external
-            external_attempted = external_attempted or (provider.is_external and status != _UNAVAILABLE)
-        raise TranscriptionUnavailableError(language, reasons)
+            external_attempted = external_attempted or provider.is_external
+        hint = "" if any(p.is_external for p in providers) else CHOOSE_CLOUD_HINT
+        raise TranscriptionUnavailableError(language, reasons or ["no local speech engine for this language"], hint)
 
     async def transcribe_local(self, audio_path: str, language: str) -> ProviderTranscription:
         """Transcribe on this host only: audio of undecided language never leaves it (#23663)."""
@@ -351,9 +319,8 @@ class SpeechProviderRegistry:
         except Exception as exc:
             logger.warning("Provider %s failed for %r: %s", name, language, exc, exc_info=True)
             reasons.append(f"{name}: {type(exc).__name__}")
-            # Only a typed dependency failure (ProviderUnavailable) of a LOCAL provider is unavailability in this
-            # request. Any other error, an inference failure included, stays _RAISED: it must not unlock an
-            # external provider, because audio stays on the host.
+            # A typed dependency failure of a LOCAL provider is unavailability; anything else, an external
+            # provider's included, counts as an attempt that may have carried the audio.
             gone = isinstance(exc, ProviderUnavailable) and not provider.is_external
             return (_UNAVAILABLE if gone else _RAISED), []
 

@@ -83,8 +83,6 @@ def _word_segments(result: WhisperTranscription, language: str) -> List[Transcri
 class WhisperProvider(SpeechProvider):
     """Speech provider backed by the local pinned Whisper pipeline."""
 
-    is_default_local = True
-
     def __init__(self, *, word_times: bool = False) -> None:
         self._word_times = word_times
 

@@ -55,8 +55,6 @@ def _provider(name, *, external=False, **kwargs):
     type(provider).provider_name = name
     provider.is_available.return_value = True
     provider.is_external = external
-    provider.external_when_local_unavailable = False
-    provider.is_default_local = not external
     provider.transcribe = AsyncMock(**kwargs)
     return provider
 
@@ -107,6 +105,8 @@ async def test_one_recording_reaches_at_most_one_external_provider(tmp_path):
         async def transcribe(self, reg, path, turn, session):
             return await reg.transcribe_with_fallback(path, "en" if turn.start_time < 2 else "xx", session)
 
+    for chosen in (first, second):
+        registry.declare_opt_in(chosen, lambda: True)
     draft = await draft_per_turn(registry, _tone(tmp_path / "a.wav", 4), separation, Route("en", "en"))
     second.transcribe.assert_not_called()
     assert [s.text for s in draft.segments] == ["one", "here"]

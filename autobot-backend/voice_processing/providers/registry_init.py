@@ -21,6 +21,8 @@ logger = get_logger(__name__)
 
 #: Above Generic (0), below every cloud provider (15/20) and LATE (10).
 WHISPER_PRIORITY = 5
+#: Above every local engine; in a chain only while selected.
+CLOUD_PRIORITY = 20
 
 
 def initialize_providers():
@@ -28,7 +30,7 @@ def initialize_providers():
 
     Priority system:
     - Higher priority = tried first
-    - Cloud providers (priority 20) override local when selected + configured
+    - An external provider is used only while the user has chosen it (#18233)
     - LATE (priority 10) > Tilde (priority 5) for Latvian
     - Local pinned Whisper (priority 5) is the default for the Generic languages
     - Generic provider is fallback for all languages (priority 0)
@@ -56,12 +58,16 @@ def initialize_providers():
     logger.info("Speech providers initialized: cloud (if configured), LATE (lv), Tilde (lv), Generic (...)")
 
 
+def _is_selected(provider_id: str):
+    from voice_processing.providers.selection import get_active_asr_provider_id
+
+    return lambda: get_active_asr_provider_id() == provider_id
+
+
 def _register_cloud(registry) -> None:
     # ── Cloud providers (Issue #10147) ────────────────────────────────────────
     # Import selection module to discover which provider (if any) is active.
-    from voice_processing.providers.selection import _PROVIDER_MAP, get_active_asr_provider_id
-
-    active_cloud_id = get_active_asr_provider_id()
+    from voice_processing.providers.selection import _PROVIDER_MAP
 
     for provider_id, provider_cls in _PROVIDER_MAP.items():
         try:
@@ -72,15 +78,14 @@ def _register_cloud(registry) -> None:
                     provider_id,
                 )
                 continue
-            # Selected provider gets highest priority so get_provider() returns it first
-            priority = 20 if provider_id == active_cloud_id else 15
             for lang in instance.supported_languages:
-                registry.register(lang, instance, priority=priority)
+                registry.register(lang, instance, priority=CLOUD_PRIORITY)
+            registry.declare_opt_in(instance, _is_selected(provider_id))
             logger.info(
                 "Registered cloud provider %r for %d languages (priority=%d)",
                 instance.provider_name,
                 len(instance.supported_languages),
-                priority,
+                CLOUD_PRIORITY,
             )
         except Exception as exc:
             logger.error("Failed to register cloud provider %r: %s", provider_id, exc)
@@ -94,9 +99,8 @@ def _register_latvian(registry) -> None:
     tilde = TildeProvider()
     registry.register("lv", tilde, priority=5)  # Fallback for Latvian
     registry.register("lat", tilde, priority=5)
-    # Owner decision (#17778): Tilde is Latvian's primary external provider, allowed after LATE fails.
-    registry.declare_primary_external("lv", tilde)
-    registry.declare_primary_external("lat", tilde)
+    # External: in a chain only when TRANSCRIBER_ASR_PROVIDER names it (#18233).
+    registry.declare_opt_in(tilde, _is_selected("tilde"))
 
 
 def _register_local_and_generic(registry) -> None:
@@ -116,6 +120,7 @@ def _register_local_and_generic(registry) -> None:
 
     # ── Generic fallback ──────────────────────────────────────────────────────
     generic = GenericProvider()
+    registry.declare_opt_in(generic, _is_selected("generic"))  # recognize_google is external (#18233)
     for lang in generic.supported_languages:
         registry.register(lang, generic, priority=0)
 

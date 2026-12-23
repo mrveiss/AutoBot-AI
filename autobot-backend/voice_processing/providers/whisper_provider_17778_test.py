@@ -7,7 +7,7 @@
 Assertions are about WHICH provider is chosen, never about transcript text.
 """
 
-from unittest.mock import AsyncMock, create_autospec, patch
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -20,7 +20,7 @@ from voice_processing.providers import (
     registry_init,
     selection,
 )
-from voice_processing.providers.generic_provider import GENERIC_LANGUAGES, GenericProvider
+from voice_processing.providers.generic_provider import GENERIC_LANGUAGES
 from voice_processing.providers.whisper_provider import WhisperProvider
 
 
@@ -33,8 +33,6 @@ def _fake(name: str, segments=None, *, available=True, error=None):
     type(provider).provider_name = name
     provider.is_available.return_value = available
     provider.is_external = False
-    provider.external_when_local_unavailable = False
-    provider.is_default_local = False
     if error is not None:
         provider.transcribe.side_effect = error
     else:
@@ -65,14 +63,14 @@ def test_english_without_cloud_key_chooses_whisper(monkeypatch):
 def test_whisper_sits_between_cloud_and_generic_for_every_generic_language(monkeypatch, lang):
     registry = _registry_with_defaults(monkeypatch, cloud_key=False)
     names = [type(p).__name__ for p in registry.get_all_providers(lang)]
-    assert names == ["WhisperProvider", "GenericProvider"]
+    assert names == ["WhisperProvider"]
 
 
 def test_latvian_keeps_late_then_tilde_first(monkeypatch):
     registry = _registry_with_defaults(monkeypatch, cloud_key=False)
     for lang in ("lv", "lat"):
         names = [type(p).__name__ for p in registry.get_all_providers(lang)]
-        assert names[:2] == ["LateProvider", "TildeProvider"]
+        assert names == ["LateProvider"]  # Tilde and Generic are external and unchosen (#18233)
         assert "WhisperProvider" not in names
 
 
@@ -125,33 +123,32 @@ def _external(name, **kwargs):
     return provider
 
 
-def _local(name, **kwargs):
-    provider = _fake(name, **kwargs)
-    provider.is_external = False
-    provider.is_default_local = True
-    return provider
+def _chain_of(language, *entries, chosen=()):
+    """A registry holding *entries* ``(provider, priority)``; the user has chosen the providers in *chosen*."""
+    registry = SpeechProviderRegistry()
+    for provider, priority in entries:
+        registry.register(language, provider, priority=priority)
+        if provider.is_external:
+            registry.declare_opt_in(provider, lambda picked=provider in chosen: picked)
+    return registry
 
 
 @pytest.mark.asyncio
-async def test_cloud_failure_never_reaches_another_cloud_and_goes_local():
-    registry = SpeechProviderRegistry()
-    selected = _external("selected", error=RuntimeError("down"))
-    other = _external("other")
-    whisper = _local("whisper")
-    registry.register("en", selected, priority=20)
-    registry.register("en", other, priority=15)
-    registry.register("en", whisper, priority=5)
+async def test_a_failed_chosen_cloud_goes_local_and_never_to_another_external_provider():
+    """owner ruling of 2026-10-30/31 (#18229, #18233): audio reaches an external provider only when the user chose it."""
+    selected, other = _external("selected", error=RuntimeError("down")), _external("other")
+    whisper = _fake("whisper")
+    registry = _chain_of("en", (selected, 20), (other, 15), (whisper, 5), chosen=[selected])
     outcome = await registry.transcribe_with_fallback("a.wav", "en")
     assert outcome.provider is whisper
     other.transcribe.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_cloud_failure_without_local_does_not_reach_another_cloud():
-    registry = SpeechProviderRegistry()
-    other = _external("other")
-    registry.register("en", _external("selected", error=RuntimeError("down")), priority=20)
-    registry.register("en", other, priority=15)
+async def test_two_chosen_external_providers_never_both_receive_one_call():
+    """owner ruling of 2026-10-30/31 (#18229, #18233): audio reaches an external provider only when the user chose it."""
+    selected, other = _external("selected", error=RuntimeError("down")), _external("other")
+    registry = _chain_of("en", (selected, 20), (other, 15), chosen=[selected, other])
     with pytest.raises(TranscriptionUnavailableError) as caught:
         await registry.transcribe_with_fallback("a.wav", "en")
     assert "other: external fallthrough refused" in caught.value.reasons
@@ -159,43 +156,22 @@ async def test_cloud_failure_without_local_does_not_reach_another_cloud():
 
 
 @pytest.mark.asyncio
-async def test_opt_in_enables_external_fallthrough(monkeypatch):
-    monkeypatch.setenv("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH", "true")
-    registry = SpeechProviderRegistry()
-    other = _external("other")
-    registry.register("en", _external("selected", error=RuntimeError("down")), priority=20)
-    registry.register("en", other, priority=15)
-    outcome = await registry.transcribe_with_fallback("a.wav", "en")
-    assert outcome.provider is other
+@pytest.mark.parametrize("language", ["en", "lv"])
+async def test_with_nothing_chosen_and_no_local_engine_the_error_names_it_and_the_setting(language):
+    """owner ruling of 2026-10-30/31 (#18229, #18233): audio reaches an external provider only when the user chose it. It replaces the Generic (#17781 AC3) and Tilde (#17778) exceptions."""
+    external = _external("tilde")
+    registry = _chain_of(language, (_fake("localengine", available=False), 10), (external, 5))
+    with pytest.raises(TranscriptionUnavailableError, match="chosen in the transcriber settings") as caught:
+        await registry.transcribe_with_fallback("a.wav", language)
+    assert caught.value.reasons == ["localengine: unavailable"]
+    external.transcribe.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_whisper_raising_does_not_unlock_generic(monkeypatch):
-    registry = _registry_with_defaults(monkeypatch, cloud_key=False)
-    whisper, generic = registry.get_all_providers("en")
-    boom = _local("whisper", error=RuntimeError("boom"))
-    registry._providers["en"] = [(boom, 5), (generic, 0)]
-    with patch.object(type(generic), "transcribe") as generic_run:
-        with pytest.raises(TranscriptionUnavailableError):
-            await registry.transcribe_with_fallback("a.wav", "en")
-    generic_run.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_whisper_unavailable_means_generic_is_used(monkeypatch):
-    """The REAL ``GenericProvider`` as ``registry_init`` registers it, not a stand-in (#18272)."""
-    registry = _registry_with_defaults(monkeypatch, cloud_key=False)
-    whisper, generic = registry.get_all_providers("en")
-    assert isinstance(generic, GenericProvider)
-    with (
-        patch("voice_processing.providers.whisper_provider.whisper_loadable", return_value=False),
-        patch.object(GenericProvider, "is_available", return_value=True),
-        patch.object(GenericProvider, "transcribe", new=AsyncMock(return_value=[_seg("from generic")])) as run,
-    ):
-        assert whisper.is_available() is False
-        outcome = await registry.transcribe_with_fallback("a.wav", "en")
-    assert outcome.provider is generic
-    run.assert_awaited_once_with("a.wav", "en")
+async def test_a_language_with_only_unchosen_external_providers_is_unavailable_not_unknown():
+    registry = _chain_of("lv", (_external("tilde"), 5))
+    with pytest.raises(TranscriptionUnavailableError, match="no local speech engine"):
+        await registry.transcribe_with_fallback("a.wav", "lv")
 
 
 @pytest.mark.asyncio
@@ -216,59 +192,6 @@ async def test_a_provider_that_ran_with_no_speech_is_a_genuine_empty_not_an_erro
     registry.register("en", _fake("a", segments=[]), priority=0)
     outcome = await registry.transcribe_with_fallback("a.wav", "en")
     assert outcome.provider is not None and outcome.segments == []
-
-
-def _lv_registry(late, tilde, other_cloud=None):
-    registry = SpeechProviderRegistry()
-    registry.register("lv", late, priority=10)
-    registry.register("lv", tilde, priority=5)
-    registry.declare_primary_external("lv", tilde)
-    if other_cloud is not None:
-        registry.register("lv", other_cloud, priority=1)
-    return registry
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("late_kwargs", [{"available": False}, {"error": RuntimeError("down")}])
-async def test_latvian_with_late_failing_runs_tilde(late_kwargs):
-    tilde = _external("tilde")
-    outcome = await _lv_registry(_fake("late", **late_kwargs), tilde).transcribe_with_fallback("a.wav", "lv")
-    assert outcome.provider is tilde
-
-
-@pytest.mark.asyncio
-async def test_latvian_with_late_missing_and_tilde_failing_reaches_no_other_cloud():
-    other = _external("other")
-    registry = _lv_registry(_fake("late", available=False), _external("tilde", error=RuntimeError("x")), other)
-    with pytest.raises(TranscriptionUnavailableError):
-        await registry.transcribe_with_fallback("a.wav", "lv")
-    other.transcribe.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_english_with_whisper_raising_does_not_reach_tilde(monkeypatch):
-    registry = _registry_with_defaults(monkeypatch, cloud_key=False)
-    _, generic = registry.get_all_providers("en")
-    tilde = _external("tilde")
-    registry._providers["en"] = [(_local("whisper", error=RuntimeError("boom")), 5), (tilde, 3), (generic, 0)]
-    with pytest.raises(TranscriptionUnavailableError):
-        await registry.transcribe_with_fallback("a.wav", "en")
-    tilde.transcribe.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_opt_in_still_enables_general_fallthrough_for_latvian(monkeypatch):
-    monkeypatch.setenv("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH", "true")
-    other = _external("other")
-    registry = _lv_registry(_fake("late", available=False), _external("tilde", error=RuntimeError("x")), other)
-    assert (await registry.transcribe_with_fallback("a.wav", "lv")).provider is other
-
-
-def test_registry_init_declares_tilde_primary_for_latvian(monkeypatch):
-    registry = _registry_with_defaults(monkeypatch, cloud_key=False)
-    for lang in ("lv", "lat"):
-        assert type(registry._primary_external[lang]).__name__ == "TildeProvider"
-    assert "en" not in registry._primary_external
 
 
 # ── startup registration (#23504) ──
@@ -305,3 +228,45 @@ def test_a_call_that_fails_part_way_leaves_nothing_and_the_retry_lists_each_prov
 
     chains = _chains(fresh)
     assert chains["en"] and all(len(chain) == len(set(chain)) for chain in chains.values())
+
+
+class _Cloud(SpeechProvider):
+    is_external = True
+    is_configured = True
+    name = "cloud"
+
+    async def transcribe(self, audio_path, language=None):
+        raise AssertionError(f"audio reached {self.name}")
+
+    @property
+    def provider_name(self) -> str:
+        return self.name
+
+    @property
+    def supported_languages(self):
+        return ["en", "lv"]
+
+
+class _First(_Cloud):
+    name = "first"
+
+
+class _Second(_Cloud):
+    name = "second"
+
+
+@pytest.mark.parametrize("chosen", [None, "second"])
+def test_only_the_selected_cloud_joins_a_chain_and_leads_it(monkeypatch, chosen):
+    """owner ruling of 2026-10-30/31 (#18229, #18233): a configured key is not a choice."""
+    from voice_processing.providers import selection
+
+    monkeypatch.setattr(selection, "_PROVIDER_MAP", {"first": _First, "second": _Second})
+    monkeypatch.setattr(selection, "_active_provider_override", chosen)
+    monkeypatch.delenv("TRANSCRIBER_ASR_PROVIDER", raising=False)
+    registry = _registry_with_defaults(monkeypatch, cloud_key=True)
+
+    chains = {code: [type(p).__name__ for p in registry.get_all_providers(code)] for code in ("en", "lv")}
+
+    assert all(("_Second" in chain) == (chosen == "second") and "_First" not in chain for chain in chains.values())
+    assert chains["en"][0] == ("_Second" if chosen else "WhisperProvider")
+    assert chains["lv"][0] == ("_Second" if chosen else "LateProvider")
