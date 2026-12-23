@@ -118,7 +118,7 @@ describe('ChatController', () => {
 
       // Get the store to verify the call
       const store = controller['chatStore']
-      expect(store.createNewSession).toHaveBeenCalledWith('Test Chat', sessionId, PERSONAL_SESSION_KEY) // the surface the chat was asked on (#23167)
+      expect(store.createNewSession).toHaveBeenCalledWith('Test Chat', sessionId, PERSONAL_SESSION_KEY, false) // the surface the chat was asked on (#23167), not superseded (#23189)
     })
   })
 

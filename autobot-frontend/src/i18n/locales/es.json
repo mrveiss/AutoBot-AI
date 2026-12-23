@@ -2625,7 +2625,6 @@
       "create": "Crear",
       "entityTypesLegend": "Tipos de entidad",
       "entity": {
-        "ariaLabel": "Detalles de la entidad: {name}",
         "closeAriaLabel": "Cerrar detalles de la entidad",
         "confidence": "Confianza",
         "description": "Descripción",

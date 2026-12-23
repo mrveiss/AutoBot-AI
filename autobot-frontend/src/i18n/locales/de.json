@@ -2593,7 +2593,6 @@
       "create": "Erstellen",
       "entityTypesLegend": "Entitätstypen",
       "entity": {
-        "ariaLabel": "Entitätsdetails: {name}",
         "closeAriaLabel": "Entitätsdetails schließen",
         "confidence": "Konfidenz",
         "description": "Beschreibung",

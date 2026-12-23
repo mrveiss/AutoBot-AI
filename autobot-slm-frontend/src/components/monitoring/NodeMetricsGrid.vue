@@ -8,6 +8,7 @@
  * Issue #896 - SLM Metrics Dashboard
  */
 
+import { usageLevel } from '@/constants/monitoring'
 import { ref, computed } from 'vue'
 import type { NodeMetricsDetailed } from '@/composables/useFleetMetrics'
 import { formatFleetDateTime } from '@/composables/useTimezone'
@@ -73,8 +74,9 @@ function getStatusColor(status: string): string {
 }
 
 function getMetricColor(value: number): string {
-  if (value >= 90) return 'text-autobot-alert-text font-semibold'
-  if (value >= 70) return 'text-autobot-pill-warn-fg'
+  const level = usageLevel(value)
+  if (level === 'critical') return 'text-autobot-alert-text font-semibold'
+  if (level === 'warn') return 'text-autobot-pill-warn-fg'
   return 'text-autobot-text-primary'
 }
 

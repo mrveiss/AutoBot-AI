@@ -3768,7 +3768,6 @@
       "create": "Create",
       "entityTypesLegend": "Entity Types",
       "entity": {
-        "ariaLabel": "Entity details: {name}",
         "closeAriaLabel": "Close entity details",
         "confidence": "Confidence",
         "description": "Description",
@@ -9901,6 +9900,7 @@
       "runHistoryTitle": "Run History – {name}",
       "loadingRuns": "Loading runs...",
       "noRuns": "No runs yet.",
+      "loadRunsFailed": "Failed to load run history.",
       "producedWorkItem": "created work item",
       "archive": "Archive",
       "confirmArchive": "Archive routine \"{name}\"? It will stop running future jobs.",
@@ -11812,6 +11812,12 @@
       "delete": "Delete failed",
       "createDirectory": "Failed to create directory"
     }
+  },
+  "agentDiary": {
+    "allEntriesTitle": "All entries — {agent}",
+    "loadFailed": "Failed to load entries.",
+    "loading": "Loading…",
+    "noEntries": "No entries found."
   },
   "autoResearch": {
     "errors": {
