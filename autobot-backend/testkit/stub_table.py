@@ -4,7 +4,8 @@
 # Author: mrveiss
 """The table of stand-in modules ``conftest.py`` installs, and the question "is ``M.S`` a mock?" (#23531).
 
-The table is built in a FRESH interpreter that imports only ``conftest`` (``python -m testkit.stub_table``),
+The table is built in a FRESH interpreter that imports only ``conftest`` and runs its ``pytest_configure``
+(``python -m testkit.stub_table``),
 so it is the state conftest produces and cannot depend on what an earlier-collected test did to
 ``sys.modules`` (a pop-and-reimport, a private real-load, a restore fixture). ``is_mock_symbol`` answers from
 the table alone and imports nothing: a ``make_pkg_stub`` catch-all ``__getattr__`` can import real submodules,
@@ -61,10 +62,30 @@ def _entry(mod: object) -> dict[str, Any] | None:
     }
 
 
-def snapshot() -> dict[str, dict[str, Any]]:
-    """Import ``conftest`` and describe every stand-in module it left in ``sys.modules``."""
+def _exec_scope_conftest(index: int, path: str) -> None:
+    """Execute a directory ``conftest.py`` by path, as pytest does when it collects a test under that directory."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(f"_scope_conftest_23531_{index}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+
+def snapshot(scope_conftests: tuple[str, ...] = ()) -> dict[str, dict[str, Any]]:
+    """Import ``conftest``, then each *scope_conftests* path in order, and describe every stand-in module left in
+    ``sys.modules``: the state a test under those directories starts from (a directory conftest may real-load
+    a module the root one stubbed)."""
     redirect_child_data_roots(Path(os.environ[DATA_DIR_ENV]))  # before any application module loads (#22259)
-    import conftest  # noqa: F401  (imported for its sys.modules side effects)
+    import conftest
+
+    # pytest runs ``pytest_configure`` after the import and before collection; it real-loads modules the import
+    # left as stand-ins (#11532), so the state a test starts from includes it. The data-tree guard it registers
+    # needs a live pytest config and writes nothing to ``sys.modules``.
+    conftest.register_data_tree_guard = lambda config: None
+    conftest.pytest_configure(None)
+
+    for index, path in enumerate(scope_conftests):
+        _exec_scope_conftest(index, path)
 
     table = {}
     for name, mod in list(sys.modules.items()):
@@ -74,7 +95,7 @@ def snapshot() -> dict[str, dict[str, Any]]:
     return table
 
 
-def load_table(backend: Path, scratch: Path) -> dict[str, dict[str, Any]]:
+def load_table(backend: Path, scratch: Path, scope_conftests: tuple[Path, ...] = ()) -> dict[str, dict[str, Any]]:
     """Run :func:`snapshot` in a fresh interpreter; any failure is loud.
 
     The child runs with ``cwd=scratch`` and its data root under *scratch* (``isolated_child_env``), so import-time
@@ -82,7 +103,7 @@ def load_table(backend: Path, scratch: Path) -> dict[str, dict[str, Any]]:
     """
     env = isolated_child_env(scratch, [backend, *sys.path])
     proc = subprocess.run(  # nosec B603  # fixed argv (this interpreter, this module), no user input
-        [sys.executable, "-m", "testkit.stub_table"],
+        [sys.executable, "-m", "testkit.stub_table", *map(str, scope_conftests)],
         cwd=scratch,
         env=env,
         capture_output=True,
@@ -113,4 +134,4 @@ def is_mock_symbol(table: dict[str, dict[str, Any]], module: str, symbol: str) -
 
 
 if __name__ == "__main__":
-    sys.stdout.write(_MARK + json.dumps(snapshot()) + "\n")
+    sys.stdout.write(_MARK + json.dumps(snapshot(tuple(sys.argv[1:]))) + "\n")

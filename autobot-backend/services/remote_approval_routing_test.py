@@ -4,7 +4,9 @@
 # Author: mrveiss
 """Routing an approval to a remote human (#14068), and what it must not touch."""
 
+import importlib.util
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -52,7 +54,14 @@ class TestAutonomyIsNotWidened:
 
     def test_the_guard_profile_is_untouched_by_this_module(self):
         import services.remote_approval_routing as routing_module
-        from agent_loop import guard_profile
+
+        # ``agent_loop`` is a conftest catch-all stub: ``from agent_loop import guard_profile`` binds a MagicMock whose
+        # ``GUARD_PROFILES.items()`` iterates empty, so ``before == after`` held with no real table (#23531).
+        path = Path(__file__).resolve().parents[1] / "agent_loop" / "guard_profile.py"
+        spec = importlib.util.spec_from_file_location("guard_profile_real_23531", path)
+        guard_profile = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard_profile)
+        assert guard_profile.GUARD_PROFILES, "the real guard profile table did not load"
 
         before = {name: dict(fields) for name, fields in guard_profile.GUARD_PROFILES.items()}
         _ = routing_module.RemoteApprovalRouting()

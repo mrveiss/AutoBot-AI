@@ -62,13 +62,34 @@ def dotted(node: ast.AST | None) -> str | None:
     return ".".join([node.id, *reversed(parts)])
 
 
-def _first_mock_key(parts: list[str], table: Table) -> Key | None:
-    """The first ``(module, symbol)`` along *parts* where module is a stand-in and symbol a mock."""
+def _first_mock_key(parts: list[str], table: Table, imported: frozenset[str] = frozenset()) -> Key | None:
+    """The first ``(module, symbol)`` along *parts* where module is a stand-in and symbol a mock.
+
+    A dotted name the file's own ``import`` statements name (``from a.b.c import X``, ``import a.b.c``) is a MODULE
+    the import system loaded from the stand-in's ``__path__``, never an attribute fetched through its catch-all."""
     for i in range(1, len(parts)):
         module = ".".join(parts[:i])
+        if f"{module}.{parts[i]}" in imported:
+            continue
         if module in table and f"{module}.{parts[i]}" not in table and is_mock_symbol(table, module, parts[i]):
             return module, parts[i]
     return None
+
+
+def _imported_modules(tree: ast.AST) -> frozenset[str]:
+    """Every dotted module path an ``import`` statement of the file loads, with all its package prefixes."""
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names = [node.module]
+        else:
+            continue
+        for name in names:
+            parts = name.split(".")
+            out |= {".".join(parts[:i]) for i in range(1, len(parts) + 1)}
+    return frozenset(out)
 
 
 def _collect_aliases(tree: ast.AST) -> dict[str, list[tuple[str, int]]]:
@@ -90,6 +111,7 @@ def _collect_aliases(tree: ast.AST) -> dict[str, list[tuple[str, int]]]:
 class _FileInfo:
     aliases: dict[str, list[tuple[str, int]]]
     table: Table
+    imported: frozenset[str] = frozenset()
     cache: dict[str, list[tuple[Key, int]]] = field(default_factory=dict)
 
     def resolve(self, chain: str | None) -> list[tuple[Key, int]]:
@@ -99,7 +121,7 @@ class _FileInfo:
             root, _, rest = chain.partition(".")
             found = []
             for full, line in self.aliases.get(root, ()):
-                key = _first_mock_key((f"{full}.{rest}" if rest else full).split("."), self.table)
+                key = _first_mock_key((f"{full}.{rest}" if rest else full).split("."), self.table, self.imported)
                 if key:
                     found.append((key, line))
             self.cache[chain] = found
@@ -291,7 +313,32 @@ def _name_literals(tree: ast.AST) -> dict[str, set[str]]:
             for target in targets:
                 if isinstance(target, ast.Name):
                     found.setdefault(target.id, set()).update(_string_literals(value))
+    for _ in range(3):  # a few passes: ``for n in _NAMES`` and ``_D = {k: 1 for k in _NAMES}`` chain
+        for node in ast.walk(tree):
+            _extend_from_iteration(node, found)
     return found
+
+
+def _iter_names(it: ast.AST, found: dict[str, set[str]]) -> set[str]:
+    """Strings an iterable expression stands for: its literals plus those of every variable it names."""
+    names = set(_string_literals(it))
+    for sub in ast.walk(it):
+        if isinstance(sub, ast.Name):
+            names |= found.get(sub.id, set())
+    return names
+
+
+def _extend_from_iteration(node: ast.AST, found: dict[str, set[str]]) -> None:
+    """``for n in X`` binds ``n`` to X's strings; ``_D = {n: .. for n in X}`` makes ``_D`` carry them too."""
+    if isinstance(node, (ast.For, ast.AsyncFor)) and isinstance(node.target, ast.Name):
+        found.setdefault(node.target.id, set()).update(_iter_names(node.iter, found))
+    elif isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(
+        node.value, (ast.DictComp, ast.ListComp, ast.SetComp)
+    ):
+        names = set().union(*(_iter_names(g.iter, found) for g in node.value.generators))
+        for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+            if isinstance(target, ast.Name):
+                found.setdefault(target.id, set()).update(names)
 
 
 def _named_modules(arg: ast.AST, literals: dict[str, set[str]]) -> set[str]:
@@ -321,6 +368,8 @@ def _touches_table(aliases: dict[str, list[tuple[str, int]]], table: Table) -> b
             parts = full.split(".")
             if any(".".join(parts[:i]) in table for i in range(1, len(parts) + 1)):
                 return True
+            if any(name.startswith(full + ".") for name in table):  # ``import pkg.sub`` binds ``pkg``
+                return True
     return False
 
 
@@ -349,7 +398,7 @@ def stub_symbols_named(source: str, table: Table) -> set[Key]:
     aliases = _collect_aliases(tree)
     if not _touches_table(aliases, table):
         return set()
-    return set(_scan_keys(tree, _FileInfo(aliases, table)))
+    return set(_scan_keys(tree, _FileInfo(aliases, table, _imported_modules(tree))))
 
 
 def _in_scope(import_line: int, use_line: int, ranges: list[tuple[int, int]]) -> bool:
@@ -373,7 +422,7 @@ def find_vacuous_usage(source: str, table: Table) -> list[tuple[int, str, str]]:
     aliases = _collect_aliases(tree)
     if not _touches_table(aliases, table):
         return []
-    info = _FileInfo(aliases, table)
+    info = _FileInfo(aliases, table, _imported_modules(tree))
     import_lines = _scan_keys(tree, info)
     live = set(import_lines) - _configured_keys(tree, info, set(import_lines))
     helpers = _helpers(tree)

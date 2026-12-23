@@ -41,9 +41,25 @@ _KNOWN_STUBS = ("llm_shared.adapters.registry", "llm_shared.cache")
 
 
 @functools.cache
-def _table() -> dict:
+def _table(scope: tuple[Path, ...] = ()) -> dict:
+    """The stand-in table for tests under *scope* (the directory conftests above them), in a fresh interpreter."""
     with tempfile.TemporaryDirectory(prefix="stub_table_23531_") as scratch:
-        return load_table(_BACKEND, Path(scratch))
+        return load_table(_BACKEND, Path(scratch), scope)
+
+
+def _scope(path: Path) -> tuple[Path, ...]:
+    """Directory ``conftest.py`` files pytest runs for a test at *path*, shallowest first (the root one excluded)."""
+    dirs = [d for d in path.parents if d != _BACKEND and _BACKEND in d.parents]
+    return tuple(c for c in (d / "conftest.py" for d in reversed(dirs)) if c.is_file())
+
+
+def _offenders(path: Path) -> list[tuple[int, str, str]]:
+    """Hits for *path*: under the root table first, then, only when there are some, under the table of its own
+    scope, so a directory conftest that real-loads a module the root one stubbed clears the file."""
+    source = path.read_text(encoding="utf-8")
+    hits = find_vacuous_usage(source, _table())
+    scope = _scope(path)
+    return find_vacuous_usage(source, _table(scope)) if hits and scope else hits
 
 
 def _test_files() -> list[Path]:
@@ -204,6 +220,16 @@ def test_delegating_catch_all_is_real_for_names_the_delegate_has() -> None:
     assert not is_mock_symbol(table, "stubpkg.client", "get_redis_client")
 
 
+def test_pass_submodule_path_named_by_an_import_statement(fake_table) -> None:
+    """``from pkg.sub import X`` loads ``pkg.sub`` through the import system (the stand-in's ``__path__``), so ``sub``
+    is a module, not the catch-all's mock; ``from pkg import sub`` and ``pkg.sub`` by attribute are still mocks."""
+    body = "\n\ndef test_x():\n    assert Thing().ok\n"
+    loaded = "from stubpkg.catch.thing import Thing" + body
+    attr = "from stubpkg.catch import thing as Thing" + body
+    assert _hits(loaded, fake_table) == []
+    assert [h[1:] for h in _hits(attr, fake_table)] == [("stubpkg.catch", "thing")]
+
+
 def test_pass_real_symbols_and_unrelated_modules(fake_table) -> None:
     real = "from stubpkg.reg import real_value\n\ndef test_x():\n    assert real_value()\n"
     other = "from os.path import join\n\ndef test_x():\n    assert join('a', 'b')\n"
@@ -217,6 +243,11 @@ def test_pass_displacement_is_per_module(fake_table) -> None:
     deleted = "import sys\ndel sys.modules['stubpkg.reg']\nfrom stubpkg.reg import Registry\n" + body
     via_tuple = "import sys\n_N = ('x', 'stubpkg.reg')\nfor n in _N:\n    sys.modules.pop(n, None)\n"
     other = "import sys\nsys.modules.pop('some.other', None)\nfrom stubpkg.reg import Registry\n" + body
+    saved = (
+        "import sys\n_NAMES = ('stubpkg.reg',)\n_SAVED: dict = {n: sys.modules[n] for n in _NAMES if n in sys.modules}\n"
+        "for _n in _SAVED:\n    sys.modules.pop(_n, None)\nfrom stubpkg.reg import Registry\n" + body
+    )
+    assert _hits(saved, fake_table) == []
     assert _hits(popped, fake_table) == []
     assert _hits(deleted, fake_table) == []
     assert _hits(via_tuple + "from stubpkg.reg import Registry\n" + body, fake_table) == []
@@ -252,14 +283,14 @@ def test_pkg_stub_exposes_its_real_dir(tmp_path: Path) -> None:
 
 def test_no_test_file_asserts_over_a_conftest_mock() -> None:
     """Fails for every test file that calls a conftest MagicMock stand-in and asserts over the result."""
-    table, files = _table(), _test_files()
+    files = _test_files()
     assert len(files) > _MIN_FILES_SCANNED, f"scanned only {len(files)} files: the guard would pass vacuously"
     offenders = []
     for path in files:
-        for line, module, symbol in find_vacuous_usage(path.read_text(encoding="utf-8"), table):
+        for line, module, symbol in _offenders(path):
             offenders.append(f"{path.relative_to(_BACKEND)}:{line} asserts over {module}.{symbol} (MagicMock)")
     logger.info("scanned %d test files, %d offenders", len(files), len(offenders))
     detail = "\n".join(offenders)
-    resolving = sum(bool(stub_symbols_named(p.read_text(encoding="utf-8"), table)) for p in files)
+    resolving = sum(bool(stub_symbols_named(p.read_text(encoding="utf-8"), _table())) for p in files)
     assert resolving >= _MIN_FILES_RESOLVING_A_STUB, f"only {resolving} files resolve a stub symbol: scan is blind"
     assert not offenders, f"tests assert over conftest MagicMock stand-ins, so they prove nothing:\n{detail}"
