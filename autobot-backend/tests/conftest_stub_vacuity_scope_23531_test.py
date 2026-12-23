@@ -1,0 +1,121 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Scope cases of the #23531 guard from the #23622 review: which class, helper or binding a name means, and which
+classes and functions the runner really reaches. Each rule has a fire control and a pass control."""
+
+from __future__ import annotations
+
+import textwrap
+
+from testkit.stub_vacuity import find_vacuous_usage
+
+_TABLE = {
+    "stubpkg.reg": {
+        "all_mock": False,
+        "mock_attrs": ["Registry"],
+        "own_attrs": ["Registry"],
+        "catch_all": False,
+        "real_dir": None,
+        "delegated_real": [],
+    }
+}
+_HEAD = "import sys\nimport pytest\n\n"
+_POP = "sys.modules.pop('stubpkg.reg', None)\n"
+_TOP = "from stubpkg.reg import Registry\n\ndef test_x():\n    assert Registry().ok\n"
+_LOCAL = "from stubpkg.reg import Registry\nassert Registry().ok\n"
+
+
+def _def(header: str, body: str) -> str:
+    return f"{header}:\n{textwrap.indent(body, '    ')}\n"
+
+
+def _flagged(source: str) -> bool:
+    found = find_vacuous_usage(_HEAD + source, _TABLE)
+    assert {hit[1:] for hit in found} <= {("stubpkg.reg", "Registry")}
+    return bool(found)
+
+
+_HOOK = _def("def setup_method(self)", _POP)
+_TEST_A = _def("def test_a(self)", _LOCAL)
+_CACHE = _def("class Cache", _def("def reset(self)", _POP))
+
+
+def test_a_base_name_means_the_class_visible_where_the_subclass_is_defined() -> None:
+    hooked, plain = _def("class Base", _HOOK), _def("class Base", "pass")
+    test = _def("class TestA(Base)", _TEST_A)
+    assert _flagged(plain + _def("class _Holder", hooked) + test)
+    assert not _flagged(hooked + _def("class _Holder", plain) + test)
+    nested = _def("def _factory()", plain + _def("class TestZ(Base)", "pass"))
+    assert not _flagged(_def("class Base", _TEST_A) + _def("class TestB(Base)", _HOOK) + nested)
+
+
+def test_a_comprehension_or_lambda_name_shadows_the_outer_one() -> None:
+    head = _CACHE + "obj = Cache()\n"
+    for shadowing in ("[obj.reset() for obj in mocks]\n", "(lambda obj: obj.reset())(mock)\n"):
+        assert _flagged(head + shadowing + _TOP), shadowing
+    assert not _flagged(head + "[obj.reset() for _ in mocks]\n" + _TOP)
+    drop = _def("def _drop()", _POP)
+    assert _flagged(drop + "[_drop() for _drop in mocks]\n" + _TOP)
+    assert not _flagged(drop + "[_drop() for _ in mocks]\n" + _TOP)
+
+
+def test_an_uncalled_helper_the_runner_never_reaches_adds_no_host() -> None:
+    load = _def("def _load()", _LOCAL)
+    hooked = _def("class TestB", _HOOK + _def("def test_b(self)", "_load()"))
+    assert not _flagged(load + hooked + _def("def _unused()", "_load()"))
+    assert _flagged(load + hooked + _def("def test_x()", "_load()"))
+
+
+def test_an_override_does_not_run_the_inherited_import() -> None:
+    base = _def("class Base", _TEST_A) + _def("class TestB(Base)", _HOOK)
+    override = _def("def test_a(self)", "pass")
+    assert not _flagged(base + _def("class TestC(Base)", override))
+    assert _flagged(base + _def("class TestC(Base)", "pass"))
+    through_super = _def("def test_a(self)", "super().test_a()")
+    assert _flagged(base + _def("class TestC(Base)", through_super))
+
+
+def test_a_mark_on_the_subclass_requests_the_fixture_for_an_inherited_import() -> None:
+    fixture = "@pytest.fixture\n" + _def("def _fresh()", _POP)
+    base = fixture + _def("class Base", _TEST_A)
+    mark = "@pytest.mark.usefixtures('_fresh')\n"
+    assert not _flagged(base + mark + _def("class TestB(Base)", "pass"))
+    assert _flagged(base + _def("class TestB(Base)", "pass") + mark + _def("class TestC", "pass"))
+
+
+def test_a_setup_hook_nested_in_a_function_never_runs() -> None:
+    test = _def("def test_x()", _LOCAL)
+    hook = _def("def setup_function()", _POP)
+    assert _flagged(_def("def _factory()", hook) + test)
+    assert not _flagged(hook + test)
+
+
+def test_a_function_local_import_def_or_class_shadows_the_outer_name() -> None:
+    for binding in ("from other import Cache", "def Cache():\n    pass", "class Cache:\n    pass"):
+        assert _flagged(_CACHE + _def("def _drop()", binding + "\nCache.reset()") + "_drop()\n" + _TOP), binding
+    assert not _flagged(_CACHE + _def("def _drop()", "Cache.reset()") + "_drop()\n" + _TOP)
+    head = "from stubpkg.reg import Registry\n\n"
+    body = "assert Registry().ok\n"
+    assert not _flagged(head + _def("def test_x()", "from real.mod import Registry\n" + body))
+    assert _flagged(head + _def("def test_x()", body))
+
+
+def test_a_self_attribute_holding_a_same_file_instance_reaches_its_methods() -> None:
+    racer = _def("class Racer", _def("def race(self, factory)", "assert factory()"))
+    run = _def("def test_a(self)", "self.racer.race(Registry)")
+    for value, expected in (("Racer()", True), ("mock", False)):
+        setup = _def("def setup_method(self)", f"self.racer = {value}")
+        source = "from stubpkg.reg import Registry\n" + racer + _def("class TestA", setup + run)
+        assert _flagged(source) is expected, value
+    for value, expected in (("Cache()", False), ("mock", True)):
+        setup = _def("def setup_method(self)", f"self.cache = {value}\nself.cache.reset()")
+        assert _flagged(_CACHE + _def("class TestA", setup + _TEST_A)) is expected, value
+
+
+def test_super_reaches_the_popping_method_of_a_base() -> None:
+    base = _def("class Base", _def("def drop(self)", _POP))
+    for call, expected in (("super().drop()", False), ("other.drop()", True)):
+        hook = _def("def setup_method(self)", call)
+        assert _flagged(base + _def("class TestB(Base)", hook + _TEST_A)) is expected, call

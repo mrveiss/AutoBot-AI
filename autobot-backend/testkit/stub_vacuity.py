@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from testkit.stub_table import is_mock_symbol
-from testkit.stub_vacuity_scope import Scopes
+from testkit.stub_vacuity_scope import Scopes, target_names
 from tools.lint import _parse_cache as parse_cache
 
 Key = tuple[str, str]
@@ -221,31 +221,18 @@ def _configured_keys(tree: ast.AST, info: _FileInfo, keys: set[Key]) -> set[Key]
 # --- taint: does a source call's result reach an assert? --------------------------------------------
 
 
-def _root_name(node: ast.AST) -> str | None:
-    while isinstance(node, (ast.Attribute, ast.Subscript, ast.Starred)):
-        node = node.value
-    return node.id if isinstance(node, ast.Name) else None
-
-
-def _target_names(target: ast.AST | None) -> set[str]:
-    if isinstance(target, (ast.Tuple, ast.List)):
-        return set().union(*(_target_names(e) for e in target.elts)) if target.elts else set()
-    name = _root_name(target) if target is not None else None
-    return {name} if name else set()
-
-
 def _flows(node: ast.AST) -> tuple[set[str], list[ast.AST]]:
     """``(names written, expressions they take their value from)`` for one node."""
     if isinstance(node, ast.Assign):
-        return set().union(*(_target_names(t) for t in node.targets)), [node.value]
+        return set().union(*(target_names(t) for t in node.targets)), [node.value]
     if isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and node.value is not None:
-        return _target_names(node.target), [node.value]
+        return target_names(node.target), [node.value]
     if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
-        return _target_names(node.target), [node.iter]
+        return target_names(node.target), [node.iter]
     if isinstance(node, ast.withitem):
-        return _target_names(node.optional_vars), [node.context_expr]
+        return target_names(node.optional_vars), [node.context_expr]
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _MUTATORS:
-        return _target_names(node.func.value), [*node.args, *(k.value for k in node.keywords)]
+        return target_names(node.func.value), [*node.args, *(k.value for k in node.keywords)]
     return set(), []
 
 
@@ -387,42 +374,28 @@ def _strings(expr: ast.expr, scopes: Scopes, bound, seen: frozenset = frozenset(
     return out
 
 
-def _inner_names(tree: ast.AST) -> dict[ast.AST, ast.expr | None]:
-    """``{name: iterable}`` for names a comprehension binds, and ``{name: None}`` for a lambda's parameters."""
-    found: dict[ast.AST, ast.expr | None] = {}
-    for node in _walk(tree):  # breadth-first, so an inner binding overrides an outer one
-        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
-            bound = {name: g.iter for g in node.generators for name in _target_names(g.target)}
-        elif isinstance(node, ast.Lambda):
-            bound = {a.arg: None for a in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]}
-        else:
-            continue
-        found.update({n: bound[n.id] for n in _walk(node) if isinstance(n, ast.Name) and n.id in bound})
-    return found
-
-
-def _named_modules(arg: ast.AST, scopes: Scopes, bound, inner) -> set[str]:
+def _named_modules(arg: ast.AST, scopes: Scopes, bound) -> set[str]:
     if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
         return {arg.value}
     if not isinstance(arg, ast.Name):
         return set()
-    if arg not in inner:
+    if arg not in scopes.inner:
         return _strings(arg, scopes, bound)
-    return set() if inner[arg] is None else _strings(inner[arg], scopes, bound)
+    return set() if scopes.inner[arg] is None else _strings(scopes.inner[arg], scopes, bound)
 
 
 def _displacements(tree: ast.AST, scopes: Scopes) -> list[tuple[int, set[str]]]:
     """``(line, modules)`` for ``sys.modules.pop(x)``, ``del sys.modules[x]`` and ``sys.modules[x] = ...``."""
-    bound, inner = _name_bindings(tree), _inner_names(tree)
+    bound = _name_bindings(tree)
     found = []
     for node in _walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args:
             if node.func.attr == "pop" and _is_sys_modules(node.func.value):
-                found.append((node.lineno, _named_modules(node.args[0], scopes, bound, inner)))
+                found.append((node.lineno, _named_modules(node.args[0], scopes, bound)))
         elif isinstance(node, (ast.Delete, ast.Assign)):
             for t in node.targets:
                 if isinstance(t, ast.Subscript) and _is_sys_modules(t.value):
-                    found.append((node.lineno, _named_modules(t.slice, scopes, bound, inner)))
+                    found.append((node.lineno, _named_modules(t.slice, scopes, bound)))
     return found
 
 

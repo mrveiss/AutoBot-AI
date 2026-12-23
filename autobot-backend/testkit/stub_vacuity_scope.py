@@ -34,13 +34,52 @@ def _encloses(node: ast.AST, line: int) -> bool:
     return node.lineno <= line <= (node.end_lineno or node.lineno)
 
 
+def _root_name(node: ast.AST) -> str | None:
+    while isinstance(node, (ast.Attribute, ast.Subscript, ast.Starred)):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def target_names(target: ast.AST | None) -> set[str]:
+    """The variables an assignment to *target* writes."""
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return set().union(*(target_names(e) for e in target.elts)) if target.elts else set()
+    name = _root_name(target) if target is not None else None
+    return {name} if name else set()
+
+
+def _inner_names(nodes: Iterable[ast.AST]) -> dict[ast.AST, ast.expr | None]:
+    """``{name: iterable}`` for names a comprehension binds, and ``{name: None}`` for a lambda's parameters."""
+    found: dict[ast.AST, ast.expr | None] = {}
+    for node in nodes:  # breadth-first, so an inner binding overrides an outer one
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            bound = {name: g.iter for g in node.generators for name in target_names(g.target)}
+        elif isinstance(node, ast.Lambda):
+            bound = dict.fromkeys(_param_names(node))
+        else:
+            continue
+        found.update({n: bound[n.id] for n in ast.walk(node) if isinstance(n, ast.Name) and n.id in bound})
+    return found
+
+
+def _declared_names(node: ast.AST) -> set[str]:
+    """The names a ``def``, ``class`` or ``import`` statement binds where it stands."""
+    if isinstance(node, (*_FUNCS, ast.ClassDef)):
+        return {node.name}
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return {a.asname or a.name.partition(".")[0] for a in node.names}
+    return set()
+
+
 def _local_stores(fn: FuncNode) -> set[str]:
-    """Names *fn* itself assigns, so local to it: not those of nested scopes, comprehensions or ``global``."""
+    """Names *fn* itself binds (assignment, ``import``, ``def``, ``class``), so local to it: not those of nested
+    scopes, comprehensions or ``global``."""
     found: set[str] = set()
     outer: set[str] = set()
     pending: list[ast.AST] = list(fn.body)
     while pending:
         node = pending.pop()
+        found |= _declared_names(node)
         if isinstance(node, (*_FUNCS, ast.ClassDef, ast.Lambda)):
             continue
         if isinstance(node, (ast.Global, ast.Nonlocal)):
@@ -94,18 +133,27 @@ class Scopes:
             fn: {x for n in ast.walk(fn) if isinstance(n, ast.Global) for x in n.names} for fn in self.funcs
         }
         self.locals = {fn: _local_stores(fn) for fn in self.funcs}
-        self.assigned: dict[str, list[tuple[int, ast.expr | None]]] = {}
-        for node in nodes:
-            if isinstance(node, (ast.Assign, ast.AnnAssign)):
-                for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
-                    if isinstance(target, ast.Name):
-                        self.assigned.setdefault(target.id, []).append((node.lineno, node.value))
+        self.inner = _inner_names(nodes)
+        self._index_assignments(nodes)
         self.method_of = {s: c for c in self.classes for s in c.body if isinstance(s, _FUNCS)}
         self._chains: dict[int, list[FuncNode]] = {}
         self._lineages: dict[ast.ClassDef, set[ast.ClassDef]] = {}
         for fn in self.funcs:  # outermost first, since ``funcs`` is in line order
             for line in range(fn.lineno, (fn.end_lineno or fn.lineno) + 1):
                 self._chains.setdefault(line, []).append(fn)
+
+    def _index_assignments(self, nodes: Iterable[ast.AST]) -> None:
+        """``(line, value)`` of each assignment, by variable name and by ``self.<attr>``."""
+        self.assigned: dict[str, list[tuple[int, ast.expr | None]]] = {}
+        self.attributes: dict[str, list[tuple[int, ast.expr | None]]] = {}
+        for node in nodes:
+            if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+                continue
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if isinstance(target, ast.Name):
+                    self.assigned.setdefault(target.id, []).append((node.lineno, node.value))
+                elif isinstance(target, ast.Attribute) and _name_of(target.value) in _SELF_NAMES:
+                    self.attributes.setdefault(target.attr, []).append((node.lineno, node.value))
 
     def chain(self, line: int) -> list[FuncNode]:
         """The functions enclosing *line*, outermost first."""
@@ -156,19 +204,23 @@ class Scopes:
 
     def helpers_for(self, call: ast.Call) -> list[FuncNode]:
         """The same-file functions *call* can reach, by scope and owner and not by name alone. A method is reached
-        through ``self``/``cls``/``super()`` or a receiver known to be its class, never through an unknown one."""
+        through ``self``/``cls``/``super()`` or a receiver known to be its class, never through an unknown one. A name
+        a comprehension or lambda binds is such an unknown."""
         name = _name_of(call.func)
         named = [fn for fn in self.funcs if fn.name == name]
         if not named:  # most calls: nothing in this file to reach, so no class walk
             return []
         if not isinstance(call.func, ast.Attribute):
-            return self._plain(name, named, call.lineno)
+            return [] if call.func in self.inner else self._plain(name, named, call.lineno)
         receiver = call.func.value
         constructed = isinstance(receiver, ast.Call)
         receiver = receiver.func if constructed else receiver
-        if not isinstance(receiver, ast.Name):
-            return []
         own = [c for c in self.classes if _encloses(c, call.lineno)]
+        if isinstance(receiver, ast.Attribute) and not constructed and _name_of(receiver.value) in _SELF_NAMES:
+            cls = self._instance_attr(own[-1], receiver.attr) if own else None
+            return self._method(cls, name, set()) if cls else []
+        if not isinstance(receiver, ast.Name) or receiver in self.inner:
+            return []
         if constructed and receiver.id == "super":
             return self._inherited(own[-1], name) if own else []
         if receiver.id in _SELF_NAMES:
@@ -178,30 +230,42 @@ class Scopes:
             cls = self._instance_of(receiver.id, call.lineno)
         return self._method(cls, name, set()) if cls else []
 
-    def _class_named(self, name: str, line: int) -> ast.ClassDef | None:
-        """The same-file class that *name* means at *line*."""
-        classes = {c.lineno: c for c in self.classes if c.name == name}
+    def _class_named(self, name: str, line: int, but: ast.ClassDef | None = None) -> ast.ClassDef | None:
+        """The same-file class that *name* means at *line*, never *but* itself."""
+        classes = {c.lineno: c for c in self.classes if c.name == name and c is not but}
         seen = self.visible(name, line, classes)
         return classes[max(seen)[1]] if seen else None
+
+    def _bases(self, cls: ast.ClassDef) -> list[ast.ClassDef]:
+        """The same-file classes the base names of *cls* mean where it is defined."""
+        found = [self._class_named(b.id, cls.lineno, cls) for b in cls.bases if isinstance(b, ast.Name)]
+        return [base for base in found if base is not None]
 
     def _instance_of(self, name: str, line: int) -> ast.ClassDef | None:
         """The class of variable *name* at *line*, when every visible assignment constructs that one class."""
         values = dict(self.assigned.get(name, ()))
+        return self._one_class((at, values[at]) for _, at in self.visible(name, line, values))
+
+    def _instance_attr(self, cls: ast.ClassDef, attr: str) -> ast.ClassDef | None:
+        """The class of ``self.<attr>`` in *cls*, when every assignment in it and its bases constructs that one."""
+        family = self._lineage(cls)
+        values = self.attributes.get(attr, ())
+        return self._one_class((at, v) for at, v in values if any(_encloses(c, at) for c in family))
+
+    def _one_class(self, values: Iterable[tuple[int, ast.expr | None]]) -> ast.ClassDef | None:
+        """The one same-file class every ``(line, value)`` constructs, else None."""
         found = set()
-        for _, at in self.visible(name, line, values):
-            value = values[at]
+        for at, value in values:
             func = value.func if isinstance(value, ast.Call) else None
             found.add(self._class_named(func.id, at) if isinstance(func, ast.Name) else None)
         return found.pop() if len(found) == 1 else None
 
     def _inherited(self, cls: ast.ClassDef, name: str | None) -> list[FuncNode]:
         """``super().name`` in *cls*: the method on its same-file bases."""
-        bases = {_name_of(b) for b in cls.bases}
-        for base in self.classes:
-            if base.name in bases and base is not cls:
-                found = self._method(base, name, {cls})
-                if found:
-                    return found
+        for base in self._bases(cls):
+            found = self._method(base, name, {cls})
+            if found:
+                return found
         return []
 
     def _on_self(self, cls: ast.ClassDef, name: str | None) -> list[FuncNode]:
@@ -222,8 +286,7 @@ class Scopes:
             node = pending.pop()
             if node not in seen:
                 seen.add(node)
-                bases = {_name_of(b) for b in node.bases}
-                pending += [c for c in self.classes if c.name in bases]
+                pending += self._bases(node)
         self._lineages[cls] = seen
         return seen
 
@@ -239,9 +302,8 @@ class Scopes:
         own = [s for s in cls.body if isinstance(s, _FUNCS) and s.name == name]
         if own:
             return own[-1:]
-        bases = {_name_of(b) for b in cls.bases}
-        for base in self.classes:
-            if base.name in bases and base not in visited:
+        for base in self._bases(cls):
+            if base not in visited:
                 found = self._method(base, name, visited)
                 if found:
                     return found
@@ -270,7 +332,8 @@ class Scopes:
 
     def _runs_before_tests(self, fn: FuncNode, import_line: int, host: Host) -> bool:
         """A setup hook, an autouse fixture or a requested fixture runs before the function that imports."""
-        if not self.chain(import_line) or not self._applies(fn, host):
+        nested = len(self.chain(fn.lineno)) > 1  # the runner never sees a function inside a function
+        if nested or not self.chain(import_line) or not self._applies(fn, host):
             return False
         if fn.name in _SETUP_HOOKS:
             return True
@@ -285,12 +348,14 @@ class Scopes:
         return owner is None or any(owner in self._lineage(c) for c in host)
 
     def _hosts(self, line: int, visited: frozenset[FuncNode]) -> list[Host]:
-        """Each way the runner reaches *line*, as the classes serving it: one per collected class that is or inherits
-        the innermost enclosing one; outside any class, those of the enclosing function's call sites, plus a
-        class-less one for a test, an uncalled function or a module-level call."""
+        """Each way the runner reaches *line*, as the classes serving it: one per collected class that runs the
+        innermost enclosing one's code; outside any class, those of the enclosing function's call sites, plus a
+        class-less one for a test, fixture, setup hook or module-level call."""
         own = tuple(c for c in self.classes if _encloses(c, line))
         if own:
-            runs = [c for c in self.classes if own[-1] in self._lineage(c) and self._collected(c)]
+            method = next((f for f in self.chain(line) if self.method_of.get(f) is own[-1]), None)
+            heirs = [c for c in self.classes if own[-1] in self._lineage(c) and self._collected(c)]
+            runs = [c for c in heirs if method is None or self._runs_method(c, method)]
             return [(*own[:-1], c) for c in runs or own[-1:]]
         chain = self.chain(line)
         if not chain:
@@ -300,9 +365,21 @@ class Scopes:
             return []
         calls = [call for call in self.calls.get(fn.name, ()) if fn in self.helpers_for(call)]
         found = [host for call in calls for host in self._hosts(call.lineno, visited | {fn})]
-        if not calls or fn.name.startswith("test"):
+        if fn.name.startswith("test") or fn.name in _SETUP_HOOKS or _autouse(fn) is not None:
             found.append(())
         return list(dict.fromkeys(found))
+
+    def _runs_method(self, cls: ast.ClassDef, method: FuncNode) -> bool:
+        """Does *cls* run *method*: inherited, or reached from an override by ``super()`` or a base's name?"""
+        if method in self._method(cls, method.name, set()):
+            return True
+        family = self._lineage(cls)
+        return any(
+            any(_encloses(c, call.lineno) for c in family)
+            and not (isinstance(call.func, ast.Attribute) and _name_of(call.func.value) in _SELF_NAMES)
+            and method in self.helpers_for(call)
+            for call in self.calls.get(method.name, ())
+        )
 
     def _collected(self, cls: ast.ClassDef) -> bool:
         """Does the runner collect *cls*: a ``Test`` prefix, or a ``TestCase`` base?"""
@@ -312,7 +389,8 @@ class Scopes:
     def _requested(self, import_line: int, host: Host) -> set[str]:
         """Fixture names requested for the import: by parameter, ``usefixtures``, ``pytestmark`` or a fixture."""
         users = self.chain(import_line)
-        classes = [c for c in self.classes if _encloses(c, import_line)]
+        lexical = [c for c in self.classes if _encloses(c, import_line)]
+        classes = list(dict.fromkeys([*lexical, *(k for c in host for k in self._lineage(c))]))
         marks = [d for node in [*users, *classes] for d in node.decorator_list]
         for body in [self.module_body, *(c.body for c in classes)]:
             marks += _pytestmarks(body)
