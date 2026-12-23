@@ -150,9 +150,13 @@ def test_graph_deferred_plan_first_reply_keeps_the_plan_and_stored_response():  
         '<tool_call>{"name": "web_search", "arguments": {"q": "x"}}</tool_call>',
         '<tool_call>{"name": "web_search", "arguments": {"q": "x"}}',
         "<TOOL_CALL tool=\"web_search\" params='{}'>x</TOOL_CALL>",
-        "<TOOL_CALL tool=\"web_search\">",
-        "<TOOL_CALL params='{\"q\": \"a>b\"}' name=\"web_search\">x</TOOL_CALL>",
+        '<TOOL_CALL tool="web_search">',
+        '<TOOL_CALL params=\'{"q": "a>b"}\' name="web_search">x</TOOL_CALL>',
         "<TOOL_CALL></TOOL_CALL>",
+        "<TOOL_CALL/>",
+        "<TOOL_CALL />",
+        '<TOOL_CALL>web_search("Riga")',
+        '<TOOL_CALL tool="web_search"',
     ],
 )
 def test_a_call_without_a_leading_name_is_still_a_failure_and_its_tag_stripped(text):  # #23626 review

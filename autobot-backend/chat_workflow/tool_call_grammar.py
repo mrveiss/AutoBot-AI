@@ -81,14 +81,14 @@ TOOL_CALL_COMPLETE_RE = re.compile(r"</\s*tool_?\s*call\b\s*>?", re.IGNORECASE)
 # `</toolbox` from matching here.
 TOOL_CALL_BARE_CLOSE_RE = re.compile(r"</\s*tool\b", re.IGNORECASE)
 TOOL_CALL_OPENING_RE = re.compile(r"<\s*tool_?\s*call\b[^>]*>", re.IGNORECASE)
-# #23295: every opening except a bare `<TOOL_CALL>` mentioned in prose: it has attributes, or a payload follows it
-# (JSON, a nested element or a fence). `call_opening_re` also counts a bare one that has a closer.
+# #23295: every opening except a bare `<TOOL_CALL>` mentioned in prose: it has attributes or a self-closing slash, or
+# a payload follows it (JSON, a nested element, a fence or `fn(`). `call_opening_re` also counts one with a closer.
 TOOL_CALL_ATTEMPT_OPENING_RE = re.compile(
-    r"<\s*tool_?\s*call\b(?:(?!\s*/?>)[^>]*>|\s*/?>(?=\s*(?:[{\[<]|```)))", re.IGNORECASE
+    r"<\s*tool_?\s*call\b(?:(?!\s*>)[^>]*>|\s*>(?=\s*(?:[{\[<]|```|[\w.]+\()))", re.IGNORECASE
 )
 # #21843: generation cut off inside the opening tag (no `>` before the end of the text). Anchored to the end and to
-# `name=` so prose that merely mentions the tag is not mistaken for a truncated call.
-TOOL_CALL_TRUNCATED_OPENING_RE = re.compile(r"<\s*tool_?\s*call\s+name\s*=[^>]*\Z", re.IGNORECASE)
+# a first attribute (`name=`, `tool=`) so prose that merely mentions the tag is not mistaken for a truncated call.
+TOOL_CALL_TRUNCATED_OPENING_RE = re.compile(r"<\s*tool_?\s*call\s+[\w-]+\s*=[^>]*\Z", re.IGNORECASE)
 
 # Issue #650 / #11545 / #11552: pre-compiled FULL parser (perf + single
 # source of truth). Handles both uppercase and lowercase TOOL_CALL tags
