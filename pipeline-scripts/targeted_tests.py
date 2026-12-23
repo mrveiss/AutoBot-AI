@@ -360,26 +360,30 @@ def _labelled(items: Optional[Iterable[str]]) -> Dict[str, str]:
     return {k: v for k, _, v in (item.partition("=") for item in items or [])}
 
 
+def _precheck_selection(changed: Sequence[str], present: Sequence[str], cap: int, slm_cap: int) -> Dict[str, object]:
+    """The pre-check's selection: python through ``stack_selection``, frontend from the files still present."""
+    ini = Path("pytest.ini")
+    roots = pythonpath_roots(ini.read_text(encoding="utf-8")) if ini.is_file() else ["."]
+    roots += [SLM_BACKEND_DIR] * (SLM_BACKEND_DIR not in roots)  # the SLM session's root; not on pytest.ini's path
+    tests = load_tests()
+    paths, reason = stack_selection(changed, tests, load_sources(), roots, keep_guards=True)
+    exists = lambda p: Path(p).is_file()  # noqa: E731
+    selection = select_tests(present, exists, str(Path.cwd()), tests, roots, cap, slm_cap, paths or [])
+    if paths is None:  # FULL: the pre-check cannot run the suite, so it is too broad, not a pass
+        over: Dict[str, object] = dict(selection.get("too_broad", {}))  # type: ignore[call-overload]
+        selection["too_broad"] = {FULL_SENTINEL.lower(): {"reason": reason}, **over}
+    return selection
+
+
 def cmd_select(args: argparse.Namespace) -> int:
     try:
         cap, slm_cap = env_cap(ENV_MAX_TESTS, DEFAULT_MAX_TESTS), env_cap(ENV_MAX_SLM_TESTS, DEFAULT_MAX_SLM_TESTS)
     except ValueError as error:
         sys.stdout.write(f"::error title=select::{error}\n")
         return 1
-    changed = changed_files(args.base, args.head)
-    ini = Path("pytest.ini")
-    roots = pythonpath_roots(ini.read_text(encoding="utf-8")) if ini.is_file() else ["."]
-    roots += [SLM_BACKEND_DIR] * (SLM_BACKEND_DIR not in roots)  # the SLM session's root; not on pytest.ini's path
-    tests = load_tests()
-    paths, reason = stack_selection(changed, tests, load_sources(), roots, keep_guards=True)
-    selection = select_tests(
-        changed, lambda p: Path(p).is_file(), str(Path.cwd()), tests, roots, cap, slm_cap, paths or []
-    )
-    if (
-        paths is None
-    ):  # the stack selector said FULL: the pre-check cannot run the suite, so it is too broad, not a pass
-        over: Dict[str, object] = dict(selection.get("too_broad", {}))  # type: ignore[call-overload]
-        selection["too_broad"] = {FULL_SENTINEL.lower(): {"reason": reason}, **over}
+    # Deletions reach the selector (a removed module breaks its importers); vitest gets only files that still exist.
+    changed = changed_files(args.base, args.head, include_deleted=True)
+    selection = _precheck_selection(changed, changed_files(args.base, args.head), cap, slm_cap)
     python: List[str] = selection["python"]  # type: ignore[assignment]
     Path(args.out).write_text(json.dumps(selection, indent=2) + "\n", encoding="utf-8")
     for kind, files in split_python(python).items():
