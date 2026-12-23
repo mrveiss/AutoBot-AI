@@ -35,6 +35,7 @@ from api.schemas_knowledge import (
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge_factory import get_or_create_knowledge_base
 
 logger = get_logger(__name__)
@@ -92,7 +93,7 @@ async def list_boards(
     ]
     for _key, value in raw.items():
         try:
-            entry = json.loads(value.decode("utf-8") if isinstance(value, bytes) else value)
+            entry = json.loads(decode_redis_value(value))
             boards.append(entry)
         except (json.JSONDecodeError, TypeError) as exc:
             logger.warning("Skipping malformed board entry: %s", exc)
