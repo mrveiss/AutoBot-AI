@@ -188,7 +188,7 @@ def _reconcile_osv(
     findings: list[Finding], dependencies: list[dict], installed: dict[str, str]
 ) -> tuple[list[Finding], list[str]]:
     findings = [pip_audit_osv.with_installed_version(f, installed) for f in findings]
-    skipped = {f.package_key for f in findings if f.skip_reason and f.package_key and f.package_key[1]}
+    skipped = {f.package_key for f in findings if f.skip_reason and pip_audit_osv.is_installed(f.package_key, installed)}
     clean, flagged = pip_audit_osv.clean_keys(skipped, dependencies, installed)
     seen, additional = set(findings), []
     for row in flagged:  # an advisory already in the primary report is counted once

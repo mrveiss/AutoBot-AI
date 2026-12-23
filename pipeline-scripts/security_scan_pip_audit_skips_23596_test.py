@@ -174,6 +174,13 @@ class TestFailClosedEvidence:
         assert main(osv_args) == 1
         assert "`pillow==13.1.0.dev0` — absent from PyPI" in capsys.readouterr().out
 
+    @pytest.mark.parametrize("installed", [{"pillow": "12.0.0"}, {"other": "1"}])
+    def test_skip_naming_its_own_version_still_needs_installed_agreement(self, osv_args, installed):
+        _write(Path(osv_args[3]), [{"name": "pillow", "version": "13.1.0.dev0", "skip_reason": "x"}])
+        _write(Path(osv_args[osv_args.index("--installed-versions") + 1]), installed)
+        _write(Path(osv_args[-1]), [{"name": "pillow", "version": "13.1.0.dev0", "vulns": []}])
+        assert main(osv_args) == 1
+
     def test_installed_evidence_is_required_to_clear(self, osv_args, capsys):
         i = osv_args.index("--installed-versions")
         argv = osv_args[:i] + osv_args[i + 2 :]

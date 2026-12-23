@@ -99,6 +99,11 @@ def skip_key(dependency: dict) -> tuple[str, str] | None:
     return normalise(name), str(dependency.get("version") or "")
 
 
+def is_installed(key: tuple[str, str] | None, installed: dict[str, str]) -> bool:
+    """True only when the evidence shows exactly this version, even when the skip row names one."""
+    return bool(key and key[1]) and installed.get(key[0]) == key[1]
+
+
 def with_installed_version(finding, installed: dict[str, str]):
     """Give a skip finding the version the audited interpreter has installed (pip-audit omits it)."""
     if not finding.skip_reason or not finding.package_key or finding.package_key[1]:
