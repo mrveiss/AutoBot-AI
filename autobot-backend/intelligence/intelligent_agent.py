@@ -500,7 +500,7 @@ class IntelligentAgent:
         messages = [{"role": "user", "content": system_prompt}]
         response = await self.llm_interface.chat(messages, temperature=0.3, max_tokens=500)
         if response_failed(response, what="goal analysis"):
-            raise RuntimeError(response.error)  # _handle_complex_goal yields its error chunk
+            raise RuntimeError("the AI analysis call failed")  # user-facing chunk; the detail is logged
         return response.content
 
     def _create_analysis_result_chunk(self, llm_response: str) -> ExecChunk:
