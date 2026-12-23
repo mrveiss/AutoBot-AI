@@ -15,9 +15,8 @@ from httpx import ASGITransport, AsyncClient
 
 from transcriber.database import Database
 from transcriber.deps import authenticate, get_transcriber_db_from_request
-from transcriber.draft import Draft, DraftSegment, store_draft
+from transcriber.draft import Draft, DraftSegment, SeparationResult, store_draft
 from transcriber.routes.runs import router
-from transcriber.separation import SeparationResult
 
 
 @pytest_asyncio.fixture

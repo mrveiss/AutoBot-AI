@@ -19,11 +19,11 @@ from media.audio.diarization_service import SpeakerSegment
 from transcriber.ai.context import build_context
 from transcriber.database import Database
 from transcriber.deps import authenticate, get_transcriber_db_from_request
+from transcriber.draft import SeparationResult
 from transcriber.export.segments import build_segment_list
 from transcriber.knowledge.kb_push import build_segment_documents
 from transcriber.per_turn import RecordingRoute, draft_per_turn
 from transcriber.routes.transcripts import router
-from transcriber.separation import SeparationResult
 from transcriber.turns import join_turns, split_at_speaker_changes
 from voice_processing.providers import (
     SpeechProvider,

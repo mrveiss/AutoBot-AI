@@ -13,7 +13,7 @@ import pytest
 
 from media.audio import diarization_loader as loader
 from media.audio.diarization_loader import SeparationError
-from transcriber.separation import run_separation
+from transcriber.draft import run_separation
 
 REPO = "pyannote/speaker-diarization-community-1"
 

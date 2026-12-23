@@ -13,8 +13,8 @@ import pytest
 
 from media.audio.diarization_service import SpeakerSegment
 from media.audio.pipeline import LanguageGuess, transcribe_path
+from transcriber.draft import SeparationResult
 from transcriber.per_turn import draft_per_turn
-from transcriber.separation import SeparationResult
 from transcriber.turn_language import TurnLanguageRoute
 from voice_processing.providers import (
     AUTO_LANGUAGE,

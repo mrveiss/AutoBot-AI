@@ -9,8 +9,7 @@ from dataclasses import dataclass, field
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
-from transcriber.draft import Draft, DraftSegment
-from transcriber.separation import SeparationResult
+from transcriber.draft import Draft, DraftSegment, SeparationResult
 from transcriber.turns import is_overlapping, join_turns, overlap_regions, turn_slice
 from voice_processing import hallucination_filter
 from voice_processing.providers import ExternalSession, TranscriptionUnavailableError, TranscriptSegment

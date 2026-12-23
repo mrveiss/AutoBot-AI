@@ -2,12 +2,65 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The transcript a run builds in memory, and the one place it is written to the store (#23662)."""
+"""The transcript a run builds in memory: whether speakers were separated (#23661), the whole-file path
+(#23662), and the one place it is written to the store.
+
+The whole-file path is kept beside the per-turn one so the two can be measured against each other, and is
+used for providers that separate speakers themselves.
+"""
 
 from dataclasses import dataclass, field
 
+from autobot_shared.env_registry import env
+from autobot_shared.logging_manager import get_logger
+from media.audio.diarization_loader import (
+    REASON_ERROR,
+    REASON_INTEGRITY,
+    REASON_LIBRARY_MISSING,
+    SeparationError,
+)
 from transcriber.database import Database
-from transcriber.separation import SeparationResult
+from transcriber.turns import is_overlapping, overlap_regions, split_at_speaker_changes
+from voice_processing.providers import TranscriptSegment
+
+logger = get_logger(__name__)
+
+SEPARATION_RAN = "ran"
+SEPARATION_UNAVAILABLE = "unavailable"
+SEPARATION_FAILED = "failed"
+SEPARATION_BY_PROVIDER = "provider"
+
+_FAILURE_REASONS = frozenset({REASON_ERROR, REASON_INTEGRITY})
+
+
+@dataclass(frozen=True)
+class SeparationResult:
+    """The outcome stored on the recording, and the speaker turns when separation ran."""
+
+    status: str
+    turns: list = field(default_factory=list)
+    reason: str | None = None
+
+
+def library_missing() -> SeparationResult:
+    logger.warning("Speaker separation unavailable: pyannote is not installed")
+    return SeparationResult(SEPARATION_UNAVAILABLE, reason=REASON_LIBRARY_MISSING)
+
+
+async def run_separation(service, wav_path: str, expected_speakers: int | None = None) -> SeparationResult:
+    """Separate *wav_path* into speaker turns. Never raises: a failure is part of the result."""
+    try:
+        turns = await service.diarize(wav_path, min_speakers=expected_speakers, max_speakers=expected_speakers)
+    except SeparationError as exc:
+        logger.warning("Speaker separation did not run (%s): %s", exc.reason, exc)
+        status = SEPARATION_FAILED if exc.reason in _FAILURE_REASONS else SEPARATION_UNAVAILABLE
+        return SeparationResult(status, reason=exc.reason)
+    except Exception as exc:
+        logger.warning("Speaker separation failed: %s", type(exc).__name__)
+        return SeparationResult(SEPARATION_FAILED, reason=REASON_ERROR)
+    logger.info("Speaker separation: %d turns", len(turns))
+    return SeparationResult(SEPARATION_RAN, turns=turns)
+
 
 SINGLE_SPEAKER_LABEL = "SPEAKER_00"
 
@@ -60,3 +113,32 @@ async def store_draft(db: Database, recording_id: int, draft: Draft, language: s
             version=version,
         )
     return version, len(speaker_ids)
+
+
+def provider_diarizes(provider: object | None, segments: list[TranscriptSegment]) -> bool:
+    """True if the provider declares it diarizes AND produced speaker-labeled segments (#17778)."""
+    if provider is None or not getattr(provider, "diarizes", False):
+        return False
+    return any(s.speaker for s in segments)
+
+
+def draft_from_provider(provider: object, segments: list[TranscriptSegment]) -> Draft:
+    """The provider already named the speakers: take its segments as they are."""
+    rows = [
+        DraftSegment(s.speaker or SINGLE_SPEAKER_LABEL, s.start_time, s.end_time, s.text, s.words) for s in segments
+    ]
+    return Draft(rows, SeparationResult(SEPARATION_BY_PROVIDER), engine=getattr(provider, "provider_name", None))
+
+
+def draft_from_whole_file(
+    provider: object | None, segments: list[TranscriptSegment], separation: SeparationResult
+) -> Draft:
+    """Assign whole-file segments to the separated speakers, cutting at speaker changes where words allow."""
+    regions = overlap_regions(separation.turns)
+    min_overlap = env("AUTOBOT_TRANSCRIBER_OVERLAP_MIN_SECONDS")
+    rows = []
+    for segment in segments:
+        for label, piece in split_at_speaker_changes(segment, separation.turns, SINGLE_SPEAKER_LABEL):
+            overlap = is_overlapping(piece.start_time, piece.end_time, regions, min_overlap)
+            rows.append(DraftSegment(label, piece.start_time, piece.end_time, piece.text, piece.words, overlap))
+    return Draft(rows, separation, engine=getattr(provider, "provider_name", None))

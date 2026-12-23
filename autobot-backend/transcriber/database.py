@@ -11,11 +11,10 @@ import aiosqlite
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.sqlite_connection import apply_sqlite_pragmas_async
-from transcriber.db_people import PeopleStore
+from transcriber.db_people import PeopleStore, SpeakerStore
 from transcriber.db_runs import AnalysisStore, RunStore
 from transcriber.db_schema import MIGRATIONS
 from transcriber.db_segments import SegmentStore
-from transcriber.db_speakers import SpeakerStore
 from transcriber.store_startup import hold_store_shared
 from transcriber.upload_security import transcriber_data_dir, transcriber_db_path
 
