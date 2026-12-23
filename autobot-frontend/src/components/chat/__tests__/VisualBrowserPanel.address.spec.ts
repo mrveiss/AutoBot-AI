@@ -15,8 +15,8 @@ const flight = vi.hoisted(() => ({ gate: null as Promise<void> | null }))
 // Plain functions: the shared setup resets vi.fn implementations between tests.
 vi.mock('@/utils/ApiClient', () => ({
   default: {
-    get: async () => ({ status: 'connected' }),
-    post: async (path: string) => {
+    call: async (method: string, path: string) => {
+      if (method === 'get') return { status: 'connected' }
       await flight.gate
       return {
         url: path.endsWith('/interact') ? 'https://clicked.example/' : 'https://page.example/',

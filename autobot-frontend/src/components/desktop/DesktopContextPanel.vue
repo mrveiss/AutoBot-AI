@@ -90,7 +90,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import ApiClient from '@/utils/ApiClient'
+import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { createDateFormatter } from '@/utils/formatHelpers'
@@ -133,9 +133,9 @@ const { start: startContextPolling } = usePollingJob<DesktopContext | null>(
     loading.value = true
     error.value = null
     try {
-      const data = await ApiClient.get<DesktopContext>(
-        `/api/vnc/desktop/context?host_id=${encodeURIComponent(props.hostId)}`
-      )
+      const data = (await apiClient.call('get', '/api/vnc/desktop/context', {
+        query: { host_id: props.hostId }
+      })) as DesktopContext
       context.value = data
       return data
     } catch (err: unknown) {

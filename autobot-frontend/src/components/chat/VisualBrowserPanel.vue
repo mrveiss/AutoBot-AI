@@ -13,9 +13,7 @@
 
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import ApiClient from '@/utils/ApiClient'
 import { extractApiErrorMessage } from '@/utils/errorExtract'
-import { getApiBase } from '@/config/ssot-config'
 import InteractiveScreenshot from '@/components/browser/InteractiveScreenshot.vue'
 import GUIAutomationControls from '@/components/vision/GUIAutomationControls.vue'
 import { getAutomationOpportunities } from '@/composables/useVisionApi'
@@ -23,6 +21,7 @@ import type { AutomationOpportunity } from '@/types/visionMultimodal'
 import { createLogger } from '@/utils/debugUtils'
 import { normalizeUrl } from '@/utils/urlUtils'
 import { useAddressBar } from '@/composables/useAddressBar'
+import { useBrowserWorkerApi, type BrowserNavStep } from '@/composables/useBrowserWorkerApi'
 import Icon from '@/components/ui/Icon.vue'
 import { BROWSER_DEFAULT_URL, BROWSER_VIEWPORT_WIDTH, BROWSER_VIEWPORT_HEIGHT } from '@/config/browser-panel'
 
@@ -36,6 +35,7 @@ const logger = createLogger('VisualBrowserPanel')
 // session/cookie jar. No prop = falls back to the worker's shared default
 // bucket (unchanged single-conversation behavior).
 const props = defineProps<{ sessionId?: string | null }>()
+const worker = useBrowserWorkerApi(() => props.sessionId)
 
 const loading = ref(false)
 const error = ref<string | null>(null)
@@ -72,10 +72,7 @@ function toggleAutomation(): void {
 
 async function checkStatus(): Promise<void> {
   try {
-    const statusUrl = props.sessionId
-      ? `${getApiBase()}/playwright/worker-status?session_id=${encodeURIComponent(props.sessionId)}`
-      : `${getApiBase()}/playwright/worker-status`
-    const data = await ApiClient.get<Record<string, unknown>>(statusUrl)
+    const data = await worker.status()
     isConnected.value = data.status === 'connected' || data.browser_connected === true
   } catch (e) {
     logger.warn('Browser status check failed:', e)
@@ -101,10 +98,7 @@ async function navigate(): Promise<void> {
   takeAddress(targetUrl)
 
   try {
-    const nav = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/navigate`, {
-      url: targetUrl,
-      session_id: props.sessionId || undefined
-    })
+    const nav = await worker.navigate(targetUrl)
     currentUrl.value = (nav.url as string) || targetUrl
     pageTitle.value = (nav.title as string) || null
     isConnected.value = true
@@ -120,9 +114,7 @@ async function navigate(): Promise<void> {
 
 async function captureScreenshot(): Promise<void> {
   try {
-    const data = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/worker-screenshot`, {
-      session_id: props.sessionId || undefined
-    })
+    const data = await worker.screenshot()
     screenshot.value = (data.screenshot as string) || null
     applyViewport(data)
   } catch (e) {
@@ -131,15 +123,13 @@ async function captureScreenshot(): Promise<void> {
 }
 
 // Back, forward and reload differ in the endpoint, the failure message, and that a reload keeps an unsubmitted address.
-async function navStep(step: 'back' | 'forward' | 'reload', failure: string): Promise<void> {
+async function navStep(step: BrowserNavStep, failure: string): Promise<void> {
   if (!isConnected.value) return
   loading.value = true
   error.value = null
   const since = startRequest()
   try {
-    const nav = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/${step}`, {
-      session_id: props.sessionId || undefined
-    })
+    const nav = await worker.step(step)
     if (nav.url) showPageUrl(nav.url as string, since, { reload: step === 'reload' })
     if (nav.title) pageTitle.value = nav.title as string
     if (nav.screenshot) screenshot.value = nav.screenshot as string
@@ -160,11 +150,7 @@ async function handleInteract(payload: { action: string; params: Record<string, 
   loading.value = true
   const since = startRequest()
   try {
-    const result = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/interact`, {
-      action: payload.action,
-      ...payload.params,
-      session_id: props.sessionId || undefined,
-    })
+    const result = await worker.interact(payload.action, payload.params)
     if (result.screenshot) screenshot.value = result.screenshot as string
     if (result.url) showPageUrl(result.url as string, since)
     if (result.title) pageTitle.value = result.title as string
