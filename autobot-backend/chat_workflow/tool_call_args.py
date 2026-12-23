@@ -262,6 +262,8 @@ _FENCED_BLOCK_RE = re.compile(
     r"^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*\n(?P<body>.*?)^[ \t]*(?P=fence)[`~]*[ \t]*$", re.MULTILINE | re.DOTALL
 )
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+#: A fence opened just before a call that never closes: the cut takes its closer, so the opener goes too.
+_DANGLING_FENCE_RE = re.compile(r"^[ \t]*(?:`{3,}|~{3,})[\w.+-]*\s*\Z", re.MULTILINE)
 
 
 def mark_tool_calls(text: str, mark: str) -> str:
@@ -288,10 +290,33 @@ def _drop_call_only_fences(text: str, mark: str) -> str:
 
 def visible_answer(text: str) -> str:
     """The part of a no-tool-call reply a user can read: no markup, no reasoning block, no call (#23296)."""
-    # Calls are marked before cleaning, which drops a failed one and with it the end of a block left open before it.
-    spoken = _THINK_BLOCK_RE.sub("", clean_reply_text(mark_tool_calls(text, TOOL_CALL_MARK)))
+    marked = _THINK_BLOCK_RE.sub("", mark_tool_calls(text, TOOL_CALL_MARK))
+    # Closed reasoning goes first, so a tag it only mentions cannot cut off the answer written after it.
+    prose = split_reasoning_blocks(marked)[1]
+    spoken = clean_reply_text(_mark_failed_calls(prose))
     # A block left open with no call after it stays: the answer may follow it, and storage keeps the text (#23296).
     return split_reasoning_blocks(_drop_empty_fences(spoken))[1].replace(TOOL_CALL_MARK, "").strip()
+
+
+def _mark_failed_calls(text: str) -> str:
+    """*text*, its complete calls already marked, with each call that did not parse marked too (#23296).
+
+    Such a call runs from its opening tag through its closer, or to the end of *text* when it has none. None of it
+    is an answer, and the mark ends a reasoning block left open before it.
+    """
+    opening_re = call_opening_re(text)
+    out, pos = [], 0
+    while opening := opening_re.search(text, pos) or TOOL_CALL_TRUNCATED_OPENING_RE.search(text, pos):
+        head = text[pos : opening.start()]
+        closer = TOOL_CALL_COMPLETE_RE.search(text, opening.end())
+        if opening.group().endswith("/>"):
+            pos = opening.end()
+        elif closer:
+            pos = closer.end()
+        else:
+            head, pos = _DANGLING_FENCE_RE.sub("", head), len(text)
+        out += [head, TOOL_CALL_MARK]
+    return "".join([*out, text[pos:]])
 
 
 def lacks_answer(text: str, iteration: int) -> bool:

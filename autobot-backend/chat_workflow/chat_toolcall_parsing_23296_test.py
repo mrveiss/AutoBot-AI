@@ -36,6 +36,7 @@ from chat_workflow.tool_call_args import (
     visible_answer,
 )
 from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN
+from rlm.types import ReflectionResult, ReflectionVerdict, RLMConfig
 from testkit.fake_http_client import FakeStreamBody
 
 CALL = '<TOOL_CALL name="execute_command" params=\'{"command":"echo hi"}\'>say hi</TOOL_CALL>'
@@ -266,6 +267,28 @@ THOUGHT_ONLY = "[THOUGHT] ask first[/THOUGHT]"
 BROKEN_CALL = '<TOOL_CALL name="web_search" params=\'{"query": \'>look it up'
 #: Matches the call grammar, but its params do not decode, so cleaning removes it.
 UNDECODABLE_CALL = '<TOOL_CALL name="web_search" params=\'{"query": }\'>search</TOOL_CALL>'
+OPEN_THOUGHT = "[THOUGHT] search once more\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        BROKEN_CALL,
+        OPEN_THOUGHT + BROKEN_CALL,
+        OPEN_THOUGHT + "<TOOL_CALL name=\"web_search\" params='{}'>search",
+        OPEN_THOUGHT + '<TOOL_CALL name="web_search" params=',
+        f"```json\n{BROKEN_CALL}\n```",
+    ],
+    ids=["text-after-tag", "open-thought-bad-params", "open-thought-no-closer", "open-thought-cut-off", "fenced"],
+)
+def test_nothing_from_an_unparsed_call_on_is_an_answer(text):  # #23296
+    assert visible_answer(text) == ""
+
+
+def test_text_outside_an_unparsed_call_is_still_an_answer():  # #23296
+    assert visible_answer(f"Let me look.\n{BROKEN_CALL}") == "Let me look."
+    assert visible_answer('[THOUGHT] emit <TOOL_CALL name="x">[/THOUGHT] Done.') == "Done."
+    assert visible_answer('<TOOL_CALL tool="x">x</TOOL_CALL> Done.') == "Done."
 
 
 def _manager_replying(text: str) -> ChatWorkflowManager:
@@ -293,8 +316,13 @@ def _fallbacks(messages: list) -> int:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "text, spent",
-    [("", 0), (THOUGHT_ONLY, 0), (BROKEN_CALL, limits.INVALID_CALL_LIMIT)],
-    ids=["empty", "thought-only", "parse-exhausted"],
+    [
+        ("", 0),
+        (THOUGHT_ONLY, 0),
+        (BROKEN_CALL, limits.INVALID_CALL_LIMIT),
+        (OPEN_THOUGHT + BROKEN_CALL, limits.INVALID_CALL_LIMIT),
+    ],
+    ids=["empty", "thought-only", "parse-exhausted", "open-thought-parse-exhausted"],
 )
 async def test_graph_turn_stores_and_streams_one_fallback(text, spent):  # #23296
     streamed: list = []
@@ -318,8 +346,13 @@ async def test_graph_turn_stores_and_streams_one_fallback(text, spent):  # #2329
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "text, spent",
-    [("", 0), (THOUGHT_ONLY, 0), (BROKEN_CALL, limits.INVALID_CALL_LIMIT)],
-    ids=["empty", "thought-only", "parse-exhausted"],
+    [
+        ("", 0),
+        (THOUGHT_ONLY, 0),
+        (BROKEN_CALL, limits.INVALID_CALL_LIMIT),
+        (OPEN_THOUGHT + BROKEN_CALL, limits.INVALID_CALL_LIMIT),
+    ],
+    ids=["empty", "thought-only", "parse-exhausted", "open-thought-parse-exhausted"],
 )
 async def test_legacy_loop_yields_one_fallback(text, spent):  # #23296
     ctx = _iteration_ctx(spent)
@@ -331,8 +364,8 @@ async def test_legacy_loop_yields_one_fallback(text, spent):  # #23296
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "text",
-    ["", THOUGHT_ONLY, f"[THOUGHT] search once more\n{CALL}", f"[THOUGHT] search once more\n{UNDECODABLE_CALL}"],
-    ids=["empty", "thought-only", "open-thought-call", "open-thought-undecodable-call"],
+    ["", THOUGHT_ONLY, OPEN_THOUGHT + CALL, OPEN_THOUGHT + UNDECODABLE_CALL, BROKEN_CALL, OPEN_THOUGHT + BROKEN_CALL],
+    ids=["empty", "thought-only", "open-thought-call", "open-thought-undecodable", "unclosed", "open-thought-unclosed"],
 )
 async def test_final_pass_stores_and_streams_one_fallback(text):  # #23296
     streamed: list = []
@@ -343,3 +376,20 @@ async def test_final_pass_stores_and_streams_one_fallback(text):  # #23296
     ):
         out = await final_pass.run_final_pass({}, {"configurable": {"stream_callback": streamed.append}})
     assert _fallbacks(out["workflow_messages"]) == 1 and _fallbacks(streamed) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text, fallbacks, evaluations",
+    [(THOUGHT_ONLY, 1, 0), ("Which city are you in?", 0, 2)],
+    ids=["thought-only", "readable"],
+)
+async def test_an_indeterminate_verdict_never_leaves_the_turn_without_an_answer(text, fallbacks, evaluations):  # #23296
+    """A thought-only reply already ends on the fallback; a readable one is kept, unverified (#21845)."""
+    verdict = ReflectionResult(ReflectionVerdict.INDETERMINATE, None, evaluator_failed=True)
+    evaluator = MagicMock(evaluate=AsyncMock(return_value=verdict))
+    state = {**apply_parse_feedback({}, _update(text)), "user_message": "weather?"}
+    with patch("rlm.ResponseQualityEvaluator", return_value=evaluator):
+        out = await graph.reflect_on_response(state, {"configurable": {"rlm_config": RLMConfig(enabled=True)}})
+    assert _fallbacks(state["workflow_messages"]) == fallbacks and evaluator.evaluate.await_count == evaluations
+    assert graph.route_after_reflection({**state, **out}) == "inline_judge_response"
