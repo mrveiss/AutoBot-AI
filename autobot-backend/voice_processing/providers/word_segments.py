@@ -4,9 +4,9 @@
 # Author: mrveiss
 """Group an engine's word chunks into readable segments that keep their word times (#23662)."""
 
+from autobot_shared.env_registry import env
+
 _SENTENCE_END = (".", "!", "?", "…")
-_MAX_GAP_SECONDS = 1.0
-_MAX_SEGMENT_SECONDS = 15.0
 
 
 def words_of(chunks: list[dict]) -> list[dict]:
@@ -22,9 +22,11 @@ def words_of(chunks: list[dict]) -> list[dict]:
 
 def _closes(group: list[dict], following: dict) -> bool:
     last = group[-1]
-    if last["word"].endswith(_SENTENCE_END) or following["start"] - last["end"] > _MAX_GAP_SECONDS:
+    if last["word"].endswith(_SENTENCE_END) or following["start"] - last["end"] > env(
+        "AUTOBOT_WORD_SEGMENT_MAX_GAP_SECONDS"
+    ):
         return True
-    return last["end"] - group[0]["start"] >= _MAX_SEGMENT_SECONDS
+    return last["end"] - group[0]["start"] >= env("AUTOBOT_WORD_SEGMENT_MAX_SECONDS")
 
 
 def group_words(words: list[dict]) -> list[list[dict]]:

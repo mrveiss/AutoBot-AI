@@ -13,11 +13,12 @@ from voice_processing.providers import selection
 
 
 @pytest.fixture(autouse=True)
-def _reset_override():
-    """Ensure the in-process override never leaks between tests."""
-    selection.set_active_asr_provider(None)
-    yield
-    selection.set_active_asr_provider(None)
+def saved(monkeypatch):
+    """The shared settings entry, kept in memory."""
+    store: dict[str, str] = {}
+    monkeypatch.setattr(selection, "_stored", lambda: store.get("choice"))
+    monkeypatch.setattr(selection, "_store", lambda value: store.__setitem__("choice", value))
+    return store
 
 
 def test_env_selected_reads_and_normalizes():
@@ -35,6 +36,20 @@ def test_override_beats_env():
     with patch.dict(os.environ, {"TRANSCRIBER_ASR_PROVIDER": "google"}):
         selection.set_active_asr_provider("assemblyai")
         assert selection.get_active_asr_provider_id() == "assemblyai"
+
+
+def test_an_explicit_none_beats_the_environment_default(saved):
+    with patch.dict(os.environ, {"TRANSCRIBER_ASR_PROVIDER": "google"}):
+        selection.set_active_asr_provider(None)
+        assert selection.get_active_asr_provider_id() is None
+    assert saved == {"choice": "none"}
+
+
+@pytest.mark.parametrize("provider_id", ["tilde", "generic"])
+def test_the_other_external_engines_are_chosen_the_same_way(provider_id):
+    selection.set_active_asr_provider(provider_id)
+    assert selection.get_active_asr_provider_id() == provider_id
+    assert selection.get_selected_cloud_provider() is None
 
 
 def test_set_active_provider_rejects_unknown():

@@ -209,7 +209,8 @@ class TestRouting:
         monkeypatch.setattr(selection, "_PROVIDER_MAP", {})
         registry_init.initialize_providers()
         kinds = [type(provider) for provider in fresh.get_all_providers("lv")]
-        assert kinds == [LateProvider]  # Tilde and Generic are external and nobody chose them (#18233)
+        # Tilde and Generic are external and nobody chose them (#18233); Whisper is the local fallback.
+        assert kinds == [LateProvider, WhisperProvider]
         assert WhisperProvider not in kinds  # Whisper is not registered for Latvian; routing lv never reaches it
         assert [type(provider) for provider in fresh.get_all_providers(AUTO_LANGUAGE)] == [WhisperProvider]
 

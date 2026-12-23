@@ -10,6 +10,7 @@
 """The one pinned Whisper pipeline and its byte-level inference path."""
 
 import asyncio
+import contextlib
 import io
 import os
 import tempfile
@@ -17,12 +18,13 @@ import threading
 import time
 import wave
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Iterator
 
 import numpy as np
 
 from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.audio_wav import wav_duration_seconds
+from autobot_shared.env_registry import env
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL
@@ -50,6 +52,40 @@ _whisper_pipeline_lock = threading.Lock()
 # the provider, VoiceProcessor and /voice/transcribe threads, and generation mutates
 # the model's generation_config, so concurrent calls would race on it.
 _whisper_inference_lock = threading.Lock()
+# Set once an inference has not returned in time: its thread cannot be stopped and still holds the lock,
+# so the engine is unusable until this process is replaced (#23121).
+_engine_hung = threading.Event()
+
+
+class TranscriptionEngineHung(RuntimeError):
+    """The local speech engine stopped answering; restart this process to use it again."""
+
+    def __init__(self) -> None:
+        super().__init__("The local speech engine stopped responding; this process must be restarted.")
+
+
+def whisper_engine_hung() -> bool:
+    return _engine_hung.is_set()
+
+
+@contextlib.contextmanager
+def _inference() -> Iterator[None]:
+    """Hold the inference lock; fail at once when the engine is hung, and declare it so after a bounded wait."""
+    deadline = time.monotonic() + env("AUTOBOT_WHISPER_LOCK_WAIT_SECONDS")
+    while True:
+        if _engine_hung.is_set():
+            raise TranscriptionEngineHung()
+        if _whisper_inference_lock.acquire(timeout=min(1.0, max(0.0, deadline - time.monotonic()))):
+            break
+        if time.monotonic() >= deadline:
+            logger.error("Speech inference has not released the engine; marking it unusable")
+            _engine_hung.set()
+    try:
+        yield
+    finally:
+        _whisper_inference_lock.release()
+
+
 _whisper_retry_at = 0.0
 _whisper_integrity_error: Exception | None = None
 WHISPER_MODEL = SPEECH_TO_TEXT_MODEL  # the one definition: autobot_shared/ssot_hf_models.py (#19869)
@@ -221,7 +257,7 @@ def _call_pipe(pipe: Any, inputs: Any, *, timestamps: bool | str, generate_kwarg
     ``generate_kwargs`` is always a dict: the ASR pipeline runs ``forward_params.update(generate_kwargs)``, so an
     explicit ``None`` (no language hint, nothing to tune) raised ``TypeError`` on every auto-detect call (#23518).
     """
-    with _whisper_inference_lock:
+    with _inference():
         output = pipe(inputs, return_timestamps=timestamps, generate_kwargs=generate_kwargs or {})
     return _as_transcription(output)
 
@@ -351,7 +387,7 @@ def transcription_score(pipe: Any, path: str, language: str) -> float | None:
     try:
         features = pipe.feature_extractor(clip, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt").input_features
         features = features.to(device=pipe.model.device, dtype=pipe.model.dtype)
-        with _whisper_inference_lock, torch.no_grad():
+        with _inference(), torch.no_grad():
             out = pipe.model.generate(
                 features, language=language, task="transcribe", return_dict_in_generate=True, output_scores=True
             )
@@ -370,7 +406,7 @@ def _first_step_logits(pipe: Any, clip: np.ndarray) -> np.ndarray:
     features = pipe.feature_extractor(clip, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt").input_features
     features = features.to(device=model.device, dtype=model.dtype)
     start = torch.tensor([[model.config.decoder_start_token_id]], device=model.device)
-    with _whisper_inference_lock, torch.no_grad():
+    with _inference(), torch.no_grad():
         logits = model(input_features=features, decoder_input_ids=start, use_cache=False).logits
     return logits[0, -1].float().cpu().numpy()
 
@@ -437,17 +473,20 @@ async def transcribe_file(path: str, *, language: str = "", timeout: float | Non
     knowledge-base audio connector, ``NPUClient.transcribe_audio``). Audio never
     leaves this node: there is no HTTP hop, and no NPU transcription route exists
     for one to use. Returns None when the pipeline is unavailable, so the caller
-    can fall back; raises ``asyncio.TimeoutError`` once *timeout* seconds have passed
-    AND the inference thread has ended. A thread cannot be stopped, so returning
-    earlier would let the caller's fallback run a second inference of the same
-    file beside it (#23121).
+    can fall back; raises ``asyncio.TimeoutError`` once *timeout* seconds have passed AND the inference
+    thread has ended, so the caller's fallback never runs beside it (#23121). The wait for the thread is
+    bounded: past it the engine is marked unusable and :class:`TranscriptionEngineHung` is raised.
     """
     work = asyncio.ensure_future(asyncio.to_thread(_transcribe_file_blocking, path, language))
     try:
         return await asyncio.wait_for(asyncio.shield(work), timeout)
     except asyncio.TimeoutError:
         logger.warning("Transcription exceeded %ss; waiting for its thread to end before giving up", timeout)
-        await asyncio.wait([work])
+        done, _ = await asyncio.wait([work], timeout=env("AUTOBOT_WHISPER_HUNG_GRACE_SECONDS"))
+        if not done:
+            logger.error("The timed-out transcription never returned; marking the engine unusable")
+            _engine_hung.set()
+            raise TranscriptionEngineHung()
         if work.exception() is not None:
             logger.warning("The timed-out transcription then failed: %s", work.exception())
         raise

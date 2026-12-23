@@ -301,3 +301,45 @@ register_env_var(
         range=(2000, 1_000_000),
     )
 )
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORD_SEGMENT_MAX_GAP_SECONDS",
+        type=float,
+        default=1.0,
+        description=("A pause longer than this ends a segment built from word times (#23662)."),
+        component="voice",
+        range=(0.1, 60.0),
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORD_SEGMENT_MAX_SECONDS",
+        type=float,
+        default=15.0,
+        description=("Longest segment built from word times (#23662)."),
+        component="voice",
+        range=(1.0, 600.0),
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_HUNG_GRACE_SECONDS",
+        type=float,
+        default=120.0,
+        description=(
+            "How long past a caller's timeout an inference is waited for before the engine is declared hung (#23121)."
+        ),
+        component="voice",
+        range=(0.01, 86400.0),
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_LOCK_WAIT_SECONDS",
+        type=float,
+        default=1800.0,
+        description=("How long a caller waits for another inference before declaring the engine hung (#23121)."),
+        component="voice",
+        range=(0.01, 86400.0),
+    )
+)

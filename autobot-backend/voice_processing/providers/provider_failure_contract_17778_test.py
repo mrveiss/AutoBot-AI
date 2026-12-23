@@ -145,7 +145,7 @@ async def test_a_stored_google_credential_without_a_choice_makes_no_sdk_call(cho
     import voice_processing.providers.cloud.google_provider as gmod
     from voice_processing.providers import selection
 
-    monkeypatch.setattr(selection, "_active_provider_override", choice)
+    monkeypatch.setattr(selection, "_stored", lambda: choice)
     monkeypatch.delenv("TRANSCRIBER_ASR_PROVIDER")
     with patch.object(gmod, "_google_speech") as sdk, pytest.raises(ProviderFailed, match="not the chosen"):
         await google.transcribe(audio, "en")

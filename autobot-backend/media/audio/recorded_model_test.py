@@ -63,3 +63,18 @@ async def test_a_timeout_is_raised_only_after_the_inference_thread_has_ended(mon
     with pytest.raises(asyncio.TimeoutError):
         await call
     assert ended.is_set()
+
+
+@pytest.mark.asyncio
+async def test_an_inference_that_never_returns_marks_the_engine_and_later_callers_fail_fast(monkeypatch):
+    from media.audio import pipeline
+
+    release = threading.Event()
+    monkeypatch.setenv("AUTOBOT_WHISPER_HUNG_GRACE_SECONDS", "0.05")
+    monkeypatch.setattr(pipeline, "_engine_hung", threading.Event())
+    monkeypatch.setattr(pipeline, "_transcribe_file_blocking", lambda *_: release.wait(5))
+    with pytest.raises(pipeline.TranscriptionEngineHung):
+        await pipeline.transcribe_file("a.wav", timeout=0.05)
+    with pytest.raises(pipeline.TranscriptionEngineHung):
+        await asyncio.to_thread(pipeline._call_pipe, None, "b.wav", timestamps=True, generate_kwargs=None)
+    release.set()

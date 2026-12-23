@@ -19,8 +19,10 @@ from voice_processing.providers.whisper_provider import WhisperProvider
 
 logger = get_logger(__name__)
 
-#: Above Generic (0), below every cloud provider (15/20) and LATE (10).
+#: Above Generic (0), below every cloud provider (20) and LATE (10).
 WHISPER_PRIORITY = 5
+#: Latvian: below LATE and below a chosen Tilde, so it is the local engine used when neither can.
+WHISPER_LATVIAN_PRIORITY = 3
 #: Above every local engine; in a chain only while selected.
 CLOUD_PRIORITY = 20
 
@@ -106,11 +108,13 @@ def _register_latvian(registry) -> None:
 def _register_local_and_generic(registry) -> None:
     # ── Local pinned Whisper (Issue #17778) ───────────────────────────────────
     # The default transcriber when no cloud key is set. Priority 5 sits above
-    # Generic (0) and below cloud (15/20). It is registered only for the languages
-    # Generic covers, so Latvian (LATE 10 > Tilde 5) is never reordered.
+    # Generic (0) and below cloud (20). Latvian gets it below LATE and Tilde: no install
+    # path provides LATE, and without a local fallback Latvian recordings failed (#18233).
     whisper = WhisperProvider(word_times=env("AUTOBOT_TRANSCRIBER_WORD_TIMES"))
     for lang in whisper.supported_languages:
         registry.register(lang, whisper, priority=WHISPER_PRIORITY)
+    for lang in ("lv", "lat"):
+        registry.register(lang, whisper, priority=WHISPER_LATVIAN_PRIORITY)
     # #22302: audio heard below the language-ID threshold goes to Whisper with no hint. Only a local model
     # takes it: no external provider is ever handed audio whose language nobody has decided. Generic cannot
     # take a no-hint transcription anyway. AUTO is routed only after Whisper itself identified the language,

@@ -7,7 +7,7 @@
 Assertions are about WHICH provider is chosen, never about transcript text.
 """
 
-from unittest.mock import create_autospec
+from unittest.mock import AsyncMock, create_autospec
 
 import pytest
 
@@ -70,7 +70,7 @@ def test_latvian_keeps_late_then_tilde_first(monkeypatch):
     registry = _registry_with_defaults(monkeypatch, cloud_key=False)
     for lang in ("lv", "lat"):
         names = [type(p).__name__ for p in registry.get_all_providers(lang)]
-        assert names == ["LateProvider"]  # Tilde and Generic are external and unchosen (#18233)
+        assert names == ["LateProvider", "WhisperProvider"]  # Tilde and Generic are external and unchosen (#18233)
         assert "WhisperProvider" not in names
 
 
@@ -261,7 +261,7 @@ def test_only_the_selected_cloud_joins_a_chain_and_leads_it(monkeypatch, chosen)
     from voice_processing.providers import selection
 
     monkeypatch.setattr(selection, "_PROVIDER_MAP", {"first": _First, "second": _Second})
-    monkeypatch.setattr(selection, "_active_provider_override", chosen)
+    monkeypatch.setattr(selection, "_stored", lambda: chosen)
     monkeypatch.delenv("TRANSCRIBER_ASR_PROVIDER", raising=False)
     registry = _registry_with_defaults(monkeypatch, cloud_key=True)
 
@@ -270,3 +270,20 @@ def test_only_the_selected_cloud_joins_a_chain_and_leads_it(monkeypatch, chosen)
     assert all(("_Second" in chain) == (chosen == "second") and "_First" not in chain for chain in chains.values())
     assert chains["en"][0] == ("_Second" if chosen else "WhisperProvider")
     assert chains["lv"][0] == ("_Second" if chosen else "LateProvider")
+
+
+@pytest.mark.asyncio
+async def test_latvian_without_late_is_transcribed_by_local_whisper_and_no_external(monkeypatch):
+    from voice_processing.providers import selection
+
+    monkeypatch.setattr(selection, "_PROVIDER_MAP", {})
+    monkeypatch.setattr(selection, "_stored", lambda: None)
+    monkeypatch.delenv("TRANSCRIBER_ASR_PROVIDER", raising=False)
+    registry = _registry_with_defaults(monkeypatch, cloud_key=False)
+    late = registry.get_all_providers("lv")[0]
+    monkeypatch.setattr(late, "is_available", lambda: False)
+    monkeypatch.setattr(WhisperProvider, "is_available", lambda self: True)
+    monkeypatch.setattr(WhisperProvider, "transcribe", AsyncMock(return_value=[_seg("sveiki")]))
+    outcome = await registry.transcribe_with_fallback("a.wav", "lv")
+    assert isinstance(outcome.provider, WhisperProvider)
+    assert [p.is_external for p in registry.get_all_providers("lv")] == [False, False]
