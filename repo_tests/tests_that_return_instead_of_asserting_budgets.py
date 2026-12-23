@@ -152,7 +152,7 @@ _KNOWN_OFFENDERS = {
     # 110 -> 102 with #17918: shared/scripts/test_configuration.py's four bool-returning
     # tests (test_config_imports 2, test_environment_overrides 1, test_config_performance 1,
     # test_frontend_config 4 = 8 counted returns) now assert and return nothing. A shrink.
-    "autobot-infrastructure": (102, 250),
+    "autobot-infrastructure": (101, 250),
     "autobot-npu-worker": (7, 150),
 }
 

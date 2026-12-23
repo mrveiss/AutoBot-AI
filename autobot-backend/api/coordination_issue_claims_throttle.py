@@ -36,6 +36,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.proxy_utils import get_client_ip
 from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from services.audit.audit import emit_security
 from services.audit.taxonomy import AuditAction
 
@@ -113,7 +114,7 @@ class FailureTally:
         except (RedisError, OSError) as exc:
             logger.error("issue-claims failure tally unreadable at flush (%s)", type(exc).__name__)
             return Counter()
-        named = {(f.decode("utf-8") if isinstance(f, bytes) else f): int(v) for f, v in fields.items()}
+        named = {decode_redis_value(f): int(v) for f, v in fields.items()}
         return Counter({f: n for f, n in named.items() if f in (FAILED, THROTTLED)})
 
     async def flush(self, source: str) -> Counter:

@@ -19,6 +19,7 @@ from __future__ import annotations
 #: Compared as a SET in both directions. Adding a scoped declaration means adding a line here, and that is the point --
 #: the scope is a decision, so it is written twice on purpose.
 DECLARED_SCOPES = {
+    "repo-root-bootstrap-scripts": ("autobot-infrastructure/shared/scripts",),
     "locale-english-copies": ("autobot-frontend",),
     "env-alias-registry-gap": ("autobot_shared",),
     "import-cycle-population": (
@@ -138,7 +139,7 @@ DECLARED_SCOPES = {
     ),
     "brand-mark-announcer-scan": ("libs/autobot-ui", "autobot-frontend/src", "autobot-slm-frontend/src"),
     "one-content-digest-scan": ("autobot-backend", "autobot_shared"),
-    "timeout-message-from-constant": (
+    "restated-literal-one-home": (
         "autobot-backend",
         "autobot-slm-backend",
         "autobot_shared",
@@ -384,6 +385,7 @@ DECLARED_SCOPES = {
     "frontend-local-date-formatter-scan": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "frontend-hand-built-relative-time-scan": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "frontend-hand-rolled-file-save-scan": ("autobot-frontend/src", "autobot-slm-frontend/src"),
+    "frontend-hand-rolled-modal-overlay-scan": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "frontend-hook-returns-mock-scan": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "frontend-hand-rolled-spinner-scan": ("autobot-frontend/src", "autobot-slm-frontend/src", "autobot-plugins"),
     "search-mode-copies": ("autobot-backend",),

@@ -27,6 +27,7 @@ from autobot_shared.leader_lease import LeaderLease
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -81,10 +82,6 @@ def resolve_doc_path(doc_id: str, root: Path = PROJECT_ROOT) -> str | None:
     return None
 
 
-def _text(raw: Any) -> str:
-    return raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
-
-
 class ReembedConsumer:
     """Drains ``mesh:reembed_queue``; only the lease holder does so."""
 
@@ -117,7 +114,7 @@ class ReembedConsumer:
 
     async def dead_letters(self) -> list[str]:
         """Doc ids given up on, for inspection; reported whenever a worker takes the lease."""
-        return [_text(item) for item in await self._redis.lrange(DEAD_KEY, 0, -1)]
+        return [decode_redis_value(item) for item in await self._redis.lrange(DEAD_KEY, 0, -1)]
 
     async def drain(self) -> int:
         """Handle the items queued now, at most ``BATCH``; returns how many were taken.
@@ -135,7 +132,7 @@ class ReembedConsumer:
             if raw is None:
                 break
             taken += 1
-            await self._handle(_text(raw))
+            await self._handle(decode_redis_value(raw))
         return taken
 
     async def _handle(self, doc_id: str) -> None:

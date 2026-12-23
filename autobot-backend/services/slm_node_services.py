@@ -20,6 +20,7 @@ from urllib.parse import quote
 
 import aiohttp
 
+from autobot_shared import node_proxy
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 
@@ -66,7 +67,7 @@ class SLMNodeServicesMixin:
 
     async def get_role_owners(self) -> dict[str, list[str]]:
         """``role name -> node ids`` that hold it, via GET /api/roles/owners."""
-        data = await self._slm_json("GET", "/api/roles/owners")
+        data = await self._slm_json("GET", "/api/roles/owners", headers=node_proxy.key_headers())
         return data.get("owners", {})
 
     async def list_node_services(self, node_id: str, search: str | None = None, per_page: int = 50) -> dict:
@@ -74,7 +75,8 @@ class SLMNodeServicesMixin:
         params = {"per_page": str(per_page)}
         if search:
             params["search"] = search
-        return await self._slm_json("GET", f"/api/nodes/{quote(node_id, safe='')}/services", params=params)
+        path = f"/api/nodes/{quote(node_id, safe='')}/services"
+        return await self._slm_json("GET", path, params=params, headers=node_proxy.key_headers())
 
     async def node_service_action(self, node_id: str, service_name: str, action: str) -> dict:
         """Start, stop or restart a node's service, via POST /api/nodes/{node_id}/services/{name}/{action}."""

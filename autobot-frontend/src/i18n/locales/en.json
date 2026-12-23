@@ -2120,6 +2120,12 @@
         "cancel": "Cancel",
         "analyzing": "Analyzing...",
         "startAnalysis": "Start Analysis"
+      },
+      "errors": {
+        "analysisFailed": "Analysis failed",
+        "fetchTimeline": "Failed to fetch timeline",
+        "fetchPatterns": "Failed to fetch pattern data",
+        "exportFailed": "Export failed"
       }
     },
     "bi": {
@@ -3463,7 +3469,8 @@
         "stale": "Stale",
         "orphaned": "Orphaned",
         "unknown": "Unknown"
-      }
+      },
+      "actionFailed": "The embedding switch action failed"
     },
     "failedVectorizations": {
       "title": "Failed Vectorizations",
@@ -3761,7 +3768,6 @@
       "create": "Create",
       "entityTypesLegend": "Entity Types",
       "entity": {
-        "ariaLabel": "Entity details: {name}",
         "closeAriaLabel": "Close entity details",
         "confidence": "Confidence",
         "description": "Description",
@@ -4878,6 +4884,19 @@
       "free": "Free upload",
       "freeFailed": "The upload could not be freed.",
       "confirm": "Free this abandoned upload? Its staged data is removed and the decision is recorded."
+    },
+    "collaboration": {
+      "errors": {
+        "fetchFacts": "Failed to fetch facts",
+        "fetchOrganizationFacts": "Failed to fetch organization facts",
+        "fetchGroupFacts": "Failed to fetch group facts",
+        "share": "Failed to share knowledge",
+        "unshare": "Failed to unshare knowledge",
+        "updatePermissions": "Failed to update permissions",
+        "accessInfo": "Failed to get access information",
+        "accessibleScopes": "Failed to get accessible scopes",
+        "search": "Search failed"
+      }
     }
   },
   "workflow": {
@@ -8837,7 +8856,12 @@
       "userHasControl": "{user} has control",
       "unknown": "Control status unknown",
       "acquireFailed": "Failed to take control: {error}",
-      "releaseFailed": "Failed to release control: {error}"
+      "releaseFailed": "Failed to release control: {error}",
+      "errors": {
+        "fetchStatus": "Failed to fetch control status",
+        "takeControl": "Failed to take control",
+        "releaseControl": "Failed to release control"
+      }
     },
     "accessDenied": {
       "title": "Remote desktop is not available for your role",
@@ -9876,6 +9900,7 @@
       "runHistoryTitle": "Run History – {name}",
       "loadingRuns": "Loading runs...",
       "noRuns": "No runs yet.",
+      "loadRunsFailed": "Failed to load run history.",
       "producedWorkItem": "created work item",
       "archive": "Archive",
       "confirmArchive": "Archive routine \"{name}\"? It will stop running future jobs.",
@@ -11690,6 +11715,28 @@
   "sandboxFileTree": {
     "label": "Sandbox file tree",
     "empty": "Sandbox is empty",
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "errors": {
+      "viewFile": "Failed to view file",
+      "previewFile": "Failed to preview file",
+      "loadTree": "Failed to load tree",
+      "loadStats": "Failed to load stats",
+      "rename": "Rename failed",
+      "delete": "Delete failed",
+      "createDirectory": "Failed to create directory"
+    }
+  },
+  "agentDiary": {
+    "allEntriesTitle": "All entries — {agent}",
+    "loadFailed": "Failed to load entries.",
+    "loading": "Loading…",
+    "noEntries": "No entries found."
+  },
+  "autoResearch": {
+    "errors": {
+      "fetchExperiments": "Failed to fetch experiments",
+      "fetchExperimentStats": "Failed to fetch experiment stats",
+      "fetchOptimizerStatus": "Failed to fetch optimizer status"
+    }
   }
 }

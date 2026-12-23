@@ -164,3 +164,31 @@ register_env_var(
         component="approvals",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SLACK_APPROVAL_BREAKER_FAILURE_THRESHOLD",
+        type=int,
+        default=3,
+        range=(1, None),
+        description=(
+            "Consecutive Redis failures in the Slack approval thread store (services/slack_approval_integration.py) "
+            "before its circuit breaker opens and the store skips Redis until the recovery timeout passes (#18554)."
+        ),
+        component="approvals",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SLACK_APPROVAL_BREAKER_RECOVERY_TIMEOUT_S",
+        type=float,
+        default=60.0,
+        range=(1, None),
+        description=(
+            "Seconds the Slack approval thread store's circuit breaker stays open before one probe call is "
+            "allowed to test Redis again (#18554)."
+        ),
+        component="approvals",
+    )
+)

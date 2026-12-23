@@ -196,4 +196,54 @@ describe('CeoChatView surface sessions (#23167)', () => {
       expect(h.controller.createNewSession).not.toHaveBeenCalled()
     })
   })
+
+  describe('a same-company round trip with the first create still in flight (#23189)', () => {
+    it('hands the create a visit predicate that is false once the company was left and re-entered', async () => {
+      const store = seed()
+      store.sessions = store.sessions.filter((c) => c.id !== 'ceo-c1')
+      h.getMessages.mockRejectedValue(new HttpError(404, 'gone')) // c1 has no saved chat: each visit creates one
+      mount(CeoChatView)
+      await flushPromises()
+      navigateTo('/llc/companies/c2/ceo-chat')
+      h.route.params.companyId = 'c2'
+      await nextTick(); await flushPromises()
+      navigateTo('/llc/companies/c1/ceo-chat')
+      h.route.params.companyId = 'c1'
+      await nextTick(); await flushPromises()
+      const c1Calls = h.controller.createNewSession.mock.calls.filter((c) => c[0] === 'CEO · c1')
+      expect(c1Calls).toHaveLength(2)
+      expect(c1Calls[0][2]()).toBe(false) // the first visit's create is superseded
+      expect(c1Calls[1][2]()).toBe(true)
+    })
+
+    it('a re-entry after the view unmounted (via /chat) still supersedes the first create', async () => {
+      const store = seed()
+      store.sessions = store.sessions.filter((c) => c.id !== 'ceo-c1')
+      h.getMessages.mockRejectedValue(new HttpError(404, 'gone'))
+      const first = mount(CeoChatView)
+      await flushPromises()
+      navigateTo('/chat')
+      first.unmount()
+      await flushPromises()
+      navigateTo('/llc/companies/c1/ceo-chat')
+      mount(CeoChatView)
+      await flushPromises()
+      const c1Calls = h.controller.createNewSession.mock.calls.filter((c) => c[0] === 'CEO · c1')
+      expect(c1Calls).toHaveLength(2)
+      expect(c1Calls[0][2]()).toBe(false)
+      expect(c1Calls[1][2]()).toBe(true)
+    })
+
+    it('a one-way departure to /chat does not supersede the create: the late chat stays the saved one', async () => {
+      const store = seed()
+      store.sessions = store.sessions.filter((c) => c.id !== 'ceo-c1')
+      h.getMessages.mockRejectedValue(new HttpError(404, 'gone'))
+      const wrapper = mount(CeoChatView)
+      await flushPromises()
+      navigateTo('/chat')
+      wrapper.unmount()
+      await flushPromises()
+      expect(h.controller.createNewSession.mock.calls[0][2]()).toBe(true)
+    })
+  })
 })

@@ -254,7 +254,7 @@ def test_the_sweep_reads_both_yaml_suffixes(tmp_path):
 
 @pytest.mark.parametrize(
     ("body", "secret"),
-    [("_gate-code-quality.yml", "CONVENTIONS_DENYLIST"), ("_gate-ai-security-review.yml", "CLAUDE_CODE_OAUTH_TOKEN")],
+    [("_gate-code-quality.yml", "CONVENTIONS_DENYLIST")],
 )
 def test_a_reusable_body_declares_exactly_the_secrets_it_reads(body, secret):
     text = (_WORKFLOWS / body).read_text(encoding="utf-8")

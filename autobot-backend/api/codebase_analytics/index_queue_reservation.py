@@ -23,6 +23,7 @@ from autobot_shared.env_registry_analytics import INDEX_RESERVATION_TTL_DEFAULT_
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -77,10 +78,6 @@ def entry_raw(entry: dict) -> str:
     return json.dumps({k: v for k, v in entry.items() if k != LOCAL_ONLY}, default=str)
 
 
-def _text(value) -> str:
-    return value.decode("utf-8") if isinstance(value, bytes) else value
-
-
 async def reserve_entry(redis, entry: dict) -> bool:
     """Move the entry from the queue into the reserved set, atomically. False = it was already gone."""
     length_ms = INDEX_RESERVATION_TTL_S * MS_PER_S
@@ -125,7 +122,7 @@ async def requeue_expired(redis) -> int:
     flat = await redis.eval(_LAPSED_LUA, 1, RESERVED_REDIS_KEY)
     requeued = 0
     for raw, score in zip(flat[::2], flat[1::2]):
-        requeued += await _settle_expired(redis, _text(raw), _text(score))
+        requeued += await _settle_expired(redis, decode_redis_value(raw), decode_redis_value(score))
     if requeued:
         logger.warning("Re-queued %d index entries whose reservation lapsed (#23264)", requeued)
     return requeued

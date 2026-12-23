@@ -74,8 +74,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -123,11 +123,6 @@ updates:
         # declare, and grpcio -- named there as a blocker -- does not depend on
         # protobuf at all.
         versions: [">=8.0.0"]
-      - dependency-name: "websockets"
-        # #10474/#10386: cap <16 — langgraph-sdk 0.4.2 requires websockets >=14,<16.
-        # semver-major ignore alone did not stop the grouped bump from re-proposing 16.x.
-        # Hard-exclude >=16.0.0. Unblock when langgraph-sdk supports 16.x.
-        versions: [">=16.0.0"]
 
   - package-ecosystem: "pip"
     directory: "/autobot_shared"
@@ -199,8 +194,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -294,8 +289,8 @@ updates:
       - dependency-name: "@pinia/testing"
         # #11753: @pinia/testing 2.x requires peer pinia>=4 while the group
         # keeps pinia 3 — grouped bump re-proposes an unsatisfiable member
-        # (ERESOLVE on every PR, see #11746). Same pattern as the protobuf/
-        # websockets caps above. Unblock when the pinia 4 major is taken.
+        # (ERESOLVE on every PR, see #11746). Same pattern as the protobuf
+        # cap above. Unblock when the pinia 4 major is taken.
         versions: [">=2.0.0"]
       # #23124: deliberate majors, each a coupled set taken in its own PR; remove the ignore there.
       - dependency-name: "typescript"
@@ -503,8 +498,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -579,8 +574,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -644,8 +639,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -714,8 +709,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -798,8 +793,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -888,8 +883,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -947,8 +942,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -995,8 +990,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -1100,8 +1095,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -1155,12 +1150,6 @@ updates:
         # (#14431 recorded that for openai), so the range is what holds.
         update-types: ["version-update:semver-major"]
         versions: [">=8.0.0"]
-      - dependency-name: "websockets"
-        # #10474: cap <16 — langgraph-sdk 0.4.2 requires websockets >=14,<16.
-        # #14727: same reason as protobuf above — a grouped bump ignores
-        # update-types, and this block reaches the pin.
-        update-types: ["version-update:semver-major"]
-        versions: [">=16.0.0"]
       - dependency-name: "openai"
         # #14727: the SAME hard-exclude as the /autobot-backend block above.
         # It must be repeated here because an `ignore` entry protects one

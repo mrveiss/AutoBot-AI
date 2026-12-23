@@ -156,41 +156,6 @@ register_env_var(
     )
 )
 
-# --- #15710: os.environ.get-wrapped code-sync/venv-reconcile timeouts, sized
-# but never registered because the registry checker only ever saw os.getenv
-# and the env_utils helpers, not os.environ.get. -----------------------------
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_NPM_INSTALL_TIMEOUT",
-        type=float,
-        default=300.0,
-        description=(
-            "Timeout, in seconds, for `npm ci` (dependency install) during a "
-            "frontend component sync. A Windows-generated package-lock.json "
-            "read over WSL can be slow, which is why the default matches pip's. "
-            "Raising it tolerates a slower install; lowering it fails a stuck "
-            "install sooner (autobot-slm-backend/api/code_sync.py, #11351)."
-        ),
-        component="slm",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_NPM_BUILD_TIMEOUT",
-        type=float,
-        default=300.0,
-        description=(
-            "Timeout, in seconds, for `npm run <build>` (the vite build step) "
-            "during a frontend component sync. Raising it tolerates a slower "
-            "build; lowering it fails a stuck build sooner (autobot-slm-backend/api/code_sync.py, "
-            "#11351)."
-        ),
-        component="slm",
-    )
-)
-
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_DB_BACKUP_KEEP",

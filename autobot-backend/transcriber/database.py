@@ -11,7 +11,8 @@ import aiosqlite
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.sqlite_connection import apply_sqlite_pragmas_async
-from transcriber.upload_security import transcriber_db_path
+from transcriber.store_startup import hold_store_shared
+from transcriber.upload_security import transcriber_data_dir, transcriber_db_path
 
 logger = get_logger(__name__)
 
@@ -443,6 +444,7 @@ async def get_transcriber_db() -> Database:
         async with _db_lock:
             if _db_instance is None:  # re-check: another caller may have built it
                 db_path = str(transcriber_db_path())  # the backend's file too; its directory is made there (#23454)
+                await asyncio.to_thread(hold_store_shared, transcriber_data_dir())  # visible to a backend swap (#23526)
                 db = Database(db_path)
                 await db.connect()  # publish the singleton only once setup succeeded
                 _db_instance = db

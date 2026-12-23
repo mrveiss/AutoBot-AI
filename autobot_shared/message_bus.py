@@ -30,6 +30,7 @@ from typing import Any, AsyncIterator
 
 from autobot_shared.models.service_message import ServiceMessage
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = logging.getLogger(__name__)
 
@@ -252,7 +253,7 @@ class ServiceMessageBus:
     @staticmethod
     def _deserialize(raw: Any) -> ServiceMessage | None:
         """Parse raw Redis value into a ServiceMessage."""
-        text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        text = decode_redis_value(raw)
         try:
             return ServiceMessage.model_validate_json(text)
         except Exception as exc:
@@ -262,10 +263,7 @@ class ServiceMessageBus:
     @staticmethod
     def _decode_entry(entry_data: dict) -> dict:
         """Decode bytes keys/values in a stream entry."""
-        return {
-            (k.decode("utf-8") if isinstance(k, bytes) else k): (v.decode("utf-8") if isinstance(v, bytes) else v)
-            for k, v in entry_data.items()
-        }
+        return {decode_redis_value(k): decode_redis_value(v) for k, v in entry_data.items()}
 
     @staticmethod
     def _matches_fields(
@@ -290,7 +288,7 @@ class ServiceMessageBus:
         data = raw_message.get("data")
         if data is None:
             return None
-        text = data.decode("utf-8") if isinstance(data, bytes) else data
+        text = decode_redis_value(data)
         try:
             return ServiceMessage.model_validate_json(text)
         except Exception as exc:
