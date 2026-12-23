@@ -60,7 +60,7 @@ from chat_workflow.tool_call_grammar import (
 )
 from chat_workflow.tool_call_loop import framed_tool_output
 from constants.api_constants import PATH_OLLAMA_GENERATE
-from constants.ttl_constants import TIMEOUT_HTTP_DEFAULT, TTL_24_HOURS
+from constants.ttl_constants import TTL_24_HOURS
 from llm_shared.run_credentials import llm_principal_scope_for
 from services.tool_output_filter import cap_unmatched_output, get_tool_output_filter
 from slash_command_handler import get_slash_command_handler
@@ -88,7 +88,7 @@ from .session_handler import SessionHandlerMixin
 from .session_role import resolve_auth_role, stamp_verified_identity
 from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start
 from .tool_handler import ToolHandlerMixin
-from .turn_control import CHAT_LLM_CALL_TIMEOUT_SECONDS, stream_graph_turn, stream_legacy_turn
+from .turn_control import LlmCallTimeout, capped_llm_post, stream_graph_turn, stream_legacy_turn
 from .vision_capability import image_fits_budget, model_name_suggests_vision, resolve_model_supports_vision
 
 logger = get_logger(__name__)
@@ -2038,8 +2038,6 @@ before summarizing.
         Spend exemption (#16924): records no LLM spend. True only while ``ollama_endpoint`` is self-hosted inference
         with no per-token bill; pointed at a metered endpoint, this must record via ``services.llm_usage_recording``.
         """
-        import aiohttp
-
         if (refusal := await budget_refusal_message()) is not None:  # budget gate, before any spend (#16845)
             yield refusal
             yield (None, None)
@@ -2056,37 +2054,30 @@ before summarizing.
         )
         llm_response = ""
 
-        try:
-            async with await http_client.post(
-                ollama_endpoint,
-                json=payload,
-                timeout=aiohttp.ClientTimeout(total=CHAT_LLM_CALL_TIMEOUT_SECONDS, connect=TIMEOUT_HTTP_DEFAULT),
-            ) as response:
-                logger.info("[ChatWorkflowManager] Ollama response status: %s", response.status)
-                if response.status != 200:
-                    yield self._create_llm_service_error(response.status)
-                    yield (None, None)
-                    return
+        async with capped_llm_post(http_client, ollama_endpoint, payload) as response:
+            logger.info("[ChatWorkflowManager] Ollama response status: %s", response.status)
+            if response.status != 200:
+                yield self._create_llm_service_error(response.status)
+                yield (None, None)
+                return
 
-                async for item in self._stream_and_collect_llm_chunks(
-                    response,
-                    selected_model,
-                    terminal_session_id,
-                    used_knowledge,
-                    rag_citations,
-                ):
-                    if isinstance(item, str):
-                        llm_response = item
-                    else:
-                        yield item
+            async for item in self._stream_and_collect_llm_chunks(
+                response,
+                selected_model,
+                terminal_session_id,
+                used_knowledge,
+                rag_citations,
+            ):
+                if isinstance(item, str):
+                    llm_response = item
+                else:
+                    yield item
 
-                logger.info(
-                    "[ChatWorkflowManager] Full LLM response length: %d chars (iter %d)",
-                    len(llm_response),
-                    iteration,
-                )
-        finally:
-            await http_client.decrement_active()
+            logger.info(
+                "[ChatWorkflowManager] Full LLM response length: %d chars (iter %d)",
+                len(llm_response),
+                iteration,
+            )
 
         tool_calls = await self._log_and_parse_tool_calls(llm_response, iteration, terminal_session_id, {})
         yield (llm_response, tool_calls)
@@ -2863,8 +2854,6 @@ before summarizing.
         _run_continuation_loop_iteration (the shared seam both this loop and the
         LangGraph path call through), not here — see that method's docstring.
         """
-        import aiohttp
-
         from autobot_shared.http_client import get_http_client
 
         try:
@@ -2872,10 +2861,8 @@ before summarizing.
             async for item in self._run_llm_iterations(http_client, ctx):
                 yield item
 
-        except aiohttp.ClientError as error:
-            error_msg = self._create_llm_error_message(error, ctx.workflow_messages)
-            yield error_msg
-            yield ([], [], error_msg)
+        except LlmCallTimeout:
+            raise  # turn control classifies it (timeout log + TIMEOUT_MESSAGE), #23508
 
         except Exception as error:
             error_msg = self._create_llm_error_message(error, ctx.workflow_messages)
@@ -3639,6 +3626,8 @@ before summarizing.
             ):
                 yield msg
 
+        except LlmCallTimeout:
+            raise  # turn control classifies it (timeout log + TIMEOUT_MESSAGE), #23508
         except Exception as e:
             yield self._create_processing_error_message(session_id, e, workflow_messages)
 

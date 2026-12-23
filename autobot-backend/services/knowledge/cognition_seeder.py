@@ -27,6 +27,7 @@ import yaml
 from autobot_shared.logging_manager import get_logger
 from constants.path_constants import PATH
 from knowledge.chunk_identity import seed_chunk_id, stamp_chunk_id
+from utils.chromadb_client import get_all_paginated
 from utils.text_chunking import chunk_text
 
 if TYPE_CHECKING:
@@ -364,7 +365,7 @@ class CognitionSeeder:
             coll_name = coll_meta.name if hasattr(coll_meta, "name") else str(coll_meta)
             try:
                 coll = self._client.get_collection(coll_name)
-                results = coll.get(where={"seeded": "true"}, include=["metadatas"])
+                results = get_all_paginated(coll, where={"seeded": "true"}, include=["metadatas"])
                 metas = results.get("metadatas") or []
                 if not metas:
                     continue

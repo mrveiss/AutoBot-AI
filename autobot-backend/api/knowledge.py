@@ -48,6 +48,7 @@ from fastapi import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.knowledge_chunked_upload import router as chunked_upload_router
+from api.knowledge_docs_filter import _filter_docs, _paginate_docs, _sort_docs
 from api.knowledge_office_upload import OFFICE_EXTENSIONS, extract_office_upload, verified_upload_extension
 from api.knowledge_upload_limit import router as upload_limit_router
 from api.schemas_knowledge import (
@@ -67,11 +68,13 @@ from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_auth_middleware, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.ssot_constants import SecurityConstants
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from exceptions import InternalError
 from knowledge.fact_aggregate import fact_rows
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import fact_keys_only, get_facts_page
 from knowledge.kb_ingest_result import ingest_in_kb, partial_note
 from knowledge.query_sanitizer import sanitize_document as _sanitize_document
@@ -185,7 +188,7 @@ def _format_knowledge_entry(fact_id: bytes | str, fact: dict) -> dict:
     """
     metadata = fact.get("metadata", {})
     return {
-        "id": fact_id.decode() if isinstance(fact_id, bytes) else fact_id,
+        "id": decode_redis_value(fact_id),
         "content": fact.get("content", ""),
         "title": metadata.get("title", "Untitled"),
         "source": metadata.get("source", "unknown"),
@@ -2028,7 +2031,7 @@ async def _check_facts_cache(kb, category: str | None, limit: int, offset: int =
     if cached_result:
         logger.debug(f"Cache HIT for facts_by_category (category={category}, limit={limit}, offset={offset})")
         return (
-            json.loads(cached_result.decode("utf-8") if isinstance(cached_result, bytes) else cached_result),
+            json.loads(decode_redis_value(cached_result)),
             cache_key,
         )
 
@@ -2062,7 +2065,7 @@ async def _fetch_category_fact_ids(kb, categories_to_fetch: list, limit: int, of
         fact_ids = await asyncio.to_thread(kb.redis_client.smembers, index_key)
         if not fact_ids:
             continue
-        decoded_ids = sorted(fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in fact_ids)
+        decoded_ids = sorted(decode_redis_value(fid) for fid in fact_ids)
         category_totals[cat] = len(decoded_ids)
         page = decoded_ids[offset : offset + limit]
         if page:
@@ -2099,14 +2102,12 @@ def _process_fact_data(fact_data: dict, cat: str, fact_key: str) -> dict | None:
     try:
         # Extract metadata
         metadata_raw = fact_data.get(b"metadata") or fact_data.get("metadata", b"{}")
-        metadata_str = metadata_raw.decode("utf-8") if isinstance(metadata_raw, bytes) else str(metadata_raw)
+        metadata_str = decode_redis_value(metadata_raw)
         metadata = json.loads(metadata_str) if metadata_str else {}
 
         # Extract content
         content_raw = fact_data.get(b"content") or fact_data.get("content", b"")
-        content = (
-            content_raw.decode("utf-8") if isinstance(content_raw, bytes) else str(content_raw) if content_raw else ""
-        )
+        content = decode_redis_value(content_raw or "")
 
         fact_title = metadata.get("title", metadata.get("command", "Untitled"))
         fact_type = metadata.get("type", "unknown")
@@ -2373,7 +2374,7 @@ def _extract_fact_metadata(fact_data: dict) -> dict:
         Parsed metadata dictionary
     """
     metadata_str = fact_data.get("metadata") or fact_data.get(b"metadata", b"{}")
-    return json.loads(metadata_str.decode("utf-8") if isinstance(metadata_str, bytes) else metadata_str)
+    return json.loads(decode_redis_value(metadata_str))
 
 
 def _extract_fact_content(fact_data: dict) -> str:
@@ -2390,7 +2391,7 @@ def _extract_fact_content(fact_data: dict) -> str:
         Content string
     """
     content_raw = fact_data.get("content") or fact_data.get(b"content", b"")
-    return content_raw.decode("utf-8") if isinstance(content_raw, bytes) else str(content_raw) if content_raw else ""
+    return decode_redis_value(content_raw or "")
 
 
 def _extract_fact_created_at(fact_data: dict) -> str:
@@ -2407,11 +2408,7 @@ def _extract_fact_created_at(fact_data: dict) -> str:
         Created at timestamp string
     """
     created_at_raw = fact_data.get("created_at") or fact_data.get(b"created_at", b"")
-    return (
-        created_at_raw.decode("utf-8")
-        if isinstance(created_at_raw, bytes)
-        else str(created_at_raw) if created_at_raw else ""
-    )
+    return decode_redis_value(created_at_raw or "")
 
 
 @router.get("/fact/{fact_key}", response_model=FactByKeyResponse)
@@ -2445,7 +2442,7 @@ async def get_fact_by_key(
     fact_data = await asyncio.to_thread(kb.redis_client.hgetall, fact_key)
 
     if not fact_data:
-        raise HTTPException(status_code=404, detail=f"Fact not found: {fact_key}")
+        raise HTTPException(status_code=404, detail=FACT_NOT_FOUND)
 
     return {
         "key": fact_key,
@@ -2520,65 +2517,6 @@ async def _get_indexed_docs() -> list:
     except RuntimeError as exc:
         logger.warning("documentation browser: %s", exc)
         raise HTTPException(status_code=503, detail="Documentation index unavailable")
-
-
-def _filter_docs(docs: list, request: DocsBrowseRequest) -> list:
-    """
-    Apply filters to document list.
-
-    Issue #165: Filters by category, doc_type, and file_path_pattern.
-    """
-    filtered = docs
-
-    # Filter by category (from file path detection)
-    if request.category:
-        category_lower = request.category.lower()
-        filtered = [
-            d
-            for d in filtered
-            if category_lower in d.get("file_path", "").lower() or d.get("category", "").lower() == category_lower
-        ]
-
-    # Filter by doc_type
-    if request.doc_type:
-        doc_type_lower = request.doc_type.lower()
-        filtered = [
-            d
-            for d in filtered
-            if d.get("doc_type", "").lower() == doc_type_lower
-            or d.get("file_path", "").lower().endswith(f".{doc_type_lower}")
-        ]
-
-    # Filter by file path pattern
-    if request.file_path_pattern:
-        pattern = request.file_path_pattern.lower()
-        filtered = [d for d in filtered if pattern in d.get("file_path", "").lower()]
-
-    # Filter by search query (title match)
-    if request.search_query:
-        query_lower = request.search_query.lower()
-        filtered = [
-            d
-            for d in filtered
-            if query_lower in d.get("title", "").lower() or query_lower in d.get("file_path", "").lower()
-        ]
-
-    return filtered
-
-
-def _sort_docs(docs: list, sort_by: str, sort_order: str) -> list:
-    """Sort documents by specified field and order."""
-    reverse = sort_order == "desc"
-    return sorted(docs, key=lambda d: d.get(sort_by, ""), reverse=reverse)
-
-
-def _paginate_docs(docs: list, page: int, page_size: int) -> tuple:
-    """Paginate document list. Returns (paginated_docs, total_count, total_pages)."""
-    total = len(docs)
-    total_pages = (total + page_size - 1) // page_size if total > 0 else 1
-    start = (page - 1) * page_size
-    end = start + page_size
-    return docs[start:end], total, total_pages
 
 
 @router.post("/docs/browse", response_model=DocsBrowseResponse)

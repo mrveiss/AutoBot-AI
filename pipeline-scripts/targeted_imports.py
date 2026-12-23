@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
-from typing import Dict, Iterable, List, Mapping, Sequence, Set, Tuple
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from autobot_shared.testfile_names import is_test_filename  # noqa: E402  # the one test-file rule (#21078)
@@ -138,16 +138,63 @@ def _test_packages(path: str, roots: Sequence[str]) -> List[str]:
     return [name.rpartition(".")[0] for name in module_names(path, roots)]
 
 
-def importer_tests(changed: Iterable[str], tests: Mapping[str, str], roots: Sequence[str]) -> List[str]:
+_Index = Dict[str, List[str]]
+
+
+def _importer_index(sources: Mapping[str, str], roots: Sequence[str]) -> Tuple[_Index, _Index]:
+    """``(by name, by package)``: source paths keyed by each name they import / each dotted prefix of one."""
+    exact: Dict[str, List[str]] = {}
+    prefix: Dict[str, List[str]] = {}
+    for path, text in sources.items():
+        for name in imported_names(text, _test_packages(path, roots)):
+            exact.setdefault(name, []).append(path)
+            parts = name.split(".")
+            for end in range(1, len(parts)):
+                prefix.setdefault(".".join(parts[:end]), []).append(path)
+    return exact, prefix
+
+
+def _may_import(importer: str, imported: str) -> bool:
+    """The namespace rule of ``importer_tests``: SLM files see SLM and shared names, all others backend and shared."""
+    return (_scope(importer) == "slm") == (_scope(imported) == "slm") or _scope(imported) == "shared"
+
+
+def reached_sources(changed: Iterable[str], sources: Mapping[str, str], roots: Sequence[str]) -> Set[str]:
+    """Source files that import a changed module, directly or through other source files (transitive closure).
+
+    A test importing none of the changed modules still breaks with them when a module it imports does. Follows the
+    namespace rule of ``importer_tests`` and, like it, treats a package initialiser as imported by any child import.
+    """
+    exact, prefix = _importer_index(sources, roots)
+    seen: Set[str] = set()
+    queue = [p for p in dict.fromkeys(changed) if p.endswith(".py") and not is_test_file(p)]
+    while queue:
+        path = queue.pop()
+        is_package = path.rsplit("/", 1)[-1] == "__init__.py"
+        for name in module_names(path, roots):
+            found = exact.get(name, []) + (prefix.get(name, []) if is_package else [])
+            fresh = [f for f in found if f not in seen and _may_import(f, path)]
+            seen.update(fresh)
+            queue += fresh
+    return seen
+
+
+def importer_tests(
+    changed: Iterable[str],
+    tests: Mapping[str, str],
+    roots: Sequence[str],
+    sources: Optional[Mapping[str, str]] = None,
+) -> List[str]:
     """Test files importing a changed source module; sorted, never truncated.
 
     SLM tests match only SLM and shared module names, every other test only backend and shared ones, so a changed
     ``autobot-backend/services/x.py`` never selects an SLM test importing its own ``services.x`` (nor the reverse).
     Relative imports are resolved from the test's own package. ``roots`` should include the SLM root (pytest.ini's
-    ``pythonpath`` omits it).
+    ``pythonpath`` omits it). ``sources`` (every non-test ``.py`` and its text) turns the rule transitive: a source
+    that imports a changed module counts as changed, to a fixpoint.
     """
     changed_set = set(changed)
-    wanted = wanted_names(changed_set, roots)
+    wanted = wanted_names(changed_set | reached_sources(changed_set, sources or {}, roots), roots)
     out = []
     for path, text in tests.items():
         exact, packages = wanted["slm" if _scope(path) == "slm" else "backend"]

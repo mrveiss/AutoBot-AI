@@ -50,11 +50,13 @@ class SingleFlightCache(Generic[T]):
         self._generation += 1
 
     async def _refresh(self, refresh: Callable[[], Awaitable[T]]) -> T:
-        started, generation = time.monotonic(), self._generation
+        generation = self._generation
         value = await refresh()
         self._value, self._has_value = value, True
         if generation == self._generation:  # invalidated meanwhile: this result may predate the change
-            self._refreshed_at = started
+            # Aged from completion: aged from the start, a refresh lasting the TTL would be stale on arrival
+            # and every later caller would start another one (#20407).
+            self._refreshed_at = time.monotonic()
         return value
 
     async def _finished_within_limit(self) -> bool:

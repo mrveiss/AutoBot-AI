@@ -99,7 +99,7 @@ async def analyze_failure(request: FailureAnalysisRequest):
         raise HTTPException(status_code=500, detail=safe_http_detail(e, "Analysis error"))
 
 
-register_singleton_probe("diagnostics", get_engine)
+register_singleton_probe("diagnostics", get_engine.peek)
 
 
 @router.get("/analyze-failure", response_model=FailureAnalysisResponse)

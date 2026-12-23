@@ -223,7 +223,7 @@ DEFAULT_MAX_JOB_LOOKUPS = 25
 #
 # Derived, not chosen: every self-hosted job in .github/workflows declares
 # `timeout-minutes` of 30 or less (frontend-test's unit-tests and build-test at
-# 30, security-scan at 20, test-summary at 15).
+# 30, test-summary at 15).
 # 45 is therefore the largest declared ceiling in the repository plus a 50%
 # margin, so no job that is merely slow can reach it while still inside its own
 # declared limit. The case this catches is the one GitHub's own enforcement

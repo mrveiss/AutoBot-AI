@@ -10,17 +10,19 @@ git); its own logic runs for real. Each check has a contrast: the call that proc
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 import types
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _service_stubs import stub_module
 
 from autobot_shared.slm_stale_file_actions import MAX_FILES_PER_PROPOSAL
+from autobot_shared.testkit.module_loader import load_module_from_path
 from services import stale_sync_audit as audit
 from services.stale_sync_targets import StaleFile
 
@@ -28,6 +30,9 @@ _BACKEND = Path(__file__).resolve().parents[2]
 _WHEN = datetime(2026, 1, 2, tzinfo=timezone.utc)
 _APPROVAL = "00000000-0000-4000-8000-000000000044"
 _ROOT = "/srv/node"
+
+
+_module = partial(stub_module, package=False)  # these stubs are plain modules, never package parents
 
 
 def _file(path: str, blob: str = "a" * 40, old: str = _ROOT) -> StaleFile:
@@ -42,14 +47,6 @@ class _Unavailable(Exception):
     def __init__(self, status_code: int = 503, detail: str = "down", reason: str = "x"):
         super().__init__(detail)
         self.status_code, self.detail = status_code, detail
-
-
-def _module(monkeypatch, name: str, **attrs) -> types.ModuleType:
-    mod = types.ModuleType(name)
-    for key, value in attrs.items():
-        setattr(mod, key, value)
-    monkeypatch.setitem(sys.modules, name, mod)
-    return mod
 
 
 def _state() -> SimpleNamespace:
@@ -132,21 +129,18 @@ def _install_stubs(monkeypatch, state: SimpleNamespace) -> None:
     monkeypatch.setattr(audit, "record_cleanup_step", record)
 
 
-def _load_module(monkeypatch) -> types.ModuleType:
-    spec = importlib.util.spec_from_file_location(
-        "_stale_sync_files_under_test", _BACKEND / "services/stale_sync_files.py"
-    )
-    mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
-    monkeypatch.setitem(sys.modules, "_stale_sync_files_under_test", mod)
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
-    return mod
+def _load_registered(monkeypatch) -> types.ModuleType:
+    """Load the module under test through the shared loader; monkeypatch removes its sys.modules entry at teardown."""
+    name = "_stale_sync_files_under_test"
+    monkeypatch.setitem(sys.modules, name, types.ModuleType(name))  # recorded first, so teardown deletes the key
+    return load_module_from_path(name, _BACKEND / "services/stale_sync_files.py")
 
 
 @pytest.fixture
 def env(monkeypatch):
     state = _state()
     _install_stubs(monkeypatch, state)
-    mod = _load_module(monkeypatch)
+    mod = _load_registered(monkeypatch)
 
     async def load_node(_db, _node_id):
         return state.node

@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 from api.knowledge_maintenance import _build_orphan_fact_info, _process_fact_metadata, delete_fact
 from constants.threshold_constants import CategoryDefaults
+from knowledge.fact_delete import FACT_NOT_FOUND
 
 
 class TestProcessFactMetadata:
@@ -64,7 +65,7 @@ class TestDeleteFactRoute:
     @pytest.mark.asyncio
     async def test_fact_not_found_is_404(self):
         with pytest.raises(HTTPException) as exc:
-            await self._call({"status": "error", "message": "Fact not found"})
+            await self._call({"status": "error", "message": FACT_NOT_FOUND})
 
         assert exc.value.status_code == 404
 

@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from validate_pr_body import (  # noqa: E402
     _SUBJECT_EXEMPT_PREFIXES,
     _SUBJECT_RE,
+    EXIT_LOOKUP_FAILED,
     PRLookupError,
     _load_subject_pattern,
     check_title,
@@ -230,8 +231,26 @@ def test_main_pr_mode_surfaces_the_lookup_failure_as_an_error_not_a_crash(capsys
     err = subprocess.CalledProcessError(1, ["gh"], stderr="no pull requests found")
     with patch("validate_pr_body.subprocess.run", side_effect=err):
         exit_code, out = _run("--pr", "999999", capsys=capsys)
-    assert exit_code == 1
+    assert exit_code == EXIT_LOOKUP_FAILED
     assert "no pull requests found" in out
+
+
+def test_a_lookup_timeout_exits_distinctly_from_a_bad_body(capsys):
+    """#23513: a timed-out ``gh pr view`` is not a verdict on the body, so it must not exit 1."""
+    err = subprocess.TimeoutExpired(cmd=["gh"], timeout=30)
+    with patch("validate_pr_body.subprocess.run", side_effect=err):
+        exit_code, out = _run("--pr", "16859", capsys=capsys)
+    assert exit_code == EXIT_LOOKUP_FAILED != 1
+    assert "timed out" in out and "NOT judged" in out
+
+
+def test_the_gh_lookup_timeout_comes_from_the_registered_env_var(monkeypatch):
+    """#23513: the timeout handed to ``gh`` follows ``AUTOBOT_PR_BODY_GH_TIMEOUT_SECONDS``."""
+    monkeypatch.setenv("AUTOBOT_PR_BODY_GH_TIMEOUT_SECONDS", "77")
+    completed = subprocess.CompletedProcess(args=[], returncode=0, stdout="{}", stderr="")
+    with patch("validate_pr_body.subprocess.run", return_value=completed) as run:
+        pr_fields("16859")
+    assert run.call_args.kwargs["timeout"] == 77
 
 
 def test_file_and_pr_are_mutually_exclusive():

@@ -38,6 +38,20 @@ from api.system_health import (
     register_redis_probe,
     register_singleton_probe,
 )
+from autobot_shared.singleton_factory import lazy_optional_singleton, peek_module_slot
+
+
+def _peek_of(value):
+    """A marked, non-building peek (#23426) that reports ``value`` (``None`` = not built)."""
+    getter = lazy_optional_singleton(lambda: value)
+    if value is not None:
+        getter.set_for_test(value)
+    return getter.peek
+
+
+def _raising_peek():
+    """A marked peek whose read raises (a renamed slot): the probe must report ``down``."""
+    return peek_module_slot("api.system_health", "_no_such_slot_23426")
 
 
 @pytest.fixture(autouse=True)
@@ -170,36 +184,23 @@ def test_aggregator_status_when_probe_returns_down():
 
 
 def test_probe_singleton_ok_when_getter_returns_non_none():
-    probe = probe_singleton("toy", lambda: object())
+    probe = probe_singleton("toy", _peek_of(object()))
     result = asyncio.run(probe(None))
     assert result.name == "toy"
     assert result.status == "ok"
 
 
-def test_probe_singleton_down_when_getter_returns_none():
-    probe = probe_singleton("toy", lambda: None)
+def test_probe_singleton_idle_when_peek_returns_none():
+    probe = probe_singleton("toy", _peek_of(None))
+    result = asyncio.run(probe(None))
+    assert result.status == "idle"
+
+
+def test_probe_singleton_down_when_peek_raises_reports_class_only():
+    probe = probe_singleton("toy", _raising_peek())
     result = asyncio.run(probe(None))
     assert result.status == "down"
-    assert "None" in (result.detail or "")
-
-
-def test_probe_singleton_down_when_getter_raises():
-    def boom():
-        raise RuntimeError("boom")
-
-    probe = probe_singleton("toy", boom)
-    result = asyncio.run(probe(None))
-    assert result.status == "down"
-    assert "RuntimeError" in (result.detail or "")
-
-
-def test_probe_singleton_supports_async_getter():
-    async def get_async():
-        return object()
-
-    probe = probe_singleton("toy", get_async, async_getter=True)
-    result = asyncio.run(probe(None))
-    assert result.status == "ok"
+    assert result.detail == "probe error: AttributeError"
 
 
 def test_probe_app_state_degraded_when_request_missing():
@@ -256,7 +257,7 @@ def test_probe_app_state_ok_when_attr_set():
 
 
 def test_register_singleton_probe_one_liner_registers_under_name():
-    register_singleton_probe("toy_singleton", lambda: object())
+    register_singleton_probe("toy_singleton", _peek_of(object()))
     assert "toy_singleton" in list_registered_probes()
     result = asyncio.run(collect_system_health())
     statuses = {c.name: c.status for c in result.components}
@@ -336,22 +337,22 @@ class TestProbeSingletonDataCallback:
             received.append(inst)
             return {"found": True}
 
-        probe = probe_singleton("toy", lambda: sentinel, data_callback=cb)
+        probe = probe_singleton("toy", _peek_of(sentinel), data_callback=cb)
         result = asyncio.run(probe())
         assert result.status == "ok"
         assert result.data == {"found": True}
         assert received == [sentinel]
 
-    def test_down_path_none_instance_callback_receives_none(self):
+    def test_idle_path_none_instance_callback_receives_none(self):
         received = []
 
         def cb(inst):
             received.append(inst)
             return {"found": False}
 
-        probe = probe_singleton("toy", lambda: None, data_callback=cb)
+        probe = probe_singleton("toy", _peek_of(None), data_callback=cb)
         result = asyncio.run(probe())
-        assert result.status == "down"
+        assert result.status == "idle"
         assert result.data == {"found": False}
         assert received == [None]
 
@@ -362,17 +363,14 @@ class TestProbeSingletonDataCallback:
             received.append(inst)
             return {"found": False, "error": True}
 
-        def boom():
-            raise RuntimeError("getter exploded")
-
-        probe = probe_singleton("toy", boom, data_callback=cb)
+        probe = probe_singleton("toy", _raising_peek(), data_callback=cb)
         result = asyncio.run(probe())
         assert result.status == "down"
         assert result.data == {"found": False, "error": True}
         assert received == [None]
 
     def test_without_callback_data_is_none(self):
-        probe = probe_singleton("toy", lambda: object())
+        probe = probe_singleton("toy", _peek_of(object()))
         result = asyncio.run(probe())
         assert result.status == "ok"
         assert result.data is None

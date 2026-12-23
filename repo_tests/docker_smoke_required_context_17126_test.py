@@ -162,6 +162,21 @@ def test_the_stack_evaluator_rejects_the_previous_path_scoped_security_expressio
     assert _evaluate(_PATH_SCOPED_SECURITY, {"steps.pr.outputs.is-pr": "true", "steps.gp.outputs.self": "true"})
 
 
+def test_the_security_scan_runs_on_a_merge_group_without_a_path_match() -> None:
+    """#23520: the frontend Security Scan ran on merge_group before it moved into run-security; it still must."""
+    expr = _ci()["jobs"]["changes"]["outputs"]["run_security"]
+    nothing_matched = {"steps.pr.outputs.is-pr": "false", "steps.gp.outputs.self": "false"}
+    assert _evaluate(expr, nothing_matched, event="merge_group")
+    assert not _evaluate(expr, nothing_matched, event="workflow_dispatch"), "contrast: only merge_group adds the run"
+
+
+def test_the_dependency_scan_runs_on_a_frontend_only_change() -> None:
+    """#23520: the frontend npm audit now lives in the dependency scan; the suite it left ran it on frontend source."""
+    expr = _ci()["jobs"]["changes"]["outputs"]["run_deps_scan"]
+    assert _evaluate(expr, {"steps.fe.outputs.frontend": "true"})
+    assert not _evaluate(expr, {"steps.fe.outputs.frontend": "false"}), "contrast: no frontend change, no scan"
+
+
 def test_the_build_still_runs_off_pull_requests() -> None:
     """The real job runs on merge_group, schedule and a stack run (#23060) regardless of the filter; a push to main starts no CI."""
     expr = " ".join(str(_ci()["jobs"]["changes"]["outputs"]["run_docker_smoke"]).split())
