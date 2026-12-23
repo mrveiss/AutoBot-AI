@@ -50,9 +50,10 @@ _COPY_MARK_RE = re.compile(
     r"(?:~|\.~\d+~|[._-](?:bak|backup|old|orig|save|tmp)|[._-]\d[^._~]{0,%d}|\.(?:gz|bz2|xz|zst)|\.sw[a-p])\Z"
     % _NAME_MAX
 )
-#: Every number stamp of a run but the last. The parts of one dotted or dashed number (an OID, a long version, a date
-#: and time) are one mark, so they do not use up the bound below. Linear: a match takes its whole run at once.
-_STAMP_RUN_RE = re.compile(r"(?:[._-]\d+)+(?=[._-]\d)")
+#: A run of number stamps, the first one captured. The parts of one dotted or dashed number (an OID, a long version, a
+#: date and time) then count as one mark. The first stamp is the one kept, so the separator after the name before the
+#: run stays: ``server.pem.1-2.enc`` still matches ``*.pem.*``. Linear: a match takes its whole run at once.
+_STAMP_RUN_RE = re.compile(r"([._-]\d+)(?:[._-]\d+)+")
 #: The most copy marks taken off one name: a real copy carries a few (``.netrc.bak.gz~`` has three), and the bound
 #: keeps a long command argument from costing one full judgement per mark. A name with more is judged a secret.
 _MAX_COPY_MARKS = 8
@@ -62,11 +63,19 @@ def is_secret_file_name(name: str) -> bool:
     """Whether the file called *name* (a base name, not a path) looks like it holds a secret.
 
     The name is judged, then judged again each time a copy mark is taken off (``.netrc.bak~``, ``.netrc.bak``,
-    ``.netrc``), so a copy of a secret file, a backup or an editor's working file, is a secret too. A name with marks
-    still on it past the bound counts as secret: it was not judged to the end. A run of ``~`` is one mark, and so is
-    a run of number stamps, so ``a~~~...`` or the OID ``1.3.6.1.4.1.311.21.8.1`` stays ordinary.
+    ``.netrc``), so a copy of a secret file, a backup or an editor's working file, is a secret too. A run of ``~`` is
+    one mark. A name with marks still on it past the bound is judged once more with each run of number stamps as one
+    mark, so the OID ``1.3.6.1.4.1.311.21.8.1`` stays ordinary; if that does not reach the end either, it is secret.
     """
-    lowered = _STAMP_RUN_RE.sub("", re.sub(r"~{2,}", "~", name.lower()))
+    lowered = re.sub(r"~{2,}", "~", name.lower())
+    verdict = _judge_copy_marks(lowered)
+    if verdict is None:
+        verdict = _judge_copy_marks(_STAMP_RUN_RE.sub(r"\1", lowered))
+    return verdict is not False
+
+
+def _judge_copy_marks(lowered: str) -> bool | None:
+    """Whether *lowered*, or a name it is a copy of, has a secret shape; ``None`` if the bound ran out first."""
     for _ in range(_MAX_COPY_MARKS + 1):
         if _has_secret_shape(lowered):
             return True
@@ -74,7 +83,7 @@ def is_secret_file_name(name: str) -> bool:
         if original in (lowered, ""):
             return False
         lowered = original
-    return True
+    return None
 
 
 def _without_copy_mark(lowered: str) -> str:

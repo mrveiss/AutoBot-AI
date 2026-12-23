@@ -146,6 +146,23 @@ def test_a_stamped_copy_of_a_secret_stays_secret_23674(original: str, stamp: str
     assert is_secret_file_name(original + stamp)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "server.pem.2026-12-23.expired",
+        ".env.2026-12-23.local",
+        "server.pem.1-2.enc",
+        "id.p12.2026_12_23.prod",
+    ],
+)
+def test_a_stamp_run_before_a_suffix_keeps_a_secret_secret_23674(name: str) -> None:
+    assert is_secret_file_name(name)
+
+
+def test_a_dash_after_a_key_extension_is_not_turned_into_a_dot_23674() -> None:
+    assert not is_secret_file_name("server.pem-12.1.txt")
+
+
 _CLIENT_CONFIGS = [".my.cnf", ".s3cfg", ".boto", ".dockercfg", ".terraformrc"]
 
 
