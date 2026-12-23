@@ -14,37 +14,33 @@ module, and the workflow runs the collector with ``PYTHONPATH=.``.
 
 import dataclasses
 import json
-import re
 import sys
 from pathlib import Path
+
+from check_dependency_floors import canonical  # the sibling PEP 503 name folding
 
 from autobot_shared.report_error import ReportError
 
 
-def normalise(name: str) -> str:
-    """PEP 503 name normalisation."""
-    return re.sub(r"[-_.]+", "-", name).lower()
-
-
-def _normalised_versions(pairs) -> dict[str, str]:
-    """Normalise every name; two equivalent names with different versions are a conflict (fail)."""
+def _canonical_versions(pairs) -> dict[str, str]:
+    """Fold every name (PEP 503); two equivalent names with different versions are a conflict (fail)."""
     versions: dict[str, str] = {}
     for name, version in pairs:
-        key = normalise(name)
+        key = canonical(name)
         if versions.setdefault(key, version) != version:
             raise ReportError(f"conflicting installed versions for {key}: {versions[key]} and {version}")
     return versions
 
 
 def load_installed(path: Path) -> dict[str, str]:
-    """``{normalised name: version}`` written under the audited interpreter."""
+    """``{canonical name: version}`` written under the audited interpreter."""
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(document, dict) or not all(isinstance(v, str) for v in document.values()):
             raise TypeError("expected a name -> version mapping")
     except (OSError, ValueError, TypeError) as exc:
         raise ReportError(f"{path} is not readable as installed-version evidence: {exc}") from exc
-    return _normalised_versions(document.items())
+    return _canonical_versions(document.items())
 
 
 def collect_installed() -> dict[str, str]:
@@ -52,7 +48,7 @@ def collect_installed() -> dict[str, str]:
     import importlib.metadata as metadata
 
     pairs = [(d.metadata["Name"], d.version) for d in metadata.distributions() if d.metadata["Name"]]
-    return _normalised_versions(pairs)
+    return _canonical_versions(pairs)
 
 
 def main(argv: list[str]) -> int:
@@ -70,8 +66,8 @@ def resolve_key(dependency: dict, installed: dict[str, str]) -> tuple[str, str] 
     name = dependency.get("name")
     if not isinstance(name, str) or not name:
         return None
-    version = dependency.get("version") or installed.get(normalise(name))
-    return (normalise(name), version) if isinstance(version, str) and version else None
+    version = dependency.get("version") or installed.get(canonical(name))
+    return (canonical(name), version) if isinstance(version, str) and version else None
 
 
 def clean_keys(skipped: set[tuple[str, str]], osv_rows: list[dict], installed: dict[str, str]):
@@ -97,7 +93,7 @@ def skip_key(dependency: dict) -> tuple[str, str] | None:
     name = dependency.get("name")
     if not isinstance(name, str) or not name:
         return None
-    return normalise(name), str(dependency.get("version") or "")
+    return canonical(name), str(dependency.get("version") or "")
 
 
 def is_installed(key: tuple[str, str] | None, installed: dict[str, str]) -> bool:

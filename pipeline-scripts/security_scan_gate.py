@@ -67,7 +67,7 @@ class Finding:
     #: allowance has to match any of its names, not only the current primary one (#16222).
     aliases: tuple[str, ...] = ()
     skip_reason: str = ""
-    package_key: tuple[str, str] | None = None  # (normalised name, version or "")
+    package_key: tuple[str, str] | None = None  # (canonical name, version or "")
 
 
 def _normalise(raw: str) -> str:
