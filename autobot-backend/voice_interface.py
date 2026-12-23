@@ -79,7 +79,10 @@ class VoiceInterface:
             return self._error("No speech detected within timeout.", "timeout")
         except MicrophoneUnavailableError as exc:
             logger.warning("Server microphone unavailable: %s", exc)
-            return self._error("No usable microphone on this server.")
+            return self._error(
+                "Microphone capture is not available: it needs SpeechRecognition with PyAudio, or sounddevice, "
+                "and an input device."
+            )
 
     async def _transcribe_with_registry(self, audio_path: str) -> str:
         """The registry's providers for the configured language, under its external-provider rules."""

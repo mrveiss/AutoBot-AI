@@ -58,7 +58,9 @@ class OfflineSpeechEngine:
         """The engine with *rate* and *volume* applied; the caller holds the lock."""
         engine = self._load()
         if engine is None:
-            raise OfflineSpeechUnavailable("The offline speech engine is not available")
+            raise OfflineSpeechUnavailable(
+                "The offline speech engine is not available: install pyttsx3 and a speech driver"
+            )
         engine.setProperty("rate", rate)
         engine.setProperty("volume", volume)
         return engine

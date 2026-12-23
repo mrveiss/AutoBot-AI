@@ -31,8 +31,12 @@ logger = get_logger(__name__)
 class SpeechRecognitionEngine:
     """Speech recognition and transcription engine"""
 
-    def __init__(self):
-        """Initialize speech recognition engine with recognizer components."""
+    #: Whether audio may go to Google. Only a caller the user explicitly chose sets it (#18229, 2026-10-31).
+    use_google = False
+
+    def __init__(self, use_google: bool = False):
+        """Initialize the recognizer; local Sphinx only unless *use_google*."""
+        self.use_google = use_google
         self.recognizer = None
         self.language_detector = None
         self.noise_reducer = None
@@ -298,12 +302,13 @@ class SpeechRecognitionEngine:
             )
         return results
 
-    def _try_sphinx_recognition(self, audio_data) -> List[Dict[str, Any]]:
+    def _try_sphinx_recognition(self, audio_data, required: bool = False) -> List[Dict[str, Any]]:
         """Try Sphinx offline recognition (Issue #298 - extracted helper).
 
         Sphinx is an optional offline second opinion: an absent backend (``ImportError`` or the
         library's ``RequestError`` for a missing install) means "not available", and
-        ``UnknownValueError`` means no speech. Any other error propagates (#17778).
+        ``UnknownValueError`` means no speech. Any other error propagates (#17778). When Sphinx is the only
+        recogniser (*required*), an absent backend raises :class:`ProviderUnavailable`, never "no speech".
         """
         import speech_recognition as sr
 
@@ -312,6 +317,8 @@ class SpeechRecognitionEngine:
         except sr.UnknownValueError:
             return []
         except (ImportError, sr.RequestError) as e:
+            if required:
+                raise ProviderUnavailable("Local recognition is not available: install pocketsphinx") from e
             logger.debug("Sphinx backend unavailable: %s", e)
             return []
         return [
@@ -323,18 +330,17 @@ class SpeechRecognitionEngine:
         ]
 
     async def _recognize_audio(self, audio_data, language: str) -> List[Dict[str, Any]]:
-        """Google, then offline Sphinx. The audio is not sent when the egress policy refuses Google (#18229).
+        """Local Sphinx; Google first only with ``use_google`` and when the egress policy allows it (#18229).
 
-        A refusal that Sphinx cannot make up for raises :class:`ProviderUnavailable`, never "no speech".
+        Owner rulings of 2026-10-30/31: audio leaves only when the user explicitly chose an external provider.
         """
+        if not self.use_google:
+            return self._try_sphinx_recognition(audio_data, required=True)
         try:
             await assert_egress_policy(GOOGLE_WEB_SPEECH_URL)
         except EgressBlockedError as exc:
             logger.warning("Google recognition refused by the egress policy: %s", exc)
-            results = self._try_sphinx_recognition(audio_data)
-            if not results:
-                raise ProviderUnavailable("External recognition is refused by the egress policy") from exc
-            return results
+            return self._try_sphinx_recognition(audio_data, required=True)
         return self._try_google_recognition(audio_data, language) or self._try_sphinx_recognition(audio_data)
 
     async def _perform_speech_recognition(self, audio_input: AudioInput, language: str = "en") -> Dict[str, Any]:

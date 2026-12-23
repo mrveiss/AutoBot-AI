@@ -20,7 +20,10 @@ def play_audio(audio: bytes) -> bool:
         data, sample_rate = sf.read(io.BytesIO(audio), dtype="float32")
         sd.play(data, sample_rate)
         sd.wait()
-    except Exception as exc:  # no package, no device, or unreadable audio
+    except ImportError as exc:
+        logger.warning("Server-side playback is not available: install sounddevice and soundfile (%s)", exc)
+        return False
+    except Exception as exc:  # no device, or unreadable audio
         logger.warning("Server-side audio playback failed: %s", exc)
         return False
     return True

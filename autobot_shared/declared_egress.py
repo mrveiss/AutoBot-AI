@@ -39,7 +39,7 @@ DECLARED_EGRESS: tuple[DeclaredEgress, ...] = (
         path="autobot-backend/voice_processing/speech_recognition.py",
         symbol="recognize_google",
         destination="Google Web Speech API (fixed endpoint inside the speech_recognition package)",
-        reason="the Generic provider sends user audio out, after assert_egress_policy; no HTTP call is visible here",
+        reason="the Generic provider sends user audio out, only when chosen and after assert_egress_policy",
         issue=18229,
     ),
     DeclaredEgress(

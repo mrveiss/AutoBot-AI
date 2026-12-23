@@ -179,8 +179,11 @@ async def test_whisper_raising_does_not_unlock_generic(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_whisper_unavailable_means_generic_is_used(monkeypatch):
-    """The REAL ``GenericProvider`` as ``registry_init`` registers it, not a stand-in (#18272)."""
+async def test_whisper_unavailable_does_not_send_audio_to_generic(monkeypatch):
+    """Owner rulings of 2026-10-30/31 on #18229 replace #17781 AC3: no automatic external fallback.
+
+    Uses the REAL ``GenericProvider`` as ``registry_init`` registers it, not a stand-in (#18272).
+    """
     registry = _registry_with_defaults(monkeypatch, cloud_key=False)
     whisper, generic = registry.get_all_providers("en")
     assert isinstance(generic, GenericProvider)
@@ -190,9 +193,10 @@ async def test_whisper_unavailable_means_generic_is_used(monkeypatch):
         patch.object(GenericProvider, "transcribe", new=AsyncMock(return_value=[_seg("from generic")])) as run,
     ):
         assert whisper.is_available() is False
-        outcome = await registry.transcribe_with_fallback("a.wav", "en")
-    assert outcome.provider is generic
-    run.assert_awaited_once_with("a.wav", "en")
+        with pytest.raises(TranscriptionUnavailableError) as caught:
+            await registry.transcribe_with_fallback("a.wav", "en")
+    assert any("external fallthrough refused" in reason for reason in caught.value.reasons)
+    run.assert_not_awaited()
 
 
 @pytest.mark.asyncio

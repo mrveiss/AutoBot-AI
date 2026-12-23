@@ -35,7 +35,7 @@ def _coqui_model(model_name: str, use_gpu: bool) -> Any:
         try:
             from TTS.api import TTS as CoquiTTS
         except ImportError as exc:
-            raise ReserveSpeechUnavailable("Coqui TTS is not installed") from exc
+            raise ReserveSpeechUnavailable("Coqui TTS is not available: install the TTS package") from exc
         logger.info("Initializing Coqui TTS with model: %s (GPU=%s)", model_name, use_gpu)
         _coqui_models[key] = CoquiTTS(model_name, gpu=use_gpu)
     return _coqui_models[key]
@@ -58,7 +58,7 @@ def _gtts_blocking(text: str, language: str) -> bytes:
     try:
         from gtts import gTTS
     except ImportError as exc:
-        raise ReserveSpeechUnavailable("gTTS is not installed") from exc
+        raise ReserveSpeechUnavailable("gTTS is not available: install the gtts package") from exc
     with tempfile.TemporaryDirectory() as work_dir:
         path = os.path.join(work_dir, "speech.mp3")
         gTTS(text=text, lang=language).save(path)

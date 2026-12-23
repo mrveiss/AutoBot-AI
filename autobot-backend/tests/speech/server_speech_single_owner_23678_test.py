@@ -11,7 +11,9 @@ import pytest
 from autobot_shared.http_egress_guard import EgressBlockedError
 from services.tts_client import TTSWorkerUnavailable
 from voice_interface import VoiceInterface
-from voice_processing.providers import ProviderTranscription, ProviderUnavailable, TranscriptSegment
+from voice_processing.providers import ProviderTranscription, TranscriptSegment
+from voice_processing.providers.generic_provider import GenericProvider
+from voice_processing.providers.sphinx_provider import SphinxProvider
 from voice_processing.speech_recognition import SpeechRecognitionEngine
 
 _CAPTURE = "media.audio.microphone.capture_phrase_wav"
@@ -104,8 +106,9 @@ async def test_a_refused_egress_policy_sends_no_text_to_gtts(interface):
     send.assert_not_called()
 
 
-def _engine(sphinx_text: list) -> SpeechRecognitionEngine:
+def _engine(sphinx_text: list, use_google: bool = True) -> SpeechRecognitionEngine:
     engine = SpeechRecognitionEngine.__new__(SpeechRecognitionEngine)
+    engine.use_google = use_google
     engine.recognizer = MagicMock()
     engine._try_google_recognition = MagicMock(return_value=[])
     engine._try_sphinx_recognition = MagicMock(return_value=sphinx_text)
@@ -116,8 +119,7 @@ def _engine(sphinx_text: list) -> SpeechRecognitionEngine:
 async def test_a_refused_egress_policy_sends_no_audio_to_google():
     engine = _engine([])
     with patch("voice_processing.speech_recognition.assert_egress_policy", _REFUSED):
-        with pytest.raises(ProviderUnavailable):
-            await engine._recognize_audio(object(), "en")
+        assert await engine._recognize_audio(object(), "en") == []
     engine._try_google_recognition.assert_not_called()
 
 
@@ -127,3 +129,20 @@ async def test_a_refused_egress_policy_still_uses_offline_sphinx():
     with patch("voice_processing.speech_recognition.assert_egress_policy", _REFUSED):
         assert await engine._recognize_audio(object(), "en") == [{"text": "hi"}]
     engine._try_google_recognition.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_an_engine_nobody_chose_google_for_stays_local():
+    """Owner rulings of 2026-10-30/31 on #18229: audio leaves only when the user chose an external provider."""
+    engine = _engine([{"text": "hi"}], use_google=False)
+    assert await engine._recognize_audio(object(), "en") == [{"text": "hi"}]
+    engine._try_google_recognition.assert_not_called()
+
+
+def test_the_generic_provider_is_external_and_the_sphinx_provider_is_not():
+    """Same ruling: Generic has no automatic-fallback exception left."""
+    assert GenericProvider.is_external
+    assert not GenericProvider.external_when_local_unavailable
+    assert not SphinxProvider.is_external
+    assert not SpeechRecognitionEngine().use_google
+    assert GenericProvider().engine.use_google and not SphinxProvider().engine.use_google
