@@ -16,9 +16,7 @@ from typing import Any, Dict, List
 # Sibling helper module: the importing script may have been loaded by file path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # Runs from any directory with no PYTHONPATH: the repository root provides `autobot_shared` (#18289).
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
 from env_files_config import load_config  # noqa: E402
 
