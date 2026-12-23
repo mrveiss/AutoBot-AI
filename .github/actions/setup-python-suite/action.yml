@@ -539,6 +539,7 @@ runs:
       shell: bash
       env:
         HOST_CACHE: ${{ github.action_path }}/../../../scripts/ci/host_venv_cache.sh
+        CI_HOST_CACHE_PUBLISH: ${{ inputs.trusted }}  # #23660: only a job that will publish holds the build lock
       run: bash "$HOST_CACHE" lookup "${{ steps.env.outputs.kind }}" "${{ steps.env.outputs.venv-key }}"
 
     - name: Restore cached virtualenv
@@ -679,6 +680,7 @@ runs:
       shell: bash
       env:
         HOST_CACHE: ${{ github.action_path }}/../../../scripts/ci/host_venv_cache.sh
+        CI_HOST_CACHE_PUBLISH: ${{ inputs.trusted }}  # #23660: only a job that will publish holds the build lock
       run: bash "$HOST_CACHE" lookup slm "${{ steps.env-slm.outputs.slm-venv-key }}"
 
     - name: Restore cached SLM virtualenv
