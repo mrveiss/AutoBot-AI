@@ -26,8 +26,8 @@ from fastapi.responses import JSONResponse
 
 from api.analytics_shared import require_source_git_root
 from api.code_intelligence_analysis_store import save_inline_analysis
-from api.code_intelligence_paths import validate_path_exists, validate_path_is_directory
-from api.codebase_analytics.endpoints.shared import require_source_access
+from api.code_intelligence_paths import validate_path_exists
+from api.codebase_analytics.endpoints.shared import require_source_access, resolve_scan_root
 from api.codebase_analytics.task_routes import add_clear_stuck_route
 from api.schemas_code import (
     CachedSecurityScoreResponse,
@@ -68,7 +68,7 @@ from api.schemas_code import (
     SuggestionsResponse,
 )
 from api.schemas_common import DataResponse
-from api.source_scope import SourceIdQuery
+from api.source_scope import OptionalSourceIdQuery, SourceIdQuery
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -435,27 +435,6 @@ def _calculate_redis_health_score(results: list) -> float:
     return calculate_exponential_score(total_deduction)
 
 
-async def _validate_analysis_path(path: str) -> None:
-    """
-    Validate that a path exists and is a directory.
-
-    Issue #665: Extracted from security_analyze and performance_analyze.
-
-    Args:
-        path: Path to validate
-
-    Raises:
-        HTTPException: If path doesn't exist or isn't a directory
-    """
-    path_exists = await asyncio.to_thread(os.path.exists, path)
-    if not path_exists:
-        raise_invalid_input("path", f"does not exist: {path}")
-
-    is_dir = await asyncio.to_thread(os.path.isdir, path)
-    if not is_dir:
-        raise_invalid_input("path", f"not a directory: {path}")
-
-
 def _filter_results_by_severity(results: list, min_severity: str | None) -> list:
     """
     Filter analysis results by minimum severity level.
@@ -573,7 +552,7 @@ def _filter_redis_results_by_severity(
 
 
 def _build_redis_analysis_response(
-    path: str,
+    source_id: str,
     results: list,
     summary: dict,
 ) -> dict:
@@ -583,7 +562,7 @@ def _build_redis_analysis_response(
     Issue #620.
 
     Args:
-        path: Analyzed path
+        source_id: Analyzed source
         results: List of optimization results
         summary: Analysis summary from optimizer
 
@@ -593,7 +572,7 @@ def _build_redis_analysis_response(
     return {
         "status": "success",
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-        "path": path,
+        "source_id": source_id,
         "optimizations": [r.to_dict() for r in results],
         "summary": summary,
     }
@@ -653,27 +632,26 @@ async def _generate_report_response(
 )
 async def analyze_code_anti_patterns(
     request: CodeIntelAnalysisRequest,
+    source_id: OptionalSourceIdQuery = None,
     admin_check: bool = Depends(check_admin_permission),
 ):
     """
     Analyze code for anti-patterns and quality issues.
 
-    Accepts either a directory path for bulk analysis or inline code.
+    Accepts either a registered source (`source_id`, bulk analysis of its checkout) or inline code.
     Issue #1008: Added inline code analysis support.
     """
     if request.code is not None:  # inline: the frontend sends {code, language, filename}
         return await save_inline_analysis(_analyze_inline_code(request), request.code, named=bool(request.filename))
 
-    # Directory-based analysis (original behavior)
-    if not request.path:
-        raise_invalid_input("path", "either 'path' or 'code' must be provided")
-    await validate_path_exists(request.path)
-    await validate_path_is_directory(request.path)
+    if source_id is None:  # #23164: a directory is named by its registered source, never by a caller path
+        raise HTTPException(status_code=422, detail="either 'source_id' or 'code' must be provided")
+    root = str(await resolve_scan_root(source_id))
 
     try:
         # #12771: analyze_directory and exclude_dirs are the suite analyzer's, not the canonical detector's.
         report = await run_isolated(
-            AntiPatternSuiteAnalyzer, {"exclude_dirs": request.exclude_dirs}, "analyze_directory", request.path
+            AntiPatternSuiteAnalyzer, {"exclude_dirs": request.exclude_dirs}, "analyze_directory", root
         )
         report.anti_patterns = _filter_antipatterns_by_severity(
             report.anti_patterns,
@@ -685,6 +663,7 @@ async def analyze_code_anti_patterns(
             content={
                 "status": "success",
                 "timestamp": datetime.now(tz=timezone.utc).isoformat(),
+                "source_id": source_id,
                 "report": report.to_dict(),
             },
         )
@@ -843,7 +822,7 @@ async def quick_scan_file(
     error_code_prefix="CODE_INTELLIGENCE",
 )
 async def get_codebase_health_score(
-    path: str = Query(..., description="Directory path to analyze"),
+    source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
 ):
     """
@@ -854,13 +833,11 @@ async def get_codebase_health_score(
     Returns a score from 0-100 based on the number and severity
     of anti-patterns detected.
     """
-    path_exists = await asyncio.to_thread(os.path.exists, path)
-    if not path_exists:
-        raise_invalid_input("path", f"does not exist: {path}")
+    root = str(await resolve_scan_root(source_id))
 
     try:
         # #12771: analyze_directory lives on the suite analyzer, not the canonical detector.
-        report = await run_isolated(AntiPatternSuiteAnalyzer, {}, "analyze_directory", path)
+        report = await run_isolated(AntiPatternSuiteAnalyzer, {}, "analyze_directory", root)
 
         # Calculate health score
         score = _calculate_health_score(report.anti_patterns)
@@ -873,7 +850,7 @@ async def get_codebase_health_score(
             content={
                 "status": "success",
                 "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-                "path": path,
+                "source_id": source_id,
                 "health_score": round(score, 1),
                 "grade": grade,
                 "total_issues": len(report.anti_patterns),
@@ -930,6 +907,7 @@ async def get_supported_pattern_types(
 )
 async def analyze_redis_usage_endpoint(
     request: RedisAnalysisRequest,
+    source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
 ):
     """
@@ -944,12 +922,12 @@ async def analyze_redis_usage_endpoint(
 
     Part of Issue #220 - Redis Operation Optimizer
     """
-    await validate_path_exists(request.path)
+    root = str(await resolve_scan_root(source_id))
 
     try:
         results = await _run_redis_analysis(
-            request.path,
-            request.path,
+            root,
+            root,
             request.exclude_patterns,
         )
         results = _filter_redis_results_by_severity(results, request.min_severity)
@@ -957,10 +935,10 @@ async def analyze_redis_usage_endpoint(
         # The scan ran in another process, so summarise through a local instance
         # carrying the (already severity-filtered) findings — get_summary() reads
         # self.results (#12866).
-        optimizer = RedisOptimizer(project_root=request.path)
+        optimizer = RedisOptimizer(project_root=root)
         optimizer.results = results
         summary = optimizer.get_summary()
-        response_content = _build_redis_analysis_response(request.path, results, summary)
+        response_content = _build_redis_analysis_response(source_id, results, summary)
 
         return JSONResponse(status_code=200, content=response_content)
 
@@ -1047,8 +1025,8 @@ async def get_redis_optimization_types(
     )
 
 
-# Issue #1034: TTL cache for Redis health score (path -> (timestamp, response))
-_redis_health_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+# Issue #1034: TTL cache for Redis health score ((source_id, checkout) -> (timestamp, response))
+_redis_health_cache: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
 _REDIS_HEALTH_CACHE_TTL = TTL_5_MINUTES
 _REDIS_HEALTH_TIMEOUT = 30.0  # seconds
 
@@ -1060,7 +1038,7 @@ _REDIS_HEALTH_TIMEOUT = 30.0  # seconds
     error_code_prefix="CODE_INTELLIGENCE",
 )
 async def get_redis_usage_health_score(
-    path: str = Query(..., description="Directory path to analyze"),
+    source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
 ):
     """
@@ -1072,28 +1050,28 @@ async def get_redis_usage_health_score(
     Returns a score from 0-100 based on the number and severity
     of optimization opportunities detected.
     """
-    path_exists = await asyncio.to_thread(os.path.exists, path)
-    if not path_exists:
-        raise_invalid_input("path", f"does not exist: {path}")
+    root = str(await resolve_scan_root(source_id))
 
     # Issue #1034: Return cached result if still valid
-    cached = _redis_health_cache.get(path)
+    cache_key = (source_id, root)
+    cached = _redis_health_cache.get(cache_key)
     if cached and (time.monotonic() - cached[0]) < _REDIS_HEALTH_CACHE_TTL:
         return JSONResponse(status_code=200, content=cached[1])
 
     try:
-        response_content = await asyncio.wait_for(
-            _run_redis_health_analysis(path),
+        analysis = await asyncio.wait_for(
+            _run_redis_health_analysis(root),
             timeout=_REDIS_HEALTH_TIMEOUT,
         )
-        _redis_health_cache[path] = (time.monotonic(), response_content)
+        response_content = {**analysis, "source_id": source_id}
+        _redis_health_cache[cache_key] = (time.monotonic(), response_content)
         return JSONResponse(status_code=200, content=response_content)
 
     except asyncio.TimeoutError:
         logger.warning(
-            "Redis health analysis timed out after %.0fs for %s",
+            "Redis health analysis timed out after %.0fs for source %s",
             _REDIS_HEALTH_TIMEOUT,
-            path,
+            source_id,
         )
         raise HTTPException(
             status_code=504,
@@ -1127,7 +1105,6 @@ async def _run_redis_health_analysis(path: str) -> Dict[str, Any]:
     return {
         "status": "success",
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-        "path": path,
         "health_score": round(score, 1),
         "grade": grade,
         "status_message": status,
@@ -1153,6 +1130,7 @@ async def _run_redis_health_analysis(path: str) -> Dict[str, Any]:
 )
 async def security_analyze(
     request: SecurityAnalysisRequest,
+    source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
 ):
     """
@@ -1161,7 +1139,7 @@ async def security_analyze(
     Issue #744: Requires admin authentication.
     Issue #665: Refactored to use helper functions.
 
-    Scans all Python files in the specified directory for:
+    Scans all Python files in the source's checkout for:
     - SQL injection patterns
     - Hardcoded secrets and credentials
     - Weak cryptography usage
@@ -1170,11 +1148,11 @@ async def security_analyze(
     - Missing input validation
     - And more (OWASP Top 10 mapping)
     """
-    await _validate_analysis_path(request.path)
+    root = str(await resolve_scan_root(source_id))
 
     try:
         analyzer = SecurityAnalyzer(
-            project_root=request.path,
+            project_root=root,
             exclude_patterns=request.exclude_patterns,
         )
         results = await run_directory_scan(analyzer)
@@ -1186,7 +1164,7 @@ async def security_analyze(
             content={
                 "status": "success",
                 "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-                "path": request.path,
+                "source_id": source_id,
                 "summary": summary,
                 "findings": [r.to_dict() for r in results],
                 "total_findings": len(results),
@@ -1407,6 +1385,7 @@ async def get_security_report(
 )
 async def performance_analyze(
     request: PerformanceAnalysisRequest,
+    source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
 ):
     """
@@ -1423,11 +1402,11 @@ async def performance_analyze(
     - String concatenation in loops
     - Inefficient data structures
     """
-    await _validate_analysis_path(request.path)
+    root = str(await resolve_scan_root(source_id))
 
     try:
         analyzer = PerformanceAnalyzer(
-            project_root=request.path,
+            project_root=root,
             exclude_patterns=request.exclude_patterns,
         )
         results = await run_directory_scan(analyzer)
@@ -1439,7 +1418,7 @@ async def performance_analyze(
             content={
                 "status": "success",
                 "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-                "path": request.path,
+                "source_id": source_id,
                 "summary": summary,
                 "findings": [r.to_dict() for r in results],
                 "total_findings": len(results),
@@ -1553,34 +1532,22 @@ async def list_performance_issue_types(
     error_code_prefix="CODE_INTELLIGENCE",
 )
 async def get_performance_score(
-    path: str = Query(..., description="Directory path to analyze"),
+    source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
 ):
     """
     Get performance health score for a codebase.
 
     Issue #744: Requires admin authentication.
-    Issue #2655: Return no_data (200) instead of 400 when path does not exist
-    so the frontend can display an informative message without treating it as an error.
 
     Returns a score from 0-100 based on the number and severity
     of performance issues detected. Higher scores indicate
     better performance.
     """
-    path_exists = await asyncio.to_thread(os.path.exists, path)
-    if not path_exists:
-        logger.warning("Performance score: path does not exist: %s", path)
-        return JSONResponse(
-            status_code=200,
-            content={
-                "status": "no_data",
-                "message": f"Path does not exist: {path}",
-                "performance_score": 0,
-            },
-        )
+    root = str(await resolve_scan_root(source_id))
 
     try:
-        analyzer = PerformanceAnalyzer(project_root=path)
+        analyzer = PerformanceAnalyzer(project_root=root)
         await run_directory_scan(analyzer)
         summary = analyzer.get_summary()
 
@@ -1594,7 +1561,7 @@ async def get_performance_score(
             content={
                 "status": "success",
                 "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-                "path": path,
+                "source_id": source_id,
                 "performance_score": score,
                 "grade": grade,
                 "status_message": status,
@@ -2063,7 +2030,7 @@ async def get_security_findings(
         "findings": [],
         "score": None,
         "message": "Security findings analysis not yet implemented as a GET endpoint. "
-        "Use POST /api/code-intelligence/security/analyze with a path parameter.",
+        "Use POST /api/code-intelligence/security/analyze with a source_id parameter.",
     }
 
 
@@ -2086,7 +2053,7 @@ async def get_performance_findings(
         "findings": [],
         "score": None,
         "message": "Performance findings analysis not yet implemented as a GET endpoint. "
-        "Use POST /api/code-intelligence/performance/analyze with a path parameter.",
+        "Use POST /api/code-intelligence/performance/analyze with a source_id parameter.",
     }
 
 
@@ -2109,5 +2076,5 @@ async def get_redis_findings(
         "findings": [],
         "score": None,
         "message": "Redis optimization findings analysis not yet implemented as a GET endpoint. "
-        "Use POST /api/code-intelligence/redis/analyze with a path parameter.",
+        "Use POST /api/code-intelligence/redis/analyze with a source_id parameter.",
     }

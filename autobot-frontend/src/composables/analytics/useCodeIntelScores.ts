@@ -10,11 +10,9 @@
  * and toggle logic. Extracted from useCodeIntelAnalysis (Issue #2260).
  * Migrated from useAnalyticsFetch to useFetchEndpoint (Issue #5208).
  *
- * Most `/code-intelligence/*` endpoints take the raw repo path directly
- * (no `source_id` needed), so they keep the default `scopeToSource: false`.
- * The Redis health endpoint is the exception — the pre-migration code
- * wrapped its URL with `withSourceId()`, so its migrated form passes
- * `scopeToSource: true` to preserve parity.
+ * The score and findings routes answer for one registered source (#23164): each
+ * is scoped with `requireSource`, so nothing is requested when none is selected.
+ * The live security score still sends a repo path.
  *
  * #5235 additionally routes the two remaining hand-rolled fetchers
  * (`loadRedisHealth`, `loadCachedSecurityScore`) through `useFetchEndpoint`,
@@ -90,13 +88,15 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     },
   )
 
-  // --- Performance score (GET; scopeToSource: false for /code-intelligence/*) ---
+  // --- Performance score (GET, source-scoped) ---
 
   const performanceScoreEndpoint = useFetchEndpoint<
     PerfScoreRaw,
     PerformanceScoreResult
   >({
     path: '/api/code-intelligence/performance/score',
+    scopeToSource: true,
+    requireSource: true,
     pickData: (r) =>
       r.status === 'success'
         ? {
@@ -109,7 +109,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
             issue_type_breakdown: r.issue_type_breakdown ?? {},
           }
         : null,
-  })
+  }, { withSourceId })
 
   // --- Redis health (#5235: migrated via useFetchEndpoint `onResponse`) ---
 
@@ -129,6 +129,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     {
       path: '/api/code-intelligence/redis/health-score',
       scopeToSource: true,
+      requireSource: true,
       label: 'Redis health endpoint',
       pickData: (r) =>
         r.status === 'success'
@@ -169,9 +170,11 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
   >({
     path: '/api/code-intelligence/security/analyze',
     method: 'POST',
-    body: () => ({ path: rootPath.value }),
+    scopeToSource: true,
+    requireSource: true,
+    body: () => ({}),
     pickData: (r) => (r.status === 'success' && r.findings ? r.findings : []),
-  })
+  }, { withSourceId })
   const showSecurityDetails = ref(false)
 
   const performanceFindingsEndpoint = useFetchEndpoint<
@@ -180,9 +183,11 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
   >({
     path: '/api/code-intelligence/performance/analyze',
     method: 'POST',
-    body: () => ({ path: rootPath.value }),
+    scopeToSource: true,
+    requireSource: true,
+    body: () => ({}),
     pickData: (r) => (r.status === 'success' && r.findings ? r.findings : []),
-  })
+  }, { withSourceId })
   const showPerformanceDetails = ref(false)
 
   const redisOptimizationsEndpoint = useFetchEndpoint<
@@ -191,9 +196,11 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
   >({
     path: '/api/code-intelligence/redis/analyze',
     method: 'POST',
-    body: () => ({ path: rootPath.value }),
+    scopeToSource: true,
+    requireSource: true,
+    body: () => ({}),
     pickData: (r) => (r.status === 'success' && r.findings ? r.findings : []),
-  })
+  }, { withSourceId })
   const showRedisDetails = ref(false)
 
   // Set once a live scan succeeds after a failed stored read; cleared by the next stored read.
@@ -209,39 +216,24 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
   }
 
   const loadPerformanceScore = async () => {
-    if (!rootPath.value) return
-    await performanceScoreEndpoint.load({ path: rootPath.value })
+    await performanceScoreEndpoint.load()
   }
 
   const loadRedisHealth = async () => {
-    if (!rootPath.value) return
-    if (
-      rootPath.value === '/opt/autobot' ||
-      rootPath.value.includes('/data/code-sources/')
-    ) {
-      logger.debug(
-        'Skipping Redis health scan for large/remote path:',
-        rootPath.value,
-      )
-      return
-    }
-    await redisHealthEndpoint.load({ path: rootPath.value })
+    await redisHealthEndpoint.load()
   }
 
   // --- Detailed findings loaders ---
 
   const loadSecurityFindings = async () => {
-    if (!rootPath.value) return
     await securityFindingsEndpoint.load()
   }
 
   const loadPerformanceFindings = async () => {
-    if (!rootPath.value) return
     await performanceFindingsEndpoint.load()
   }
 
   const loadRedisOptimizations = async () => {
-    if (!rootPath.value) return
     await redisOptimizationsEndpoint.load()
   }
 

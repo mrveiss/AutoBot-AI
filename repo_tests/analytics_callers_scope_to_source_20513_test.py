@@ -39,11 +39,12 @@ FRONTEND_SRC = "autobot-frontend/src"
 MIN_SITES_EXAMINED = 30
 
 #: ``/analytics/codebase/<path>`` (group 1 is ``<path>``), and the routes outside it that also require a source:
-#: ``/reporting`` ``report`` / ``summary`` and ``/code-intelligence`` ``security/score/cached`` / ``analyze``
-#: (group 1 is the whole path from ``reporting/`` / ``code-intelligence/``; #21463).
+#: ``/reporting`` ``report`` / ``summary`` and the ``/code-intelligence`` routes that require a source
+#: (group 1 is the whole path from ``reporting/`` / ``code-intelligence/``; #21463, #23164).
 LITERAL = re.compile(
     r"(?:/api|\$\{getApiBase\(\)\})/(?:analytics/codebase/|(?=reporting/(?:report|summary)\b)"
-    r"|(?=code-intelligence/security/score/(?:cached|analyze)\b))([A-Za-z0-9_\-/{}$.]+)"
+    r"|(?=code-intelligence/(?:security/score/(?:cached|analyze)|analyze|health-score|redis/analyze|redis/health-score"
+    r"|security/analyze|performance/analyze|performance/score)\b))([A-Za-z0-9_\-/{}$.]+)"
 )
 #: A constant that holds one source-required route's literal: its USES are the call sites, its definition is not.
 ROUTE_CONSTANTS = {"CACHED_SECURITY_SCORE_PATH": "code-intelligence/security/score/cached"}
@@ -386,7 +387,17 @@ def test_control_a_scoped_reporting_call_passes_and_an_optional_one_is_not_exami
     assert scan_text("apiClient.get('/api/reporting/trends')") == (0, [])
 
 
-CODE_INTEL_ROUTES = ("security/score/cached", "security/score/analyze")
+CODE_INTEL_ROUTES = (
+    "security/score/cached",
+    "security/score/analyze",
+    "analyze",
+    "health-score",
+    "redis/analyze",
+    "redis/health-score",
+    "security/analyze",
+    "performance/analyze",
+    "performance/score",
+)
 
 
 @pytest.mark.parametrize("route", CODE_INTEL_ROUTES)
@@ -408,9 +419,8 @@ def test_control_code_intelligence_routes_that_take_a_path_not_a_source_are_not_
     text = "\n".join(
         [
             "api.get('/api/code-intelligence/security/score')",
-            "api.post('/api/code-intelligence/security/analyze', body)",
             "api.get(`${getApiBase()}/code-intelligence/security/score/status/${id}`)",
-            "api.get('/api/code-intelligence/health-score')",
+            "api.get('/api/code-intelligence/analysis/abc')",
         ]
     )
     assert scan_text(text) == (0, [])

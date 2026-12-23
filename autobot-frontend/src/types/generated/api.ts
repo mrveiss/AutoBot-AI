@@ -46004,8 +46004,6 @@ export interface components {
         };
         /** CodeIntelAnalysisRequest */
         CodeIntelAnalysisRequest: {
-            /** Path */
-            path?: string | null;
             /** Code */
             code?: string | null;
             /** Language */
@@ -46025,6 +46023,8 @@ export interface components {
         CodeIntelAnalysisResultResponse: {
             /** Status */
             status?: string | null;
+            /** Source Id */
+            source_id?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -46034,8 +46034,8 @@ export interface components {
             status: string;
             /** Timestamp */
             timestamp: string;
-            /** Path */
-            path: string;
+            /** Source Id */
+            source_id: string;
             /** Health Score */
             health_score: number;
             /** Grade */
@@ -67146,8 +67146,6 @@ export interface components {
         };
         /** PerformanceAnalysisRequest */
         PerformanceAnalysisRequest: {
-            /** Path */
-            path: string;
             /** Exclude Patterns */
             exclude_patterns?: unknown[] | null;
             /** Min Severity */
@@ -67165,8 +67163,8 @@ export interface components {
             status: string;
             /** Timestamp */
             timestamp: string;
-            /** Path */
-            path: string;
+            /** Source Id */
+            source_id: string;
             /** Summary */
             summary: {
                 [key: string]: unknown;
@@ -67274,6 +67272,8 @@ export interface components {
         PerformanceScoreResultResponse: {
             /** Status */
             status: string;
+            /** Source Id */
+            source_id: string;
         } & {
             [key: string]: unknown;
         };
@@ -69821,8 +69821,6 @@ export interface components {
         };
         /** RedisAnalysisRequest */
         RedisAnalysisRequest: {
-            /** Path */
-            path: string;
             /** Exclude Patterns */
             exclude_patterns?: unknown[] | null;
             /** Min Severity */
@@ -69836,8 +69834,8 @@ export interface components {
             status: string;
             /** Timestamp */
             timestamp: string;
-            /** Path */
-            path: string;
+            /** Source Id */
+            source_id: string;
             /** Optimizations */
             optimizations: unknown[];
             /** Summary */
@@ -69898,8 +69896,8 @@ export interface components {
             status: string;
             /** Timestamp */
             timestamp: string;
-            /** Path */
-            path: string;
+            /** Source Id */
+            source_id: string;
             /** Health Score */
             health_score: number;
             /** Grade */
@@ -72981,8 +72979,6 @@ export interface components {
         };
         /** SecurityAnalysisRequest */
         SecurityAnalysisRequest: {
-            /** Path */
-            path: string;
             /** Exclude Patterns */
             exclude_patterns?: unknown[] | null;
             /** Min Severity */
@@ -72996,8 +72992,8 @@ export interface components {
             status: string;
             /** Timestamp */
             timestamp: string;
-            /** Path */
-            path: string;
+            /** Source Id */
+            source_id: string;
             /** Summary */
             summary: {
                 [key: string]: unknown;
@@ -132101,7 +132097,9 @@ export interface operations {
     };
     analyze_code_anti_patterns_api_code_intelligence_analyze_post: {
         parameters: {
-            query?: never;
+            query?: {
+                source_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -132195,7 +132193,7 @@ export interface operations {
     get_codebase_health_score_api_code_intelligence_health_score_get: {
         parameters: {
             query: {
-                path: string;
+                source_id: string;
             };
             header?: never;
             path?: never;
@@ -132242,7 +132240,9 @@ export interface operations {
     };
     analyze_redis_usage_endpoint_api_code_intelligence_redis_analyze_post: {
         parameters: {
-            query?: never;
+            query: {
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -132324,7 +132324,7 @@ export interface operations {
     get_redis_usage_health_score_api_code_intelligence_redis_health_score_get: {
         parameters: {
             query: {
-                path: string;
+                source_id: string;
             };
             header?: never;
             path?: never;
@@ -132352,7 +132352,9 @@ export interface operations {
     };
     security_analyze_api_code_intelligence_security_analyze_post: {
         parameters: {
-            query?: never;
+            query: {
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -132492,7 +132494,9 @@ export interface operations {
     };
     performance_analyze_api_code_intelligence_performance_analyze_post: {
         parameters: {
-            query?: never;
+            query: {
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -132574,7 +132578,7 @@ export interface operations {
     get_performance_score_api_code_intelligence_performance_score_get: {
         parameters: {
             query: {
-                path: string;
+                source_id: string;
             };
             header?: never;
             path?: never;

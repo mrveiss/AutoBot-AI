@@ -19,6 +19,7 @@ import { ref, computed } from 'vue'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { useCodeIntelligence } from '@/composables/useCodeIntelligence'
 import { createLogger } from '@/utils/debugUtils'
+import { hasSourceIdInUrl } from '@/utils/sourceIdInUrl'
 import type {
   SecurityFinding,
   PerformanceFinding,
@@ -124,7 +125,11 @@ export function useCodeIntelAnalysis(
   // --- Code Intelligence analysis functions (stay in facade) ---
 
   async function runCodeIntelligenceAnalysis() {
-    if (!rootPath.value) return
+    // #23164: the findings routes answer for a registered source only.
+    if (!hasSourceIdInUrl(withSourceId('/'))) {
+      notify(t('analytics.codebase.impact.needsSource'), 'warning')
+      return
+    }
     logger.info(
       'Running Code Intelligence analysis on:',
       rootPath.value,

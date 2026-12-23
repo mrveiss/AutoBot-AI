@@ -144,7 +144,7 @@ export type SecurityScoreCached = CachedSecurityScoreRaw
 
 export interface UseCodeIntelligenceOptions {
   autoFetch?: boolean
-  /** Scopes `/code-intelligence/security/score/cached`, which requires `source_id` (#20491). */
+  /** Scopes the routes that require `source_id`: cached security score, health score, quality score. */
   withSourceId?: (url: string) => string
 }
 
@@ -268,13 +268,15 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
     }
   }
 
-  async function getHealthScore(path?: string): Promise<void> {
+  async function getHealthScore(): Promise<void> {
+    // The route requires source_id (#23164); without one the call could only answer 422.
+    if (!withSourceId || !sourceIdInUrl(withSourceId('/'))) {
+      logger.debug('Health score skipped: no source selected')
+      return
+    }
     startLoading()
     try {
-      const url = path
-        ? `${getApiBase()}/code-intelligence/health-score?path=${encodeURIComponent(path)}`
-        : `${getApiBase()}/code-intelligence/health-score`
-      const data = await ApiClient.get<CodeHealthScore>(url)
+      const data = await ApiClient.get<CodeHealthScore>(withSourceId(`${getApiBase()}/code-intelligence/health-score`))
       healthScore.value = data
       logger.debug('Health score:', healthScore.value)
     } catch (err) {
