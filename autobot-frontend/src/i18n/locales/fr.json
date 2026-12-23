@@ -5561,7 +5561,13 @@
       "add": "Ajouter",
       "failed": "La modification n’a pas pu être enregistrée."
     },
-    "video": "Vidéo de l’enregistrement"
+    "video": "Vidéo de l’enregistrement",
+    "suggestions": {
+      "title": "Noms proposés",
+      "offer": "{speaker} est peut-être {name}.",
+      "shared": "La même personne est aussi proposée pour {speakers}.",
+      "confirm": "Confirmer"
+    }
   },
   "systemStatus": {
     "summary": {

@@ -4889,7 +4889,13 @@
       "add": "Pievienot",
       "failed": "Izmaiņu neizdevās saglabāt."
     },
-    "video": "Ieraksta video"
+    "video": "Ieraksta video",
+    "suggestions": {
+      "title": "Ieteiktie vārdi",
+      "offer": "{speaker} varētu būt {name}.",
+      "shared": "Šī pati persona piedāvāta arī: {speakers}.",
+      "confirm": "Apstiprināt"
+    }
   },
   "systemStatus": {
     "summary": {

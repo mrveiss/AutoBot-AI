@@ -9,6 +9,7 @@ import SegmentTable from '@/components/transcriber/SegmentTable.vue'
 import RecordingNotices from '@/components/transcriber/RecordingNotices.vue'
 import TranscriptVersions from '@/components/transcriber/TranscriptVersions.vue'
 import SpeakersPanel from '@/components/transcriber/SpeakersPanel.vue'
+import SpeakerSuggestions from '@/components/transcriber/SpeakerSuggestions.vue'
 import { useSegmentFilter } from '@/composables/transcriber/useSegmentFilter'
 import { useI18n } from 'vue-i18n'
 import {
@@ -149,6 +150,13 @@ onMounted(load)
         :project-id="recording.project_id"
         :speakers="speakers"
         @changed="refresh"
+      />
+      <SpeakerSuggestions
+        v-if="speakers.length"
+        :recording-id="recordingId"
+        :speakers="speakers"
+        @changed="refresh"
+        @seek="onSegmentSeek"
       />
       <div v-if="segments.length" class="transcript-filters">
         <input v-model="query" type="search" :aria-label="t('transcriber.filter.search')" :placeholder="t('transcriber.filter.search')" />

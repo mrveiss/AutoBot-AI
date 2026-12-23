@@ -265,3 +265,25 @@ register_env_var(
         range=(65536, 67108864),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_NAME_MIN_CONFIDENCE",
+        type=float,
+        default=0.5,
+        description=("Lowest share of the evidence at which a speaker-name suggestion is offered (#23672)."),
+        component="voice",
+        range=(0.0, 1.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_NAME_TAIL_WORDS",
+        type=int,
+        default=10,
+        description=("How many words at the end of a turn are searched for the name of the next speaker (#23672)."),
+        component="voice",
+        range=(1, 100),
+    )
+)

@@ -2070,7 +2070,13 @@
       "add": "הוספה",
       "failed": "לא ניתן היה לשמור את השינוי."
     },
-    "video": "וידאו של ההקלטה"
+    "video": "וידאו של ההקלטה",
+    "suggestions": {
+      "title": "שמות מוצעים",
+      "offer": "ייתכן ש-{speaker} הוא {name}.",
+      "shared": "אותו אדם מוצע גם עבור {speakers}.",
+      "confirm": "אישור"
+    }
   },
   "systemStatus": {
     "summary": {

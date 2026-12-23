@@ -92,6 +92,15 @@ export interface ProjectSpeaker {
   is_placeholder: boolean
 }
 
+export interface SpeakerSuggestion {
+  speaker_id: number
+  project_speaker_id: number
+  name: string
+  confidence: number
+  shared_with: number[]
+  turns: { segment_id: number; start_time: number; text: string; next_segment_id: number; next_start_time: number }[]
+}
+
 export interface Word {
   word: string
   start: number
@@ -215,6 +224,9 @@ export function useTranscriberApi() {
         project_speaker_id: projectSpeakerId,
         from_suggestion: fromSuggestion,
       }),
+
+    speakerSuggestions: (recordingId: number) =>
+      api.get<SpeakerSuggestion[]>(`${base}/recordings/${recordingId}/speaker-suggestions`),
 
     // Audio playback (#9466)
     // Absolute URL streamed directly by the <audio>/wavesurfer element via HTTP Range.

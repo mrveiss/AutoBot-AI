@@ -2823,7 +2823,13 @@
       "add": "إضافة",
       "failed": "تعذر حفظ التغيير."
     },
-    "video": "فيديو التسجيل"
+    "video": "فيديو التسجيل",
+    "suggestions": {
+      "title": "أسماء مقترحة",
+      "offer": "قد يكون {speaker} هو {name}.",
+      "shared": "اقتُرح الشخص نفسه أيضًا لـ {speakers}.",
+      "confirm": "تأكيد"
+    }
   },
   "systemStatus": {
     "summary": {

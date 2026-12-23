@@ -6069,7 +6069,13 @@
       "add": "Añadir",
       "failed": "No se pudo guardar el cambio."
     },
-    "video": "Vídeo de la grabación"
+    "video": "Vídeo de la grabación",
+    "suggestions": {
+      "title": "Nombres sugeridos",
+      "offer": "{speaker} podría ser {name}.",
+      "shared": "La misma persona también se sugiere para {speakers}.",
+      "confirm": "Confirmar"
+    }
   },
   "systemStatus": {
     "summary": {

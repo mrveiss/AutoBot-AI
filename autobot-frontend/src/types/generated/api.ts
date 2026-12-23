@@ -7588,6 +7588,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/transcriber/recordings/{recording_id}/speaker-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["speaker_suggestions_api_transcriber_recordings__recording_id__speaker_suggestions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/transcriber/projects": {
         parameters: {
             query?: never;
@@ -75018,6 +75034,23 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** SpeakerSuggestion */
+        SpeakerSuggestion: {
+            /** Speaker Id */
+            speaker_id: number;
+            /** Project Speaker Id */
+            project_speaker_id: number;
+            /** Name */
+            name: string;
+            /** Confidence */
+            confidence: number;
+            /** Shared With */
+            shared_with: number[];
+            /** Turns */
+            turns: components["schemas"]["SuggestionTurn"][];
+        } & {
+            [key: string]: unknown;
+        };
         /** SpeakerUpdate */
         SpeakerUpdate: {
             /** Display Name */
@@ -76145,6 +76178,21 @@ export interface components {
             description: string;
             /** Impact */
             impact: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SuggestionTurn */
+        SuggestionTurn: {
+            /** Segment Id */
+            segment_id: number;
+            /** Start Time */
+            start_time: number;
+            /** Text */
+            text: string;
+            /** Next Segment Id */
+            next_segment_id: number;
+            /** Next Start Time */
+            next_start_time: number;
         } & {
             [key: string]: unknown;
         };
@@ -97276,6 +97324,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SpeakerOut"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    speaker_suggestions_api_transcriber_recordings__recording_id__speaker_suggestions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeakerSuggestion"][];
                 };
             };
             422: {

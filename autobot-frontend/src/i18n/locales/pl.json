@@ -4872,7 +4872,13 @@
       "add": "Dodaj",
       "failed": "Nie udało się zapisać zmiany."
     },
-    "video": "Wideo z nagrania"
+    "video": "Wideo z nagrania",
+    "suggestions": {
+      "title": "Proponowane nazwiska",
+      "offer": "{speaker} to być może {name}.",
+      "shared": "Ta sama osoba jest proponowana także dla: {speakers}.",
+      "confirm": "Potwierdź"
+    }
   },
   "systemStatus": {
     "summary": {

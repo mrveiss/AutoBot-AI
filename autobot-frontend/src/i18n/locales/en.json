@@ -11446,7 +11446,13 @@
       "add": "Add",
       "failed": "The change could not be saved."
     },
-    "video": "Recording video"
+    "video": "Recording video",
+    "suggestions": {
+      "title": "Suggested names",
+      "offer": "{speaker} may be {name}.",
+      "shared": "The same person is also offered for {speakers}.",
+      "confirm": "Confirm"
+    }
   },
   "systemStatus": {
     "summary": {

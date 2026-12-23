@@ -135,6 +135,23 @@ class SpeakerLink(BaseModel):
     from_suggestion: bool = False  # refused if the user has already named this speaker (#23672)
 
 
+class SuggestionTurn(BaseModel):
+    segment_id: int
+    start_time: float
+    text: str
+    next_segment_id: int
+    next_start_time: float
+
+
+class SpeakerSuggestion(BaseModel):
+    speaker_id: int
+    project_speaker_id: int
+    name: str
+    confidence: float
+    shared_with: list[int]  # other speakers offered the same person
+    turns: list[SuggestionTurn]
+
+
 class SegmentOut(BaseModel):
     id: int
     recording_id: int

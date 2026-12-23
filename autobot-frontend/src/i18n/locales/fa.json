@@ -2071,7 +2071,13 @@
       "add": "افزودن",
       "failed": "تغییر ذخیره نشد."
     },
-    "video": "ویدیوی ضبط"
+    "video": "ویدیوی ضبط",
+    "suggestions": {
+      "title": "نام‌های پیشنهادی",
+      "offer": "{speaker} ممکن است {name} باشد.",
+      "shared": "همین فرد برای {speakers} نیز پیشنهاد شده است.",
+      "confirm": "تأیید"
+    }
   },
   "systemStatus": {
     "summary": {

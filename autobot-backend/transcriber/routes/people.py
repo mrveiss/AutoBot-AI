@@ -14,7 +14,9 @@ from transcriber.models import (
     ProjectSpeakersAdd,
     SpeakerLink,
     SpeakerOut,
+    SpeakerSuggestion,
 )
+from transcriber.name_suggestions import suggest
 from transcriber.routes.transcripts import _require_recording_owner
 
 router = APIRouter(tags=["transcriber-people"], dependencies=[Depends(authenticate)])
@@ -98,3 +100,18 @@ async def link_speaker(
         raise HTTPException(409, "This speaker has already been named")
     await db.link_speaker(speaker_id, person["id"])
     return SpeakerOut(**await db.get_speaker(speaker_id))
+
+
+@router.get("/recordings/{recording_id}/speaker-suggestions", response_model=list[SpeakerSuggestion])
+async def speaker_suggestions(
+    recording_id: int, request: Request, db: Database = Depends(get_transcriber_db_from_request)
+):
+    await _require_recording_owner(recording_id, request, db)
+    recording = await db.get_recording(recording_id)
+    found = suggest(
+        await db.list_segments(recording_id),
+        await db.list_project_speakers(recording["project_id"]),
+        await db.list_speakers(recording_id),
+        recording.get("language_detected"),
+    )
+    return [SpeakerSuggestion(**item) for item in found]

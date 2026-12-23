@@ -2070,7 +2070,13 @@
       "add": "شامل کریں",
       "failed": "تبدیلی محفوظ نہیں ہو سکی۔"
     },
-    "video": "ریکارڈنگ کی ویڈیو"
+    "video": "ریکارڈنگ کی ویڈیو",
+    "suggestions": {
+      "title": "تجویز کردہ نام",
+      "offer": "{speaker} شاید {name} ہو۔",
+      "shared": "یہی شخص {speakers} کے لیے بھی تجویز ہے۔",
+      "confirm": "تصدیق کریں"
+    }
   },
   "systemStatus": {
     "summary": {

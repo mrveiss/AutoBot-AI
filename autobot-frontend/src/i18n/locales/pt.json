@@ -5262,7 +5262,13 @@
       "add": "Adicionar",
       "failed": "Não foi possível guardar a alteração."
     },
-    "video": "Vídeo da gravação"
+    "video": "Vídeo da gravação",
+    "suggestions": {
+      "title": "Nomes sugeridos",
+      "offer": "{speaker} pode ser {name}.",
+      "shared": "A mesma pessoa também é sugerida para {speakers}.",
+      "confirm": "Confirmar"
+    }
   },
   "systemStatus": {
     "summary": {

@@ -6059,7 +6059,13 @@
       "add": "Hinzufügen",
       "failed": "Die Änderung konnte nicht gespeichert werden."
     },
-    "video": "Video der Aufnahme"
+    "video": "Video der Aufnahme",
+    "suggestions": {
+      "title": "Vorgeschlagene Namen",
+      "offer": "{speaker} könnte {name} sein.",
+      "shared": "Dieselbe Person wird auch für {speakers} vorgeschlagen.",
+      "confirm": "Bestätigen"
+    }
   },
   "systemStatus": {
     "summary": {
