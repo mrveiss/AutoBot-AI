@@ -274,6 +274,16 @@ async def delete_source_graph(collection: Any, source_id: str, write: Callable[.
     return len(ids)
 
 
+async def delete_stored_source_graph(source_id: str, write: Callable[..., Awaitable[Any]]) -> int:
+    """:func:`delete_source_graph` on the shared code-graph collection; raises when that is unavailable.
+
+    The lookup lives here, so a caller purging a source never names the graph accessor (#17254).
+    """
+    from api.codebase_analytics.storage import require_code_graph_collection  # noqa: PLC0415 -- heavy package init
+
+    return await delete_source_graph(await require_code_graph_collection(), source_id, write=write)
+
+
 def _stable(metadata: dict) -> dict:
     return {key: value for key, value in metadata.items() if key not in _VOLATILE_PROVENANCE_KEYS}
 

@@ -137,15 +137,11 @@ async def _purge_source_graph(source_id: str, source_name: str = "") -> None:
 
 
 async def _delete_graph_records(source_id: str) -> None:
-    from services.knowledge.code_graph_prune import delete_source_graph  # noqa: PLC0415
+    from services.knowledge.code_graph_prune import delete_stored_source_graph  # noqa: PLC0415
 
     from .index_fence import fenced_write  # noqa: PLC0415
-    from .storage import get_code_graph_collection_async  # noqa: PLC0415
 
-    collection = await get_code_graph_collection_async()
-    if collection is None:
-        raise RuntimeError("the code-graph collection is unavailable")
-    await delete_source_graph(collection, source_id, write=fenced_write)
+    await delete_stored_source_graph(source_id, write=fenced_write)
 
 
 async def create_github_source(

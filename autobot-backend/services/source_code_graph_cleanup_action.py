@@ -40,10 +40,9 @@ PROPOSED_BY = "services.source_code_graph_cleanup_proposals"
 async def _delete_graph(source_id: str) -> int:
     """Delete the source's records; imported on use, the analytics package init is heavy (#17254)."""
     from api.codebase_analytics.index_fence import fenced_write  # noqa: PLC0415
-    from api.codebase_analytics.storage import require_code_graph_collection  # noqa: PLC0415
-    from services.knowledge.code_graph_prune import delete_source_graph  # noqa: PLC0415
+    from services.knowledge.code_graph_prune import delete_stored_source_graph  # noqa: PLC0415
 
-    return await delete_source_graph(await require_code_graph_collection(), source_id, write=fenced_write)
+    return await delete_stored_source_graph(source_id, write=fenced_write)
 
 
 class SourceStillRegistered(RuntimeError):
