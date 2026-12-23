@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.ollama_urls import ollama_generate_url
 from chat_history import rolling_summary as rs
 from chat_history.context_overflow import ConversationSummarizer, SummarizationFailed
 from chat_history.summarization_prompt import SUMMARIZER_TIMEOUT_SECONDS, summarizer_deadline_seconds
@@ -73,7 +74,7 @@ async def test_thinking_is_turned_off_for_the_providers_own_model_and_endpoint()
     sent, seen = await _sent_by_provider({THINK_OFF_IF_CAPABLE: True}, True)
     assert sent.metadata["think"] is False
     assert seen.await_args.args[0] == sent.model_name == "provider-model:9b"
-    assert seen.await_args.args[1].startswith("http://ollama.invalid")
+    assert seen.await_args.args[1] == ollama_generate_url("http://ollama.invalid")
 
 
 @pytest.mark.asyncio
