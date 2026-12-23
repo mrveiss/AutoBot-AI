@@ -18,17 +18,12 @@ import aiohttp
 
 from autobot_shared.logging_manager import get_logger
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
+from chat_workflow.reply_persistence import reply_prose_text
 from chat_workflow.stream_identity import is_stream_marker
-from chat_workflow.tool_call_args import clean_reply_text, lacks_answer
-from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN, normalize_tool_call_brackets
+from chat_workflow.tool_call_args import lacks_answer
 from chat_workflow.tool_call_loop import FINAL_ANSWER_INSTRUCTION
 
 logger = get_logger(__name__)
-
-
-def _without_tool_calls(text: str) -> str:
-    """*text* with every tool-call block removed, well-formed or not: this pass dispatches none of them."""
-    return clean_reply_text(TOOL_CALL_PATTERN.sub("", normalize_tool_call_brackets(text or "")))
 
 
 def settle_final_reply(
@@ -38,12 +33,12 @@ def settle_final_reply(
     kept: List[Dict[str, Any]] = []
     for message in new_messages:
         if message.get("type") == "response":
-            content = _without_tool_calls(message.get("content") or "")
+            content = reply_prose_text(message.get("content"))
             if not content:
                 continue
             message = {**message, "content": content}
         kept.append(message)
-    return kept, _without_tool_calls(llm_response or "")
+    return kept, reply_prose_text(llm_response)
 
 
 def _with_fallback(

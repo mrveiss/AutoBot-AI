@@ -24,6 +24,7 @@ import chat_workflow.limits as limits
 from autobot_shared.logging_manager import get_logger
 from chat_workflow.thought_markers import (
     TOOL_CALL_MARK,
+    drop_mark_lines_in_fences,
     marks_off_fence_lines,
     scan_code_regions,
     split_reasoning_blocks,
@@ -41,6 +42,8 @@ from chat_workflow.tool_call_grammar import (
 logger = get_logger(__name__)
 
 _PARSE_ERROR_SNIPPET_CHARS = 200
+#: Stands for markup ``clean_reply_text`` removed; not ``TOOL_CALL_MARK``, which its callers' text may already hold.
+_REMOVED_MARK = "\ue001"
 #: Everything ``ast.literal_eval`` can raise on model-written text; none may escape the reply path (#21843).
 _LITERAL_EVAL_ERRORS = (ValueError, SyntaxError, TypeError, RecursionError, MemoryError)
 # `'key': '` at the start of a dict, or `', 'key': '` between entries.
@@ -221,19 +224,27 @@ def clean_reply_text(text: str) -> str:
     """User-visible reply text with no raw tool-call markup, parsed or not. (#21843)
 
     ``strip_unparsed_tool_tags`` trusts any full-grammar match as "already parsed";
-    a match whose args fail ``parse_tool_args`` never ran, so it is removed here.
+    a match whose args fail ``parse_tool_args`` never ran, so it is removed here. A removal leaves no empty code
+    box and no blank line in one (#23174).
     """
 
     def _drop_if_failed(match: re.Match) -> str:
         try:
             parse_tool_args(match.group(3))
         except json.JSONDecodeError:
-            return ""
+            return _REMOVED_MARK
         return match.group(0)
 
     normalized = normalize_tool_call_brackets(text or "")  # `[TOOL_CALL ...]` must meet the same parse check
     kept = TOOL_CALL_PATTERN.sub(_drop_if_failed, normalized)
-    return _unwrap_outside_calls(strip_unparsed_tool_tags(_drop_unmatched_fragments(kept))).strip()
+    cleaned = _unwrap_outside_calls(strip_unparsed_tool_tags(_drop_unmatched_fragments(kept)))
+    return drop_marks(cleaned, _REMOVED_MARK)
+
+
+def drop_marks(text: str, mark: str) -> str:
+    """*text* without its *mark*s, and without the empty code box or blank code line one would leave (#23174)."""
+    collapsed = _drop_call_only_fences(marks_off_fence_lines(text, mark), mark)
+    return drop_mark_lines_in_fences(collapsed, mark).replace(mark, "").strip()
 
 
 def _unwrap_outside_calls(text: str) -> str:
@@ -254,13 +265,15 @@ def _drop_unmatched_fragments(text: str) -> str:
         out.append(_strip_tags(text[pos : match.start()]))
         out.append(match.group(0))
         pos = match.end()
-    out.append(TOOL_CALL_TRUNCATED_OPENING_RE.sub("", _strip_tags(text[pos:])))  # a tag cut off before `>` (#21843)
+    out.append(
+        TOOL_CALL_TRUNCATED_OPENING_RE.sub(_REMOVED_MARK, _strip_tags(text[pos:]))
+    )  # a tag cut off before `>` (#21843)
     return "".join(out)
 
 
 def _strip_tags(segment: str) -> str:
     """*segment* without its call openings and closers; openings are judged before the closers go (#23295)."""
-    return TOOL_CALL_COMPLETE_RE.sub("", call_opening_re(segment).sub("", segment))
+    return TOOL_CALL_COMPLETE_RE.sub(_REMOVED_MARK, call_opening_re(segment).sub(_REMOVED_MARK, segment))
 
 
 #: Every closed fence, matched in order, so one block's closer is never read as the next block's opener (#23174).

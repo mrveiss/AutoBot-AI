@@ -448,3 +448,33 @@ async def test_an_indeterminate_verdict_never_leaves_the_turn_without_an_answer(
         out = await graph.reflect_on_response(state, {"configurable": {"rlm_config": RLMConfig(enabled=True)}})
     assert _fallbacks(state["workflow_messages"]) == fallbacks and evaluator.evaluate.await_count == evaluations
     assert graph.route_after_reflection({**state, **out}) == "inline_judge_response"
+
+
+_CALL_FREE_BOX = "```py\nx = 1\n\n```"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (f"Run:\n{_CALL_FREE_BOX}\n```bash\n{CALL}\n```", f"Run:\n{_CALL_FREE_BOX}"),
+        (f"```bash\nls\n{CALL}\n```", "```bash\nls\n```"),
+        (f"Run:\n```\n{UNDECODABLE_CALL}\n```", "Run:"),
+        ("```bash\nls\n</TOOL_CALL>\n```", "```bash\nls\n```"),
+    ],
+    ids=["call-only-box", "code-and-call", "undecodable-call", "stray-closer"],
+)
+async def test_final_pass_leaves_no_empty_box_or_blank_code_line(text, expected):  # #23174
+    message = {"type": "response", "content": text}
+    held = AsyncMock(return_value=(0, [message], text, ("step", 0.0)))
+    with (
+        patch.object(final_pass, "_run_held", held),
+        patch("chat_workflow.graph_hooks._emit_planned_agent_complete_hook", AsyncMock()),
+    ):
+        out = await final_pass.run_final_pass({}, {"configurable": {}})
+    assert out["all_llm_responses"] == [expected]
+    assert [m["content"] for m in out["workflow_messages"]] == [expected]
+
+
+def test_cleaning_a_failed_call_out_of_a_box_leaves_no_empty_box():  # #23174
+    assert clean_reply_text(f"Run:\n```\n{UNDECODABLE_CALL}\n```") == "Run:"
