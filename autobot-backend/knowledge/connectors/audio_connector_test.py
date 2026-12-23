@@ -217,7 +217,7 @@ async def test_fetch_content_uses_the_canonical_pipeline():
         pipeline.assert_awaited_once_with(tmp_path, "en", connector._npu_timeout)
         assert result is not None
         assert result.content == "pipeline transcript text"
-        assert result.metadata["no_speech"] == "12:30 to 13:00"
+        assert result.metadata["no_speech"] == "12:30-13:00"
         assert result.metadata["type"] == "audio_transcript"
     finally:
         os.unlink(tmp_path)

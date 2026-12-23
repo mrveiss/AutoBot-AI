@@ -69,7 +69,7 @@ async def test_each_transcription_failure_has_its_own_status_and_no_internal_tex
 
 
 def test_stretches_without_speech_reach_the_response_without_changing_the_published_schema():
-    fields = audio_ingest_result(SPEECH_TO_TEXT_SIZE, 3, {"no_speech": "12:30 to 13:00"})
-    assert fields["message"].endswith("No speech found from 12:30 to 13:00")
-    assert AudioIngestResponse(**fields).model_dump()["no_speech"] == "12:30 to 13:00"
+    fields = audio_ingest_result(SPEECH_TO_TEXT_SIZE, 3, {"no_speech": "12:30-13:00"})
+    assert fields["message"].endswith("No speech found in 12:30-13:00")
+    assert AudioIngestResponse(**fields).model_dump()["no_speech"] == "12:30-13:00"
     assert "no_speech" not in AudioIngestResponse.model_json_schema()["properties"]

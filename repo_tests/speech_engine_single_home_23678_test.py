@@ -4,16 +4,17 @@
 # Author: mrveiss
 """A speech engine is loaded only by its owner module (#23678).
 
-A module that imports an engine package, or builds a transformers speech-recognition pipeline, is a second
-engine unless it is listed here. Sources are parsed with ``ast``, not imported.
+A module that imports an engine package, names a transformers speech model class, or builds a transformers
+speech-recognition pipeline, is a second engine unless it is listed here. Sources are parsed with ``ast``, not imported.
 
 What it cannot see: an engine loaded through a name computed at run time, an engine package this list does
-not name, and code outside ``autobot-backend`` and ``autobot_shared`` (the TTS and NPU workers are engines).
+not name, a speech model loaded through ``AutoModel``/``AutoProcessor`` by id, and code outside ``autobot-backend`` and ``autobot_shared`` (the TTS and NPU workers are engines).
 """
 
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,12 @@ _ENGINE_PACKAGES = frozenset(
     | {"pocket_tts"}
 )
 _ASR_TASK = "automatic-speech-recognition"
+_SPEECH_CLASS = re.compile(
+    r"(?:Whisper|Wav2Vec2|Hubert|WavLM|SpeechT5|SeamlessM4T|Vits|Bark|Musicgen)\w*"
+    r"(?:Model|Processor|FeatureExtractor|Tokenizer|ForConditionalGeneration|ForCTC|ForSpeechSeq2Seq"
+    r"|ForSpeechToText|ForTextToSpeech|ForSpeechToSpeech|ForSequenceClassification)"
+    r"|AutoModelFor(?:SpeechSeq2Seq|CTC|TextToWaveform|TextToSpectrogram|AudioClassification)"
+)
 
 #: module -> the engine it owns
 _OWNERS = {
@@ -38,6 +45,9 @@ _OWNERS = {
     "autobot-backend/services/reserve_speech.py": "Coqui and gTTS",
     "autobot-backend/voice_processing/speech_recognition.py": "the Generic provider's Google and Sphinx",
     "autobot-backend/voice_processing/providers/vosk_provider.py": "Vosk",
+    # Found when the guard learnt model classes; both predate it and are not yet folded in (#23689).
+    "autobot-backend/multimodal_processor/processors/voice.py": "Wav2Vec2: embeddings and a second transcript",
+    "autobot-backend/ai_hardware_accelerator.py": "Wav2Vec2 audio embeddings",
 }
 #: Owners that arrive with another branch (#23665); not required to exist.
 _PENDING_OWNERS = frozenset({"autobot-backend/media/audio/recorded_model.py"})
@@ -56,9 +66,24 @@ def _imported_roots(node: ast.AST) -> list[str]:
     return []
 
 
+def _speech_class_names(node: ast.AST) -> list[str]:
+    """Names *node* takes from transformers: imported, dotted, or passed beside the string ``"transformers"``."""
+    if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "transformers":
+        return [alias.name for alias in node.names]
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "transformers":
+        return [node.attr]
+    if isinstance(node, ast.Call):
+        strings = [arg.value for arg in node.args if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
+        if "transformers" in strings:
+            return strings
+    return []
+
+
 def _loads_engine(tree: ast.AST) -> bool:
     for node in ast.walk(tree):
         if _ENGINE_PACKAGES.intersection(_imported_roots(node)):
+            return True
+        if any(_SPEECH_CLASS.fullmatch(name) for name in _speech_class_names(node)):
             return True
         if isinstance(node, ast.Call):
             args = [*node.args, *(keyword.value for keyword in node.keywords)]
@@ -106,12 +131,28 @@ def test_every_owner_still_loads_its_engine() -> None:
         "importlib.import_module('pyttsx3')",
         "pipeline('automatic-speech-recognition', model=m)",
         "pipeline(task='automatic-speech-recognition')",
+        "from transformers import WhisperForConditionalGeneration",
+        "from transformers import AutoModelForSpeechSeq2Seq\nAutoModelForSpeechSeq2Seq.from_pretrained('m')",
+        "from transformers import AutoModelForCTC",
+        "from transformers.models.wav2vec2 import Wav2Vec2ForCTC",
+        "import transformers\ntransformers.SpeechT5ForTextToSpeech.from_pretrained('m')",
+        "Model = LazyAttr('transformers', 'VitsModel')",
+        "from transformers import WhisperProcessor",
     ],
 )
 def test_the_detector_sees_each_way_of_loading_an_engine(source: str) -> None:
     assert _loads_engine(ast.parse(source))
 
 
-@pytest.mark.parametrize("source", ["x = 'whisper'", "from .whisper import y", "from whisper_utils import z"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "x = 'whisper'",
+        "from .whisper import y",
+        "from whisper_utils import z",
+        "from transformers import AutoModelForCausalLM, CLIPModel",
+        "x = 'WhisperForConditionalGeneration'",
+    ],
+)
 def test_contrast_a_mention_is_not_a_load(source: str) -> None:
     assert not _loads_engine(ast.parse(source))

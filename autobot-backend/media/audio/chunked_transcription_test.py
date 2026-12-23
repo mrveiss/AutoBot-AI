@@ -69,7 +69,7 @@ async def test_stretches_without_speech_are_reported_and_joined(tmp_path):
     levels = [0.5] * 8 + [0.0] * 30 + [0.5] * 8
     answer = await _transcribe(_recording(tmp_path / "a.wav", levels), lambda inputs, **_k: {"text": "words"})
     assert len(answer.no_speech) == 1
-    assert answer.no_speech_text().startswith("0:0") and " to 0:0" in answer.no_speech_text()
+    assert answer.no_speech_text().startswith("0:0") and "-0:0" in answer.no_speech_text()
 
 
 @pytest.mark.asyncio

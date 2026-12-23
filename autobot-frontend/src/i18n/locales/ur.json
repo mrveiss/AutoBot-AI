@@ -372,6 +372,7 @@
       "contentLabel": "Content label",
       "titleLabel": "Title label",
       "accessUser": "Access user",
+      "noSpeechRanges": "ان اوقات میں کوئی گفتگو شناخت نہیں ہوئی: {ranges}",
       "urlLabel": "Url label",
       "accessHint": "Access hint",
       "visibilityHint": "Visibility hint",

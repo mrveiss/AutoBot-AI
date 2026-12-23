@@ -1631,6 +1631,7 @@
       "contentPlaceholder": "Content placeholder",
       "titleLabel": "Title label",
       "titlePlaceholder": "Title placeholder",
+      "noSpeechRanges": "Aucune parole reconnue sur : {ranges}",
       "urlLabel": "Url label",
       "visPrivate": "Vis private",
       "visibilityHint": "Visibility hint",

@@ -35,6 +35,8 @@ export interface UploadFileItem {
   status: 'pending' | 'uploading' | 'completed' | 'failed'
   progress: number
   errorMessage: string | null
+  /** Time ranges of a recording in which no speech was recognised, e.g. "12:30-13:00". */
+  noSpeech: string | null
 }
 
 /** `accept` is the shared allow-list (`@/constants/knowledgeUpload`) the file input and the resumable route use. */
@@ -114,7 +116,7 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
     return {
       id: generateFileId(), file, suggestedCategory: detectCategory(file.name), preview: null,
       previewAvailable: isPreviewableFile(file.name), previewTruncated: false, fullContentLength: null,
-      status: 'pending', progress: 0, errorMessage: null,
+      status: 'pending', progress: 0, errorMessage: null, noSpeech: null,
     }
   }
 
@@ -169,7 +171,8 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
       const category = fileEntry.category || item.suggestedCategory || 'Uploads'
       const target = chunked.isMedia(item.file.name) ? 'transcript' : 'document' // #19713
       if (target === 'transcript' || exceedsLimit(item.file.size)) {
-        await chunked.uploadInChunks(item.file, { target, category, tags }, (percent) => { item.progress = percent })
+        const done = await chunked.uploadInChunks(item.file, { target, category, tags }, (percent) => { item.progress = percent })
+        item.noSpeech = done.result.no_speech ?? null
       } else {
         await controller.addFileDocument(item.file, category, tags, false)
       }
@@ -183,11 +186,14 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
     }
   }
 
+  /** A completed file stays listed only to show its missing ranges; it is not sent again. */
+  const waitingFiles = () => selectedFiles.value.filter((f) => f.status !== 'completed')
+
   async function runUploads(total: number, tags: string[]): Promise<number> {
     let done = 0
     let uploaded = 0
     await Promise.allSettled(
-      selectedFiles.value.map(async (item) => {
+      waitingFiles().map(async (item) => {
         if (await uploadOne(item, tags)) uploaded++
         done++
         feedback.progress.percentage = Math.round((done / total) * 100)
@@ -198,9 +204,9 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
   }
 
   async function uploadFiles(): Promise<void> {
-    if (selectedFiles.value.length === 0) return
+    const total = waitingFiles().length
+    if (total === 0) return
     feedback.begin()
-    const total = selectedFiles.value.length
     feedback.startProgress(t('knowledge.upload.uploadingFiles'), t('knowledge.upload.progressUploaded', { done: 0, total }))
     try {
       const uploaded = await runUploads(total, parseTags(fileEntry.tagsInput))
@@ -211,7 +217,7 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
         ? t('knowledge.upload.uploadSummaryPartial', { uploaded, failed })
         : t('knowledge.upload.uploadSummaryAll', { count: uploaded }, uploaded)
       feedback.showSuccess(summary, () => {
-        selectedFiles.value = selectedFiles.value.filter((f) => f.status !== 'completed')
+        selectedFiles.value = selectedFiles.value.filter((f) => f.status !== 'completed' || f.noSpeech)
         resetFormFields(fileEntry)
         feedback.hideProgress()
       })

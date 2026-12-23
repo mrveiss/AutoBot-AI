@@ -36,7 +36,7 @@ def audio_ingest_result(requested: str, word_count: int, metadata: dict) -> dict
     message = audio_ingest_message(requested, word_count)
     gaps = metadata.get("no_speech")
     if gaps:
-        message += f". No speech found from {gaps}"
+        message += f". No speech found in {gaps}"
     return {"message": message, "no_speech": gaps}
 
 

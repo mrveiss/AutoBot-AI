@@ -100,7 +100,7 @@ class AudioIngestResponse(BaseModel):
     title: str = ""
     word_count: int = 0
     message: str = ""
-    # Stretches without speech, e.g. "12:30 to 13:00". Left out of the published schema so api.ts is unchanged.
+    # Stretches without speech, e.g. "12:30-13:00". Left out of the published schema so api.ts is unchanged.
     no_speech: SkipJsonSchema[str | None] = None
 
 

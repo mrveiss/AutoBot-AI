@@ -45,8 +45,8 @@ class PieceTranscript:
     no_speech: tuple[tuple[float, float], ...] = ()
 
     def no_speech_text(self) -> str:
-        """``"12:30 to 13:00, ..."``, or ``""`` when every stretch yielded text."""
-        return ", ".join(f"{_clock(start)} to {_clock(end)}" for start, end in self.no_speech)
+        """``"12:30-13:00, ..."`` (no words, so every locale can show it); ``""`` when nothing is missing."""
+        return ", ".join(f"{_clock(start)}-{_clock(end)}" for start, end in self.no_speech)
 
 
 def _clock(seconds: float) -> str:

@@ -372,6 +372,7 @@
       "contentLabel": "Content label",
       "titleLabel": "Title label",
       "accessUser": "Access user",
+      "noSpeechRanges": "לא זוהה דיבור בטווחים: {ranges}",
       "urlLabel": "Url label",
       "accessHint": "Access hint",
       "visibilityHint": "Visibility hint",
