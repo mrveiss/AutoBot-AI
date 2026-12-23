@@ -384,7 +384,7 @@
                   <textarea
                     v-model="secretForm.ssh_key"
                     required
-                    placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;..."
+                    :placeholder="t('security.secretsManager.sshKeyPlaceholder')"
                     class="form-input secret-input"
                     :class="{ 'secret-masked': !showValue }"
                     rows="6"
@@ -1221,10 +1221,10 @@ const getValueLabel = (type: string) => {
 
 const getValuePlaceholder = (type: string) => {
   const placeholders: Record<string, string> = {
-    api_key: 'sk-xxxxxxxxxxxxxxxxxxxx',
-    token: 'ghp_xxxxxxxxxxxxxxxxxxxx',
+    api_key: t('security.secretsManager.apiKeyPlaceholder'),
+    token: t('security.secretsManager.tokenPlaceholder'),
     password: 'Enter password',
-    ssh_key: '-----BEGIN OPENSSH PRIVATE KEY-----\n...',
+    ssh_key: t('security.secretsManager.sshKeyPlaceholder'),
     database_url: 'postgresql://user:password@host:5432/database',
     certificate: '-----BEGIN CERTIFICATE-----\n...',
     other: 'Enter secret value'
