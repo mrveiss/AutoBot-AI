@@ -546,3 +546,44 @@ def test_a_vitest_report_of_the_wrong_shape_is_unreadable_never_a_crash(tmp_path
         report = tmp_path / "v.json"
         report.write_text(text, encoding="utf-8")
         assert tt.read_vitest(str(report), "autobot-frontend") == ([], "unreadable"), text
+
+
+def test_the_precheck_select_runs_the_stack_selector_and_keeps_the_guards_it_reaches(
+    tmp_path: Path, monkeypatch
+) -> None:
+    make_repo(tmp_path)
+    (tmp_path / "mod.py").write_text("", encoding="utf-8")
+    (tmp_path / "repo_tests").mkdir()
+    (tmp_path / "repo_tests" / "mod_guard_test.py").write_text("import mod\n", encoding="utf-8")
+    (tmp_path / "other_test.py").write_text("import mod\n", encoding="utf-8")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "seed")
+    git(tmp_path, "checkout", "-q", "-b", "feat")
+    (tmp_path / "mod.py").write_text("X = 1\n", encoding="utf-8")
+    git(tmp_path, "commit", "-q", "-am", "edit")
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "sel.json"
+    assert tt.main(["select", "--base", "main", "--head", "feat", "--out", str(out)]) == 0
+    selected = json.loads(out.read_text(encoding="utf-8"))["python"]
+    assert "other_test.py" in selected, "an importer, as the stack selector finds it"
+    assert "repo_tests/mod_guard_test.py" in selected, "the pre-check runs no other guard, so it keeps them"
+    assert tt.stack_selection(["mod.py"], tt.load_tests(), tt.load_sources(), ["."])[0] == ["other_test.py"]
+
+
+def test_a_full_answer_from_the_stack_selector_is_too_broad_in_the_precheck_never_a_pass(
+    tmp_path: Path, monkeypatch
+) -> None:
+    make_repo(tmp_path)
+    (tmp_path / "a.py").write_text("", encoding="utf-8")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "seed")
+    git(tmp_path, "checkout", "-q", "-b", "feat")
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")  # a full-suite trigger
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "ini")
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "sel.json"
+    assert tt.main(["select", "--base", "main", "--head", "feat", "--out", str(out)]) == 0
+    selection = json.loads(out.read_text(encoding="utf-8"))
+    assert selection["python"] == [] and "pytest.ini" in selection["too_broad"]["full"]["reason"]
+    assert tt.precheck_verdict(selection, [], []) == "too-broad"
