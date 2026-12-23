@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from llc.models.budget_refusal_mark import LLCBudgetRefusalMark as Mark
 from llc.scheduler import dispatch_gate
-from llc.services.budget_refusal_mark import claim_refusal_episode, episode_bucket
+from llc.services.budget_refusal_mark import claim_refusal_episode
 
 _COMPANY, _NODE, _TTL = uuid.uuid4(), uuid.uuid4(), 86400
 
@@ -30,9 +30,9 @@ async def factory(tmp_path):
     await engine.dispose()
 
 
-async def _claim(factory, remaining="-1", ttl=_TTL) -> bool:
+async def _claim(factory, remaining="-1", now=None) -> bool:
     async with factory() as session:
-        won = await claim_refusal_episode(session, _COMPANY, _NODE, remaining, ttl)
+        won = await claim_refusal_episode(session, _COMPANY, _NODE, remaining, _TTL, now=now)
         await session.commit()
     return won
 
@@ -52,10 +52,12 @@ async def test_a_changed_remaining_amount_is_a_new_episode(factory):
 
 
 @pytest.mark.asyncio
-async def test_the_next_ttl_bucket_restates_a_long_episode():
-    assert episode_bucket(_TTL, now=0) == 0
-    assert episode_bucket(_TTL, now=_TTL - 1) == 0
-    assert episode_bucket(_TTL, now=_TTL) == 1
+async def test_an_episode_is_restated_only_once_a_full_ttl_has_passed(factory):
+    start = _TTL - 1  # one second before a multiple of the TTL: no clock boundary may reopen the episode
+    assert await _claim(factory, now=start) is True
+    assert await _claim(factory, now=start + 2) is False
+    assert await _claim(factory, now=start + _TTL) is True
+    assert await _claim(factory, now=start + _TTL + 1) is False
 
 
 class _Savepoint:

@@ -72,7 +72,7 @@ async def test_a_raising_removal_is_recorded_not_propagated():
     get, cleanup = _store(SimpleNamespace(shared_with=[]), cleanup=AsyncMock(side_effect=RuntimeError("clone busy")))
     with get, cleanup:
         counts = await svc.drain_removals(session)
-    assert counts["failed"] == 1 and entry.last_error.startswith("RuntimeError")
+    assert counts["failed"] == 1 and entry.last_error == "RuntimeError"  # no exception text reaches a reviewer
     session.commit.assert_awaited_once()
 
 
@@ -99,25 +99,32 @@ async def test_a_shared_source_is_unlinked_only_and_the_entry_clears():
     session.delete.assert_awaited_once_with(entry)
 
 
+def _rows(items: list) -> MagicMock:
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = items
+    return result
+
+
 @pytest.mark.asyncio
-async def test_stuck_entries_are_proposed_once_and_deleted_never():
-    stuck = _entry(attempts=10)
-    stuck.last_error = "boom"
-    none_pending, listing = MagicMock(), MagicMock()
-    none_pending.first.return_value = None
-    listing.scalars.return_value.all.return_value = [stuck]
+async def test_each_company_is_proposed_only_its_own_stuck_entries_and_nothing_is_deleted():
+    ours, theirs = _entry(attempts=10), _entry(attempts=10)
     session = AsyncMock()
-    session.execute = AsyncMock(side_effect=[none_pending, listing])
+    session.execute = AsyncMock(side_effect=[_rows([ours, theirs]), _rows([])])
     with patch.object(svc, "ApprovalService") as approval:
-        approval.return_value.request_approval = AsyncMock(return_value="approval")
-        assert await svc.propose_stuck(session) == "approval"
-    kwargs = approval.return_value.request_approval.await_args.kwargs
-    assert kwargs["payload"]["kind"] == svc.PROPOSAL_KIND and kwargs["payload"]["count"] == 1
+        approval.return_value.request_approval = AsyncMock(side_effect=["a1", "a2"])
+        assert await svc.propose_stuck(session) == ["a1", "a2"]
+    for call, entry in zip(approval.return_value.request_approval.await_args_list, (ours, theirs)):
+        payload = call.kwargs["payload"]
+        assert call.kwargs["company_id"] == entry.company_id and payload["kind"] == svc.PROPOSAL_KIND
+        assert [r["project_id"] for r in payload["removals"]] == [str(entry.project_id)]
     session.delete.assert_not_called()
 
-    pending = MagicMock()
-    pending.first.return_value = (uuid.uuid4(),)
-    session.execute = AsyncMock(return_value=pending)
+
+@pytest.mark.asyncio
+async def test_a_company_with_a_pending_proposal_is_not_proposed_again():
+    entry = _entry(attempts=10)
+    session = AsyncMock()
+    session.execute = AsyncMock(side_effect=[_rows([entry]), _rows([entry.company_id])])
     with patch.object(svc, "ApprovalService") as approval:
-        assert await svc.propose_stuck(session) is None
+        assert await svc.propose_stuck(session) == []
         approval.return_value.request_approval.assert_not_called()

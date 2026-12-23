@@ -8,7 +8,7 @@ Revision ID: 20261222_137
 Revises: 20261222_136
 Create Date: 2026-12-22 00:00:02.000000
 
-``NO DATA LOSS``: one new table with a unique key (company, agent node, remaining budget, TTL bucket); no
+``NO DATA LOSS``: one new table with a unique key (company, agent node, remaining budget); no
 existing row is read, rewritten or backfilled. Guarded for a database that ``create_all`` already built.
 
 Downgrade drops the table. Its rows are only de-duplication marks for activity rows that stay in
@@ -44,10 +44,10 @@ def upgrade() -> None:
         sa.Column("company_id", UUID(as_uuid=True), nullable=False),
         sa.Column("node_id", UUID(as_uuid=True), nullable=False),
         sa.Column("remaining", sa.Text, nullable=False),
-        sa.Column("bucket", sa.BigInteger, nullable=False),
+        sa.Column("recorded_at", sa.BigInteger, nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
-        sa.UniqueConstraint("company_id", "node_id", "remaining", "bucket", name=_UNIQUE),
+        sa.UniqueConstraint("company_id", "node_id", "remaining", name=_UNIQUE),
     )
 
 

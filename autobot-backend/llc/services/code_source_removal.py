@@ -8,7 +8,7 @@
 transaction as the project delete, and :func:`drain_removals` performs it after the commit and retries
 until the source is gone. A failed commit rolls the entry back with the project, so no source is removed;
 a failed removal keeps the entry. After ``AUTOBOT_LLC_CODE_SOURCE_REMOVAL_MAX_ATTEMPTS`` failures an entry
-is marked stuck, kept, counted, and raised as one pending approval for a person (#17038); it is never dropped.
+is marked stuck, kept, counted, and raised as one pending approval per company for a person (#17038); it is never dropped.
 
 The source-store record is the source of truth for "is it gone": ``delete_source_and_cleanup`` returns False
 both for a missing source and for a failed cleanup, so success is re-read from the store, not inferred.
@@ -98,7 +98,9 @@ async def _attempt(session: AsyncSession, entry: Entry) -> bool:
     try:
         failure = await _remove_source(entry.code_source_id)
     except Exception as exc:  # noqa: BLE001 - a failed removal is recorded and retried, never lost
-        failure = f"{type(exc).__name__}: {exc}"
+        # The entry and the reviewer's payload carry the type only: a message can hold paths or addresses.
+        logger.error("#22642: code source removal %s raised", entry.id, exc_info=True)
+        failure = type(exc).__name__
     if failure is not None:
         _record_failure(entry, failure)
         return False
@@ -120,40 +122,51 @@ async def drain_removals(session: AsyncSession) -> dict[str, int]:
     return {"removed": removed, "failed": len(entries) - removed, "stuck": int(stuck or 0)}
 
 
-async def propose_stuck(session: AsyncSession) -> Any:
-    """Raise ONE pending approval naming the stuck entries; delete nothing. Returns it unpublished, or None.
-
-    The caller commits, then calls ``ApprovalService().publish_requested``.
-    """
+async def _companies_awaiting_review(session: AsyncSession) -> set:
+    """Companies that already hold a pending proposal from this module."""
     pending = await session.execute(
-        sa.select(Approval.id).where(
+        sa.select(Approval.company_id).where(
             Approval.requested_by_agent == PROPOSAL_REQUESTER,
             Approval.approval_type == ApprovalType.DESTRUCTIVE_ACTION.value,
             Approval.status == ApprovalStatus.PENDING.value,
         )
     )
-    if pending.first() is not None:
-        return None
-    rows = (
-        (await session.execute(sa.select(Entry).where(Entry.stuck_at.is_not(None)).order_by(Entry.created_at)))
-        .scalars()
-        .all()
-    )
-    if not rows:
-        return None
-    return await ApprovalService().request_approval(
-        session,
-        company_id=rows[0].company_id,
-        gate_type=ApprovalType.DESTRUCTIVE_ACTION,
-        payload={
-            "kind": PROPOSAL_KIND,
-            "summary": f"Review {len(rows)} code source removal(s) that could not be completed",
-            "count": len(rows),
-            "removals": [
-                {"project_id": str(r.project_id), "code_source_id": r.code_source_id, "error": r.last_error}
-                for r in rows[:20]
-            ],
-            "proposed_at": datetime.now(timezone.utc).isoformat(),
-        },
-        requested_by=PROPOSAL_REQUESTER,
-    )
+    return set(pending.scalars().all())
+
+
+def _proposal_payload(rows: list[Entry]) -> dict[str, Any]:
+    return {
+        "kind": PROPOSAL_KIND,
+        "summary": f"Review {len(rows)} code source removal(s) that could not be completed",
+        "count": len(rows),
+        "removals": [
+            {"project_id": str(r.project_id), "code_source_id": r.code_source_id, "error": r.last_error}
+            for r in rows[:20]
+        ],
+        "proposed_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+async def propose_stuck(session: AsyncSession) -> list:
+    """Raise one pending approval PER COMPANY naming only that company's stuck entries; delete nothing.
+
+    Returns them unpublished. The caller commits, then calls ``ApprovalService().publish_requested`` on each.
+    """
+    stuck = sa.select(Entry).where(Entry.stuck_at.is_not(None)).order_by(Entry.created_at)
+    by_company: dict[Any, list[Entry]] = {}
+    for row in (await session.execute(stuck)).scalars().all():
+        by_company.setdefault(row.company_id, []).append(row)
+    if not by_company:
+        return []
+    waiting = await _companies_awaiting_review(session)
+    return [
+        await ApprovalService().request_approval(
+            session,
+            company_id=company_id,
+            gate_type=ApprovalType.DESTRUCTIVE_ACTION,
+            payload=_proposal_payload(rows),
+            requested_by=PROPOSAL_REQUESTER,
+        )
+        for company_id, rows in by_company.items()
+        if company_id not in waiting
+    ]
