@@ -10,8 +10,8 @@
 #
 # A `nothing-to-check` verdict (the PR changes no file that selects a test, or every selected test was deselected by `-m`
 # so nothing ran) and a `too-broad` one (a pytest session's selection is over PR_PRECHECK_MAX_TESTS, default 150, or
-# PR_PRECHECK_MAX_SLM_TESTS for the SLM session, default 40: that part does not run, the frontend part still does; the
-# count is in the artifact) are NOT a pass: the job is green but the PR is UNCHECKED, and the artifact never says `pass`
+# PR_PRECHECK_MAX_SLM_TESTS for the SLM session, default 40: that part runs only the direct rule's files if those are
+# within the cap, the frontend part still runs; the counts are in the artifact) are NOT a pass: the job is green but the PR is UNCHECKED, and the artifact never says `pass`
 # for either; a consumer (stack-land) must treat both as unchecked.
 #
 # Trust: like ci.yml, the setup actions and scripts run from the checked-out tree, which after the merge-ref checkout is

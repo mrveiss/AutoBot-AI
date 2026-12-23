@@ -187,7 +187,7 @@ class TestErrorResponseIsTransient:
         s = HierarchicalSummarizer()
         s.llm = MagicMock()
         s.llm.chat = AsyncMock(return_value=SimpleNamespace(content="", error="admission timeout: x"))
-        with patch("llm_shared.response_failure.logger") as log:
+        with patch("autobot_shared.llm_response_failure.logger") as log:
             result = await s._summarize_text("some text here", [], "doc1", "chunk", 50, {})
         assert result is None
         log.warning.assert_called_once()

@@ -12,16 +12,14 @@ Validates that all migrated consumers are pushing to Prometheus.
 import asyncio
 import logging
 import sys
-from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 # A backend tool (#18288, #18289): it puts the backend and the repository root (for `autobot_shared`)
 # on its own path, so it runs from any directory with no PYTHONPATH.
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
-    if str(_root) not in sys.path:
-        sys.path.insert(0, str(_root))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
+
+repo_root_bootstrap.add_backend_to_path()
 
 from monitoring.prometheus_metrics import get_metrics_manager
 from utils.error_boundaries import ErrorCategory

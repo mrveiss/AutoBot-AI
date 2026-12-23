@@ -48,10 +48,8 @@ logger = logging.getLogger(__name__)
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-# autobot_shared lives at the repo root; same bootstrap as deployment_registry.py.
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+# autobot_shared lives at the repo root (#22566: one bootstrap helper).
+import repo_root_bootstrap  # noqa: E402,F401
 
 from autobot_shared.script_output import print_step  # noqa: E402 - follows the sys.path setup
 

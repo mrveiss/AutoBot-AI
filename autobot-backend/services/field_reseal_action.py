@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 from autobot_shared.field_encryption import FieldDecryptionError, reseal_field, reseal_tagged, storage_context
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secrets_envelope import load_previous_root_key
 from services.approval_execution import register_post_approval_action
 from services.field_reseal_sites import FIELD_SITES, FieldSite, redis_sites
@@ -66,17 +67,13 @@ class SiteOutcome:
         return f"{text}, FAILED {', '.join(self.failed)}" if self.failed else text
 
 
-def _as_text(raw: Any) -> str:
-    return raw.decode("utf-8") if isinstance(raw, bytes) else raw
-
-
 async def _reseal_redis_site(redis: Any, site: FieldSite, previous: bytes) -> SiteOutcome:
     out = SiteOutcome(site.name)
     raw = await redis.get(site.location)
     if not raw:
         out.unchanged = 1
         return out
-    stored = _as_text(raw)
+    stored = decode_redis_value(raw)
     try:
         fresh = reseal_tagged(stored, context=storage_context("redis", site.location), previous_root_key=previous)
     except _UNREADABLE as exc:

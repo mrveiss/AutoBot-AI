@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 from typing import Any, Dict
 
+from autobot_shared.redis_utils import decode_redis_value
+
 
 def _apply_usage_fields(decoded: Dict[str, Any], metadata: Dict[str, Any]) -> None:
     """Surface authoritative usage counters from the Redis hash into metadata.
@@ -41,8 +43,8 @@ def _decode_redis_hash(fact_data: Dict[bytes, bytes]) -> Dict[str, Any]:
     """
     decoded = {}
     for key, value in fact_data.items():
-        k = key.decode("utf-8") if isinstance(key, bytes) else key
-        v = value.decode("utf-8") if isinstance(value, bytes) else value
+        k = decode_redis_value(key)
+        v = decode_redis_value(value)
         decoded[k] = v
 
     # Parse metadata JSON if present

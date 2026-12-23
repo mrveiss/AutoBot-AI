@@ -126,7 +126,6 @@ RAW_PALETTE_CLASSES: dict[str, int] = {
     "text-blue-200": 3,
     "text-blue-300": 1,
     "text-blue-400": 13,  # #22179 chat stream restyled onto tokens (15 -> 14)
-    "text-blue-500": 1,  # #22349 chat panels onto tokens (3 -> 1)
     "text-blue-600": 4,  # #22179 chat stream restyled onto tokens (8 -> 4)
     "text-blue-700": 4,  # #22179 chat stream restyled onto tokens (6 -> 4)
     "text-blue-800": 3,
