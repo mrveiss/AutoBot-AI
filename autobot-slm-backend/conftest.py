@@ -65,7 +65,7 @@ _lt_mod = _load_sibling("_slm_stub_lifetime", _SLM_ROOT / "_slm_stub_lifetime.py
 _LIFETIME = _lt_mod.StubLifetime(_SLM_ROOT)
 
 #: The stub machinery (the ``_stub`` helper and every stub list) lives in ``testkit/slm_conftest_stubs.py`` (#23141,
-#: split out for the 600-line cap); loaded the same way, and every stub still goes through ``_LIFETIME``.
+#: split out for the 600-line cap); loaded the same way, and is handed ``_LIFETIME`` (see the comment above it).
 _stubs_mod = _load_sibling("_slm_conftest_stubs", _SLM_ROOT / "testkit" / "slm_conftest_stubs.py")
 _stubs_mod.install_stubs_before_real_load(_LIFETIME, Path(__file__).parent, _SLM_ROOT)
 
