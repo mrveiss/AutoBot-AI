@@ -80,7 +80,7 @@ async def test_no_local_failure_hands_audio_to_an_unchosen_external_provider(err
 
 
 @pytest.mark.asyncio
-async def test_contrast_a_chosen_external_provider_may_follow_a_failed_local_engine():
+async def test_contrast_a_chosen_external_provider_is_tried_first_and_gets_the_audio():
     outcome, external = await _run(ProviderFailed("inference died"), chosen=True)
     assert external.heard_audio
     assert outcome.provider is external

@@ -55,7 +55,7 @@ async def list_providers() -> Dict[str, Any]:
     """
     providers = await asyncio.to_thread(list_available_providers)  # #23409: is_configured reads the vault
     return {
-        "selected": get_active_asr_provider_id(),
+        "selected": await asyncio.to_thread(get_active_asr_provider_id),
         "providers": providers,
     }
 
@@ -78,6 +78,6 @@ async def set_provider(body: SetProviderRequest) -> Dict[str, Any]:
     logger.info("Cloud ASR provider updated to: %s", body.provider)
     providers = await asyncio.to_thread(list_available_providers)  # #23409: is_configured reads the vault
     return {
-        "selected": get_active_asr_provider_id(),
+        "selected": await asyncio.to_thread(get_active_asr_provider_id),
         "providers": providers,
     }

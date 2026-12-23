@@ -14,6 +14,7 @@ Import guard: if google-cloud-speech is absent, is_configured returns False
 and the class is never registered.  Pattern mirrors diarization_service.py.
 """
 
+import asyncio
 import json
 import logging
 from typing import List, Optional
@@ -51,7 +52,7 @@ async def _allow_send() -> None:
     and the egress policy allows the SDK's host, checked here because the SDK bypasses the guarded fetch."""
     from voice_processing.providers.selection import get_active_asr_provider_id
 
-    if get_active_asr_provider_id() != "google":
+    if await asyncio.to_thread(get_active_asr_provider_id) != "google":
         raise ProviderFailed("Google Cloud STT is not the chosen provider; no audio was sent")
     host = getattr(getattr(_google_speech, "SpeechClient", None), "DEFAULT_ENDPOINT", "")
     await assert_egress_policy(f"https://{host}")

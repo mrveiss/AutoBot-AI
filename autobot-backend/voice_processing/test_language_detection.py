@@ -211,7 +211,6 @@ class TestRouting:
         kinds = [type(provider) for provider in fresh.get_all_providers("lv")]
         # Tilde and Generic are external and nobody chose them (#18233); Whisper is the local fallback.
         assert kinds == [LateProvider, WhisperProvider]
-        assert WhisperProvider not in kinds  # Whisper is not registered for Latvian; routing lv never reaches it
         assert [type(provider) for provider in fresh.get_all_providers(AUTO_LANGUAGE)] == [WhisperProvider]
 
     def test_initializing_twice_registers_each_provider_once(self, monkeypatch):

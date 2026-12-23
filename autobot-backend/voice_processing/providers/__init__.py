@@ -191,11 +191,20 @@ class SpeechProviderRegistry:
 
         Owner ruling of 2026-10-30/31: audio reaches an external provider only when the user chose it.
         """
-        return [
+        allowed = [
             (p, priority)
             for p, priority in self._providers.get(language, [])
             if not p.is_external or (p in self._opt_in and self._opt_in[p]())
         ]
+        # The provider the user chose is tried first, whatever it was registered at (stable otherwise).
+        return sorted(allowed, key=lambda pair: not pair[0].is_external)
+
+    async def _withdrawn(self, provider: SpeechProvider) -> bool:
+        """True when an external *provider* is no longer the user's choice. Asked right before it is sent audio."""
+        if not provider.is_external:
+            return False
+        chosen = self._opt_in.get(provider)
+        return chosen is None or not await asyncio.to_thread(chosen)
 
     def register(self, language: str, provider: SpeechProvider, priority: int = 0):
         """Register a provider for a language.
@@ -271,7 +280,7 @@ class SpeechProviderRegistry:
         """
         if not self._providers.get(language):
             raise ValueError(f"No speech provider available for language: {language}")
-        providers = self.get_all_providers(language)
+        providers = await asyncio.to_thread(self.get_all_providers, language)  # reads the saved choice
         reasons: List[str] = []
         external_attempted = False
         for provider in providers:
@@ -279,7 +288,7 @@ class SpeechProviderRegistry:
             if provider.is_external and second:
                 reasons.append(f"{provider.provider_name}: external fallthrough refused")
                 continue
-            status, segments = await self._attempt(provider, audio_path, language, reasons)
+            status, segments = await self._attempt(provider, audio_path, language, reasons, self._withdrawn)
             if session is not None:
                 session.note(provider, status)
             if status == _RAN:
@@ -291,7 +300,7 @@ class SpeechProviderRegistry:
     async def transcribe_local(self, audio_path: str, language: str) -> ProviderTranscription:
         """Transcribe on this host only: audio of undecided language never leaves it (#23663)."""
         reasons: List[str] = []
-        for provider in self.get_all_providers(AUTO_LANGUAGE):
+        for provider in await asyncio.to_thread(self.get_all_providers, AUTO_LANGUAGE):
             if provider.is_external:
                 continue
             status, segments = await self._attempt(provider, audio_path, language, reasons)
@@ -301,7 +310,7 @@ class SpeechProviderRegistry:
 
     @staticmethod
     async def _attempt(
-        provider: SpeechProvider, audio_path: str, language: str, reasons: List[str]
+        provider: SpeechProvider, audio_path: str, language: str, reasons: List[str], withdrawn=None
     ) -> tuple[str, List[TranscriptSegment]]:
         """One attempt as ``(status, segments)``; appends to *reasons* when it could not run or raised."""
         name = provider.provider_name
@@ -309,6 +318,9 @@ class SpeechProviderRegistry:
         if not await asyncio.to_thread(provider.is_available):
             logger.info("Provider %s unavailable; falling through", name)
             reasons.append(f"{name}: unavailable")
+            return _UNAVAILABLE, []
+        if withdrawn is not None and await withdrawn(provider):  # the availability check above takes time
+            reasons.append(f"{name}: no longer the chosen provider")
             return _UNAVAILABLE, []
         logger.info("Transcribing with %s (lang=%s)", name, language)
         try:

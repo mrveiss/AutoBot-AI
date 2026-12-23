@@ -354,3 +354,38 @@ register_env_var(
         range=(0.01, 86400.0),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_BUDGET_BASE_SECONDS",
+        type=float,
+        default=600.0,
+        description=(
+            "The fixed part of one inference's time budget; past the budget the engine is declared hung (#23121)."
+        ),
+        component="voice",
+        range=(0.01, 86400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_BUDGET_PER_AUDIO_SECOND",
+        type=float,
+        default=10.0,
+        description=("Seconds added to the inference budget per second of audio, generous for a slow CPU (#23121)."),
+        component="voice",
+        range=(0.01, 86400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_BUDGET_UNKNOWN_SECONDS",
+        type=float,
+        default=14400.0,
+        description=("The inference budget for a file whose length is not read before decoding (#23121)."),
+        component="voice",
+        range=(0.01, 86400.0),
+    )
+)

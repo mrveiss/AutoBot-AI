@@ -17,8 +17,9 @@ import tempfile
 import threading
 import time
 import wave
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import numpy as np
 
@@ -68,22 +69,71 @@ def whisper_engine_hung() -> bool:
     return _engine_hung.is_set()
 
 
-@contextlib.contextmanager
-def _inference() -> Iterator[None]:
-    """Hold the inference lock; fail at once when the engine is hung, and declare it so after a bounded wait."""
+#: Set by the watchdog of the call that overran, for the ``run_inference`` that is awaiting it.
+_overrun: ContextVar[threading.Event | None] = ContextVar("whisper_overrun", default=None)
+
+
+def inference_budget_seconds(audio_seconds: float | None) -> float:
+    """How long one inference over *audio_seconds* of audio may take; None means the length is not known."""
+    if audio_seconds is None:
+        return env("AUTOBOT_WHISPER_BUDGET_UNKNOWN_SECONDS")
+    per_second = env("AUTOBOT_WHISPER_BUDGET_PER_AUDIO_SECOND")
+    return env("AUTOBOT_WHISPER_BUDGET_BASE_SECONDS") + per_second * audio_seconds
+
+
+def _declare_overrun(overran: threading.Event | None) -> None:
+    logger.error("A speech inference ran past its budget; marking the engine unusable")
+    _engine_hung.set()
+    if overran is not None:
+        overran.set()
+
+
+def _take_engine() -> None:
+    """Acquire the inference lock; fail at once when the engine is hung, and declare it so after a bounded wait."""
     deadline = time.monotonic() + env("AUTOBOT_WHISPER_LOCK_WAIT_SECONDS")
     while True:
         if _engine_hung.is_set():
             raise TranscriptionEngineHung()
         if _whisper_inference_lock.acquire(timeout=min(1.0, max(0.0, deadline - time.monotonic()))):
-            break
+            return
         if time.monotonic() >= deadline:
             logger.error("Speech inference has not released the engine; marking it unusable")
             _engine_hung.set()
+
+
+@contextlib.contextmanager
+def _inference(audio_seconds: float | None = None) -> Iterator[None]:
+    """Hold the engine for one call, with a watchdog on the call's budget (the wait for it not counted)."""
+    _take_engine()
+    watchdog = threading.Timer(inference_budget_seconds(audio_seconds), _declare_overrun, [_overrun.get()])
+    watchdog.daemon = True
+    watchdog.start()
     try:
         yield
     finally:
+        watchdog.cancel()
+        _engine_hung.clear()  # the holder came back: the engine was slow, not hung
         _whisper_inference_lock.release()
+
+
+async def run_inference(func: Callable[..., Any], *args: Any) -> Any:
+    """``asyncio.to_thread`` for work that runs the engine: gives up when one of its calls overruns.
+
+    The thread cannot be stopped; it is left behind and :class:`TranscriptionEngineHung` is raised.
+    """
+    overran = threading.Event()
+    token = _overrun.set(overran)
+    try:
+        work = asyncio.ensure_future(asyncio.to_thread(func, *args))  # the task copies the context now
+    finally:
+        _overrun.reset(token)
+    work.add_done_callback(lambda task: task.cancelled() or task.exception())
+    while True:
+        done, _ = await asyncio.wait([work], timeout=1.0)
+        if done:
+            return work.result()
+        if overran.is_set():
+            raise TranscriptionEngineHung()
 
 
 _whisper_retry_at = 0.0
@@ -251,13 +301,22 @@ def _attempt_load() -> None:
 SHORT_FORM_SECONDS = 30.0
 
 
+def _input_seconds(inputs: Any) -> float | None:
+    """Seconds of audio in what the pipeline is handed: a path (PCM WAV only) or decoded samples."""
+    if isinstance(inputs, str):
+        return _wav_seconds(inputs)
+    if isinstance(inputs, dict):
+        return len(inputs["raw"]) / inputs["sampling_rate"]
+    return None
+
+
 def _call_pipe(pipe: Any, inputs: Any, *, timestamps: bool | str, generate_kwargs: dict | None) -> WhisperTranscription:
     """One pipeline call; *timestamps* selects ``return_timestamps`` (True for long-form).
 
     ``generate_kwargs`` is always a dict: the ASR pipeline runs ``forward_params.update(generate_kwargs)``, so an
     explicit ``None`` (no language hint, nothing to tune) raised ``TypeError`` on every auto-detect call (#23518).
     """
-    with _inference():
+    with _inference(_input_seconds(inputs)):
         output = pipe(inputs, return_timestamps=timestamps, generate_kwargs=generate_kwargs or {})
     return _as_transcription(output)
 
@@ -387,13 +446,15 @@ def transcription_score(pipe: Any, path: str, language: str) -> float | None:
     try:
         features = pipe.feature_extractor(clip, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt").input_features
         features = features.to(device=pipe.model.device, dtype=pipe.model.dtype)
-        with _inference(), torch.no_grad():
+        with _inference(len(clip) / STT_SAMPLE_RATE), torch.no_grad():
             out = pipe.model.generate(
                 features, language=language, task="transcribe", return_dict_in_generate=True, output_scores=True
             )
             scores = pipe.model.compute_transition_scores(out.sequences, out.scores, normalize_logits=True)
         finite = scores[torch.isfinite(scores)]
         return float(finite.mean()) if finite.numel() else None
+    except TranscriptionEngineHung:
+        raise  # not a score that could not be taken: the process must be replaced
     except Exception as exc:
         logger.warning("Could not score a transcription: %s", type(exc).__name__)
         return None
@@ -406,7 +467,7 @@ def _first_step_logits(pipe: Any, clip: np.ndarray) -> np.ndarray:
     features = pipe.feature_extractor(clip, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt").input_features
     features = features.to(device=model.device, dtype=model.dtype)
     start = torch.tensor([[model.config.decoder_start_token_id]], device=model.device)
-    with _inference(), torch.no_grad():
+    with _inference(len(clip) / STT_SAMPLE_RATE), torch.no_grad():
         logits = model(input_features=features, decoder_input_ids=start, use_cache=False).logits
     return logits[0, -1].float().cpu().numpy()
 

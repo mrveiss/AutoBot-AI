@@ -10,7 +10,6 @@ integrity-verified Whisper pipeline (``media.audio.pipeline``) behind the
 ``SpeechProvider`` interface. Issue #17778.
 """
 
-import asyncio
 from typing import List, Optional
 
 from autobot_shared.audio_params import STT_SAMPLE_RATE
@@ -19,6 +18,7 @@ from media.audio.decode import decode_audio_bytes
 from media.audio.pipeline import (
     WhisperTranscription,
     get_whisper_pipeline,
+    run_inference,
     transcribe_path,
     whisper_dependency_failed,
     whisper_loadable,
@@ -100,7 +100,7 @@ class WhisperProvider(SpeechProvider):
         ``asyncio.wait_for`` can time out instead of being stuck behind them.
         """
         hint = "" if language == AUTO_LANGUAGE else (language or "")  # #22302: auto = no hint, Whisper detects
-        return await asyncio.to_thread(self._transcribe_blocking, audio_path, hint)
+        return await run_inference(self._transcribe_blocking, audio_path, hint)
 
     def _transcribe_blocking(self, audio_path: str, language: str) -> List[TranscriptSegment]:
         """Load (first use) and run Whisper with ``return_timestamps=True`` (any length)."""

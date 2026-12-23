@@ -7,11 +7,15 @@ Active cloud ASR provider selection (Issue #10147).
 
 The choice is kept in the settings file the backend and the Celery worker both read, under
 ``transcriber.asr_provider``. TRANSCRIBER_ASR_PROVIDER is only the default until a choice has been saved;
-a saved "none" wins over it (#18233). Another process sees a change once its settings cache expires.
+a saved "none" wins over it (#18233). It is read from disk on every call, so a change in one process holds
+in every other at once; a file that cannot be read means nothing is chosen.
 """
 
 import os
+from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+import yaml
 
 from autobot_shared.logging_manager import get_logger
 from voice_processing.providers.cloud.assemblyai_provider import AssemblyAIProvider
@@ -39,11 +43,31 @@ def _env_selected() -> Optional[str]:
     return raw or None
 
 
+def _choice_in(path: Path) -> Optional[str]:
+    """The choice saved in *path*, None when it holds none. Raises when the file cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = yaml.safe_load(handle)  # settings.json is valid YAML, config.yaml needs it
+    except FileNotFoundError:
+        return None
+    section = (data or {}).get("transcriber") or {}
+    return section.get("asr_provider")
+
+
 def _stored() -> Optional[str]:
-    """The saved choice, ``"none"`` included; None when nothing was ever saved."""
+    """The saved choice, ``"none"`` included; None when nothing was ever saved. BLOCKING file read.
+
+    Read from disk, never from the process's cached copy: audio may leave only while the user's choice of
+    that provider stands (#18233). A read that fails counts as ``"none"``.
+    """
     from config import config_manager
 
-    return config_manager.get_nested(_SETTING, None)
+    try:
+        saved = _choice_in(config_manager.settings_file)
+        return saved if saved is not None else _choice_in(config_manager.base_config_file)
+    except (OSError, ValueError, AttributeError, yaml.YAMLError) as exc:
+        logger.error("The saved speech provider choice could not be read; treating it as none: %s", exc)
+        return _NONE
 
 
 def _store(value: str) -> None:
