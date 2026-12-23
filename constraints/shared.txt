@@ -66,7 +66,7 @@ pydantic-settings>=2.16.4
 # tightest cap any file carried. Component files list these BARE and carry `-c <rel>/constraints/shared.txt`;
 # scripts/check_constraint_drift.py fails any PR that re-declares one or adds a second declaration outside here.
 # Exempt (a real, recorded conflict between planes -- see EXEMPT in the guard): huggingface-hub,
-# transformers, tokenizers, pandas, redis.
+# transformers, tokenizers, redis.
 aiofiles>=25.1.0
 aiohttp>=3.14.5
 aiosqlite>=0.22.1
@@ -131,6 +131,7 @@ opentelemetry-exporter-otlp-proto-grpc==1.45.2
 opentelemetry-instrumentation-fastapi>=0.66b2,<0.67
 opentelemetry-proto==1.45.2
 opentelemetry-sdk==1.45.2
+pandas>=3.1.2
 paramiko>=5.1.0
 pdfplumber>=0.11.11
 pillow>=13.0.0  # URL-less on purpose: pip rejects a direct URL in -c; the manifests pin the fix commit (#23594)
