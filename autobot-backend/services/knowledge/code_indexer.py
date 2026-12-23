@@ -26,7 +26,6 @@ Supported languages: Python, JavaScript/TypeScript.
 
 import asyncio
 import hashlib
-import json
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -57,6 +56,8 @@ from services.knowledge.code_graph_records import (
     edge_id,
 )
 from services.knowledge.code_graph_scope import NODE_NAMESPACE_SEP, graph_where, scoped_module_path
+from services.knowledge.code_index_cache import CACHE_VERSION_KEY as _CACHE_VERSION_KEY  # noqa: F401  (re-exported)
+from services.knowledge.code_index_cache import load_hash_cache, save_hash_cache
 from services.knowledge.code_index_versioning import (  # noqa: F401  (EXTRACTOR_VERSION re-exported)
     EXTRACTOR_VERSION,
     cache_version,
@@ -111,11 +112,6 @@ class CodeIndexResult:
     files_with_extractor: int = 0
     files_total: int = 0
 
-
-# Key under which the hash cache carries the version that wrote it (EXTRACTOR_VERSION +
-# grammar versions, #21316). Deliberately not a valid relative path, so it can never
-# collide with a cached file entry.
-_CACHE_VERSION_KEY = "::extractor_version"
 
 # #13509: graph-shape fingerprints live in the same cache dict under this prefix,
 # so the existing EXTRACTOR_VERSION gate discards them too rather than needing a
@@ -443,6 +439,7 @@ class CodeIndexer:
         # #21316: read once per indexer, not per cache save (saved after every file).
         self._grammar_versions = installed_grammar_versions()
         self._cache_version = cache_version(self._grammar_versions)
+        self._report_discard: Callable[[], None] | None = None  # why the loaded cache was discarded, unlogged
         self._hash_cache: dict[str, str] = self._load_cache()
         # Node ids known to the collection plus everything indexed so far this run; lazily seeded (#13469) so
         # cross-file/cross-run call resolution does not require reprocessing every source file on every run.
@@ -504,6 +501,7 @@ class CodeIndexer:
         """Hash-check, read and extract one file; updates *result* and returns
         None on skip/failure. Split from index_file() to keep it under 30 lines."""
         if not force:
+            self._log_discarded_cache()
             current_hash = self._compute_hash(file_path)
             if current_hash and self._hash_cache.get(self._cache_key(rel_path)) == current_hash:
                 result.skipped += 1
@@ -1025,35 +1023,15 @@ class CodeIndexer:
             return ""
 
     def _load_cache(self) -> dict[str, str]:
-        """Load the per-file content-hash cache, discarding it on a version bump.
+        """Load the per-file content-hash cache; why it was discarded is logged only if a run consults it (#23514)."""
+        entries, self._report_discard = load_hash_cache(self._cache_file, self._cache_version, self._source_id, logger)
+        return entries
 
-        #13508: bumping ``EXTRACTOR_VERSION`` must re-extract unchanged files too.
-        """
-        reason = "missing"
-        if self._cache_file.exists():
-            try:
-                cached = json.loads(self._cache_file.read_text(encoding="utf-8"))
-                reason = "" if isinstance(cached, dict) else "malformed"
-            except Exception as exc:
-                reason = "unreadable" if isinstance(exc, OSError) else "malformed"
-        if reason:
-            logger.warning("code_indexer: hash cache %s, source %s: embedding every file", reason, self._source_id)
-            return {}
-        written_by = cached.pop(_CACHE_VERSION_KEY, None)
-        if written_by != self._cache_version:
-            logger.info(
-                "code_indexer: hash cache was written by extractor/grammar version %s, now %s — "
-                "re-extracting every file (#13508, #21316)",
-                written_by,
-                self._cache_version,
-            )
-            return {}
-        return cached
+    def _log_discarded_cache(self) -> None:
+        """Say, once per load, why this unforced run finds nothing cached (#23514)."""
+        if self._report_discard:
+            self._report_discard()
+            self._report_discard = None
 
     def _save_cache(self) -> None:
-        try:
-            self._cache_file.parent.mkdir(parents=True, exist_ok=True)
-            payload = {**self._hash_cache, _CACHE_VERSION_KEY: self._cache_version}
-            self._cache_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        except OSError as e:
-            logger.warning("Could not save code index cache: %s", e)
+        save_hash_cache(self._cache_file, self._hash_cache, self._cache_version, logger)
