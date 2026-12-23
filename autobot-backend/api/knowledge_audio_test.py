@@ -1,0 +1,47 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Both audio ingest routes check ``whisper_model`` against the shared sizes (#18014, #23209, #23678)."""
+
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
+
+from api.knowledge import upload_audio_file
+from api.knowledge_audio import audio_ingest_message
+from api.schemas_knowledge_audio import AudioIngestRequest
+from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_SIZE
+
+_URL = "https://media.example.com/talk.mp3"
+_UNKNOWN = "../models/evil.pt"
+
+
+def test_the_url_route_refuses_an_unknown_size():
+    with pytest.raises(ValidationError):
+        AudioIngestRequest(url=_URL, whisper_model=_UNKNOWN)
+
+
+def test_the_url_route_defaults_to_the_pinned_size():
+    assert AudioIngestRequest(url=_URL).whisper_model == SPEECH_TO_TEXT_SIZE
+
+
+@pytest.mark.asyncio
+async def test_the_upload_route_answers_400_to_the_size_the_url_route_refuses():
+    upload = MagicMock(filename="talk.mp3")
+    upload.read = AsyncMock(return_value=b"ID3")
+    request = MagicMock()
+    request.form = AsyncMock(return_value={"file": upload, "whisper_model": _UNKNOWN})
+    with patch("api.knowledge.get_or_create_knowledge_base", AsyncMock(return_value=MagicMock())):
+        with pytest.raises(HTTPException) as refused:
+            await upload_audio_file(admin_check=True, req=request)
+    assert refused.value.status_code == 400
+
+
+def test_the_message_names_the_model_that_transcribed():
+    assert audio_ingest_message(SPEECH_TO_TEXT_SIZE, 3) == (
+        f"Audio transcribed with Whisper {SPEECH_TO_TEXT_SIZE}, and indexed (3 words)"
+    )
+    assert "requested size large is not available" in audio_ingest_message("large", 3)

@@ -24,6 +24,7 @@ from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.config_file_loading import load_config_file
 from autobot_shared.generated_file_output import write_atomically
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.pinned_model_registry import ModelIntegrityError
 from autobot_shared.ssot_config import config
 from services.offline_speech import get_offline_speech_engine
 
@@ -107,6 +108,8 @@ class VoiceInterface:
             for name, transcribe in backends:
                 try:
                     text = await transcribe(path)
+                except ModelIntegrityError:
+                    raise  # a tampered model is never answered with another engine
                 except Exception as exc:
                     logger.warning("Speech recognition backend %s failed: %s", name, exc)
                     continue
