@@ -288,7 +288,10 @@ def test_an_unprefixed_label_in_an_expression_value_position_goes_red(tmp_path, 
 def test_comparison_operands_and_function_arguments_are_not_read_as_labels(tmp_path):
     expression = (
         "(github.event_name == 'push' || 'release' != github.ref) && contains(github.ref, 'stack') "
-        "&& startsWith(format('{0}', 'main'), 'ma') && github.event['number'] && 'autobot-heavy' || 'ubuntu-latest'"
+        "&& startsWith(format('{0}', 'main'), 'ma') && github.event['number'] "
+        # Parenthesised comparison operands, on either side and nested.
+        "&& github.ref_name == ('main') && (github.x && 'foo') == 'bar' && ((github.x || 'baz')) != github.y "
+        "&& github.x != ((github.y && 'qux')) && 'autobot-heavy' || 'ubuntu-latest'"
     )
     inventory = _github_tree(tmp_path, f'jobs:\n  j:\n    runs-on: "${{{{ {expression} }}}}"\n')
 

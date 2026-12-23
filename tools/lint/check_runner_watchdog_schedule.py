@@ -357,17 +357,21 @@ def _custom_labels(value: object) -> set[str]:
 
 
 def _value_literals(body: str) -> list[str]:
-    """The string literals of one expression body that can become its value: not a comparison operand, and not
-    inside a function call's parentheses or an index. Grouping parentheses keep their literals."""
+    """The string literals of one expression body that can become its value: not a comparison operand, bare or
+    inside a parenthesised operand, and not inside a function call's parentheses or an index. Other grouping
+    parentheses keep their literals."""
     tokens = ["", *_TOKEN_RE.findall(body), ""]
-    skipped: list[bool] = []  # one entry per open bracket: True for a call or an index
+    groups: list[tuple[bool, int]] = []  # per open bracket: (literals unread, len(found) when it opened)
     found: list[str] = []
     for before, token, after in zip(tokens, tokens[1:], tokens[2:]):
         if token in ("(", "["):
-            skipped.append(token == "[" or bool(_NAME_START_RE.match(before)))
+            unread = token == "[" or before in _COMPARISONS or bool(_NAME_START_RE.match(before))
+            groups.append((unread, len(found)))
         elif token in (")", "]"):
-            del skipped[-1:]
-        elif len(token) > 1 and token.startswith("'") and not any(skipped):
+            start = groups.pop()[1] if groups else len(found)
+            if after in _COMPARISONS:  # the group just closed is the left operand: drop what it collected
+                del found[start:]
+        elif len(token) > 1 and token.startswith("'") and not any(unread for unread, _ in groups):
             if before not in _COMPARISONS and after not in _COMPARISONS:
                 found.append(token[1:-1])
     return found
