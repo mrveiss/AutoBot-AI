@@ -467,7 +467,9 @@ def test_a_local_assignment_does_not_configure_the_outer_import(fake_table) -> N
     tail = "\ndef test_b():\n    assert Registry().ok\n"
     local = head + "    Registry = object\n" + tail
     assert _hits(local, fake_table) == [(7, "stubpkg.reg", "Registry")]
-    assert _hits(head + "    global Registry\n    Registry = object\n" + tail, fake_table) == []
+    rebind = "    global Registry\n    Registry = object\n"
+    assert _hits(head + rebind + tail, fake_table) == [(8, "stubpkg.reg", "Registry")]
+    assert _hits(head.replace("test_a", "setup_module") + rebind + tail, fake_table) == []
 
 
 # --- the stub table itself ---------------------------------------------------------------------------

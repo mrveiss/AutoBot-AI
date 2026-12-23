@@ -119,3 +119,49 @@ def test_super_reaches_the_popping_method_of_a_base() -> None:
     for call, expected in (("super().drop()", False), ("other.drop()", True)):
         hook = _def("def setup_method(self)", call)
         assert _flagged(base + _def("class TestB(Base)", hook + _TEST_A)) is expected, call
+
+
+_IMPORT = "from stubpkg.reg import Registry\nfrom unittest.mock import patch\n\n"
+_CHECK = "assert Registry().ok\n"
+_SCRIPT = "Registry.return_value = 1\n"
+
+
+def test_a_configuration_in_another_test_does_not_exempt() -> None:
+    forms = ("patch.object(Registry, 'load').start()\n", "monkeypatch.setattr(Registry, 'load', id)\n", _SCRIPT)
+    for form in forms:
+        other = _def("def test_other(monkeypatch)", form)
+        assert _flagged(_IMPORT + other + _def("def test_x()", _CHECK)), form
+        assert not _flagged(_IMPORT + _def("def test_x(monkeypatch)", form + _CHECK)), form
+
+
+def test_a_fixture_or_setup_configuration_exempts_only_the_tests_it_runs_for() -> None:
+    test = _def("def test_x()", _CHECK)
+    fixture = "@pytest.fixture\n" + _def("def _scripted()", _SCRIPT)
+    assert _flagged(_IMPORT + fixture + test)
+    assert not _flagged(_IMPORT + fixture + _def("def test_x(_scripted)", _CHECK))
+    assert not _flagged(_IMPORT + fixture + "@pytest.mark.usefixtures('_scripted')\n" + test)
+    assert not _flagged(_IMPORT + fixture.replace("fixture", "fixture(autouse=True)") + test)
+    assert not _flagged(_IMPORT + _def("def setup_module()", _SCRIPT) + test)
+    method = _def("def test_a(self)", _CHECK)
+    scripted = _def("class TestA", _def("def setup_method(self)", _SCRIPT) + method)
+    assert not _flagged(_IMPORT + scripted)
+    assert _flagged(_IMPORT + scripted + _def("class TestB", method))
+    patched = "@patch.object(Registry, 'load')\n" + _def("class TestA", method)
+    assert not _flagged(_IMPORT + patched)
+    assert _flagged(_IMPORT + patched + _def("class TestB", method))
+
+
+def test_a_helper_needs_a_configuration_from_every_test_that_reaches_it() -> None:
+    helpers = _def("def _script()", _SCRIPT) + _def("def _check()", _CHECK)
+    scripted = _def("def test_a()", "_script()\n_check()")
+    assert not _flagged(_IMPORT + helpers + scripted)
+    assert _flagged(_IMPORT + helpers + scripted + _def("def test_b()", "_check()"))
+
+
+def test_setup_function_runs_only_for_module_level_tests() -> None:
+    pop, script = _def("def setup_function()", _POP), _def("def setup_function()", _SCRIPT)
+    in_class = _def("class TestA", _TEST_A)
+    assert _flagged(pop + in_class)
+    assert not _flagged(pop + _def("def test_x()", _LOCAL))
+    assert _flagged(_IMPORT + script + _def("class TestA", _def("def test_a(self)", _CHECK)))
+    assert not _flagged(_IMPORT + script + _def("def test_x()", _CHECK))

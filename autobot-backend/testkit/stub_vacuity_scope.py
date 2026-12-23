@@ -3,7 +3,8 @@
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 """Lexical scope for :mod:`testkit.stub_vacuity` (#23531): which import a name means, which same-file helper a call
-reaches, and whether a ``sys.modules`` pop has run by the time an import does."""
+reaches, whether a ``sys.modules`` pop has run by the time an import does, and whether a configuration applies to
+the test that asserts."""
 
 from __future__ import annotations
 
@@ -12,12 +13,15 @@ from typing import Iterable
 
 FuncNode = ast.FunctionDef | ast.AsyncFunctionDef
 Host = tuple[ast.ClassDef, ...]
+# One way the runner reaches a line: the functions run, the test/hook/fixture it enters by, the classes serving it.
+Route = tuple[frozenset[FuncNode], FuncNode | None, Host]
 _FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _SELF_NAMES = frozenset({"self", "cls"})
 _SETUP_HOOKS = frozenset(
     {"setup_module", "setup_function", "setup_method", "setup_class", "setup", "setUp", "setUpClass"}
     | {"setUpModule", "asyncSetUp"}
 )
+_MODULE_HOOKS = frozenset({"setup_module", "setUpModule", "setup_function"})  # the rest are class hooks
 
 
 def _name_of(node: ast.AST) -> str | None:
@@ -101,6 +105,11 @@ def _autouse(fn: FuncNode) -> bool | None:
     return None
 
 
+def _is_entry(fn: FuncNode) -> bool:
+    """Does the runner call *fn* itself: a test, a setup hook or a fixture?"""
+    return fn.name.startswith("test") or fn.name in _SETUP_HOOKS or _autouse(fn) is not None
+
+
 def _usefixtures(marks: Iterable[ast.expr]) -> set[str]:
     """The fixture names in every ``usefixtures(...)`` call among *marks*."""
     return {
@@ -136,6 +145,12 @@ class Scopes:
         self.inner = _inner_names(nodes)
         self._index_assignments(nodes)
         self.method_of = {s: c for c in self.classes for s in c.body if isinstance(s, _FUNCS)}
+        self.decorated = {
+            line: node
+            for node in (*self.funcs, *self.classes)
+            for dec in node.decorator_list
+            for line in range(dec.lineno, (dec.end_lineno or dec.lineno) + 1)
+        }
         self._chains: dict[int, list[FuncNode]] = {}
         self._lineages: dict[ast.ClassDef, set[ast.ClassDef]] = {}
         for fn in self.funcs:  # outermost first, since ``funcs`` is in line order
@@ -325,27 +340,35 @@ class Scopes:
         if self._runs_before_tests(fn, import_line, host):
             return True
         return fn not in visited and any(
-            self._ran_before(call.lineno, import_line, host, visited | {fn})
-            for call in self.calls.get(fn.name, ())
-            if fn in self.helpers_for(call)
+            self._ran_before(call.lineno, import_line, host, visited | {fn}) for call in self._callers(fn)
         )
+
+    def _callers(self, fn: FuncNode) -> list[ast.Call]:
+        """The same-file calls that reach *fn*."""
+        return [call for call in self.calls.get(fn.name, ()) if fn in self.helpers_for(call)]
 
     def _runs_before_tests(self, fn: FuncNode, import_line: int, host: Host) -> bool:
         """A setup hook, an autouse fixture or a requested fixture runs before the function that imports."""
         nested = len(self.chain(fn.lineno)) > 1  # the runner never sees a function inside a function
         if nested or not self.chain(import_line) or not self._applies(fn, host):
             return False
-        if fn.name in _SETUP_HOOKS:
-            return True
         autouse = _autouse(fn)
         if autouse is None:
-            return False
+            return fn.name in _SETUP_HOOKS
         return autouse or fn.name in self._requested(import_line, host)
 
     def _applies(self, fn: FuncNode, host: Host) -> bool:
-        """A hook or fixture inside a class serves only that class and its subclasses."""
+        """Inside a class, a hook or fixture serves only that class and its subclasses. At module level, the only hooks
+        pytest runs are module setup, for every test, and ``setup_function``, for module-level test functions."""
         owner = self.method_of.get(fn)
-        return owner is None or any(owner in self._lineage(c) for c in host)
+        hook = fn.name in _SETUP_HOOKS and _autouse(fn) is None
+        if owner is None:
+            if hook and fn.name == "setup_function":
+                return not host
+            return not hook or fn.name in _MODULE_HOOKS
+        if hook and fn.name in _MODULE_HOOKS:
+            return False
+        return any(owner in self._lineage(c) for c in host)
 
     def _hosts(self, line: int, visited: frozenset[FuncNode]) -> list[Host]:
         """Each way the runner reaches *line*, as the classes serving it: one per collected class that runs the
@@ -363,9 +386,8 @@ class Scopes:
         fn = chain[-1]
         if fn in visited:
             return []
-        calls = [call for call in self.calls.get(fn.name, ()) if fn in self.helpers_for(call)]
-        found = [host for call in calls for host in self._hosts(call.lineno, visited | {fn})]
-        if fn.name.startswith("test") or fn.name in _SETUP_HOOKS or _autouse(fn) is not None:
+        found = [host for call in self._callers(fn) for host in self._hosts(call.lineno, visited | {fn})]
+        if _is_entry(fn):
             found.append(())
         return list(dict.fromkeys(found))
 
@@ -402,6 +424,50 @@ class Scopes:
             if more == names:
                 return names
             names = more
+
+    # --- configuration --------------------------------------------------------------------------------
+
+    def configured(self, sites: set[int], use: int) -> bool:
+        """On every way the runner reaches line *use*, does a configuration at one of *sites* apply?"""
+        if not sites:
+            return False
+        own = tuple(c for c in self.classes if _encloses(c, use))
+        alone: Route = (frozenset(self.chain(use)), next(iter(self.chain(use)), None), own)
+        routes = self._routes(use, frozenset()) or [alone]  # nothing in the file calls it
+        return all(any(self._applies_on(site, route) for site in sites) for route in routes)
+
+    def _routes(self, line: int, visited: frozenset[FuncNode]) -> list[Route]:
+        """A test, hook or fixture is entered by the runner; any other function through its same-file callers."""
+        chain = self.chain(line)
+        if not chain:
+            return [(frozenset(), None, ())]
+        outer = chain[0]
+        if _is_entry(outer):
+            return [(frozenset(chain), outer, host) for host in self._hosts(line, frozenset()) or [()]]
+        if outer in visited:
+            return []
+        return [
+            (funcs.union(chain), entry, host)
+            for call in self._callers(outer)
+            for funcs, entry, host in self._routes(call.lineno, visited | {outer})
+        ]
+
+    def _applies_on(self, site: int, route: Route, visited: frozenset[FuncNode] = frozenset()) -> bool:
+        """Does the statement at line *site* run for *route*: at module or class level, under a decorator of what runs,
+        in a function on the route, in a hook or fixture pytest runs for it, or in a helper one of those calls?"""
+        funcs, entry, host = route
+        decorated = self.decorated.get(site)
+        if isinstance(decorated, ast.ClassDef):
+            return any(decorated in self._lineage(c) for c in host)
+        owners = self.chain(site)
+        owner = decorated or (owners[-1] if owners else None)
+        if owner is None or owner in funcs:
+            return True
+        if entry is not None and self._runs_before_tests(owner, entry.lineno, host):
+            return True
+        return owner not in visited and any(
+            self._applies_on(call.lineno, route, visited | {owner}) for call in self._callers(owner)
+        )
 
 
 def _latest(seen: list[tuple[int, int]], line: int) -> int:

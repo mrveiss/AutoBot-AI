@@ -6,9 +6,12 @@
 
 A hit needs ALL of: (1) a name resolving to a stand-in symbol (``testkit.stub_table.is_mock_symbol``); (2) that name
 is CALLED (``X()``, ``X.m()``), directly or by a same-file helper it is passed to; (3) the call's result, or a value
-derived from it (assignment, loop, comprehension, ``results.append(...)``), feeds an ``assert``; (4) the file never
-configures it (``X.attr = ``, ``.return_value``/``.side_effect``, ``patch``/``patch.object``/``monkeypatch.setattr``
-naming it or its module); (5) no ``sys.modules`` pop/del/assignment of its module that has run before the import
+derived from it (assignment, loop, comprehension, ``results.append(...)``), feeds an ``assert``; (4) no
+configuration of it (``X.attr = ``, ``.return_value``/``.side_effect``, ``patch``/``patch.object``/
+``monkeypatch.setattr`` naming it or its module) applies to the test that asserts: one in the test or a helper it
+reaches, on its decorators or its class's, in a fixture it requests (autouse included), in the class or module setup
+pytest runs for it, or at module or class level. Every test that reaches the assert needs one; another test's
+configuration does not count; (5) no ``sys.modules`` pop/del/assignment of its module that has run before the import
 binding the name (:mod:`testkit.stub_vacuity_scope`, which also scopes names and same-file helpers).
 Importing the name, ``isinstance(x, X)``, annotations, and passing ``X`` as a collaborator are not hits.
 
@@ -19,6 +22,7 @@ the carrier, not the loop body's calls.
 
 Limits, by design: no inter-module data flow, no ``ex.submit(X)`` callbacks, a helper's taint is per parameter,
 and only asserts inside a function are scanned (module- and class-scope asserts are not).
+A configuration that applies to a test exempts it wherever it stands: order and ``with`` extent are not judged.
 
 Displacement sighting (#23531 comment, not made worse here): a pop-and-reimport creates a SECOND copy of the
 module; the restore fixture puts the original back in ``sys.modules`` but the parent package attribute keeps
@@ -206,16 +210,26 @@ def _patched_keys(call: ast.Call, info: _FileInfo, keys: set[Key]) -> set[Key]:
     return out
 
 
-def _configured_keys(tree: ast.AST, info: _FileInfo, keys: set[Key]) -> set[Key]:
-    out: set[Key] = set()
+def _configured_by(node: ast.AST, info: _FileInfo, keys: set[Key]) -> set[Key]:
+    """The symbols *node* replaces or scripts."""
+    if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Store):
+        return info.keys(dotted(node), node.lineno)
+    if not isinstance(node, ast.Call):
+        return set()
+    if _is_patch_call(node):
+        return _patched_keys(node, info, keys)
+    if isinstance(node.func, ast.Attribute) and node.func.attr == "configure_mock":
+        return info.keys(dotted(node.func.value), node.lineno)  # reading ``.return_value`` configures nothing
+    return set()
+
+
+def _configuration_sites(tree: ast.AST, info: _FileInfo, keys: set[Key]) -> dict[Key, set[int]]:
+    """``{symbol: lines that configure it}``."""
+    sites: dict[Key, set[int]] = {}
     for node in _walk(tree):
-        if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Store):
-            out |= info.keys(dotted(node), node.lineno)
-        elif isinstance(node, ast.Call) and _is_patch_call(node):
-            out |= _patched_keys(node, info, keys)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "configure_mock":
-            out |= info.keys(dotted(node.func.value), node.lineno)  # reading ``.return_value`` configures nothing
-    return out
+        for key in _configured_by(node, info, keys):
+            sites.setdefault(key, set()).add(node.lineno)
+    return sites
 
 
 # --- taint: does a source call's result reach an assert? --------------------------------------------
@@ -410,13 +424,13 @@ def _touches_table(aliases: dict[str, list[tuple[str, int]]], table: Table) -> b
     return False
 
 
-def _direct_hits(tree: ast.AST, info: _FileInfo, live: set[Key]) -> set[tuple[Key, int, int]]:
+def _direct_hits(tree: ast.AST, info: _FileInfo, keys: set[Key]) -> set[tuple[Key, int, int]]:
     """``(symbol, assert line, import line)``; each local binding of a symbol is followed on its own."""
     funcs = [n for n in _walk(tree) if isinstance(n, _FUNCS)]
     bound: set[tuple[Key, int]] = set()
     for node in _walk(tree):
         if isinstance(node, ast.Call):
-            bound |= {pair for pair in info.resolve(dotted(node.func), node.lineno) if pair[0] in live}
+            bound |= {pair for pair in info.resolve(dotted(node.func), node.lineno) if pair[0] in keys}
     hits: set[tuple[Key, int, int]] = set()
     for pair in bound:
 
@@ -432,6 +446,17 @@ def _direct_hits(tree: ast.AST, info: _FileInfo, live: set[Key]) -> set[tuple[Ke
 
 def _is_mock_assertion(call: ast.Call) -> bool:
     return isinstance(call.func, ast.Attribute) and call.func.attr.startswith("assert_")
+
+
+def _all_hits(tree: ast.AST, info: _FileInfo, keys: set[Key]) -> set[tuple[Key, int, int]]:
+    """:func:`_direct_hits` plus the calls that hand a symbol to an asserting same-file helper."""
+    hits = _direct_hits(tree, info, keys)
+    asserting_of = functools.lru_cache(maxsize=None)(_asserting_params)
+    for node in _walk(tree):
+        if isinstance(node, ast.Call):
+            passed = _helper_hits(node, info, asserting_of)
+            hits |= {(key, node.lineno, at) for key, at in passed if key in keys}
+    return hits
 
 
 def stub_symbols_named(source: str, table: Table) -> set[Key]:
@@ -459,16 +484,12 @@ def find_vacuous_usage(source: str, table: Table) -> list[tuple[int, str, str]]:
         return []
     info = _file_info(tree, aliases, table)
     named = _scan_keys(tree, info)
-    live = named - _configured_keys(tree, info, named)
-    if not live:  # every hit is a live symbol
+    hits = _all_hits(tree, info, named) if named else set()
+    if not hits:  # configuration and displacement only ever remove a hit
         return []
-    hits = _direct_hits(tree, info, live)
-    asserting_of = functools.lru_cache(maxsize=None)(_asserting_params)
-    for node in _walk(tree):
-        if isinstance(node, ast.Call):
-            passed = _helper_hits(node, info, asserting_of)
-            hits |= {(key, node.lineno, at) for key, at in passed if key in live}
-    if not hits:  # displacement only ever removes a hit
+    sites = _configuration_sites(tree, info, named)
+    hits = {hit for hit in hits if not info.scopes.configured(sites.get(hit[0], set()), hit[1])}
+    if not hits:
         return []
     displaced = _displacements(tree, info.scopes)
     return sorted(
