@@ -36,6 +36,7 @@ from ..org_role_authority import describe_role_bound, role_bound_refusal
 from ..services.accessors import get_budget_service
 from ..services.activity_log import LLCActivityLogService
 from ..services.actor import audit
+from ..services.budget_refusal_mark import claim_refusal_episode
 
 logger = get_logger(__name__)
 
@@ -304,13 +305,17 @@ async def _resolve_node(session: Any, company_id: Any, agent_ref: Any) -> Any:
     return rows[0] if len(rows) == 1 else None
 
 
-async def _write_refusal(session: Any, company_id: Any, node_id: Any, slug: str, remaining: Any) -> None:
-    """Append the ``budget.dispatch_refused`` row and commit it, which publishes the live event.
+async def _write_refusal(session: Any, company_id: Any, node_id: Any, slug: str, remaining: Any) -> bool:
+    """Append the ``budget.dispatch_refused`` row and commit it, which publishes the live event; False if duplicate.
 
-    The append runs in a savepoint, so a failed append undoes only its own changes and leaves the caller's
-    pending work alone; a failed commit leaves the transaction unusable, so only that one is rolled back.
+    The episode's database mark and the row are written in ONE savepoint, so the row exists if and only if
+    its mark does, and a concurrent wake that loses the mark writes nothing (#22521). A failed append undoes
+    only its own changes and leaves the caller's pending work alone; a failed commit leaves the transaction
+    unusable, so only that one is rolled back.
     """
     async with session.begin_nested():
+        if not await claim_refusal_episode(session, company_id, node_id, remaining, BUDGET_REFUSAL_DEDUP_TTL_SECONDS):
+            return False
         await audit(
             _activity_log,
             session,
@@ -328,6 +333,7 @@ async def _write_refusal(session: Any, company_id: Any, node_id: Any, slug: str,
     except Exception:
         await _rollback_after_failed_commit(session)
         raise
+    return True
 
 
 async def _rollback_after_failed_commit(session: Any) -> None:
@@ -369,13 +375,13 @@ async def _write_claimed(
 ) -> bool:
     """Write the row for a won claim: extend the claim on success, release it on failure. Never raises."""
     try:
-        await _write_refusal(session, company_id, node_id, slug, remaining)
+        written = await _write_refusal(session, company_id, node_id, slug, remaining)
     except Exception:
         logger.exception("Could not record the budget refusal of agent %s", slug)
         await _release_claim(*claim)
         return False
-    await _mark_recorded(*claim)
-    return True
+    await _mark_recorded(*claim)  # a duplicate's episode is recorded too: the fast path now skips it
+    return written
 
 
 async def note_refused_wake(session: AsyncSession, company_id: Any, agent_ref: Any, reason: str) -> None:

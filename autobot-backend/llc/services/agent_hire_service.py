@@ -87,8 +87,14 @@ async def refuse_unapproved_hire(session: AsyncSession, company_id: uuid.UUID) -
         raise HireApprovalRequiredError(company_id)
 
 
-async def insert_hired_agent(session: AsyncSession, company_id: uuid.UUID, hire: HirePayload) -> uuid.UUID:
-    """Create the live agent and its budget in the caller's transaction; return the node id."""
+async def insert_hired_agent(
+    session: AsyncSession, company_id: uuid.UUID, hire: HirePayload, *, actor_user_id: Optional[uuid.UUID] = None
+) -> uuid.UUID:
+    """Create the live agent and its budget in the caller's transaction; return the node id.
+
+    *actor_user_id* is the human behind the hire (the requester, or the approver of an approved hire); it is
+    recorded as the actor of ``budget.provisioned``. ``None`` records the system (#22643).
+    """
     node_id = uuid.uuid4()
     session.add(
         AgentOrgNode(
@@ -110,7 +116,9 @@ async def insert_hired_agent(session: AsyncSession, company_id: uuid.UUID, hire:
     )
     await session.flush()
     # Auto-provision a budget row for the newly hired agent (GH#9901); idempotent.
-    await get_budget_service().provision_budget(session, hire.agent_id, str(company_id))
+    await get_budget_service().provision_budget(
+        session, hire.agent_id, str(company_id), actor_user_id=str(actor_user_id) if actor_user_id else None
+    )
     return node_id
 
 
