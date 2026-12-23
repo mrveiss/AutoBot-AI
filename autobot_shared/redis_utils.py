@@ -2,7 +2,19 @@
 # SPDX-License-Identifier: Apache-2.0
 """Shared Redis utility helpers: decoding replies, and the atomic release-if-owner."""
 
-from typing import Any
+from typing import Any, overload
+
+
+@overload
+def decode_redis_value(value: None) -> None: ...
+
+
+@overload
+def decode_redis_value(value: bytes | str) -> str: ...
+
+
+@overload
+def decode_redis_value(value: Any) -> Any: ...
 
 
 def decode_redis_value(value: Any) -> str | None:

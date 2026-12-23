@@ -13,6 +13,7 @@ from typing import Any, Dict
 
 from autobot_shared.fact_key_families import FACT_COLLECTIONS_PREFIX
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge.fact_aggregate import invalidates_fact_rows
 
 logger = get_logger(__name__)
@@ -55,8 +56,8 @@ class CollectionBulkMixin:
 
         decoded = {}
         for k, v in fact_data.items():
-            key = k.decode("utf-8") if isinstance(k, bytes) else k
-            val = v.decode("utf-8") if isinstance(v, bytes) else v
+            key = decode_redis_value(k)
+            val = decode_redis_value(v)
             decoded[key] = val
 
         export_fact: Dict[str, Any] = {"id": fid}
@@ -94,10 +95,10 @@ class CollectionBulkMixin:
     @invalidates_fact_rows
     async def _delete_fact_completely(self, fid: str) -> None:
         """Delete a fact and remove from all collections (Issue #398: extracted)."""
-        fid = fid.decode("utf-8") if isinstance(fid, bytes) else fid
+        fid = decode_redis_value(fid)
         collections = await self.redis().smembers(f"{FACT_COLLECTIONS_PREFIX}{fid}")
         for cid in collections:
-            cid = cid.decode("utf-8") if isinstance(cid, bytes) else cid
+            cid = decode_redis_value(cid)
             await self.redis().srem(f"collection:facts:{cid}", fid)
         await self.redis().delete(f"fact:{fid}")
         await self.redis().delete(f"{FACT_COLLECTIONS_PREFIX}{fid}")

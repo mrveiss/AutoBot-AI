@@ -12,7 +12,7 @@ import sys
 from collections import defaultdict
 from contextlib import closing
 from pathlib import Path
-from typing import Any, Dict
+from typing import Dict
 
 import redis
 
@@ -23,6 +23,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from autobot_shared.redis_client import survey_databases  # noqa: E402
+from autobot_shared.redis_utils import decode_redis_value  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -55,11 +56,6 @@ def _categorize_key(key_str: str) -> str:
     return "other"
 
 
-def _decode_key(key: Any) -> str:
-    """Decode Redis key to string (Issue #338 - extracted helper)."""
-    return key.decode("utf-8") if isinstance(key, bytes) else str(key)
-
-
 def _sample_keys(client: redis.Redis, max_sample: int = 100) -> Dict[str, int]:
     """Sample keys and categorize by pattern (Issue #338 - extracted helper)."""
     key_patterns: Dict[str, int] = defaultdict(int)
@@ -71,7 +67,7 @@ def _sample_keys(client: redis.Redis, max_sample: int = 100) -> Dict[str, int]:
         for key in keys:
             sampled += 1
             try:
-                key_str = _decode_key(key)
+                key_str = decode_redis_value(key)
                 pattern = _categorize_key(key_str)
                 key_patterns[pattern] += 1
             except Exception:

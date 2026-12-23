@@ -11,6 +11,7 @@ of ``CategoriesMixin``, so ``search_categories_by_path`` and its helpers stay re
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -37,7 +38,7 @@ class CategorySearchMixin:
         """
         keys = []
         async for key in self.redis().scan_iter(match=redis_pattern, count=100):
-            key = key.decode("utf-8") if isinstance(key, bytes) else key
+            key = decode_redis_value(key)
             keys.append(key)
             if len(keys) >= max_keys:
                 break
@@ -82,7 +83,7 @@ class CategorySearchMixin:
         valid_ids = []
         for cat_id in category_ids:
             if cat_id:
-                cat_id = cat_id.decode("utf-8") if isinstance(cat_id, bytes) else cat_id
+                cat_id = decode_redis_value(cat_id)
                 valid_ids.append(cat_id)
             if len(valid_ids) >= limit:
                 break
@@ -100,8 +101,8 @@ class CategorySearchMixin:
             return None
         result = {}
         for k, v in data.items():
-            key = k.decode("utf-8") if isinstance(k, bytes) else k
-            val = v.decode("utf-8") if isinstance(v, bytes) else v
+            key = decode_redis_value(k)
+            val = decode_redis_value(v)
             if key in ("fact_count",):
                 try:
                     val = int(val)

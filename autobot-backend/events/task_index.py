@@ -15,6 +15,7 @@ from collections import Counter, deque
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from events.stream_config import TASK_INDEX_LENGTH_FACTOR, EventStreamConfig
 from events.types import AgentEvent
 
@@ -50,7 +51,7 @@ async def index_task_event(redis_client: Any, config: EventStreamConfig, event: 
 async def indexed_task_event_ids(redis_client: Any, config: EventStreamConfig, task_id: str) -> set[str]:
     """Every event id still indexed for *task_id* (whether or not its stream entry was trimmed)."""
     members = await redis_client.zrange(_task_index_key(config, task_id), 0, -1)
-    return {m.decode("utf-8") if isinstance(m, bytes) else m for m in members}
+    return {decode_redis_value(m) for m in members}
 
 
 async def drop_task_index(redis_client: Any, config: EventStreamConfig, task_id: str) -> None:

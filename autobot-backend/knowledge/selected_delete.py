@@ -17,13 +17,10 @@ from typing import Any, Dict, List
 
 from autobot_shared.fact_key_families import FACT_COLLECTIONS_PREFIX
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge.collection_bulk import _unapproved
 
 logger = get_logger(__name__)
-
-
-def _text(value) -> str:
-    return value.decode("utf-8") if isinstance(value, bytes) else value
 
 
 class SelectedFactsDeleteMixin:
@@ -39,7 +36,7 @@ class SelectedFactsDeleteMixin:
 
     async def _unlink_from_collections(self, fid: str) -> None:
         """Take the fact out of every collection it is in and refresh their counts. Idempotent; the row is untouched."""
-        collections = [_text(c) for c in await self.redis().smembers(f"{FACT_COLLECTIONS_PREFIX}{fid}")]
+        collections = [decode_redis_value(c) for c in await self.redis().smembers(f"{FACT_COLLECTIONS_PREFIX}{fid}")]
         for cid in collections:
             await self.redis().srem(f"collection:facts:{cid}", fid)
         for cid in collections:
