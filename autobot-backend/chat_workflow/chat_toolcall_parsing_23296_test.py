@@ -8,10 +8,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from chat_workflow.graph_parse_feedback import apply_parse_feedback
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
-from chat_workflow.thought_markers import TOOL_CALL_MARK, split_reasoning_blocks
+from chat_workflow.thought_markers import (
+    TOOL_CALL_MARK,
+    detect_content_type,
+    find_new_segment_start,
+    split_reasoning_blocks,
+)
 from chat_workflow.tool_call_args import (
     clean_reply_text,
     mark_tool_calls,
@@ -85,7 +92,7 @@ def test_well_formed_reasoning_blocks_are_unchanged():  # #23173
 
 
 def test_visible_answer_is_empty_for_thought_only_replies():  # #23296
-    assert visible_answer("[THOUGHT] I will ask the user first") == ""
+    assert visible_answer(f"[THOUGHT] I will ask the user first {CALL}") == ""
     assert visible_answer("[THOUGHT]ask[/THOUGHT]") == ""
     assert visible_answer("") == ""
     assert visible_answer("<think>ask the user</think>") == ""
@@ -103,7 +110,7 @@ def _update(text: str) -> dict:
 
 
 def test_graph_thought_only_final_iteration_gets_the_fallback_whatever_the_verdict():  # #23296
-    out = apply_parse_feedback({}, _update("[THOUGHT] I will ask the user for their location"))
+    out = apply_parse_feedback({}, _update("[THOUGHT] I will ask the user for their location[/THOUGHT]"))
     assert out["workflow_messages"][-1]["content"] == NO_ANSWER_FALLBACK and out["llm_response"] == ""
     kept = apply_parse_feedback({}, _update("Which city are you in?"))
     assert kept["llm_response"] == "Which city are you in?" and not kept["workflow_messages"]
@@ -116,6 +123,64 @@ class _Ctx:
 def test_manager_thought_only_reply_gets_the_fallback():  # #23296
     ctx = _Ctx()
     ctx.workflow_messages = []
-    message = ChatWorkflowManager._parse_exhausted_fallback(ctx, "[THOUGHT] ask first", 3)
+    message = ChatWorkflowManager._parse_exhausted_fallback(ctx, "[THOUGHT] ask first[/THOUGHT]", 3)
     assert message is not None and message.content == NO_ANSWER_FALLBACK
     assert ChatWorkflowManager._parse_exhausted_fallback(ctx, "an answer", 3) is None
+
+
+PLAN_FIRST = f"[PLANNING]\n1. run the command\n[/PLANNING]\n{CALL}"
+
+
+def test_manager_deferred_plan_first_reply_gets_no_fallback():  # #23626 review
+    ctx = _Ctx()
+    ctx.workflow_messages = []
+    assert ChatWorkflowManager._parse_exhausted_fallback(ctx, PLAN_FIRST, 1) is None
+    assert ctx.workflow_messages == []
+
+
+def test_graph_deferred_plan_first_reply_keeps_the_plan_and_stored_response():  # #23626 review
+    update = {**_update(PLAN_FIRST), "iteration_count": 1}
+    out = apply_parse_feedback({}, update)
+    assert out == {**update, "parse_retry_pending": False}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '<tool_call>{"name": "web_search", "arguments": {"q": "x"}}</tool_call>',
+        '<tool_call>{"name": "web_search", "arguments": {"q": "x"}}',
+        "<TOOL_CALL tool=\"web_search\" params='{}'>x</TOOL_CALL>",
+        "<TOOL_CALL tool=\"web_search\">",
+        "<TOOL_CALL params='{\"q\": \"a>b\"}' name=\"web_search\">x</TOOL_CALL>",
+        "<TOOL_CALL></TOOL_CALL>",
+    ],
+)
+def test_a_call_without_a_leading_name_is_still_a_failure_and_its_tag_stripped(text):  # #23626 review
+    assert tool_call_parse_report(text).failed == 1
+    assert parse_failure_step(text, 2) is not None
+    cleaned = clean_reply_text(text)
+    assert "<tool_call" not in cleaned.lower() and "</tool_call" not in cleaned.lower()
+
+
+def test_a_bare_mention_beside_a_real_call_is_still_prose():  # #23295
+    report = tool_call_parse_report(f"The <TOOL_CALL> tag runs tools.\n{CALL}")
+    assert report.failed == 0 and report.parsed == 1
+
+
+UNCLOSED_THEN_ANSWER = "[THOUGHT] the user wants the city\n\nYou are in Riga."
+
+
+def test_an_answer_after_an_unclosed_thought_is_kept_on_both_paths():  # #23626 review
+    out = apply_parse_feedback({}, _update(UNCLOSED_THEN_ANSWER))
+    assert out["llm_response"] == UNCLOSED_THEN_ANSWER and out["all_llm_responses"] == [UNCLOSED_THEN_ANSWER]
+    assert not out["workflow_messages"]
+    ctx = _Ctx()
+    ctx.workflow_messages = []
+    assert ChatWorkflowManager._parse_exhausted_fallback(ctx, UNCLOSED_THEN_ANSWER, 3) is None
+
+
+def test_think_closes_a_planning_block_live_and_stored():  # #23173
+    text = "[PLANNING] look it up </think> Done."
+    assert detect_content_type(text) == "response"
+    assert find_new_segment_start(text, "response", "planning") == " Done."
+    assert split_reasoning_blocks(text) == ([("planning", "look it up")], "Done.")

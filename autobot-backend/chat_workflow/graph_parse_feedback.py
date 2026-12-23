@@ -16,7 +16,7 @@ from typing import Any, Dict, Mapping
 
 import chat_workflow.limits as limits
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
-from chat_workflow.tool_call_args import clean_reply_text, parse_failure_step, visible_answer
+from chat_workflow.tool_call_args import clean_reply_text, is_deferred_plan, parse_failure_step, visible_answer
 
 #: ``ChatState`` keys this module owns; reset at the start of a turn.
 INITIAL_PARSE_STATE: Dict[str, Any] = {"parse_retries": 0, "parse_retry_pending": False}
@@ -39,13 +39,12 @@ def _fallback(state: Mapping[str, Any], update: Dict[str, Any], stream_cb) -> Di
 def apply_parse_feedback(state: Mapping[str, Any], update: Dict[str, Any], stream_cb=None) -> Dict[str, Any]:
     """*update* (one generation's state update) with the parse failure fed back, or the fallback once spent."""
     iteration = update.get("iteration_count", 0)
-    step = (
-        None
-        if update.get("tool_calls") or update.get("error")
-        else parse_failure_step(update.get("llm_response", ""), iteration)
-    )
+    response = update.get("llm_response", "")
+    # A deferred plan-first reply is left alone: its plan is shown and stored as generated (#716).
+    settled = bool(update.get("tool_calls") or update.get("error")) or is_deferred_plan(response, iteration)
+    step = None if settled else parse_failure_step(response, iteration)
     if step is None:
-        if not (update.get("tool_calls") or update.get("error")) and not visible_answer(update.get("llm_response", "")):
+        if not settled and not visible_answer(response):
             return _fallback(state, update, stream_cb)  # #23296: no answer to show, whatever the evaluator says
         return {**update, "parse_retry_pending": False}
     retries = state.get("parse_retries", 0)

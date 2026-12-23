@@ -14,6 +14,7 @@ raw tool-call markup is never persisted as the final answer.
 from __future__ import annotations
 
 import ast
+import html
 import json
 import re
 from dataclasses import dataclass
@@ -21,12 +22,12 @@ from typing import Any
 
 import chat_workflow.limits as limits
 from autobot_shared.logging_manager import get_logger
-from chat_workflow.thought_markers import drop_unclosed_reasoning, split_reasoning_blocks, unwrap_invented_tags
+from chat_workflow.thought_markers import TOOL_CALL_MARK, split_reasoning_blocks, unwrap_invented_tags
 from chat_workflow.tool_call_grammar import (
     TOOL_CALL_COMPLETE_RE,
-    TOOL_CALL_NAMED_OPENING_RE,
     TOOL_CALL_PATTERN,
     TOOL_CALL_TRUNCATED_OPENING_RE,
+    call_opening_re,
     normalize_tool_call_brackets,
     strip_unparsed_tool_tags,
 )
@@ -117,17 +118,17 @@ class ToolCallParseReport:
 def tool_call_parse_report(text: str) -> ToolCallParseReport:
     """Parse *text*'s TOOL_CALL tags and report ``tag present, N parsed, M failed`` to the caller. (#21843)
 
-    Covers a well-formed tag whose args are invalid, and an opening tag with ``name=`` that never matched the
-    full grammar. A tag that parses cleanly counts as parsed. A bare ``<TOOL_CALL>`` is prose about the tag, not a
-    call, and is no failure (#23295).
+    Covers a well-formed tag whose args are invalid, and an opening tag that never matched the full grammar.
+    A tag that parses cleanly counts as parsed. A bare ``<TOOL_CALL>`` (no attributes, body or closer) is prose
+    about the tag, not a call, and is no failure (#23295).
     """
-    if not text or not (TOOL_CALL_NAMED_OPENING_RE.search(text) or TOOL_CALL_TRUNCATED_OPENING_RE.search(text)):
+    if not text or not (call_opening_re(text).search(text) or TOOL_CALL_TRUNCATED_OPENING_RE.search(text)):
         return ToolCallParseReport(False, 0)
     matches = list(TOOL_CALL_PATTERN.finditer(text))
     failures = _param_failures(matches)
     parsed = len(matches) - len(failures)
     outside = _outside_calls(text, matches)
-    if TOOL_CALL_NAMED_OPENING_RE.search(outside):  # an opening beside complete calls never closed
+    if call_opening_re(outside).search(outside):  # an opening beside complete calls never closed
         failures.append("a TOOL_CALL tag was not closed or is malformed, so no tool ran")
     elif TOOL_CALL_TRUNCATED_OPENING_RE.search(outside):  # generation stopped before the tag's `>`
         failures.append("a TOOL_CALL tag was cut off before its closing '>', so no tool ran")
@@ -159,6 +160,12 @@ def _param_failures(matches: list[re.Match]) -> list[str]:
             snippet = match.group(3)[:_PARSE_ERROR_SNIPPET_CHARS]
             failures.append(f"tool '{match.group(1)}': params are not valid JSON ({err.msg}): {snippet}")
     return failures
+
+
+def is_deferred_plan(text: str, iteration: int) -> bool:
+    """True for a first-iteration ``[PLANNING]`` + TOOL_CALL reply, whose call ``tool_handler`` defers (#716)."""
+    lowered = html.unescape(text or "").lower()
+    return iteration == 1 and "[planning]" in lowered and "<tool_call" in lowered
 
 
 def parse_failure_step(text: str, iteration: int) -> dict | None:
@@ -238,12 +245,16 @@ def _drop_unmatched_fragments(text: str) -> str:
     """*text* without opening/closing tag fragments that sit outside every complete call (kept calls untouched)."""
     out, pos = [], 0
     for match in TOOL_CALL_PATTERN.finditer(text):
-        out.append(TOOL_CALL_COMPLETE_RE.sub("", TOOL_CALL_NAMED_OPENING_RE.sub("", text[pos : match.start()])))
+        out.append(_strip_tags(text[pos : match.start()]))
         out.append(match.group(0))
         pos = match.end()
-    tail = TOOL_CALL_COMPLETE_RE.sub("", TOOL_CALL_NAMED_OPENING_RE.sub("", text[pos:]))
-    out.append(TOOL_CALL_TRUNCATED_OPENING_RE.sub("", tail))  # a tag cut off before its `>` (#21843)
+    out.append(TOOL_CALL_TRUNCATED_OPENING_RE.sub("", _strip_tags(text[pos:])))  # a tag cut off before `>` (#21843)
     return "".join(out)
+
+
+def _strip_tags(segment: str) -> str:
+    """*segment* without its call openings and closers; openings are judged before the closers go (#23295)."""
+    return TOOL_CALL_COMPLETE_RE.sub("", call_opening_re(segment).sub("", segment))
 
 
 #: Every closed fence, matched in order, so one block's closer is never read as the next block's opener (#23174).
@@ -277,6 +288,6 @@ def _drop_call_only_fences(text: str, mark: str) -> str:
 
 def visible_answer(text: str) -> str:
     """The part of a no-tool-call reply a user can read: no markup, no reasoning block, no call (#23296)."""
-    spoken = _THINK_BLOCK_RE.sub("", TOOL_CALL_PATTERN.sub("", clean_reply_text(text)))
-    answer = split_reasoning_blocks(spoken)[1]
-    return drop_unclosed_reasoning(answer)
+    spoken = _THINK_BLOCK_RE.sub("", TOOL_CALL_PATTERN.sub(TOOL_CALL_MARK, clean_reply_text(text)))
+    # A block left open with no call after it stays: the answer may follow it, and storage keeps the text (#23296).
+    return split_reasoning_blocks(spoken)[1].replace(TOOL_CALL_MARK, "").strip()

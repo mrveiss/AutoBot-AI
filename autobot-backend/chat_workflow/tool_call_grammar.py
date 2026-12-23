@@ -81,9 +81,11 @@ TOOL_CALL_COMPLETE_RE = re.compile(r"</\s*tool_?\s*call\b\s*>?", re.IGNORECASE)
 # `</toolbox` from matching here.
 TOOL_CALL_BARE_CLOSE_RE = re.compile(r"</\s*tool\b", re.IGNORECASE)
 TOOL_CALL_OPENING_RE = re.compile(r"<\s*tool_?\s*call\b[^>]*>", re.IGNORECASE)
-# #23295: an opening that names a call, `name=` in any attribute position. A bare `<TOOL_CALL>` is prose about the
-# tag, not a call that failed to parse, so the parse report and the cleaners act only on this form.
-TOOL_CALL_NAMED_OPENING_RE = re.compile(r"<\s*tool_?\s*call\b[^>]*?\bname\s*=[^>]*>", re.IGNORECASE)
+# #23295: every opening except a bare `<TOOL_CALL>` mentioned in prose: it has attributes, or a payload follows it
+# (JSON, a nested element or a fence). `call_opening_re` also counts a bare one that has a closer.
+TOOL_CALL_ATTEMPT_OPENING_RE = re.compile(
+    r"<\s*tool_?\s*call\b(?:(?!\s*/?>)[^>]*>|\s*/?>(?=\s*(?:[{\[<]|```)))", re.IGNORECASE
+)
 # #21843: generation cut off inside the opening tag (no `>` before the end of the text). Anchored to the end and to
 # `name=` so prose that merely mentions the tag is not mistaken for a truncated call.
 TOOL_CALL_TRUNCATED_OPENING_RE = re.compile(r"<\s*tool_?\s*call\s+name\s*=[^>]*\Z", re.IGNORECASE)
@@ -162,6 +164,11 @@ def normalize_tool_call_brackets(text: str) -> str:
     return TOOL_CALL_SQUARE_OPEN_TERM_RE.sub(r"\1>", text)
 
 
+def call_opening_re(text: str) -> re.Pattern:
+    """The openings in *text* that are calls. Only a bare tag (no attributes, body or closer) is prose (#23295)."""
+    return TOOL_CALL_OPENING_RE if TOOL_CALL_COMPLETE_RE.search(text) else TOOL_CALL_ATTEMPT_OPENING_RE
+
+
 def strip_unparsed_tool_tags(text: str) -> str:
     """Remove a raw, never-parsed `<TOOL_CALL ...>` fragment from user-visible text.
 
@@ -177,7 +184,8 @@ def strip_unparsed_tool_tags(text: str) -> str:
     # different paths, so relying on the caller to have normalised would leave the
     # leak open on exactly the path a user reads.
     text = normalize_tool_call_brackets(text)
-    if not TOOL_CALL_NAMED_OPENING_RE.search(text):
+    opening_re = call_opening_re(text)
+    if not opening_re.search(text):
         # A DANGLING CLOSE with no opening tag (#18065). This is the shape actually
         # reported from a live session -- a bare `[/TOOL_CALL>` sitting in the reply
         # -- and normalising its brackets alone does not remove it, because this
@@ -192,7 +200,7 @@ def strip_unparsed_tool_tags(text: str) -> str:
         return text
     if TOOL_CALL_PATTERN.search(text):
         return text
-    stripped = TOOL_CALL_NAMED_OPENING_RE.sub("", text)
+    stripped = opening_re.sub("", text)
     stripped = TOOL_CALL_COMPLETE_RE.sub("", stripped)
     stripped = re.sub(r"\n{3,}", "\n\n", stripped)
     return stripped.strip()

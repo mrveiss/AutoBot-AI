@@ -62,7 +62,7 @@ THOUGHT_TAG_PATTERN = re.compile(r"\[THOUGHT\]", re.IGNORECASE)
 REASONING_ALT_CLOSE = r"</think>"
 THOUGHT_END_PATTERN = re.compile(rf"\[/THOUGHT\]|{REASONING_ALT_CLOSE}", re.IGNORECASE)
 PLANNING_TAG_PATTERN = re.compile(r"\[PLANNING\]", re.IGNORECASE)
-PLANNING_END_PATTERN = re.compile(r"\[/PLANNING\]", re.IGNORECASE)
+PLANNING_END_PATTERN = re.compile(rf"\[/PLANNING\]|{REASONING_ALT_CLOSE}", re.IGNORECASE)
 
 #: The bracket-marker families this backend can EMIT, named once so the set is a
 #: fact rather than four scattered literals (#18065).
@@ -299,15 +299,6 @@ def split_reasoning_blocks(text: str) -> tuple[list[tuple[str, str]], str]:
         pos = match.end()
     rest.append(text[pos:])
     return blocks, "".join(rest).strip()
-
-
-_OPEN_MARKER_RE = re.compile(r"\[(?:THOUGHT|PLANNING)\]", re.IGNORECASE)
-
-
-def drop_unclosed_reasoning(text: str) -> str:
-    """*text* up to an opener whose block never closed (the answer cannot follow reasoning left open, #23296)."""
-    opener = _OPEN_MARKER_RE.search(mask_code_regions(text))
-    return text[: opener.start()].strip() if opener else text
 
 
 #: Wrapper tags the model invents (``[TAG]x[/TAG]``, #22249): a PAIRED upper-case word, ``[X]...[/X]``.

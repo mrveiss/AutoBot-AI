@@ -50,7 +50,7 @@ from chat_workflow.stream_identity import (
     streamed_prose_usage,
     usage_marker,
 )
-from chat_workflow.tool_call_args import clean_reply_text, record_parse_failure, visible_answer
+from chat_workflow.tool_call_args import clean_reply_text, is_deferred_plan, record_parse_failure, visible_answer
 from chat_workflow.tool_call_grammar import (
     TOOL_CALL_BARE_CLOSE_RE,
     TOOL_CALL_COMPLETE_RE,
@@ -2387,9 +2387,10 @@ before summarizing.
         only reasoning or nothing (#23296).
 
         Cleaning removes the call and the reasoning, so without this the turn would end with no reply a user can
-        read; the graph path substitutes the same ``NO_ANSWER_FALLBACK`` (``graph_parse_feedback``).
+        read; the graph path substitutes the same ``NO_ANSWER_FALLBACK`` (``graph_parse_feedback``). A deferred
+        plan-first reply is exempt on both paths (#716).
         """
-        if visible_answer(llm_response):
+        if is_deferred_plan(llm_response, iteration) or visible_answer(llm_response):
             return None
         message = WorkflowMessage(
             type="response", content=NO_ANSWER_FALLBACK, metadata={"parse_fallback": True, "iteration": iteration}
