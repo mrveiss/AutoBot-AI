@@ -224,7 +224,8 @@ def test_every_allowlist_entry_still_imports_the_backend_and_has_a_reason() -> N
 
 
 _IMPORT = textwrap.dedent("""
-    import importlib.util, sys
+    import importlib.util, os, sys
+    sys.path.insert(0, os.path.dirname(sys.argv[1]))  # the sibling `repo_root_bootstrap` (#22566)
     spec = importlib.util.spec_from_file_location("backend_tool_under_test", sys.argv[1])
     spec.loader.exec_module(importlib.util.module_from_spec(spec))
     print("IMPORTED")
