@@ -16,9 +16,9 @@ from typing import Dict, List, Set, Tuple
 
 import aiofiles
 
+from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.missing_dep import optional_import
-from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.status_enums import Severity
 from constants.network_constants import NetworkConstants
 from llm_shared.types import LLMType
@@ -1310,7 +1310,8 @@ async def detect_hardcodes_and_debt_with_llm(
     empty_result: Dict[str, List[Metadata]] = {"hardcodes": [], "technical_debt": []}
     try:
         llm = get_llm_service()
-        prompt = _LLM_HARDCODE_DEBT_PROMPT.format(language=language, file_path=file_path, code_snippet=code_snippet[:800])
+        snippet = code_snippet[:800]
+        prompt = _LLM_HARDCODE_DEBT_PROMPT.format(language=language, file_path=file_path, code_snippet=snippet)
         response = await llm.chat([{"role": "user", "content": prompt}], llm_type=LLMType.TASK)
         if response_failed(response, what="hardcode detection"):
             return empty_result
