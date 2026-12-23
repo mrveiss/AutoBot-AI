@@ -141,13 +141,13 @@ def _waiting_steps():
     for path in _smoke_workflows():
         for job in yaml.safe_load(path.read_text("utf-8"))["jobs"].values():
             for step in job.get("steps", []):
-                if _SLEEP.search(step.get("run", "")):
+                if _SLEEP.search("\n".join(_code_lines(step.get("run", "")))):
                     yield f"{path.name}: {step['name']}", step
 
 
 def _wait_loop_faults(step):
     """Why a step's wait could be killed before it fails by name; empty when it cannot."""
-    run = _joined(step["run"])
+    run = "\n".join(_code_lines(step["run"]))
     deadlines = [int(n) for n in re.findall(r"deadline=\$\(\(SECONDS \+ (\d+)\)\)", run)]
     bodies = [m.group("body") for m in _DEADLINE_LOOP.finditer(run)]
     if not len(bodies) == len(deadlines) == len(_SLEEP.findall(run)):
@@ -222,6 +222,21 @@ def _wait_step(header=_HEADER, minutes=20):
 def test_the_wait_loop_detector_flags_only_the_loop_that_can_outlive_its_step(unsafe, safe):
     assert _wait_loop_faults(unsafe)
     assert not _wait_loop_faults(safe)
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "# for i in 1 2; do sleep 5; done",
+        "# deadline=$((SECONDS + 900))",
+        "# waits for the stack \\",
+    ],
+)
+def test_a_comment_does_not_change_the_wait_loop_verdict(comment):
+    for step in (_wait_step(), _wait_step(minutes=15)):
+        commented = dict(step, run=step["run"].replace(_HEADER, f"{comment}\n{_HEADER}"))
+        assert commented["run"] != step["run"]
+        assert _wait_loop_faults(commented) == _wait_loop_faults(step)
 
 
 def _read_only_check(tmp_path, docker, touch_says=None, edit=lambda section: section):
