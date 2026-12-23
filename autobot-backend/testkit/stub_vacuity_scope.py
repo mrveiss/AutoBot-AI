@@ -17,10 +17,9 @@ Host = tuple[ast.ClassDef, ...]
 Route = tuple[frozenset[FuncNode], FuncNode | None, Host]
 _FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _SELF_NAMES = frozenset({"self", "cls"})
-_SETUP_HOOKS = frozenset(
-    {"setup_module", "setup_function", "setup_method", "setup_class", "setup", "setUp", "setUpClass"}
-    | {"setUpModule", "asyncSetUp"}
-)
+_UNITTEST_HOOKS = frozenset({"setUp", "setUpClass", "asyncSetUp"})  # run on a ``TestCase`` only
+# Nose's ``setup`` is not here: pytest 8 dropped it.
+_SETUP_HOOKS = _UNITTEST_HOOKS | {"setup_module", "setup_function", "setup_method", "setup_class", "setUpModule"}
 _MODULE_HOOKS = frozenset({"setup_module", "setUpModule", "setup_function"})  # the rest are class hooks
 
 
@@ -337,6 +336,8 @@ class Scopes:
         if not owners or owners[-1] in self.chain(import_line):
             return site < import_line
         fn = owners[-1]
+        if not self._seen_by(fn, host):
+            return False
         if self._runs_before_tests(fn, import_line, host):
             return True
         return fn not in visited and any(
@@ -358,17 +359,34 @@ class Scopes:
         return autouse or fn.name in self._requested(import_line, host)
 
     def _applies(self, fn: FuncNode, host: Host) -> bool:
-        """Inside a class, a hook or fixture serves only that class and its subclasses. At module level, the only hooks
-        pytest runs are module setup, for every test, and ``setup_function``, for module-level test functions."""
+        """Inside a class, a hook or fixture serves only the classes that run that definition (not one that overrides it
+        without ``super()``). At module level, the only hooks pytest runs are module setup, for every test, and
+        ``setup_function``, for module-level test functions; a fixture is shadowed by a class's fixture of its name."""
         owner = self.method_of.get(fn)
         hook = fn.name in _SETUP_HOOKS and _autouse(fn) is None
         if owner is None:
             if hook and fn.name == "setup_function":
                 return not host
-            return not hook or fn.name in _MODULE_HOOKS
+            if hook:
+                return fn.name in _MODULE_HOOKS
+            return _autouse(fn) is None or all(self._unshadowed(c, fn) for c in host)
         if hook and fn.name in _MODULE_HOOKS:
             return False
-        return any(owner in self._lineage(c) for c in host)
+        serves = [c for c in host if owner in self._lineage(c) and self._runs_method(c, fn)]
+        if hook and fn.name in _UNITTEST_HOOKS:
+            return any(self._is_testcase(c) for c in serves)
+        return bool(serves)
+
+    def _unshadowed(self, cls: ast.ClassDef, fixture: FuncNode) -> bool:
+        """Does module-level *fixture* still run for *cls*: no fixture of its name there, or one that requests it?"""
+        own = self._method(cls, fixture.name, set())
+        return not own or _autouse(own[0]) is None or fixture.name in _param_names(own[0])
+
+    def _seen_by(self, fn: FuncNode, host: Host) -> bool:
+        """False when *fn* is a method of the classes in *host* that each of them overrides without reaching it."""
+        owner = self.method_of.get(fn)
+        related = [c for c in host if owner in self._lineage(c)]
+        return not related or any(self._runs_method(c, fn) for c in related)
 
     def _hosts(self, line: int, visited: frozenset[FuncNode]) -> list[Host]:
         """Each way the runner reaches *line*, as the classes serving it: one per collected class that runs the
@@ -391,22 +409,35 @@ class Scopes:
             found.append(())
         return list(dict.fromkeys(found))
 
-    def _runs_method(self, cls: ast.ClassDef, method: FuncNode) -> bool:
-        """Does *cls* run *method*: inherited, or reached from an override by ``super()`` or a base's name?"""
+    def _runs_method(self, cls: ast.ClassDef, method: FuncNode, visited: frozenset[FuncNode] = frozenset()) -> bool:
+        """Does *cls* run *method*: inherited, or reached by ``super()`` or a base's name from a method it runs?"""
         if method in self._method(cls, method.name, set()):
             return True
         family = self._lineage(cls)
-        return any(
-            any(_encloses(c, call.lineno) for c in family)
+        seen = visited | {method}
+        for call in self._callers_by_name(method, family):
+            caller = next((f for f in reversed(self.chain(call.lineno)) if f in self.method_of), None)
+            if caller is None or (caller not in seen and self._runs_method(cls, caller, seen)):
+                return True
+        return False
+
+    def _callers_by_name(self, method: FuncNode, family: set[ast.ClassDef]) -> list[ast.Call]:
+        """The calls inside *family* that reach *method* other than through ``self``/``cls``."""
+        return [
+            call
+            for call in self.calls.get(method.name, ())
+            if any(_encloses(c, call.lineno) for c in family)
             and not (isinstance(call.func, ast.Attribute) and _name_of(call.func.value) in _SELF_NAMES)
             and method in self.helpers_for(call)
-            for call in self.calls.get(method.name, ())
-        )
+        ]
 
     def _collected(self, cls: ast.ClassDef) -> bool:
         """Does the runner collect *cls*: a ``Test`` prefix, or a ``TestCase`` base?"""
+        return cls.name.startswith("Test") or self._is_testcase(cls)
+
+    def _is_testcase(self, cls: ast.ClassDef) -> bool:
         bases = (_name_of(b) or "" for c in self._lineage(cls) for b in c.bases)
-        return cls.name.startswith("Test") or any(b.endswith("TestCase") for b in bases)
+        return any(b.endswith("TestCase") for b in bases)
 
     def _requested(self, import_line: int, host: Host) -> set[str]:
         """Fixture names requested for the import: by parameter, ``usefixtures``, ``pytestmark`` or a fixture."""
@@ -417,6 +448,8 @@ class Scopes:
         for body in [self.module_body, *(c.body for c in classes)]:
             marks += _pytestmarks(body)
         names = _usefixtures(marks).union(*(_param_names(user) for user in users))
+        # A module autouse name stays requested when a class overrides it, so the override runs.
+        names |= {f.name for f in self.funcs if _autouse(f) and f not in self.method_of}
         fixtures = [f for f in self.funcs if _autouse(f) is not None and self._applies(f, host)]
         names = names.union(*(_param_names(f) for f in fixtures if _autouse(f)))
         while True:  # to a fixed point: a fixture's parameters are requests too
@@ -463,6 +496,8 @@ class Scopes:
         owner = decorated or (owners[-1] if owners else None)
         if owner is None or owner in funcs:
             return True
+        if not self._seen_by(owner, host):
+            return False
         if entry is not None and self._runs_before_tests(owner, entry.lineno, host):
             return True
         return owner not in visited and any(

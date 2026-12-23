@@ -165,3 +165,56 @@ def test_setup_function_runs_only_for_module_level_tests() -> None:
     assert not _flagged(pop + _def("def test_x()", _LOCAL))
     assert _flagged(_IMPORT + script + _def("class TestA", _def("def test_a(self)", _CHECK)))
     assert not _flagged(_IMPORT + script + _def("def test_x()", _CHECK))
+
+
+_FIXTURE = "@pytest.fixture\n"
+_METHOD = _def("def test_a(self)", _CHECK)
+
+
+def test_an_overridden_hook_or_template_helper_does_not_serve_the_override() -> None:
+    script, template = _def("def setup_method(self)", _SCRIPT), _def("def setup_method(self)", "self._arrange()")
+    cases = (
+        (script, "setup_method"),
+        (template + _def("def _arrange(self)", _SCRIPT), "_arrange"),
+    )
+    for body, name in cases:
+        base = _IMPORT + _def("class TestA", body + _METHOD)
+        for override, expected in (("pass", True), (f"super().{name}()", False)):
+            child = _def("class TestB(TestA)", _def(f"def {name}(self)", override))
+            assert _flagged(base + child) is expected, (name, override)
+    base = _def("class TestA", _HOOK + _TEST_A)
+    for override, expected in (("pass", True), ("super().setup_method()", False)):
+        child = _def("class TestB(TestA)", _def("def setup_method(self)", override))
+        assert _flagged(base + child) is expected, override
+
+
+def test_a_class_fixture_shadows_the_module_fixture_of_its_name() -> None:
+    module = _IMPORT + _FIXTURE + _def("def _scripted()", _SCRIPT)
+    test = _def("def test_a(self, _scripted)", _CHECK)
+    for params, expected in (("self", True), ("self, _scripted", False)):
+        override = _FIXTURE + _def(f"def _scripted({params})", "pass")
+        assert _flagged(module + _def("class TestA", override + test)) is expected, params
+
+
+def test_a_unittest_hook_runs_only_on_a_test_case() -> None:
+    body = _def("def setUp(self)", _SCRIPT) + _METHOD
+    assert _flagged(_IMPORT + _def("class TestA", body))
+    assert not _flagged(_IMPORT + _def("class TestA(unittest.TestCase)", body))
+    assert _flagged(_IMPORT + _def("class TestA", _def("def setup(self)", _SCRIPT) + _METHOD))
+
+
+def test_a_decorator_configures_only_the_test_it_is_on() -> None:
+    patched = "@patch.object(Registry, 'load')\n"
+    bare = _def("def test_x()", _CHECK)
+    assert _flagged(_IMPORT + patched + _def("def test_other(m)", "pass") + bare)
+    assert not _flagged(_IMPORT + patched + _def("def test_x(m)", _CHECK))
+
+
+def test_a_chained_fixture_and_a_class_pytestmark_configure_only_their_tests() -> None:
+    fixture = _IMPORT + _FIXTURE + _def("def _scripted()", _SCRIPT)
+    chained = fixture + _FIXTURE + _def("def _outer(_scripted)", "pass")
+    assert not _flagged(chained + _def("def test_x(_outer)", _CHECK))
+    assert _flagged(chained + _def("def test_x()", _CHECK))
+    marked = _def("class TestA", "pytestmark = [pytest.mark.usefixtures('_scripted')]\n" + _METHOD)
+    assert not _flagged(fixture + marked)
+    assert _flagged(fixture + marked + _def("class TestB", _METHOD))

@@ -23,6 +23,7 @@ the carrier, not the loop body's calls.
 Limits, by design: no inter-module data flow, no ``ex.submit(X)`` callbacks, a helper's taint is per parameter,
 and only asserts inside a function are scanned (module- and class-scope asserts are not).
 A configuration that applies to a test exempts it wherever it stands: order and ``with`` extent are not judged.
+A unittest base is known by a name ending ``TestCase``; an outer class fixture counts for a nested class overriding it.
 
 Displacement sighting (#23531 comment, not made worse here): a pop-and-reimport creates a SECOND copy of the
 module; the restore fixture puts the original back in ``sys.modules`` but the parent package attribute keeps
