@@ -24,6 +24,10 @@ from autobot_shared.generated_file_output import exclusive_file_lock, write_atom
 # grammar versions, #21316). Deliberately not a valid relative path, so it can never
 # collide with a cached file entry.
 CACHE_VERSION_KEY = "::extractor_version"
+# #13509: graph-shape fingerprints live in the same cache dict under this prefix,
+# so the existing EXTRACTOR_VERSION gate discards them too rather than needing a
+# second versioning mechanism. The prefix cannot collide with a relative path.
+SIGNATURE_KEY_PREFIX = "::sig::"
 
 
 def _read_cache(path: Path) -> "tuple[dict[str, str], str]":
@@ -61,14 +65,24 @@ def load_hash_cache(
 def _merged(path: Path, entries: dict[str, str], saved: dict[str, str], version: str) -> dict[str, str]:
     """The file's entries with this build's changes since *saved* applied: every other build's entry is kept.
 
-    A file that cannot be used, or that another version wrote, holds nothing to keep: *entries* replace it.
+    A file's hash and shape fingerprint describe one build, so when either changed both are written, or removed.
+    A missing or malformed file, or one another version wrote, holds nothing to keep: *entries* replace it.
+    An unreadable one raises ``OSError``: it was never read, so it is not replaced.
     """
     stored, reason = _read_cache(path)
+    if reason == "unreadable":
+        raise OSError(f"{path.name} cannot be read, so it is not replaced")
     if reason or stored.pop(CACHE_VERSION_KEY, None) != version:
         return dict(entries)
-    for key in saved.keys() - entries.keys():
-        stored.pop(key, None)
-    stored.update({key: value for key, value in entries.items() if saved.get(key) != value})
+    for file_key in {key.removeprefix(SIGNATURE_KEY_PREFIX) for key in entries.keys() | saved.keys()}:
+        pair = (file_key, SIGNATURE_KEY_PREFIX + file_key)
+        if all(entries.get(key) == saved.get(key) for key in pair):
+            continue
+        for key in pair:
+            if key in entries:
+                stored[key] = entries[key]
+            else:
+                stored.pop(key, None)
     return stored
 
 

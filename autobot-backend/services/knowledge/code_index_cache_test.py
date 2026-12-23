@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from services.knowledge.code_graph_prune_test import _indexer, _Store
+from services.knowledge.code_index_cache import SIGNATURE_KEY_PREFIX as SIG
 from services.knowledge.code_index_cache import load_hash_cache, save_hash_cache
 from services.knowledge.code_indexer_test import (
     SOURCE,
@@ -125,3 +126,32 @@ def test_a_save_of_the_same_source_wins_for_its_changes_and_loses_nothing_else(t
     save_hash_cache(cache, {**newer, "s:a": "2", "s:c": "2"}, second, "v", log)
 
     assert load_hash_cache(cache, "v", "s", log)[0] == {"s:a": "2", "s:b": "1", "s:c": "2", "other:a": "0"}
+
+
+def test_a_file_that_cannot_be_read_is_not_replaced(tmp_path) -> None:
+    """Replacing it would drop entries other builds saved; the changes wait for the next save."""
+    cache, log = tmp_path / CACHE_NAME, MagicMock()
+    save_hash_cache(cache, {"other:a": "0"}, {}, "v", log)
+
+    with patch.object(Path, "read_text", side_effect=OSError("EIO")):
+        saved = save_hash_cache(cache, {"s:a": "1"}, {}, "v", log)
+
+    assert saved == {}
+    log.warning.assert_called_once()
+    assert load_hash_cache(cache, "v", "s", log)[0] == {"other:a": "0"}
+    save_hash_cache(cache, {"s:a": "1"}, saved, "v", log)
+    assert load_hash_cache(cache, "v", "s", log)[0] == {"other:a": "0", "s:a": "1"}
+
+
+@pytest.mark.parametrize("shape", ["S0", None])
+def test_a_hash_and_its_fingerprint_are_saved_as_one_build_left_them(tmp_path, shape) -> None:
+    """The later save wins both, also when its fingerprint is the loaded one, or it has none."""
+    cache, log = tmp_path / CACHE_NAME, MagicMock()
+    loaded = {"s:a": "H0", **({SIG + "s:a": shape} if shape else {})}
+    save_hash_cache(cache, loaded, {}, "v", log)
+
+    save_hash_cache(cache, {"s:a": "HA", SIG + "s:a": "SA"}, loaded, "v", log)
+    later = {**loaded, "s:a": "HB"}
+    save_hash_cache(cache, later, loaded, "v", log)
+
+    assert load_hash_cache(cache, "v", "s", log)[0] == later

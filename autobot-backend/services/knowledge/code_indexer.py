@@ -58,6 +58,7 @@ from services.knowledge.code_graph_records import (
 from services.knowledge.code_graph_refresh import refresh_write_args
 from services.knowledge.code_graph_scope import NODE_NAMESPACE_SEP, graph_where, scoped_module_path
 from services.knowledge.code_index_cache import CACHE_VERSION_KEY as _CACHE_VERSION_KEY  # noqa: F401  (re-exported)
+from services.knowledge.code_index_cache import SIGNATURE_KEY_PREFIX as _SIGNATURE_KEY_PREFIX
 from services.knowledge.code_index_cache import load_hash_cache, save_hash_cache
 from services.knowledge.code_index_versioning import (  # noqa: F401  (EXTRACTOR_VERSION re-exported)
     EXTRACTOR_VERSION,
@@ -112,12 +113,6 @@ class CodeIndexResult:
     unresolved_edges: int = 0
     files_with_extractor: int = 0
     files_total: int = 0
-
-
-# #13509: graph-shape fingerprints live in the same cache dict under this prefix,
-# so the existing EXTRACTOR_VERSION gate discards them too rather than needing a
-# second versioning mechanism. The prefix cannot collide with a relative path.
-_SIGNATURE_KEY_PREFIX = "::sig::"
 
 
 def _count_by_extension(paths: "list[Path]") -> dict[str, int]:
