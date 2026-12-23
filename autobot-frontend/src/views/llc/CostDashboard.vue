@@ -296,7 +296,7 @@ import { useRoute } from 'vue-router'
 import { useApiClient } from '@/plugins/api'
 import { createLogger } from '@/utils/debugUtils'
 import { createDateFormatter, isoDateStamp } from '@/utils/formatHelpers'
-import { BaseModal } from '@autobot/ui'
+import { BaseModal, saveTextFile } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import type { components } from '@/types/generated/api'
 import { isPendingApproval } from '@/utils/pendingApproval'
@@ -516,13 +516,7 @@ function exportCsv() {
     ]),
   ]
   const csv = rows.map(r => r.map(c => `"${c.replace(/"/g, '""')}"`).join(',')).join('\n')
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `cost-events-${isoDateStamp()}.csv`
-  a.click()
-  URL.revokeObjectURL(url)
+  saveTextFile(csv, `cost-events-${isoDateStamp()}.csv`, 'text/csv;charset=utf-8;')
 }
 
 function openSettings(b: BudgetEntry) {

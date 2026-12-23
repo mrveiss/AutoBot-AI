@@ -190,7 +190,8 @@ _STANDALONE_BOOTSTRAP_SCRIPTS = (
 def test_script_imports_without_pythonpath(name: str, tmp_path: Path):
     script = _SCRIPTS_DIR / name
     code = (
-        "import runpy, requests\n"
+        "import runpy, sys, requests\n"
+        f"sys.path.insert(0, {str(_SCRIPTS_DIR)!r})\n"
         "def _blocked(*a, **k):\n"
         "    raise OSError('network blocked by the import probe')\n"
         "requests.get = requests.post = _blocked\n"

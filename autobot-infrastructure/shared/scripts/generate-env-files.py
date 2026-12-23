@@ -13,9 +13,7 @@ from pathlib import Path
 
 # autobot_shared is the repo-root package; this script runs standalone from
 # autobot-infrastructure/shared/scripts.
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
 from autobot_shared.network_constants import NetworkConstants  # noqa: E402
 from autobot_shared.ssot_config import PortConfig, TimeoutConfig  # noqa: E402

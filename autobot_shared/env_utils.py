@@ -82,6 +82,20 @@ def env_float(name: str, default: float, *, reject_nan: bool = False) -> float:
     return value
 
 
+def env_unit_interval(name: str, default: float) -> float:
+    """A 0-1 weight or score from *name*; NaN or a value outside 0-1 falls back to *default* (#19889).
+
+    Clamping is wrong here (#19354 review): NaN clamps to 0.0 and admits every result, and a typo
+    such as ``30`` clamps to 1.0 and rejects every result. An invalid value therefore falls back to
+    *default* and logs a warning naming the variable and the value, never silently.
+    """
+    value = env_float(name, default, reject_nan=True)
+    if not 0.0 <= value <= 1.0:
+        logger.warning("Invalid %s=%r (must be 0-1); using default %s", name, value, default)
+        return default
+    return value
+
+
 def env_int(name: str, default: int) -> int:
     """Read an integer environment variable, falling back to *default* on absence or bad value.
 
