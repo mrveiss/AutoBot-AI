@@ -209,6 +209,16 @@ def find_last_tag_positions(content: str) -> Dict[str, int]:
     return positions
 
 
+def may_change_segment(text: str, chunk: str) -> bool:
+    """True when *chunk*, the end of *text*, may have completed a marker: a bracket, or ``</think>`` (#1313, #23173).
+
+    The window reaches back one character short of the closer, so a tag split across chunks is seen when it ends.
+    """
+    if "[" in chunk or "]" in chunk:
+        return True
+    return REASONING_ALT_CLOSE in text[1 - len(chunk) - len(REASONING_ALT_CLOSE) :].lower()
+
+
 def detect_content_type(content: str, current_type: str = "response") -> str:
     """The segment type *content* currently reads as (Issue #351, #17513)."""
     positions = find_last_tag_positions(content)

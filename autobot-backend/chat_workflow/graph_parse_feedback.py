@@ -36,12 +36,19 @@ def _fallback(state: Mapping[str, Any], update: Dict[str, Any], stream_cb) -> Di
     }
 
 
-def apply_parse_feedback(state: Mapping[str, Any], update: Dict[str, Any], stream_cb=None) -> Dict[str, Any]:
-    """*update* (one generation's state update) with the parse failure fed back, or the fallback once spent."""
+def apply_parse_feedback(
+    state: Mapping[str, Any], update: Dict[str, Any], stream_cb=None, *, answered: bool = True
+) -> Dict[str, Any]:
+    """*update* (one generation's state update) with the parse failure fed back, or the fallback once spent.
+
+    *answered* is False when the pass got no response at all (a budget refusal, a provider error): the real error is
+    already shown, so nothing is added, as on the manager path.
+    """
     iteration = update.get("iteration_count", 0)
     response = update.get("llm_response", "")
     # A deferred plan-first reply is left alone: its plan is shown and stored as generated (#716).
     settled = bool(update.get("tool_calls") or update.get("error")) or is_deferred_plan(response, iteration)
+    settled = settled or not answered
     step = None if settled else parse_failure_step(response, iteration)
     if step is None:
         if not settled and not visible_answer(response):

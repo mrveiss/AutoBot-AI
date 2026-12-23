@@ -164,7 +164,7 @@ def _param_failures(matches: list[re.Match]) -> list[str]:
 
 def is_deferred_plan(text: str, iteration: int) -> bool:
     """True for a first-iteration ``[PLANNING]`` + TOOL_CALL reply, whose call ``tool_handler`` defers (#716)."""
-    lowered = html.unescape(text or "").lower()
+    lowered = normalize_tool_call_brackets(html.unescape(text or "")).lower()  # a failover reply may be `[TOOL_CALL`
     return iteration == 1 and "[planning]" in lowered and "<tool_call" in lowered
 
 
@@ -290,4 +290,13 @@ def visible_answer(text: str) -> str:
     """The part of a no-tool-call reply a user can read: no markup, no reasoning block, no call (#23296)."""
     spoken = _THINK_BLOCK_RE.sub("", TOOL_CALL_PATTERN.sub(TOOL_CALL_MARK, clean_reply_text(text)))
     # A block left open with no call after it stays: the answer may follow it, and storage keeps the text (#23296).
-    return split_reasoning_blocks(spoken)[1].replace(TOOL_CALL_MARK, "").strip()
+    return split_reasoning_blocks(_drop_empty_fences(spoken))[1].replace(TOOL_CALL_MARK, "").strip()
+
+
+def _drop_empty_fences(text: str) -> str:
+    """*text* without the fences holding nothing but blanks and call marks: an empty code box is no answer."""
+
+    def _drop(match: re.Match) -> str:
+        return match.group(0) if match.group("body").replace(TOOL_CALL_MARK, "").strip() else ""
+
+    return _FENCED_BLOCK_RE.sub(_drop, text)

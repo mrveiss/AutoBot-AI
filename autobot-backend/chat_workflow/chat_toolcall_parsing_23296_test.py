@@ -6,10 +6,15 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import chat_workflow.graph as graph
+from async_chat_workflow import WorkflowMessage
 from chat_workflow.graph_parse_feedback import apply_parse_feedback
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
@@ -17,10 +22,12 @@ from chat_workflow.thought_markers import (
     TOOL_CALL_MARK,
     detect_content_type,
     find_new_segment_start,
+    may_change_segment,
     split_reasoning_blocks,
 )
 from chat_workflow.tool_call_args import (
     clean_reply_text,
+    is_deferred_plan,
     mark_tool_calls,
     parse_failure_step,
     parse_tool_args,
@@ -28,6 +35,7 @@ from chat_workflow.tool_call_args import (
     visible_answer,
 )
 from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN
+from testkit.fake_http_client import FakeStreamBody
 
 CALL = '<TOOL_CALL name="execute_command" params=\'{"command":"echo hi"}\'>say hi</TOOL_CALL>'
 
@@ -188,3 +196,66 @@ def test_think_closes_a_planning_block_live_and_stored():  # #23173
     assert detect_content_type(text) == "response"
     assert find_new_segment_start(text, "response", "planning") == " Done."
     assert split_reasoning_blocks(text) == ([("planning", "look it up")], "Done.")
+
+
+async def _refused_plan_only(_client, _prompt, _iteration, _ctx):
+    """A budget refusal or a provider HTTP error: the real error, then no response at all."""
+    yield WorkflowMessage(type="error", content="LLM service error: 500", metadata={"error": True})
+    yield (None, None, True)
+
+
+@pytest.mark.asyncio
+async def test_graph_plan_pass_with_no_response_adds_no_fallback_after_the_error():  # #23626 review
+    manager = SimpleNamespace(_run_llm_iteration_plan_only=_refused_plan_only)
+    streamed: list = []
+    with (
+        patch.object(graph, "attachment_prompt", AsyncMock(return_value="p")),
+        patch.object(graph, "_emit_planned_agent_complete_hook", AsyncMock()),
+    ):
+        ctx = MagicMock()
+        out = await graph._generate_response_planned(
+            {"session_id": "s"}, manager, ctx, 1, [], streamed.append, "step", 0.0
+        )
+    assert [m["type"] for m in streamed] == ["error"]
+    assert [m["type"] for m in out["workflow_messages"]] == ["error"] and not out["parse_retry_pending"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pieces", [["</think>"], [" </", "think>"], [" </th", "ink", ">"]])
+async def test_think_closes_the_live_bubble_however_the_tag_is_chunked(pieces):  # #23626 review
+    manager = ChatWorkflowManager.__new__(ChatWorkflowManager)
+    chunks = ["[THOUGHT]", " look it up", *pieces, " Done."]
+    body = FakeStreamBody([json.dumps({"response": c, "done": False}).encode() + b"\n" for c in chunks])
+
+    stream = manager._stream_llm_response(SimpleNamespace(content=body), "model-a", "t1", False, [])
+    messages = [item[0] async for item in stream if item[0] is not None]
+
+    assert [m.metadata["completed_type"] for m in messages if m.type == "segment_complete"] == ["thought"]
+    assert messages[-1].type == "response" and messages[-1].content == " Done."
+
+
+def test_only_a_bracket_or_a_finished_think_closer_rescans_the_stream():  # #1313
+    assert may_change_segment("x </think>", ">") and may_change_segment("x </THINK>", "INK>")
+    assert may_change_segment("x [", "[")
+    assert not may_change_segment("a -> b", "-> b") and not may_change_segment("</think> then", " then")
+
+
+SQUARE_PLAN_FIRST = (
+    "[PLANNING]\n1. run it\n[/PLANNING]\n"
+    '[TOOL_CALL name="execute_command" params=\'{"command":"ls"}\']list[/TOOL_CALL]'
+)
+
+
+def test_a_square_bracket_plan_first_reply_is_a_deferred_plan_on_both_paths():  # #23626 review
+    assert is_deferred_plan(SQUARE_PLAN_FIRST, 1) and not is_deferred_plan(SQUARE_PLAN_FIRST, 2)
+    update = {**_update(SQUARE_PLAN_FIRST), "iteration_count": 1}
+    assert apply_parse_feedback({}, update) == {**update, "parse_retry_pending": False}
+    ctx = _Ctx()
+    ctx.workflow_messages = []
+    assert ChatWorkflowManager._parse_exhausted_fallback(ctx, SQUARE_PLAN_FIRST, 1) is None
+
+
+def test_a_fence_emptied_by_removing_its_call_is_no_answer():  # #23626 review
+    broken = '<TOOL_CALL name="web_search" params=\'{"q": \'>x</TOOL_CALL>'
+    assert visible_answer(f"```\n{CALL}\n```") == "" and visible_answer(f"```json\n{broken}\n```") == ""
+    assert "ls -la" in visible_answer("```\nls -la\n```")
