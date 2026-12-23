@@ -38,7 +38,7 @@ def client(real_auth_middleware, monkeypatch, tmp_path):
         _extract_user_from_device_jwt=_no_token,
     )
     monkeypatch.setattr(real_auth_middleware, "get_auth_middleware", lambda: middleware)
-    monkeypatch.setattr(files_api, "_ADMIN_ALLOWED_DIRS", (str(tmp_path),))
+    monkeypatch.setattr(files_api, "_admin_roots", lambda: [str(tmp_path)])
     (tmp_path / "note.txt").write_text("hello", encoding="utf-8")
     app = FastAPI()
     app.include_router(files_api.router, prefix="/api/files")

@@ -3240,6 +3240,7 @@
     },
     "urlCopied": "¡URL del terminal copiada al portapapeles!",
     "connectionError": "Error de conexión",
+    "reconnect": "Reconectar",
     "connecting": "Conectando con el host...",
     "connected": "Conectado",
     "disconnected": "Desconectado",

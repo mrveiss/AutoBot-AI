@@ -2436,6 +2436,7 @@
     },
     "urlCopied": "URL do terminal copiada para a área de transferência!",
     "connectionError": "Erro de conexão",
+    "reconnect": "Reconectar",
     "connecting": "Conectando ao host...",
     "connected": "Conectado",
     "disconnected": "Desconectado",

@@ -2413,6 +2413,7 @@
     },
     "urlCopied": "Termināļa URL nokopēts starpliktuvē!",
     "connectionError": "Savienojuma kļūda",
+    "reconnect": "Atkārtoti savienot",
     "connecting": "Savienojas ar resursdatoru...",
     "connected": "Savienots",
     "disconnected": "Atvienots",

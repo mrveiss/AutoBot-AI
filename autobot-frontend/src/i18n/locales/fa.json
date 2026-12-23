@@ -620,6 +620,7 @@
     },
     "urlCopied": "نشانی URL ترمینال در کلیپ‌بورد کپی شد!",
     "connectionError": "خطای اتصال",
+    "reconnect": "اتصال دوباره",
     "connecting": "در حال اتصال به میزبان...",
     "connected": "متصل",
     "disconnected": "قطع‌شده",

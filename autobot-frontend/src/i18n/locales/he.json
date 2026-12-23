@@ -620,6 +620,7 @@
     },
     "urlCopied": "כתובת ה-URL של הטרמינל הועתקה ללוח!",
     "connectionError": "שגיאת חיבור",
+    "reconnect": "התחברות מחדש",
     "connecting": "מתחבר למארח...",
     "connected": "מחובר",
     "disconnected": "מנותק",

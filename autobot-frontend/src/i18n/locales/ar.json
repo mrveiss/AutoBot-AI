@@ -1182,6 +1182,7 @@
     },
     "urlCopied": "تم نسخ عنوان URL الخاص بالطرفية إلى الحافظة!",
     "connectionError": "خطأ في الاتصال",
+    "reconnect": "إعادة الاتصال",
     "connecting": "جارٍ الاتصال بالمضيف...",
     "connected": "متصل",
     "disconnected": "غير متصل",

@@ -620,6 +620,7 @@
     },
     "urlCopied": "ٹرمینل URL کلپ بورڈ پر کاپی ہو گیا!",
     "connectionError": "کنکشن کی خرابی",
+    "reconnect": "دوبارہ جڑیں",
     "connecting": "میزبان سے رابطہ ہو رہا ہے...",
     "connected": "منسلک",
     "disconnected": "منقطع",

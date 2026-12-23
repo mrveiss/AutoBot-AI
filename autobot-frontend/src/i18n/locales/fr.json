@@ -2802,6 +2802,7 @@
     },
     "urlCopied": "URL du terminal copiée dans le presse-papiers !",
     "connectionError": "Erreur de connexion",
+    "reconnect": "Se reconnecter",
     "connecting": "Connexion à l'hôte...",
     "connected": "Connecté",
     "disconnected": "Déconnecté",

@@ -2433,6 +2433,7 @@
     },
     "urlCopied": "Skopiowano adres URL terminala do schowka!",
     "connectionError": "Błąd połączenia",
+    "reconnect": "Połącz ponownie",
     "connecting": "Łączenie z hostem...",
     "connected": "Połączono",
     "disconnected": "Rozłączono",

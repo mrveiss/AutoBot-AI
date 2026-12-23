@@ -11,10 +11,11 @@ from api import files
 from autobot_shared.ssot_config import config
 
 
-def test_roots_are_the_install_base_then_the_logs_directory():
+def test_roots_are_the_install_base_then_logs_then_system_config():
     roots = files._admin_roots()
     assert roots[0] == str(config.path.base_dir)
-    assert len(roots) == 2
+    assert roots[2] == config.path.system_config_dir
+    assert len(roots) == 3
 
 
 @pytest.mark.asyncio

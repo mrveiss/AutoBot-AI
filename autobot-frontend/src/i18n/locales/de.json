@@ -3305,6 +3305,7 @@
     },
     "urlCopied": "Terminal-URL in die Zwischenablage kopiert!",
     "connectionError": "Verbindungsfehler",
+    "reconnect": "Erneut verbinden",
     "connecting": "Verbindung zum Host wird hergestellt...",
     "connected": "Verbunden",
     "disconnected": "Getrennt",

@@ -1132,8 +1132,9 @@ async def get_file_stats(request: Request):
 
 
 def _admin_roots() -> list[str]:
-    """Browse roots of the SLM admin file browser: the install base and the logs directory (#22149)."""
-    return [str(config.path.base_dir), str(resolve_logs_dir(config.path.logs_dir))]
+    """Browse roots of the SLM admin file browser: install base, logs and system config directory (#22149)."""
+    logs_dir = resolve_logs_dir(config.path.logs_dir)
+    return [str(config.path.base_dir), str(logs_dir), str(config.path.system_config_dir)]
 
 
 _ADMIN_MAX_READ_BYTES = 1 * 1024 * 1024  # 1 MB cap for inline reads
