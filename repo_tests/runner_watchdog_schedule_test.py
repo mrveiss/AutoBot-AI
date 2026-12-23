@@ -247,7 +247,16 @@ def test_a_route_to_an_undeclared_label_goes_red(tmp_path, job):
 
 
 @pytest.mark.parametrize(
-    "reference", ["matrix.target[0].runner", "matrix[format('{0}', 'target')].runner", "matrix.target.*.runner"]
+    "reference",
+    [
+        "matrix.target[0].runner",
+        "matrix[format('{0}', 'target')].runner",
+        "matrix.target.*.runner",
+        # The bare context, passed to a function or compared whole.
+        "fromJSON(toJSON(matrix)).runner",
+        "fromJSON(Matrix)",
+        "matrix == 'x' && 'a' || 'b'",
+    ],
 )
 def test_a_matrix_reference_the_scan_cannot_resolve_goes_red_naming_the_job(tmp_path, reference):
     job = f"strategy: {{matrix: {{target: [[{{runner: autobot-gone}}]]}}}}\n    runs-on: ${{{{ {reference} }}}}"

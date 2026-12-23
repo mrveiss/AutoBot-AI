@@ -40,9 +40,9 @@ true for the host-side schedule to even be installable:
   ``default`` or ``options``, named ``runner`` or ``*_runner``). Not read: a
   label without that prefix in those three places, a scalar label a script
   computes, and a label that reaches ``runs-on`` through a repository variable
-  or a matrix an expression builds. A ``runs-on`` that reads ``matrix`` by a
-  numeric or computed index or a ``*`` filter cannot be resolved, so the audit
-  fails and names the job.
+  or a matrix an expression builds. A ``runs-on`` that reads ``matrix`` whole
+  (``toJSON(matrix)``, a comparison), or by a numeric or computed index or a
+  ``*`` filter, cannot be resolved, so the audit fails and names the job.
 - No inventory entry's ``verified`` date has gone stale past
   ``max_verified_age_days`` — the SSOT is only trustworthy if someone keeps
   re-confirming it against ``gh api repos/:owner/:repo/actions/runners``, and
@@ -129,6 +129,12 @@ _MATRIX_REF_RE = re.compile(rf"\bmatrix((?:\.{_MATRIX_KEY}|\[\s*'{_MATRIX_KEY}'\
 #: ``matrix`` still followed by an index or property once every ``_MATRIX_REF_RE`` reference is collapsed to
 #: ``matrix``: a numeric or computed index, or a ``*`` filter, which the label scan cannot resolve.
 _UNREAD_MATRIX_RE = re.compile(r"(?<![.\w-])matrix\s*[\[.]", re.IGNORECASE)
+
+#: A ``${{ }}`` expression body (a ``}}`` inside a quoted string does not end it), a quoted string literal, and
+#: ``matrix`` with no index or property after it: the whole context, passed to a function or compared.
+_EXPRESSION_RE = re.compile(r"\$\{\{((?:'[^']*'|[^'}]|\}(?!\}))*)\}\}")
+_LITERAL_RE = re.compile(r"'[^']*'")
+_BARE_MATRIX_RE = re.compile(r"(?<![.\w-])matrix(?![\w-])(?!\s*[\[.])", re.IGNORECASE)
 
 #: An input that carries a runner: ``runner``, or a name ending ``_runner`` or ``-runner``.
 _RUNNER_INPUT_RE = re.compile(r"^(?:.*[_-])?runner$", re.IGNORECASE)
@@ -408,6 +414,13 @@ def routed_labels(github_dir: pathlib.Path = GITHUB_DIR) -> dict[str, list[str]]
     return routed
 
 
+def _reads_unresolved_matrix(text: str) -> bool:
+    """Whether a ``runs-on`` string reads ``matrix`` in a form the label scan cannot resolve."""
+    if _UNREAD_MATRIX_RE.search(_MATRIX_REF_RE.sub("matrix", text)):
+        return True
+    return any(_BARE_MATRIX_RE.search(_LITERAL_RE.sub("''", body)) for body in _EXPRESSION_RE.findall(text))
+
+
 def _unread_matrix_routes(github_dir: pathlib.Path) -> list[str]:
     """One problem per workflow job whose ``runs-on`` reads ``matrix`` in a form the label scan cannot resolve."""
     problems: list[str] = []
@@ -416,10 +429,10 @@ def _unread_matrix_routes(github_dir: pathlib.Path) -> list[str]:
         jobs = data.get("jobs") if isinstance(data, dict) else None
         for job_id, job in jobs.items() if isinstance(jobs, dict) else ():
             texts = _strings(job.get("runs-on")) if isinstance(job, dict) else []
-            if any(_UNREAD_MATRIX_RE.search(_MATRIX_REF_RE.sub("matrix", text)) for text in texts):
+            if any(_reads_unresolved_matrix(text) for text in texts):
                 problems.append(
-                    f"{_rel(path)}: job '{job_id}' reads matrix in runs-on by a numeric or computed index or a "
-                    "'*' filter, so its labels cannot be checked: use matrix.<key> or matrix['<key>'] (#23650)."
+                    f"{_rel(path)}: job '{job_id}' reads matrix in runs-on whole, by a numeric or computed index "
+                    "or by a '*' filter, so its labels cannot be checked: use matrix.<key> or matrix['<key>'] (#23650)."
                 )
     return problems
 
