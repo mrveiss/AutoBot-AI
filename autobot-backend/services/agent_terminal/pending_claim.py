@@ -23,7 +23,7 @@ import json
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_utils import delete_if_value, expire_if_value
+from autobot_shared.redis_utils import decode_redis_value, delete_if_value, expire_if_value
 
 from .redis_usability import usable_redis
 
@@ -80,7 +80,7 @@ async def claim_pending_slot(redis, session_id: str, command_id: str) -> bool:
     holder = await redis.get(key)
     if holder is None:
         return False
-    holder = holder.decode("utf-8") if isinstance(holder, bytes) else holder
+    holder = decode_redis_value(holder)
     if not await _is_abandoned(redis, session_id, holder):
         return False
     logger.warning("Taking over the abandoned approval claim of session %s", session_id)

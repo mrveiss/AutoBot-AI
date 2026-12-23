@@ -17,6 +17,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 
 logger = get_logger(__name__)
@@ -105,10 +106,7 @@ class SynthesisProvenanceLog:
         if not raw:
             return None
 
-        entry = {
-            k.decode("utf-8") if isinstance(k, bytes) else k: (v.decode("utf-8") if isinstance(v, bytes) else v)
-            for k, v in raw.items()
-        }
+        entry = {decode_redis_value(k): decode_redis_value(v) for k, v in raw.items()}
         for list_field in ("source_docs", "synthesis_ids", "source_doc_ids"):
             if list_field in entry:
                 try:
@@ -154,7 +152,7 @@ class SynthesisProvenanceLog:
         if not results:
             return None
         raw = results[0]
-        return raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        return decode_redis_value(raw)
 
     async def get_best_prompt_variant(
         self,
@@ -211,10 +209,7 @@ class SynthesisProvenanceLog:
 
         results = []
         for _entry_id, fields in raw_entries:
-            entry = {
-                k.decode("utf-8") if isinstance(k, bytes) else k: (v.decode("utf-8") if isinstance(v, bytes) else v)
-                for k, v in fields.items()
-            }
+            entry = {decode_redis_value(k): decode_redis_value(v) for k, v in fields.items()}
             for list_field in ("source_docs", "synthesis_ids", "source_doc_ids"):
                 if list_field in entry:
                     try:

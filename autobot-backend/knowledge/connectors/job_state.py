@@ -21,6 +21,7 @@ else. No guessed wait is needed.
 import json
 
 from autobot_shared.datetime_utils import datetime_now
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge.connectors.sync_lease import sync_lease_held
 
 JOB_KEY_SUFFIX = ":job:current"
@@ -44,7 +45,7 @@ async def read_job_state(redis, connector_id: str) -> dict | None:
     malformed stored state.
     """
     raw = await redis.get(job_key(connector_id))
-    state = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw) if raw is not None else None
+    state = json.loads(decode_redis_value(raw)) if raw is not None else None
     if await sync_lease_held(connector_id):
         return state if state and state.get("status") == "running" else _starting(connector_id)
     if state and state.get("status") in IN_FLIGHT_STATUSES:
