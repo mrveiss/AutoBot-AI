@@ -11,8 +11,8 @@ models (3.x/4.x) routed through the Vertex AI endpoint.
 Auth (in priority order):
   1. The service-account JSON in the secrets vault under ``VERTEX_AI_SERVICE_ACCOUNT_JSON``, resolved on use
      (#23464); config and env are only a migration source via the human-approved env-keys import
-  2. Application Default Credentials (ADC) — used when the vault holds no valid JSON key;
-     set ``GOOGLE_APPLICATION_CREDENTIALS`` or run ``gcloud auth application-default login``
+  2. Application Default Credentials (ADC) — used only when the vault holds no value (an invalid one is refused
+     as not configured); set ``GOOGLE_APPLICATION_CREDENTIALS`` or run ``gcloud auth application-default login``
 
 Config keys (all optional with sensible defaults):
   - ``project``               — GCP project ID (falls back to ``VERTEX_AI_PROJECT``)
@@ -58,7 +58,7 @@ logger = get_logger(__name__)
 _DEFAULT_LOCATION = "us-central1"
 _SA_JSON_NAME = "VERTEX_AI_SERVICE_ACCOUNT_JSON"  # vault name, #23464  # pragma: allowlist secret  # nosec B105
 _CLOUD_SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
-_NOT_CONFIGURED_MSG = "Vertex AI: vault value %s is not a service-account JSON object; using ADC / not configured"
+_NOT_CONFIGURED_MSG = "Vertex AI: vault value %s is not a service-account JSON object; not configured"
 _DEFAULT_MODEL = hosted_default_model("vertexai")  # #15501
 
 # Models routed through AnthropicVertex instead of the vertexai SDK.
