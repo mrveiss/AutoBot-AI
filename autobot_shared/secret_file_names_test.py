@@ -4,6 +4,7 @@
 
 import pytest
 
+from autobot_shared import secret_redaction_vocabulary as vocabulary
 from autobot_shared.secret_file_names import _MAX_COPY_MARKS, is_secret_file_name
 
 
@@ -142,3 +143,29 @@ def test_client_configs_with_credentials_and_their_copies_are_secret_23674(name:
 @pytest.mark.parametrize("name", ["my.cnf.md", "s3cfg.md", "boto.py", "dockercfg.md"])
 def test_names_near_a_client_config_are_not_23674(name: str) -> None:
     assert not is_secret_file_name(name)
+
+
+def test_a_100k_word_stem_is_judged_in_linear_time_23675(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each look at the vocabulary takes a few words, never the whole prefix, so the work grows with the stem."""
+    judged = 0
+    real_match = vocabulary.matches_vocabulary
+
+    def bounded_match(name, policy):
+        nonlocal judged
+        judged += len(name)
+        assert len(name) <= 16, "the whole prefix was judged"
+        return real_match(name, policy)
+
+    monkeypatch.setattr(vocabulary, "matches_vocabulary", bounded_match)
+    stem = "a." * 100_000
+    assert not vocabulary.is_credential_file_stem(stem)
+    assert 0 < judged <= 4 * len(stem)
+    assert vocabulary.is_credential_file_stem(stem + "api.token")
+    assert vocabulary.is_credential_file_stem(stem + "pass.word")
+    assert not is_secret_file_name(stem + "md")
+    assert vocabulary.is_credential_file_stem("ssh_ke_y")  # a split ``key`` still counts the word beside it
+
+
+def test_a_long_run_of_number_stamps_is_judged_23675() -> None:
+    """The copy mark for a stamp is bounded, so a name of stamps that never reaches its end stays cheap."""
+    assert not is_secret_file_name("a" + "-1" * 100_000 + ".md")

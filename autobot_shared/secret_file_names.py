@@ -39,12 +39,16 @@ SECRET_FILE_GLOBS: tuple[str, ...] = (
 )  # fmt: skip
 #: Suffixes of plain data files, where a bare ``key`` stem is a key file rather than prose.
 _KEY_DATA_SUFFIXES: frozenset[str] = frozenset({"json", "yaml", "yml", "txt", "toml", "ini", "conf", "cfg"})
+#: The longest base name a file system takes, in bytes. No real number or date stamp is longer, and the bound keeps
+#: a long argument of ``-1-1-1...`` from being scanned to its end once per stamp start (#23675).
+_NAME_MAX = 255
 #: One mark a copy adds to the end of its original's name (#23641): ``~`` or ``.~1~`` (an editor, ``cp --backup``);
 #: a backup word after ``.``, ``_`` or ``-`` (``.bak``, ``_old``); a number or date stamp (``.1``, ``-2026-12-23``;
 #: Ansible's ``backup: true`` adds a process id, a time and a ``~``: ``key.pem.1234.2026-12-23@10:11:12~``); a
 #: compressor's suffix (``.gz``); or vim's swap suffix (``.swp``, then ``.swo`` and down while that file exists).
 _COPY_MARK_RE = re.compile(
-    r"(?:~|\.~\d+~|[._-](?:bak|backup|old|orig|save|tmp)|[._-]\d[^._~]*|\.(?:gz|bz2|xz|zst)|\.sw[a-p])\Z"
+    r"(?:~|\.~\d+~|[._-](?:bak|backup|old|orig|save|tmp)|[._-]\d[^._~]{0,%d}|\.(?:gz|bz2|xz|zst)|\.sw[a-p])\Z"
+    % _NAME_MAX
 )
 #: The most copy marks taken off one name: a real copy carries a few (``.netrc.bak.gz~`` has three), and the bound
 #: keeps a long command argument from costing one full judgement per mark. A name with more is judged a secret.
