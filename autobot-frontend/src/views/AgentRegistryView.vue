@@ -14,6 +14,7 @@ import { ref, onMounted, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAgentRegistry, type SpecializedAgent } from '@/composables/useAgentRegistry'
 import { useAvailableModels } from '@/composables/useAvailableModels'
+import { BaseModal } from '@autobot/ui'
 import AgentSettingsPanel from '@/components/agents/AgentSettingsPanel.vue'
 import { useUserStore } from '@/stores/useUserStore'
 import { createLogger } from '@/utils/debugUtils'
@@ -367,69 +368,54 @@ onMounted(async () => {
     </div>
 
     <!-- Agent Detail Modal -->
-    <Teleport to="body">
-      <div
-        v-if="showDetailModal"
-        class="fixed inset-0 z-50 flex items-center justify-center p-4"
-        @click.self="closeDetailModal"
-      >
-        <div class="fixed inset-0 bg-black/50"></div>
-        <div class="relative bg-card border border-default rounded-lg shadow-xl max-w-3xl w-full max-h-[80vh] overflow-hidden flex flex-col">
-          <!-- Modal Header -->
-          <div class="flex items-center justify-between px-6 py-4 border-b border-default">
-            <div v-if="selectedAgent" class="flex items-center gap-3">
-              <span
-                :class="[
-                  'inline-flex items-center px-2.5 py-1 rounded-sm text-xs font-medium',
-                  getColorClasses(selectedAgent.color)
-                ]"
-              >
-                {{ selectedAgent.model || $t('agent.registry.defaultModel') }}
-              </span>
-              <h3 class="text-lg font-semibold text-primary">{{ selectedAgent.name }}</h3>
-            </div>
-            <div v-else class="h-6 w-48 bg-autobot-bg-tertiary rounded animate-pulse"></div>
-            <button
-              @click="closeDetailModal"
-              class="text-secondary hover:text-primary"
-              :aria-label="$t('common.close')"
-            >
-              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </div>
-          <!-- Modal Body -->
-          <div class="flex-1 overflow-y-auto px-6 py-4">
-            <div v-if="isLoadingDetail" class="flex items-center justify-center py-12">
-              <div class="animate-spin rounded-sm h-8 w-8 border-b-2 border-primary-600"></div>
-            </div>
-            <div v-else-if="selectedAgent" class="space-y-4">
-              <!-- Metadata -->
-              <div class="flex flex-wrap gap-2">
-                <span class="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200 capitalize">
-                  {{ selectedAgent.category }}
-                </span>
-                <span class="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-autobot-bg-tertiary text-autobot-text-secondary">
-                  {{ tierLabel(selectedAgent.tier) }}
-                </span>
-                <span v-for="tool in selectedAgent.tools" :key="tool"
-                  class="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-autobot-bg-tertiary text-autobot-text-secondary"
-                >
-                  {{ tool }}
-                </span>
-              </div>
-              <p class="text-xs text-tertiary">{{ selectedAgent.source_file }}</p>
-              <!-- System Prompt -->
-              <div class="mt-4">
-                <h4 class="text-sm font-medium text-primary mb-2">{{ $t('agent.registry.systemPrompt') }}</h4>
-                <pre class="text-xs text-secondary bg-autobot-bg-surface rounded p-4 overflow-x-auto whitespace-pre-wrap max-h-96 overflow-y-auto">{{ selectedAgent.system_prompt }}</pre>
-              </div>
-            </div>
-          </div>
+    <BaseModal
+      :model-value="showDetailModal"
+      :title="selectedAgent?.name ?? ''"
+      width="48rem"
+      scrollable
+      :close-label="$t('common.close')"
+      @update:model-value="closeDetailModal"
+    >
+      <template #title>
+        <span v-if="selectedAgent" class="text-lg font-semibold text-primary">{{ selectedAgent.name }}</span>
+        <span v-else class="inline-block h-6 w-48 bg-autobot-bg-tertiary rounded animate-pulse align-middle"></span>
+      </template>
+      <template v-if="selectedAgent" #subtitle>
+        <span
+          :class="[
+            'inline-flex items-center px-2.5 py-1 rounded-sm text-xs font-medium',
+            getColorClasses(selectedAgent.color)
+          ]"
+        >
+          {{ selectedAgent.model || $t('agent.registry.defaultModel') }}
+        </span>
+      </template>
+      <div v-if="isLoadingDetail" class="flex items-center justify-center py-12">
+        <div class="animate-spin rounded-sm h-8 w-8 border-b-2 border-primary-600"></div>
+      </div>
+      <div v-else-if="selectedAgent" class="space-y-4">
+        <!-- Metadata -->
+        <div class="flex flex-wrap gap-2">
+          <span class="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200 capitalize">
+            {{ selectedAgent.category }}
+          </span>
+          <span class="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-autobot-bg-tertiary text-autobot-text-secondary">
+            {{ tierLabel(selectedAgent.tier) }}
+          </span>
+          <span v-for="tool in selectedAgent.tools" :key="tool"
+            class="inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium bg-autobot-bg-tertiary text-autobot-text-secondary"
+          >
+            {{ tool }}
+          </span>
+        </div>
+        <p class="text-xs text-tertiary">{{ selectedAgent.source_file }}</p>
+        <!-- System Prompt -->
+        <div class="mt-4">
+          <h4 class="text-sm font-medium text-primary mb-2">{{ $t('agent.registry.systemPrompt') }}</h4>
+          <pre class="text-xs text-secondary bg-autobot-bg-surface rounded p-4 overflow-x-auto whitespace-pre-wrap max-h-96 overflow-y-auto">{{ selectedAgent.system_prompt }}</pre>
         </div>
       </div>
-    </Teleport>
+    </BaseModal>
   </div>
 </template>
 
