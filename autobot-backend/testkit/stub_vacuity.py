@@ -8,7 +8,8 @@ A hit needs ALL of: (1) a name resolving to a stand-in symbol (``testkit.stub_ta
 is CALLED (``X()``, ``X.m()``), directly or by a same-file helper it is passed to; (3) the call's result, or a value
 derived from it (assignment, loop, comprehension, ``results.append(...)``), feeds an ``assert``; (4) the file never
 configures it (``X.attr = ``, ``.return_value``/``.side_effect``, ``patch``/``patch.object``/``monkeypatch.setattr``
-naming it or its module); (5) no earlier ``sys.modules`` pop/del/assignment of its module in the same file.
+naming it or its module); (5) no ``sys.modules`` pop/del/assignment of its module that has run before the import
+binding the name (:mod:`testkit.stub_vacuity_scope`, which also scopes names and same-file helpers).
 Importing the name, ``isinstance(x, X)``, annotations, and passing ``X`` as a collaborator are not hits.
 
 Taint stops at a call whose func is not a source: ``svc = Service(Registry())`` makes ``svc`` real code's result and
@@ -34,6 +35,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from testkit.stub_table import is_mock_symbol
+from testkit.stub_vacuity_scope import Scopes
 from tools.lint import _parse_cache as parse_cache
 
 Key = tuple[str, str]
@@ -134,34 +136,39 @@ def _collect_aliases(tree: ast.AST) -> dict[str, list[tuple[str, int]]]:
 class _FileInfo:
     aliases: dict[str, list[tuple[str, int]]]
     table: Table
+    scopes: Scopes
     imported: frozenset[str] = frozenset()
-    cache: dict[str, list[tuple[Key, int]]] = field(default_factory=dict)
+    cache: dict[tuple[str, int], list[tuple[Key, int]]] = field(default_factory=dict)
 
-    def resolve(self, chain: str | None) -> list[tuple[Key, int]]:
-        if chain is None:
+    def resolve(self, chain: str | None, line: int) -> list[tuple[Key, int]]:
+        """``(stand-in symbol, import line)`` for *chain* as written at *line*."""
+        if chain is None or chain.partition(".")[0] not in self.aliases:
             return []
-        if chain not in self.cache:
+        if (chain, line) not in self.cache:
             root, _, rest = chain.partition(".")
             found = []
-            for full, line in self.aliases.get(root, ()):
+            for full, at in self.scopes.bindings(root, line, self.aliases[root]):
                 key = _first_mock_key((f"{full}.{rest}" if rest else full).split("."), self.table, self.imported)
                 if key:
-                    found.append((key, line))
-            self.cache[chain] = found
-        return self.cache[chain]
+                    found.append((key, at))
+            self.cache[chain, line] = found
+        return self.cache[chain, line]
 
-    def keys(self, chain: str | None) -> set[Key]:
-        return {key for key, _ in self.resolve(chain)}
+    def keys(self, chain: str | None, line: int) -> set[Key]:
+        return {key for key, _ in self.resolve(chain, line)}
 
 
-def _scan_keys(tree: ast.AST, info: _FileInfo) -> dict[Key, set[int]]:
-    """Every stand-in symbol the file names, mapped to the lines of the imports that bind it."""
-    lines: dict[Key, set[int]] = {}
+def _file_info(tree: ast.AST, aliases: dict[str, list[tuple[str, int]]], table: Table) -> _FileInfo:
+    return _FileInfo(aliases, table, Scopes(_walk(tree)), _imported_modules(tree))
+
+
+def _scan_keys(tree: ast.AST, info: _FileInfo) -> set[Key]:
+    """Every stand-in symbol the file names."""
+    found: set[Key] = set()
     for node in _walk(tree):
         if isinstance(node, (ast.Name, ast.Attribute)):
-            for key, line in info.resolve(dotted(node)):
-                lines.setdefault(key, set()).add(line)
-    return lines
+            found |= info.keys(dotted(node), node.lineno)
+    return found
 
 
 # --- configuration: the file replaces or scripts the stand-in itself --------------------------------
@@ -192,7 +199,7 @@ def _patch_targets(call: ast.Call) -> list[ast.AST]:
 def _patched_keys(call: ast.Call, info: _FileInfo, keys: set[Key]) -> set[Key]:
     out: set[Key] = set()
     for arg in _patch_targets(call):
-        out |= info.keys(dotted(arg))
+        out |= info.keys(dotted(arg), call.lineno)
         for sub in _walk(arg):
             if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
                 out |= {k for k in keys if sub.value == k[0] or sub.value.startswith(k[0] + ".")}
@@ -203,11 +210,11 @@ def _configured_keys(tree: ast.AST, info: _FileInfo, keys: set[Key]) -> set[Key]
     out: set[Key] = set()
     for node in _walk(tree):
         if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Store):
-            out |= info.keys(dotted(node))
+            out |= info.keys(dotted(node), node.lineno)
         elif isinstance(node, ast.Call) and _is_patch_call(node):
             out |= _patched_keys(node, info, keys)
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "configure_mock":
-            out |= info.keys(dotted(node.func.value))  # reading ``.return_value`` configures nothing
+            out |= info.keys(dotted(node.func.value), node.lineno)  # reading ``.return_value`` configures nothing
     return out
 
 
@@ -257,7 +264,7 @@ def _tainted(expr: ast.AST, names: set[str], is_source) -> bool:
 
 def _propagate(scope: ast.AST, is_source) -> set[str]:
     names: set[str] = set()
-    for _ in range(10):
+    while True:  # to a fixed point: ``names`` only grows, so the break is reached
         before = len(names)
         for node in _walk(scope):
             written, values = _flows(node)
@@ -316,29 +323,19 @@ def _calls_name(name: str):
     return lambda n: isinstance(n.func, ast.Name) and n.func.id == name
 
 
-def _helpers(tree: ast.AST) -> dict[str, tuple[list[str], set[str]]]:
-    found = {}
-    for node in _walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            asserting = _asserting_params(node)
-            if asserting:
-                found[node.name] = (_params(node), asserting)
-    return found
-
-
-def _helper_hits(call: ast.Call, helpers: dict, info: _FileInfo) -> set[Key]:
-    """Stand-in symbols passed to a helper parameter that the helper calls and asserts over."""
-    name = call.func.id if isinstance(call.func, ast.Name) else getattr(call.func, "attr", None)
-    if name not in helpers:
-        return set()
-    params, asserting = helpers[name]
-    if isinstance(call.func, ast.Attribute) and params and params[0] in _SELF_NAMES:
-        params = params[1:]
-    bound = list(zip(params, call.args)) + [(k.arg, k.value) for k in call.keywords]
-    out: set[Key] = set()
-    for param, arg in bound:
-        if param in asserting:
-            out |= info.keys(dotted(arg))
+def _helper_hits(call: ast.Call, info: _FileInfo, asserting_of) -> set[tuple[Key, int]]:
+    """``(symbol, import line)`` passed to a helper parameter that the helper calls and asserts over."""
+    out: set[tuple[Key, int]] = set()
+    for helper in info.scopes.helpers_for(call):
+        asserting = asserting_of(helper)
+        if not asserting:
+            continue
+        params = _params(helper)
+        if isinstance(call.func, ast.Attribute) and params and params[0] in _SELF_NAMES:
+            params = params[1:]
+        for param, arg in [*zip(params, call.args), *((k.arg, k.value) for k in call.keywords)]:
+            if param in asserting:
+                out |= set(info.resolve(dotted(arg), call.lineno))
     return out
 
 
@@ -423,18 +420,23 @@ def _touches_table(aliases: dict[str, list[tuple[str, int]]], table: Table) -> b
     return False
 
 
-def _direct_hits(tree: ast.AST, info: _FileInfo, live: set[Key]) -> set[tuple[Key, int]]:
-    funcs = [n for n in _walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-    hits: set[tuple[Key, int]] = set()
-    for key in live:
+def _direct_hits(tree: ast.AST, info: _FileInfo, live: set[Key]) -> set[tuple[Key, int, int]]:
+    """``(symbol, assert line, import line)``; each local binding of a symbol is followed on its own."""
+    funcs = [n for n in _walk(tree) if isinstance(n, _FUNCS)]
+    bound: set[tuple[Key, int]] = set()
+    for node in _walk(tree):
+        if isinstance(node, ast.Call):
+            bound |= {pair for pair in info.resolve(dotted(node.func), node.lineno) if pair[0] in live}
+    hits: set[tuple[Key, int, int]] = set()
+    for pair in bound:
 
-        def is_source(n: ast.Call, key=key) -> bool:
-            return key in info.keys(dotted(n.func)) and not _is_mock_assertion(n)
+        def is_source(n: ast.Call, pair=pair) -> bool:
+            return pair in info.resolve(dotted(n.func), n.lineno) and not _is_mock_assertion(n)
 
         for fn in funcs:
             line = _fed_assert_line(fn, is_source)
             if line is not None:
-                hits.add((key, line))
+                hits.add((pair[0], line, pair[1]))
     return hits
 
 
@@ -449,22 +451,12 @@ def stub_symbols_named(source: str, table: Table) -> set[Key]:
     aliases = _collect_aliases(tree)
     if not _touches_table(aliases, table):
         return set()
-    return set(_scan_keys(tree, _FileInfo(aliases, table, _imported_modules(tree))))
+    return _scan_keys(tree, _file_info(tree, aliases, table))
 
 
-def _in_scope(import_line: int, use_line: int, ranges: list[tuple[int, int]]) -> bool:
-    """The import is at module level, or inside a function that also encloses the use."""
-    inner = [r for r in ranges if r[0] <= import_line <= r[1]]
-    return not inner or any(r[0] <= use_line <= r[1] for r in inner)
-
-
-def _is_displaced(key: Key, use_line: int, import_lines: set[int], displaced, ranges) -> bool:
-    """A pop of the module precedes the import binding the name at *use_line*: the latest import before it that is
-    visible from there (module level, or in a function enclosing the use; another function's import does not count)."""
-    visible = {ln for ln in import_lines if _in_scope(ln, use_line, ranges)} or import_lines
-    before = [ln for ln in visible if ln <= use_line]
-    binding = max(before) if before else min(visible)
-    return any(d < binding and key[0] in mods for d, mods in displaced)
+def _is_displaced(module: str, import_line: int, displaced, scopes: Scopes) -> bool:
+    """A pop of the module has run by the time the import that binds the name does."""
+    return any(module in mods and scopes.ran_before(site, import_line) for site, mods in displaced)
 
 
 def find_vacuous_usage(source: str, table: Table) -> list[tuple[int, str, str]]:
@@ -474,22 +466,20 @@ def find_vacuous_usage(source: str, table: Table) -> list[tuple[int, str, str]]:
     aliases = _collect_aliases(tree)
     if not _touches_table(aliases, table):
         return []
-    info = _FileInfo(aliases, table, _imported_modules(tree))
-    import_lines = _scan_keys(tree, info)
-    live = set(import_lines) - _configured_keys(tree, info, set(import_lines))
+    info = _file_info(tree, aliases, table)
+    named = _scan_keys(tree, info)
+    live = named - _configured_keys(tree, info, named)
     if not live:  # every hit is a live symbol
         return []
-    helpers = _helpers(tree)
     hits = _direct_hits(tree, info, live)
+    asserting_of = functools.lru_cache(maxsize=None)(_asserting_params)
     for node in _walk(tree):
         if isinstance(node, ast.Call):
-            hits |= {(key, node.lineno) for key in _helper_hits(node, helpers, info) & live}
+            passed = _helper_hits(node, info, asserting_of)
+            hits |= {(key, node.lineno, at) for key, at in passed if key in live}
     if not hits:  # displacement only ever removes a hit
         return []
     displaced = _displacements(tree)
-    ranges = [(n.lineno, n.end_lineno or n.lineno) for n in _walk(tree) if isinstance(n, _FUNCS)]
     return sorted(
-        (line, key[0], key[1])
-        for key, line in hits
-        if not _is_displaced(key, line, import_lines[key], displaced, ranges)
+        {(line, key[0], key[1]) for key, line, at in hits if not _is_displaced(key[0], at, displaced, info.scopes)}
     )

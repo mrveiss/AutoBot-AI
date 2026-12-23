@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -62,3 +63,31 @@ def test_the_child_exits_even_when_stderr_cannot_flush(monkeypatch: pytest.Monke
         stub_table._describe_and_exit([], tmp_path / "table.json")
 
     assert statuses == [0]
+
+
+def _is_running(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rpartition(")")[2].split()[0] != "Z"
+    except FileNotFoundError:
+        return False
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="reads the process state from /proc")
+def test_a_timeout_kills_the_forks_too(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    marker = tmp_path / "fork.pid"
+    code = (
+        "import os, pathlib, sys, time\n"
+        "pid = os.fork()\n"
+        "if pid: pathlib.Path(sys.argv[1]).write_text(str(pid))\n"
+        "time.sleep(60)\n"
+    )
+    monkeypatch.setattr(stub_table, "_TIMEOUT_SECONDS", 5)
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        stub_table._run_in_own_group([sys.executable, "-c", code, str(marker)], tmp_path, dict(os.environ))
+
+    pid = int(marker.read_text(encoding="utf-8"))
+    deadline = time.monotonic() + 10
+    while _is_running(pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not _is_running(pid)

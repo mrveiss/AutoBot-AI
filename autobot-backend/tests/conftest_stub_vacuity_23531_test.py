@@ -300,6 +300,59 @@ def test_pass_displacement_is_per_module(fake_table) -> None:
     assert [h[1:] for h in _hits(other, fake_table)] == [("stubpkg.reg", "Registry")]
 
 
+# --- scope: names, helpers, bindings and pops are judged where they are used (#23622 review) ----------
+
+
+def test_pass_import_in_an_unrelated_function_does_not_bind_a_parameter(fake_table) -> None:
+    helper = "def _unused():\n    from stubpkg.reg import Registry\n\n"
+    assert _hits(helper + "def test_x(Registry):\n    assert Registry().ok\n", fake_table) == []
+    shadow = "from stubpkg.reg import Registry\n\ndef test_x(Registry):\n    assert Registry().ok\n"
+    assert _hits(shadow, fake_table) == []
+
+
+def test_fire_taint_chain_longer_than_ten_names(fake_table) -> None:
+    links = [f"            n{i} = n{i - 1}" for i in range(14, 0, -1)]
+    source = "\n".join(
+        ["from stubpkg.reg import Registry", "", "def test_x():", "    for _ in range(20):", "        if _:"]
+        + links
+        + ["        n0 = Registry()", "    assert n14", ""]
+    )
+    assert [h[1:] for h in _hits(source, fake_table)] == [("stubpkg.reg", "Registry")]
+
+
+def test_fire_helper_is_looked_up_on_the_calling_class(fake_table) -> None:
+    source = (
+        "from stubpkg.reg import Registry\n\n"
+        "class TestA:\n    def _check(self, factory, other):\n        assert factory()\n\n"
+        "    def test_a(self):\n        self._check(Registry, 1)\n\n"
+        "class TestB:\n    def _check(self, other, factory):\n        assert factory()\n"
+    )
+    assert _hits(source, fake_table) == [(8, "stubpkg.reg", "Registry")]
+
+
+def test_fire_displacement_follows_the_alias_that_feeds_the_assert(fake_table) -> None:
+    source = (
+        "import sys\nfrom stubpkg.reg import Registry as Old\nsys.modules.pop('stubpkg.reg', None)\n"
+        "from stubpkg.reg import Registry as New\n\n"
+        "def test_old():\n    assert Old().ok\n\ndef test_new():\n    assert New().ok\n"
+    )
+    assert _hits(source, fake_table) == [(7, "stubpkg.reg", "Registry")]
+
+
+def test_displacement_needs_a_pop_that_runs(fake_table) -> None:
+    pop = "    sys.modules.pop('stubpkg.reg', None)\n"
+    helper = "import sys\n\ndef _drop():\n" + pop
+    tail = "from stubpkg.reg import Registry\n\ndef test_x():\n    assert Registry().ok\n"
+    assert [h[1:] for h in _hits(helper + tail, fake_table)] == [("stubpkg.reg", "Registry")]
+    assert _hits(helper + "_drop()\n" + tail, fake_table) == []
+    fixture = "import sys\nimport pytest\n\n@pytest.fixture(autouse=True)\ndef _fresh():\n" + pop
+    local = "def test_x():\n    from stubpkg.reg import Registry\n    assert Registry().ok\n"
+    assert _hits(fixture + local, fake_table) == []
+    assert [h[1:] for h in _hits(fixture.replace("(autouse=True)", "") + local, fake_table)] == [
+        ("stubpkg.reg", "Registry")
+    ]
+
+
 # --- the stub table itself ---------------------------------------------------------------------------
 
 

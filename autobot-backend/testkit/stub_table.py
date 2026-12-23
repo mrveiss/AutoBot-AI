@@ -30,10 +30,10 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import NonCallableMock
 
-from autobot_shared.env_utils import env_int
+from autobot_shared.env_utils import env_int_clamped
 from testkit.isolated_child import DATA_DIR_ENV, isolated_child_env, redirect_child_data_roots
 
-_TIMEOUT_SECONDS = env_int("AUTOBOT_STUB_TABLE_TIMEOUT", default=600)
+_TIMEOUT_SECONDS = env_int_clamped("AUTOBOT_STUB_TABLE_TIMEOUT", 600, min_v=10, max_v=3600)  # registered range
 _FORKS = 4  # scope tables built side by side; copy-on-write, so far cheaper than as many interpreters
 
 
@@ -174,6 +174,27 @@ def _write_tables(request: Path) -> None:
     request.with_name("tables.json").write_text(json.dumps(tables), encoding="utf-8")
 
 
+def _run_in_own_group(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
+    """Run *argv* as a process-group leader; a timeout or interrupt kills the whole group, its forks included."""
+    with subprocess.Popen(  # nosec B603  # fixed argv from the caller, no user input
+        argv,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        start_new_session=True,
+    ) as proc:
+        try:
+            _stdout, stderr = proc.communicate(timeout=_TIMEOUT_SECONDS)
+        except BaseException:
+            with contextlib.suppress(ProcessLookupError):  # the group is already gone
+                os.killpg(proc.pid, signal.SIGKILL)
+            raise
+    return proc.returncode, stderr
+
+
 def load_tables(
     backend: Path, scratch: Path, scopes: list[tuple[Path, ...]]
 ) -> dict[tuple[Path, ...], dict[str, dict[str, Any]]]:
@@ -185,18 +206,9 @@ def load_tables(
     request = scratch / "scopes.json"
     request.write_text(json.dumps({"scopes": [[str(c) for c in scope] for scope in scopes]}), encoding="utf-8")
     env = isolated_child_env(scratch, [backend, *sys.path])
-    proc = subprocess.run(  # nosec B603  # fixed argv (this interpreter, this module), no user input
-        [sys.executable, "-m", "testkit.stub_table", str(request)],
-        cwd=scratch,
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=_TIMEOUT_SECONDS,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"stub table subprocess failed ({proc.returncode}):\n{proc.stderr[-4000:]}")
+    code, stderr = _run_in_own_group([sys.executable, "-m", "testkit.stub_table", str(request)], scratch, env)
+    if code != 0:
+        raise RuntimeError(f"stub table subprocess failed ({code}):\n{stderr[-4000:]}")
     tables = json.loads(request.with_name("tables.json").read_text(encoding="utf-8"))
     return dict(zip(scopes, tables, strict=True))
 
