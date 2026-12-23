@@ -8,7 +8,7 @@
 transaction as the project delete, and :func:`drain_removals` performs it after the commit and retries
 until the source is gone. A failed commit rolls the entry back with the project, so no source is removed;
 a failed removal keeps the entry. After ``AUTOBOT_LLC_CODE_SOURCE_REMOVAL_MAX_ATTEMPTS`` failures an entry
-is marked stuck, kept, counted, and raised as one pending approval per company for a person (#17038); it is never dropped.
+is marked stuck, kept, counted, and raised as one pending approval per company (#17038); it is never dropped.
 
 The source-store record is the source of truth for "is it gone": ``delete_source_and_cleanup`` returns False
 both for a missing source and for a failed cleanup, so success is re-read from the store, not inferred.
