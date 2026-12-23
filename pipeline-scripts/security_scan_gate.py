@@ -171,9 +171,7 @@ def _pip_findings(dependencies: list[dict]) -> list[Finding]:
 
 
 def _apply_osv(findings: list[Finding], path: Path, installed_path: Path | None) -> tuple[list[Finding], list[str]]:
-    """Clear a skip only on a clean OSV row for the same package and version (#23596).
-
-    An error document or unreadable report fails the gate."""
+    """Clear a skip only on a clean OSV row for the same package and version (#23596); a bad report fails."""
     installed = pip_audit_osv.load_installed(installed_path) if installed_path else {}
     try:
         rows = _pip_dependencies(path.read_text(encoding="utf-8"))
@@ -188,7 +186,8 @@ def _reconcile_osv(
     findings: list[Finding], dependencies: list[dict], installed: dict[str, str]
 ) -> tuple[list[Finding], list[str]]:
     findings = [pip_audit_osv.with_installed_version(f, installed) for f in findings]
-    skipped = {f.package_key for f in findings if f.skip_reason and pip_audit_osv.is_installed(f.package_key, installed)}
+    skips = [f.package_key for f in findings if f.skip_reason]
+    skipped = {key for key in skips if pip_audit_osv.is_installed(key, installed)}
     clean, flagged = pip_audit_osv.clean_keys(skipped, dependencies, installed)
     seen, additional = set(findings), []
     for row in flagged:  # an advisory already in the primary report is counted once
