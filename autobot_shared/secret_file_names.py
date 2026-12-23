@@ -8,21 +8,27 @@ A file is matched by its NAME, not its content. A stem naming a credential (``cr
 ``api-token.txt``, ``db_password.conf``) is judged by the shared redaction vocabulary
 (``secret_redaction.is_credential_file_stem``), and a key or env file shape (``*.pem``, ``id_rsa``,
 ``.env.local``) by the globs below. Stem words are split on ``-``, ``_``, ``.`` and spaces, so
-``tokenizer.py`` or ``secretary.md`` is not a match.
+``tokenizer.py`` or ``secretary.md`` is not a match. A copy holds what its original held, so a name
+with a copy mark (``.env~``, ``.netrc.bak``, ``#.env#``) is judged as the name it was copied from (#23641).
 """
 
 from __future__ import annotations
 
 import fnmatch
+import re
 
 from autobot_shared.secret_redaction import is_credential_file_stem
 
-#: File-name shapes of keys, keystores and env files, matched case-insensitively.
+#: Extensions of private keys and keystores (#23641). ``.der``, like ``.pem``, holds a private key as often as a
+#: certificate and the name does not tell which; ``.crt`` and ``.cer`` are certificates, not secrets.
+_KEY_EXTENSIONS: tuple[str, ...] = (
+    "key", "pem", "p12", "pfx", "jks", "keystore", "kdbx",
+    "der", "p8", "pk8", "ppk", "pvk", "snk", "jceks", "bks", "keytab", "kdb",
+)  # fmt: skip
+#: File-name shapes of keys, keystores and env files, matched case-insensitively. A key extension marks the name
+#: with more after it too, as ``.env`` does: ``server.pem.bak`` or ``server.pem.expired`` holds the key (#23641).
 SECRET_FILE_GLOBS: tuple[str, ...] = (
-    "*.key", "*.pem", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx",
-    # Private keys and keystores in their other formats (#23641). ``.der``, like ``.pem``, holds a private key as
-    # often as a certificate and the name does not tell which; ``.crt`` and ``.cer`` are certificates, not secrets.
-    "*.der", "*.p8", "*.pk8", "*.ppk", "*.pvk", "*.snk", "*.jceks", "*.bks", "*.keytab", "*.kdb",
+    *(glob for ext in _KEY_EXTENSIONS for glob in (f"*.{ext}", f"*.{ext}.*")),
     "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
     ".env", ".env.*", "*.env", "*.env.*", ".netrc", ".pgpass", ".htpasswd",
     ".npmrc", ".pypirc", "shadow", "gshadow", "credentials*.json",
@@ -31,11 +37,50 @@ SECRET_FILE_GLOBS: tuple[str, ...] = (
 )  # fmt: skip
 #: Suffixes of plain data files, where a bare ``key`` stem is a key file rather than prose.
 _KEY_DATA_SUFFIXES: frozenset[str] = frozenset({"json", "yaml", "yml", "txt", "toml", "ini", "conf", "cfg"})
+#: One mark a copy adds to the end of its original's name (#23641): ``~`` or ``.~1~`` (an editor, ``cp --backup``);
+#: a backup word after ``.``, ``_`` or ``-`` (``.bak``, ``_old``); a number or date stamp (``.1``, ``-2026-12-23``;
+#: Ansible's ``backup: true`` adds a process id, a time and a ``~``: ``key.pem.1234.2026-12-23@10:11:12~``); a
+#: compressor's suffix (``.gz``); or vim's swap suffix (``.swp``, then ``.swo`` and down while that file exists).
+_COPY_MARK_RE = re.compile(
+    r"(?:~|\.~\d+~|[._-](?:bak|backup|old|orig|save|tmp)|[._-]\d[^._~]*|\.(?:gz|bz2|xz|zst)|\.sw[a-p])\Z"
+)
+#: The most copy marks taken off one name: a real copy carries a few (``.netrc.bak.gz~`` has three), and the bound
+#: keeps a long command argument (``a~~~...``) from costing one full judgement per character.
+_MAX_COPY_MARKS = 8
 
 
 def is_secret_file_name(name: str) -> bool:
-    """Whether the file called *name* (a base name, not a path) looks like it holds a secret."""
+    """Whether the file called *name* (a base name, not a path) looks like it holds a secret.
+
+    The name is judged, then judged again each time a copy mark is taken off (``.netrc.bak~``, ``.netrc.bak``,
+    ``.netrc``), so a copy of a secret file, a backup or an editor's working file, is a secret too.
+    """
     lowered = name.lower()
+    for _ in range(_MAX_COPY_MARKS + 1):
+        if _has_secret_shape(lowered):
+            return True
+        original = _without_copy_mark(lowered)
+        if original in (lowered, ""):
+            return False
+        lowered = original
+    return False
+
+
+def _without_copy_mark(lowered: str) -> str:
+    """*lowered* less one copy mark: one at its end, else the ``#`` around an Emacs auto-save, else a leading dot.
+
+    vim hides its swap file, so ``.id_rsa.swp`` loses ``.swp`` and then the dot; ``.env.swp`` is ``.env``'s.
+    """
+    original = _COPY_MARK_RE.sub("", lowered, count=1)
+    if original != lowered:
+        return original
+    if len(lowered) > 2 and lowered[0] == lowered[-1] == "#":
+        return lowered[1:-1]
+    return lowered[1:] if lowered.startswith(".") else lowered
+
+
+def _has_secret_shape(lowered: str) -> bool:
+    """Whether the lower-cased name matches a secret file glob or its stem names a credential."""
     if any(fnmatch.fnmatch(lowered, glob) for glob in SECRET_FILE_GLOBS):
         return True
     stem, _dot, suffix = lowered.rpartition(".") if "." in lowered.lstrip(".") else (lowered, "", "")

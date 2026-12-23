@@ -4,7 +4,7 @@
 
 import pytest
 
-from autobot_shared.secret_file_names import is_secret_file_name
+from autobot_shared.secret_file_names import _MAX_COPY_MARKS, is_secret_file_name
 
 
 @pytest.mark.parametrize(
@@ -93,3 +93,36 @@ def test_private_keys_and_keystores_in_other_formats_are_matched_23641(name):
 def test_public_certificates_and_names_near_a_key_format_are_not_23641(name):
     """Public certificates are not secrets (#23641), and a name merely ending in ``der`` is not a key."""
     assert not is_secret_file_name(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "server.pem.bak", "tls.pem.old", "keystore.p12.bak", "server.pem.expired", "SERVER.PEM.BAK",
+        "server.key~", "server.pem.~1~", "server.pem.2026-12-23", "server.pem-20261223",
+        "key.pem.1234.2026-12-23@10:11:12~", ".env~", ".env_backup", "prod.env~", ".netrc.bak", ".kube.old",
+        "shadow.save", "key.json.bak", "credentials2.json.tmp", ".netrc.gz", "shadow.bak.gz",
+        "#server.pem#", "#.env#", ".id_rsa.swp", ".netrc.swo", ".env.swp",
+    ],
+)  # fmt: skip
+def test_a_copy_of_a_secret_is_a_secret_23641(name):
+    """A backup, compressed copy or editor's working file holds what its original held (#23641)."""
+    assert is_secret_file_name(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "notes.txt.bak", "README.md~", "app.log.1", "server.crt.bak", "ca.cer.old", "key.md.orig", "shadow.css.bak",
+        "python3.11", "~", "logs.tar.gz", "#notes.md#", ".notes.md.swp", ".bashrc",
+    ],
+)  # fmt: skip
+def test_a_copy_of_an_ordinary_file_is_not_a_secret_23641(name):
+    assert not is_secret_file_name(name)
+
+
+def test_the_copy_marks_taken_off_one_name_are_bounded_23641():
+    """A real copy carries a few marks; the bound keeps a long argument such as ``a~~~...`` cheap to judge."""
+    assert is_secret_file_name(".netrc" + ".bak" * _MAX_COPY_MARKS)
+    assert not is_secret_file_name(".netrc" + ".bak" * (_MAX_COPY_MARKS + 1))
+    assert not is_secret_file_name("a" + "~" * 10_000)
