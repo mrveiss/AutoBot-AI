@@ -350,62 +350,79 @@ def _string_literals(node: ast.AST) -> set[str]:
     return {n.value for n in _walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
 
 
-def _name_literals(tree: ast.AST) -> dict[str, set[str]]:
-    """``{variable: strings in the tuple/list literal assigned to it}``."""
-    found: dict[str, set[str]] = {}
+def _name_bindings(tree: ast.AST) -> dict[str, list[tuple[int, list[ast.expr]]]]:
+    """``{variable: [(binding line, expressions whose strings it takes)]}`` for a tuple/list literal or comprehension
+    assigned to it, and for a ``for`` over an iterable."""
+    found: dict[str, list[tuple[int, list[ast.expr]]]] = {}
     for node in _walk(tree):
-        value = getattr(node, "value", None)
-        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(value, (ast.Tuple, ast.List)):
+        if isinstance(node, (ast.For, ast.AsyncFor)):
+            targets, values = [node.target], [node.iter]
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for target in targets:
-                if isinstance(target, ast.Name):
-                    found.setdefault(target.id, set()).update(_string_literals(value))
-    for _ in range(3):  # a few passes: ``for n in _NAMES`` and ``_D = {k: 1 for k in _NAMES}`` chain
-        for node in _walk(tree):
-            _extend_from_iteration(node, found)
+            if isinstance(node.value, (ast.Tuple, ast.List)):
+                values = [node.value]
+            elif isinstance(node.value, (ast.DictComp, ast.ListComp, ast.SetComp)):
+                values = [g.iter for g in node.value.generators]
+            else:
+                continue
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                found.setdefault(target.id, []).append((node.lineno, values))
     return found
 
 
-def _iter_names(it: ast.AST, found: dict[str, set[str]]) -> set[str]:
-    """Strings an iterable expression stands for: its literals plus those of every variable it names."""
-    names = set(_string_literals(it))
-    for sub in _walk(it):
+def _strings(expr: ast.expr, scopes: Scopes, bound, seen: frozenset = frozenset()) -> set[str]:
+    """Strings *expr* stands for: its literals plus those of each variable it names, in the scope naming it."""
+    out = _string_literals(expr)
+    for sub in _walk(expr):
         if isinstance(sub, ast.Name):
-            names |= found.get(sub.id, set())
-    return names
+            values = bound.get(sub.id, [])
+            visible = {at for _, at in scopes.visible(sub.id, sub.lineno, [at for at, _ in values])}
+            for at, exprs in values:
+                if at in visible and (sub.id, at) not in seen:
+                    for value in exprs:
+                        out |= _strings(value, scopes, bound, seen | {(sub.id, at)})
+    return out
 
 
-def _extend_from_iteration(node: ast.AST, found: dict[str, set[str]]) -> None:
-    """``for n in X`` binds ``n`` to X's strings; ``_D = {n: .. for n in X}`` makes ``_D`` carry them too."""
-    if isinstance(node, (ast.For, ast.AsyncFor)) and isinstance(node.target, ast.Name):
-        found.setdefault(node.target.id, set()).update(_iter_names(node.iter, found))
-    elif isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(
-        node.value, (ast.DictComp, ast.ListComp, ast.SetComp)
-    ):
-        names = set().union(*(_iter_names(g.iter, found) for g in node.value.generators))
-        for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
-            if isinstance(target, ast.Name):
-                found.setdefault(target.id, set()).update(names)
+def _inner_names(tree: ast.AST) -> dict[ast.AST, ast.expr | None]:
+    """``{name: iterable}`` for names a comprehension binds, and ``{name: None}`` for a lambda's parameters."""
+    found: dict[ast.AST, ast.expr | None] = {}
+    for node in _walk(tree):  # breadth-first, so an inner binding overrides an outer one
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            bound = {name: g.iter for g in node.generators for name in _target_names(g.target)}
+        elif isinstance(node, ast.Lambda):
+            bound = {a.arg: None for a in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]}
+        else:
+            continue
+        found.update({n: bound[n.id] for n in _walk(node) if isinstance(n, ast.Name) and n.id in bound})
+    return found
 
 
-def _named_modules(arg: ast.AST, literals: dict[str, set[str]]) -> set[str]:
+def _named_modules(arg: ast.AST, scopes: Scopes, bound, inner) -> set[str]:
     if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
         return {arg.value}
-    return literals.get(arg.id, set()) if isinstance(arg, ast.Name) else set()
+    if not isinstance(arg, ast.Name):
+        return set()
+    if arg not in inner:
+        return _strings(arg, scopes, bound)
+    return set() if inner[arg] is None else _strings(inner[arg], scopes, bound)
 
 
-def _displacements(tree: ast.AST) -> list[tuple[int, set[str]]]:
+def _displacements(tree: ast.AST, scopes: Scopes) -> list[tuple[int, set[str]]]:
     """``(line, modules)`` for ``sys.modules.pop(x)``, ``del sys.modules[x]`` and ``sys.modules[x] = ...``."""
-    literals = _name_literals(tree)
+    bound, inner = _name_bindings(tree), _inner_names(tree)
     found = []
     for node in _walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args:
             if node.func.attr == "pop" and _is_sys_modules(node.func.value):
-                found.append((node.lineno, _named_modules(node.args[0], literals)))
+                found.append((node.lineno, _named_modules(node.args[0], scopes, bound, inner)))
         elif isinstance(node, (ast.Delete, ast.Assign)):
             for t in node.targets:
                 if isinstance(t, ast.Subscript) and _is_sys_modules(t.value):
-                    found.append((node.lineno, _named_modules(t.slice, literals)))
+                    found.append((node.lineno, _named_modules(t.slice, scopes, bound, inner)))
     return found
 
 
@@ -480,7 +497,7 @@ def find_vacuous_usage(source: str, table: Table) -> list[tuple[int, str, str]]:
             hits |= {(key, node.lineno, at) for key, at in passed if key in live}
     if not hits:  # displacement only ever removes a hit
         return []
-    displaced = _displacements(tree)
+    displaced = _displacements(tree, info.scopes)
     return sorted(
         {(line, key[0], key[1]) for key, line, at in hits if not _is_displaced(key[0], at, displaced, info.scopes)}
     )

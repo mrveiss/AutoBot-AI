@@ -94,6 +94,12 @@ class Scopes:
             fn: {x for n in ast.walk(fn) if isinstance(n, ast.Global) for x in n.names} for fn in self.funcs
         }
         self.locals = {fn: _local_stores(fn) for fn in self.funcs}
+        self.assigned: dict[str, list[tuple[int, ast.expr | None]]] = {}
+        for node in nodes:
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                    if isinstance(target, ast.Name):
+                        self.assigned.setdefault(target.id, []).append((node.lineno, node.value))
         self.method_of = {s: c for c in self.classes for s in c.body if isinstance(s, _FUNCS)}
         self._chains: dict[int, list[FuncNode]] = {}
         self._lineages: dict[ast.ClassDef, set[ast.ClassDef]] = {}
@@ -107,43 +113,96 @@ class Scopes:
 
     # --- names ----------------------------------------------------------------------------------------
 
-    def bindings(self, name: str, line: int, imports: list[tuple[str, int]]) -> list[tuple[str, int]]:
-        """``(dotted path, import line)`` that *name* can mean at *line*, one per path: an import in a function that
-        does not enclose the use is invisible, and a parameter or a local assignment shadows every import from
-        outside its function."""
+    def visible(self, name: str, line: int, ats: Iterable[int]) -> list[tuple[int, int]]:
+        """``(depth, line)`` of the bindings of *name*, made at lines *ats*, that a use at *line* can see. A binding in
+        a function or class body that does not enclose the use is invisible, and a parameter or a local assignment
+        shadows every binding from outside its function."""
         chain = self.chain(line)
         shadows = (i for i, fn in enumerate(chain) if name in _param_names(fn) or name in self.locals[fn])
         floor = max(shadows, default=-1)
-        found: dict[str, list[tuple[int, int]]] = {}
-        for full, at in imports:
-            owners = self.chain(at)
+        here = self._class_body(line)
+        seen, in_class = [], []
+        for at in ats:
+            body = self._class_body(at)
+            if body is not None:
+                if body is here:
+                    in_class.append((len(chain), at))
+                continue
+            owners = [fn for fn in self.chain(at) if not (fn.name == name and fn.lineno == at)]
             owner = owners[-1] if owners and name not in self.globals[owners[-1]] else None
             if owner is not None and owner not in chain:
                 continue
             depth = -1 if owner is None else chain.index(owner)
             if depth >= floor:
-                found.setdefault(full, []).append((depth, at))
+                seen.append((depth, at))
+        return in_class or seen
+
+    def _class_body(self, line: int) -> ast.ClassDef | None:
+        """The class whose body, not one of its methods, holds *line*."""
+        own = [c for c in self.classes if c.lineno < line <= (c.end_lineno or c.lineno)]
+        chain = self.chain(line)
+        return own[-1] if own and not (chain and chain[-1].lineno > own[-1].lineno) else None
+
+    def bindings(self, name: str, line: int, imports: list[tuple[str, int]]) -> list[tuple[str, int]]:
+        """``(dotted path, import line)`` that *name* can mean at *line*, one per path (:meth:`visible`)."""
+        depths = {at: depth for depth, at in self.visible(name, line, [at for _, at in imports])}
+        found: dict[str, list[tuple[int, int]]] = {}
+        for full, at in imports:
+            if at in depths:
+                found.setdefault(full, []).append((depths[at], at))
         return [(full, _latest(seen, line)) for full, seen in found.items()]
 
     # --- helpers --------------------------------------------------------------------------------------
 
     def helpers_for(self, call: ast.Call) -> list[FuncNode]:
-        """The same-file functions *call* can reach, by owner and not by name alone."""
+        """The same-file functions *call* can reach, by scope and owner and not by name alone. A method is reached
+        through ``self``/``cls``/``super()`` or a receiver known to be its class, never through an unknown one."""
         name = _name_of(call.func)
         named = [fn for fn in self.funcs if fn.name == name]
         if not named:  # most calls: nothing in this file to reach, so no class walk
             return []
         if not isinstance(call.func, ast.Attribute):
-            return self._plain(named, call.lineno)
-        methods = [fn for fn in named if fn in self.method_of]  # an attribute call never reaches a plain function
+            return self._plain(name, named, call.lineno)
         receiver = call.func.value
-        receiver = receiver.func if isinstance(receiver, ast.Call) else receiver
-        if _name_of(receiver) in _SELF_NAMES:
-            own = [c for c in self.classes if _encloses(c, call.lineno)]
-            return self._on_self(own[-1], name) if own else methods
-        own = [c for c in self.classes if c.name == _name_of(receiver)]
-        # an unknown receiver: any method of that name may be the one
-        return self._method(own[-1], name, set()) if own else methods
+        constructed = isinstance(receiver, ast.Call)
+        receiver = receiver.func if constructed else receiver
+        if not isinstance(receiver, ast.Name):
+            return []
+        own = [c for c in self.classes if _encloses(c, call.lineno)]
+        if constructed and receiver.id == "super":
+            return self._inherited(own[-1], name) if own else []
+        if receiver.id in _SELF_NAMES:
+            return self._on_self(own[-1], name) if own else []
+        cls = self._class_named(receiver.id, call.lineno)
+        if cls is None and not constructed:
+            cls = self._instance_of(receiver.id, call.lineno)
+        return self._method(cls, name, set()) if cls else []
+
+    def _class_named(self, name: str, line: int) -> ast.ClassDef | None:
+        """The same-file class that *name* means at *line*."""
+        classes = {c.lineno: c for c in self.classes if c.name == name}
+        seen = self.visible(name, line, classes)
+        return classes[max(seen)[1]] if seen else None
+
+    def _instance_of(self, name: str, line: int) -> ast.ClassDef | None:
+        """The class of variable *name* at *line*, when every visible assignment constructs that one class."""
+        values = dict(self.assigned.get(name, ()))
+        found = set()
+        for _, at in self.visible(name, line, values):
+            value = values[at]
+            func = value.func if isinstance(value, ast.Call) else None
+            found.add(self._class_named(func.id, at) if isinstance(func, ast.Name) else None)
+        return found.pop() if len(found) == 1 else None
+
+    def _inherited(self, cls: ast.ClassDef, name: str | None) -> list[FuncNode]:
+        """``super().name`` in *cls*: the method on its same-file bases."""
+        bases = {_name_of(b) for b in cls.bases}
+        for base in self.classes:
+            if base.name in bases and base is not cls:
+                found = self._method(base, name, {cls})
+                if found:
+                    return found
+        return []
 
     def _on_self(self, cls: ast.ClassDef, name: str | None) -> list[FuncNode]:
         """``self.name`` in *cls*: its own or inherited method, else what its same-file subclasses supply."""
@@ -168,15 +227,11 @@ class Scopes:
         self._lineages[cls] = seen
         return seen
 
-    def _plain(self, named: list[FuncNode], line: int) -> list[FuncNode]:
-        chain = self.chain(line)
-        seen = []
-        for fn in named:
-            parents = [p for p in self.chain(fn.lineno) if p is not fn]
-            if fn not in self.method_of and (not parents or parents[-1] in chain):
-                seen.append((len(parents), fn))
+    def _plain(self, name: str, named: list[FuncNode], line: int) -> list[FuncNode]:
+        functions = {fn.lineno: fn for fn in named if fn not in self.method_of}
+        seen = self.visible(name, line, functions)
         deepest = max((depth for depth, _ in seen), default=0)
-        return [fn for depth, fn in seen if depth == deepest]
+        return [functions[at] for depth, at in seen if depth == deepest]
 
     def _method(self, cls: ast.ClassDef, name: str | None, visited: set[ast.ClassDef]) -> list[FuncNode]:
         """*name* on *cls*, else on its same-file bases."""

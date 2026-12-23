@@ -429,6 +429,31 @@ def test_a_popping_helper_is_not_called_by_a_namesake_attribute(fake_table) -> N
     assert _hits(helper + "reset()\n" + tail, fake_table) == []
 
 
+def test_a_popped_name_resolves_only_in_its_own_scope(fake_table) -> None:
+    head = "import sys\n\n"
+    tail = "from stubpkg.reg import Registry\n\ndef test_x():\n    assert Registry().ok\n"
+    loop = "for n in ('some.other',):\n    sys.modules.pop(n, None)\n"
+    comp = "[sys.modules.pop(n, None) for n in ('some.other',)]\n"
+    unrelated = (
+        "def _unused():\n    for n in ('stubpkg.reg',):\n        pass\n\n" + loop,
+        "class Names:\n    n = ('stubpkg.reg',)\n    for n in n:\n        pass\n\n" + loop,
+        "for n in ('stubpkg.reg',):\n    pass\n" + comp,
+    )
+    for source in unrelated:
+        assert [h[1:] for h in _hits(head + source + tail, fake_table)] == [("stubpkg.reg", "Registry")], source
+    assert _hits(head + comp.replace("some.other", "stubpkg.reg") + tail, fake_table) == []
+
+
+def test_a_popping_method_is_called_only_through_its_class(fake_table) -> None:
+    head = "import sys\n\nclass Cache:\n    def reset(self):\n        sys.modules.pop('stubpkg.reg', None)\n\n"
+    tail = "from stubpkg.reg import Registry\n\ndef test_x():\n    assert Registry().ok\n"
+    unknown = ("some_mock.reset()\n", "def _unused():\n    obj = Cache()\n\nobj.reset()\n")
+    for call in unknown:
+        assert [h[1:] for h in _hits(head + call + tail, fake_table)] == [("stubpkg.reg", "Registry")], call
+    for call in ("Cache.reset()\n", "Cache().reset()\n", "obj = Cache()\nobj.reset()\n"):
+        assert _hits(head + call + tail, fake_table) == [], call
+
+
 def test_a_self_call_reaches_a_helper_only_a_subclass_supplies(fake_table) -> None:
     imported = "from stubpkg.reg import Registry\n\n"
     head = imported + "class Base:\n    def test_a(self):\n        self._check(Registry)\n\n"
