@@ -11,15 +11,12 @@ including logging, circuit breaking, and error recovery strategies (retry lives 
 
 import functools
 import inspect
-import threading
-import time
 import traceback
 from contextlib import contextmanager
-from typing import Any, Callable, Type, TypeVar
+from typing import Any, Callable, TypeVar
 
 from autobot_shared.logging_manager import get_logger
-from constants.threshold_constants import TimingConstants
-from exceptions import AutoBotError, InternalError
+from exceptions import AutoBotError
 
 logger = get_logger(__name__)
 
@@ -141,95 +138,6 @@ def with_default_on_error(
     return decorator
 
 
-class CircuitBreakerDecorator:
-    """
-    Circuit breaker pattern for handling external service failures.
-    """
-
-    def __init__(
-        self,
-        failure_threshold: int = 5,
-        recovery_timeout: float = TimingConstants.STANDARD_TIMEOUT,
-        expected_exception: Type[Exception] = Exception,
-    ):
-        """Initialize circuit breaker with failure threshold and recovery settings."""
-        self.failure_threshold = failure_threshold
-        self.recovery_timeout = recovery_timeout
-        self.expected_exception = expected_exception
-        self.failure_count = 0
-        self.last_failure_time = None
-        self._state = "closed"  # closed, open, half-open
-        self._lock = threading.Lock()  # Lock for thread-safe state access
-
-    @property
-    def state(self) -> str:
-        """Get current circuit breaker state, auto-transitioning to half-open after timeout."""
-        # (Issue #315 - refactored) Use guard clauses to reduce nesting
-        if self._state != "open":
-            return self._state
-
-        if not self.last_failure_time:
-            return self._state
-
-        if time.time() - self.last_failure_time >= self.recovery_timeout:
-            self._state = "half-open"
-
-        return self._state
-
-    def __call__(self, func: Callable[..., T]) -> Callable[..., T]:
-        """Decorate a function with circuit breaker protection."""
-
-        @functools.wraps(func)
-        def wrapper(*args, **kwargs) -> T:
-            """Sync wrapper that enforces circuit breaker state before execution."""
-            if self.state == "open":
-                raise InternalError(f"Circuit breaker is open for {func.__name__}")
-
-            try:
-                result = func(*args, **kwargs)
-                if self.state == "half-open":
-                    with self._lock:
-                        self._state = "closed"
-                        self.failure_count = 0
-                    logger.info("Circuit breaker closed for %s", func.__name__)
-                return result
-            except self.expected_exception:
-                self._handle_failure(func.__name__)
-                raise
-
-        @functools.wraps(func)
-        async def async_wrapper(*args, **kwargs) -> T:
-            """Async wrapper that enforces circuit breaker state before execution."""
-            if self.state == "open":
-                raise InternalError(f"Circuit breaker is open for {func.__name__}")
-
-            try:
-                result = await func(*args, **kwargs)
-                if self.state == "half-open":
-                    with self._lock:
-                        self._state = "closed"
-                        self.failure_count = 0
-                    logger.info("Circuit breaker closed for %s", func.__name__)
-                return result
-            except self.expected_exception:
-                self._handle_failure(func.__name__)
-                raise
-
-        if inspect.iscoroutinefunction(func):
-            return async_wrapper
-        return wrapper
-
-    def _handle_failure(self, func_name: str):
-        """Handle a failure by incrementing counter and potentially opening circuit (thread-safe)"""
-        with self._lock:
-            self.failure_count += 1
-            self.last_failure_time = time.time()
-
-            if self.failure_count >= self.failure_threshold:
-                self._state = "open"
-                logger.error(f"Circuit breaker opened for {func_name} after " f"{self.failure_count} failures")
-
-
 @contextmanager
 def error_context(operation: str, reraise: bool = True):
     """
@@ -307,10 +215,12 @@ def get_user_data(user_id: str) -> list:
     # This will log errors and return [] on failure
     return fetch_from_database(user_id)
 
-# Using circuit breaker
-@CircuitBreakerDecorator(failure_threshold=5, recovery_timeout=TimingConstants.STANDARD_TIMEOUT)
+# Using circuit breaker: the one implementation is autobot_shared.circuit_breaker (#18554)
+from autobot_shared.circuit_breaker import circuit_breaker_sync
+
+@circuit_breaker_sync("unstable_service")
 def unstable_service_call():
-    # After 5 failures, circuit opens for 60 seconds
+    # After the default failure threshold, the circuit opens for the default recovery timeout
     return external_service.call()
 
 # Using error context
