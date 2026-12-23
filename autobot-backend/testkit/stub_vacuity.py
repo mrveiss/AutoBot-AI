@@ -40,7 +40,9 @@ Table = dict[str, dict[str, Any]]
 
 _PATCH_LAST = frozenset({"patch", "setattr", "delattr", "setitem"})
 _PATCH_SUFFIXES = ("patch.object", "patch.multiple", "patch.dict")
-_TARGET_KEYWORDS = frozenset({"target", "name", "in_dict", "dic"})
+# Per API, the parameters that name what is replaced; every other argument is a replacement value or an option.
+_TARGET_PARAMS = {"object": ("target", "attribute"), "setattr": ("target", "name"), "delattr": ("target", "name")}
+_TARGET_PARAMS |= {"setitem": ("dic", "name"), "patch": ("target",), "multiple": ("target",)}
 _MUTATORS = frozenset({"append", "add", "extend", "update", "put", "put_nowait", "insert", "appendleft", "setdefault"})
 _FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _SELF_NAMES = frozenset({"self", "cls"})
@@ -150,16 +152,20 @@ def _is_patch_call(call: ast.Call) -> bool:
 
 
 def _patch_targets(call: ast.Call) -> list[ast.AST]:
-    """The arguments naming what is replaced; a replacement VALUE that merely reads a mock exempts nothing."""
-    targets = [k.value for k in call.keywords if k.arg in _TARGET_KEYWORDS]
-    targets += call.args[:1]
-    if len(call.args) > 1:
-        first, second = call.args[0], call.args[1]
-        if isinstance(second, ast.Dict):  # ``patch.dict("sys.modules", {name: fake})``: the keys are the targets
-            targets += [k for k in second.keys if k is not None]
-        elif not (isinstance(first, ast.Constant) and isinstance(first.value, str)):  # ``(obj, "attr", value)``
-            targets.append(second)
-    return targets
+    """The arguments naming what is replaced; a replacement VALUE that merely reads a mock exempts nothing.
+
+    Roles come from the API called, never from an argument's type: a target path may be a variable or f-string."""
+    last = (dotted(call.func) or "").rsplit(".", 1)[-1]
+    kw = {k.arg: k.value for k in call.keywords if k.arg}
+    if last == "dict":  # ``patch.dict(in_dict, values)``: the dict and the keys written into it
+        values = [*call.args[1:2], kw.get("values")]
+        keys = [k for v in values if isinstance(v, ast.Dict) for k in v.keys if k is not None]
+        return [*call.args[:1], *([kw["in_dict"]] if "in_dict" in kw else []), *keys]
+    names = _TARGET_PARAMS[last]
+    positional = len(names)
+    if last == "setattr" and len(call.args) == 2 and "value" not in kw:
+        positional = 1  # ``setattr("dotted.path", value)``
+    return [*call.args[:positional], *(kw[n] for n in names if n in kw)]
 
 
 def _patched_keys(call: ast.Call, info: _FileInfo, keys: set[Key]) -> set[Key]:

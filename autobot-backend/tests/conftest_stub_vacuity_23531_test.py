@@ -175,6 +175,10 @@ def test_fire_a_mock_read_as_a_replacement_value_is_still_flagged(fake_table) ->
     for call in (
         "monkeypatch.setattr(other, 'value', Registry.return_value)",
         "monkeypatch.setattr('other.value', Registry.return_value)",
+        "monkeypatch.setattr(f'{other}.value', Registry.return_value)",
+        "patch(other, Registry.return_value)",
+        "patch.object(other, 'value', Registry.return_value)",
+        "patch.multiple(other, name=Registry.return_value)",
     ):
         assert [h[1:] for h in _hits(head + "    " + call + tail, fake_table)] == [("stubpkg.reg", "Registry")], call
     swapped = head + "    with patch.dict('sys.modules', {'stubpkg.reg': other}):\n        pass" + tail
