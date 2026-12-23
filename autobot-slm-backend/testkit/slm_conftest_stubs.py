@@ -5,11 +5,24 @@
 """
 The module stubs ``autobot-slm-backend/conftest.py`` installs at import (#23141).
 
-Moved out of ``conftest.py`` (600/600 lines) with no change to what is installed, to the order it is
-installed in, or to the objects: every stub goes in through the ``StubLifetime`` the conftest hands to each
-function, so ``_slm_stub_lifetime`` withdraws it exactly as before (#16069). The two entry points are
+Moved out of ``conftest.py`` (600/600 lines). The split commit changed no stub: not which are installed, their
+order, the objects, or how they are withdrawn. A stub that went in through the ``StubLifetime`` still does,
+now the one the conftest hands to each function, so ``_slm_stub_lifetime`` withdraws it (#16069); ``_role_cols``
+and ``python_multipart`` are still written to ``sys.modules`` directly. The two entry points are
 ``install_stubs_before_real_load`` and ``install_stubs_after_real_load``; the conftest runs its real-load of
 ``services.*`` between them, which is where the original file did it.
+
+Changed deliberately since the split:
+
+- #22630: ``conftest.py`` records its own ``sys.modules`` writes (``_slm_module_stub``, ``status_enums``,
+  ``service_status``, the real-loaded ``services.*`` and their placeholders) in a ``StubSet`` restored at session end.
+- #22630: ``services.self_model_store.node_ids_by_host`` is an ``AsyncMock``, and so is each public ``async def``
+  of the services named in ``_AWAITED_SERVICE_MODULES``, on their stubs.
+- #23199: ``models.backend_copy_tombstone`` is stubbed.
+- #23200: ``models.pending_backend_copy_delete`` is stubbed, and ``conftest.py`` real-loads
+  ``services.background_tasks``.
+- #23171, #23540: ``testkit/slm_real_models.py`` also real-loads ``models.schemas_code_sync``,
+  ``blue_green_defaults`` and ``models.schemas_blue_green``.
 
 Loaded by path from ``conftest.py`` through ``_load_sibling``, like ``testkit/slm_real_models.py`` (#21026): the
 SLM root is not on ``sys.path`` when pytest configures. The file name does not match ``python_files``
