@@ -262,6 +262,7 @@ def _read_only_check(tmp_path, docker, touch_says=None, edit=lambda section: sec
         for s in j.get("steps", [])
         if s.get("name") == "Verify hardened constraints are active"
     )
+    preamble = run[: run.index('echo "=== Service status')]  # the shell options and the sourced lib.sh
     section = run[run.index('echo "=== Verify read-only root') : run.index('echo "=== Verify PID limit')]
     fakes = {"docker": docker}
     if touch_says is not None:
@@ -275,7 +276,7 @@ def _read_only_check(tmp_path, docker, touch_says=None, edit=lambda section: sec
     env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", SMOKE_EXEC_TIMEOUT_S="1", LC_ALL="C.UTF-8")
     section = edit(section)
     return subprocess.run(  # nosec B603 B607
-        ["bash", "-c", f"set -euo pipefail\n{section}"],
+        ["bash", "-c", f"{preamble}{section}"],
         env=env,
         cwd=repo_root(),
         capture_output=True,
