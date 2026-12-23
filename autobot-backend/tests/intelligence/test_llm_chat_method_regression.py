@@ -20,9 +20,12 @@ the mock raises AttributeError and the test fails.
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+
+from autobot_shared.testkit.module_loader import load_module_from_path
 
 # Backend root is three levels up from this test file:
 # tests/intelligence/test_*.py → tests/intelligence/ → tests/ → autobot-backend/
@@ -63,20 +66,16 @@ class _ChatOnlyLLM:
 
 
 def _load_module(relative_path: str, module_alias: str):
-    """Load a backend module by relative path, returning (spec, module).
+    """Own loader: returns ``(spec, module)`` or ``(None, exc)`` instead of raising, so callers can skip.
 
-    Returns (None, None) if the module's dep chain is unavailable — callers
-    should call pytest.skip() in that case.
+    Returns (None, exc) if the module cannot be loaded, including a missing spec or loader —
+    callers should call pytest.skip() in that case.
     """
-    spec = importlib.util.spec_from_file_location(module_alias, relative_path)
-    if spec is None or spec.loader is None:
-        return None, None
-    mod = importlib.util.module_from_spec(spec)
     try:
-        spec.loader.exec_module(mod)
+        mod = load_module_from_path(module_alias, relative_path, register=False)
     except Exception as exc:
         return None, exc
-    return spec, mod
+    return mod.__spec__, mod
 
 
 def _bypass_init(cls, **attrs):
@@ -128,6 +127,25 @@ class TestIntelligentAgentGetLLMAnalysis:
         call = llm.chat_calls[0]
         assert isinstance(call["messages"], list), "chat() must receive a messages list"
         assert any(m.get("role") for m in call["messages"]), "Each message in the list must have a 'role' key"
+
+    @pytest.mark.asyncio
+    async def test_returned_error_raises_without_the_provider_detail(self):
+        spec, mod = _load_module(
+            str(_BACKEND_ROOT / "intelligence" / "intelligent_agent.py"),
+            "intelligent_agent_under_test_3",
+        )
+        if mod is None or not isinstance(mod, type(importlib.util)):
+            pytest.skip(f"intelligent_agent dep chain unavailable: {mod}")
+
+        async def chat(messages, **kwargs):
+            return SimpleNamespace(content="", error="provider detail: quota x")
+
+        agent = _bypass_init(mod.IntelligentAgent, llm_interface=SimpleNamespace(chat=chat), state=MagicMock())
+
+        with pytest.raises(RuntimeError) as raised:
+            await agent._get_llm_analysis("test goal")
+
+        assert "provider detail" not in str(raised.value)
 
 
 # ── GH #6876 regression: StreamingCommandExecutor commentary methods ──────────

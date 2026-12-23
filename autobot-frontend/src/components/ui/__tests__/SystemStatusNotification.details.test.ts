@@ -25,7 +25,7 @@ function mountWith(status: string) {
       message: 'm',
       showDetails: true,
       autoHide: 0,
-      statusDetails: { status, lastCheck: 0, consecutiveFailures: 3, timestamp: 0 },
+      statusDetails: { status, lastCheck: 0, consecutiveFailures: 6, timestamp: 0 },
     },
     global: { plugins: [i18n], stubs: { Teleport: true } },
   })

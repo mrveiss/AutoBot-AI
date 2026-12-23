@@ -268,6 +268,34 @@ register_env_var(
     )
 )
 
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLM_TEMPERATURE",
+        type=float,
+        default=0.7,
+        description=(
+            "Chat sampling temperature, the one value both chat paths send: the GUI chat request options and the "
+            "LLMService CHAT task default (#23428). A value that is not a finite number is logged and ignored. "
+            "The legacy name `LLM_TEMPERATURE` is a deprecated alias; when both are set this one wins."
+        ),
+        component="chat",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_LLM_TOP_P",
+        type=float,
+        default=0.9,
+        description=(
+            "Chat nucleus-sampling top_p, the one value both chat paths send (#23428). A value that is not a "
+            "finite number is logged and ignored. The legacy name `LLM_TOP_P` is a deprecated alias; when both "
+            "are set this one wins."
+        ),
+        component="chat",
+    )
+)
+
 # --- config registry Redis tier (#22450) ---
 register_env_var(
     EnvVarSpec(
@@ -331,6 +359,19 @@ register_env_var(
             "Seconds a chat handler that found no Redis client (disabled, or down) waits before asking for one "
             "again, so the conversation cache comes back without a connect attempt on every request (#23287). "
             "Clamped to 1-3600."
+        ),
+        component="chat",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_TIMEOUT",
+        type=int,
+        default=120,
+        description=(
+            "Seconds POST /api/chat waits for one whole turn (api/chat.py, #1907). Unset, it "
+            "follows AUTOBOT_TIMEOUT_LLM_LONG (#23503): the old fixed 30 s cut a local-model turn."
         ),
         component="chat",
     )

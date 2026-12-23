@@ -29,8 +29,11 @@ from testkit.isolated_child import isolated_child_env
 SCRIPTS = "autobot-infrastructure/shared/scripts"
 #: In a child interpreter: the validators reload and edit the backend's ``config``, so they never run in
 #: the test session. argv: script path, then ``name`` or ``name:path_attr=dir`` steps; prints each result.
+#: ``-I`` leaves the script's directory off ``sys.path``, which running the file would put there (its
+#: ``import repo_root_bootstrap`` resolves through it, #22566), so the driver adds it as the run would.
 _DRIVER = textwrap.dedent("""
     import importlib.util, json, pathlib, sys
+    sys.path.insert(0, str(pathlib.Path(sys.argv[1]).resolve().parent))
     spec = importlib.util.spec_from_file_location("validator_under_test", sys.argv[1])
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

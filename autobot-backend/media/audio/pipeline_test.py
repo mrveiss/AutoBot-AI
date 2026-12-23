@@ -61,7 +61,27 @@ class TestTranscribeBytes:
         transcribe_bytes(pipe, b"b", language="lv")
         assert pipe.call_args.kwargs["generate_kwargs"] == {"language": "lv"}
         transcribe_bytes(pipe, b"b")
-        assert pipe.call_args.kwargs["generate_kwargs"] is None
+        assert pipe.call_args.kwargs["generate_kwargs"] == {}, "never None: the ASR pipeline updates a dict (#23518)"
+
+
+def _strict_pipe(inputs, *, return_timestamps, generate_kwargs):
+    """Stand-in that handles ``generate_kwargs`` as transformers' ASR pipeline does: ``dict.update`` (#23518)."""
+    forward_params: dict = {}
+    forward_params.update(generate_kwargs)  # raises TypeError on None, as the real pipeline did
+    return {"text": " ok ", "language": forward_params.get("language", "en")}
+
+
+class TestNoLanguageHintReachesThePipelineAsADict:
+    """#23518: with no hint (an upload routed to ``auto``) every Whisper call raised ``TypeError``."""
+
+    def test_bytes_without_a_hint(self):
+        assert transcribe_bytes(_strict_pipe, b"b", mime="audio/wav").text == "ok"
+
+    def test_bytes_with_a_hint_still_carry_it(self):
+        assert transcribe_bytes(_strict_pipe, b"b", mime="audio/wav", language="lv").language == "lv"
+
+    def test_array_without_generate_kwargs(self):
+        assert transcribe_array(_strict_pipe, [0.0, 0.1], 16000).text == "ok"
 
 
 class TestTranscribeArray:

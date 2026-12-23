@@ -145,11 +145,17 @@ class FakeGraphCollection:
         return len(self._records)
 
     def get(
-        self, ids: list[str] | None = None, where: dict | None = None, include: Any = None, limit: int | None = None
+        self,
+        ids: list[str] | None = None,
+        where: dict | None = None,
+        include: Any = None,
+        limit: int | None = None,
+        offset: int | None = None,
     ) -> dict:
         self.reads += 1
         hits = [(i, m) for i, m in self._records if (ids is None or i in ids) and _matches(m, where)]
-        hits = hits if limit is None else hits[:limit]
+        lo = offset or 0
+        hits = hits[lo:] if limit is None else hits[lo : lo + limit]
         return {"ids": [i for i, _ in hits], "metadatas": [m for _, m in hits]}
 
     def __getattr__(self, name: str) -> Any:

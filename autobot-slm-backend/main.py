@@ -51,7 +51,6 @@ from api import (
     secrets_backup_status_router,
     secrets_router,
     security_router,
-    services_router,
     settings_router,
     setup_wizard_router,
     slm_users_router,
@@ -59,17 +58,18 @@ from api import (
     sso_router,
     stateful_router,
     tls_router,
+    tts_worker_config_router,
     updates_router,
     vnc_router,
     websocket_router,
 )
 from api.code_source import router as code_source_router
 from api.memory_lifecycle_proxy import router as memory_lifecycle_router
+from api.node_service_mounts import mount_backend_read_routers
 from api.node_ssh_password_internal import router as node_ssh_password_internal_router
 from api.performance import metrics_router as performance_metrics_router
 from api.performance import router as performance_router
 from api.personality_proxy import router as personality_proxy_router
-from api.roles import router as roles_router
 from api.voice_proxy import router as voice_proxy_router
 from autobot_shared.fastapi_validation_handlers import register_validation_error_handlers
 from autobot_shared.integrity_manifest import verify_integrity_at_startup
@@ -590,7 +590,7 @@ app.include_router(scim_router)
 # --- Service-management–gated routers ---
 app.include_router(browser_router, prefix="/api", dependencies=_SM)
 app.include_router(agents_router, prefix="/api", dependencies=_SM)
-app.include_router(services_router, prefix="/api", dependencies=_SM)
+mount_backend_read_routers(app, _SM, _SM_OR_AGENT)  # services + roles routers, #23533
 app.include_router(nodes_router, prefix="/api", dependencies=_SM_OR_AGENT)
 app.include_router(nodes_execution_router, prefix="/api", dependencies=_SM)  # Issue #3406
 app.include_router(fleet_services_router, prefix="/api", dependencies=_SM)
@@ -620,7 +620,6 @@ app.include_router(tls_router, prefix="/api", dependencies=_SM)
 app.include_router(secrets_router, prefix="/api", dependencies=_SM)
 app.include_router(security_router, prefix="/api", dependencies=_SM)
 app.include_router(code_sync_router, prefix="/api", dependencies=_SM_OR_AGENT)
-app.include_router(roles_router, prefix="/api", dependencies=_SM_OR_AGENT)
 app.include_router(code_source_router, prefix="/api", dependencies=_SM)
 app.include_router(personality_proxy_router, prefix="/api", dependencies=_SM)  # Issue #1145
 app.include_router(voice_proxy_router, prefix="/api", dependencies=_SM)  # Voice proxy for personality voice assignment
@@ -646,6 +645,7 @@ app.include_router(api_keys_router, prefix="/api", dependencies=_SM)
 app.include_router(setup_wizard_router, prefix="/api", dependencies=_SM)
 # LLM Configuration (Issue #2371)
 app.include_router(llm_config_router, prefix="/api", dependencies=_SM)
+app.include_router(tts_worker_config_router, prefix="/api", dependencies=_SM)
 # Redis service lifecycle control (Issue #11340)
 app.include_router(redis_service_router, prefix="/api", dependencies=_SM)
 

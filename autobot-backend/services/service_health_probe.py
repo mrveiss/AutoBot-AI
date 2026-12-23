@@ -17,6 +17,7 @@ from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from utils.celery_schedules import SERVICE_HEALTH_PROBE_INTERVAL_SECONDS
 from utils.service_registry import get_service_registry
 
@@ -73,9 +74,4 @@ async def read_service_health_snapshot() -> Dict[str, Dict[str, Any]]:
     if redis_client is None:
         return {}
     raw = await redis_client.hgetall(SERVICE_HEALTH_SNAPSHOT_KEY)
-    return {_text(name): json.loads(_text(value)) for name, value in raw.items()}
-
-
-def _text(value: Any) -> str:
-    """A Redis reply as text, whether the client decodes responses or not."""
-    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
+    return {decode_redis_value(name): json.loads(decode_redis_value(value)) for name, value in raw.items()}

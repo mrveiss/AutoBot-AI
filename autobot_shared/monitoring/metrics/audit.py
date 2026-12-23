@@ -19,13 +19,14 @@ whole purpose is knowing what happened, silent loss is the worst failure mode it
 has.
 """
 
-from prometheus_client import Counter
+import logging
 
-from autobot_shared.logging_manager import get_logger
+from prometheus_client import Counter
 
 from .base import BaseMetricsRecorder
 
-logger = get_logger(__name__)
+# stdlib logger: get_logger reads config, which reaches backend monitoring and re-enters this package (#23026)
+logger = logging.getLogger(__name__)
 
 
 class AuditMetricsRecorder(BaseMetricsRecorder):

@@ -19,9 +19,10 @@ from fastapi import HTTPException
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from autobot_shared.async_compat import run_or_schedule
+from autobot_shared.backoff import exponential_backoff_delay
 from autobot_shared.client_disconnect import is_client_disconnect, log_client_disconnect, propagate_client_disconnect
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_constants import RetryConfig, exponential_backoff_delay
+from autobot_shared.ssot_constants import RetryConfig
 
 from .boundary_manager import get_error_boundary_manager
 from .hooks import get_cancel_scope_provider

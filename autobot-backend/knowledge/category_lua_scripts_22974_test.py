@@ -12,6 +12,7 @@ lupa) over the same scenarios as the fake, and both must return the same value a
 import fakeredis.aioredis as fakeredis_async
 import pytest
 
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge import category_quarantine as cq
 from testkit.read_path_fakes_16665 import SetRedis
 
@@ -53,13 +54,13 @@ SCENARIOS = [
 IDS = [s[0] for s in SCENARIOS]
 
 
-def _text(value):
-    return value.decode("utf-8") if isinstance(value, bytes) else str(value)
-
-
 def _fake_state(fake: SetRedis):
-    hashes = {k: {_text(f): _text(v) for f, v in row.items()} for k, row in fake.hashes.items() if row}
-    return hashes, {k: {_text(m) for m in v} for k, v in fake.sets.items() if v}
+    hashes = {
+        k: {decode_redis_value(f): decode_redis_value(v) for f, v in row.items()}
+        for k, row in fake.hashes.items()
+        if row
+    }
+    return hashes, {k: {decode_redis_value(m) for m in v} for k, v in fake.sets.items() if v}
 
 
 async def _real_state(real, hash_keys, set_keys):
@@ -67,12 +68,12 @@ async def _real_state(real, hash_keys, set_keys):
     for key in hash_keys:
         row = await real.hgetall(key)
         if row:
-            hashes[key] = {_text(f): _text(v) for f, v in row.items()}
+            hashes[key] = {decode_redis_value(f): decode_redis_value(v) for f, v in row.items()}
     sets = {}
     for key in set_keys:
         members = await real.smembers(key)
         if members:
-            sets[key] = {_text(m) for m in members}
+            sets[key] = {decode_redis_value(m) for m in members}
     return hashes, sets
 
 

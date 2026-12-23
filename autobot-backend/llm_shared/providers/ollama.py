@@ -13,7 +13,6 @@ import asyncio
 import os
 import time
 import traceback
-import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator, AsyncIterator
 
@@ -25,10 +24,10 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_chat_url
 from autobot_shared.ssot_config import get_ollama_url
 
-from ..models import LLMRequest, LLMResponse, LLMSettings, ToolCall
+from ..models import LLMRequest, LLMResponse, LLMSettings
 from ..streaming import StreamingManager
-from ..usage import ollama_usage
 from .message_formatting import openai_function_tool_schemas
+from .ollama_response import OllamaResponseMixin
 from .ollama_tools import model_supports_tools as _model_supports_tools
 
 logger = get_logger(__name__)
@@ -56,7 +55,7 @@ def _apply_chat_fields(data: dict, request: LLMRequest, model: str) -> None:
     data.update(chat_keep_alive_field(model))
 
 
-class OllamaRequestExecutor:
+class OllamaRequestExecutor(OllamaResponseMixin):
     """
     Ollama LLM Provider with streaming support and circuit breaker protection.
 
@@ -108,7 +107,7 @@ class OllamaRequestExecutor:
             "seed": 42,
             "temperature": request.temperature,  # Ollama /api/chat reads it from options only
             "top_k": self.settings.top_k,
-            "top_p": self.settings.top_p,
+            "top_p": self.settings.top_p if request.top_p is None else request.top_p,  # a supplied one wins (#23428)
             "repeat_penalty": self.settings.repeat_penalty,
             "num_ctx": self.settings.num_ctx,
         }
@@ -147,113 +146,6 @@ class OllamaRequestExecutor:
             if request.tool_choice:
                 data["tool_choice"] = request.tool_choice
         return data
-
-    def extract_content(self, response: dict) -> str:
-        """
-        Safely extract content from Ollama response.
-
-        Args:
-            response: Response dictionary from Ollama
-
-        Returns:
-            Extracted content string
-        """
-        if "message" in response and isinstance(response["message"], dict):
-            return response["message"].get("content", "")
-        elif "response" in response:  # Alternative Ollama format
-            return response.get("response", "")
-        else:
-            logger.warning("Unexpected response structure: %s", response)
-            return str(response)
-
-    def extract_tool_calls(self, response: dict) -> list[ToolCall]:
-        """
-        Extract tool calls from Ollama response message.
-
-        Args:
-            response: Response dictionary from Ollama
-
-        Returns:
-            List of ToolCall objects, empty if none present
-        """
-        msg = response.get("message", {})
-        raw_calls = msg.get("tool_calls") if isinstance(msg, dict) else None
-        if not raw_calls:
-            return []
-        result = []
-        for tc in raw_calls:
-            fn = tc.get("function", {}) if isinstance(tc, dict) else {}
-            result.append(
-                ToolCall(
-                    id=tc.get("id") or str(uuid.uuid4()),
-                    name=fn.get("name", ""),
-                    arguments=fn.get("arguments", {}),
-                )
-            )
-        return result
-
-    def build_response(
-        self,
-        content: str,
-        response: dict,
-        model: str,
-        processing_time: float,
-        request_id: str,
-        fallback_used: bool = False,
-        tool_calls: list[ToolCall] | None = None,
-        error: str | None = None,
-    ) -> LLMResponse:
-        """
-        Build LLMResponse from extracted content.
-
-        Args:
-            content: Extracted content string
-            response: Original response dictionary
-            model: Model name
-            processing_time: Time taken to process
-            request_id: Request identifier
-            fallback_used: Whether fallback was used
-            tool_calls: Optional list of ToolCall objects
-            error: Failure the caller must see instead of the content (#23416)
-
-        Returns:
-            LLMResponse object
-        """
-        return LLMResponse(
-            content=content,
-            model=response.get("model", model),
-            provider="ollama",
-            processing_time=processing_time,
-            request_id=request_id,
-            metadata=response.get("stats", {}),
-            usage=response.get("usage") or ollama_usage(response) or {},  # #22123: a non-streamed body's own counts
-            fallback_used=fallback_used,
-            tool_calls=tool_calls,
-            error=error,
-            # Issue #14211: populated by _process_stream_response for streamed
-            # replies so the TTFT Prometheus histogram receives real samples.
-            time_to_first_token_seconds=response.get("time_to_first_token_seconds"),
-        )
-
-    def build_error_response(self, model: str, error: Exception) -> dict:
-        """
-        Build error response dict for streaming failures.
-
-        Args:
-            model: Model name
-            error: Exception that occurred
-
-        Returns:
-            Error response dictionary
-        """
-        return {
-            "message": {
-                "role": "assistant",
-                "content": f"Streaming error occurred: {str(error)}",
-            },
-            "model": model,
-            "error": str(error),
-        }
 
     def _build_span_attributes(self, model: str, use_streaming: bool, request: LLMRequest) -> dict:
         """
@@ -539,7 +431,9 @@ class OllamaRequestExecutor:
         url = ollama_chat_url(self.ollama_host or self.get_host_from_env())  # the provider's base_url wins (#23416)
         headers = {"Content-Type": "application/json"}
 
-        model = request.model_name or self.settings.default_model
+        model = request.model_name
+        if not model:  # resolved by OllamaProvider._model_for, the one resolver (#23502)
+            raise ValueError("OllamaRequestExecutor needs a resolved model_name on the request")
         use_streaming = self.streaming_manager.should_use_streaming(model)
         # Streaming discards tool_call chunks; force non-streaming when tools active
         if request.tools and _model_supports_tools(model):

@@ -18,7 +18,7 @@
 #   | scanner   | backlog measured        | decision                            |
 #   |-----------|-------------------------|-------------------------------------|
 #   | bandit    | 0 findings, all severities, against `.bandit` over the three
-#   |           | scanned trees           | GATES at `any`, no allowance        |
+#   |           | scanned trees           | GATES at `any`; runs in _gate-code-quality.yml (#23520) |
 #   | pip-audit | 8 advisories: 4 in chromadb==1.5.9 (run 32834864623), 4 in orjson==3.13.0 (#23048)
 #   |           |                         | GATES at `any`, 8 named allowances  |
 #   | npm audit | scans EVERY workspace with a lockfile (#16131). Blocking
@@ -126,21 +126,24 @@ jobs:
     # runs at `any` — filtering by a severity the tool never emits would pass
     # everything through while looking like a threshold.
     #
-    # MEASURED BACKLOG: 8 advisories — 4 in `chromadb==1.5.9` (below) and 4 in `orjson==3.13.0` (#23048).
-    # (PYSEC-2026-311, CVE-2026-45830, CVE-2026-45831, CVE-2026-45833). They are
-    # named individually below rather than absorbed by a count, so a NINTH
+    # MEASURED BACKLOG: 8 advisories — 4 in `chromadb==1.5.9` and 4 in `orjson==3.13.0` (#23048).
+    # (PYSEC-2026-311, CVE-2026-45830, CVE-2026-45831, CVE-2026-45833; PYSEC-2026-4403..4406).
+    # They are named individually below rather than absorbed by a count, so a NINTH
     # advisory — or a different advisory in a different package — turns this step
     # red on the run it appears. An allowance the scanner has stopped reporting
-    # also fails, so this list must shrink as the fix lands. Bumping chromadb is
-    # tracked as #15052: it is a core RAG dependency and the bump needs its own
-    # verification, not a line in a CI-wiring change.
+    # also fails, so this list must shrink as the fix lands.
+    #
+    # THESE EIGHT ARE TRACKED DEBT UNTIL #23595 REPLACES CHROMADB; NEVER AN APPROVAL.
+    # chromadb 1.5.9 is the latest release and has no fixed version (#15052, a sub-issue of
+    # #23595). orjson's four advisories affect every release through 3.13.0, and chromadb
+    # hard-requires orjson, so it stays installed until chromadb leaves (#23048, also a
+    # sub-issue of #23595). langsmith and langgraph-sdk no longer pull it in themselves.
+    #
+    # #23520 — fixed rather than allowed: pillow CVE-2026-137940 (requirements pin the upstream fix
+    # commit until the 13.1.0 release, #23594; unaudited by pip-audit until #23596 lands) and the lupa test dependency (left out of the
+    # audited environment, requirements-ci/utilities.txt).
     #
     # #15520 — the PYSEC-2026-3740 (nltk) allowance is retired: nltk 3.10.4 is no longer reported.
-    #
-    # #23048 — four orjson==3.13.0 advisories (PYSEC-2026-4403, -4404, -4405, -4406, published
-    # 2026-12-10) affect every release through 3.13.0 and no fixed release exists. AutoBot imports no
-    # orjson; langsmith pulls it in (requirements-ci/langchain.txt). Owner decision 2026-12-11:
-    # allowed by name until upstream ships a fix, then bumped and these four lines removed.
     - name: Python Dependency Audit
       run: |
         set -euo pipefail
@@ -220,10 +223,37 @@ jobs:
         cd autobot-frontend
         npm ci
 
-    # GATES at high/critical (#13543). Backlog measured at 0 advisories across
-    # every severity over 1191 dependencies when #13400 armed the same lockfile
-    # in frontend-test.yml. The duplication with that job is deliberate: this
-    # workflow also runs on a daily `schedule`, where frontend-test.yml does not.
+    # GATES at high/critical for autobot-frontend (#13400, #16337, #23520). This is the ONE npm audit of that
+    # lockfile: the `security-scan` job of _gate-frontend-test.yml ran the same audit a second time and is gone.
+    # What it carried lives here: npm_audit_gate.py makes ONE audit call, retried while npm's service is
+    # unavailable, on npm 11 (npm 7-10 fall back to the retiring `audits/quick` endpoint), and ends in
+    # passed / advisories found / could not check (a gate that did not look must not pass). Backlog measured at 0
+    # advisories across 1191 dependencies when #13400 armed it.
+    # Do NOT make this step non-blocking to clear a red build: a real advisory reached package-lock.json, so bump
+    # the dependency (dependabot raises those PRs).
+    - name: Frontend Dependency Audit (retrying npm 11 gate)
+      if: ${{ !cancelled() }}
+      working-directory: autobot-frontend
+      env:
+        NPM_AUDIT_NPM_VERSION: '11.19.1'
+        NPM_AUDIT_MAX_ATTEMPTS: '3'
+        NPM_AUDIT_RETRY_DELAY_SECONDS: '15'
+      run: |
+        python3 ../pipeline-scripts/npm_audit_gate.py \
+          --npm "npx --yes npm@${NPM_AUDIT_NPM_VERSION}" \
+          --report npm-audit.json
+
+    # Stays non-blocking by design (#13400): auditjs queries a third-party network service (OSS Index) whose
+    # availability is outside this repo's control, and its data duplicates the npm advisory feed gated above. It is
+    # kept for the extra signal in the log, not as a second gate; an outage here must never red out the check.
+    - name: Frontend vulnerability scan (auditjs, report only — does not gate)
+      if: ${{ !cancelled() }}
+      working-directory: autobot-frontend
+      run: |
+        npx auditjs ossi || true
+
+    # Every OTHER workspace, plus the severity-table summary for all of them. GATES at high/critical for
+    # libs/autobot-ui; reporting for the untriaged rest.
     - name: Node.js Dependency Audit
       # #13543: `!cancelled()` so an earlier scanner's GATE failing does not skip
       # this one. Before the gates existed no scanner could fail, so ordering was
@@ -251,6 +281,8 @@ jobs:
         # drop out of the audit with no error (#16190).
         while IFS= read -r -d '' lock; do
           ws="$(dirname "$lock")"
+          # autobot-frontend's report is written by the retrying gate step above (#23520).
+          [ "$ws" = "autobot-frontend" ] && continue
           ( cd "$ws" && npm audit --audit-level=moderate --json > npm-audit.json ) || true
         done < <(git ls-files -z '*package-lock.json' | grep -zv node_modules)
         # NO ALLOWANCES, AND THAT IS THE LIST DOING ITS JOB (#16089).
@@ -274,7 +306,7 @@ jobs:
         # fix (checked against the registry, not the advisory range -- a fix at a
         # major version behind a third party's dependency range is still a fix),
         # and it does not ship. Anything else is a bump.
-        # BLOCKING for autobot-frontend, REPORTING for the rest (#16131 AC5).
+        # BLOCKING for autobot-frontend (the gate step above) and libs/autobot-ui, REPORTING for the rest (#16131 AC5).
         # Widening the scan and a backlog of untriaged findings in one change
         # lands as a wall of failures nobody can action, and the usual response
         # to that is to switch the gate off. So the widening lands first and each
@@ -282,12 +314,6 @@ jobs:
         # repo_tests/npm_audit_covers_its_workspaces_test.py:UNTRIAGED and may
         # only shrink -- a test fails if it goes stale, so it cannot quietly
         # become a second permanent scope.
-        python3 pipeline-scripts/security_scan_gate.py \
-          --format npm-audit \
-          --report autobot-frontend/npm-audit.json \
-          --title "Frontend dependency audit (npm audit)" \
-          --fail-on high
-
         # The shared UI kit is blocking too (#18890): clean under its overrides.
         python3 pipeline-scripts/security_scan_gate.py \
           --format npm-audit \
@@ -297,10 +323,9 @@ jobs:
 
         while IFS= read -r -d '' lock; do
           ws="$(dirname "$lock")"
-          [ "$ws" = "autobot-frontend" ] && continue
           [ "$ws" = "libs/autobot-ui" ] && continue
           [ -f "$ws/npm-audit.json" ] || continue
-          echo "::group::npm audit — $ws (reporting only, not yet triaged)"
+          echo "::group::npm audit — $ws (summary; blocking only where gated above)"
           # `if !` rather than `|| true`: the gate is BLOCKED from being neutralised
           # by a shell `||` (security_scan_gate_test), and rightly so. But
           # `--fail-on never` does NOT make this call safe on its own -- read_report
@@ -353,31 +378,11 @@ jobs:
     - name: Install SAST tools
       run: |
         python -m pip install --upgrade pip
-        python -m pip install bandit semgrep flake8 pylint
+        python -m pip install semgrep flake8 pylint
 
-    # GATES (#13543). Backlog measured at 0 findings at every severity, running
-    # `bandit -c .bandit -r autobot-backend/ autobot-slm-backend/ autobot_shared/`
-    # — immediately before the gate was armed, so arming it broke no open pull
-    # request and needed no triage campaign. Widened to include
-    # autobot-npu-worker/ (#17087): that tree shipped 3 unpinned
-    # `from_pretrained()` call sites invisible to this gate until now, found
-    # only by a manual local `bandit -r autobot-npu-worker/` run.
-    #
-    # A new finding here is a real one. Fix it, or suppress it at the call site
-    # with a specific-ID `# nosec` and a stated reason, which is the convention
-    # `.bandit` already documents. Do not re-add `|| true`.
-    - name: Bandit Security Linter
-      run: |
-        set -euo pipefail
-        # `|| true` on the SCANNER only — bandit exits non-zero when it finds
-        # anything, and the gate below is what turns that into a verdict.
-        python3 -m bandit -c .bandit -r autobot-backend/ autobot-slm-backend/ autobot_shared/ autobot-npu-worker/ -f json -o bandit-report.json || true
-        python3 pipeline-scripts/security_scan_gate.py \
-          --format bandit \
-          --report bandit-report.json \
-          --title "Static analysis (bandit)" \
-          --fail-on any
-
+    # #23520: bandit no longer runs here. Its one home is `_gate-code-quality.yml` ("Security check with bandit"),
+    # which carries this step's gate (`security_scan_gate.py --format bandit --fail-on any`), report and summary.
+    # Do not re-add `|| true` on a gate line wherever it lives (#13543).
     - name: Semgrep SAST Scan
       # #13543: `!cancelled()` so an earlier scanner's GATE failing does not skip
       # this one. Before the gates existed no scanner could fail, so ordering was
@@ -446,7 +451,6 @@ jobs:
       with:
         name: sast-security-reports
         path: |
-          bandit-report.json
           semgrep-report.json
           semgrep.sarif
           flake8-report.txt
@@ -653,7 +657,7 @@ jobs:
         if [ -d "sast-security-reports" ]; then
           {
             echo "## Static Analysis Security Testing"
-            echo "- Bandit security linting completed"
+            echo "- Bandit security linting: see the code quality gate (#23520)"
             echo "- Semgrep security analysis completed"
             echo ""
           } >> security-summary.md

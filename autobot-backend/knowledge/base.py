@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 from autobot_shared.error_boundaries import error_boundary, get_error_boundary_manager
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_management.types import DATABASE_MAPPING
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config as ssot_config
 from config.manager import get_config_manager
 from knowledge.backends import BaseCollection, get_async_default_client, get_default_client
@@ -56,8 +57,7 @@ def _extract_embedding_model_from_metadata(
         return None
 
     try:
-        if isinstance(metadata_json, bytes):
-            metadata_json = metadata_json.decode("utf-8")
+        metadata_json = decode_redis_value(metadata_json)
         metadata = json.loads(metadata_json)
         return metadata.get("embedding_model")
     except (json.JSONDecodeError, TypeError, UnicodeDecodeError):
@@ -569,9 +569,7 @@ class KnowledgeBaseCore:
             return []
 
         try:
-            keys = []
-            for key in self.redis_client.scan_iter(match=pattern):
-                keys.append(key.decode("utf-8") if isinstance(key, bytes) else str(key))
+            keys = [decode_redis_value(key) for key in self.redis_client.scan_iter(match=pattern)]
             return fact_keys_only(keys) if pattern == FACT_KEY_PATTERN else keys
         except Exception as e:
             logger.error("Error scanning Redis keys: %s", e)

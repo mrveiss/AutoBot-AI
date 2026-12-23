@@ -12,14 +12,13 @@ subprocess/service calls — no real deploys.
 
 import ast
 import asyncio
-import importlib.util
 import inspect
-import sys
 from unittest.mock import MagicMock
 
 import pytest
 from repo_tests._paths import repo_root
 
+from autobot_shared.testkit.module_loader import load_module_from_path
 from tools.lint import _parse_cache as parse_cache
 
 REPO_ROOT = repo_root()
@@ -56,33 +55,12 @@ def test_no_undefined_self_references() -> None:
     assert not missing, f"Undefined self.<name> references: {missing}"
 
 
-def _load_module():
-    """Load the deploy script as a module (it is standalone by design, #11761)."""
-    pytest.importorskip("aiohttp")
-    pytest.importorskip("yaml")
-
-    spec = importlib.util.spec_from_file_location("zero_downtime_deploy_under_test", SCRIPT_PATH)
-    module = importlib.util.module_from_spec(spec)
-    # The ``sys.modules`` entry exists only so ``exec_module`` can resolve the
-    # script's self-references; it is removed again immediately (#15076). Leaving
-    # it installed trips the session-finish leak guard (#13361), which fails the
-    # run *after* every test passes -- a failure with no failing test in the log.
-    previous = sys.modules.get(spec.name)
-    sys.modules[spec.name] = module
-    try:
-        spec.loader.exec_module(module)
-        return module
-    finally:
-        if previous is None:
-            sys.modules.pop(spec.name, None)
-        else:
-            sys.modules[spec.name] = previous
-
-
 @pytest.fixture()
 def deployer(tmp_path, monkeypatch):
     """ZeroDowntimeDeployer with a mocked BackupManager and tmp deployment dir."""
-    module = _load_module()
+    pytest.importorskip("aiohttp")
+    pytest.importorskip("yaml")
+    module = load_module_from_path("zero_downtime_deploy_under_test", SCRIPT_PATH, transient=True)
     monkeypatch.setattr(module, "BackupManager", MagicMock())
     instance = module.ZeroDowntimeDeployer(deployment_dir=str(tmp_path / "deployments"))
     return module, instance

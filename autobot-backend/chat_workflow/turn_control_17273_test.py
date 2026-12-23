@@ -188,7 +188,7 @@ async def test_the_llm_request_carries_a_bounded_total_timeout(monkeypatch):
     response.__aexit__ = AsyncMock(return_value=False)
 
     class _Http:
-        async def post(self, _url, json, timeout):  # noqa: A002
+        async def post(self, _url, json, timeout, guard_egress=None):  # noqa: A002
             seen["timeout"] = timeout
             return response
 
@@ -196,7 +196,6 @@ async def test_the_llm_request_carries_a_bounded_total_timeout(monkeypatch):
             return None
 
     monkeypatch.setattr(turn_control, "CHAT_LLM_CALL_TIMEOUT_SECONDS", 123.0)
-    monkeypatch.setattr("chat_workflow.manager.CHAT_LLM_CALL_TIMEOUT_SECONDS", 123.0)
     async for _ in mgr._process_single_llm_iteration(_Http(), "http://llm", "m", "p", "t", False, [], 1):
         pass
 

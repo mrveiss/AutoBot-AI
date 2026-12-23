@@ -19,6 +19,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.runtime_data_paths import chromadb_data_dir
 from autobot_shared.ssot_config import config
+from utils.chroma_paging import gather_pages
 from utils.file_categorization import FILE_CATEGORY_CODE
 
 from .index_fence import IndexLeaseLost, ensure_lease, fenced_delete, fenced_set, fenced_write
@@ -272,10 +273,7 @@ async def _delete_source_documents(collection, task_id: str, source_id: str):
         # #6695: collection is an AsyncChromaDBCollection — its .get/.delete are
         # async def and must be awaited directly. Wrapping in asyncio.to_thread
         # produced an unawaited coroutine, silently masking source-doc deletion.
-        existing = await collection.get(
-            where={"source_id": source_id},
-            include=[],
-        )
+        existing = await gather_pages(collection.get, where={"source_id": source_id}, include=[])
         if existing and existing.get("ids"):
             ids_to_delete = existing["ids"]
             batch_size = 5000

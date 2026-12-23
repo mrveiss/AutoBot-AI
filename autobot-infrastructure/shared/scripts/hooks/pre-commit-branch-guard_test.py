@@ -26,6 +26,7 @@ from pathlib import Path
 from autobot_shared.isolated_git import git, isolated_git_env, make_repo
 
 HOOK_PATH = Path(__file__).resolve().parent / "pre-commit-branch-guard"
+RECORD_HOOK_PATH = Path(__file__).resolve().parent / "pre-commit-record-branch"
 
 
 def _test_git_env() -> dict[str, str]:
@@ -53,6 +54,12 @@ def _init_repo(tmp_path: Path, branch: str = "feature") -> Path:
 
 
 def _write_record(repo: Path, branch: str) -> None:
+    """A record scoped as the real record hook scopes it (#23128), naming `branch`.
+
+    The hook runs from this process, as the guard does in these tests, so both compute the
+    same commit scope and the record is trusted. The branch line is then overwritten.
+    """
+    subprocess.run(["bash", str(RECORD_HOOK_PATH)], cwd=repo, check=True, capture_output=True, env=_test_git_env())
     (repo / ".git" / ".autobot-pre-commit-branch").write_text(branch, encoding="utf-8")
 
 
@@ -139,3 +146,50 @@ class TestFailsClosedWhenGitCannotAnswer:
 
         result = subprocess.run(["bash", str(HOOK_PATH)], cwd=repo, capture_output=True, text=True, env=env)
         assert result.returncode != 0, "a `git branch --show-current` failure was indistinguishable from 'no mismatch'"
+
+
+def _install_hook(repo: Path, name: str, body: str) -> None:
+    hook = repo / ".git" / "hooks" / name
+    hook.write_text("#!/bin/bash\nset -e\n" + body, encoding="utf-8")
+    hook.chmod(0o755)
+
+
+def _commit(repo: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        env=_test_git_env(),
+    )
+
+
+class TestRecordIsScopedToTheCommitThatWroteIt:
+    """#23128: a self-hosted runner reuses one `.git` across jobs, so a record written by an
+    earlier job's `pre-commit run` (no commit to consume it) outlived that job and the next
+    commit was judged against the earlier job's branch."""
+
+    def test_a_record_from_an_earlier_job_does_not_block_the_next_commit(self, tmp_path: Path) -> None:
+        repo = _init_repo(tmp_path, branch="stack-job-a")
+        _git(repo, "checkout", "-q", "-b", "job-b")
+        _write_record(repo, "stack-job-a")  # job A's leftover, written outside any commit
+        _install_hook(repo, "prepare-commit-msg", f'bash "{HOOK_PATH}"\n')
+        result = _commit(repo)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not (repo / ".git" / ".autobot-pre-commit-branch").exists(), "the stale record was left behind"
+
+    def test_a_record_written_by_the_same_commit_still_catches_a_branch_switch(self, tmp_path: Path) -> None:
+        repo = _init_repo(tmp_path, branch="feature")
+        _git(repo, "branch", "other")
+        _install_hook(repo, "pre-commit", f'bash "{RECORD_HOOK_PATH}"\ngit symbolic-ref HEAD refs/heads/other\n')
+        _install_hook(repo, "prepare-commit-msg", f'bash "{HOOK_PATH}"\n')
+        result = _commit(repo)
+        assert result.returncode != 0, "a silent branch switch inside the commit was not caught"
+        assert "COMMIT ABORTED" in result.stdout + result.stderr  # git sends hook stdout to stderr
+
+    def test_a_record_without_a_scope_is_not_trusted(self, tmp_path: Path) -> None:
+        repo = _init_repo(tmp_path, branch="feature")
+        (repo / ".git" / ".autobot-pre-commit-branch").write_text("main", encoding="utf-8")
+        result = subprocess.run(["bash", str(HOOK_PATH)], cwd=repo, capture_output=True, text=True, env=_test_git_env())
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert not (repo / ".git" / ".autobot-pre-commit-branch").exists()

@@ -53,9 +53,9 @@
     "js-yaml": "4.3.2",
     "brace-expansion@5": ">=5.0.12",
     "undici": ">=8.12.2",
-    "minimatch@<10": {
-      "brace-expansion": "2.1.4"
-    },
+    "domutils": ">=4.1.0",
+    "glob": "^14.0.6",
+    "minimatch@10": "^11.0.8",
     "openapi-typescript": {
       "typescript": "$typescript"
     }
