@@ -7,7 +7,8 @@
 Pins: the venv cache keys hash the setup action and the host cache script beside the requirements; every host publish
 step is gated on the caller's `trusted` input; the one expression that sets it for ci.yml never admits a
 `pull_request` event and admits a pull request dispatch only from the same repository; and the script header states
-that boundary. Each guard asserts its population is non-empty before it asserts anything about it.
+that boundary. Every caller that can land on the pool passes that verdict or is listed with its reason, so a new one
+cannot silently build outside the build lock (#23660). Each guard asserts its population is non-empty first.
 """
 
 from __future__ import annotations
@@ -126,11 +127,90 @@ _ROUTE_TRUST = {
 }
 
 
+#: #23660: the `changes` job's verdict, for a job routed by `changes.outputs.runner`.
+_VERDICT = "${{ needs.changes.outputs.trusted == 'true' }}"
+_INPUT = "${{ inputs.trusted }}"
+#: The reusable gates ci.yml hands that verdict to, by file and job.
+_GATES = {
+    "_gate-api-wiring.yml": "audit",
+    "_gate-generated-types.yml": "verify-types-run",
+    "_gate-startup-import-smoke.yml": "import-smoke",
+    "_python-frontend-guards.yml": "frontend-guards",
+}
+
+
 def test_every_caller_passes_the_same_trust_expression_and_nothing_else() -> None:
     passed = _trust_passed_to_the_action()
     assert passed, "the population (callers passing `trusted`) must not read as empty"
-    assert _ROUTE_TRUST <= set(passed)
-    assert [p for p in passed if p not in _ROUTE_TRUST] == []
+    allowed = _ROUTE_TRUST | {(name, job, _INPUT) for name, job in _GATES.items()}
+    assert set(passed) == allowed | {("ci.yml", "deployment-check", _VERDICT)}
+
+
+def test_each_reusable_gate_gets_the_changes_verdict_from_its_ci_call() -> None:
+    jobs = yaml.safe_load(_CI.read_text(encoding="utf-8"))["jobs"].values()
+    calls = [(str(j["uses"]).rsplit("/", 1)[-1], (j.get("with") or {}).get("trusted")) for j in jobs if "uses" in j]
+    assert sorted(c for c in calls if c[0] in _GATES) == sorted((name, _VERDICT) for name in _GATES)
+
+
+#: Composite actions that call setup-python-suite with no `trusted`; their users count as callers.
+_WRAPPERS = ("generated-types-autofix",)
+_OWN_ROUTING = (
+    "not under ci.yml's `changes` gate: ci.yml dispatches it with GITHUB_TOKEN, which its own #22910 expression "
+    "runs hosted; a run by hand, schedule or push can take the pool, and waits for a build but never publishes"
+)
+#: Pool-capable callers that stay outside the publish path, each with why.
+_UNLOCKED_BY_DESIGN = {
+    ("_gate-security.yml", "dependency-security"): "the audit venv: its own kind and key, one caller per run",
+    ("auto-fix-generated-types.yml", "autofix-types"): "runs after run-generated-types, whose setup publishes first",
+    ("company-os-contract.yml", "company-os-e2e"): _OWN_ROUTING,
+    ("company-os-contract.yml", "company-os-wiring-audit"): _OWN_ROUTING,
+    ("dispatch-generated-types.yml", "autofix-types"): _OWN_ROUTING,
+    ("import-hermeticity-sweep.yml", "sweep"): _OWN_ROUTING,
+    ("llm-optimization-real-torch.yml", "real-torch"): _OWN_ROUTING,
+    ("repin-reach-floors.yml", "repin"): _OWN_ROUTING,
+    ("trajectory-eval.yml", "trajectory-eval"): _OWN_ROUTING,
+}
+
+
+def _builds_unlocked(job: dict, step: dict) -> bool:
+    """A step that sets up the suite venv on a runner that is not a literal hosted one, with no `trusted`."""
+    if not str(step.get("uses", "")).endswith(("setup-python-suite", *_WRAPPERS)):
+        return False
+    return not str(job.get("runs-on", "")).startswith("ubuntu-") and "trusted" not in (step.get("with") or {})
+
+
+@pytest.mark.parametrize(
+    ("runs_on", "uses", "inputs", "unlocked"),
+    [
+        ("${{ fromJSON(inputs.runner) }}", "./.github/actions/setup-python-suite", {}, True),
+        ("${{ fromJSON(inputs.runner) }}", "./.github/actions/generated-types-autofix", {}, True),
+        ("${{ fromJSON(inputs.runner) }}", "./.github/actions/setup-python-suite", {"trusted": _INPUT}, False),
+        ("ubuntu-latest", "./.github/actions/setup-python-suite", {}, False),
+        ("${{ fromJSON(inputs.runner) }}", "actions/checkout@v7", {}, False),
+    ],
+    ids=["pool-no-trust", "pool-wrapper", "pool-trusted", "hosted", "other-step"],
+)
+def test_the_unlocked_caller_detector(runs_on: str, uses: str, inputs: dict, unlocked: bool) -> None:
+    assert _builds_unlocked({"runs-on": runs_on}, {"uses": uses, "with": inputs}) is unlocked
+
+
+def test_every_pool_capable_caller_passes_trusted_or_is_listed() -> None:
+    found = set()
+    for path in sorted(_ROOT.glob(".github/workflows/*.yml")):
+        for name, job in ((yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}).items():
+            if any(_builds_unlocked(job, step) for step in job.get("steps") or []):
+                found.add((path.name, name))
+    assert found == set(_UNLOCKED_BY_DESIGN), "pass `trusted`, or list the job with its reason (drop a stale entry)"
+
+
+def test_no_unlisted_composite_action_wraps_the_suite_setup() -> None:
+    wrappers = [
+        path.parent.name
+        for path in sorted(_ROOT.glob(".github/actions/*/action.yml"))
+        for step in yaml.safe_load(path.read_text(encoding="utf-8"))["runs"].get("steps") or []
+        if str(step.get("uses", "")).endswith("setup-python-suite")
+    ]
+    assert wrappers == list(_WRAPPERS)
 
 
 def test_the_script_header_states_the_publish_boundary_the_action_enforces() -> None:

@@ -16,10 +16,11 @@
 # Layout under $CI_HOST_CACHE_ROOT/venvs/KIND: KEY is a symlink to KEY.d-<build id>, the venv itself.
 # A venv records absolute paths (console-script shebangs), so it is built at its final path and never
 # moved; publishing renames a new symlink onto KEY, so a reader sees either no venv or a sealed one,
-# never a partial build. One build per key per host (#23660): a miss by a job that will publish
-# (CI_HOST_CACHE_PUBLISH=true) holds KEY.build.lock until publish, and other misses on KEY wait for it, at
-# most CI_HOST_CACHE_BUILD_WAIT_S. A job that waited that long builds anyway; the first to publish wins
-# under the per-KIND lock, and the loser keeps its own copy for its job, removed later as unpublished.
+# never a partial build. Build lock (#23660): a miss by a job that will publish (CI_HOST_CACHE_PUBLISH=true) holds
+# KEY.build.lock until publish, and other misses on KEY wait for it, at most CI_HOST_CACHE_BUILD_WAIT_S, so publishing
+# jobs build a key once per host. A job that will not publish and finds no build running builds unlocked; so does one
+# that waited that long. repo_tests/ci_venv_cache_trust_boundary_test.py lists the pool callers that do not publish.
+# The first to publish wins under the per-KIND lock; a loser keeps its own copy for its job, removed as unpublished.
 # KEY.used is touched on every use. Eviction keeps the CI_HOST_CACHE_KEEP most recently used keys and
 # never drops one used within CI_HOST_CACHE_MIN_AGE_S, so a job still running on an older key keeps it.
 #
@@ -29,7 +30,7 @@
 # compares in one find, and a full content record (sha256 per file, link targets) kept as the audit trail. A venv whose
 # metadata no longer matches, or whose link target is not a complete sealed venv, is a miss and the link is dropped.
 # A same-size, same-mtime content edit by a same-uid trusted job is not caught at lookup, by design.
-# The setup action publishes only when its caller passes trusted=true (its ci.yml route entry, #23081): a
+# The setup action publishes only when its caller passes trusted=true (a ci.yml `changes` verdict, #23081): a
 # push to main, a merge_group run or a same-repo workflow_dispatch of a pull request branch; never a pull_request
 # event, never a fork (#22944). The key also hashes this script and the setup action, so a branch that changes how a
 # venv is built seals it under its own key, not the one main restores.
