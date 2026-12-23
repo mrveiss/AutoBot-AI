@@ -266,10 +266,10 @@ def test_two_dispatches_on_one_stack_ref_of_the_real_ci_workflow_still_supersede
     """#23061 review: ci.yml holds the ref group for a stack dispatch (empty pr_number), so its runs still group."""
     paths = sup.concurrency_workflow_paths(str(repo_root() / ".github" / "workflows"))
     ci = next(p for p in paths if p.endswith("/ci.yml"))
-    title = "stack stack/1700 @ " + "a" * 40
-    older = _run(1, 60, event="workflow_dispatch", head_branch="stack/1700", display_title=title, path=ci)
-    newer = _run(2, 30, event="workflow_dispatch", head_branch="stack/1700", display_title=title, path=ci)
-    assert [r["run_number"] for r in _select(sup, [older, newer], paths)] == [1]
+    for title in ("stack stack/1700 @ " + "a" * 40, "stack stack/1700: PRs 1 2"):  # both run-name forms (#23643)
+        older = _run(1, 60, event="workflow_dispatch", head_branch="stack/1700", display_title=title, path=ci)
+        newer = _run(2, 30, event="workflow_dispatch", head_branch="stack/1700", display_title=title, path=ci)
+        assert [r["run_number"] for r in _select(sup, [older, newer], paths)] == [1]
 
 
 def test_a_dispatch_for_a_pull_request_groups_by_its_number_not_its_ref(sup):

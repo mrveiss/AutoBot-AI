@@ -10,11 +10,13 @@ so a red nightly on main is a selector miss or a broken main. Stack builds will 
 tool's refusal (dev-skills#349) lands.
 
 The body carries the scheduled-failure sweep's markers (``scheduled_failure_issues.py``): the sweep then reports on
-this issue instead of opening a second one, and does not repeat a run already recorded here.
+this issue instead of opening a second one, and does not repeat a run already recorded here. Where the sweep opened
+its own tracker first, the report goes there and that tracker gets the ``ci-nightly-red`` label.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -23,7 +25,13 @@ from pathlib import Path
 from typing import Callable, List, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from scheduled_failure_issues import MILESTONE_TITLE, RUN_MARKER, TRACKS_MARKER  # noqa: E402
+from scheduled_failure_issues import (  # noqa: E402
+    ISSUE_LABELS,
+    MILESTONE_TITLE,
+    RUN_MARKER,
+    TRACKS_MARKER,
+    marker_file,
+)
 from targeted_tests import pytest_failures  # noqa: E402
 
 from autobot_shared.env_utils import env_str  # noqa: E402
@@ -102,6 +110,16 @@ def attach_to_parent(run: Gh, repo: str, url: str) -> None:
         sys.stdout.write(f"::warning::not attached under #{PARENT_ISSUE}: exit {error.returncode}\n")
 
 
+def sweep_tracker(run: Gh, repo: str) -> str:
+    """The number of the sweep's own open issue for the nightly (the lowest, as the sweep picks), else ``""``."""
+    path = f"repos/{repo}/issues?state=open&labels={','.join(ISSUE_LABELS)}&per_page=100"
+    query = ".[] | select(.pull_request == null) | {number, body} | tojson"
+    listing = run(["api", "--paginate", path, "--jq", query])
+    issues = [json.loads(line) for line in listing.split("\n") if line]
+    own = [issue["number"] for issue in issues if marker_file(issue["body"]) == WORKFLOW_FILE]
+    return str(min(own)) if own else ""
+
+
 def publish(run: Gh, repo: str, report: str) -> str:
     """Comment on the open issue, or open it; returns what was done."""
     find = ["issue", "list", "--label", LABEL, "--state", "open", "--json", "number", "--jq", ".[0].number // empty"]
@@ -110,6 +128,11 @@ def publish(run: Gh, repo: str, report: str) -> str:
         run(["issue", "comment", number, "--body", report])
         return f"commented on #{number}"
     run(["label", "create", LABEL, "--force", "--color", "B60205", "--description", "Nightly full suite red on main"])
+    number = sweep_tracker(run, repo)
+    if number:
+        run(["issue", "comment", number, "--body", report])
+        run(["issue", "edit", number, "--add-label", LABEL])
+        return f"commented on the sweep's tracker #{number}"
     create = ["issue", "create", "--title", TITLE, "--body", issue_body(report), "--milestone", MILESTONE_TITLE]
     url = run([*create, "--label", f"{LABEL},bug,ci,{PHASE_LABEL}"]).strip()
     attach_to_parent(run, repo, url)

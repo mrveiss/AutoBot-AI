@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from autobot_shared.isolated_git import git, isolated_git_env, make_repo
+
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 VERDICT = ROOT / ".github" / "actions" / "gate-verdict" / "verdict.sh"
@@ -114,14 +116,13 @@ def _ratchet_steps() -> list:
 def test_a_nightly_ratchets_against_the_parent_of_the_tested_commit(tmp_path: Path, index: int) -> None:
     """A hand-dispatched nightly has no base input, and ``base_commit`` refuses HEAD^1 on a dispatch."""
     assert len(_ratchet_steps()) == 2
-    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null"]
-    subprocess.run([*git, "init", "-q"], check=True)
+    make_repo(tmp_path)  # isolated config: a developer's commit signing or hooks never reach the fixture
     for message in ("one", "two"):
-        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", message], check=True)
-    subprocess.run([*git, "remote", "add", "origin", str(tmp_path)], check=True)
-    parent = subprocess.run([*git, "rev-parse", "HEAD^1"], check=True, capture_output=True, text=True).stdout.strip()
-    env = {**os.environ, "AUTOBOT_NIGHTLY": "true", "EVENT_BASE": "", "GITHUB_ENV": str(tmp_path / "env")}
-    env = {k: v for k, v in env.items() if not k.startswith("GIT_")}
+        git(tmp_path, "commit", "-q", "--allow-empty", "-m", message)
+    git(tmp_path, "remote", "add", "origin", str(tmp_path))
+    parent = git(tmp_path, "rev-parse", "HEAD^1").stdout.strip()
+    nightly = {"AUTOBOT_NIGHTLY": "true", "EVENT_BASE": "", "GITHUB_ENV": str(tmp_path / "env")}
+    env = isolated_git_env({**os.environ, **nightly})
     script = _ratchet_steps()[index]["run"]
     subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=tmp_path, env=env, check=True, capture_output=True)
     assert (tmp_path / "env").read_text(encoding="utf-8") == f"AUTOBOT_RATCHET_BASE_SHA={parent}\n"

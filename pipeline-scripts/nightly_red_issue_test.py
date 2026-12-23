@@ -4,10 +4,11 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 
 import nightly_red_issue as report
-from scheduled_failure_issues import marker_events, tracked_workflow_files
+from scheduled_failure_issues import REPORT_MARKER, marker_events, tracked_workflow_files
 
 LOG = (
     "2026-12-23T01:00:00.0000000Z FAILED autobot-backend/a_test.py::test_one[secret-value] - AssertionError\n"
@@ -29,13 +30,15 @@ def test_an_unreadable_log_still_reports_the_job() -> None:
     assert report.failures(run, "o/r", "1") == (["suite / python-suite shard 1/8"], [])
 
 
-def _publish(open_issue: str) -> list:
+def _publish(open_issue: str, listing: str = "") -> list:
     calls: list = []
 
     def run(args):
         calls.append(list(args))
         if args[:2] == ["issue", "list"]:
             return open_issue
+        if args[:2] == ["api", "--paginate"]:
+            return listing
         if args[:2] == ["issue", "create"]:
             return "https://github.com/o/r/issues/77\n"
         return "9001\n" if args[-1] == ".id" else ""
@@ -56,6 +59,16 @@ def test_without_an_open_issue_one_is_opened_with_the_label() -> None:
     assert labels[0] == "ci-nightly-red" and "phase:M5.7" in labels
     assert calls[-1][1:4] == ["-X", "POST", "repos/o/r/issues/19537/sub_issues"]
     assert calls[-1][-1] == "sub_issue_id=9001"
+
+
+def test_the_sweeps_own_tracker_is_reused_and_labelled_instead_of_opening_a_second_issue() -> None:
+    own = REPORT_MARKER.format(file=report.WORKFLOW_FILE) + "\nbody"
+    other = REPORT_MARKER.format(file="other.yml")
+    listing = "".join(json.dumps({"number": n, "body": b}) + "\n" for n, b in ((3, other), (9, own), (5, own)))
+    calls = _publish("", listing)
+    assert not any(c[:2] == ["issue", "create"] for c in calls)
+    assert [c[:3] for c in calls[-2:]] == [["issue", "comment", "5"], ["issue", "edit", "5"]]
+    assert calls[-1][-2:] == ["--add-label", "ci-nightly-red"]
 
 
 def test_the_issue_names_its_parent_and_claims_no_block_that_does_not_exist_yet() -> None:
