@@ -22,6 +22,7 @@ if str(_REPO_ROOT) not in sys.path:
 # is re-exported by autobot_shared/redis_client.py (see its __all__).
 from autobot_shared.redis_client import RedisDatabase, require_redis_client  # noqa: E402
 from autobot_shared.redis_management.database_names import database_number  # noqa: E402
+from autobot_shared.redis_utils import decode_redis_value  # noqa: E402
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -111,7 +112,7 @@ class RedisMigrator:
 
         for key in all_keys:
             # Decode byte keys to strings for pattern matching
-            key_str = key.decode("utf-8") if isinstance(key, bytes) else key
+            key_str = decode_redis_value(key)
 
             if key_str.startswith("llama_index/vector_"):
                 analysis["vector_keys"].append(key)

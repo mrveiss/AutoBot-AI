@@ -29,6 +29,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.message_bus import get_message_bus
 from autobot_shared.models.service_message import ServiceMessage
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from constants.redis_constants import REDIS_KEY
 from constants.ttl_constants import TTL_24_HOURS
 from services.workflow_automation.phases import WorkflowPhase  # noqa: F401 -- #19334
@@ -192,7 +193,7 @@ class AutomationWorkflowStateMachine(AsyncRedisClientMixin):
         raw = await redis.get(_state_key(workflow_id))
         if raw is None:
             return None
-        text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        text = decode_redis_value(raw)
         return AutomationWorkflowState.model_validate_json(text)
 
     # -- Delete --------------------------------------------------------

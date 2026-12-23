@@ -44,6 +44,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.subprocess_reap import kill_and_reap
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.base import AbstractConnector
@@ -486,7 +487,7 @@ class ExternalConnectorAdapter(AbstractConnector):
             raw = await redis.get(self._state_key)
             if raw is None:
                 return None
-            return json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+            return json.loads(decode_redis_value(raw))
         except Exception as exc:
             self.logger.warning("Failed to load external state: %s", exc)
             return None
