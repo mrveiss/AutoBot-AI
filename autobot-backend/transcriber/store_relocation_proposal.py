@@ -22,6 +22,7 @@ from autobot_shared.logging_manager import get_logger
 from services.transcriber_store_relocation_action import (
     ACTION,
     pending_relocation,
+    record_on_approval,
     register_transcriber_store_relocation,
 )
 from transcriber.upload_security import split_stores
@@ -58,6 +59,30 @@ _SPLIT_TEXT = (
     "one is not read. Nothing is merged or deleted. Approving changes nothing and records a refusal: decide "
     "which store to keep, resolve the two directories by hand, then reject this request (#23459).",
 )
+
+
+async def _approved_proposal(db):
+    """The newest approved relocation request, the one whose staged copy is being refreshed."""
+    from models.approval import Approval, ApprovalStatus
+
+    query = (
+        select(Approval)
+        .where(Approval.status == ApprovalStatus.APPROVED.value, Approval.context["action"].astext == ACTION)
+        .order_by(Approval.created_at.desc())
+    )
+    return (await db.execute(query)).scalars().first()
+
+
+async def record_recopy(*, ok: bool, body: str) -> None:
+    """Comment and audit entry on the approval for the copy taken again at startup (#23459)."""
+    from user_management.database import get_async_session_factory
+
+    async with get_async_session_factory()() as db:
+        approval = await _approved_proposal(db)
+        if approval is None:
+            logger.error("No approved relocation request to record the startup copy on: %s", body)
+            return
+        await record_on_approval(approval, db, ok=ok, body=body)
 
 
 async def _create_proposal(db, old: Path, new: Path, text: tuple[str, str] = _COPY_TEXT) -> str:

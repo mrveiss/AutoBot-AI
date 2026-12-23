@@ -113,10 +113,42 @@ async def _open_store(app) -> None:
     logger.info("Transcriber DB initialized")
 
 
+#: ``(ok, text)`` of the copy taken again at this start, until it is recorded on its approval.
+_recopies: list[tuple[bool, str]] = []
+
+
+def _refresh_copy(store: Path) -> None:
+    """Copy the old store again, noting the outcome for the approval's audit trail (#23459)."""
+    from services.transcriber_store_transfer import refresh_staged_store
+    from transcriber.upload_security import legacy_data_dir
+
+    try:
+        outcome = refresh_staged_store(legacy_data_dir(), store)  # the old store stayed in use since the copy
+    except Exception as exc:
+        _recopies.append((False, f"Copying the store again at startup failed: {type(exc).__name__}"))
+        raise
+    if outcome is not None:
+        text = f"Copied the store again at startup: {outcome.files_copied} files, verified by hash."
+        _recopies.append((True, text))
+
+
+async def _record_recopies() -> None:
+    if not _recopies:
+        return
+    try:
+        from transcriber.store_relocation_proposal import record_recopy
+
+        while _recopies:
+            ok, body = _recopies.pop(0)
+            await record_recopy(ok=ok, body=body)
+    except Exception as exc:
+        logger.error("Could not record the startup copy on its approval: %s", exc)
+
+
 def _apply_staged_relocation() -> bool:
     """Put an approved, verified staged copy in place when the destination is still unused (#23526)."""
-    from services.transcriber_store_transfer import apply_staged_store, refresh_staged_store
-    from transcriber.upload_security import legacy_data_dir, store_location_overridden, transcriber_data_dir
+    from services.transcriber_store_transfer import apply_staged_store
+    from transcriber.upload_security import store_location_overridden, transcriber_data_dir
 
     if store_location_overridden():
         return False  # an explicit location was chosen; no relocation was ever staged for it
@@ -124,7 +156,7 @@ def _apply_staged_relocation() -> bool:
     if not claim_store(store):
         return False  # another worker has the store open (a replacement worker): the swap waits for a full start
     try:
-        refresh_staged_store(legacy_data_dir(), store)  # the old store stayed in use since the copy (#23459)
+        _refresh_copy(store)
         return apply_staged_store(store)
     finally:
         fcntl.flock(_held_fd, fcntl.LOCK_SH)  # the swap step is over: later workers see the store in use
@@ -157,6 +189,7 @@ async def init_transcriber_store(app) -> None:
         logger.error("Applying the staged transcriber store failed; the store opens as it is: %s", _swap_err)
         if not await _hold_after_failed_swap():
             return
+    await _record_recopies()
     try:
         await _open_store(app)
     except Exception as _tc_err:

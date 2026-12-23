@@ -14,6 +14,7 @@ approved gate.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import shutil
@@ -112,6 +113,34 @@ def _check_integrity(db_file: Path) -> None:
         raise StoreRelocationRefused(f"the copied database failed its integrity check: {verdict}")
 
 
+def _file_hash(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def _copied_files(root: Path) -> list[str]:
+    """Relative names of the files under *root* that are copied byte for byte."""
+    skipped = {root / name for name in _NOT_COPIED_AT_TOP}
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and p not in skipped)
+
+
+def _hash_copy(old: Path, staging: Path, names: list[str]) -> dict[str, str]:
+    """The hash of each file in *names*, refused when the copy differs from the old store or lacks one."""
+    hashes = {}
+    for name in names:
+        copy = staging / name
+        if not copy.is_file() or _file_hash(copy) != _file_hash(old / name):
+            raise StoreRelocationRefused(f"the copy of {name} does not match the old store")
+        hashes[name] = _file_hash(copy)
+    return hashes
+
+
+def _staged_hashes(staging: Path) -> dict[str, str]:
+    """Every file the marker vouches for: the copied ones and the rewritten database."""
+    names = [*_copied_files(staging), TRANSCRIBER_DB_NAME]
+    return {name: _file_hash(staging / name) for name in names}
+
+
 def _rewrite_prefix(db_file: Path, old: Path, new: Path) -> int:
     """Rewrite each recording's absolute ``filepath`` from the old store prefix to the new one."""
     old_prefix, new_prefix = f"{old}{os.sep}", f"{new}{os.sep}"
@@ -149,7 +178,9 @@ def _skip_database_files(old: Path):
 
 
 def _stage(old: Path, staging: Path, new: Path) -> CopyOutcome:
+    names = _copied_files(old)  # listed first: every file there now must be in the copy
     shutil.copytree(old, staging, symlinks=True, ignore=_skip_database_files(old))
+    _hash_copy(old, staging, names)
     staged_db = staging / TRANSCRIBER_DB_NAME
     _backup_db(old / TRANSCRIBER_DB_NAME, staged_db)
     _check_integrity(staged_db)
@@ -159,7 +190,8 @@ def _stage(old: Path, staging: Path, new: Path) -> CopyOutcome:
     if counts != source_counts:
         raise StoreRelocationRefused(f"the copy holds {counts} rows but the old store holds {source_counts}")
     copied = sum(1 for p in staging.rglob("*") if p.is_file())
-    (staging / STAGED_MARKER).write_text(json.dumps(counts), encoding="utf-8")  # last: the copy is complete
+    marker = {**counts, "files": _staged_hashes(staging)}
+    (staging / STAGED_MARKER).write_text(json.dumps(marker), encoding="utf-8")  # last: the copy is complete
     return CopyOutcome(copied, rewritten)
 
 
@@ -241,10 +273,12 @@ def stage_store(old: Path, new: Path) -> CopyOutcome:
 
 
 def _verify_staged(staging: Path) -> None:
-    """The staged database passes its integrity check and still holds the row counts the marker recorded."""
+    """The staged files still hash as recorded, and the database is sound and holds the recorded row counts."""
     staged_db = staging / TRANSCRIBER_DB_NAME
-    _check_integrity(staged_db)
     recorded = json.loads((staging / STAGED_MARKER).read_text(encoding="utf-8"))
+    if recorded.pop("files", None) != _staged_hashes(staging):
+        raise StoreRelocationRefused("the staged files no longer match the hashes recorded when they were staged")
+    _check_integrity(staged_db)
     if _row_counts(staged_db) != recorded:
         raise StoreRelocationRefused("the staged database no longer matches the counts recorded when it was staged")
 
@@ -263,21 +297,22 @@ def _swap_into_place(staging: Path, new: Path, aside: Path) -> None:
         raise
 
 
-def refresh_staged_store(old: Path, new: Path) -> None:
+def refresh_staged_store(old: Path, new: Path) -> CopyOutcome | None:
     """Copy *old* again before an approved copy takes effect: it stayed in use after staging (#23459).
 
     Called with no process holding either store. Only our own staging copy is replaced; *old* is never
     touched. If the new copy fails, nothing is staged, *old* stays in use and the relocation is proposed again.
+    ``None`` when there was nothing to copy again.
     """
     staging = store_staging_dir(new)
     if not is_staged(new) or not (old / TRANSCRIBER_DB_NAME).is_file() or not destination_is_unused(new):
-        return
+        return None
     _refuse_overlap(old, new)
     _refuse_symlinks(old)
     with _staging_lock(new):
         shutil.rmtree(staging)
         try:
-            _stage(old, staging, new)
+            return _stage(old, staging, new)
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
