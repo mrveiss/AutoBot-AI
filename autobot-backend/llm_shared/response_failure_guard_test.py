@@ -16,7 +16,6 @@ that made the call is NOT seen -- that is the detector's blind spot, stated here
 spot: a response passed to a helper that reads ``.content`` for the caller, or read via ``getattr`` /
 a dict, is not seen, and a non-chat ``.generate`` that returns an ``LLMResponse`` is not matched.
 ``logger.error(...)`` is a log call, not a check: ``.error`` counts only as a read, never as a call.
-``knowledge/pipeline/cognifiers/`` is excluded: it is fixed by its own PR (#22596).
 
 ``HELD`` is the ratchet: each entry is a caller still unchecked, with the reason it is not fixed
 here. It may only shrink -- a fixed caller left in ``HELD`` fails as stale.
@@ -30,13 +29,10 @@ from autobot_shared.testfile_names import is_test_filename
 _BACKEND = Path(__file__).resolve().parents[1]
 _SCANNED = (_BACKEND, _BACKEND.parent / "autobot_shared")
 _CALLS = frozenset({"chat", "chat_completion"})
-_EXCLUDED_PARTS = ("knowledge/pipeline/cognifiers/", "/tests/", "node_modules", "/venv/", "/.venv/")
+_EXCLUDED_PARTS = ("/tests/", "node_modules", "/venv/", "/.venv/")
 
 #: Callers still reading content unchecked. Value = why. Keys are `path-from-repo-root::function`.
-HELD = {
-    "autobot-backend/api/codebase_analytics/analyzers.py::detect_hardcodes_and_debt_with_llm": "file over its size ceiling; split first",
-    "autobot-backend/intelligence/intelligent_agent.py::_get_llm_analysis": "file at its 848-line ceiling; split first",
-}
+HELD: dict[str, str] = {}
 
 
 def _is_error_read(node: ast.AST, called: set[int]) -> bool:
