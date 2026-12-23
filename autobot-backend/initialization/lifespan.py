@@ -1553,7 +1553,7 @@ async def _wire_npu_task_queue() -> None:
 async def _init_voice_interface(app: FastAPI) -> None:
     """Initialize the optional local VoiceInterface and attach it to app.state (#3848).
 
-    NON-CRITICAL and OPTIONAL: this is the legacy local (pyttsx3) interface for
+    NON-CRITICAL and OPTIONAL: this is the server's own microphone and speakers, for
     *server-side* speak + speech-to-text (/voice/listen). Text-to-speech for
     clients is served by the pocket-tts worker (tts_client) regardless, so its
     absence does NOT disable TTS — /voice/synthesize, /voice/speak and

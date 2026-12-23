@@ -285,7 +285,9 @@ def wav_path(tmp_path):
 
 
 @pytest.fixture
-def generic(sr_module):
+def generic(sr_module, monkeypatch):
+    # The egress policy resolves the destination; these tests are about the recogniser's outcomes.
+    monkeypatch.setattr("voice_processing.speech_recognition.assert_egress_policy", AsyncMock())
     return GenericProvider()
 
 

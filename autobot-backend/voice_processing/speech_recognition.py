@@ -15,7 +15,9 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from autobot_shared.http_egress_guard import EgressBlockedError, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from constants.speech_constants import GOOGLE_WEB_SPEECH_URL
 from memory import TaskPriority  # canonical enum (#10626)
 from task_execution_tracker import get_task_tracker
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
@@ -320,6 +322,21 @@ class SpeechRecognitionEngine:
             }
         ]
 
+    async def _recognize_audio(self, audio_data, language: str) -> List[Dict[str, Any]]:
+        """Google, then offline Sphinx. The audio is not sent when the egress policy refuses Google (#18229).
+
+        A refusal that Sphinx cannot make up for raises :class:`ProviderUnavailable`, never "no speech".
+        """
+        try:
+            await assert_egress_policy(GOOGLE_WEB_SPEECH_URL)
+        except EgressBlockedError as exc:
+            logger.warning("Google recognition refused by the egress policy: %s", exc)
+            results = self._try_sphinx_recognition(audio_data)
+            if not results:
+                raise ProviderUnavailable("External recognition is refused by the egress policy") from exc
+            return results
+        return self._try_google_recognition(audio_data, language) or self._try_sphinx_recognition(audio_data)
+
     async def _perform_speech_recognition(self, audio_input: AudioInput, language: str = "en") -> Dict[str, Any]:
         """Perform actual speech recognition (#1329: language passthrough).
 
@@ -337,9 +354,7 @@ class SpeechRecognitionEngine:
             raise ProviderUnavailable("SpeechRecognition library not available")
 
         audio_data = self._convert_to_audio_data(audio_input)
-        transcription_results = self._try_google_recognition(audio_data, language)
-        if not transcription_results:
-            transcription_results = self._try_sphinx_recognition(audio_data)
+        transcription_results = await self._recognize_audio(audio_data, language)
         if not transcription_results:
             return empty_result
 

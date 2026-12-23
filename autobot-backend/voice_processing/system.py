@@ -383,7 +383,7 @@ class VoiceProcessingSystem:
         """Get voice processing system status"""
         return {
             "speech_recognition_available": (self.speech_recognition.recognizer is not None),
-            "tts_available": self.tts_engine.tts_engine is not None,
+            "tts_available": self.tts_engine.available,
             "command_history_count": len(self.voice_command_history),
             "supported_commands": [cmd.value for cmd in VoiceCommand],
             "recent_activity": {
