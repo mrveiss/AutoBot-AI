@@ -182,6 +182,10 @@ REACH_ROOTS = {
         "autobot-frontend/src",
         "autobot-slm-frontend/src",
     ),
+    "repo_tests/frontend_hand_rolled_modal_overlay_ratchet_18225_test.py": (
+        "autobot-frontend/src",
+        "autobot-slm-frontend/src",
+    ),
     "repo_tests/frontend_hook_returns_mock_test.py": ("autobot-frontend/src", "autobot-slm-frontend/src"),
     "repo_tests/frontend_local_date_formatter_ratchet_19905_test.py": (
         "autobot-frontend/src",
@@ -395,5 +399,4 @@ REACH_ROOTS = {
     "repo_tests/one_admin_gate_16333_test.py": ("autobot-backend",),
     "repo_tests/one_aead_core_17981_test.py": ("autobot_shared",),
     "repo_tests/one_after_commit_queue_21107_test.py": ("autobot-backend", "autobot_shared"),
-    "repo_tests/one_anthropic_message_split_16815_test.py": ("autobot-backend/llm_shared/providers",),
 }

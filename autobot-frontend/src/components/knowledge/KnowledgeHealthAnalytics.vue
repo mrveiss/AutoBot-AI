@@ -63,6 +63,7 @@ import type { KnowledgeDocument } from '@/stores/useKnowledgeStore'
 import { useKnowledgeController } from '@/models/controllers/index'
 import DocumentChangeFeed from '@/components/knowledge/DocumentChangeFeed.vue'
 import { formatFileSize, formatISOString, isoDateStamp } from '@/utils/formatHelpers'
+import { saveTextFile } from '@autobot/ui'
 import { createLogger } from '@/utils/debugUtils'
 import { useTransientError } from '@/composables/useTransientError'
 import {
@@ -253,13 +254,7 @@ const exportStats = async () => {
     exportDate: new Date().toISOString()
   }
 
-  const blob = new Blob([JSON.stringify(stats, null, 2)], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `knowledge-statistics-${isoDateStamp()}.json`
-  a.click()
-  URL.revokeObjectURL(url)
+  saveTextFile(JSON.stringify(stats, null, 2), `knowledge-statistics-${isoDateStamp()}.json`, 'application/json')
 }
 
 const generateReport = async () => {
@@ -288,13 +283,7 @@ ${Object.entries(documentsByType.value).map(([type, count]) => `- ${capitalize(t
 ${(popularTags.value || []).slice(0, 10).map(tag => `- ${tag.name}: ${tag.count} documents`).join('\n')}
   `.trim()
 
-  const blob = new Blob([report], { type: 'text/markdown' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `knowledge-report-${isoDateStamp()}.md`
-  a.click()
-  URL.revokeObjectURL(url)
+  saveTextFile(report, `knowledge-report-${isoDateStamp()}.md`, 'text/markdown')
 }
 
 // Utility functions
