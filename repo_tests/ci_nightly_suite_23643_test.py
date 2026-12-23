@@ -100,5 +100,33 @@ def test_the_pull_request_list_is_validated_and_never_inlined(tmp_path: Path, va
     assert "${{" not in step["run"]
     env = {**os.environ, "STACK_PRS": value, "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")}
     run = subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env, capture_output=True, check=False)
-    assert (run.returncode == 0) is ok
+    assert run.returncode == 0, "a cosmetic input never fails a stack"
     assert (tmp_path / "summary").exists() is ok
+    assert (b"::warning::" in run.stdout) is not ok
+
+
+def _ratchet_steps() -> list:
+    jobs = (CI["jobs"]["short-check"], CI["jobs"]["python-shard"])
+    return [s for job in jobs for s in job["steps"] if s.get("name", "").startswith("Ratchet base")]
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_a_nightly_ratchets_against_the_parent_of_the_tested_commit(tmp_path: Path, index: int) -> None:
+    """A hand-dispatched nightly has no base input, and ``base_commit`` refuses HEAD^1 on a dispatch."""
+    assert len(_ratchet_steps()) == 2
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=/dev/null"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    for message in ("one", "two"):
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", message], check=True)
+    subprocess.run([*git, "remote", "add", "origin", str(tmp_path)], check=True)
+    parent = subprocess.run([*git, "rev-parse", "HEAD^1"], check=True, capture_output=True, text=True).stdout.strip()
+    env = {**os.environ, "AUTOBOT_NIGHTLY": "true", "EVENT_BASE": "", "GITHUB_ENV": str(tmp_path / "env")}
+    env = {k: v for k, v in env.items() if not k.startswith("GIT_")}
+    script = _ratchet_steps()[index]["run"]
+    subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=tmp_path, env=env, check=True, capture_output=True)
+    assert (tmp_path / "env").read_text(encoding="utf-8") == f"AUTOBOT_RATCHET_BASE_SHA={parent}\n"
+
+
+def test_the_stack_selection_is_given_the_closure_cap() -> None:
+    step = next(s for s in CI["jobs"]["python-shard"]["steps"] if s.get("name", "").startswith("Select the stack"))
+    assert step["env"]["TEST_SELECTION_MAX_CLOSURE"] == "${{ vars.TEST_SELECTION_MAX_CLOSURE }}"

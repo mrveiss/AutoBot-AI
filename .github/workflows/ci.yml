@@ -182,15 +182,16 @@ jobs:
             echo "pool_online=${heavy}"
             echo "light_online=${light}"
           } >> "$GITHUB_OUTPUT"
-      # #23643: the PR list this stack run processes. Env, never inlined; anything but numbers and spaces fails.
+      # #23643: the PR list this stack run processes. Env, never inlined; anything but numbers and spaces is left out
+      # with a warning: a cosmetic input never fails a stack.
       - name: Name the pull requests this run processes
         if: ${{ inputs.stack_prs != '' }}
         env:
           STACK_PRS: ${{ inputs.stack_prs }}
         run: |
           if [[ ! "${STACK_PRS}" =~ ^[0-9]+(\ [0-9]+)*$ ]]; then
-            echo "::error::stack_prs must be pull request numbers separated by single spaces"
-            exit 1
+            echo "::warning::stack_prs is not pull request numbers separated by single spaces: the list is left out"
+            exit 0
           fi
           printf '### Processing pull requests\n\n%s\n' "${STACK_PRS}" >> "$GITHUB_STEP_SUMMARY"
 
@@ -696,6 +697,8 @@ jobs:
       env:
         EVENT_BASE: ${{ steps.release-base.outputs.base-sha || needs.changes.outputs.base_sha || github.event.merge_group.base_sha || '' }}
       run: |
+        # #23643: a nightly has no base input, and a hand-dispatched one refuses HEAD^1 on its own; main's parent is it.
+        if [ "${AUTOBOT_NIGHTLY:-false}" = "true" ]; then EVENT_BASE=$(git rev-parse --verify 'HEAD^1'); fi
         if [ -n "${EVENT_BASE//0/}" ]; then
           git fetch --no-tags --depth=1 origin "$EVENT_BASE"
           echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
@@ -1013,6 +1016,8 @@ jobs:
       env:
         EVENT_BASE: ${{ steps.release-base.outputs.base-sha || needs.changes.outputs.base_sha || github.event.merge_group.base_sha || '' }}
       run: |
+        # #23643: a nightly has no base input, and a hand-dispatched one refuses HEAD^1 on its own; main's parent is it.
+        if [ "${AUTOBOT_NIGHTLY:-false}" = "true" ]; then EVENT_BASE=$(git rev-parse --verify 'HEAD^1'); fi
         if [ -n "${EVENT_BASE//0/}" ]; then
           git fetch --no-tags --depth=1 origin "$EVENT_BASE"
           echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
@@ -1346,7 +1351,9 @@ jobs:
           if [ -s "$RUNNER_TEMP/stack-selection.txt" ] && [ "${#selected[@]}" -eq 0 ] && [ -z "$slm_selected" ]; then
             # tests were selected but none sits under a directory this job collects: that is no selection, run it all
             echo "::warning::stack selection chose tests outside every collected directory: running the whole suite (#23551)"
-            echo "Stack test selection: full (no selected test is under a collected directory)" >> "$GITHUB_STEP_SUMMARY"
+            if [ "${{ matrix.shard }}" = 1 ]; then  # #23643: once, over the wrapper's "scoped" line
+              echo "Stack test selection: full, superseding the scoped line above (no selected test is under a collected directory)" >> "$GITHUB_STEP_SUMMARY"
+            fi
             echo "STACK_SELECTION=false" >> "$GITHUB_ENV"
           else
             targets=(repo_tests "${selected[@]}")

@@ -110,7 +110,7 @@ _HOSTED_JOBS = {
     (
         "scheduled-nightly-suite.yml",
         "report",
-    ): "opens the issue that blocks the next stack; queued on an offline pool it would never be written (#23643)",
+    ): "opens the issue the next stack is to wait on; queued on an offline pool it would never be written (#23643)",
 }
 
 

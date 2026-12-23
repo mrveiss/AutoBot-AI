@@ -6,7 +6,8 @@
 """Open or update the ONE ``ci-nightly-red`` issue for a red nightly full suite (#23643).
 
 ``scheduled-nightly-suite.yml`` runs this after its suite fails. A stacked run selects only the tests its diff reaches,
-so a red nightly on main is a selector miss or a broken main, and the next stack build waits on this issue.
+so a red nightly on main is a selector miss or a broken main. Stack builds will wait on this issue once the stack
+tool's refusal (dev-skills#349) lands.
 
 The body carries the scheduled-failure sweep's markers (``scheduled_failure_issues.py``): the sweep then reports on
 this issue instead of opening a second one, and does not repeat a run already recorded here.
@@ -22,14 +23,19 @@ from pathlib import Path
 from typing import Callable, List, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from scheduled_failure_issues import MILESTONE_TITLE, PHASE_LABEL, RUN_MARKER, TRACKS_MARKER  # noqa: E402
+from scheduled_failure_issues import MILESTONE_TITLE, RUN_MARKER, TRACKS_MARKER  # noqa: E402
 from targeted_tests import pytest_failures  # noqa: E402
+
+from autobot_shared.env_utils import env_str  # noqa: E402
 
 LABEL = "ci-nightly-red"
 WORKFLOW_FILE = "scheduled-nightly-suite.yml"
 TITLE = "Nightly full suite is red on main"
 #: The most failing test ids one report lists; the rest are counted.
 MAX_LISTED = 100
+#: The issue's phase and its lasting parent, the open engineering-platform umbrella.
+PHASE_LABEL = env_str("NIGHTLY_RED_PHASE_LABEL", "phase:M5.7")
+PARENT_ISSUE = env_str("NIGHTLY_RED_PARENT_ISSUE", "19537")
 #: The timestamp GitHub puts before every job-log line.
 _STAMP = re.compile(r"^\S+Z ", re.MULTILINE)
 
@@ -81,11 +87,22 @@ def report_text(run_url: str, run_id: str, sha: str, jobs: Sequence[str], tests:
 def issue_body(report: str) -> str:
     return (
         f"{TRACKS_MARKER.format(file=WORKFLOW_FILE)}\n{report}\n"
-        "Stack builds wait while this issue is open. Close it once main's suite is green again.\n\nParent: #23643\n"
+        "Stack builds will wait once dev-skills#349 lands. Close this once main's suite is green again.\n\n"
+        f"Parent: #{PARENT_ISSUE}\n"
     )
 
 
-def publish(run: Gh, report: str) -> str:
+def attach_to_parent(run: Gh, repo: str, url: str) -> None:
+    """Make the new issue a native sub-issue; a refusal is a warning, since the issue and its body line exist."""
+    try:
+        number = url.rsplit("/", 1)[-1]
+        child = run(["api", f"repos/{repo}/issues/{number}", "--jq", ".id"]).strip()
+        run(["api", "-X", "POST", f"repos/{repo}/issues/{PARENT_ISSUE}/sub_issues", "-F", f"sub_issue_id={child}"])
+    except subprocess.CalledProcessError as error:
+        sys.stdout.write(f"::warning::not attached under #{PARENT_ISSUE}: exit {error.returncode}\n")
+
+
+def publish(run: Gh, repo: str, report: str) -> str:
     """Comment on the open issue, or open it; returns what was done."""
     find = ["issue", "list", "--label", LABEL, "--state", "open", "--json", "number", "--jq", ".[0].number // empty"]
     number = run(find).strip()
@@ -94,15 +111,16 @@ def publish(run: Gh, report: str) -> str:
         return f"commented on #{number}"
     run(["label", "create", LABEL, "--force", "--color", "B60205", "--description", "Nightly full suite red on main"])
     create = ["issue", "create", "--title", TITLE, "--body", issue_body(report), "--milestone", MILESTONE_TITLE]
-    url = run([*create, "--label", f"{LABEL},bug,ci,{PHASE_LABEL}"])
-    return f"opened {url.strip()}"
+    url = run([*create, "--label", f"{LABEL},bug,ci,{PHASE_LABEL}"]).strip()
+    attach_to_parent(run, repo, url)
+    return f"opened {url}"
 
 
 def main() -> int:
     repo, run_id, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"]
     url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{run_id}"
     jobs, tests = failures(gh, repo, run_id)
-    sys.stdout.write(publish(gh, report_text(url, run_id, sha, jobs, tests)) + "\n")
+    sys.stdout.write(publish(gh, repo, report_text(url, run_id, sha, jobs, tests)) + "\n")
     return 0
 
 

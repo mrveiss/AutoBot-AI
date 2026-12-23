@@ -34,9 +34,13 @@ def _publish(open_issue: str) -> list:
 
     def run(args):
         calls.append(list(args))
-        return open_issue if args[:2] == ["issue", "list"] else ""
+        if args[:2] == ["issue", "list"]:
+            return open_issue
+        if args[:2] == ["issue", "create"]:
+            return "https://github.com/o/r/issues/77\n"
+        return "9001\n" if args[-1] == ".id" else ""
 
-    report.publish(run, "body\n")
+    report.publish(run, "o/r", "body\n")
     return calls
 
 
@@ -46,9 +50,17 @@ def test_an_open_issue_gets_a_comment_and_no_second_issue() -> None:
 
 
 def test_without_an_open_issue_one_is_opened_with_the_label() -> None:
-    create = _publish("")[-1]
-    assert create[:2] == ["issue", "create"]
-    assert create[create.index("--label") + 1].split(",")[0] == "ci-nightly-red"
+    calls = _publish("")
+    create = next(c for c in calls if c[:2] == ["issue", "create"])
+    labels = create[create.index("--label") + 1].split(",")
+    assert labels[0] == "ci-nightly-red" and "phase:M5.7" in labels
+    assert calls[-1][1:4] == ["-X", "POST", "repos/o/r/issues/19537/sub_issues"]
+    assert calls[-1][-1] == "sub_issue_id=9001"
+
+
+def test_the_issue_names_its_parent_and_claims_no_block_that_does_not_exist_yet() -> None:
+    body = report.issue_body("r")
+    assert "Parent: #19537" in body and "will wait once dev-skills#349 lands" in body
 
 
 def test_the_scheduled_failure_sweep_reads_the_issue_as_tracking_and_already_reported() -> None:
