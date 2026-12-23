@@ -30,7 +30,8 @@ from pathlib import Path
 
 from testkit.module_stubs import StubSet  # noqa: E402
 
-#: Every ``sys.modules`` key this file writes at import goes through it, so the session end takes them back out.
+#: Every ``sys.modules`` key this file writes at import goes through it, so the session end takes them back out,
+#: except ``_slm_stub_lifetime`` and ``_slm_conftest_stubs``, which ``_load_sibling`` registers outside it.
 _STUBS = StubSet()
 
 

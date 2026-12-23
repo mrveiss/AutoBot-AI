@@ -16,6 +16,7 @@ Changed deliberately since the split:
 
 - #22630: ``conftest.py`` records its own ``sys.modules`` writes (``_slm_module_stub``, ``status_enums``,
   ``service_status``, the real-loaded ``services.*`` and their placeholders) in a ``StubSet`` restored at session end.
+  Not ``_slm_stub_lifetime`` and ``_slm_conftest_stubs``: ``_load_sibling`` registers those two outside it.
 - #22630: ``services.self_model_store.node_ids_by_host`` is an ``AsyncMock``, and so is each public ``async def``
   of the services named in ``_AWAITED_SERVICE_MODULES``, on their stubs.
 - #23199: ``models.backend_copy_tombstone`` is stubbed.
