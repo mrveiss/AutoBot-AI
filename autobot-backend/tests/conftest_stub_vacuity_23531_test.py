@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+import textwrap
 from itertools import islice
 from pathlib import Path
 
@@ -382,6 +383,27 @@ def test_a_class_hook_serves_a_module_helper_its_class_calls(fake_table) -> None
     assert _hits(helper + hook + "    def test_b(self):\n        _load()\n", fake_table) == []
     uncalled = helper + hook + "    def test_b(self):\n        pass\n\ndef test_x():\n    _load()\n"
     assert [h[1:] for h in _hits(uncalled, fake_table)] == [("stubpkg.reg", "Registry")]
+
+
+def test_a_hook_must_serve_every_class_and_caller_that_reaches_the_import(fake_table) -> None:
+    local = "    from stubpkg.reg import Registry\n    assert Registry().ok\n"
+    base = "import sys\n\nclass Base:\n    def test_a(self):\n" + textwrap.indent(local, "    ") + "\n"
+    helper = "import sys\n\ndef _load():\n" + local + "\n"
+    hook = "    def setup_method(self):\n        sys.modules.pop('stubpkg.reg', None)\n\n"
+    call = "    def test_b(self):\n        _load()\n\n"
+    hooked_b, hooked_c = "class TestB(Base):\n" + hook, "class TestC(Base):\n" + hook
+    mixed = (
+        base + hooked_b + "class TestC(Base):\n    pass\n",
+        helper + "class TestB:\n" + hook + call + "def test_x():\n    _load()\n",
+        helper + "class TestB:\n" + hook + call + "class TestC:\n" + call,
+    )
+    for source in mixed:
+        assert [h[1:] for h in _hits(source, fake_table)] == [("stubpkg.reg", "Registry")], source
+    for source in (
+        base + hooked_b + hooked_c,
+        helper + "class TestB:\n" + hook + call + "class TestC:\n" + hook + call,
+    ):
+        assert _hits(source, fake_table) == [], source
 
 
 def test_a_fixture_requested_indirectly_runs(fake_table) -> None:

@@ -11,6 +11,7 @@ import ast
 from typing import Iterable
 
 FuncNode = ast.FunctionDef | ast.AsyncFunctionDef
+Host = tuple[ast.ClassDef, ...]
 _FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _SELF_NAMES = frozenset({"self", "cls"})
 _SETUP_HOOKS = frozenset(
@@ -193,59 +194,67 @@ class Scopes:
 
     # --- displacement ---------------------------------------------------------------------------------
 
-    def ran_before(self, site: int, import_line: int, visited: frozenset[FuncNode] = frozenset()) -> bool:
-        """Has the statement at line *site* executed by the time the import at *import_line* does?"""
+    def displaced(self, sites: list[int], import_line: int) -> bool:
+        """Under every class or caller that reaches the import, has a pop at one of *sites* run before it?"""
+        hosts = self._hosts(import_line, frozenset()) or [()]
+        return all(any(self._ran_before(site, import_line, host) for site in sites) for host in hosts)
+
+    def _ran_before(self, site: int, import_line: int, host: Host, visited: frozenset[FuncNode] = frozenset()) -> bool:
+        """Has the statement at line *site* executed by the time *host* runs the import at *import_line*?"""
         owners = self.chain(site)
         if not owners or owners[-1] in self.chain(import_line):
             return site < import_line
         fn = owners[-1]
-        if self._runs_before_tests(fn, import_line):
+        if self._runs_before_tests(fn, import_line, host):
             return True
         return fn not in visited and any(
-            self.ran_before(call.lineno, import_line, visited | {fn})
+            self._ran_before(call.lineno, import_line, host, visited | {fn})
             for call in self.calls.get(fn.name, ())
             if fn in self.helpers_for(call)
         )
 
-    def _runs_before_tests(self, fn: FuncNode, import_line: int) -> bool:
+    def _runs_before_tests(self, fn: FuncNode, import_line: int, host: Host) -> bool:
         """A setup hook, an autouse fixture or a requested fixture runs before the function that imports."""
-        if not self.chain(import_line) or not self._applies(fn, import_line):
+        if not self.chain(import_line) or not self._applies(fn, host):
             return False
         if fn.name in _SETUP_HOOKS:
             return True
         autouse = _autouse(fn)
         if autouse is None:
             return False
-        return autouse or fn.name in self._requested(import_line)
+        return autouse or fn.name in self._requested(import_line, host)
 
-    def _applies(self, fn: FuncNode, import_line: int) -> bool:
+    def _applies(self, fn: FuncNode, host: Host) -> bool:
         """A hook or fixture inside a class serves only that class and its subclasses."""
         owner = self.method_of.get(fn)
-        if owner is None:
-            return True
-        return any(owner in self._lineage(c) for c in self._hosts(import_line, frozenset()))
+        return owner is None or any(owner in self._lineage(c) for c in host)
 
-    def _hosts(self, line: int, visited: frozenset[FuncNode]) -> list[ast.ClassDef]:
-        """The classes the code at *line* can run under: those enclosing it, plus the subclasses of an innermost one
-        pytest does not collect itself; outside any class, those of the enclosing helper's call sites."""
-        own = [c for c in self.classes if _encloses(c, line)]
+    def _hosts(self, line: int, visited: frozenset[FuncNode]) -> list[Host]:
+        """Each way the runner reaches *line*, as the classes serving it: one per collected class that is or inherits
+        the innermost enclosing one; outside any class, those of the enclosing function's call sites, plus a
+        class-less one for a test, an uncalled function or a module-level call."""
+        own = tuple(c for c in self.classes if _encloses(c, line))
         if own:
-            if self._collected(own[-1]):
-                return own
-            return own + [c for c in self.classes if own[-1] in self._lineage(c)]
+            runs = [c for c in self.classes if own[-1] in self._lineage(c) and self._collected(c)]
+            return [(*own[:-1], c) for c in runs or own[-1:]]
         chain = self.chain(line)
-        if not chain or chain[-1] in visited:
-            return []
+        if not chain:
+            return [()]
         fn = chain[-1]
+        if fn in visited:
+            return []
         calls = [call for call in self.calls.get(fn.name, ()) if fn in self.helpers_for(call)]
-        return [c for call in calls for c in self._hosts(call.lineno, visited | {fn})]
+        found = [host for call in calls for host in self._hosts(call.lineno, visited | {fn})]
+        if not calls or fn.name.startswith("test"):
+            found.append(())
+        return list(dict.fromkeys(found))
 
     def _collected(self, cls: ast.ClassDef) -> bool:
         """Does the runner collect *cls*: a ``Test`` prefix, or a ``TestCase`` base?"""
         bases = (_name_of(b) or "" for c in self._lineage(cls) for b in c.bases)
         return cls.name.startswith("Test") or any(b.endswith("TestCase") for b in bases)
 
-    def _requested(self, import_line: int) -> set[str]:
+    def _requested(self, import_line: int, host: Host) -> set[str]:
         """Fixture names requested for the import: by parameter, ``usefixtures``, ``pytestmark`` or a fixture."""
         users = self.chain(import_line)
         classes = [c for c in self.classes if _encloses(c, import_line)]
@@ -253,7 +262,7 @@ class Scopes:
         for body in [self.module_body, *(c.body for c in classes)]:
             marks += _pytestmarks(body)
         names = _usefixtures(marks).union(*(_param_names(user) for user in users))
-        fixtures = [f for f in self.funcs if _autouse(f) is not None and self._applies(f, import_line)]
+        fixtures = [f for f in self.funcs if _autouse(f) is not None and self._applies(f, host)]
         names = names.union(*(_param_names(f) for f in fixtures if _autouse(f)))
         while True:  # to a fixed point: a fixture's parameters are requests too
             more = names.union(*(_param_names(f) for f in fixtures if f.name in names))

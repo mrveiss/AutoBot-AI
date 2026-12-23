@@ -456,7 +456,8 @@ def stub_symbols_named(source: str, table: Table) -> set[Key]:
 
 def _is_displaced(module: str, import_line: int, displaced, scopes: Scopes) -> bool:
     """A pop of the module has run by the time the import that binds the name does."""
-    return any(module in mods and scopes.ran_before(site, import_line) for site, mods in displaced)
+    sites = [site for site, mods in displaced if module in mods]
+    return bool(sites) and scopes.displaced(sites, import_line)
 
 
 def find_vacuous_usage(source: str, table: Table) -> list[tuple[int, str, str]]:
