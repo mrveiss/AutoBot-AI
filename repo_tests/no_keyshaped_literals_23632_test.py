@@ -5,7 +5,7 @@
 """No tracked file holds a key-shaped literal (#23632).
 
 The detector and its stated blind spots are in ``pipeline-scripts/keyshaped_literals.py``; CI's
-ungated ``secret-detection`` job runs it too, so a docs-only change cannot skip it.
+unfiltered pre-commit gate runs it too, so a docs-only change cannot skip it.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ def test_the_jwt_shape_is_the_products_own() -> None:
     assert SHAPES["jwt"].pattern == _JWT_RE.pattern
 
 
-@pytest.mark.parametrize("unit", ["A1b+/", "a1b2-", "eyJ0 ", "-----BEGIN "])
+@pytest.mark.parametrize("unit", ["A1b+/", "a1b2-", "eyJ0 ", "-eyJ", "-----BEGIN "])
 def test_a_long_line_is_scanned_quickly(unit: str) -> None:
     line = (unit * (100_000 // len(unit) + 1))[:100_000]
     started = time.perf_counter()
@@ -58,11 +58,24 @@ def test_a_long_line_is_scanned_quickly(unit: str) -> None:
     assert time.perf_counter() - started < 1.0
 
 
-def test_the_secret_detection_job_runs_the_detector() -> None:
-    workflow = (repo_root() / ".github/workflows/_gate-security.yml").read_text(encoding="utf-8")
-    job = yaml.safe_load(workflow)["jobs"]["secret-detection"]
-    runs = "\n".join(step.get("run", "") for step in job["steps"])
-    assert "git ls-files -z | python3 pipeline-scripts/keyshaped_literals.py" in runs
+def _workflow(name: str) -> dict:
+    return yaml.safe_load((repo_root() / ".github/workflows" / name).read_text(encoding="utf-8"))["jobs"]
+
+
+def test_the_unfiltered_precommit_gate_runs_the_detector() -> None:
+    steps = _workflow("_gate-precommit.yml")["precommit-config"]["steps"]
+    (step,) = [step for step in steps if "keyshaped_literals.py" in step.get("run", "")]
+    assert "git ls-files -z | python3 pipeline-scripts/keyshaped_literals.py" in step["run"]
+    assert "if" not in step and "continue-on-error" not in step
+    assert steps[-1].get("id") == "done" and steps.index(step) < len(steps) - 1
+
+
+def test_that_gate_is_unfiltered_and_required() -> None:
+    jobs = _workflow("ci.yml")
+    assert "run_security" not in jobs["run-precommit"]["if"] and "run_precommit" not in jobs["run-precommit"]["if"]
+    assert jobs["run-precommit"]["uses"].endswith("_gate-precommit.yml")
+    gate = jobs["verify-precommit-config"]
+    assert gate["name"] == "verify-precommit-config" and "run-precommit" in gate["needs"]
 
 
 def _positive_controls() -> dict[str, str]:

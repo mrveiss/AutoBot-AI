@@ -9,7 +9,8 @@ Credentials live in the secrets manager, so the tree holds no value a secret sca
 example and test keys included. Build one at run time with ``autobot_shared.fake_credentials``.
 
 Usage: ``git ls-files -z | python3 pipeline-scripts/keyshaped_literals.py``, from the repository root.
-Stdlib only, so the ungated ``secret-detection`` job runs it on every event, docs-only changes included.
+Stdlib only. The unfiltered pre-commit gate runs it, behind the required ``verify-precommit-config``
+context, so a docs-only change cannot skip it.
 There is no allow-list and no baseline. A hit names file, line and shape, never the value.
 
 What this cannot see, so a clean run is read correctly: files that are not UTF-8 text are skipped; a
@@ -24,7 +25,7 @@ import sys
 from pathlib import Path
 
 #: A value is its provider prefix plus its body; a prefix alone, or a run-time concatenation, is not one.
-#: ``jwt`` is ``autobot_shared.secret_redaction._JWT_RE``, copied to stay stdlib-only; the test holds them equal.
+#: ``jwt`` is ``autobot_shared.jwt_shape.JWT_RE``, copied to stay stdlib-only; the test holds them equal.
 SHAPES: dict[str, re.Pattern[str]] = {
     name: re.compile(pattern)
     for name, pattern in {
@@ -45,7 +46,10 @@ SHAPES: dict[str, re.Pattern[str]] = {
         "npm-token": r"(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}",
         "sendgrid-key": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
         "telegram-bot-token": r"(?<![0-9])[0-9]{8,10}:AA[A-Za-z0-9_-]{33}",
-        "jwt": r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b",
+        "jwt": (
+            r"(?<![A-Za-z0-9_-])(?:(?!\beyJ)[A-Za-z0-9_-])*"
+            r"(?P<jwt>\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b)"
+        ),
         "pem-private-key": r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----",
     }.items()
 }
