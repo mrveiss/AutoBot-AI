@@ -40,6 +40,15 @@ on:
   merge_group:
     # #14054: every required context reports inside a merge queue. Inert until the
     # `merge_queue` ruleset rule is enabled -- this event does not exist before then.
+  # #23643: the one other caller. scheduled-nightly-suite.yml runs main's full python suite through this file; a
+  # called job's check run is `<caller job> / <job>`, so a nightly publishes no required context.
+  workflow_call:
+    inputs:
+      nightly:
+        description: "The nightly full python suite: only detection, the fast guards and the suite run (#23643)"
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     # The ONLY way a pull request gets CI: the PR coordinator dispatches this for a `land-next` pull request
     # (#20825). `head_sha` and `base_sha` are REQUIRED: a hand dispatch must name its head and its merge base,
@@ -67,6 +76,10 @@ on:
         description: "A stack run: this stack's number, counted by the dispatcher (every N-th stack runs the whole suite, #23551); empty falls back to the run number"
         required: false
         type: string
+      stack_prs:
+        description: "A stack run: the member pull request numbers, space-separated; shown in the run name (#23643)"
+        required: false
+        type: string
       # #22975: "trusted" for the self-hosted pool means code WE worked on. The coordinator sets it to `true` only when
       # every pull request in this run is ours (a stack's whole PR list); empty or `false` is hosted (fail closed).
       ours:
@@ -78,9 +91,9 @@ on:
           - 'false'
           - 'true'
 
-# #22843: a stack run reads `stack <ref> @ <sha>`; the `PR #<n> @ <sha>` form stays the identity the fan-out lookup
+# #22843 / #23643: a stack run reads `stack <ref>: PRs <numbers>` (`stack <ref> @ <sha>` without `stack_prs`); the `PR #<n> @ <sha>` form stays the identity the fan-out lookup
 # matches.
-run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || (startsWith(github.ref, 'refs/heads/stack/') && format('stack {0} @ {1}', github.ref_name, inputs.head_sha)) || github.workflow }}"
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || (startsWith(github.ref, 'refs/heads/stack/') && (inputs.stack_prs && format('stack {0}: PRs {1}', github.ref_name, inputs.stack_prs) || format('stack {0} @ {1}', github.ref_name, inputs.head_sha))) || github.workflow }}"
 concurrency:
   # A pull request keys on its NUMBER (#20825):
   # a renamed head or a fork mirror stays one group, and a new head of the same pull request
@@ -94,6 +107,10 @@ concurrency:
 permissions:
   contents: read
   packages: read  # pull the ghcr CI image mirror (#18160)
+
+env:
+  # #23643: read by gate-verdict: on a nightly every gate but python-suite has no work to judge.
+  AUTOBOT_NIGHTLY: ${{ inputs.nightly == true }}
 
 jobs:
   # #22945: which self-hosted tiers have a runner ONLINE right now, asked BEFORE any job is placed on one. A tiny hosted job
@@ -132,7 +149,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.AUTOBOT_RUNNER_READ_TOKEN }}  # Administration: read only (#23452)
           REPO: ${{ github.repository }}
-          HEAVY_ON: ${{ vars.HEAVY_RUNNER == 'on' }}
+          # A nightly (#23643) routes hosted whatever the count and is passed no secret: nothing to query.
+          HEAVY_ON: ${{ vars.HEAVY_RUNNER == 'on' && inputs.nightly != true }}
         run: |
           kali=0
           heavy=0
@@ -164,6 +182,17 @@ jobs:
             echo "pool_online=${heavy}"
             echo "light_online=${light}"
           } >> "$GITHUB_OUTPUT"
+      # #23643: the PR list this stack run processes. Env, never inlined; anything but numbers and spaces fails.
+      - name: Name the pull requests this run processes
+        if: ${{ inputs.stack_prs != '' }}
+        env:
+          STACK_PRS: ${{ inputs.stack_prs }}
+        run: |
+          if [[ ! "${STACK_PRS}" =~ ^[0-9]+(\ [0-9]+)*$ ]]; then
+            echo "::error::stack_prs must be pull request numbers separated by single spaces"
+            exit 1
+          fi
+          printf '### Processing pull requests\n\n%s\n' "${STACK_PRS}" >> "$GITHUB_STEP_SUMMARY"
 
   changes:
     # A hand dispatch on a pull request that is not admitted (land-next slot, or a main->release
@@ -236,13 +265,14 @@ jobs:
       # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release
       # promotion) and is not held. Work behind a required gate is held back until then; the gate itself
       # fails with the reason.
-      ready: ${{ steps.pr.outputs.is-pr != 'true' || (steps.pr.outputs.admitted == 'true' && steps.hold.outputs.held != 'true') }}
+      # #23643: false on a nightly, so no body but the python suite (which also reads `inputs.nightly`) starts.
+      ready: ${{ inputs.nightly != true && (steps.pr.outputs.is-pr != 'true' || (steps.pr.outputs.admitted == 'true' && steps.hold.outputs.held != 'true')) }}
       # held (#21490, #21519): a dependabot pull request that is neither a `train-*` head nor labelled `ci:full`,
       # or the release promotion pull request without `ci:full`.
       # It starts no expensive work; every gate reports it as held (fails, never passes) in its summary.
       held: ${{ steps.hold.outputs.held }}
       # D8: python-suite on merge_group is parity -- it runs only when Python changed.
-      run_python_suite: ${{ steps.gp.outputs.self == 'true' || steps.suite.outputs.python == 'true' }}
+      run_python_suite: ${{ inputs.nightly == true || steps.gp.outputs.self == 'true' || steps.suite.outputs.python == 'true' }}
       # #22584: only frontend paths changed (PR into main, no `ci:full`). Empty (step failed) means the full suite.
       frontend_only: ${{ steps.guard_subjects.outputs.frontend_only }}
       run_code_quality: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.cq.outputs.backend == 'true' }}
@@ -580,6 +610,7 @@ jobs:
       # Placed after the interpreter step so every repo Python run follows the floor (#20903, #22924).
       - name: Report the guard subjects a scoped run would skip
         id: guard_subjects
+        if: ${{ inputs.nightly != true }}  # #23643: a nightly is never `frontend_only`
         continue-on-error: true
         env:
           BASE_SHA: ${{ steps.pr.outputs.base-sha }}
@@ -698,7 +729,7 @@ jobs:
       provision-packages${{ matrix.pool &&
       (contains(toJSON(matrix.runner), 'autobot-kali') && ' (kali)' || ' (pool)') || '' }}
     needs: [changes, short-check]
-    if: ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true' }}
+    if: ${{ needs.changes.outputs.run_python_suite == 'true' && (needs.changes.outputs.ready == 'true' || inputs.nightly == true) }}
     # #22912 / #23081: one entry per runner kind the shards route to. On the self-hosted host it builds the host
     # venv cache once before the pool shards start; the apt archive steps are skipped there (it carries the tools)
     # and the setup action skips apt and the actions/cache round-trip. On a hosted runner it fetches the .debs the
@@ -806,7 +837,8 @@ jobs:
     name: python-suite shard ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: [changes, provision-packages]
     if: >-
-      ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true'
+      ${{ needs.changes.outputs.run_python_suite == 'true'
+      && (needs.changes.outputs.ready == 'true' || inputs.nightly == true)
       && needs.changes.outputs.frontend_only != 'true' }}
     # #22910: the self-hosted `autobot-heavy` runners for a trusted run (see `changes.outputs.runner`), else
     # GitHub-hosted. #23081: per shard -- the route step puts shards beyond HEAVY_RUNNER_CAPACITY on hosted
@@ -1216,7 +1248,9 @@ jobs:
       if: ${{ needs.changes.outputs.is_stack == 'true' }}
       env:
         TEST_SELECTION_FULL_EVERY: ${{ vars.TEST_SELECTION_FULL_EVERY }}
+        TEST_SELECTION_MAX_CLOSURE: ${{ vars.TEST_SELECTION_MAX_CLOSURE }}  # #23643: over it, the whole suite
         STACK_ORDINAL: ${{ inputs.stack_ordinal || github.run_number }}  # env, never inlined in the script (#23551)
+        STACK_SUMMARY_SHARD: ${{ matrix.shard }}  # #23643: shard 1 writes the mode to the step summary
       run: bash scripts/ci/stack_selection.sh "$AUTOBOT_RATCHET_BASE_SHA" "$STACK_ORDINAL" "$RUNNER_TEMP/stack-selection.txt"
 
     - name: Run unit tests — backend, shared, tts-worker, repo_tests
@@ -1291,7 +1325,7 @@ jobs:
         # root-set agreement (#14917) stays true; the marker selection below
         # deselects the marker-carrying tests already covered elsewhere, so nothing
         # here runs twice within the PR gate.
-        # #21359: `-rs` prints one `SKIPPED [n] file:line: reason` line per distinct skip in the shard's
+        # #21359 / #23643: `-rfEs` also names each FAILED/ERROR test (the nightly reporter reads them) and prints one `SKIPPED [n] file:line: reason` line per distinct skip in the shard's
         # final summary, so a skip's reason is in the log.
         # #22975: stack run 48444116929 shards 3 and 6 printed `[gw1] node down: Not properly terminated`, then
         # `replacing crashed worker gw1`, then nothing for 20+ min until the job timeout. No faulthandler dump came
@@ -1312,6 +1346,7 @@ jobs:
           if [ -s "$RUNNER_TEMP/stack-selection.txt" ] && [ "${#selected[@]}" -eq 0 ] && [ -z "$slm_selected" ]; then
             # tests were selected but none sits under a directory this job collects: that is no selection, run it all
             echo "::warning::stack selection chose tests outside every collected directory: running the whole suite (#23551)"
+            echo "Stack test selection: full (no selected test is under a collected directory)" >> "$GITHUB_STEP_SUMMARY"
             echo "STACK_SELECTION=false" >> "$GITHUB_ENV"
           else
             targets=(repo_tests "${selected[@]}")
@@ -1330,7 +1365,7 @@ jobs:
           --durations=25 \
           --durations-min=10.0 \
           -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/python-suite-evidence/junit.xml" \
-          -q -rs 2>&1 | tee "$pytest_log"
+          -q -rfEs 2>&1 | tee "$pytest_log"
         status=${PIPESTATUS[0]}
         set -e
         bash scripts/ci/pytest_crash_gate.sh "$status" "$pytest_log"

@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Open or update the ONE ``ci-nightly-red`` issue for a red nightly full suite (#23643).
+
+``scheduled-nightly-suite.yml`` runs this after its suite fails. A stacked run selects only the tests its diff reaches,
+so a red nightly on main is a selector miss or a broken main, and the next stack build waits on this issue.
+
+The body carries the scheduled-failure sweep's markers (``scheduled_failure_issues.py``): the sweep then reports on
+this issue instead of opening a second one, and does not repeat a run already recorded here.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Callable, List, Sequence, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from scheduled_failure_issues import MILESTONE_TITLE, PHASE_LABEL, RUN_MARKER, TRACKS_MARKER  # noqa: E402
+from targeted_tests import pytest_failures  # noqa: E402
+
+LABEL = "ci-nightly-red"
+WORKFLOW_FILE = "scheduled-nightly-suite.yml"
+TITLE = "Nightly full suite is red on main"
+#: The most failing test ids one report lists; the rest are counted.
+MAX_LISTED = 100
+#: The timestamp GitHub puts before every job-log line.
+_STAMP = re.compile(r"^\S+Z ", re.MULTILINE)
+
+Gh = Callable[[Sequence[str]], str]
+
+
+def gh(args: Sequence[str]) -> str:
+    """Run ``gh``; a failure raises, so a report that could not be written turns the job red."""
+    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, encoding="utf-8").stdout
+
+
+def failing_ids(log: str) -> List[str]:
+    """The failing test ids in one job log. A parameter list is cut: its text is test data, not a name."""
+    found = (test.split("[", 1)[0] for test in pytest_failures(_STAMP.sub("", log)))
+    return [test for test in found if ".py" in test]
+
+
+def failures(run: Gh, repo: str, run_id: str) -> Tuple[List[str], List[str]]:
+    """``(failed job names, failing test ids)`` of the run. An unreadable log loses its ids, never the report."""
+    query = '.jobs[] | select(.conclusion == "failure") | "\\(.id)\\t\\(.name)"'
+    listing = run(["api", "--paginate", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", "--jq", query])
+    jobs, tests = [], []
+    for job_id, _, name in (line.partition("\t") for line in listing.splitlines() if line):
+        jobs.append(name)
+        try:
+            tests += failing_ids(run(["api", f"repos/{repo}/actions/jobs/{job_id}/logs"]))
+        except subprocess.CalledProcessError as error:
+            sys.stdout.write(f"::warning::log of job {job_id} is unreadable: exit {error.returncode}\n")
+    return jobs, sorted(set(tests))
+
+
+def report_text(run_url: str, run_id: str, sha: str, jobs: Sequence[str], tests: Sequence[str]) -> str:
+    """One report of one red run: the issue's body, or a comment on it."""
+    listed = [f"- `{test}`" for test in tests[:MAX_LISTED]] or ["- none read from the job logs; open the run"]
+    if len(tests) > MAX_LISTED:
+        listed.append(f"- and {len(tests) - MAX_LISTED} more")
+    lines = [
+        RUN_MARKER.format(key=run_id),
+        f"The nightly full suite failed on main at `{sha}`: {run_url}",
+        "",
+        f"Failed jobs: {', '.join(jobs) or 'not determined'}",
+        "",
+        "Failing tests:",
+        *listed,
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def issue_body(report: str) -> str:
+    return (
+        f"{TRACKS_MARKER.format(file=WORKFLOW_FILE)}\n{report}\n"
+        "Stack builds wait while this issue is open. Close it once main's suite is green again.\n\nParent: #23643\n"
+    )
+
+
+def publish(run: Gh, report: str) -> str:
+    """Comment on the open issue, or open it; returns what was done."""
+    find = ["issue", "list", "--label", LABEL, "--state", "open", "--json", "number", "--jq", ".[0].number // empty"]
+    number = run(find).strip()
+    if number:
+        run(["issue", "comment", number, "--body", report])
+        return f"commented on #{number}"
+    run(["label", "create", LABEL, "--force", "--color", "B60205", "--description", "Nightly full suite red on main"])
+    create = ["issue", "create", "--title", TITLE, "--body", issue_body(report), "--milestone", MILESTONE_TITLE]
+    url = run([*create, "--label", f"{LABEL},bug,ci,{PHASE_LABEL}"])
+    return f"opened {url.strip()}"
+
+
+def main() -> int:
+    repo, run_id, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"]
+    url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{run_id}"
+    jobs, tests = failures(gh, repo, run_id)
+    sys.stdout.write(publish(gh, report_text(url, run_id, sha, jobs, tests)) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

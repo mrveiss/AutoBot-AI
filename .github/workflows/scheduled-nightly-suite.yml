@@ -1,0 +1,62 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+#
+# Nightly full python suite on main (#23643, owner 2026-12-23). A landing stack runs only the tests its diff reaches,
+# so this is the net under that selection, and the ONE scheduled CI run on main (it amends the 2026-12-09 "no main CI"
+# rule for exactly this). It calls ci.yml with `nightly: true`: the same shards a stack runs, unselected. Called jobs
+# report as `suite / <name>`, so a nightly publishes no required context. Red opens or updates one `ci-nightly-red`
+# issue (pipeline-scripts/nightly_red_issue.py).
+
+name: Nightly full suite
+
+run-name: "nightly full suite @ ${{ github.sha }}"
+
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    uses: ./.github/workflows/ci.yml
+    # The union of what ci.yml's jobs declare: GitHub refuses the whole run if one is missing, even on a skipped job.
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      packages: read
+      pull-requests: read
+      security-events: write
+      statuses: write
+    with:
+      nightly: true
+    # No secret is passed: a nightly routes hosted, and the jobs that read one do not start.
+
+  report:
+    needs: suite
+    # Main only: a hand dispatch on a branch says nothing about main.
+    if: ${{ !cancelled() && needs.suite.result == 'failure' && github.ref == 'refs/heads/main' }}
+    # Hosted, never the pool: this job has no runner count to ask, and a report queued on an offline pool
+    # would leave a red nightly without its blocking issue.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read  # this run's failed jobs and their logs
+      issues: write
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0  # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        with:
+          python-version-file: '.python-version'
+      - name: Install PyYAML
+        run: pip install -c constraints/shared.txt pyyaml
+      - name: Open or update the ci-nightly-red issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 pipeline-scripts/nightly_red_issue.py

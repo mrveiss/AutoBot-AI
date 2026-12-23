@@ -87,3 +87,20 @@ def test_targets_keep_only_paths_under_the_given_directories(tmp_path: Path) -> 
 
 def test_a_directory_name_is_not_a_prefix_match(tmp_path: Path) -> None:
     assert _targets(tmp_path, "autobot-backend-extra/test_a.py\n", "autobot-backend") == []
+
+
+@pytest.mark.parametrize(
+    "stub, expected",
+    [
+        ("print('a/test_one.py')\n", "scoped 1 test file(s) plus repo_tests/"),
+        (
+            "import sys\nsys.stderr.write('FULL: fallback path: pytest.ini\\n')\nprint('FULL')\n",
+            "fallback path: pytest.ini",
+        ),
+    ],
+)
+def test_the_step_summary_states_the_mode(tmp_path: Path, monkeypatch, stub: str, expected: str) -> None:
+    summary = tmp_path / "summary"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    _run_wrapper(tmp_path, stub)
+    assert expected in summary.read_text(encoding="utf-8")

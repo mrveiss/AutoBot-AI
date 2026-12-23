@@ -1,0 +1,104 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+"""Wiring of the nightly full suite on main and of the stack run's name (#23643)."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKFLOWS = ROOT / ".github" / "workflows"
+VERDICT = ROOT / ".github" / "actions" / "gate-verdict" / "verdict.sh"
+
+
+def _load(name: str) -> dict:
+    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+
+
+CI = _load("ci.yml")
+NIGHTLY = _load("scheduled-nightly-suite.yml")
+
+
+def _triggers(doc: dict) -> dict:
+    return doc.get("on") or doc[True]  # YAML 1.1 reads a bare `on` as True
+
+
+def test_the_nightly_is_scheduled_and_calls_ci_unselected() -> None:
+    assert all("cron" in entry for entry in _triggers(NIGHTLY)["schedule"])
+    suite = NIGHTLY["jobs"]["suite"]
+    assert suite["uses"] == "./.github/workflows/ci.yml"
+    assert suite["with"] == {"nightly": True}
+    assert _triggers(CI)["workflow_call"]["inputs"]["nightly"]["type"] == "boolean"
+    assert "secrets" not in suite
+    assert "nightly" not in _triggers(CI)["workflow_dispatch"]["inputs"]
+
+
+def _declared(path: Path) -> list:
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    found = [doc.get("permissions")]
+    for job in doc["jobs"].values():
+        found.append(job.get("permissions"))
+        if str(job.get("uses", "")).startswith("./"):
+            found += _declared(ROOT / job["uses"])
+    return [block for block in found if block]
+
+
+def test_the_caller_grants_every_permission_ci_and_its_bodies_declare() -> None:
+    granted = NIGHTLY["jobs"]["suite"]["permissions"]
+    rank = {"none": 0, "read": 1, "write": 2}
+    for block in _declared(WORKFLOWS / "ci.yml"):
+        for scope, level in block.items():
+            assert rank[granted.get(scope, "none")] >= rank[level], f"{scope}: {level}"
+
+
+def test_only_the_suite_and_what_it_needs_start_on_a_nightly() -> None:
+    assert "inputs.nightly != true &&" in CI["jobs"]["changes"]["outputs"]["ready"]
+    assert CI["jobs"]["changes"]["outputs"]["run_python_suite"].startswith("${{ inputs.nightly == true ||")
+    for job in ("provision-packages", "python-shard"):
+        assert "inputs.nightly == true" in CI["jobs"][job]["if"]
+    assert CI["env"]["AUTOBOT_NIGHTLY"] == "${{ inputs.nightly == true }}"
+
+
+def test_a_red_nightly_reports_on_main_only() -> None:
+    report = NIGHTLY["jobs"]["report"]
+    assert "needs.suite.result == 'failure'" in report["if"]
+    assert "refs/heads/main" in report["if"]
+    assert report["permissions"]["issues"] == "write"
+    assert report["runs-on"] == "ubuntu-latest"  # never queued behind an offline pool
+    shard_runs = [s.get("run", "") for s in CI["jobs"]["python-shard"]["steps"]]
+    assert any("-q -rfEs" in run for run in shard_runs), "the reporter reads the FAILED/ERROR summary lines"
+    assert report["steps"][-1]["run"] == "python3 pipeline-scripts/nightly_red_issue.py"
+
+
+@pytest.mark.parametrize("context, code", [("smoke-test", 0), ("python-suite", 1)])
+def test_a_nightly_gate_passes_without_work_except_the_python_suite(context: str, code: int) -> None:
+    env = {**os.environ, "AUTOBOT_NIGHTLY": "true", "GATE_CONTEXT": context, "GATE_CHANGES_RESULT": "success"}
+    env.update(GATE_APPLIES="true", GATE_WORK_OK="false", GATE_EVENT="schedule")
+    assert subprocess.run(["bash", str(VERDICT)], env=env, capture_output=True, check=False).returncode == code
+
+
+def test_the_run_name_states_the_pull_requests_and_falls_back() -> None:
+    name = CI["run-name"]
+    assert "format('stack {0}: PRs {1}', github.ref_name, inputs.stack_prs)" in name
+    assert "|| format('stack {0} @ {1}', github.ref_name, inputs.head_sha)" in name
+    assert NIGHTLY["run-name"] == "nightly full suite @ ${{ github.sha }}"
+    assert _triggers(CI)["workflow_dispatch"]["inputs"]["stack_prs"]["required"] is False
+
+
+def _name_step() -> dict:
+    return next(s for s in CI["jobs"]["live"]["steps"] if s.get("name", "").startswith("Name the pull requests"))
+
+
+@pytest.mark.parametrize("value, ok", [("23621 23587", True), ("23621", True), ("1;id", False), ("$(id)", False)])
+def test_the_pull_request_list_is_validated_and_never_inlined(tmp_path: Path, value: str, ok: bool) -> None:
+    step = _name_step()
+    assert "${{" not in step["run"]
+    env = {**os.environ, "STACK_PRS": value, "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")}
+    run = subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env, capture_output=True, check=False)
+    assert (run.returncode == 0) is ok
+    assert (tmp_path / "summary").exists() is ok

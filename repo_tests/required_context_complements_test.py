@@ -289,6 +289,7 @@ def test_ci_is_dispatched_with_its_pins_and_keeps_merge_group():
         "pr_number",
         # a stack counter; it only schedules the every-Nth full-suite safety net, never which checks run (#23551)
         "stack_ordinal",
+        "stack_prs",
     ], "no pre-flight tier input (owner rule 2026-12-09)"
     assert "push" not in on, "CI runs only on the landing stack: no push trigger on ci.yml"
     # #22843: the pins stay required, except `pr_number` (a stack run has no pull request number).
@@ -298,6 +299,7 @@ def test_ci_is_dispatched_with_its_pins_and_keeps_merge_group():
         "ours": False,
         "pr_number": False,
         "stack_ordinal": False,
+        "stack_prs": False,
     }
 
 
@@ -401,7 +403,8 @@ def test_the_work_callers_hold_back_until_the_pull_request_is_ready():
     """Work behind a required gate waits for `ready` (admitted and not held); the gate itself says why it did not run."""
     jobs = _load(CI)["jobs"]
     assert jobs["changes"]["outputs"]["ready"].replace(" ", "") == (
-        "${{steps.pr.outputs.is-pr!='true'||(steps.pr.outputs.admitted=='true'&&steps.hold.outputs.held!='true')}}"
+        "${{inputs.nightly!=true&&(steps.pr.outputs.is-pr!='true'||"  # #23643: a nightly starts only the suite
+        "(steps.pr.outputs.admitted=='true'&&steps.hold.outputs.held!='true'))}}"
     )
     for context, (_, work, _) in GATES.items():
         for w in work:

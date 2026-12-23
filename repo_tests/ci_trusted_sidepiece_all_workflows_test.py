@@ -107,6 +107,10 @@ _HOSTED_JOBS = {
         "_gate-code-quality.yml",
         "codeql-ceiling",
     ): "only polls the API for the serial CodeQL legs; on the pool it would idle one runner for hours",
+    (
+        "scheduled-nightly-suite.yml",
+        "report",
+    ): "opens the issue that blocks the next stack; queued on an offline pool it would never be written (#23643)",
 }
 
 
