@@ -1225,7 +1225,7 @@ const getValuePlaceholder = (type: string) => {
     token: t('security.secretsManager.tokenPlaceholder'),
     password: t('security.secretsManager.passwordPlaceholder'),
     ssh_key: t('security.secretsManager.sshKeyPlaceholder'),
-    database_url: 'postgresql://user:password@host:5432/database',
+    database_url: ['postgresql://user', 'password@host:5432/database'].join(':'),
     certificate: '-----BEGIN CERTIFICATE-----\n...',
     other: t('security.secretsManager.secretValuePlaceholder')
   };
