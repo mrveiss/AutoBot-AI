@@ -303,8 +303,33 @@ async def test_a_retry_on_the_event_loop_refuses_at_once_and_recovers_off_the_lo
 
 
 @pytest.mark.asyncio
-async def test_a_first_registration_on_the_loop_waits_for_a_due_retry_and_recovers(monkeypatch) -> None:
-    """Registration runs once, so a recovered vault must be read before it, not after it (#23464)."""
+async def test_a_first_registration_on_the_loop_returns_while_the_hydration_is_held_open(monkeypatch) -> None:
+    """Registries are built lazily on request paths too, so registration must not stall the loop (#23464)."""
+    import threading
+
+    release = threading.Event()
+
+    def _held_run(vault):
+        release.wait(5)
+        vault._vault_state = vault.VAULT_REACHABLE
+        return []
+
+    monkeypatch.setattr(init, "hydrate_this_process", _REAL_HYDRATE)
+    monkeypatch.setattr(init, "_run_bounded", _held_run)
+    monkeypatch.setattr(init, "_retry_thread", None)
+    monkeypatch.setattr(pkv, "_vault_state", pkv.VAULT_UNREACHABLE)
+    registered = []
+    for _ in range(2):  # the second one finds the retry already in flight
+        with pkv.registration_refusal("Groq provider"):
+            registered.append(pkv.resolve_provider_key(_NAME, _ENV_VALUE))
+        assert init._retry_thread.is_alive()  # returned while the hydration is still held open
+    assert registered == []
+    release.set()
+    init._retry_thread.join(5)
+
+
+def test_a_registration_off_the_loop_waits_for_a_due_retry_and_recovers(monkeypatch) -> None:
+    """Off the loop a recovered vault is read before the entry is registered (#23464)."""
 
     def _recovered(vault):
         vault._hydrated_keys[_NAME] = "vault-value"  # pragma: allowlist secret

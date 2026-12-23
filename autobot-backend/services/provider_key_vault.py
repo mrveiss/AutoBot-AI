@@ -206,12 +206,9 @@ def _log_env_fallback(name: str) -> None:
 def registration_refusal(component: str) -> Iterator[None]:
     """Contain a refusal at a registration site: *component* is skipped and the reason logged at ERROR.
 
-    One refused credential must not abort registering its siblings or crash startup. A due
-    retry of an unreachable vault is waited for first: the skip lasts as long as the registry.
+    One refused credential must not abort registering its siblings or crash startup. The skip
+    lasts as long as the registry (#23694); on an event loop an unreachable vault is never waited for.
     """
-    from services.provider_key_process_init import settle_before_registration
-
-    settle_before_registration()
     try:
         yield
     except VaultKeyUnavailableError as exc:
