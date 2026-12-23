@@ -199,6 +199,17 @@ class SpeechProviderRegistry:
         self._primary_external: Dict[str, SpeechProvider] = {}
         self.defaults_registered = False
 
+    @contextmanager
+    def all_or_nothing(self) -> Iterator[None]:
+        """Undo every registration of the block if it raises, so a retry registers each provider once (#23504)."""
+        providers = {language: list(chain) for language, chain in self._providers.items()}
+        primary = dict(self._primary_external)
+        try:
+            yield
+        except BaseException:
+            self._providers, self._primary_external = providers, primary
+            raise
+
     def declare_primary_external(self, language: str, provider: SpeechProvider) -> None:
         """Declare *provider* the primary external provider of *language* (owner decision, #17778).
 

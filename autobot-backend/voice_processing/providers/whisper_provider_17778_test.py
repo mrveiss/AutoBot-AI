@@ -11,11 +11,14 @@ from unittest.mock import AsyncMock, create_autospec, patch
 
 import pytest
 
+import voice_processing.providers as providers
 from voice_processing.providers import (
     SpeechProvider,
     SpeechProviderRegistry,
     TranscriptionUnavailableError,
     TranscriptSegment,
+    registry_init,
+    selection,
 )
 from voice_processing.providers.generic_provider import GENERIC_LANGUAGES, GenericProvider
 from voice_processing.providers.whisper_provider import WhisperProvider
@@ -266,3 +269,39 @@ def test_registry_init_declares_tilde_primary_for_latvian(monkeypatch):
     for lang in ("lv", "lat"):
         assert type(registry._primary_external[lang]).__name__ == "TildeProvider"
     assert "en" not in registry._primary_external
+
+
+# ── startup registration (#23504) ──
+
+
+@pytest.fixture()
+def fresh(monkeypatch) -> SpeechProviderRegistry:
+    registry = SpeechProviderRegistry()
+    monkeypatch.setattr(providers, "_registry", registry)
+    return registry
+
+
+def _chains(registry) -> dict[str, list[str]]:
+    return {code: [type(p).__name__ for p in registry.get_all_providers(code)] for code in registry.languages()}
+
+
+def test_a_call_that_fails_part_way_leaves_nothing_and_the_retry_lists_each_provider_once(fresh, monkeypatch):
+    monkeypatch.setattr(selection, "_PROVIDER_MAP", {})
+    real, calls = registry_init.GenericProvider, []
+
+    def raise_once():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("not ready")
+        return real()
+
+    monkeypatch.setattr(registry_init, "GenericProvider", raise_once)
+
+    with pytest.raises(RuntimeError):
+        registry_init.initialize_providers()
+    assert not any(_chains(fresh).values()) and not fresh.defaults_registered
+
+    registry_init.initialize_providers()
+
+    chains = _chains(fresh)
+    assert chains["en"] and all(len(chain) == len(set(chain)) for chain in chains.values())

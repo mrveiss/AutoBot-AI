@@ -43,12 +43,20 @@ def initialize_providers():
     Idempotent per registry (#22302). Startup imports this module, whose import already calls it, and then
     calls it again. Registering twice listed every provider twice, so a provider that raised was retried
     as its own duplicate. The flag is set only after the last registration, so a call that raised part-way
-    is not taken as complete.
+    is not taken as complete, and what it had registered is removed again (#23504).
     """
     registry = get_speech_provider_registry()
     if registry.defaults_registered:
         return
+    with registry.all_or_nothing():
+        _register_cloud(registry)
+        _register_latvian(registry)
+        _register_local_and_generic(registry)
+    registry.defaults_registered = True  # set only once every registration above completed
+    logger.info("Speech providers initialized: cloud (if configured), LATE (lv), Tilde (lv), Generic (...)")
 
+
+def _register_cloud(registry) -> None:
     # ── Cloud providers (Issue #10147) ────────────────────────────────────────
     # Import selection module to discover which provider (if any) is active.
     from voice_processing.providers.selection import _PROVIDER_MAP, get_active_asr_provider_id
@@ -77,7 +85,8 @@ def initialize_providers():
         except Exception as exc:
             logger.error("Failed to register cloud provider %r: %s", provider_id, exc)
 
-    # ── Latvian providers ─────────────────────────────────────────────────────
+
+def _register_latvian(registry) -> None:
     late = LateProvider()
     registry.register("lv", late, priority=10)  # Primary for Latvian
     registry.register("lat", late, priority=10)  # ISO 639-2 code
@@ -89,6 +98,8 @@ def initialize_providers():
     registry.declare_primary_external("lv", tilde)
     registry.declare_primary_external("lat", tilde)
 
+
+def _register_local_and_generic(registry) -> None:
     # ── Local pinned Whisper (Issue #17778) ───────────────────────────────────
     # The default transcriber when no cloud key is set. Priority 5 sits above
     # Generic (0) and below cloud (15/20). It is registered only for the languages
@@ -111,9 +122,6 @@ def initialize_providers():
     # Also register generic as lowest-priority fallback for Latvian
     registry.register("lv", generic, priority=-10)
     registry.register("lat", generic, priority=-10)
-    registry.defaults_registered = True  # set only once every registration above completed
-
-    logger.info("Speech providers initialized: cloud (if configured), LATE (lv), Tilde (lv), Generic (...)")
 
 
 # Auto-initialize on import
