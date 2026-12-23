@@ -31,7 +31,7 @@ SECRET_FILE_GLOBS: tuple[str, ...] = (
     *(glob for ext in _KEY_EXTENSIONS for glob in (f"*.{ext}", f"*.{ext}.*")),
     "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
     ".env", ".env.*", "*.env", "*.env.*", ".netrc", ".pgpass", ".htpasswd",
-    ".npmrc", ".pypirc", "shadow", "gshadow", "credentials*.json",
+    ".npmrc", ".pypirc", "shadow", "gshadow", "shadow-", "gshadow-", "credentials*.json",
     # Directories whose ordinary-looking files (``.kube/config``) hold credentials: a path check tests each part.
     ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker",
 )  # fmt: skip
@@ -45,7 +45,7 @@ _COPY_MARK_RE = re.compile(
     r"(?:~|\.~\d+~|[._-](?:bak|backup|old|orig|save|tmp)|[._-]\d[^._~]*|\.(?:gz|bz2|xz|zst)|\.sw[a-p])\Z"
 )
 #: The most copy marks taken off one name: a real copy carries a few (``.netrc.bak.gz~`` has three), and the bound
-#: keeps a long command argument (``a~~~...``) from costing one full judgement per character.
+#: keeps a long command argument from costing one full judgement per mark. A name with more is judged a secret.
 _MAX_COPY_MARKS = 8
 
 
@@ -53,9 +53,11 @@ def is_secret_file_name(name: str) -> bool:
     """Whether the file called *name* (a base name, not a path) looks like it holds a secret.
 
     The name is judged, then judged again each time a copy mark is taken off (``.netrc.bak~``, ``.netrc.bak``,
-    ``.netrc``), so a copy of a secret file, a backup or an editor's working file, is a secret too.
+    ``.netrc``), so a copy of a secret file, a backup or an editor's working file, is a secret too. A name with marks
+    still on it past the bound counts as secret: it was not judged to the end. A run of ``~`` is one mark, so a long
+    argument such as ``a~~~...`` stays ordinary.
     """
-    lowered = name.lower()
+    lowered = re.sub(r"~{2,}", "~", name.lower())
     for _ in range(_MAX_COPY_MARKS + 1):
         if _has_secret_shape(lowered):
             return True
@@ -63,7 +65,7 @@ def is_secret_file_name(name: str) -> bool:
         if original in (lowered, ""):
             return False
         lowered = original
-    return False
+    return True
 
 
 def _without_copy_mark(lowered: str) -> str:

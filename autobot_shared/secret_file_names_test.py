@@ -101,7 +101,7 @@ def test_public_certificates_and_names_near_a_key_format_are_not_23641(name):
         "server.pem.bak", "tls.pem.old", "keystore.p12.bak", "server.pem.expired", "SERVER.PEM.BAK",
         "server.key~", "server.pem.~1~", "server.pem.2026-12-23", "server.pem-20261223",
         "key.pem.1234.2026-12-23@10:11:12~", ".env~", ".env_backup", "prod.env~", ".netrc.bak", ".kube.old",
-        "shadow.save", "key.json.bak", "credentials2.json.tmp", ".netrc.gz", "shadow.bak.gz",
+        "shadow.save", "shadow-", "gshadow-", "key.json.bak", "credentials2.json.tmp", ".netrc.gz", "shadow.bak.gz",
         "#server.pem#", "#.env#", ".id_rsa.swp", ".netrc.swo", ".env.swp",
     ],
 )  # fmt: skip
@@ -122,7 +122,9 @@ def test_a_copy_of_an_ordinary_file_is_not_a_secret_23641(name):
 
 
 def test_the_copy_marks_taken_off_one_name_are_bounded_23641():
-    """A real copy carries a few marks; the bound keeps a long argument such as ``a~~~...`` cheap to judge."""
+    """A real copy carries a few marks; past the bound a name fails closed, and a run of ``~`` is one mark."""
     assert is_secret_file_name(".netrc" + ".bak" * _MAX_COPY_MARKS)
-    assert not is_secret_file_name(".netrc" + ".bak" * (_MAX_COPY_MARKS + 1))
+    assert is_secret_file_name(".netrc" + ".bak" * (_MAX_COPY_MARKS + 1))
+    assert is_secret_file_name(".netrc" + "~" * (_MAX_COPY_MARKS + 1))
+    assert is_secret_file_name(".env" + "~" * (_MAX_COPY_MARKS + 1))
     assert not is_secret_file_name("a" + "~" * 10_000)
