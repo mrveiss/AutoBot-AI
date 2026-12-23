@@ -10,9 +10,9 @@ mock results (``all(r is first)`` over one ``return_value``) passes without runn
 
 The rule and its limits live in :mod:`testkit.stub_vacuity` (analysis) and :mod:`testkit.stub_table` (the stub
 table). Short form: a stub symbol is flagged only when the file CALLS it (itself, or via a same-file helper it is
-passed to), the result feeds an ``assert``, and some test reaching that assert has no configuration of it that
-applies to it (another test's does not count). Importing a mock name, ``isinstance`` and passing it as a
-collaborator are not defects. No allowlist: fix an offender by loading the real
+passed to), the result feeds an ``assert``, and some same-file route to that assert has no configuration of it that
+applies (a function nothing in the file calls is its own route; another test's does not count). Importing a mock
+name, ``isinstance`` and passing it as a collaborator are not defects. No allowlist: fix an offender by loading the real
 module privately (``llm_shared/cache_xxhash_bytes_test.py``) or by scoping the stub.
 
 Determinism: the stub table comes from a fresh interpreter that imports only ``conftest``, so the verdict is the

@@ -390,8 +390,8 @@ class Scopes:
 
     def _hosts(self, line: int, visited: frozenset[FuncNode]) -> list[Host]:
         """Each way the runner reaches *line*, as the classes serving it: one per collected class that runs the
-        innermost enclosing one's code; outside any class, those of the enclosing function's call sites, plus a
-        class-less one for a test, fixture, setup hook or module-level call."""
+        innermost enclosing one's code, or that class itself when none does; outside any class, those of the
+        enclosing function's call sites, plus a class-less one for a test, fixture, setup hook or module-level call."""
         own = tuple(c for c in self.classes if _encloses(c, line))
         if own:
             method = next((f for f in self.chain(line) if self.method_of.get(f) is own[-1]), None)
