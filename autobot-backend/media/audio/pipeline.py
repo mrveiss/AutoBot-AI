@@ -437,6 +437,17 @@ async def transcribe_file(path: str, *, language: str = "", timeout: float | Non
     knowledge-base audio connector, ``NPUClient.transcribe_audio``). Audio never
     leaves this node: there is no HTTP hop, and no NPU transcription route exists
     for one to use. Returns None when the pipeline is unavailable, so the caller
-    can fall back; raises ``asyncio.TimeoutError`` after *timeout* seconds.
+    can fall back; raises ``asyncio.TimeoutError`` once *timeout* seconds have passed
+    AND the inference thread has ended. A thread cannot be stopped, so returning
+    earlier would let the caller's fallback run a second inference of the same
+    file beside it (#23121).
     """
-    return await asyncio.wait_for(asyncio.to_thread(_transcribe_file_blocking, path, language), timeout)
+    work = asyncio.ensure_future(asyncio.to_thread(_transcribe_file_blocking, path, language))
+    try:
+        return await asyncio.wait_for(asyncio.shield(work), timeout)
+    except asyncio.TimeoutError:
+        logger.warning("Transcription exceeded %ss; waiting for its thread to end before giving up", timeout)
+        await asyncio.wait([work])
+        if work.exception() is not None:
+            logger.warning("The timed-out transcription then failed: %s", work.exception())
+        raise

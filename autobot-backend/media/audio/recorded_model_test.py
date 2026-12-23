@@ -4,11 +4,15 @@
 # Author: mrveiss
 """Recorded files may use a larger pinned model; a small host falls back and says so (#23664)."""
 
+import asyncio
+import threading
 from unittest.mock import MagicMock
+
+import pytest
 
 from autobot_shared.pinned_model_registry import get_pinned_revision, pinned_weight_files
 from autobot_shared.ssot_hf_models import RECORDED_SPEECH_MODELS, SPEECH_TO_TEXT_MODEL
-from media.audio import recorded_model
+from media.audio import pipeline, recorded_model
 
 
 def test_every_selectable_model_has_a_revision_and_weight_digests():
@@ -36,3 +40,26 @@ def test_a_small_host_uses_the_smaller_model_and_says_why(monkeypatch):
     pipe, choice = recorded_model.recorded_pipeline(loader)
     assert pipe is loader.return_value
     assert (choice.model_id, choice.note) == (SPEECH_TO_TEXT_MODEL, "insufficient_memory")
+
+
+# ── a timed-out inference never runs beside the caller's fallback (#23121) ──
+
+
+@pytest.mark.asyncio
+async def test_a_timeout_is_raised_only_after_the_inference_thread_has_ended(monkeypatch):
+    release, ended = threading.Event(), threading.Event()
+
+    def slow(path, language):
+        release.wait(5)
+        ended.set()
+        return "late"
+
+    monkeypatch.setattr(pipeline, "_transcribe_file_blocking", slow)
+    call = asyncio.ensure_future(pipeline.transcribe_file("a.wav", timeout=0.05))
+    await asyncio.sleep(0.3)
+    assert not call.done(), "the caller would start its fallback while the thread still runs"
+
+    release.set()
+    with pytest.raises(asyncio.TimeoutError):
+        await call
+    assert ended.is_set()
