@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess  # nosec B404 - runs bash on the repo's own smoke library
+import subprocess  # nosec B404  # runs bash on the repo's own smoke library
 
 import pytest
 import yaml
