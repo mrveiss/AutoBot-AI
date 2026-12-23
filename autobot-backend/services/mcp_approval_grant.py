@@ -19,11 +19,11 @@ spent or unreachable is simply not a grant: the bridge refuses (fail closed).
 
 import hmac
 import json
-import os
 import secrets
 import time
 from typing import Any, Mapping, Optional
 
+from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 
@@ -35,7 +35,7 @@ GRANT_SESSION_HEADER = "X-AutoBot-Approval-Session"
 #: Only the in-process route of these bridges receives a grant: they are the ones whose router redeems it.
 GRANT_BRIDGES = frozenset({"redis_mcp"})
 #: How long a minted grant stays valid: long enough to cover the one bridge round trip it was minted for.
-GRANT_TTL_SECONDS = int(os.environ.get("AUTOBOT_MCP_APPROVAL_GRANT_TTL_SECONDS", "30"))
+GRANT_TTL_SECONDS = env_int("AUTOBOT_MCP_APPROVAL_GRANT_TTL_SECONDS", 30)
 _PURPOSE = "mcp-approval-grant"
 _SPENT_KEY_PREFIX = "mcp_approval_grant:spent:"
 

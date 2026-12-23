@@ -17,8 +17,10 @@ USER = {"user_id": "u1", "role": "user"}
 
 
 async def _delete_as_user(args):
+    """Delete as a non-admin with the grant check passing, so only the namespace and type checks can refuse."""
     handler = AsyncMock(return_value={"deleted": 1})
-    with patch.dict(router_module._TOOL_HANDLERS, {"redis_delete": handler}):
+    granted = patch.object(router_module, "_has_server_grant", AsyncMock(return_value=True))
+    with granted, patch.dict(router_module._TOOL_HANDLERS, {"redis_delete": handler}):
         try:
             await call_redis_mcp_tool(RedisToolCallRequest(tool_name="redis_delete", arguments=args), USER, None)
         except HTTPException as exc:

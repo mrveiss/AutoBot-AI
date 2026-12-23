@@ -184,20 +184,26 @@ class VertexAIProvider(BaseProvider):
             self._require_configured()
             if self._vertexai_initialized:
                 return
-            project = self._resolve_project()
-            location = self._resolve_location()
-            kwargs: Dict[str, Any] = {k: v for k, v in (("project", project), ("location", location)) if v}
-            if self._credentials is not None:
-                kwargs["credentials"] = self._credentials
-            elif self._sdk_holds_credentials:
-                # The SDK keeps its previous credentials when none are passed: replace them with fresh ADC.
-                import google.auth  # type: ignore[import]
-
-                kwargs["credentials"] = google.auth.default(scopes=_CLOUD_SCOPES)[0]
+            kwargs = self._vertexai_init_kwargs()
             vertexai.init(**kwargs)
             self._sdk_holds_credentials = "credentials" in kwargs
             self._vertexai_initialized = True
-            logger.debug("Vertex AI SDK initialized (project=%s, location=%s)", project, location)
+            logger.debug(
+                "Vertex AI SDK initialized (project=%s, location=%s)", kwargs.get("project"), kwargs.get("location")
+            )
+
+    def _vertexai_init_kwargs(self) -> Dict[str, Any]:
+        """The ``vertexai.init`` arguments for the current credentials; call with ``self._lock`` held."""
+        pairs = (("project", self._resolve_project()), ("location", self._resolve_location()))
+        kwargs: Dict[str, Any] = {k: v for k, v in pairs if v}
+        if self._credentials is not None:
+            kwargs["credentials"] = self._credentials
+        elif self._sdk_holds_credentials:
+            # The SDK keeps its previous credentials when none are passed: replace them with fresh ADC.
+            import google.auth  # type: ignore[import]
+
+            kwargs["credentials"] = google.auth.default(scopes=_CLOUD_SCOPES)[0]
+        return kwargs
 
     def _ensure_anthropic_vertex_client(self):
         """The AnthropicVertex client for Claude calls, rebuilt when the vaulted credentials changed."""

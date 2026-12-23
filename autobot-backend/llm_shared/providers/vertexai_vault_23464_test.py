@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import threading
@@ -16,9 +17,11 @@ import pytest
 
 import services.provider_key_vault as vault_mod
 from autobot_shared.logging_once import reset_log_once
-from llm_shared.providers import vertexai as vmod
 from llm_shared.providers.vertexai import VertexAIProvider
 from services.provider_key_names import VAULT_RESOLVED_CREDENTIAL_NAMES
+
+# The module itself: under the test conftest, `from llm_shared.providers import vertexai` can yield the stubbed SDK.
+vmod = importlib.import_module("llm_shared.providers.vertexai")
 
 _NAME = "VERTEX_AI_SERVICE_ACCOUNT_JSON"
 _THREADS = 8

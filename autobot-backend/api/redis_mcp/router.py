@@ -47,6 +47,7 @@ from api.redis_mcp.rbac import (
     is_agent_index,
     is_restricted_database,
     read_keys,
+    requires_grant,
     validate_key_namespace,
     validate_read_scope,
 )
@@ -119,8 +120,8 @@ async def _has_server_grant(
     """Whether the request carries the dispatcher's single-use grant for exactly this call, user and session (#23347).
 
     A tool argument never counts: ``approved`` in *args* is the model's to set, so it is not read here. The grant
-    is spent by this check, so a replay of the same header is refused. The spend happens BEFORE the namespace and
-    database validation below, so a 403/400 after it burns the grant and the retry needs a new approval.
+    is spent by this check, so a replay of the same header is refused. The caller runs it last, after the
+    namespace and database validation, so a refused call does not burn the grant.
     """
     if http_request is None:
         return False
@@ -173,11 +174,6 @@ async def call_redis_mcp_tool(
 
     access = get_tool_access(tool_name, is_admin)
 
-    # Approval gate for destructive admin ops (Issue #2622, #23347): only a server-stamped grant passes.
-    needs_grant = access == ToolAccess.APPROVAL_REQUIRED
-    if needs_grant and not await _has_server_grant(http_request, tool_name, args, current_user):
-        return _approval_required_result(tool_name, args)
-
     # Namespace validation for write tools — validate ALL keys (#2511)
     keys = _extract_keys(args)
     if keys and access in (ToolAccess.SCOPED_WRITE, ToolAccess.FULL_WRITE):
@@ -201,6 +197,10 @@ async def call_redis_mcp_tool(
     handler = _TOOL_HANDLERS.get(tool_name)
     if handler is None:
         raise HTTPException(status_code=400, detail=f"Unknown Redis MCP tool: {tool_name}")
+
+    # Approval gate (Issue #2622, #23347): a delete by ANY caller passes only with the server-stamped grant.
+    if requires_grant(tool_name, access) and not await _has_server_grant(http_request, tool_name, args, current_user):
+        return _approval_required_result(tool_name, args)
     return await handler(args)
 
 
