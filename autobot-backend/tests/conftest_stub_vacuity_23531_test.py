@@ -21,7 +21,9 @@ state conftest produces and does not depend on test collection order.
 from __future__ import annotations
 
 import functools
+import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -37,11 +39,12 @@ _BACKEND = Path(__file__).resolve().parents[1]
 _SKIP_DIRS = frozenset({".venv", "node_modules", "__pycache__", ".git", "site-packages"})
 _MIN_FILES_SCANNED = 2000
 _MIN_FILES_RESOLVING_A_STUB = 10
+_TABLE_WORKERS = 4  # one fresh interpreter per distinct conftest scope, built side by side
 _KNOWN_STUBS = ("llm_shared.adapters.registry", "llm_shared.cache")
 
 
 @functools.cache
-def _table(scope: tuple[Path, ...] = ()) -> dict:
+def _table(scope: tuple[Path, ...]) -> dict:
     """The stand-in table for tests under *scope* (the directory conftests above them), in a fresh interpreter."""
     with tempfile.TemporaryDirectory(prefix="stub_table_23531_") as scratch:
         return load_table(_BACKEND, Path(scratch), scope)
@@ -54,12 +57,14 @@ def _scope(path: Path) -> tuple[Path, ...]:
 
 
 def _offenders(path: Path) -> list[tuple[int, str, str]]:
-    """Hits for *path*: under the root table first, then, only when there are some, under the table of its own
-    scope, so a directory conftest that real-loads a module the root one stubbed clears the file."""
-    source = path.read_text(encoding="utf-8")
-    hits = find_vacuous_usage(source, _table())
-    scope = _scope(path)
-    return find_vacuous_usage(source, _table(scope)) if hits and scope else hits
+    """Hits for *path* under the table of its own scope: a directory conftest may add a stand-in the root one has
+    not, or real-load one it stubbed, so the root table alone says nothing about such a file."""
+    return find_vacuous_usage(path.read_text(encoding="utf-8"), _table(_scope(path)))
+
+
+def _build_tables(files: list[Path]) -> None:
+    with ThreadPoolExecutor(max_workers=_TABLE_WORKERS) as pool:
+        list(pool.map(_table, sorted({_scope(p) for p in files}, key=str)))
 
 
 def _test_files() -> list[Path]:
@@ -152,6 +157,26 @@ def test_fire_real_dir_stub_flags_only_missing_submodules(fake_table) -> None:
     present = "from stubpkg.fronted import present\n\ndef test_x():\n    assert present().x\n"
     assert [h[1:] for h in _hits(missing, fake_table)] == [("stubpkg.fronted", "absent")]
     assert _hits(present, fake_table) == []
+
+
+def test_fire_reading_a_mocks_return_value_is_not_configuring_it(fake_table) -> None:
+    head = "from stubpkg.reg import Registry\n\ndef test_x():\n"
+    for body in (
+        "    assert Registry() is Registry.return_value\n",
+        "    s = Registry.side_effect\n    assert Registry()\n",
+    ):
+        assert [h[1:] for h in _hits(head + body, fake_table)] == [("stubpkg.reg", "Registry")], body
+    assert _hits(head + "    Registry.configure_mock(x=1)\n    assert Registry().x\n", fake_table) == []
+
+
+def test_fire_stub_present_only_under_a_directory_conftest(fake_table, monkeypatch, tmp_path: Path) -> None:
+    """The root table is empty here: only the file's own scope knows the stand-in."""
+    path = tmp_path / "scoped_test.py"
+    path.write_text("from stubpkg.reg import Registry\n\ndef test_x():\n    assert Registry().ok\n", encoding="utf-8")
+    scope = (tmp_path / "conftest.py",)
+    monkeypatch.setattr(sys.modules[__name__], "_scope", lambda p: scope)
+    monkeypatch.setattr(sys.modules[__name__], "_table", lambda s: fake_table if s == scope else {})
+    assert [h[1:] for h in _offenders(path)] == [("stubpkg.reg", "Registry")]
 
 
 # --- PASS controls: the same imports, not the defect ------------------------------------------------
@@ -258,7 +283,7 @@ def test_pass_displacement_is_per_module(fake_table) -> None:
 
 
 def test_stub_table_is_not_vacuous() -> None:
-    table = _table()
+    table = _table(())
     assert table, "conftest produced no stand-in modules: the guard would pass vacuously"
     for name in _KNOWN_STUBS:
         assert name in table, f"known conftest stub {name} missing from the stub table"
@@ -268,8 +293,6 @@ def test_stub_table_is_not_vacuous() -> None:
 
 def test_pkg_stub_exposes_its_real_dir(tmp_path: Path) -> None:
     """The guard reads ``__stub_real_dir__`` to decide a catch-all statically, so make_pkg_stub must set it."""
-    import sys
-
     name = "_stub_vacuity_probe_23531"
     try:
         assert vars(make_pkg_stub(name))["__stub_real_dir__"] is None
@@ -285,12 +308,13 @@ def test_no_test_file_asserts_over_a_conftest_mock() -> None:
     """Fails for every test file that calls a conftest MagicMock stand-in and asserts over the result."""
     files = _test_files()
     assert len(files) > _MIN_FILES_SCANNED, f"scanned only {len(files)} files: the guard would pass vacuously"
+    _build_tables(files)
     offenders = []
     for path in files:
         for line, module, symbol in _offenders(path):
             offenders.append(f"{path.relative_to(_BACKEND)}:{line} asserts over {module}.{symbol} (MagicMock)")
     logger.info("scanned %d test files, %d offenders", len(files), len(offenders))
     detail = "\n".join(offenders)
-    resolving = sum(bool(stub_symbols_named(p.read_text(encoding="utf-8"), _table())) for p in files)
+    resolving = sum(bool(stub_symbols_named(p.read_text(encoding="utf-8"), _table(()))) for p in files)
     assert resolving >= _MIN_FILES_RESOLVING_A_STUB, f"only {resolving} files resolve a stub symbol: scan is blind"
     assert not offenders, f"tests assert over conftest MagicMock stand-ins, so they prove nothing:\n{detail}"

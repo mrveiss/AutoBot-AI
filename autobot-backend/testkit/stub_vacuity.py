@@ -38,7 +38,6 @@ from tools.lint import _parse_cache as parse_cache
 Key = tuple[str, str]
 Table = dict[str, dict[str, Any]]
 
-_CONFIG_ATTRS = frozenset({"return_value", "side_effect", "configure_mock"})
 _PATCH_LAST = frozenset({"patch", "setattr", "delattr", "setitem"})
 _PATCH_SUFFIXES = ("patch.object", "patch.multiple", "patch.dict")
 _MUTATORS = frozenset({"append", "add", "extend", "update", "put", "put_nowait", "insert", "appendleft", "setdefault"})
@@ -164,10 +163,10 @@ def _configured_keys(tree: ast.AST, info: _FileInfo, keys: set[Key]) -> set[Key]
     for node in ast.walk(tree):
         if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Store):
             out |= info.keys(dotted(node))
-        elif isinstance(node, ast.Attribute) and node.attr in _CONFIG_ATTRS:
-            out |= info.keys(dotted(node.value))
         elif isinstance(node, ast.Call) and _is_patch_call(node):
             out |= _patched_keys(node, info, keys)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "configure_mock":
+            out |= info.keys(dotted(node.func.value))  # reading ``.return_value`` configures nothing
     return out
 
 

@@ -5,6 +5,7 @@
 """Routing an approval to a remote human (#14068), and what it must not touch."""
 
 import importlib.util
+import sys
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -17,6 +18,22 @@ from services.remote_approval_routing import (
     RemoteTarget,
     deliver_approval,
 )
+
+
+def _load_private(name: str, relative: str):
+    """Execute a backend source file as a module of its own, past the conftest catch-all stubs."""
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[1] / relative)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name], previous = module, sys.modules.get(name)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        if previous is None:
+            del sys.modules[name]
+        else:
+            sys.modules[name] = previous
+    return module
+
 
 _TARGET = RemoteTarget(platform="telegram", channel_id="C42")
 
@@ -52,19 +69,20 @@ class TestAutonomyIsNotWidened:
     must not be another way to do that.
     """
 
-    def test_the_guard_profile_is_untouched_by_this_module(self):
-        import services.remote_approval_routing as routing_module
-
+    def test_the_guard_profile_is_untouched_by_this_module(self, monkeypatch):
         # ``agent_loop`` is a conftest catch-all stub: ``from agent_loop import guard_profile`` binds a MagicMock whose
         # ``GUARD_PROFILES.items()`` iterates empty, so ``before == after`` held with no real table (#23531).
-        path = Path(__file__).resolve().parents[1] / "agent_loop" / "guard_profile.py"
-        spec = importlib.util.spec_from_file_location("guard_profile_real_23531", path)
-        guard_profile = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(guard_profile)
+        # The one object both sides see: any import the routing module makes of the canonical name gets this table.
+        guard_profile = _load_private("agent_loop.guard_profile", "agent_loop/guard_profile.py")
+        monkeypatch.setitem(sys.modules, "agent_loop.guard_profile", guard_profile)
+        monkeypatch.setattr(sys.modules["agent_loop"], "guard_profile", guard_profile, raising=False)
         assert guard_profile.GUARD_PROFILES, "the real guard profile table did not load"
 
         before = {name: dict(fields) for name, fields in guard_profile.GUARD_PROFILES.items()}
-        _ = routing_module.RemoteApprovalRouting()
+        # A private copy of the routing module, so its own import-time code runs against the table above too.
+        routing = _load_private("remote_approval_routing_private_23531", "services/remote_approval_routing.py")
+        monkeypatch.setitem(sys.modules, routing.__name__, routing)
+        _ = routing.RemoteApprovalRouting()
         after = {name: dict(fields) for name, fields in guard_profile.GUARD_PROFILES.items()}
 
         assert after == before, "routing mutated the guard profile table"
