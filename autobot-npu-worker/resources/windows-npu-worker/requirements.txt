@@ -39,14 +39,16 @@ openvino  # version from constraints/shared.txt
 # HuggingFace for model downloading and tokenizers
 # #15298: was an unbounded transformers>=4.36.0 -- a fresh resolve could land on any
 # 5.x release, including the one that dropped `resume_download` (#15054). Exact-pinned
-# to 5.16.1, the version vetted on the NPU host, rather than an open floor. Later releases
-# are NOT vetted there: .github/dependabot.yml ignores transformers above this pin, and
+# rather than an open floor.
+# 5.25.0 fixes CVE-2026-145808 (owner decision 2026-12-23, #23619). It is statically
+# checked only and NOT yet vetted on the Windows NPU host; the host re-vet is owed in
+# #19908. .github/dependabot.yml ignores transformers above this pin, and
 # repo_tests/windows_npu_worker_transformers_bound_test.py fails on any other exact version.
-# The three `from_pretrained` calls in app/npu_worker.py (AutoTokenizer x2, AutoModel)
-# pass only `trust_remote_code`, which 5.16.1 still accepts (verified against PyPI
-# metadata, no execution) -- the same read-only method #15054 used.
+# Call sites: AutoTokenizer/AutoModel.from_pretrained and save_pretrained in
+# app/model_conversion.py, AutoTokenizer.from_pretrained in app/model_manager.py.
+# Their arguments were read against the 5.25.0 wheel source, no execution.
 transformers==5.25.0
-tokenizers>=0.23.1,<0.24  # #17838: every transformers this file can resolve to (==5.16.1) declares
+tokenizers>=0.23.1,<0.24  # #17838: every transformers this file can resolve to (==5.25.0) declares
                           # `tokenizers<0.24.0,>=0.23.1` (PyPI requires_dist), so the honest floor is
                           # 0.23.1. The older `<=0.23.0` cap (#10331) ended with transformers 5.15.1.
                           # scripts/tokenizers_transformers_range_test.py derives the range from the
