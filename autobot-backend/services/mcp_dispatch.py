@@ -34,7 +34,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
-from services.mcp_approval_grant import grant_headers
+from services.mcp_approval_grant import grant_headers, grant_refusal
 
 logger = get_logger(__name__)
 
@@ -470,9 +470,8 @@ class MCPDispatcher:
     ) -> dict:
         """Execute a tool call against an MCP bridge.
 
-        Routes through an isolated subprocess worker when the bridge policy
-        requires it (#3229); otherwise falls back to the in-process HTTP path.
-        An admin-configured external MCP server (#11542, bridge == "external")
+        Routes through an isolated subprocess worker when the bridge policy requires it (#3229), else the
+        in-process HTTP path. An admin-configured external MCP server (#11542, bridge == "external")
         routes to MCPExternalBridge instead — it has no bridge endpoint or
         isolated-worker policy of its own, and enforces its own per-server
         allowed_roles check using *role*.
@@ -488,11 +487,12 @@ class MCPDispatcher:
             person_approved: Stamp the request with the server-signed grant for this exact call, user and session
                 (#23347). Only the in-process HTTP route of a bridge in ``GRANT_BRIDGES`` carries it.
 
-        Returns:
-            Dict with keys: success, result, bridge.
+        Returns: Dict with keys: success, result, bridge.
         """
         if bridge == "external":
             return await self._call_external_bridge(tool_name, arguments, role, user_id, session_id)
+        if person_approved and (refusal := grant_refusal(bridge, user_id)):
+            return {"success": False, "result": refusal, "bridge": bridge}  # #23347: no verified user, no grant
 
         # Issue #3229: isolated-worker routing.
         from services.mcp_isolated_runtime import get_isolated_registry

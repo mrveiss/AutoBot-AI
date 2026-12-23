@@ -34,6 +34,8 @@ GRANT_HEADER = "X-AutoBot-Approval-Grant"
 GRANT_SESSION_HEADER = "X-AutoBot-Approval-Session"
 #: Only the in-process route of these bridges receives a grant: they are the ones whose router redeems it.
 GRANT_BRIDGES = frozenset({"redis_mcp"})
+#: Why a person-approved call with no verified user gets no grant; the dispatcher returns it to the caller.
+UNBOUND_REFUSAL = "Approved call refused: it carries no verified user, so no approval grant can be issued"
 #: How long a minted grant stays valid: long enough to cover the one bridge round trip it was minted for.
 GRANT_TTL_SECONDS = env_int("AUTOBOT_MCP_APPROVAL_GRANT_TTL_SECONDS", 30)
 _PURPOSE = "mcp-approval-grant"
@@ -70,6 +72,11 @@ def _key_is_configured() -> bool:
     return False
 
 
+def grant_refusal(bridge: str, user_id: Optional[str]) -> Optional[str]:
+    """Why a person-approved call to *bridge* can get no grant: it has no verified user (#23347); else ``None``."""
+    return UNBOUND_REFUSAL if bridge in GRANT_BRIDGES and not user_id else None
+
+
 def mint_grant(
     tool_name: str,
     arguments: Mapping[str, Any],
@@ -77,15 +84,16 @@ def mint_grant(
     session_id: Optional[str] = None,
     now: Optional[float] = None,
 ) -> Optional[str]:
-    """The grant for exactly this call, user and session; ``None`` (no grant) when it cannot be signed."""
+    """The grant for exactly this call, user and session; ``None`` (no grant) without a user or a signature."""
+    if not user_id:
+        logger.warning("MCP approval grant for %r refused: %s", tool_name, UNBOUND_REFUSAL)
+        return None
     if not _key_is_configured():
         return None
-    if user_id is None:
-        logger.warning("MCP approval grant for %r is minted unbound to a user", tool_name)
     expires = int((time.time() if now is None else now) + GRANT_TTL_SECONDS)
     jti = secrets.token_hex(16)
     try:
-        mac = _mac(tool_name, arguments, expires, jti, user_id or "", session_id or "")
+        mac = _mac(tool_name, arguments, expires, jti, user_id, session_id or "")
     except (TypeError, ValueError) as exc:
         logger.error("MCP approval grant for %r not minted, arguments are not canonical JSON: %s", tool_name, exc)
         return None

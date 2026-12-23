@@ -7,4 +7,4 @@ The Vertex AI provider now reads its service-account JSON only from the System v
 
 The Claude-on-Vertex client now uses the same vaulted credentials and is rebuilt on rotation. The unused `vertex_ai_service_account_json` config field is removed: a value set only in `.env` is no longer read, so import it through `/admin/provider-keys/env-keys` before upgrading.
 
-Redis MCP bridge (#23347): every `redis_delete`, by any caller (admin or not), now needs a person's approval. MCP tools called from chat now receive their arguments; before, a chat call with required arguments failed validation.
+Redis MCP bridge (#23347): every `redis_delete`, by any caller (admin or not), now needs a person's approval. A chat user's run token is accepted only on the bridge routes named in `run_jwt.py`, and an approved call with no verified user is refused with the reason. MCP tools called from chat now receive their arguments; before, a chat call with required arguments failed validation.

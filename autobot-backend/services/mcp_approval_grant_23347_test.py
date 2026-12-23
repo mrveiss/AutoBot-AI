@@ -475,14 +475,21 @@ async def test_a_request_with_no_credential_is_still_refused_by_the_router(bridg
     assert response.status_code == 401  # contrast: the bridge request is authenticated by the dispatcher's JWT
 
 
-def test_minting_without_a_user_warns_with_the_tool_name_only():
-    """#23347: an unbound grant is logged (tool name, never the arguments), and a bound one is silent."""
-    with (
-        patch.object(grant_module, "_key_is_configured", return_value=True),
-        patch.object(grant_module.logger, "warning") as warning,
-    ):
-        assert mint_grant("redis_get", {"key": "secret-value"}, user_id=None, session_id=SESSION)
+@pytest.mark.parametrize("user_id", [None, ""])
+def test_minting_without_a_user_is_refused_with_the_reason_and_a_bound_call_mints(user_id):
+    """#23347: no verified user, no grant; the log names the tool and the reason, never the arguments."""
+    with patch.object(grant_module.logger, "warning") as warned:
+        assert mint_grant("redis_get", {"key": "secret-value"}, user_id=user_id, session_id=SESSION) is None
         assert mint_grant("redis_get", ARGS, user_id="a1", session_id=SESSION)
-    warning.assert_called_once()
-    logged = " ".join(str(part) for part in warning.call_args.args)
-    assert "redis_get" in logged and "secret-value" not in logged
+    warned.assert_called_once()
+    assert warned.call_args.args[1:] == ("redis_get", grant_module.UNBOUND_REFUSAL)
+
+
+@pytest.mark.asyncio
+async def test_an_approved_call_with_no_user_is_refused_with_the_reason_and_never_sent():
+    with patch("services.mcp_dispatch.get_http_client") as client:
+        result = await MCPDispatcher()._call_bridge(
+            "redis_delete", "redis_mcp", "/api/redis/mcp/redis_delete", ARGS, person_approved=True
+        )
+    assert result == {"success": False, "result": grant_module.UNBOUND_REFUSAL, "bridge": "redis_mcp"}
+    client.assert_not_called()
