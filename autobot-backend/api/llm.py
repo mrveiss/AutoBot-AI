@@ -10,6 +10,7 @@ current LLM config, and selecting the active model.
 """
 
 import asyncio
+from typing import Callable
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -337,10 +338,10 @@ def _build_local_provider_status(local_config: dict, ollama_url: str) -> dict:
     }
 
 
-def _cloud_provider_entry(provider_config: dict, key_name: str, config_value: str, endpoint: str) -> dict:
+def _cloud_provider_entry(provider_config: dict, resolve_key: Callable[[], str], endpoint: str) -> dict:
     """One cloud provider's status: connected when YAML or the vault resolver holds its key (#23412)."""
     try:
-        present = bool(provider_config.get("api_key") or resolve_provider_key(key_name, config_value))
+        present = bool(provider_config.get("api_key") or resolve_key())
     except VaultKeyUnavailableError:
         present = False
     return {
@@ -356,12 +357,13 @@ def _build_cloud_provider_status(cloud_config: dict) -> dict:
     providers = cloud_config.get("providers", {})
     return {
         "openai": _cloud_provider_entry(
-            providers.get("openai", {}), "OPENAI_API_KEY", ssot_config.openai_api_key, ssot_config.openai_endpoint
+            providers.get("openai", {}),
+            lambda: resolve_provider_key("OPENAI_API_KEY", ssot_config.openai_api_key),
+            ssot_config.openai_endpoint,
         ),
         "anthropic": _cloud_provider_entry(
             providers.get("anthropic", {}),
-            "ANTHROPIC_API_KEY",
-            ssot_config.anthropic_api_key,
+            lambda: resolve_provider_key("ANTHROPIC_API_KEY", ssot_config.anthropic_api_key),
             ssot_config.anthropic_endpoint,
         ),
     }

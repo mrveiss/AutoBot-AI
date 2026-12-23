@@ -17,7 +17,6 @@ single-use token ledger, not a request-rate limiter. Anything missing, malformed
 spent or unreachable is simply not a grant: the bridge refuses (fail closed).
 """
 
-import hmac
 import json
 import secrets
 import time
@@ -26,6 +25,7 @@ from typing import Any, Mapping, Optional
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.security.constant_time import secure_compare
 
 logger = get_logger(__name__)
 
@@ -105,7 +105,7 @@ def _checked_mac(
         expected = _mac(tool_name, arguments, int(parts[0]), parts[1], user_id or "", session_id or "")
     except (TypeError, ValueError):
         return None
-    return parts[2] if hmac.compare_digest(parts[2], expected) else None
+    return parts[2] if secure_compare(parts[2], expected) else None
 
 
 def grant_is_valid(
