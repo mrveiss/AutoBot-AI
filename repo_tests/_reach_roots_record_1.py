@@ -147,6 +147,7 @@ REACH_ROOTS = {
         "scripts",
         "tools",
     ),
+    "repo_tests/repo_root_bootstrap_22566_test.py": ("autobot-infrastructure/shared/scripts",),
     "repo_tests/restated_literal_one_home_test.py": (
         "autobot-backend",
         "autobot-infrastructure",
