@@ -14,6 +14,7 @@
  * and "unavailable" when the fleet's GPU read itself failed.
  */
 
+import { usageLevel } from '@/constants/monitoring'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { GPUNodeStatus } from '@/types/slm'
@@ -34,8 +35,9 @@ function percent(value: number | null | undefined): string {
 
 function tone(value: number | null | undefined): string {
   if (value == null) return 'text-autobot-text-tertiary'
-  if (value >= 90) return 'text-autobot-error'
-  if (value >= 70) return 'text-autobot-warning'
+  const level = usageLevel(value)
+  if (level === 'critical') return 'text-autobot-error'
+  if (level === 'warn') return 'text-autobot-warning'
   return 'text-autobot-success'
 }
 
