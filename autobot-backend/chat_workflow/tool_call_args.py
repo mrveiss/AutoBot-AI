@@ -22,7 +22,12 @@ from typing import Any
 
 import chat_workflow.limits as limits
 from autobot_shared.logging_manager import get_logger
-from chat_workflow.thought_markers import TOOL_CALL_MARK, split_reasoning_blocks, unwrap_invented_tags
+from chat_workflow.thought_markers import (
+    TOOL_CALL_MARK,
+    scan_code_regions,
+    split_reasoning_blocks,
+    unwrap_invented_tags,
+)
 from chat_workflow.tool_call_grammar import (
     TOOL_CALL_COMPLETE_RE,
     TOOL_CALL_PATTERN,
@@ -262,8 +267,6 @@ _FENCED_BLOCK_RE = re.compile(
     r"^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*\n(?P<body>.*?)^[ \t]*(?P=fence)[`~]*[ \t]*$", re.MULTILINE | re.DOTALL
 )
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
-#: A fence opened just before a call that never closes: the cut takes its closer, so the opener goes too.
-_DANGLING_FENCE_RE = re.compile(r"^[ \t]*(?:`{3,}|~{3,})[\w.+-]*\s*\Z", re.MULTILINE)
 
 
 def mark_tool_calls(text: str, mark: str) -> str:
@@ -314,9 +317,18 @@ def _mark_failed_calls(text: str) -> str:
         elif closer:
             pos = closer.end()
         else:
-            head, pos = _DANGLING_FENCE_RE.sub("", head), len(text)
+            head, pos = _close_open_fence("".join(out), head), len(text)
         out += [head, TOOL_CALL_MARK]
     return "".join([*out, text[pos:]])
+
+
+def _close_open_fence(before: str, head: str) -> str:
+    """*head*, with a fence still open at its end (counted from *before*) closed: the cut took the closer (#23296).
+
+    Left open, the fence would mask the ``TOOL_CALL_MARK`` that follows, and reasoning would not end there.
+    """
+    fence = scan_code_regions(before + head)[1]
+    return head if fence is None else f"{head}\n{fence}\n"
 
 
 def lacks_answer(text: str, iteration: int) -> bool:
@@ -331,9 +343,13 @@ def lacks_answer(text: str, iteration: int) -> bool:
 
 
 def _drop_empty_fences(text: str) -> str:
-    """*text* without the fences holding nothing but blanks and call marks: an empty code box is no answer."""
+    """*text* without its empty code boxes; a fence holding only call marks becomes one mark, which still ends
+    reasoning left open before it."""
 
     def _drop(match: re.Match) -> str:
-        return match.group(0) if match.group("body").replace(TOOL_CALL_MARK, "").strip() else ""
+        body = match.group("body")
+        if body.replace(TOOL_CALL_MARK, "").strip():
+            return match.group(0)
+        return TOOL_CALL_MARK if TOOL_CALL_MARK in body else ""
 
     return _FENCED_BLOCK_RE.sub(_drop, text)

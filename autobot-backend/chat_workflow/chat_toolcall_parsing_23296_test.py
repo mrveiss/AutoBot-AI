@@ -278,8 +278,20 @@ OPEN_THOUGHT = "[THOUGHT] search once more\n"
         OPEN_THOUGHT + "<TOOL_CALL name=\"web_search\" params='{}'>search",
         OPEN_THOUGHT + '<TOOL_CALL name="web_search" params=',
         f"```json\n{BROKEN_CALL}\n```",
+        OPEN_THOUGHT + '```bash\nls\n```\n<TOOL_CALL name="web_search" params=',
+        OPEN_THOUGHT + '```bash\nls\n<TOOL_CALL name="web_search" params=',
+        OPEN_THOUGHT + '```\n<TOOL_CALL name="web_search" params=\'{">x</TOOL_CALL>\n```',
     ],
-    ids=["text-after-tag", "open-thought-bad-params", "open-thought-no-closer", "open-thought-cut-off", "fenced"],
+    ids=[
+        "text-after-tag",
+        "open-thought-bad-params",
+        "open-thought-no-closer",
+        "open-thought-cut-off",
+        "fenced",
+        "closed-block-before-cut-off",
+        "cut-off-inside-block",
+        "open-thought-fenced-with-closer",
+    ],
 )
 def test_nothing_from_an_unparsed_call_on_is_an_answer(text):  # #23296
     assert visible_answer(text) == ""
