@@ -66,9 +66,18 @@ def _joined(text):
     return re.sub(r"[ \t]*\\\s*\n\s*", " ", text)
 
 
+# A `#` inside a word (`${#arr[@]}`, `$#`, `url#frag`) is not a comment in bash.
+_MID_WORD_HASH = re.compile(r"(?<=[^\s;&|()])#")
+
+
+def _code(line):
+    """*line* without its comment; mid-word `#` is masked from the shared stripper, which cuts at any unquoted one."""
+    return line[: len(strip_trailing_comment(_MID_WORD_HASH.sub("_", line), ("#",), escapes=True))]
+
+
 def _code_lines(text):
     """Comment-free logical lines."""
-    lines = [strip_trailing_comment(line, ("#",), escapes=True) for line in text.splitlines()]
+    lines = [_code(line) for line in text.splitlines()]
     return _joined("\n".join(lines)).splitlines()
 
 
@@ -203,8 +212,8 @@ def test_the_curl_detector_flags_only_the_call_without_a_max_time(unsafe, safe):
 _HEADER = "while [ $SECONDS -lt $deadline ]; do"
 
 
-def _wait_step(header=_HEADER, minutes=20):
-    run = f"deadline=$((SECONDS + 900))\n{header}\n  fe_ok http://localhost/x && break\n  sleep 5\ndone\n"
+def _wait_step(header=_HEADER, minutes=20, wait="sleep 5", after=""):
+    run = f"deadline=$((SECONDS + 900))\n{header}\n  fe_ok http://localhost/x && break\n  {wait}\ndone\n{after}"
     return {"run": run, "timeout-minutes": minutes}
 
 
@@ -216,6 +225,10 @@ def _wait_step(header=_HEADER, minutes=20):
         (
             _wait_step("while [ $attempt -lt 9 ] || \\\n  [ $SECONDS -lt $deadline ]; do"),
             _wait_step("while [ $attempt -lt 9 ] && \\\n  [ $SECONDS -lt $deadline ]; do"),
+        ),
+        (
+            _wait_step(after="while [ ${#pending[@]} -gt 0 ]; do sleep 5; done\n"),
+            _wait_step(wait="[ ${#pending[@]} -gt 0 ] && sleep 5"),
         ),
     ],
 )
