@@ -4,9 +4,10 @@
 # Author: mrveiss
 """The table of stand-in modules ``conftest.py`` installs, and the question "is ``M.S`` a mock?" (#23531).
 
-The table is built in a FRESH interpreter that imports only ``conftest`` and runs its ``pytest_configure``
-(``python -m testkit.stub_table``),
-so it is the state conftest produces and cannot depend on what an earlier-collected test did to
+The tables are built in ONE fresh interpreter that imports only ``conftest`` and runs its ``pytest_configure``
+(``python -m testkit.stub_table``). Each conftest scope is then an ``os.fork`` of that state (POSIX only), so the
+minutes-long base import is paid once however many scopes there are, and no scope sees another's modules.
+Each table is the state conftest produces and cannot depend on what an earlier-collected test did to
 ``sys.modules`` (a pop-and-reimport, a private real-load, a restore fixture). ``is_mock_symbol`` answers from
 the table alone and imports nothing: a ``make_pkg_stub`` catch-all ``__getattr__`` can import real submodules,
 which would change the very state under measurement.
@@ -14,11 +15,16 @@ which would change the very state under measurement.
 
 from __future__ import annotations
 
+import gc
 import json
 import os
+import signal
 import subprocess
 import sys
+import threading
+import traceback
 import types
+from collections import deque
 from pathlib import Path
 from typing import Any
 from unittest.mock import NonCallableMock
@@ -26,8 +32,8 @@ from unittest.mock import NonCallableMock
 from autobot_shared.env_utils import env_int
 from testkit.isolated_child import DATA_DIR_ENV, isolated_child_env, redirect_child_data_roots
 
-_MARK = "STUB_TABLE_JSON="
 _TIMEOUT_SECONDS = env_int("AUTOBOT_STUB_TABLE_TIMEOUT", default=600)
+_FORKS = 4  # scope tables built side by side; copy-on-write, so far cheaper than as many interpreters
 
 
 _EMPTY_ENTRY: dict[str, Any] = {
@@ -71,10 +77,8 @@ def _exec_scope_conftest(index: int, path: str) -> None:
     spec.loader.exec_module(module)
 
 
-def snapshot(scope_conftests: tuple[str, ...] = ()) -> dict[str, dict[str, Any]]:
-    """Import ``conftest``, then each *scope_conftests* path in order, and describe every stand-in module left in
-    ``sys.modules``: the state a test under those directories starts from (a directory conftest may real-load
-    a module the root one stubbed)."""
+def _import_root_conftest() -> None:
+    """Bring this interpreter to the state every test starts from, before any directory conftest."""
     redirect_child_data_roots(Path(os.environ[DATA_DIR_ENV]))  # before any application module loads (#22259)
     import conftest
 
@@ -84,6 +88,10 @@ def snapshot(scope_conftests: tuple[str, ...] = ()) -> dict[str, dict[str, Any]]
     conftest.register_data_tree_guard = lambda config: None
     conftest.pytest_configure(None)
 
+
+def _describe(scope_conftests: list[str]) -> dict[str, dict[str, Any]]:
+    """Import each *scope_conftests* path in order, then describe every stand-in module left in ``sys.modules``
+    (a directory conftest may real-load a module the root one stubbed)."""
     for index, path in enumerate(scope_conftests):
         _exec_scope_conftest(index, path)
 
@@ -95,15 +103,76 @@ def snapshot(scope_conftests: tuple[str, ...] = ()) -> dict[str, dict[str, Any]]
     return table
 
 
-def load_table(backend: Path, scratch: Path, scope_conftests: tuple[Path, ...] = ()) -> dict[str, dict[str, Any]]:
-    """Run :func:`snapshot` in a fresh interpreter; any failure is loud.
+def _describe_and_exit(scope_conftests: list[str], out: Path) -> None:
+    """The forked child: write its table to *out* and leave without running the parent's exit handlers."""
+    status = 1
+    try:
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.alarm(_TIMEOUT_SECONDS)  # a hung child would otherwise outlive a killed parent, holding its pipes
+        out.write_text(json.dumps(_describe(scope_conftests)), encoding="utf-8")
+        status = 0
+    except BaseException:  # noqa: B036 - reported through stderr and the exit status
+        traceback.print_exc()
+    finally:
+        sys.stderr.flush()
+        os._exit(status)
+
+
+def _fork_table(scope_conftests: list[str], out: Path) -> int:
+    """Start building one scope's table in a fork, so its conftests leave this interpreter untouched."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    pid = os.fork()
+    if pid == 0:
+        _describe_and_exit(scope_conftests, out)
+    return pid
+
+
+def _forked_tables(scopes: list[list[str]], outdir: Path) -> list[dict[str, dict[str, Any]]]:
+    """One table per scope, in order, at most ``_FORKS`` at a time."""
+    outs = [outdir / f"table_{i}.json" for i in range(len(scopes))]
+    running: deque[tuple[int, list[str]]] = deque()
+
+    def reap() -> None:
+        pid, scope = running.popleft()
+        code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+        if code != 0:
+            raise RuntimeError(f"stub table fork failed ({code}) for scope {scope}")
+
+    for scope, out in zip(scopes, outs, strict=True):
+        if len(running) == _FORKS:
+            reap()
+        running.append((_fork_table(scope, out), scope))
+    while running:
+        reap()
+    return [json.loads(out.read_text(encoding="utf-8")) for out in outs]
+
+
+def _write_tables(request: Path) -> None:
+    """Child entry point: ``{"scopes": [[conftest, ...], ...]}`` in, one table per scope beside *request*."""
+    scopes = json.loads(request.read_text(encoding="utf-8"))["scopes"]
+    _import_root_conftest()
+    live = [t.name for t in threading.enumerate() if t is not threading.current_thread()]
+    if live:
+        sys.stderr.write(f"forking with live threads: {live}\n")
+    gc.freeze()  # keeps a child's collections from touching (and so copying) the pages it shares with this one
+    tables = _forked_tables(scopes, request.parent)
+    request.with_name("tables.json").write_text(json.dumps(tables), encoding="utf-8")
+
+
+def load_tables(
+    backend: Path, scratch: Path, scopes: list[tuple[Path, ...]]
+) -> dict[tuple[Path, ...], dict[str, dict[str, Any]]]:
+    """One stand-in table per scope, from one fresh interpreter; any failure is loud.
 
     The child runs with ``cwd=scratch`` and its data root under *scratch* (``isolated_child_env``), so import-time
     singletons never write into the repo ``data/`` tree; *backend* leads its PYTHONPATH so ``conftest`` imports.
     """
+    request = scratch / "scopes.json"
+    request.write_text(json.dumps({"scopes": [[str(c) for c in scope] for scope in scopes]}), encoding="utf-8")
     env = isolated_child_env(scratch, [backend, *sys.path])
     proc = subprocess.run(  # nosec B603  # fixed argv (this interpreter, this module), no user input
-        [sys.executable, "-m", "testkit.stub_table", *map(str, scope_conftests)],
+        [sys.executable, "-m", "testkit.stub_table", str(request)],
         cwd=scratch,
         env=env,
         capture_output=True,
@@ -114,10 +183,8 @@ def load_table(backend: Path, scratch: Path, scope_conftests: tuple[Path, ...] =
     )
     if proc.returncode != 0:
         raise RuntimeError(f"stub table subprocess failed ({proc.returncode}):\n{proc.stderr[-4000:]}")
-    lines = [ln for ln in proc.stdout.splitlines() if ln.startswith(_MARK)]
-    if len(lines) != 1:
-        raise RuntimeError(f"stub table subprocess printed {len(lines)} result lines:\n{proc.stdout[-2000:]}")
-    return json.loads(lines[0][len(_MARK) :])
+    tables = json.loads(request.with_name("tables.json").read_text(encoding="utf-8"))
+    return dict(zip(scopes, tables, strict=True))
 
 
 def is_mock_symbol(table: dict[str, dict[str, Any]], module: str, symbol: str) -> bool:
@@ -134,4 +201,4 @@ def is_mock_symbol(table: dict[str, dict[str, Any]], module: str, symbol: str) -
 
 
 if __name__ == "__main__":
-    sys.stdout.write(_MARK + json.dumps(snapshot(tuple(sys.argv[1:]))) + "\n")
+    _write_tables(Path(sys.argv[1]))

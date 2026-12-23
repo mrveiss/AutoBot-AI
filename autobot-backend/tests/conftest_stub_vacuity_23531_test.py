@@ -20,17 +20,16 @@ state conftest produces and does not depend on test collection order.
 
 from __future__ import annotations
 
-import functools
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
 from pathlib import Path
 
 import pytest
 
 from autobot_shared.logging_manager import get_logger
 from testkit.module_stubs import make_pkg_stub
-from testkit.stub_table import is_mock_symbol, load_table
+from testkit.stub_table import is_mock_symbol, load_tables
 from testkit.stub_vacuity import find_vacuous_usage, stub_symbols_named
 
 logger = get_logger(__name__)
@@ -39,15 +38,26 @@ _BACKEND = Path(__file__).resolve().parents[1]
 _SKIP_DIRS = frozenset({".venv", "node_modules", "__pycache__", ".git", "site-packages"})
 _MIN_FILES_SCANNED = 2000
 _MIN_FILES_RESOLVING_A_STUB = 10
-_TABLE_WORKERS = 4  # one fresh interpreter per distinct conftest scope, built side by side
 _KNOWN_STUBS = ("llm_shared.adapters.registry", "llm_shared.cache")
 
 
-@functools.cache
+_TABLES: dict[tuple[Path, ...], dict] = {}
+
+
+def _load(scopes: list[tuple[Path, ...]]) -> None:
+    """Build the tables not cached yet, all from one interpreter (``testkit.stub_table``)."""
+    missing = [s for s in scopes if s not in _TABLES]
+    if missing:
+        with tempfile.TemporaryDirectory(prefix="stub_table_23531_") as scratch:
+            _TABLES.update(load_tables(_BACKEND, Path(scratch), missing))
+
+
 def _table(scope: tuple[Path, ...]) -> dict:
-    """The stand-in table for tests under *scope* (the directory conftests above them), in a fresh interpreter."""
-    with tempfile.TemporaryDirectory(prefix="stub_table_23531_") as scratch:
-        return load_table(_BACKEND, Path(scratch), scope)
+    """The stand-in table for tests under *scope* (the directory conftests above them). The first miss builds every
+    scope the tree has, so the minutes-long conftest import is paid once per run."""
+    if scope not in _TABLES:
+        _load(sorted({scope, *(_scope(p) for p in _test_files())}, key=str))
+    return _TABLES[scope]
 
 
 def _scope(path: Path) -> tuple[Path, ...]:
@@ -60,11 +70,6 @@ def _offenders(path: Path) -> list[tuple[int, str, str]]:
     """Hits for *path* under the table of its own scope: a directory conftest may add a stand-in the root one has
     not, or real-load one it stubbed, so the root table alone says nothing about such a file."""
     return find_vacuous_usage(path.read_text(encoding="utf-8"), _table(_scope(path)))
-
-
-def _build_tables(files: list[Path]) -> None:
-    with ThreadPoolExecutor(max_workers=_TABLE_WORKERS) as pool:
-        list(pool.map(_table, sorted({_scope(p) for p in files}, key=str)))
 
 
 def _test_files() -> list[Path]:
@@ -324,13 +329,13 @@ def test_no_test_file_asserts_over_a_conftest_mock() -> None:
     """Fails for every test file that calls a conftest MagicMock stand-in and asserts over the result."""
     files = _test_files()
     assert len(files) > _MIN_FILES_SCANNED, f"scanned only {len(files)} files: the guard would pass vacuously"
-    _build_tables(files)
     offenders = []
     for path in files:
         for line, module, symbol in _offenders(path):
             offenders.append(f"{path.relative_to(_BACKEND)}:{line} asserts over {module}.{symbol} (MagicMock)")
     logger.info("scanned %d test files, %d offenders", len(files), len(offenders))
     detail = "\n".join(offenders)
-    resolving = sum(bool(stub_symbols_named(p.read_text(encoding="utf-8"), _table(()))) for p in files)
+    named = (p for p in files if stub_symbols_named(p.read_text(encoding="utf-8"), _table(())))
+    resolving = len(list(islice(named, _MIN_FILES_RESOLVING_A_STUB)))  # the floor is all that is asked
     assert resolving >= _MIN_FILES_RESOLVING_A_STUB, f"only {resolving} files resolve a stub symbol: scan is blind"
     assert not offenders, f"tests assert over conftest MagicMock stand-ins, so they prove nothing:\n{detail}"

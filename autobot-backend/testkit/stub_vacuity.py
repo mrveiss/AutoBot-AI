@@ -29,6 +29,7 @@ neither creates nor hides that copy; the displacement rule below treats the pop 
 from __future__ import annotations
 
 import ast
+import functools
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -45,12 +46,32 @@ _TARGET_PARAMS = {"object": ("target", "attribute"), "setattr": ("target", "name
 _TARGET_PARAMS |= {"setitem": ("dic", "name"), "patch": ("target",), "multiple": ("target",)}
 _MUTATORS = frozenset({"append", "add", "extend", "update", "put", "put_nowait", "insert", "appendleft", "setdefault"})
 _FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
+_BLOCKS = (ast.stmt, ast.excepthandler, ast.match_case)
 _SELF_NAMES = frozenset({"self", "cls"})
 _PURE_BUILTINS = frozenset(
     {"all", "any", "len", "sum", "min", "max", "sorted", "list", "tuple", "set", "frozenset", "dict", "bool", "str"}
     | {"repr", "int", "float", "id", "type", "next", "iter", "reversed", "enumerate", "zip", "map", "filter"}
     | {"abs", "getattr"}
 )
+
+
+@functools.lru_cache(maxsize=None)
+def _walk(node: ast.AST) -> tuple[ast.AST, ...]:
+    """``ast.walk``, kept for the file being scanned (:func:`find_vacuous_usage` clears it): the taint passes
+    revisit the same scopes once per stand-in symbol, and re-walking them was most of the guard's run time."""
+    return tuple(ast.walk(node))
+
+
+def _imports(tree: ast.AST) -> list[ast.Import | ast.ImportFrom]:
+    """Every import statement. Imports are statements, so no expression is descended into."""
+    found, pending = [], [tree]
+    while pending:
+        node = pending.pop(0)
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            found.append(node)
+        else:
+            pending += [c for c in ast.iter_child_nodes(node) if isinstance(c, _BLOCKS)]
+    return found
 
 
 def dotted(node: ast.AST | None) -> str | None:
@@ -81,7 +102,7 @@ def _first_mock_key(parts: list[str], table: Table, imported: frozenset[str] = f
 def _imported_modules(tree: ast.AST) -> frozenset[str]:
     """Every dotted module path an ``import`` statement of the file loads, with all its package prefixes."""
     out: set[str] = set()
-    for node in ast.walk(tree):
+    for node in _imports(tree):
         if isinstance(node, ast.Import):
             names = [a.name for a in node.names]
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
@@ -97,7 +118,7 @@ def _imported_modules(tree: ast.AST) -> frozenset[str]:
 def _collect_aliases(tree: ast.AST) -> dict[str, list[tuple[str, int]]]:
     """``{name in code: [(dotted path it stands for, import line)]}``; ``import a.b.c`` binds ``a``."""
     out: dict[str, list[tuple[str, int]]] = {}
-    for node in ast.walk(tree):
+    for node in _imports(tree):
         if isinstance(node, ast.Import):
             pairs = [(a.asname, a.name) if a.asname else (a.name.partition(".")[0],) * 2 for a in node.names]
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
@@ -136,7 +157,7 @@ class _FileInfo:
 def _scan_keys(tree: ast.AST, info: _FileInfo) -> dict[Key, set[int]]:
     """Every stand-in symbol the file names, mapped to the lines of the imports that bind it."""
     lines: dict[Key, set[int]] = {}
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         if isinstance(node, (ast.Name, ast.Attribute)):
             for key, line in info.resolve(dotted(node)):
                 lines.setdefault(key, set()).add(line)
@@ -172,7 +193,7 @@ def _patched_keys(call: ast.Call, info: _FileInfo, keys: set[Key]) -> set[Key]:
     out: set[Key] = set()
     for arg in _patch_targets(call):
         out |= info.keys(dotted(arg))
-        for sub in ast.walk(arg):
+        for sub in _walk(arg):
             if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
                 out |= {k for k in keys if sub.value == k[0] or sub.value.startswith(k[0] + ".")}
     return out
@@ -180,7 +201,7 @@ def _patched_keys(call: ast.Call, info: _FileInfo, keys: set[Key]) -> set[Key]:
 
 def _configured_keys(tree: ast.AST, info: _FileInfo, keys: set[Key]) -> set[Key]:
     out: set[Key] = set()
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Store):
             out |= info.keys(dotted(node))
         elif isinstance(node, ast.Call) and _is_patch_call(node):
@@ -238,7 +259,7 @@ def _propagate(scope: ast.AST, is_source) -> set[str]:
     names: set[str] = set()
     for _ in range(10):
         before = len(names)
-        for node in ast.walk(scope):
+        for node in _walk(scope):
             written, values = _flows(node)
             if written and any(_tainted(v, names, is_source) for v in values):
                 names |= written
@@ -254,10 +275,20 @@ def _is_assert_call(node: ast.AST) -> bool:
     return attr.startswith("assert") and not attr.startswith("assert_")
 
 
+def _can_feed(scope: ast.AST, is_source) -> bool:
+    """Both ends must exist: without an assert, or without a source call to seed the taint, nothing can reach one."""
+    nodes = _walk(scope)
+    if not any(isinstance(n, ast.Assert) or _is_assert_call(n) for n in nodes):
+        return False
+    return any(isinstance(n, ast.Call) and is_source(n) for n in nodes)
+
+
 def _fed_assert_line(scope: ast.AST, is_source) -> int | None:
     """Line of the first assert in *scope* fed by a source call, or None."""
+    if not _can_feed(scope, is_source):
+        return None
     names = _propagate(scope, is_source)
-    for node in ast.walk(scope):
+    for node in _walk(scope):
         if isinstance(node, ast.Assert) and _tainted(node.test, names, is_source):
             return node.lineno
         if _is_assert_call(node) and any(_tainted(a, names, is_source) for a in node.args):
@@ -287,7 +318,7 @@ def _calls_name(name: str):
 
 def _helpers(tree: ast.AST) -> dict[str, tuple[list[str], set[str]]]:
     found = {}
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             asserting = _asserting_params(node)
             if asserting:
@@ -319,13 +350,13 @@ def _is_sys_modules(node: ast.AST) -> bool:
 
 
 def _string_literals(node: ast.AST) -> set[str]:
-    return {n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    return {n.value for n in _walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
 
 
 def _name_literals(tree: ast.AST) -> dict[str, set[str]]:
     """``{variable: strings in the tuple/list literal assigned to it}``."""
     found: dict[str, set[str]] = {}
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         value = getattr(node, "value", None)
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(value, (ast.Tuple, ast.List)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -333,7 +364,7 @@ def _name_literals(tree: ast.AST) -> dict[str, set[str]]:
                 if isinstance(target, ast.Name):
                     found.setdefault(target.id, set()).update(_string_literals(value))
     for _ in range(3):  # a few passes: ``for n in _NAMES`` and ``_D = {k: 1 for k in _NAMES}`` chain
-        for node in ast.walk(tree):
+        for node in _walk(tree):
             _extend_from_iteration(node, found)
     return found
 
@@ -341,7 +372,7 @@ def _name_literals(tree: ast.AST) -> dict[str, set[str]]:
 def _iter_names(it: ast.AST, found: dict[str, set[str]]) -> set[str]:
     """Strings an iterable expression stands for: its literals plus those of every variable it names."""
     names = set(_string_literals(it))
-    for sub in ast.walk(it):
+    for sub in _walk(it):
         if isinstance(sub, ast.Name):
             names |= found.get(sub.id, set())
     return names
@@ -370,7 +401,7 @@ def _displacements(tree: ast.AST) -> list[tuple[int, set[str]]]:
     """``(line, modules)`` for ``sys.modules.pop(x)``, ``del sys.modules[x]`` and ``sys.modules[x] = ...``."""
     literals = _name_literals(tree)
     found = []
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args:
             if node.func.attr == "pop" and _is_sys_modules(node.func.value):
                 found.append((node.lineno, _named_modules(node.args[0], literals)))
@@ -393,7 +424,7 @@ def _touches_table(aliases: dict[str, list[tuple[str, int]]], table: Table) -> b
 
 
 def _direct_hits(tree: ast.AST, info: _FileInfo, live: set[Key]) -> set[tuple[Key, int]]:
-    funcs = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    funcs = [n for n in _walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
     hits: set[tuple[Key, int]] = set()
     for key in live:
 
@@ -413,6 +444,7 @@ def _is_mock_assertion(call: ast.Call) -> bool:
 
 def stub_symbols_named(source: str, table: Table) -> set[Key]:
     """Stand-in ``(module, symbol)`` pairs *source* imports and names, by the scanner's own resolve path."""
+    _walk.cache_clear()
     tree = parse_cache.parse(source)
     aliases = _collect_aliases(tree)
     if not _touches_table(aliases, table):
@@ -437,6 +469,7 @@ def _is_displaced(key: Key, use_line: int, import_lines: set[int], displaced, ra
 
 def find_vacuous_usage(source: str, table: Table) -> list[tuple[int, str, str]]:
     """``(line, module, symbol)`` per stand-in symbol whose results *source* asserts over; see module docstring."""
+    _walk.cache_clear()  # never hold more than one file's trees
     tree = parse_cache.parse(source)
     aliases = _collect_aliases(tree)
     if not _touches_table(aliases, table):
@@ -444,13 +477,17 @@ def find_vacuous_usage(source: str, table: Table) -> list[tuple[int, str, str]]:
     info = _FileInfo(aliases, table, _imported_modules(tree))
     import_lines = _scan_keys(tree, info)
     live = set(import_lines) - _configured_keys(tree, info, set(import_lines))
+    if not live:  # every hit is a live symbol
+        return []
     helpers = _helpers(tree)
     hits = _direct_hits(tree, info, live)
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         if isinstance(node, ast.Call):
             hits |= {(key, node.lineno) for key in _helper_hits(node, helpers, info) & live}
+    if not hits:  # displacement only ever removes a hit
+        return []
     displaced = _displacements(tree)
-    ranges = [(n.lineno, n.end_lineno or n.lineno) for n in ast.walk(tree) if isinstance(n, _FUNCS)]
+    ranges = [(n.lineno, n.end_lineno or n.lineno) for n in _walk(tree) if isinstance(n, _FUNCS)]
     return sorted(
         (line, key[0], key[1])
         for key, line in hits
