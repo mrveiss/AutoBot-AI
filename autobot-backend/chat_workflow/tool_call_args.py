@@ -293,7 +293,7 @@ def _drop_call_only_fences(text: str, mark: str) -> str:
 
 def visible_answer(text: str) -> str:
     """The part of a no-tool-call reply a user can read: no markup, no reasoning block, no call (#23296)."""
-    marked = _THINK_BLOCK_RE.sub("", mark_tool_calls(text, TOOL_CALL_MARK))
+    marked = _marks_off_fence_lines(_THINK_BLOCK_RE.sub("", mark_tool_calls(text, TOOL_CALL_MARK)))
     # Closed reasoning goes first, so a tag it only mentions cannot cut off the answer written after it.
     prose = split_reasoning_blocks(marked)[1]
     spoken = clean_reply_text(_mark_failed_calls(prose))
@@ -319,16 +319,33 @@ def _mark_failed_calls(text: str) -> str:
         else:
             head, pos = _close_open_fence("".join(out), head), len(text)
         out += [head, TOOL_CALL_MARK]
-    return "".join([*out, text[pos:]])
+    return _marks_off_fence_lines("".join([*out, text[pos:]]))
 
 
 def _close_open_fence(before: str, head: str) -> str:
     """*head*, with a fence still open at its end (counted from *before*) closed: the cut took the closer (#23296).
 
-    Left open, the fence would mask the ``TOOL_CALL_MARK`` that follows, and reasoning would not end there.
+    Left open, the fence would mask the ``TOOL_CALL_MARK`` that follows, and reasoning would not end there. The
+    count reads the marks off their fence lines, as the result will have them.
     """
-    fence = scan_code_regions(before + head)[1]
+    fence = scan_code_regions(_marks_off_fence_lines(before + head))[1]
     return head if fence is None else f"{head}\n{fence}\n"
+
+
+_FENCE_RUN = r"[ \t]*(?:`{3,}|~{3,})[ \t]*"
+_MARK_ON_FENCE_LINE_RE = re.compile(
+    rf"(?m)^({_FENCE_RUN})(?={re.escape(TOOL_CALL_MARK)})|(?<={re.escape(TOOL_CALL_MARK)})({_FENCE_RUN}\r?)$"
+)
+
+
+def _marks_off_fence_lines(text: str) -> str:
+    """*text* with each call mark that shares a line with a fence run moved off that line (#23296).
+
+    A closer with a mark glued to it no longer closes its fence, so the mark would read as code and reasoning left
+    open before it would not end there. Split apart, the closer closes; an opener opens the same fence, the mark in
+    its body.
+    """
+    return _MARK_ON_FENCE_LINE_RE.sub(lambda m: f"{m[1]}\n" if m[1] is not None else f"\n{m[2]}", text)
 
 
 def lacks_answer(text: str, iteration: int) -> bool:

@@ -281,6 +281,10 @@ OPEN_THOUGHT = "[THOUGHT] search once more\n"
         OPEN_THOUGHT + '```bash\nls\n```\n<TOOL_CALL name="web_search" params=',
         OPEN_THOUGHT + '```bash\nls\n<TOOL_CALL name="web_search" params=',
         OPEN_THOUGHT + '```\n<TOOL_CALL name="web_search" params=\'{">x</TOOL_CALL>\n```',
+        OPEN_THOUGHT + '```bash\nls\n```<TOOL_CALL name="web_search" params=',
+        OPEN_THOUGHT + '```bash\nls\n```<TOOL_CALL name="web_search" params=\'{">x</TOOL_CALL>',
+        OPEN_THOUGHT + "```bash\nls\n```" + UNDECODABLE_CALL,
+        OPEN_THOUGHT + '```\n<TOOL_CALL name="web_search" params=\'{">x</TOOL_CALL>```',
     ],
     ids=[
         "text-after-tag",
@@ -291,6 +295,10 @@ OPEN_THOUGHT = "[THOUGHT] search once more\n"
         "closed-block-before-cut-off",
         "cut-off-inside-block",
         "open-thought-fenced-with-closer",
+        "cut-off-glued-to-closer",
+        "closed-call-glued-to-closer",
+        "grammar-call-glued-to-closer",
+        "closer-glued-after-call",
     ],
 )
 def test_nothing_from_an_unparsed_call_on_is_an_answer(text):  # #23296
