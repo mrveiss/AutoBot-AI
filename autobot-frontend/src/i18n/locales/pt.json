@@ -1796,7 +1796,6 @@
       "create": "Criar",
       "entityTypesLegend": "Tipos de entidade",
       "entity": {
-        "ariaLabel": "Detalhes da entidade: {name}",
         "closeAriaLabel": "Fechar detalhes da entidade",
         "confidence": "Confiança",
         "description": "Descrição",

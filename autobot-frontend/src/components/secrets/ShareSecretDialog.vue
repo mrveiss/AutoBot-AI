@@ -7,10 +7,10 @@
  * Modal for sharing secrets with session participants.
  */
 
-import { ref, computed, toRef, watch } from 'vue'
+import { ref, computed } from 'vue'
 import { useSessionCollaboration } from '@/composables/useSessionCollaboration'
 import { useBatchSelection } from '@/composables/useBatchSelection'
-import { BaseAvatar, useBodyScrollLock, useFocusRestore, useFocusTrap, useInitialFocus } from '@autobot/ui'
+import { BaseAvatar, BaseModal } from '@autobot/ui'
 
 const { sessionPresence, shareSecretWithSession } = useSessionCollaboration()
 
@@ -30,13 +30,6 @@ const emit = defineEmits<{
 
 // Local state
 const sharing = ref(false)
-
-const dialogRef = ref<HTMLElement | null>(null)
-const { onKeydown: onFocusTrapKeydown } = useFocusTrap(dialogRef)
-useFocusRestore(toRef(props, 'modelValue'))
-useBodyScrollLock(toRef(props, 'modelValue'))
-const { focusFirst } = useInitialFocus(dialogRef)
-watch(() => props.modelValue, (open) => { if (open) focusFirst() }, { immediate: true })
 
 // Available participants (excluding self)
 const participants = computed(() => sessionPresence.value)
@@ -76,142 +69,85 @@ const closeDialog = () => {
 </script>
 
 <template>
-  <Transition name="modal-backdrop">
-    <div
-      v-if="props.modelValue"
-      class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-      @click.self="closeDialog"
-    >
-      <Transition name="modal-content">
-        <div
-          v-if="props.modelValue"
-          ref="dialogRef"
-          class="bg-autobot-bg-elevated rounded-lg shadow-2xl w-full max-w-md border border-autobot-border"
-          role="dialog"
-          aria-modal="true"
-          tabindex="-1"
-          @keydown="onFocusTrapKeydown"
-          @keydown.escape="closeDialog"
-        >
-          <!-- Header -->
-          <div class="flex items-center justify-between px-6 py-4 border-b border-autobot-border">
-            <h2 class="text-lg font-semibold text-autobot-text-primary">
-              {{ $t('secrets.share.title') }}
-            </h2>
-            <button
-              class="text-autobot-text-muted hover:text-autobot-text-primary transition-colors"
-              @click="closeDialog"
-            >
-              <i class="bi bi-x-lg" />
-            </button>
-          </div>
+  <BaseModal
+    :model-value="props.modelValue"
+    :title="$t('secrets.share.title')"
+    size="sm"
+    :close-label="$t('ui.modal.closeDialog')"
+    @update:model-value="closeDialog"
+  >
+    <div class="space-y-4">
+      <!-- Secret info -->
+      <div class="px-3 py-2 bg-autobot-bg-secondary rounded border border-autobot-border">
+        <div class="text-xs text-autobot-text-muted mb-1">{{ $t('secrets.share.secretLabel') }}</div>
+        <div class="text-sm font-medium text-autobot-text-primary">{{ props.secretName }}</div>
+        <div class="text-xs text-autobot-text-muted">{{ props.secretType }}</div>
+      </div>
 
-          <!-- Body -->
-          <div class="px-6 py-4 space-y-4">
-            <!-- Secret info -->
-            <div class="px-3 py-2 bg-autobot-bg-secondary rounded border border-autobot-border">
-              <div class="text-xs text-autobot-text-muted mb-1">{{ $t('secrets.share.secretLabel') }}</div>
-              <div class="text-sm font-medium text-autobot-text-primary">{{ props.secretName }}</div>
-              <div class="text-xs text-autobot-text-muted">{{ props.secretType }}</div>
-            </div>
-
-            <!-- Participant selection -->
-            <div>
-              <label class="block text-sm font-medium text-autobot-text-secondary mb-2">
-                {{ $t('secrets.share.shareWithParticipants') }}
-              </label>
-              <div class="max-h-48 overflow-y-auto space-y-2 custom-scrollbar">
-                <button
-                  v-for="participant in participants"
-                  :key="participant.userId"
-                  :class="[
-                    'w-full flex items-center gap-3 p-3 rounded-lg transition-colors border',
-                    selection.isSelected(participant)
-                      ? 'bg-blue-500/20 border-blue-500/30'
-                      : 'bg-autobot-bg-secondary border-autobot-border hover:bg-autobot-bg-tertiary'
-                  ]"
-                  @click="selection.toggle(participant)"
-                >
-                  <BaseAvatar :name="participant.username" size="md" decorative />
-                  <div class="flex-1 text-left">
-                    <div class="text-sm font-medium text-autobot-text-primary">
-                      {{ participant.username }}
-                    </div>
-                    <div class="text-xs text-autobot-text-muted">
-                      {{ participant.status }}
-                    </div>
-                  </div>
-                  <i
-                    v-if="selection.isSelected(participant)"
-                    class="bi bi-check-circle-fill text-blue-400"
-                  />
-                </button>
-
-                <!-- Empty state -->
-                <div
-                  v-if="participants.length === 0"
-                  class="text-center py-6 text-autobot-text-muted"
-                >
-                  <i class="bi bi-people text-2xl mb-2" />
-                  <div class="text-sm">{{ $t('secrets.share.noParticipants') }}</div>
-                </div>
+      <!-- Participant selection -->
+      <div>
+        <label class="block text-sm font-medium text-autobot-text-secondary mb-2">
+          {{ $t('secrets.share.shareWithParticipants') }}
+        </label>
+        <div class="max-h-48 overflow-y-auto space-y-2 custom-scrollbar">
+          <button
+            v-for="participant in participants"
+            :key="participant.userId"
+            :class="[
+              'w-full flex items-center gap-3 p-3 rounded-lg transition-colors border',
+              selection.isSelected(participant)
+                ? 'bg-blue-500/20 border-blue-500/30'
+                : 'bg-autobot-bg-secondary border-autobot-border hover:bg-autobot-bg-tertiary'
+            ]"
+            @click="selection.toggle(participant)"
+          >
+            <BaseAvatar :name="participant.username" size="md" decorative />
+            <div class="flex-1 text-left">
+              <div class="text-sm font-medium text-autobot-text-primary">
+                {{ participant.username }}
+              </div>
+              <div class="text-xs text-autobot-text-muted">
+                {{ participant.status }}
               </div>
             </div>
+            <i
+              v-if="selection.isSelected(participant)"
+              class="bi bi-check-circle-fill text-blue-400"
+            />
+          </button>
 
-          </div>
-
-          <!-- Footer -->
-          <div class="flex items-center justify-end gap-3 px-6 py-4 border-t border-autobot-border">
-            <button
-              class="px-4 py-2 text-sm rounded bg-autobot-bg-secondary hover:bg-autobot-bg-tertiary text-autobot-text-primary transition-colors"
-              @click="closeDialog"
-            >
-              {{ $t('secrets.share.cancel') }}
-            </button>
-            <button
-              class="px-4 py-2 text-sm rounded bg-blue-500 hover:bg-blue-600 text-white transition-colors disabled:opacity-50 flex items-center gap-2"
-              :disabled="selection.selectedCount.value === 0 || sharing"
-              @click="share"
-            >
-              <i v-if="sharing" class="bi bi-arrow-repeat animate-spin" />
-              <span>{{ sharing ? $t('secrets.share.sharing') : $t('secrets.share.shareSecret') }}</span>
-            </button>
+          <!-- Empty state -->
+          <div
+            v-if="participants.length === 0"
+            class="text-center py-6 text-autobot-text-muted"
+          >
+            <i class="bi bi-people text-2xl mb-2" />
+            <div class="text-sm">{{ $t('secrets.share.noParticipants') }}</div>
           </div>
         </div>
-      </Transition>
+      </div>
     </div>
-  </Transition>
+
+    <template #actions>
+      <button
+        class="px-4 py-2 text-sm rounded bg-autobot-bg-secondary hover:bg-autobot-bg-tertiary text-autobot-text-primary transition-colors"
+        @click="closeDialog"
+      >
+        {{ $t('secrets.share.cancel') }}
+      </button>
+      <button
+        class="px-4 py-2 text-sm rounded bg-blue-500 hover:bg-blue-600 text-white transition-colors disabled:opacity-50 flex items-center gap-2"
+        :disabled="selection.selectedCount.value === 0 || sharing"
+        @click="share"
+      >
+        <i v-if="sharing" class="bi bi-arrow-repeat animate-spin" />
+        <span>{{ sharing ? $t('secrets.share.sharing') : $t('secrets.share.shareSecret') }}</span>
+      </button>
+    </template>
+  </BaseModal>
 </template>
 
 <style scoped>
-.modal-backdrop-enter-active,
-.modal-backdrop-leave-active {
-  transition: opacity var(--duration-300) var(--ease-out);
-}
-
-.modal-backdrop-enter-from,
-.modal-backdrop-leave-to {
-  opacity: 0;
-}
-
-.modal-content-enter-active {
-  transition: all var(--duration-300) var(--ease-out);
-}
-
-.modal-content-leave-active {
-  transition: all var(--duration-200) var(--ease-in);
-}
-
-.modal-content-enter-from {
-  opacity: 0;
-  transform: scale(0.95) translateY(-10px);
-}
-
-.modal-content-leave-to {
-  opacity: 0;
-  transform: scale(0.95) translateY(10px);
-}
-
 .custom-scrollbar::-webkit-scrollbar {
   width: 4px;
 }
