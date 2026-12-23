@@ -109,3 +109,33 @@ register_env_var(
         component="rate_limit",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_OAI_RATE_LIMIT",
+        type=int,
+        default=60,
+        range=(1, None),
+        description=(
+            "Requests per minute one client address may send to the OpenAI-compatible chat endpoint "
+            "(api/openai_compat.py) before it answers 429. Redis-backed sliding window shared by every "
+            "worker, with a per-process fallback while Redis is unavailable (#7271)."
+        ),
+        component="rate_limit",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_A2A_RATE_LIMIT",
+        type=int,
+        default=30,
+        range=(1, None),
+        description=(
+            "Tasks per minute one source address may submit to the agent-to-agent endpoint (api/a2a.py) "
+            "before it answers 429. Redis-backed sliding window shared by every worker, with a "
+            "per-process fallback while Redis is unavailable (#7270, #7271)."
+        ),
+        component="rate_limit",
+    )
+)

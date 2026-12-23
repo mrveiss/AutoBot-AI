@@ -17,6 +17,7 @@ import json
 import re
 from typing import Any, Dict, List, Set, Tuple
 
+from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.text_tokens import word_tokens
 from skills.base_skill import BaseSkill, SkillConfigField, SkillManifest
 from skills.registry import get_skill_registry
@@ -138,6 +139,8 @@ class SkillRouterSkill(BaseSkill):
         messages = [{"role": "user", "content": prompt}]
         llm = get_llm_service()
         response = await llm.chat(messages)
+        if response_failed(response, what="skill re-rank"):
+            raise ValueError("LLM returned an error response")
 
         content = response.content.strip()
         match = re.search(r"\{.*?\}", content, re.DOTALL)
