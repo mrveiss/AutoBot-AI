@@ -254,3 +254,14 @@ register_env_var(
         range=(1.0, 86400.0),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_MEDIA_RANGE_MAX_BYTES",
+        type=int,
+        default=4194304,
+        description=("Most bytes one ranged media request returns; a player asks for the rest (#23668)."),
+        component="voice",
+        range=(65536, 67108864),
+    )
+)

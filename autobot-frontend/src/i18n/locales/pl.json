@@ -4871,7 +4871,8 @@
       "addList": "Dodaj nazwiska, po jednym w wierszu",
       "add": "Dodaj",
       "failed": "Nie udało się zapisać zmiany."
-    }
+    },
+    "video": "Wideo z nagrania"
   },
   "systemStatus": {
     "summary": {

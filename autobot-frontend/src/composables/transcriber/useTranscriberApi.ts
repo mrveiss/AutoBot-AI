@@ -60,6 +60,7 @@ export interface Recording {
   speech_model_revision?: string | null
   speech_model_note?: string | null
   has_transcript?: boolean
+  has_video?: boolean
 }
 
 export interface RerunOptions {

@@ -6068,7 +6068,8 @@
       "addList": "Añadir nombres, uno por línea",
       "add": "Añadir",
       "failed": "No se pudo guardar el cambio."
-    }
+    },
+    "video": "Vídeo de la grabación"
   },
   "systemStatus": {
     "summary": {

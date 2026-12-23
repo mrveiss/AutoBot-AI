@@ -113,6 +113,8 @@ class TranscriberOrchestrator:
             duration = await self.ffmpeg_service.get_audio_duration(wav_path)
             await self.db.update_recording_duration(recording_id, duration)
             logger.info("Recording %d: audio duration=%.2fs", recording_id, duration)
+            has_video = await self.ffmpeg_service.has_video_stream(recording["filepath"])
+            await self.db.update_recording_fields(recording_id, has_video=int(has_video is True))
             routing, language = await self._language_for(recording, wav_path)
             with tracking_models() as models:
                 draft = await self._build_draft(recording, wav_path, routing, language)

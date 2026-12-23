@@ -11445,7 +11445,8 @@
       "addList": "Add names, one per line",
       "add": "Add",
       "failed": "The change could not be saved."
-    }
+    },
+    "video": "Recording video"
   },
   "systemStatus": {
     "summary": {

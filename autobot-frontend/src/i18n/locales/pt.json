@@ -5261,7 +5261,8 @@
       "addList": "Adicionar nomes, um por linha",
       "add": "Adicionar",
       "failed": "Não foi possível guardar a alteração."
-    }
+    },
+    "video": "Vídeo da gravação"
   },
   "systemStatus": {
     "summary": {

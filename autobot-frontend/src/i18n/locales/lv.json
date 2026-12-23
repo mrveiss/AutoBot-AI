@@ -4888,7 +4888,8 @@
       "addList": "Pievienot vārdus, pa vienam rindā",
       "add": "Pievienot",
       "failed": "Izmaiņu neizdevās saglabāt."
-    }
+    },
+    "video": "Ieraksta video"
   },
   "systemStatus": {
     "summary": {

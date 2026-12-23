@@ -6058,7 +6058,8 @@
       "addList": "Namen hinzufügen, einer pro Zeile",
       "add": "Hinzufügen",
       "failed": "Die Änderung konnte nicht gespeichert werden."
-    }
+    },
+    "video": "Video der Aufnahme"
   },
   "systemStatus": {
     "summary": {

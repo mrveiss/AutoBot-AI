@@ -5560,7 +5560,8 @@
       "addList": "Ajouter des noms, un par ligne",
       "add": "Ajouter",
       "failed": "La modification n’a pas pu être enregistrée."
-    }
+    },
+    "video": "Vidéo de l’enregistrement"
   },
   "systemStatus": {
     "summary": {

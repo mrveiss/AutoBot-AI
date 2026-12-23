@@ -4,6 +4,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import WaveformPlayer from '@/components/transcriber/WaveformPlayer.vue'
+import VideoPlayer from '@/components/transcriber/VideoPlayer.vue'
 import SegmentTable from '@/components/transcriber/SegmentTable.vue'
 import RecordingNotices from '@/components/transcriber/RecordingNotices.vue'
 import TranscriptVersions from '@/components/transcriber/TranscriptVersions.vue'
@@ -36,7 +37,7 @@ const currentTime = ref(0)
 const loading = ref(true)
 const error = ref<string | null>(null)
 
-const player = ref<InstanceType<typeof WaveformPlayer> | null>(null)
+const player = ref<InstanceType<typeof WaveformPlayer> | InstanceType<typeof VideoPlayer> | null>(null)
 const { query, speakerId: speakerFilter, filtered } = useSegmentFilter(segments)
 const segmentOrder = computed(() => segments.value.map((s) => s.id))
 const correctionError = ref(false)
@@ -128,7 +129,15 @@ onMounted(load)
       <p v-if="isFailed" class="transcript-error" role="alert">{{ t('transcriber.rerun.lastRunFailed') }}</p>
       <TranscriptVersions :recording-id="recordingId" @restored="load" />
       <RecordingNotices v-if="recording" :recording="recording" />
+      <VideoPlayer
+        v-if="recording?.has_video"
+        ref="player"
+        class="transcript-player"
+        :video-url="audioUrl"
+        @seek="onPlaybackProgress"
+      />
       <WaveformPlayer
+        v-else
         ref="player"
         class="transcript-player"
         :audio-url="audioUrl"

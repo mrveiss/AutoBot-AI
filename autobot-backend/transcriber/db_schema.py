@@ -149,3 +149,4 @@ ALTER TABLE speakers ADD COLUMN project_speaker_id INTEGER REFERENCES project_sp
 """,
     )
 )
+MIGRATIONS.append((8, "ALTER TABLE recordings ADD COLUMN has_video INTEGER NOT NULL DEFAULT 0;"))

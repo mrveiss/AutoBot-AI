@@ -30,6 +30,7 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 
+from autobot_shared.env_registry import env
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_path
@@ -356,6 +357,8 @@ def _handle_range_request(audio_path: Path, range_header: str, file_size: int, c
             "Range Not Satisfiable",
             headers={"Content-Range": f"bytes */{file_size}"},
         )
+    # An open-ended request on a video must not read the whole file into memory (#23668).
+    end = min(end, start + env("AUTOBOT_TRANSCRIBER_MEDIA_RANGE_MAX_BYTES") - 1)
 
     length = end - start + 1
     with audio_path.open("rb") as fh:

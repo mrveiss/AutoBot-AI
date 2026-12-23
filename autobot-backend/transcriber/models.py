@@ -69,6 +69,7 @@ class RecordingOut(BaseModel):
     speech_model_revision: str | None = None
     speech_model_note: str | None = None
     has_transcript: bool = False
+    has_video: bool = False
 
 
 class RerunRequest(BaseModel):

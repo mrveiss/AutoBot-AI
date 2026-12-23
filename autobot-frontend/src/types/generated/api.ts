@@ -70004,6 +70004,11 @@ export interface components {
              * @default false
              */
             has_transcript: boolean;
+            /**
+             * Has Video
+             * @default false
+             */
+            has_video: boolean;
         } & {
             [key: string]: unknown;
         };

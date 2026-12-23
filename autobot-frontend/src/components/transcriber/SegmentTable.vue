@@ -62,6 +62,17 @@ function speakerName(speakerId: number | null) {
   return store.speakerName(speakerId)
 }
 
+// Words are highlighted only while they still spell the segment: a correction drops back to plain text.
+function timedWords(seg: Segment) {
+  const words = seg.words
+  return words && words.map((w) => w.word).join(' ') === seg.text ? words : null
+}
+
+function isCurrent(start: number, end: number) {
+  const t = props.currentTime ?? 0
+  return t >= start && t < end
+}
+
 function isActive(seg: Segment) {
   const t = props.currentTime ?? 0
   return t >= seg.start_time && t < seg.end_time
@@ -107,7 +118,19 @@ function isActive(seg: Segment) {
           class="segment-text"
           @dblclick="startEdit(seg)"
           :title="'Double-click to edit'"
-        >{{ seg.text }}</span>
+          tabindex="0"
+          @keydown.enter="startEdit(seg)"
+        >
+          <template v-if="timedWords(seg)">
+            <span
+              v-for="(word, index) in timedWords(seg)"
+              :key="index"
+              class="segment-word"
+              :class="{ 'segment-word-active': isCurrent(word.start, word.end) }"
+            >{{ word.word }}{{ ' ' }}</span>
+          </template>
+          <template v-else>{{ seg.text }}</template>
+        </span>
         <SegmentActions
           :segment="seg"
           :speakers="speakers"
@@ -121,3 +144,20 @@ function isActive(seg: Segment) {
     </div>
   </div>
 </template>
+
+<style scoped>
+.segment-word-active {
+  background: var(--color-primary-light);
+  border-radius: 0.2rem;
+}
+
+@media (max-width: 640px) {
+  .segment-row {
+    flex-wrap: wrap;
+  }
+
+  .segment-text-cell {
+    flex-basis: 100%;
+  }
+}
+</style>
