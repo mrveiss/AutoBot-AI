@@ -48,8 +48,26 @@ class RegistryRecognitionEngine(SpeechRecognitionEngine):
 
     @property
     def has_recognition(self) -> bool:
-        """Always: the registry does not depend on this engine's own recognizer."""
+        """Always (not the placeholder): the registry does not depend on this engine's own recognizer."""
         return True
+
+    def available_locally(self) -> bool:
+        """Whether a registered local provider says it can run.
+
+        External providers are never asked: a cloud one reads the vault, which blocks, and this is called on
+        the event loop. Providers are registered at startup, so before that the answer is False.
+        """
+        # Imported here for the same cycle as in _perform_speech_recognition.
+        from voice_processing.providers import get_speech_provider_registry
+
+        registry = get_speech_provider_registry()
+        local = {
+            id(provider): provider
+            for language in registry.languages()
+            for provider in registry.get_all_providers(language)
+            if not provider.is_external
+        }
+        return any(provider.is_available() for provider in local.values())
 
     async def _perform_speech_recognition(self, audio_input: AudioInput, language: str = "en") -> Dict[str, Any]:
         """The registry's answer for *language*; raises when no provider can run."""

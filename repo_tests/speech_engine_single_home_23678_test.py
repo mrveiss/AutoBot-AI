@@ -77,7 +77,7 @@ def _transformers_names(tree: ast.AST) -> set[str]:
         for node in ast.walk(tree)
         if isinstance(node, ast.Import)
         for alias in node.names
-        if alias.name == "transformers" and alias.asname
+        if alias.name.split(".")[0] == "transformers" and alias.asname
     }
     return aliases | {"transformers"}
 
@@ -101,17 +101,32 @@ def _speech_class_names(node: ast.AST, modules: set[str]) -> list[str]:
     return []
 
 
-def _builds_speech_pipeline(node: ast.AST) -> bool:
+def _pipeline_aliases(tree: ast.AST) -> set[str]:
+    """Every name *tree* imports transformers' ``pipeline`` as."""
+    return {
+        alias.asname
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "transformers"
+        for alias in node.names
+        if alias.name == "pipeline" and alias.asname
+    }
+
+
+def _builds_speech_pipeline(node: ast.AST, aliases: set[str]) -> bool:
     if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    callee = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+    if "pipeline" not in callee and callee not in aliases:
         return False
     args = [*node.args, *(keyword.value for keyword in node.keywords)]
     return any(isinstance(arg, ast.Constant) and arg.value in _SPEECH_TASKS for arg in args)
 
 
 def _loads_engine(tree: ast.AST) -> bool:
-    modules = _transformers_names(tree)
+    modules, aliases = _transformers_names(tree), _pipeline_aliases(tree)
     for node in ast.walk(tree):
-        if _ENGINE_PACKAGES.intersection(_imported_roots(node)) or _builds_speech_pipeline(node):
+        if _ENGINE_PACKAGES.intersection(_imported_roots(node)) or _builds_speech_pipeline(node, aliases):
             return True
         if any(_SPEECH_CLASS.fullmatch(name) for name in _speech_class_names(node, modules)):
             return True
@@ -173,6 +188,10 @@ def test_every_owner_still_loads_its_engine() -> None:
         "from transformers import ASTForAudioClassification",
         "import transformers as tf\ntf.WhisperForConditionalGeneration.from_pretrained('m')",
         "import transformers as hf\nhf.models.whisper.WhisperModel",
+        "import transformers.models.whisper as w\nw.WhisperModel",
+        "hf_pipeline('automatic-speech-recognition', model=m)",
+        "transformers.pipeline('text-to-speech')",
+        "from transformers import pipeline as p\np('text-to-speech', model=m)",
     ],
 )
 def test_the_detector_sees_each_way_of_loading_an_engine(source: str) -> None:
@@ -190,6 +209,7 @@ def test_the_detector_sees_each_way_of_loading_an_engine(source: str) -> None:
         "x = 'text-to-speech'",
         "log('text to speech')",
         "pipeline('text-classification')",
+        "register('text-to-speech')",
         "import transformers as tf\ntf.CLIPModel",
         "import torch as tf\ntf.WhisperForConditionalGeneration",
         "from transformers import AutoModelForSequenceClassification, BertForSequenceClassification",

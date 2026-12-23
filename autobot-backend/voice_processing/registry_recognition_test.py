@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from voice_processing.models import AudioInput
-from voice_processing.providers import ProviderTranscription, TranscriptSegment
+from voice_processing.providers import ProviderTranscription, SpeechProviderRegistry, TranscriptSegment
 from voice_processing.registry_recognition import RegistryRecognitionEngine, write_wav
 from voice_processing.system import VoiceProcessingSystem
 from voice_processing.types import SpeechQuality
@@ -56,3 +56,19 @@ def test_without_the_speech_library_the_registry_text_is_still_filtered_and_repo
         _input(b""), {**filtered, "alternatives": []}, [], SpeechQuality.GOOD, 0.0, 0.0
     )
     assert engine.has_recognition and result.metadata["engine"] == "speech_provider_registry"
+
+
+@pytest.mark.parametrize("local_can_run", [True, False])
+def test_the_status_reports_what_the_local_providers_say_and_never_asks_an_external_one(local_can_run):
+    local = MagicMock(is_external=False)
+    local.is_available.return_value = local_can_run
+    cloud = MagicMock(is_external=True)
+    registry = SpeechProviderRegistry()
+    registry.register("en", cloud, priority=20)
+    registry.register("en", local, priority=5)
+    with patch("voice_processing.system.MemoryManager"):
+        system = VoiceProcessingSystem()
+    with patch("voice_processing.providers.get_speech_provider_registry", return_value=registry):
+        status = system.get_system_status()
+    assert status["speech_recognition_available"] is local_can_run
+    cloud.is_available.assert_not_called()

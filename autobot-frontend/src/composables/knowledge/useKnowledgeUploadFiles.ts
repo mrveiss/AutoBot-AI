@@ -58,7 +58,7 @@ export function useKnowledgeUploadFiles(feedback: UploadFeedback, accept: string
   const waitingFiles = () => selectedFiles.value.filter((f) => f.status !== 'completed')
   const waitingCount = computed(() => waitingFiles().length)
 
-  const hasAutoCategories = computed(() => selectedFiles.value.some((f) => f.suggestedCategory !== null))
+  const hasAutoCategories = computed(() => waitingFiles().some((f) => f.suggestedCategory !== null))
   const dropZoneIcon = computed(() => {
     if (isDragging.value) return dragValid.value ? 'download' : 'ban'
     return selectedFiles.value.length > 0 ? 'plus' : 'cloud-upload-alt'

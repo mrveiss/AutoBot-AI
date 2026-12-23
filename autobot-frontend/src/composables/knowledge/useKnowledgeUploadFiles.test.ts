@@ -56,6 +56,16 @@ describe('useKnowledgeUploadFiles and a recording with gaps', () => {
     expect(files.waitingCount.value).toBe(1)
   })
 
+  it('offers no automatic categories for a suggestion that only the kept file has', async () => {
+    const files = useKnowledgeUploadFiles(feedback, '.mp3')
+    files.onFileSelect(pick([new File(['x'], 'guide.mp3')]))
+    expect(files.hasAutoCategories.value).toBe(true)
+    await files.uploadFiles()
+    files.onFileSelect(pick([talk()]))
+    expect(files.selectedFiles.value.map((f) => f.status)).toEqual(['completed', 'pending'])
+    expect(files.hasAutoCategories.value).toBe(false)
+  })
+
   it('lets the kept row be removed', async () => {
     const files = await uploaded()
     files.removeFile(0)
