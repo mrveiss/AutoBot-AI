@@ -63,13 +63,7 @@ _UPPER = re.compile(rb"[A-Z]")
 #: no key body after it. The count is exact in both directions: a second header
 #: in an exempt file is a finding, and a fixed or deleted one fails until its
 #: entry shrinks. Entries may only be removed.
-EXEMPT: dict[str, tuple[str, int, str]] = {
-    "autobot-frontend/src/components/security/SecretsManager.vue": (
-        PEM,
-        2,
-        "input placeholder showing the expected SSH-key format; the body is '...'",
-    ),
-}
+EXEMPT: dict[str, tuple[str, int, str]] = {}
 
 
 @dataclass(frozen=True)

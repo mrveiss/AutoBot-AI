@@ -18,6 +18,7 @@ import aiohttp
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url
 from autobot_shared.redis_mixin import AsyncRedisClientLockedMixin
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 
@@ -56,7 +57,7 @@ async def _fetch_from_cache(key: str) -> str | None:
         return None
     try:
         value = await redis.get(key)
-        return value.decode("utf-8") if isinstance(value, bytes) else value
+        return decode_redis_value(value)
     except Exception:
         logger.warning("Redis get failed for key %s", key)
         return None

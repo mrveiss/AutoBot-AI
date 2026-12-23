@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from .base import AbstractConnector  # noqa: F401  # forward-ref for string annotations
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.models import ConnectorConfig
 
@@ -239,7 +240,7 @@ class ConnectorRegistry:
             raw = await redis.get(key)
             if raw is None:
                 return
-            data = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+            data = json.loads(decode_redis_value(raw))
             data["config"] = config.config
             await redis.set(key, json.dumps(data, ensure_ascii=False))
             logger.debug("Persisted migrated config for connector %s", config.connector_id)

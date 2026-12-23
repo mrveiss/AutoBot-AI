@@ -5,7 +5,7 @@
 """
 Shared Redis helpers for the memory subsystem — Issue #12694.
 
-``decode`` and ``redis_scan`` were duplicated verbatim across
+``redis_scan`` was duplicated verbatim across
 ``memory.transparency`` and ``memory.ownership_reassign``; both now import
 from here instead of carrying their own copy.
 """
@@ -13,12 +13,9 @@ from here instead of carrying their own copy.
 import logging
 from typing import Any, List
 
+from autobot_shared.redis_utils import decode_redis_value
+
 logger = logging.getLogger(__name__)
-
-
-def decode(v: Any) -> str:
-    """Decode a Redis reply to ``str``, passing through non-bytes values."""
-    return v.decode("utf-8") if isinstance(v, bytes) else str(v)
 
 
 async def redis_scan(redis: Any, match: str) -> List[str]:
@@ -32,10 +29,10 @@ async def redis_scan(redis: Any, match: str) -> List[str]:
             logger.warning("memory._redis_util: redis scan error: %s", exc)
             break
         for k in batch:
-            keys.append(decode(k))
+            keys.append(decode_redis_value(k))
         if cursor == 0:
             break
     return keys
 
 
-__all__ = ["decode", "redis_scan"]
+__all__ = ["redis_scan"]

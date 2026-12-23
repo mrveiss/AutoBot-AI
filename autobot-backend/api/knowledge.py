@@ -68,6 +68,7 @@ from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_auth_middleware, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import redact_content
 from autobot_shared.ssot_constants import SecurityConstants
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
@@ -187,7 +188,7 @@ def _format_knowledge_entry(fact_id: bytes | str, fact: dict) -> dict:
     """
     metadata = fact.get("metadata", {})
     return {
-        "id": fact_id.decode() if isinstance(fact_id, bytes) else fact_id,
+        "id": decode_redis_value(fact_id),
         "content": fact.get("content", ""),
         "title": metadata.get("title", "Untitled"),
         "source": metadata.get("source", "unknown"),
@@ -2030,7 +2031,7 @@ async def _check_facts_cache(kb, category: str | None, limit: int, offset: int =
     if cached_result:
         logger.debug(f"Cache HIT for facts_by_category (category={category}, limit={limit}, offset={offset})")
         return (
-            json.loads(cached_result.decode("utf-8") if isinstance(cached_result, bytes) else cached_result),
+            json.loads(decode_redis_value(cached_result)),
             cache_key,
         )
 
@@ -2064,7 +2065,7 @@ async def _fetch_category_fact_ids(kb, categories_to_fetch: list, limit: int, of
         fact_ids = await asyncio.to_thread(kb.redis_client.smembers, index_key)
         if not fact_ids:
             continue
-        decoded_ids = sorted(fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in fact_ids)
+        decoded_ids = sorted(decode_redis_value(fid) for fid in fact_ids)
         category_totals[cat] = len(decoded_ids)
         page = decoded_ids[offset : offset + limit]
         if page:
@@ -2101,14 +2102,12 @@ def _process_fact_data(fact_data: dict, cat: str, fact_key: str) -> dict | None:
     try:
         # Extract metadata
         metadata_raw = fact_data.get(b"metadata") or fact_data.get("metadata", b"{}")
-        metadata_str = metadata_raw.decode("utf-8") if isinstance(metadata_raw, bytes) else str(metadata_raw)
+        metadata_str = decode_redis_value(metadata_raw)
         metadata = json.loads(metadata_str) if metadata_str else {}
 
         # Extract content
         content_raw = fact_data.get(b"content") or fact_data.get("content", b"")
-        content = (
-            content_raw.decode("utf-8") if isinstance(content_raw, bytes) else str(content_raw) if content_raw else ""
-        )
+        content = decode_redis_value(content_raw or "")
 
         fact_title = metadata.get("title", metadata.get("command", "Untitled"))
         fact_type = metadata.get("type", "unknown")
@@ -2375,7 +2374,7 @@ def _extract_fact_metadata(fact_data: dict) -> dict:
         Parsed metadata dictionary
     """
     metadata_str = fact_data.get("metadata") or fact_data.get(b"metadata", b"{}")
-    return json.loads(metadata_str.decode("utf-8") if isinstance(metadata_str, bytes) else metadata_str)
+    return json.loads(decode_redis_value(metadata_str))
 
 
 def _extract_fact_content(fact_data: dict) -> str:
@@ -2392,7 +2391,7 @@ def _extract_fact_content(fact_data: dict) -> str:
         Content string
     """
     content_raw = fact_data.get("content") or fact_data.get(b"content", b"")
-    return content_raw.decode("utf-8") if isinstance(content_raw, bytes) else str(content_raw) if content_raw else ""
+    return decode_redis_value(content_raw or "")
 
 
 def _extract_fact_created_at(fact_data: dict) -> str:
@@ -2409,11 +2408,7 @@ def _extract_fact_created_at(fact_data: dict) -> str:
         Created at timestamp string
     """
     created_at_raw = fact_data.get("created_at") or fact_data.get(b"created_at", b"")
-    return (
-        created_at_raw.decode("utf-8")
-        if isinstance(created_at_raw, bytes)
-        else str(created_at_raw) if created_at_raw else ""
-    )
+    return decode_redis_value(created_at_raw or "")
 
 
 @router.get("/fact/{fact_key}", response_model=FactByKeyResponse)

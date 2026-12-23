@@ -25,6 +25,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Set, TypeVar
 
 from autobot_shared.datetime_utils import datetime_now
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import parse_utc_iso
 from knowledge.connectors.job_state import job_key
 from knowledge.connectors.models import (
@@ -245,8 +246,7 @@ class AbstractConnector(ABC):
             if redis is None:
                 return set()
             key = "connector:%s:checkpoint" % self.config.connector_id
-            members = await redis.smembers(key)
-            return {m.decode("utf-8") if isinstance(m, bytes) else m for m in members}
+            return {decode_redis_value(m) for m in await redis.smembers(key)}
         except Exception as exc:
             self.logger.warning("checkpoint read failed: %s", exc)
             return set()

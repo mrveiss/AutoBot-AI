@@ -140,7 +140,7 @@ class TestErrorResponseIsTransient:
         extractor.llm = MagicMock()
         extractor.llm.chat = AsyncMock(return_value=SimpleNamespace(content="", error="admission timeout: x"))
         context = MagicMock()
-        with patch("llm_shared.response_failure.logger") as log:
+        with patch("autobot_shared.llm_response_failure.logger") as log:
             result = await extractor._extract_from_chunk(_make_chunk("Redis"), context)
         assert result == []
         log.warning.assert_called_once()

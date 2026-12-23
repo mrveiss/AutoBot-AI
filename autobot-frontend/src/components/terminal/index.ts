@@ -8,5 +8,4 @@
  * Export all terminal components for easy imports
  */
 
-export { default as HostSelector } from './HostSelector.vue'
 export { default as SSHTerminal } from './SSHTerminal.vue'

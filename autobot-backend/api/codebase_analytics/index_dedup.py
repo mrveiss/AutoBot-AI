@@ -33,7 +33,7 @@ from autobot_shared.env_registry_analytics import (
 from autobot_shared.env_utils import env_float, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
-from autobot_shared.redis_utils import delete_if_value
+from autobot_shared.redis_utils import decode_redis_value, delete_if_value
 from autobot_shared.ssot_config import config
 from constants.path_constants import PATH
 
@@ -165,7 +165,7 @@ async def run_claim_holder(key: str):
     if redis is None:
         return UNREADABLE
     try:
-        return _decode(await redis.get(f"{_RUN_PREFIX}{key}"))
+        return decode_redis_value(await redis.get(f"{_RUN_PREFIX}{key}"))
     except Exception as exc:
         _warn_per_process(key, exc)
         return UNREADABLE
@@ -208,10 +208,6 @@ async def _redis(key: str):
     if redis is None:
         _warn_per_process(key, "no client")
     return redis
-
-
-def _decode(value) -> str | None:
-    return value.decode("utf-8") if isinstance(value, bytes) else value
 
 
 def _recent(stamp: str | None) -> bool:
@@ -435,10 +431,10 @@ async def run_ownership(key: str, task_id: str) -> bool | None:
         _warn_unverifiable(key, task_id, "no Redis client")
         return None
     try:
-        holder = _decode(await redis.get(f"{_RUN_PREFIX}{key}"))
+        holder = decode_redis_value(await redis.get(f"{_RUN_PREFIX}{key}"))
         if holder is not None:
             return holder == task_id
-        return _decode(await redis.get(f"{_LAST_PREFIX}{key}")) == task_id
+        return decode_redis_value(await redis.get(f"{_LAST_PREFIX}{key}")) == task_id
     except Exception as exc:
         _warn_unverifiable(key, task_id, exc)
         return None
