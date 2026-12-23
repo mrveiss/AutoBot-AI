@@ -14,6 +14,7 @@ failed post-sync before restarting or marking the role synced):
 
 * a failed install/schema/build/post-sync command ABORTS the plan: nothing after it
   runs, restarts included, and the caller marks no role on the node synced;
+* a failed OPTIONAL step (#23661) is recorded with ``success=False`` and changes nothing else;
 * a failed RESTART is recorded and logged but does NOT abort or fail the sync
   (owner decision 3: "records failures"); its row carries ``success=False``.
 
@@ -42,12 +43,14 @@ from services.post_sync_runner import (
     run_post_sync_command,
     units_are_valid,
 )
-from services.post_sync_timeouts import POST_SYNC_TIMEOUT_S
+from services.post_sync_timeouts import OPTIONAL_POST_SYNC_TIMEOUT_S, POST_SYNC_TIMEOUT_S
 from services.ssh_utils import build_ssh_base_cmd
 
 logger = logging.getLogger(__name__)
 
 _RESTART = "restart"
+_OPTIONAL = "optional"
+_NON_ABORTING = (_RESTART, _OPTIONAL)
 
 
 @dataclass(frozen=True)
@@ -85,9 +88,8 @@ def _now() -> datetime:
 
 async def _run_command(action, conn: NodeConn, rec: RunContext) -> ActionOutcome:
     ssh_base = build_ssh_base_cmd(conn.ip, conn.user, conn.port, config.path.ssh_key_path)
-    return await run_post_sync_command(
-        ssh_base, action.command, POST_SYNC_TIMEOUT_S, rec, action.label, action.category
-    )
+    timeout = OPTIONAL_POST_SYNC_TIMEOUT_S if action.category == _OPTIONAL else POST_SYNC_TIMEOUT_S
+    return await run_post_sync_command(ssh_base, action.command, timeout, rec, action.label, action.category)
 
 
 async def _run_action(action, conn: NodeConn, rec: RunContext) -> ActionOutcome:
@@ -122,7 +124,7 @@ async def execute_plan(
         outcome = await _run_action(action, conn, action_rec)
         if outcome.row is not None:
             result.rows.append(outcome.row)
-        if action.category != _RESTART and not outcome.success:
+        if action.category not in _NON_ABORTING and not outcome.success:
             result.aborted, result.deferred = True, []
             result.skipped = [a.label for a in pending[index + 1 :]]
             break

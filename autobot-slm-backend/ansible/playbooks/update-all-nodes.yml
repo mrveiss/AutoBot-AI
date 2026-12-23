@@ -296,10 +296,6 @@
         "{{ autobot.base_dir }}/$c/venv/bin/pip" install --dry-run --disable-pip-version-check --retries 0
         -r requirements.txt 2>/dev/null
         | grep '^Would install' | sed -E 's/ autobot[_-]shared-[^ ]+//' | grep -v '^Would install$';
-        [ -f requirements-media.txt ] || continue;
-        "{{ autobot.base_dir }}/$c/venv/bin/pip" install --dry-run --disable-pip-version-check --retries 0
-        -r requirements-media.txt 2>/dev/null
-        | grep '^Would install' | sed -E 's/ autobot[_-]shared-[^ ]+//' | grep -v '^Would install$';
         done
       register: python_tree_check
       changed_when: false

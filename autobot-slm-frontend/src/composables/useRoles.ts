@@ -12,6 +12,7 @@
 import { ref, reactive } from 'vue'
 import { makeAxiosCompatClient } from '@/utils/slmApiCompat'
 import type { components } from '@/types/generated/api'
+import { noteSyncActions } from './syncActions'
 
 export interface Role {
   name: string
@@ -282,7 +283,7 @@ export function useRoles() {
         null,
         { params }
       )
-      return response.data
+      return noteSyncActions(response.data)
     } catch (e: unknown) {
       const err = e as { response?: { data?: { detail?: string } }; message?: string }
       return {

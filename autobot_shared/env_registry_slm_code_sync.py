@@ -71,3 +71,16 @@ register_env_var(
         component="slm",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S",
+        type=int,
+        default=900,
+        description=(
+            "Seconds an optional post-sync step (the media libraries) may run; its failure "
+            "never fails the sync (services/post_sync_timeouts.py, #23661)."
+        ),
+        component="slm",
+    )
+)

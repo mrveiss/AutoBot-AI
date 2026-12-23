@@ -24,6 +24,7 @@
 
 import { ref, computed, readonly, toRef } from 'vue'
 import { useRoles, type Role, type RoleSyncResult } from './useRoles'
+import { noteSyncActions, type SyncResponse } from './syncActions'
 import { formatCommitHash } from '@/utils/commitHashUtils'
 import slmApiClient from '@/utils/ApiClient'
 import type { components } from '@/types/generated/api'
@@ -52,12 +53,7 @@ export type PendingNode = components['schemas']['PendingNodeResponse']
 // GET /api/code-sync/pending (autobot-slm-backend/models/schemas.py:1725)
 export type PendingNodesResponse = components['schemas']['PendingNodesResponse']
 
-export interface SyncResponse {
-  success: boolean
-  message: string
-  node_id?: string
-  job_id?: string
-}
+export type { SyncResponse }
 
 // POST /api/code-sync/fleet/sync (autobot-slm-backend/models/schemas.py:1766)
 export type FleetSyncResponse = components['schemas']['FleetSyncResponse']
@@ -537,7 +533,7 @@ export function useCodeSync() {
         return { success: false, message: error.value, node_id: nodeId }
       }
 
-      const data = (await response.json()) as SyncResponse
+      const data = noteSyncActions((await response.json()) as SyncResponse)
 
       // Set error if sync failed
       if (!data.success) {

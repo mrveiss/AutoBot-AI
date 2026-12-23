@@ -16,13 +16,13 @@ from typing import Dict, List
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from autobot_shared.fleet_constants import FLEET_AGENT_DIR, FLEET_INSTALL_ROOT
+from autobot_shared.fleet_constants import FLEET_AGENT_DIR
 from autobot_shared.ssot_config import config
 from models.database import Role, SyncType
-from services.deploy_artifacts import optional_media_install, staged_frontend_publish
+from services.deploy_artifacts import NODE_BASE_DIR, staged_frontend_publish
 from services.role_manifest_shape import default_roles_for
 
-_BASE_DIR = os.environ.get("AUTOBOT_BASE_DIR", FLEET_INSTALL_ROOT)
+_BASE_DIR = NODE_BASE_DIR
 _SLM_AGENT_DIR = os.environ.get("SLM_AGENT_DIR", FLEET_AGENT_DIR)
 
 
@@ -131,7 +131,7 @@ _BACKEND_ROLES = [
             # Not "backend": this role has always written the slm-named temp file.
             "slm",
             pip_env="PIP_USE_DEPRECATED=legacy-resolver PIP_DEFAULT_TIMEOUT=120 ",
-            then=" && venv/bin/alembic upgrade head" + optional_media_install(_BASE_DIR),
+            then=" && venv/bin/alembic upgrade head",
         ),
         "required": True,
         "degraded_without": [],

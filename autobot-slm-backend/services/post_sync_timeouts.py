@@ -14,6 +14,10 @@ from autobot_shared.env_utils import env_int
 # slow link takes far longer than a service restart, so an operator can raise it.
 POST_SYNC_TIMEOUT_S = env_int("AUTOBOT_SYNC_POST_CMD_TIMEOUT_S", 300)
 
+# Seconds an optional step (#23661: the media libraries) may run. Longer than the required ceiling,
+# because nothing waits on its success: a slow first install finishes instead of being retried forever.
+OPTIONAL_POST_SYNC_TIMEOUT_S = env_int("AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S", 900)
+
 # Seconds one `sudo -n systemctl restart` may take before it is recorded as failed (#17455).
 # Env-backed because a heavy unit on a slow node legitimately takes longer.
 RESTART_TIMEOUT_S = env_int("AUTOBOT_SYNC_RESTART_TIMEOUT_S", 60)
