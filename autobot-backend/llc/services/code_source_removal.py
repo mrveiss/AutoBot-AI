@@ -162,8 +162,7 @@ def _proposal_payload(rows: list[Entry]) -> dict[str, Any]:
         "count": len(listed),
         "removal_ids": [str(r.id) for r in listed],
         "removals": [
-            {"project_id": str(r.project_id), "code_source_id": r.code_source_id, "error": r.last_error}
-            for r in listed
+            {"project_id": str(r.project_id), "code_source_id": r.code_source_id, "error": r.last_error} for r in listed
         ],
         "proposed_at": datetime.now(timezone.utc).isoformat(),
     }
