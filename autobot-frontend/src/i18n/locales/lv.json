@@ -2412,7 +2412,12 @@
       "error": "Kļūda: {error}"
     },
     "urlCopied": "Termināļa URL nokopēts starpliktuvē!",
-    "connectionError": "Savienojuma kļūda"
+    "connectionError": "Savienojuma kļūda",
+    "connecting": "Savienojas ar resursdatoru...",
+    "connected": "Savienots",
+    "disconnected": "Atvienots",
+    "statusError": "Kļūda: {message}",
+    "notAuthenticated": "Nav autentificēts"
   },
   "llm": {
     "unavailable": "Nav pieejams",

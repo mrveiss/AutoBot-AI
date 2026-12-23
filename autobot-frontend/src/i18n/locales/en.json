@@ -5791,7 +5791,12 @@
       "error": "Error: {error}"
     },
     "urlCopied": "Terminal URL copied to clipboard!",
-    "connectionError": "Connection error"
+    "connectionError": "Connection error",
+    "connecting": "Connecting to host...",
+    "connected": "Connected",
+    "disconnected": "Disconnected",
+    "statusError": "Error: {message}",
+    "notAuthenticated": "Not authenticated"
   },
   "llm": {
     "unavailable": "Unavailable",

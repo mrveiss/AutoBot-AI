@@ -2435,7 +2435,12 @@
       "error": "Erro: {error}"
     },
     "urlCopied": "URL do terminal copiada para a área de transferência!",
-    "connectionError": "Erro de conexão"
+    "connectionError": "Erro de conexão",
+    "connecting": "Conectando ao host...",
+    "connected": "Conectado",
+    "disconnected": "Desconectado",
+    "statusError": "Erro: {message}",
+    "notAuthenticated": "Não autenticado"
   },
   "llm": {
     "unavailable": "Indisponível",

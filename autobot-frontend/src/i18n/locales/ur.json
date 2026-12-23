@@ -619,7 +619,12 @@
       "error": "خرابی: {error}"
     },
     "urlCopied": "ٹرمینل URL کلپ بورڈ پر کاپی ہو گیا!",
-    "connectionError": "کنکشن کی خرابی"
+    "connectionError": "کنکشن کی خرابی",
+    "connecting": "میزبان سے رابطہ ہو رہا ہے...",
+    "connected": "منسلک",
+    "disconnected": "منقطع",
+    "statusError": "خرابی: {message}",
+    "notAuthenticated": "تصدیق شدہ نہیں"
   },
   "desktop": {
     "interface": {

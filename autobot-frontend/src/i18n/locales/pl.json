@@ -2432,7 +2432,12 @@
       "error": "Błąd: {error}"
     },
     "urlCopied": "Skopiowano adres URL terminala do schowka!",
-    "connectionError": "Błąd połączenia"
+    "connectionError": "Błąd połączenia",
+    "connecting": "Łączenie z hostem...",
+    "connected": "Połączono",
+    "disconnected": "Rozłączono",
+    "statusError": "Błąd: {message}",
+    "notAuthenticated": "Brak uwierzytelnienia"
   },
   "llm": {
     "unavailable": "Niedostępny",

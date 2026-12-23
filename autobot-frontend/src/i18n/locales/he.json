@@ -619,7 +619,12 @@
       "error": "שגיאה: {error}"
     },
     "urlCopied": "כתובת ה-URL של הטרמינל הועתקה ללוח!",
-    "connectionError": "שגיאת חיבור"
+    "connectionError": "שגיאת חיבור",
+    "connecting": "מתחבר למארח...",
+    "connected": "מחובר",
+    "disconnected": "מנותק",
+    "statusError": "שגיאה: {message}",
+    "notAuthenticated": "לא מאומת"
   },
   "desktop": {
     "interface": {

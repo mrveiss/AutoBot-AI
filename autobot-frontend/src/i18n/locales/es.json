@@ -3239,7 +3239,12 @@
       "error": "Se produjo un error: {error}"
     },
     "urlCopied": "¡URL del terminal copiada al portapapeles!",
-    "connectionError": "Error de conexión"
+    "connectionError": "Error de conexión",
+    "connecting": "Conectando con el host...",
+    "connected": "Conectado",
+    "disconnected": "Desconectado",
+    "statusError": "Error: {message}",
+    "notAuthenticated": "No autenticado"
   },
   "llm": {
     "unavailable": "No disponible",

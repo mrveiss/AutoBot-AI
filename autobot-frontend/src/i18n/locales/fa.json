@@ -619,7 +619,12 @@
       "error": "خطا: {error}"
     },
     "urlCopied": "نشانی URL ترمینال در کلیپ‌بورد کپی شد!",
-    "connectionError": "خطای اتصال"
+    "connectionError": "خطای اتصال",
+    "connecting": "در حال اتصال به میزبان...",
+    "connected": "متصل",
+    "disconnected": "قطع‌شده",
+    "statusError": "خطا: {message}",
+    "notAuthenticated": "احراز هویت نشده"
   },
   "desktop": {
     "interface": {

@@ -1181,7 +1181,12 @@
       "error": "خطأ: {error}"
     },
     "urlCopied": "تم نسخ عنوان URL الخاص بالطرفية إلى الحافظة!",
-    "connectionError": "خطأ في الاتصال"
+    "connectionError": "خطأ في الاتصال",
+    "connecting": "جارٍ الاتصال بالمضيف...",
+    "connected": "متصل",
+    "disconnected": "غير متصل",
+    "statusError": "خطأ: {message}",
+    "notAuthenticated": "لم تتم المصادقة"
   },
   "profile": {
     "tabGeneral": "عام",

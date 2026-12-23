@@ -2801,7 +2801,12 @@
       "error": "Erreur : {error}"
     },
     "urlCopied": "URL du terminal copiée dans le presse-papiers !",
-    "connectionError": "Erreur de connexion"
+    "connectionError": "Erreur de connexion",
+    "connecting": "Connexion à l'hôte...",
+    "connected": "Connecté",
+    "disconnected": "Déconnecté",
+    "statusError": "Erreur : {message}",
+    "notAuthenticated": "Non authentifié"
   },
   "llm": {
     "unavailable": "Indisponible",
