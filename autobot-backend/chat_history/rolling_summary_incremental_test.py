@@ -71,11 +71,11 @@ async def test_a_failure_at_chunk_k_keeps_the_chunks_already_folded(env):
     with patch.object(rs, "ROLLING_SUMMARY_CHUNK_TURNS", 2):
         await rs.refresh_summary(SID, "m", env.stub, now=1000.0)
     entry = rs._entry_from(env.redis.data[f"{rs._SUMMARY_KEY_PREFIX}{SID}"])
-    assert entry.folded == 4 and entry.failed_at == 1000.0  # two chunks kept, the failure recorded
+    assert entry.folded == 4 and 1000.0 <= entry.failed_at < 1060.0  # two chunks kept, stamped at failure
     assert entry.guard == rs.prefix_guard(env.durable[:4])
     env.stub = StubSummarizer()
     with patch.object(rs, "ROLLING_SUMMARY_CHUNK_TURNS", 2):
-        await rs.refresh_summary(SID, "m", env.stub, now=1000.0 + rs.ROLLING_SUMMARY_FAILURE_BACKOFF_SECONDS)
+        await rs.refresh_summary(SID, "m", env.stub, now=entry.failed_at + rs.ROLLING_SUMMARY_FAILURE_BACKOFF_SECONDS)
     assert env.stub.calls[0]["prior"] != "" and env.stub.calls[0]["turns"] == 6  # continued, not restarted
 
 

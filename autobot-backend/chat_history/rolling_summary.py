@@ -415,6 +415,7 @@ async def _refresh_locked(lock: _RefreshLock, session_id: str, model: str, summa
         return
     if stored is not None and _usable(stored, now) and len(messages) == stored.messages_seen:
         return  # nothing new in the session: no projection, no hashing
+    started = time.monotonic()
     base, new = _plan(stored, messages, now)
     if not new:
         return  # up to date, or nothing durable to fold yet
@@ -424,7 +425,8 @@ async def _refresh_locked(lock: _RefreshLock, session_id: str, model: str, summa
         logger.warning("Rolling summary lock for %s expired mid-fold; abandoning this refresh", session_id)
     except Exception as exc:  # noqa: BLE001 -- a summary failure must never break a turn
         logger.warning("Rolling summary failed; older turns stay out of the prompt: %s", exc, exc_info=True)
-        await lock.store(replace(await _latest(lock, stored), failed_at=now))
+        failed_at = now + (time.monotonic() - started)  # the backoff starts at the failure, not before the call
+        await lock.store(replace(await _latest(lock, stored), failed_at=failed_at))
 
 
 async def _latest(lock: _RefreshLock, stored: Optional[SummaryEntry]) -> SummaryEntry:

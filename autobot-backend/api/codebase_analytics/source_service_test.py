@@ -1,5 +1,6 @@
 # Copyright 2025-2026 mrveiss
 # SPDX-License-Identifier: Apache-2.0
+import asyncio
 import shutil
 from unittest.mock import AsyncMock
 
@@ -183,3 +184,44 @@ class TestDeletingASourceDeletesItsCodeGraph:
 
         propose.assert_awaited_once_with("src-a", "Atlas")
         assert any(r.levelname == "ERROR" and "src-a" in r.getMessage() for r in caplog.records)
+
+    @pytest.mark.asyncio
+    async def test_a_stalled_purge_is_abandoned_and_proposed_for_removal(self, monkeypatch):
+        import services.source_code_graph_cleanup_proposals as proposals
+
+        async def stall(_source_id):
+            await asyncio.sleep(30)
+
+        propose = AsyncMock()
+        monkeypatch.setattr(proposals, "propose_graph_removal_logged", propose)
+        monkeypatch.setattr(source_service, "_delete_graph_records", stall)
+        monkeypatch.setattr(source_service, "SOURCE_GRAPH_PURGE_TIMEOUT_SECONDS", 0.01)
+
+        await source_service._purge_source_graph("src-a", "Atlas")
+
+        propose.assert_awaited_once_with("src-a", "Atlas")
+
+    @pytest.mark.asyncio
+    async def test_a_cancelled_delete_request_does_not_drop_the_cleanup(self, monkeypatch):
+        """The route deadline cancels the caller after the record is gone; a retry would find nothing (#23514)."""
+        source = CodeSource(name="z")
+        started, release, done = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def slow_purge(_source_id, _name):
+            started.set()
+            await release.wait()
+            done.set()
+
+        monkeypatch.setattr(source_storage, "delete_source", AsyncMock(return_value=True))
+        monkeypatch.setattr(source_service, "_purge_source_index", AsyncMock())
+        monkeypatch.setattr(source_service, "_purge_source_graph", slow_purge)
+        monkeypatch.setattr(source_service, "_propose_run_record_removal", AsyncMock())
+
+        request = asyncio.create_task(source_service.delete_source_and_cleanup("src-5", source=source))
+        await started.wait()
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        release.set()
+
+        await asyncio.wait_for(done.wait(), timeout=1)

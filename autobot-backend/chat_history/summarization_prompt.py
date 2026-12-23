@@ -22,6 +22,7 @@ from autobot_shared.env_utils import env_float, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.prompt_rules import frame_untrusted_block
 from autobot_shared.ssot_constants import CategoryDefaults
+from llm_shared.models import THINK_OFF_IF_CAPABLE
 
 logger = get_logger(__name__)
 
@@ -194,32 +195,15 @@ def _empty_message(response: Any, elapsed: float) -> str:
     return f"LLM returned empty summary after {elapsed:.0f}s{rate}: {getattr(response, 'error', None)}"
 
 
-async def summarizer_metadata(model_name: Optional[str]) -> Dict[str, Dict[str, bool]]:
-    """``metadata`` kwarg that turns thinking off, for a model the runtime lists with the ``thinking`` capability.
-
-    A summary needs no reasoning, and a thinking model otherwise spends the deadline on it (#23532). The
-    capability gate and the field are the chat's own (``ollama_think_kwargs``), so no model without the
-    capability gets a ``think`` field. With no model named, the gateway's Ollama provider uses
-    ``LLMSettings().default_model``; that model is the one gated.
-    """
-    from autobot_shared.ollama_urls import ollama_generate_url
-    from autobot_shared.ssot_config import config
-    from chat_workflow.reasoning_kwargs import ollama_think_kwargs
-    from llm_shared.models import LLMSettings
-
-    model = model_name or LLMSettings().default_model
-    think = await ollama_think_kwargs(model, ollama_generate_url(config.ollama_url), False)
-    return {"metadata": think} if think else {}
-
-
 async def _chat_once(get_gateway, prompt, model_name, max_tokens, deadline: float) -> Any:
     gateway = await get_gateway()
-    think = await summarizer_metadata(model_name)
     return await gateway.chat(
         messages=[{"role": CategoryDefaults.ROLE_USER, "content": prompt}],
         temperature=0.3,  # Low temp for consistent summaries
         timeout=int(deadline),
-        **think,
+        # A summary needs no reasoning, and a thinking model otherwise spends the deadline on it (#23532). The
+        # provider gates this on the model and endpoint it actually sends to, fallback included.
+        metadata={THINK_OFF_IF_CAPABLE: True},
         **optional_model_name(model_name),
         **optional_max_tokens(max_tokens),
     )

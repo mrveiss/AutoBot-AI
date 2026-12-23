@@ -7,8 +7,8 @@
 A cleanup is never an admin-gated action. The route PROPOSES it as an approval-gate request
 (``destructive_action``) and the registered post-approval handler performs it afterwards, so an agent or a
 route that deletes or rewrites stored data without that decision cannot be written with these helpers. Each
-proposer module still calls ``create_approval`` itself (the registry guard checks it does); what is shared
-here is what every such proposal and every handler outcome has in common.
+proposer module creates its approval with ``create_approval`` or :func:`create_proposal_or_none` (the registry
+guard checks it does); what is shared here is what every such proposal and every handler outcome has in common.
 """
 
 from __future__ import annotations
