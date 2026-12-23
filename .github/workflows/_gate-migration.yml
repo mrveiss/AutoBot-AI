@@ -150,8 +150,8 @@ jobs:
           # watchdog: services/documentation_watcher.py, kb_folder_watcher.py, kb_folder_events.py,
           # same loop (#23065).
           # Version: constraints.
-          # websockets: services/slm_client.py, same loop (#23065). Version: requirements-ci/framework.txt
-          # (exempt from constraints/shared.txt, so pinned by name here).
+          # websockets: services/slm_client.py, same loop (#23065). Version: constraints (since #23520 the only
+          # websockets version is in constraints/shared.txt; a by-name pin here conflicts with it).
           # celery: services/pricing_refresh.py imports celery.signals, which testkit/celery_stub.py does not stub
           # (#23065). Version: constraints.
           # psutil: diagnostics.py, reached by services/workflow_serializer.py -> workflow_automation/manager.py
@@ -162,7 +162,7 @@ jobs:
             bcrypt pyjwt redis httpx aiofiles python-dotenv pyyaml \
             cryptography fastapi structlog aiohttp prometheus_client cachetools \
             pytest pytest-asyncio "fakeredis[lua]" scikit-learn \
-            requests jinja2 apscheduler watchdog "websockets==15.0.1" celery psutil
+            requests jinja2 apscheduler watchdog websockets celery psutil
 
       # #22820: one marker split. The pure alembic/schema tests run only when a path they depend on changed
       # (inputs.pure); the tests that import app code run whenever this job runs. An unmarked test file is

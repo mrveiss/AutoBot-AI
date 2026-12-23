@@ -421,9 +421,9 @@ class LLMHandlerMixin:
         Returns base URL (no /api/generate suffix) or None if unavailable.
         """
         try:
-            from services.slm_client import discover_service
+            from chat_workflow.ollama_egress_origins import discover_ollama_url
 
-            url = await discover_service("ollama")
+            url = await discover_ollama_url()
             if url and url.startswith(_VALID_URL_SCHEMES):
                 logger.info("Ollama endpoint from SLM discovery: %s", url)
                 return url

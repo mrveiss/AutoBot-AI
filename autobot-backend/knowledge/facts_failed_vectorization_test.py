@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from background_vectorization import PENDING_SET_KEY
+from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.facts import FactsMixin
 
 # Bind the loaded module via sys.modules so patch.object targets the same dict the
@@ -282,7 +283,7 @@ async def test_retention_counts_a_kept_fact_as_an_error_not_a_skip():
     from tasks.knowledge_retention import _delete_expired_fact
 
     assert await _delete_expired_fact(_ErrorKB(delete_mod._VECTOR_FAILED), "f1", 40, 30) == "error"
-    assert await _delete_expired_fact(_ErrorKB("Fact not found"), "f1", 40, 30) == "skipped"
+    assert await _delete_expired_fact(_ErrorKB(FACT_NOT_FOUND), "f1", 40, 30) == "skipped"
 
 
 @pytest.mark.asyncio
@@ -294,7 +295,7 @@ async def test_a_replaced_chunk_that_could_not_be_dropped_stops_the_ingest():
         await _drop_orphans(failing, "doc", 1, {"chunks_total": "3"})
     failing.redis_client.delete.assert_not_called()
 
-    never_stored = _ErrorKB("Fact not found")  # never stored: fine
+    never_stored = _ErrorKB(FACT_NOT_FOUND)  # never stored: fine
     await _drop_orphans(never_stored, "doc", 1, {"chunks_total": "3"})
     never_stored.redis_client.delete.assert_called_once_with(_record_key("doc"))
 

@@ -15,7 +15,8 @@ Exit codes:
   2  some guard failed to import, so its floor was NOT measured -- never reported as clean
 
 A literal floor the base can compute is removed instead of re-pinned (#19676): the guard is on the base now, so the
-floor is ``base population - skips - growth`` and has no constant to go stale again. For the ``NAME`` form the
+floor is ``base population - skips - growth`` and has no constant to go stale again. A pin is removed only once the
+computed floor reaches it (#23582), so no floor is lowered. For the ``NAME`` form the
 ``floor=`` line goes, and the constant with it unless other code still reads it (#22806). Guards in
 ``repo_tests._reach_base.PINNED_BY_DESIGN`` keep theirs.
 
@@ -289,8 +290,9 @@ def _unpin(reach) -> str | None:
 
     A pin is only ever there because the guard was new in its PR. Once the base declares it, the floor is
     ``base population - skips - growth`` and the literal can only go stale, which is what turned main red.
-    A guard in ``PINNED_BY_DESIGN``, one the base cannot measure, or one whose computed floor would be zero
-    or less keeps its pin.
+    A pin is removed only once the computed floor reaches it (#23582), so no floor is lowered. A guard in
+    ``PINNED_BY_DESIGN``, one the base cannot measure, one whose computed floor would be zero or less, or one
+    whose computed floor is below its pin keeps its pin.
     """
     from repo_tests._ratchet_base import BaseUnavailable  # noqa: PLC0415 - _ROOT is on the path only from here
     from repo_tests._reach_base import PINNED_BY_DESIGN, base_population  # noqa: PLC0415
@@ -302,7 +304,7 @@ def _unpin(reach) -> str | None:
     except BaseUnavailable:
         return None  # new in this commit: pinned until it lands
     path = _source_file(reach)
-    if computed <= 0 or path is None:
+    if computed <= 0 or computed < reach.pinned_floor or path is None:
         return None
     source = path.read_text(encoding="utf-8")
     new, status = unpin_source(source, reach.name, keep_constant=_imported_elsewhere(path, source, reach.name))

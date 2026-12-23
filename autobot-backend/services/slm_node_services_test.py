@@ -63,6 +63,28 @@ async def test_node_services_and_actions_name_the_node_and_service_in_the_path()
 
 
 @pytest.mark.asyncio
+async def test_the_read_routes_carry_the_internal_key_the_service_jwt_cannot_replace(monkeypatch):
+    """#23533: the SLM refuses the service JWT as a session, so both reads present the internal key."""
+    monkeypatch.setattr(slm_node_services.node_proxy, "internal_api_key", lambda: "key-under-test")
+    client, session = _client(INTERNAL, {"owners": {}, "services": []})
+    await client.get_role_owners()
+    assert session.request.call_args.kwargs["headers"] == {"X-Internal-API-Key": "key-under-test"}
+    await client.list_node_services("04-Databases")
+    assert session.request.call_args.kwargs["headers"] == {"X-Internal-API-Key": "key-under-test"}
+
+
+@pytest.mark.asyncio
+async def test_no_configured_key_sends_no_empty_header_and_actions_never_carry_it(monkeypatch):
+    monkeypatch.setattr(slm_node_services.node_proxy, "internal_api_key", lambda: "")
+    client, session = _client(INTERNAL, {"owners": {}, "services": [], "success": True})
+    await client.get_role_owners()
+    assert session.request.call_args.kwargs["headers"] == {}
+    monkeypatch.setattr(slm_node_services.node_proxy, "internal_api_key", lambda: "key-under-test")
+    await client.node_service_action("04-Databases", "redis-stack-server", "restart")
+    assert "headers" not in session.request.call_args.kwargs
+
+
+@pytest.mark.asyncio
 async def test_a_path_segment_cannot_climb_out_of_its_slot():
     client, session = _client(INTERNAL, {})
     await client.node_service_action("../x", "a/b", "start")

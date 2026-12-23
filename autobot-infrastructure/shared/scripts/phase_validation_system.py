@@ -232,7 +232,6 @@ class PhaseValidationCriteria:
                 ".github/workflows/_gate-frontend-test.yml",
                 ".github/workflows/visual-regression.yml",
                 ".github/workflows/stylelint-tokens.yml",
-                ".github/workflows/frontend-typecheck-regression.yml",
             ],
             "weight": 75,
         },
