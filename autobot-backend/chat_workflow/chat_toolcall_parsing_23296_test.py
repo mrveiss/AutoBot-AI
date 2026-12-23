@@ -91,6 +91,16 @@ def test_a_fence_with_a_call_and_code_keeps_the_code():  # #23174
     assert "ls" in out and "TOOL_CALL" not in out
 
 
+@pytest.mark.parametrize(
+    "fence, newline",
+    [("```", "\n"), ("```", "\r\n"), ("~~~", "\n")],
+    ids=["closer-glued-after-call", "crlf-closer", "tilde-fence"],
+)
+def test_a_closer_glued_to_a_call_leaves_no_empty_box(fence, newline):  # #23174
+    out = mark_tool_calls(f"Plan:{newline}{fence}{newline}{CALL}{fence}{newline}Done.", TOOL_CALL_MARK)
+    assert out == f"Plan:{newline}{TOOL_CALL_MARK}\nDone."
+
+
 def test_a_thought_closed_by_think_is_reasoning_not_answer():  # #23173
     blocks, answer = split_reasoning_blocks("[THOUGHT] no more commands\n</think>\n\nThe search is done.")
     assert blocks == [("thought", "no more commands")] and answer == "The search is done."
@@ -285,6 +295,7 @@ OPEN_THOUGHT = "[THOUGHT] search once more\n"
         OPEN_THOUGHT + '```bash\nls\n```<TOOL_CALL name="web_search" params=\'{">x</TOOL_CALL>',
         OPEN_THOUGHT + "```bash\nls\n```" + UNDECODABLE_CALL,
         OPEN_THOUGHT + '```\n<TOOL_CALL name="web_search" params=\'{">x</TOOL_CALL>```',
+        OPEN_THOUGHT + '```bash<TOOL_CALL name="web_search" params=\'{">x</TOOL_CALL>\n```',
     ],
     ids=[
         "text-after-tag",
@@ -299,6 +310,7 @@ OPEN_THOUGHT = "[THOUGHT] search once more\n"
         "closed-call-glued-to-closer",
         "grammar-call-glued-to-closer",
         "closer-glued-after-call",
+        "call-in-opener-info",
     ],
 )
 def test_nothing_from_an_unparsed_call_on_is_an_answer(text):  # #23296

@@ -183,6 +183,39 @@ def mask_code_regions(text: str, streaming: bool = False) -> str:
     return scan_code_regions(text, streaming=streaming)[0]
 
 
+def marks_off_fence_lines(text: str, mark: str) -> str:
+    """*text* with each call *mark* that shares a fence line moved off that line (#23296, #23174).
+
+    A closer with a mark on its line no longer closes its fence, and a mark in an opener's info string goes with the
+    opener when an empty box is dropped. A fence line is one that ``scan_code_regions`` would take as an opener or a
+    closer, in the state it is read in, without its marks. Every other line, an inline span or prose, stays as written.
+    """
+    out: List[str] = []
+    fence: Optional[str] = None
+    for match in _LINE_RE.finditer(text):
+        line = match.group()
+        if mark in line:
+            line = _split_fence_line(line, mark, fence)
+        fence = scan_code_regions(line, fence)[1]
+        out.append(line)
+    return "".join(out)
+
+
+def _split_fence_line(line: str, mark: str, fence: Optional[str]) -> str:
+    """*line* with its marks on their own lines around the fence run, or as written when it is no fence line.
+
+    A mark reads as a blank, never as nothing: ``` ```<mark>``` ``` must not join into a six-backtick fence.
+    """
+    body = line.rstrip("\r\n")
+    blanked = body.replace(mark, " ")
+    if not (_closes_fence(blanked, fence) if fence else _fence_opener(blanked)):
+        return line
+    start = len(body) - len(body.lstrip(" \t" + mark))
+    run_line = body[:start].replace(mark, "") + blanked[start:].rstrip()
+    parts = [mark * body[:start].count(mark), run_line, mark * body[start:].count(mark)]
+    return "\n".join(part for part in parts if part) + line[len(body) :]
+
+
 def find_last_tag_positions(content: str) -> Dict[str, int]:
     """Last position of each marker, ignoring markers inside code regions.
 

@@ -24,6 +24,7 @@ import chat_workflow.limits as limits
 from autobot_shared.logging_manager import get_logger
 from chat_workflow.thought_markers import (
     TOOL_CALL_MARK,
+    marks_off_fence_lines,
     scan_code_regions,
     split_reasoning_blocks,
     unwrap_invented_tags,
@@ -264,7 +265,7 @@ def _strip_tags(segment: str) -> str:
 
 #: Every closed fence, matched in order, so one block's closer is never read as the next block's opener (#23174).
 _FENCED_BLOCK_RE = re.compile(
-    r"^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*\n(?P<body>.*?)^[ \t]*(?P=fence)[`~]*[ \t]*$", re.MULTILINE | re.DOTALL
+    r"^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*\n(?P<body>.*?)^[ \t]*(?P=fence)[`~]*[ \t]*\r?$", re.MULTILINE | re.DOTALL
 )
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 
@@ -278,7 +279,8 @@ def mark_tool_calls(text: str, mark: str) -> str:
     removed the same way, and the then-empty fence with it (#23174).
     """
     normalized = normalize_tool_call_brackets(text or "")
-    return _drop_call_only_fences(TOOL_CALL_PATTERN.sub(mark, normalized), mark)
+    marked = marks_off_fence_lines(TOOL_CALL_PATTERN.sub(mark, normalized), mark)
+    return _drop_call_only_fences(marked, mark)
 
 
 def _drop_call_only_fences(text: str, mark: str) -> str:
@@ -293,7 +295,8 @@ def _drop_call_only_fences(text: str, mark: str) -> str:
 
 def visible_answer(text: str) -> str:
     """The part of a no-tool-call reply a user can read: no markup, no reasoning block, no call (#23296)."""
-    marked = _marks_off_fence_lines(_THINK_BLOCK_RE.sub("", mark_tool_calls(text, TOOL_CALL_MARK)))
+    unthought = _THINK_BLOCK_RE.sub("", mark_tool_calls(text, TOOL_CALL_MARK))
+    marked = marks_off_fence_lines(unthought, TOOL_CALL_MARK)  # a removed block can leave a mark beside a fence
     # Closed reasoning goes first, so a tag it only mentions cannot cut off the answer written after it.
     prose = split_reasoning_blocks(marked)[1]
     spoken = clean_reply_text(_mark_failed_calls(prose))
@@ -319,7 +322,7 @@ def _mark_failed_calls(text: str) -> str:
         else:
             head, pos = _close_open_fence("".join(out), head), len(text)
         out += [head, TOOL_CALL_MARK]
-    return _marks_off_fence_lines("".join([*out, text[pos:]]))
+    return marks_off_fence_lines("".join([*out, text[pos:]]), TOOL_CALL_MARK)
 
 
 def _close_open_fence(before: str, head: str) -> str:
@@ -328,27 +331,8 @@ def _close_open_fence(before: str, head: str) -> str:
     Left open, the fence would mask the ``TOOL_CALL_MARK`` that follows, and reasoning would not end there. The
     count reads the marks off their fence lines, as the result will have them.
     """
-    fence = scan_code_regions(_marks_off_fence_lines(before + head))[1]
+    fence = scan_code_regions(marks_off_fence_lines(before + head, TOOL_CALL_MARK))[1]
     return head if fence is None else f"{head}\n{fence}\n"
-
-
-# A match is the part of a fence line that stays above the newline ``_marks_off_fence_lines`` inserts.
-_MARK_ON_FENCE_LINE_RE = re.compile(
-    rf"(?m)^(?:(?:[ \t]*{TOOL_CALL_MARK})+(?=[ \t]*(?:`{{3,}}|~{{3,}})[\w+#.-]*[ \t]*\r?$)"
-    rf"|[ \t]*(?:`{{3,}}(?=[^`\n]*$)|~{{3,}})[ \t]*(?={TOOL_CALL_MARK}))"
-)
-
-
-def _marks_off_fence_lines(text: str) -> str:
-    """*text* with each call mark that shares a fence line moved off that line (#23296).
-
-    A closer with a mark glued to it no longer closes its fence, so the mark would read as code and reasoning left
-    open before it would not end there. Split apart, the closer closes; an opener opens the same fence. Only a fence
-    line is split: marks then a run (and at most a one-word info string) from the line start, or a run then a mark
-    with no further backtick run on the line. Anything else is an inline span or prose, and splitting it would open
-    a fence the reply never had.
-    """
-    return _MARK_ON_FENCE_LINE_RE.sub(r"\g<0>\n", text)
 
 
 def lacks_answer(text: str, iteration: int) -> bool:
