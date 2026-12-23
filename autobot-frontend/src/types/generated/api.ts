@@ -42982,6 +42982,8 @@ export interface components {
              * Format: binary
              */
             file: string;
+            /** Expected Speakers */
+            expected_speakers?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -69808,6 +69810,18 @@ export interface components {
             separation_status?: ("ran" | "unavailable" | "failed" | "provider") | null;
             /** Separation Reason */
             separation_reason?: string | null;
+            /** Expected Speakers */
+            expected_speakers?: number | null;
+            /**
+             * Failed Turns
+             * @default 0
+             */
+            failed_turns: number;
+            /**
+             * Noise Turns
+             * @default 0
+             */
+            noise_turns: number;
         } & {
             [key: string]: unknown;
         };
@@ -73176,6 +73190,8 @@ export interface components {
             is_edited: boolean;
             /** Is Overlap */
             is_overlap: boolean;
+            /** Words */
+            words?: components["schemas"]["WordOut"][] | null;
         } & {
             [key: string]: unknown;
         };
@@ -80691,6 +80707,17 @@ export interface components {
             title?: string | null;
             /** Body */
             body?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** WordOut */
+        WordOut: {
+            /** Word */
+            word: string;
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
         } & {
             [key: string]: unknown;
         };

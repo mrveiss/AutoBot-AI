@@ -11397,8 +11397,12 @@
         "licence_not_accepted": "The model licence is not accepted for this token. Accept it on huggingface.co.",
         "model_integrity": "The model files do not match their pinned digests; nothing was loaded.",
         "error": "See the server logs for the cause."
-      }
-    }
+      },
+      "failedTurns": "{count} speaker turns could not be transcribed.",
+      "noiseTurns": "{count} turns were dropped as noise only."
+    },
+    "expectedSpeakers": "Expected number of speakers (optional)",
+    "overlap": "Overlapping speech"
   },
   "systemStatus": {
     "summary": {

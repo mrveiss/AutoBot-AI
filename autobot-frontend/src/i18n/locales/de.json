@@ -6011,8 +6011,12 @@
         "licence_not_accepted": "Die Modelllizenz wurde für dieses Token nicht akzeptiert. Akzeptieren Sie sie auf huggingface.co.",
         "model_integrity": "Die Modelldateien stimmen nicht mit den festgelegten Prüfsummen überein; nichts wurde geladen.",
         "error": "Die Ursache steht in den Serverprotokollen."
-      }
-    }
+      },
+      "failedTurns": "{count} Redebeiträge konnten nicht transkribiert werden.",
+      "noiseTurns": "{count} Beiträge wurden als reines Geräusch verworfen."
+    },
+    "expectedSpeakers": "Erwartete Anzahl Sprecher (optional)",
+    "overlap": "Überlappende Sprache"
   },
   "systemStatus": {
     "summary": {

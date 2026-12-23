@@ -4823,8 +4823,12 @@
         "licence_not_accepted": "Licencja modelu nie została zaakceptowana dla tego tokenu. Zaakceptuj ją na huggingface.co.",
         "model_integrity": "Pliki modelu nie zgadzają się z przypiętymi sumami; nic nie załadowano.",
         "error": "Przyczynę sprawdź w dziennikach serwera."
-      }
-    }
+      },
+      "failedTurns": "Nie udało się przepisać {count} wypowiedzi.",
+      "noiseTurns": "Pominięto {count} wypowiedzi zawierających tylko szum."
+    },
+    "expectedSpeakers": "Oczekiwana liczba mówców (opcjonalnie)",
+    "overlap": "Nakładająca się mowa"
   },
   "systemStatus": {
     "summary": {

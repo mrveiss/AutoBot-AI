@@ -9,6 +9,7 @@ Register all speech providers on startup.
 Part of Issue MVA-2185, Issue #10147.
 """
 
+from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from voice_processing.providers import AUTO_LANGUAGE, get_speech_provider_registry
 from voice_processing.providers.generic_provider import GenericProvider
@@ -92,7 +93,7 @@ def initialize_providers():
     # The default transcriber when no cloud key is set. Priority 5 sits above
     # Generic (0) and below cloud (15/20). It is registered only for the languages
     # Generic covers, so Latvian (LATE 10 > Tilde 5) is never reordered.
-    whisper = WhisperProvider()
+    whisper = WhisperProvider(word_times=env("AUTOBOT_TRANSCRIBER_WORD_TIMES"))
     for lang in whisper.supported_languages:
         registry.register(lang, whisper, priority=WHISPER_PRIORITY)
     # #22302: audio heard below the language-ID threshold goes to Whisper with no hint. Only a local model

@@ -215,7 +215,7 @@ def _attempt_load() -> None:
 SHORT_FORM_SECONDS = 30.0
 
 
-def _call_pipe(pipe: Any, inputs: Any, *, timestamps: bool, generate_kwargs: dict | None) -> WhisperTranscription:
+def _call_pipe(pipe: Any, inputs: Any, *, timestamps: bool | str, generate_kwargs: dict | None) -> WhisperTranscription:
     """One pipeline call; *timestamps* selects ``return_timestamps`` (True for long-form).
 
     ``generate_kwargs`` is always a dict: the ASR pipeline runs ``forward_params.update(generate_kwargs)``, so an
@@ -226,7 +226,9 @@ def _call_pipe(pipe: Any, inputs: Any, *, timestamps: bool, generate_kwargs: dic
     return _as_transcription(output)
 
 
-def transcribe_path(pipe: Any, path: str, *, language: str = "", timestamps: bool = False) -> WhisperTranscription:
+def transcribe_path(
+    pipe: Any, path: str, *, language: str = "", timestamps: bool = False, words: bool = False
+) -> WhisperTranscription:
     """Run Whisper over the audio file at *path*. BLOCKING -- call via ``asyncio.to_thread``.
 
     The file-taking half of :func:`transcribe_bytes`. *language* is a BCP-47 hint;
@@ -238,6 +240,8 @@ def transcribe_path(pipe: Any, path: str, *, language: str = "", timestamps: boo
     The long-form choice is made from the WAV's duration, never from an error message.
     """
     generate_kwargs = {"language": language} if language else None
+    if words:  # one chunk per word (#23662)
+        return _call_pipe(pipe, path, timestamps="word", generate_kwargs=generate_kwargs)
     seconds = _wav_seconds(path)
     if timestamps or (seconds is not None and seconds > SHORT_FORM_SECONDS):
         return _call_pipe(pipe, path, timestamps=True, generate_kwargs=generate_kwargs)

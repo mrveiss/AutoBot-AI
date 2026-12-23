@@ -36,6 +36,8 @@ class TranscriptSegment:
     confidence: float
     language: Optional[str] = None
     speaker: Optional[str] = None
+    #: ``[{"word", "start", "end"}]`` when the engine times words; never invented (#23662).
+    words: Optional[List[dict]] = None
 
 
 class SpeechProvider(ABC):
@@ -166,6 +168,23 @@ class ProviderTranscription:
     segments: List[TranscriptSegment]
 
 
+@dataclass
+class ExternalSession:
+    """The one third party a recording's audio may reach, held across all of its turns (#23662)."""
+
+    provider: Optional[SpeechProvider] = None
+
+    def refuses(self, candidate: SpeechProvider) -> bool:
+        """True for a second external provider, unless external fallthrough is switched on."""
+        if not candidate.is_external or self.provider is None or candidate is self.provider:
+            return False
+        return not env("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH")
+
+    def note(self, candidate: SpeechProvider, status: str) -> None:
+        if candidate.is_external and status != _UNAVAILABLE:
+            self.provider = candidate
+
+
 class SpeechProviderRegistry:
     """Registry for language-keyed speech providers."""
 
@@ -242,7 +261,9 @@ class SpeechProviderRegistry:
         providers = self._providers.get(language, [])
         return [p for p, _ in providers]
 
-    async def transcribe_with_fallback(self, audio_path: str, language: str) -> ProviderTranscription:
+    async def transcribe_with_fallback(
+        self, audio_path: str, language: str, session: Optional[ExternalSession] = None
+    ) -> ProviderTranscription:
         """Transcribe with the first provider that RUNS for *language* (Issues #17778, #17781).
 
         Fall through ONLY when a provider is unavailable or raised; the first provider
@@ -271,18 +292,33 @@ class SpeechProviderRegistry:
         local_unavailable = local_failed = external_attempted = False
         primary = self._primary_external.get(language)
         for index, provider in enumerate(providers):
-            if index and not _may_fall_through(
+            pinned = session is not None and session.provider is provider
+            refused = index and not _may_fall_through(
                 provider, local_unavailable, local_failed, provider is primary, external_attempted
-            ):
+            )
+            if not pinned and (refused or (session is not None and session.refuses(provider))):
                 reasons.append(f"{provider.provider_name}: external fallthrough refused")
                 continue
             status, segments = await self._attempt(provider, audio_path, language, reasons)
+            if session is not None:
+                session.note(provider, status)
             if status == _RAN:
                 return ProviderTranscription(provider, segments)
             local_unavailable = local_unavailable or (status == _UNAVAILABLE and provider.is_default_local)
             local_failed = local_failed or not provider.is_external
             external_attempted = external_attempted or (provider.is_external and status != _UNAVAILABLE)
         raise TranscriptionUnavailableError(language, reasons)
+
+    async def transcribe_local(self, audio_path: str, language: str) -> ProviderTranscription:
+        """Transcribe on this host only: audio of undecided language never leaves it (#23663)."""
+        reasons: List[str] = []
+        for provider in self.get_all_providers(AUTO_LANGUAGE):
+            if provider.is_external:
+                continue
+            status, segments = await self._attempt(provider, audio_path, language, reasons)
+            if status == _RAN:
+                return ProviderTranscription(provider, segments)
+        raise TranscriptionUnavailableError(language, reasons or ["no local speech provider"])
 
     @staticmethod
     async def _attempt(

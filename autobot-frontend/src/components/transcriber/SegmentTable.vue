@@ -3,12 +3,14 @@
 <script setup lang="ts">
 import type { Segment, Speaker } from '@/composables/transcriber/useTranscriberApi'
 import { useTranscriberApi } from '@/composables/transcriber/useTranscriberApi'
+import { useI18n } from 'vue-i18n'
 import { useInlineEdit } from '@/composables/useInlineEdit'
 import { useTranscriberStore } from '@/stores/transcriber/useTranscriberStore'
 
 const props = defineProps<{ segments: Segment[]; speakers: Speaker[]; currentTime?: number }>()
 const emit = defineEmits<{ (e: 'seek', seconds: number): void }>()
 
+const { t } = useI18n()
 const api = useTranscriberApi()
 const store = useTranscriberStore()
 const { editingId, editText, startEdit, saveEdit } = useInlineEdit<Segment>(
@@ -47,6 +49,7 @@ function isActive(seg: Segment) {
         {{ fmt(seg.start_time) }}
       </button>
       <div class="segment-text-cell">
+        <span v-if="seg.is_overlap" class="segment-overlap">{{ t('transcriber.overlap') }}</span>
         <textarea
           v-if="editingId === seg.id"
           v-model="editText"

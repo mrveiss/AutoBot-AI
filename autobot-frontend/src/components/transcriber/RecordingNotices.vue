@@ -16,6 +16,9 @@ const notices = computed(() => {
     list.push(t(`transcriber.notices.separation.${status}`))
     list.push(t(te(key) ? key : 'transcriber.notices.separationReason.error'))
   }
+  const { failed_turns: failed, noise_turns: noise } = props.recording
+  if (failed) list.push(t('transcriber.notices.failedTurns', { count: failed }))
+  if (noise) list.push(t('transcriber.notices.noiseTurns', { count: noise }))
   return list
 })
 </script>

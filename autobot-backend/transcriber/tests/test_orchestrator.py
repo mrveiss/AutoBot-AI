@@ -122,8 +122,10 @@ def test_assign_speaker_picks_max_overlap():
 
 
 @pytest.mark.asyncio
-async def test_process_recording_happy_path(db, tmp_path):
+async def test_process_recording_happy_path(db, tmp_path, monkeypatch):
     from media.audio.diarization_service import SpeakerSegment
+
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_SEGMENTATION", "whole_file")
 
     rid = await _make_recording(db, tmp_path)
 

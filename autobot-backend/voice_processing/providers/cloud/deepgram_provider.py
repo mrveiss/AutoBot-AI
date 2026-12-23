@@ -70,6 +70,13 @@ class DeepgramProvider(CloudSpeechProvider):
                     confidence=float(w.get("confidence", 0.0)),
                     language=language,
                     speaker=speaker,
+                    words=[
+                        {
+                            "word": w.get("word", ""),
+                            "start": float(w.get("start", 0.0)),
+                            "end": float(w.get("end", 0.0)),
+                        }
+                    ],
                 )
             )
         return segments

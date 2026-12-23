@@ -53,6 +53,9 @@ export interface Recording {
   failure_reason: string | null
   separation_status?: 'ran' | 'unavailable' | 'failed' | 'provider' | null
   separation_reason?: string | null
+  expected_speakers?: number | null
+  failed_turns?: number
+  noise_turns?: number
 }
 
 export interface Speaker {
@@ -61,6 +64,12 @@ export interface Speaker {
   label: string
   display_name: string
   language: string | null
+}
+
+export interface Word {
+  word: string
+  start: number
+  end: number
 }
 
 export interface Segment {
@@ -73,6 +82,7 @@ export interface Segment {
   original_text: string
   is_edited: boolean
   is_overlap: boolean
+  words?: Word[] | null
 }
 
 export interface TranscriptResponse {
@@ -135,9 +145,10 @@ export function useTranscriberApi() {
       api.get<Recording[]>(`${base}/projects/${projectId}/recordings`),
     getRecording: (id: number) => api.get<Recording>(`${base}/recordings/${id}`),
     deleteRecording: (id: number) => api.delete(`${base}/recordings/${id}`),
-    uploadRecording: (projectId: number, file: File) => {
+    uploadRecording: (projectId: number, file: File, expectedSpeakers?: number | null) => {
       const form = new FormData()
       form.append('file', file)
+      if (expectedSpeakers) form.append('expected_speakers', String(expectedSpeakers))
       return api.post<Recording>(`${base}/projects/${projectId}/recordings`, form)
     },
 

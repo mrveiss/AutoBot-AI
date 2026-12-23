@@ -21,6 +21,7 @@ from fastapi import (
     APIRouter,
     Depends,
     File,
+    Form,
     HTTPException,
     Query,
     Request,
@@ -36,7 +37,7 @@ from autobot_shared.ssot_constants import SecurityConstants
 from security.upload_filename_policy import require_safe_upload
 from transcriber.database import Database
 from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_transcriber_db_from_request
-from transcriber.models import RecordingOut, RecordingStatus
+from transcriber.models import MAX_EXPECTED_SPEAKERS, RecordingOut, RecordingStatus
 from transcriber.upload_security import MAX_FILE_SIZE
 
 logger = get_logger(__name__)
@@ -71,6 +72,7 @@ async def upload_recording(
     project_id: int,
     request: Request,
     file: UploadFile = File(...),
+    expected_speakers: int | None = Form(None, ge=1, le=MAX_EXPECTED_SPEAKERS),
     db: Database = Depends(get_transcriber_db_from_request),
 ):
     project = await db.get_project(project_id)
@@ -111,6 +113,8 @@ async def upload_recording(
     except Exception:
         dest.unlink(missing_ok=True)
         raise
+    if expected_speakers:
+        await db.update_recording_fields(rid, expected_speakers=expected_speakers)
     logger.info(
         "Recording uploaded: recording_id=%s project_id=%s filename=%s",
         rid,

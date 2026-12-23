@@ -4840,8 +4840,12 @@
         "licence_not_accepted": "Modeļa licence šai pilnvarai nav akceptēta. Akceptējiet to vietnē huggingface.co.",
         "model_integrity": "Modeļa faili neatbilst fiksētajām kontrolsummām; nekas netika ielādēts.",
         "error": "Cēloni skatiet servera žurnālos."
-      }
-    }
+      },
+      "failedTurns": "{count} runas posmus neizdevās transkribēt.",
+      "noiseTurns": "{count} posmi atmesti, jo tajos bija tikai troksnis."
+    },
+    "expectedSpeakers": "Paredzamais runātāju skaits (neobligāti)",
+    "overlap": "Runā vienlaikus"
   },
   "systemStatus": {
     "summary": {

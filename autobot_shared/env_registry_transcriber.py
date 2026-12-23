@@ -99,3 +99,59 @@ register_env_var(
         range=(0.01, 10.0),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_SEGMENTATION",
+        type=str,
+        default="per_turn",
+        description=(
+            "How a recording with separated speakers is transcribed: per_turn (each speaker turn on its own) "
+            "or whole_file (the whole file once, cut at speaker changes where word times exist) (#23662)."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_TURN_JOIN_GAP_SECONDS",
+        type=float,
+        default=1.0,
+        description=("Neighbouring turns of one speaker closer than this are transcribed as one (#23662)."),
+        component="voice",
+        range=(0.0, 30.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_TURN_MAX_SECONDS",
+        type=float,
+        default=30.0,
+        description=("Joining turns never makes a block longer than this (#23662)."),
+        component="voice",
+        range=(5.0, 600.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_OVERLAP_MIN_SECONDS",
+        type=float,
+        default=0.25,
+        description=("Seconds of simultaneous speech from which a segment is marked as overlapping (#23662)."),
+        component="voice",
+        range=(0.0, 30.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_WORD_TIMES",
+        type=bool,
+        default=True,
+        description=("Ask the local engine for word times on recorded files (#23662)."),
+        component="voice",
+    )
+)

@@ -23,10 +23,10 @@ class SpeakerStore:
         await self._db().commit()
         return cur.lastrowid
 
-    async def list_speakers(self, recording_id: int, *, limit: int = 200, offset: int = 0) -> list[dict]:
+    async def list_speakers(self, recording_id: int, *, limit: int | None = None, offset: int = 0) -> list[dict]:
         cur = await self._db().execute(
             "SELECT * FROM speakers WHERE recording_id=? ORDER BY id LIMIT ? OFFSET ?",
-            (recording_id, limit, offset),
+            (recording_id, -1 if limit is None else limit, offset),
         )
         return [dict(r) for r in await cur.fetchall()]
 

@@ -6020,8 +6020,12 @@
         "licence_not_accepted": "La licencia del modelo no está aceptada para este token. Acéptela en huggingface.co.",
         "model_integrity": "Los archivos del modelo no coinciden con los resúmenes fijados; no se cargó nada.",
         "error": "Consulte los registros del servidor para conocer la causa."
-      }
-    }
+      },
+      "failedTurns": "No se pudieron transcribir {count} intervenciones.",
+      "noiseTurns": "Se descartaron {count} intervenciones por ser solo ruido."
+    },
+    "expectedSpeakers": "Número esperado de hablantes (opcional)",
+    "overlap": "Habla superpuesta"
   },
   "systemStatus": {
     "summary": {

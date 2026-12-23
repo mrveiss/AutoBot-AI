@@ -4,7 +4,16 @@
 # Author: mrveiss
 """Segment and note rows of the transcriber store (split out of database.py, #23661)."""
 
+import json
+
 import aiosqlite
+
+
+def _segment(row: aiosqlite.Row) -> dict:
+    """A segment row with its stored word times decoded; absent stays ``None``."""
+    segment = dict(row)
+    segment["words"] = json.loads(segment["words"]) if segment.get("words") else None
+    return segment
 
 
 class SegmentStore:
@@ -23,27 +32,37 @@ class SegmentStore:
         end_time: float,
         text: str,
         is_overlap: bool = False,
+        words: list[dict] | None = None,
     ) -> int:
         cur = await self._db().execute(
             """INSERT INTO segments
-               (recording_id, speaker_id, start_time, end_time, text, original_text, is_overlap)
-               VALUES (?,?,?,?,?,?,?)""",
-            (recording_id, speaker_id, start_time, end_time, text, text, int(is_overlap)),
+               (recording_id, speaker_id, start_time, end_time, text, original_text, is_overlap, words)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (
+                recording_id,
+                speaker_id,
+                start_time,
+                end_time,
+                text,
+                text,
+                int(is_overlap),
+                json.dumps(words) if words else None,
+            ),
         )
         await self._db().commit()
         return cur.lastrowid
 
-    async def list_segments(self, recording_id: int, *, limit: int = 200, offset: int = 0) -> list[dict]:
+    async def list_segments(self, recording_id: int, *, limit: int | None = None, offset: int = 0) -> list[dict]:
         cur = await self._db().execute(
             "SELECT * FROM segments WHERE recording_id=? ORDER BY start_time LIMIT ? OFFSET ?",
-            (recording_id, limit, offset),
+            (recording_id, -1 if limit is None else limit, offset),
         )
-        return [dict(r) for r in await cur.fetchall()]
+        return [_segment(r) for r in await cur.fetchall()]
 
     async def get_segment(self, segment_id: int) -> dict | None:
         cur = await self._db().execute("SELECT * FROM segments WHERE id=?", (segment_id,))
         row = await cur.fetchone()
-        return dict(row) if row else None
+        return _segment(row) if row else None
 
     async def update_segment_text(self, segment_id: int, text: str) -> None:
         cur = await self._db().execute("UPDATE segments SET text=?, is_edited=1 WHERE id=?", (text, segment_id))
@@ -66,10 +85,10 @@ class SegmentStore:
         row = await cur.fetchone()
         return dict(row) if row else None
 
-    async def list_notes(self, recording_id: int, *, limit: int = 200, offset: int = 0) -> list[dict]:
+    async def list_notes(self, recording_id: int, *, limit: int | None = None, offset: int = 0) -> list[dict]:
         cur = await self._db().execute(
             "SELECT * FROM notes WHERE recording_id=? ORDER BY created_at LIMIT ? OFFSET ?",
-            (recording_id, limit, offset),
+            (recording_id, -1 if limit is None else limit, offset),
         )
         return [dict(r) for r in await cur.fetchall()]
 

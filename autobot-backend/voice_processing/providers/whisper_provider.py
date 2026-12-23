@@ -26,6 +26,7 @@ from media.audio.pipeline import (
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 from voice_processing.providers import AUTO_LANGUAGE, ProviderUnavailable, SpeechProvider, TranscriptSegment
 from voice_processing.providers.generic_provider import GENERIC_LANGUAGES
+from voice_processing.providers.word_segments import group_words, words_of
 
 logger = get_logger(__name__)
 
@@ -59,10 +60,32 @@ def _segments_from(result: WhisperTranscription, language: str) -> List[Transcri
     return segments
 
 
+def _word_segments(result: WhisperTranscription, language: str) -> List[TranscriptSegment]:
+    """Segments built from word chunks, each keeping its words; no timed word means chunk handling."""
+    groups = group_words(words_of(result.chunks))
+    if not groups:
+        return _segments_from(result, language)
+    lang = language or result.language
+    return [
+        TranscriptSegment(
+            " ".join(w["word"] for w in group),
+            group[0]["start"],
+            group[-1]["end"],
+            WHISPER_TEXT_CONFIDENCE,
+            language=lang,
+            words=group,
+        )
+        for group in groups
+    ]
+
+
 class WhisperProvider(SpeechProvider):
     """Speech provider backed by the local pinned Whisper pipeline."""
 
     is_default_local = True
+
+    def __init__(self, *, word_times: bool = False) -> None:
+        self._word_times = word_times
 
     def is_available(self) -> bool:
         """Cheap probe (never loads the model, safe on the event loop)."""
@@ -87,10 +110,19 @@ class WhisperProvider(SpeechProvider):
             raise ProviderUnavailable("Whisper's transformers dependency failed to import")
         if pipe is None:
             raise WhisperUnavailableError("Whisper pipeline could not be loaded")
-        result = transcribe_path(pipe, audio_path, language=language, timestamps=True)
+        result, worded = self._run(pipe, audio_path, language)
         if not result.text or self._is_phantom(result.text, audio_path, language):
             return []
-        return _segments_from(result, language)
+        return _word_segments(result, language) if worded else _segments_from(result, language)
+
+    def _run(self, pipe: object, audio_path: str, language: str) -> tuple[WhisperTranscription, bool]:
+        """``(result, has_word_chunks)``; a model that cannot time words falls back to chunk times."""
+        if self._word_times:
+            try:
+                return transcribe_path(pipe, audio_path, language=language, words=True), True
+            except (ValueError, RuntimeError, IndexError, KeyError) as exc:
+                logger.warning("Word times unavailable (%s); using segment times", type(exc).__name__)
+        return transcribe_path(pipe, audio_path, language=language, timestamps=True), False
 
     @staticmethod
     def _is_phantom(text: str, audio_path: str, language: str) -> bool:

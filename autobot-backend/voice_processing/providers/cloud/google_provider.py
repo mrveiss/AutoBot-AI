@@ -131,6 +131,7 @@ class GoogleSpeechProvider(CloudSpeechProvider):
                     confidence=float(getattr(w, "confidence", 0.0)),
                     language=language,
                     speaker=speaker,
+                    words=[{"word": w.word, "start": float(start), "end": float(end)}],
                 )
             )
         return segments

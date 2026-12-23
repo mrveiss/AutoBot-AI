@@ -2021,8 +2021,12 @@
         "licence_not_accepted": "רישיון המודל לא אושר עבור אסימון זה. אשרו אותו ב-huggingface.co.",
         "model_integrity": "קובצי המודל אינם תואמים לגיבובים הנעוצים; דבר לא נטען.",
         "error": "הסיבה מופיעה ביומני השרת."
-      }
-    }
+      },
+      "failedTurns": "לא ניתן היה לתמלל {count} תורות דיבור.",
+      "noiseTurns": "{count} תורות הושמטו כרעש בלבד."
+    },
+    "expectedSpeakers": "מספר הדוברים הצפוי (לא חובה)",
+    "overlap": "דיבור חופף"
   },
   "systemStatus": {
     "summary": {

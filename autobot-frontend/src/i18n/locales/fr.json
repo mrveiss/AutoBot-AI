@@ -5513,8 +5513,12 @@
         "licence_not_accepted": "La licence du modèle n’est pas acceptée pour ce jeton. Acceptez-la sur huggingface.co.",
         "model_integrity": "Les fichiers du modèle ne correspondent pas aux empreintes épinglées ; rien n’a été chargé.",
         "error": "Consultez les journaux du serveur pour connaître la cause."
-      }
-    }
+      },
+      "failedTurns": "{count} prises de parole n’ont pas pu être transcrites.",
+      "noiseTurns": "{count} prises de parole ont été écartées car ce n’était que du bruit."
+    },
+    "expectedSpeakers": "Nombre de locuteurs attendu (facultatif)",
+    "overlap": "Paroles superposées"
   },
   "systemStatus": {
     "summary": {

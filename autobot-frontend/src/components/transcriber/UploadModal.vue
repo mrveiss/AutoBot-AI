@@ -16,6 +16,7 @@ const api = useTranscriberApi()
 const file = ref<File | null>(null)
 const uploading = ref(false)
 const dragover = ref(false)
+const expectedSpeakers = ref<number | ''>('')
 
 const ACCEPT = '.wav,.mp3,.mp4,.m4a,.ogg,.flac,.webm'
 
@@ -29,7 +30,11 @@ async function upload() {
   if (!file.value) return
   uploading.value = true
   try {
-    const rec = await api.uploadRecording(props.projectId, file.value)
+    const rec = await api.uploadRecording(
+      props.projectId,
+      file.value,
+      expectedSpeakers.value || null,
+    )
     emit('uploaded', rec)
     emit('close')
   } catch (err) {
@@ -67,6 +72,11 @@ async function upload() {
       <span v-if="file">{{ file.name }}</span>
       <span v-else>Drag audio file here or click to browse</span>
     </div>
+
+    <label class="speaker-count">
+      {{ t('transcriber.expectedSpeakers') }}
+      <input v-model.number="expectedSpeakers" type="number" min="1" max="50" class="speaker-count-input" />
+    </label>
 
     <template #actions>
       <button class="btn btn-primary" @click="upload" :disabled="!file || uploading">

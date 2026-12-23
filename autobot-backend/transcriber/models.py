@@ -62,6 +62,9 @@ class RecordingOut(BaseModel):
     failure_reason: str | None
     separation_status: Literal["ran", "unavailable", "failed", "provider"] | None = None
     separation_reason: str | None = None
+    expected_speakers: int | None = None
+    failed_turns: int = 0
+    noise_turns: int = 0
 
 
 class SpeakerOut(BaseModel):
@@ -81,6 +84,16 @@ class SpeakerMerge(BaseModel):
     target_speaker_id: int = Field(gt=0, description="Speaker ID to merge into (will remain)")
 
 
+#: The most speakers a user may ask separation to find.
+MAX_EXPECTED_SPEAKERS = 50
+
+
+class WordOut(BaseModel):
+    word: str
+    start: float
+    end: float
+
+
 class SegmentOut(BaseModel):
     id: int
     recording_id: int
@@ -91,6 +104,7 @@ class SegmentOut(BaseModel):
     original_text: str
     is_edited: bool
     is_overlap: bool
+    words: list[WordOut] | None = None
 
 
 class SegmentUpdate(BaseModel):

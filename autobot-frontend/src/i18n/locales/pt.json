@@ -5213,8 +5213,12 @@
         "licence_not_accepted": "A licença do modelo não foi aceite para este token. Aceite-a em huggingface.co.",
         "model_integrity": "Os ficheiros do modelo não correspondem aos resumos fixados; nada foi carregado.",
         "error": "Consulte os registos do servidor para saber a causa."
-      }
-    }
+      },
+      "failedTurns": "Não foi possível transcrever {count} intervenções.",
+      "noiseTurns": "{count} intervenções foram descartadas por serem apenas ruído."
+    },
+    "expectedSpeakers": "Número esperado de falantes (opcional)",
+    "overlap": "Fala sobreposta"
   },
   "systemStatus": {
     "summary": {

@@ -91,3 +91,14 @@ ALTER TABLE recordings ADD COLUMN separation_reason TEXT;
 """,
     )
 )
+MIGRATIONS.append(
+    (
+        4,
+        """
+ALTER TABLE segments ADD COLUMN words TEXT;
+ALTER TABLE recordings ADD COLUMN expected_speakers INTEGER;
+ALTER TABLE recordings ADD COLUMN failed_turns INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE recordings ADD COLUMN noise_turns INTEGER NOT NULL DEFAULT 0;
+""",
+    )
+)
