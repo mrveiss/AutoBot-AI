@@ -5,15 +5,18 @@
 """Guard relation producers and consumers against embedded missing-fact messages."""
 
 import ast
-from pathlib import Path
 
 import pytest
 
-BACKEND = Path(__file__).resolve().parents[1] / "autobot-backend"
+from repo_tests._paths import repo_root
+
+from tools.lint._parse_cache import parse
+
+BACKEND = repo_root() / "autobot-backend"
 
 
 def _tree(relative_path):
-    return ast.parse((BACKEND / relative_path).read_text(encoding="utf-8"))
+    return parse((BACKEND / relative_path).read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("path", ["knowledge/relations.py", "api/knowledge_relations.py"])
