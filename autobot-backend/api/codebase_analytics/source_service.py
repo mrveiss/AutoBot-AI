@@ -20,8 +20,10 @@ logger = get_logger(__name__)
 
 # How long a deleted source's graph purge may take before it is abandoned and proposed for removal instead.
 SOURCE_GRAPH_PURGE_TIMEOUT_SECONDS = env_float("AUTOBOT_SOURCE_GRAPH_PURGE_TIMEOUT_SECONDS", 20.0)
-# How long shutdown waits for deleted sources' cleanup tasks; above the purge timeout, below the unit stop timeout.
-SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS = env_float("AUTOBOT_SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS", 25.0)
+# How long shutdown waits for deleted sources' cleanups still running. The lifespan shutdown starts only after
+# uvicorn's graceful wait (30 s default), which already waits for an in-flight DELETE and so for its cleanup; what
+# the unit's TimeoutStopSec (45 s default) leaves is shared by this wait and every other shutdown step: keep it short.
+SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS = env_float("AUTOBOT_SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS", 5.0)
 _CLEANUP_TASK_PREFIX = "source-delete-cleanup-"
 
 

@@ -22,10 +22,11 @@ from initialization import lifespan_shutdown
 _ORDER = [
     "cancel_background_init_task",
     "shutdown_code_analysis_pool",
-    "drain_source_delete_cleanups",
     "stop_state_services",
     "stop_connector_and_skill_schedulers",
     "stop_vector_store_workers",
+    # After the vector flush, which a slow cleanup must not delay, and before stage 3 closes what the cleanups use.
+    "drain_source_delete_cleanups",
     "stop_documentation_watchers",
     "stop_doc_sync_queue_worker",
     "shutdown_slm_client",
