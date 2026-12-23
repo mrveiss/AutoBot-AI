@@ -243,14 +243,14 @@ def test_the_unit_interval_rag_knobs_are_range_checked_at_runtime():
 @pytest.mark.parametrize("raw", ["nan", "inf", "-0.1", "1.5", "30"])
 def test_an_invalid_unit_interval_value_falls_back_to_the_default(monkeypatch, raw):
     """NaN or a value outside 0-1 is refused, not clamped to a floor that admits or rejects everything."""
-    from constants.rag_graph_constants import env_unit_interval
+    from autobot_shared.env_utils import env_unit_interval
 
     monkeypatch.setenv("AUTOBOT_RAG_TEST_UNIT", raw)
     assert env_unit_interval("AUTOBOT_RAG_TEST_UNIT", 0.3) == 0.3
 
 
 def test_a_valid_unit_interval_value_is_used(monkeypatch):
-    from constants.rag_graph_constants import env_unit_interval
+    from autobot_shared.env_utils import env_unit_interval
 
     monkeypatch.setenv("AUTOBOT_RAG_TEST_UNIT", "0.45")
     assert env_unit_interval("AUTOBOT_RAG_TEST_UNIT", 0.3) == 0.45
