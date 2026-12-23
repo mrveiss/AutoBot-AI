@@ -15,7 +15,7 @@ Covers:
 - Performance: <5ms p99 on 1KB message (benchmarked via timeit)
 """
 
-from autobot_shared.fake_credentials import aws_access_key_id, jwt_token, openai_api_key
+from autobot_shared.fake_credentials import aws_access_key_id, github_token, jwt_token, openai_api_key
 import time
 import timeit
 import unittest
@@ -107,7 +107,7 @@ class TestJWTDetector(unittest.TestCase):
 class TestBearerTokenDetector(unittest.TestCase):
     def test_block_bearer(self):
         p = PIIPipeline()
-        result = p.scrub("Authorization: Bearer ghp_abc123ABCDEF456789ZXCVBN")
+        result = p.scrub(f"Authorization: Bearer {github_token(24)}")
         self.assertTrue(result.blocked)
         self.assertIn(PIIType.BEARER_TOKEN, result.blocked_types)
 

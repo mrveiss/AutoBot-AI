@@ -11,8 +11,8 @@ There is no allow-list, and no baseline: any hit fails. The report names file, l
 the value.
 
 What this cannot see, so a clean run is read correctly: files that are not UTF-8 text are skipped; a
-shape not listed in ``SHAPES`` passes, as does an AWS secret key that is neither assigned to a name
-saying so nor the documentation example.
+shape not listed in ``SHAPES`` passes; so does a body shorter than its pattern asks (``sk-test123``),
+and an AWS secret key that is neither assigned to a name saying so nor the documentation example.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ SHAPES: dict[str, re.Pattern[str]] = {
         "aws-example-secret-key": "wJalr" + "XUtnFEMI|[A-Za-z0-9/+]{20,}EXAMPLE" + "KEY",
         "sk-api-key": r"(?<![A-Za-z0-9])sk-(?:[A-Za-z0-9]{20,}|(?:ant|proj|or|svcacct)-[A-Za-z0-9_-]{16,})",
         "stripe-key": r"(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}",
-        "github-token": r"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}",
+        "github-token": r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}",
         "gitlab-token": r"glpat-[0-9A-Za-z_-]{20,}",
         "slack-token": r"xox[abposr]-[0-9A-Za-z-]{10,}",
         "slack-webhook": r"hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]+",
@@ -114,6 +114,11 @@ def _positive_controls() -> dict[str, str]:
         "jwt": fake.jwt_token(),
         "pem-private-key": fake.pem_marker(kind="RSA"),
     }
+
+
+def test_a_short_github_token_is_still_a_finding() -> None:
+    assert findings(fake.github_token(20)) == [(1, "github-token")]
+    assert findings(fake.github_token(19)) == []
 
 
 def test_every_shape_has_a_positive_control() -> None:
