@@ -22,7 +22,7 @@ is the tree itself.
 
 ONE RECORDED WIDENING (#23619): six entries were added for open advisories that no direct
 dependency release resolves (owner decision 2026-12-23: every alert is fixed, none dismissed).
-Each reason names the pinning parent; the entry goes when that parent accepts the fixed version.
+Each reason names the pinning parent; the entry goes when that parent accepts the fixed version (#23635).
 
 Package manifests and lockfiles are not edited here: removals need an ``npm install``
 re-resolve, which is the follow-up work of #14789 steps 1-5.
@@ -57,8 +57,8 @@ _S5 = "step 5"
 _TS = "forces tooling onto the root typescript; re-evaluate once #14788 unifies it"
 _REDOCLY = "masks the exact minimatch pin in @redocly/openapi-core; fix by upgrading openapi-typescript"
 _UNMEASURED = "no per-override finding yet; re-resolve and diff the tree when removing"
-_DOMUTILS = "#23619: htmlparser2 9 (via postcss-html) pins domutils ^3, all of it vulnerable"
-_GLOB = "#23619: js-beautify 2.0.3 (latest, via @vue/test-utils) pins glob ^13, all >=13.0.5 vulnerable"
+_DOMUTILS = "#23635: htmlparser2 9 (via postcss-html) pins domutils ^3, all of it vulnerable"
+_GLOB = "#23635: js-beautify 2.0.3 (latest, via @vue/test-utils) pins glob ^13, all >=13.0.5 vulnerable"
 
 #: (manifest, "<block>:<key path>") -> (the #14789 step that removes it, reason). SHRINKS ONLY.
 EXCEPTIONS: dict[tuple[str, str], tuple[str, str]] = {
@@ -82,8 +82,8 @@ EXCEPTIONS: dict[tuple[str, str], tuple[str, str]] = {
     (_SLM, "overrides:domutils"): (_S4, _DOMUTILS),
     (_FE, "overrides:glob"): (_S4, _GLOB),
     (_SLM, "overrides:glob"): (_S4, _GLOB),
-    (_FE, "overrides:postcss-selector-parser@6"): (_S4, "#23619: @tailwindcss/typography 0.5.20 (latest) pins 6.0.10"),
-    (_SLM, "overrides:minimatch@10"): (_S4, "#23619: glob ^10.2.2 and editorconfig ~10.2.4 take only vulnerable 10.x"),
+    (_FE, "overrides:postcss-selector-parser@6"): (_S4, "#23635: @tailwindcss/typography 0.5.20 (latest) pins 6.0.10"),
+    (_SLM, "overrides:minimatch@10"): (_S4, "#23635: editorconfig ~10.2.4 takes only vulnerable 10.x"),
     (_UI, "overrides:brace-expansion"): (_S4, _UNMEASURED),
     (_UI, "overrides:glob"): (_S4, _UNMEASURED),
     (_UI, "overrides:minimatch"): (_S4, _UNMEASURED),
