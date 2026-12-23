@@ -7,7 +7,6 @@
 import ast
 
 import pytest
-
 from repo_tests._paths import repo_root
 
 from tools.lint._parse_cache import parse
