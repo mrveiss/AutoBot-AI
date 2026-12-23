@@ -47,7 +47,7 @@ const logger = createLogger('useCodeIntelAnalysis')
 export function useCodeIntelAnalysis(
   deps: UseCodeIntelAnalysisDeps,
 ) {
-  const { rootPath, t, notify, withSourceId } = deps
+  const { t, notify, withSourceId } = deps
 
   // --- useCodeIntelligence composable (stays in facade) ---
 
@@ -56,8 +56,6 @@ export function useCodeIntelAnalysis(
     suggestions: codeIntelSuggestions,
     healthScore: codeIntelHealthScore,
     qualityScore: codeIntelQualityScore,
-    analyzeCode: codeIntelAnalyzeCode,
-    getSuggestions: codeIntelGetSuggestions,
     getHealthScore: codeIntelGetHealthScore,
     getQualityScore: codeIntelGetQualityScore,
     scanFile: codeIntelScanFile,
@@ -70,10 +68,6 @@ export function useCodeIntelAnalysis(
     performance: false,
     redis: false,
   })
-
-  const codeIntelTotalFindings = computed(
-    () => codeIntelSuggestions.value.length,
-  )
 
   // --- Cache clearing (stays in facade) ---
 
@@ -130,10 +124,7 @@ export function useCodeIntelAnalysis(
       notify(t('analytics.codebase.impact.needsSource'), 'warning')
       return
     }
-    logger.info(
-      'Running Code Intelligence analysis on:',
-      rootPath.value,
-    )
+    logger.info('Running Code Intelligence analysis')
     codeIntelFindingsFetched.value = {
       security: false,
       performance: false,
@@ -147,17 +138,9 @@ export function useCodeIntelAnalysis(
       // the legacy `codeIntel*Findings` names for the panel.
       //
       // #5387: use `Promise.allSettled` so one failing endpoint doesn't
-      // discard the other 4 successful results. `fetched` flags + toast
+      // discard the other successful results. `fetched` flags + toast
       // reflect per-endpoint outcome (all-success / partial / all-fail).
-      const [
-        ,
-        ,
-        securityResult,
-        performanceResult,
-        redisResult,
-      ] = await Promise.allSettled([
-        codeIntelAnalyzeCode({ code: rootPath.value }),
-        codeIntelGetSuggestions(rootPath.value),
+      const [securityResult, performanceResult, redisResult] = await Promise.allSettled([
         scores.loadSecurityFindings(),
         scores.loadPerformanceFindings(),
         scores.loadRedisOptimizations(),
@@ -272,7 +255,7 @@ export function useCodeIntelAnalysis(
   // The live data is produced by `useCodeIntelScores` via POST to
   // `/api/code-intelligence/{security,performance,redis}/analyze` into
   // `securityFindings`, `performanceFindings`, `redisOptimizations` —
-  // but those use the `SecurityFindingDetail` shape (fields `line`,
+  // but those use the `SecurityFindingDetail` shape (fields `line_start`,
   // `description`, `recommendation`), while the panel prop types use
   // the `SecurityFinding` shape (fields `line_number`, `message`,
   // `remediation`). These computed adapters map between the two
@@ -282,11 +265,11 @@ export function useCodeIntelAnalysis(
       severity: f.severity as Severity,
       vulnerability_type: f.vulnerability_type,
       file_path: f.file_path,
-      line_number: f.line ?? 0,
-      code_snippet: f.code_snippet ?? '',
+      line_number: f.line_start,
+      code_snippet: f.current_code,
       message: f.description,
-      remediation: f.recommendation ?? '',
-      owasp_category: f.owasp_category ?? '',
+      remediation: f.recommendation,
+      owasp_category: f.owasp_category,
     })),
   )
   const codeIntelPerformanceFindings = computed<PerformanceFinding[]>(() =>
@@ -294,10 +277,10 @@ export function useCodeIntelAnalysis(
       issue_type: f.issue_type,
       severity: f.severity as Severity,
       file_path: f.file_path,
-      line_number: f.line ?? 0,
+      line_number: f.line_start,
       message: f.description,
-      recommendation: f.recommendation ?? '',
-      estimated_impact: '',
+      recommendation: f.recommendation,
+      estimated_impact: f.estimated_impact,
     })),
   )
   const codeIntelRedisFindings = computed<RedisOptimizationFinding[]>(() =>
@@ -305,11 +288,19 @@ export function useCodeIntelAnalysis(
       optimization_type: f.optimization_type,
       severity: f.severity as Severity,
       file_path: f.file_path,
-      line_number: f.line ?? 0,
+      line_number: f.line_start,
       message: f.description,
-      recommendation: f.recommendation ?? '',
-      category: f.category ?? '',
+      recommendation: f.suggestion,
+      category: '',
     })),
+  )
+
+  // The security panel shows its tabs only when this is above zero, so it counts the findings it lists.
+  const codeIntelTotalFindings = computed(
+    () =>
+      codeIntelSecurityFindings.value.length +
+      codeIntelPerformanceFindings.value.length +
+      codeIntelRedisFindings.value.length,
   )
 
   return {

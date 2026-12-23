@@ -43,8 +43,9 @@ MIN_SITES_EXAMINED = 30
 #: (group 1 is the whole path from ``reporting/`` / ``code-intelligence/``; #21463, #23164).
 LITERAL = re.compile(
     r"(?:/api|\$\{getApiBase\(\)\})/(?:analytics/codebase/|(?=reporting/(?:report|summary)\b)"
-    r"|(?=code-intelligence/(?:security/score/(?:cached|analyze)|analyze|health-score|redis/analyze|redis/health-score"
-    r"|security/analyze|performance/analyze|performance/score)\b))([A-Za-z0-9_\-/{}$.]+)"
+    r"|(?=code-intelligence/(?:security/score(?:/(?:cached|analyze))?|analyze|health-score|redis/analyze"
+    r"|redis/health-score|security/analyze|security/report|performance/analyze|performance/score"
+    r"|performance/report)\b(?!/)))([A-Za-z0-9_\-/{}$.]+)"
 )
 #: A constant that holds one source-required route's literal: its USES are the call sites, its definition is not.
 ROUTE_CONSTANTS = {"CACHED_SECURITY_SCORE_PATH": "code-intelligence/security/score/cached"}
@@ -388,8 +389,11 @@ def test_control_a_scoped_reporting_call_passes_and_an_optional_one_is_not_exami
 
 
 CODE_INTEL_ROUTES = (
+    "security/score",
     "security/score/cached",
     "security/score/analyze",
+    "security/report",
+    "performance/report",
     "analyze",
     "health-score",
     "redis/analyze",
@@ -415,10 +419,10 @@ def test_control_a_scoped_code_intelligence_source_route_passes(route):
     assert scan_text(f"apiClient.get(withSourceId('/api/code-intelligence/{route}'))") == (1, [])
 
 
-def test_control_code_intelligence_routes_that_take_a_path_not_a_source_are_not_examined():
+def test_control_code_intelligence_routes_that_need_no_source_are_not_examined():
     text = "\n".join(
         [
-            "api.get('/api/code-intelligence/security/score')",
+            "api.get('/api/code-intelligence/security/vulnerability-types')",
             "api.get(`${getApiBase()}/code-intelligence/security/score/status/${id}`)",
             "api.get('/api/code-intelligence/analysis/abc')",
         ]

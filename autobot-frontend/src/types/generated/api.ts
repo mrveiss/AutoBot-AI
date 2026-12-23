@@ -46064,10 +46064,78 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** CodeIntelPerformanceFinding */
+        CodeIntelPerformanceFinding: {
+            /** Issue Type */
+            issue_type: string;
+            /** Severity */
+            severity: string;
+            /** File Path */
+            file_path: string;
+            /** Line Start */
+            line_start: number;
+            /** Line End */
+            line_end: number;
+            /** Description */
+            description: string;
+            /** Recommendation */
+            recommendation: string;
+            /** Estimated Complexity */
+            estimated_complexity: string;
+            /** Estimated Impact */
+            estimated_impact: string;
+            /** Current Code */
+            current_code: string;
+            /** Optimized Code */
+            optimized_code: string;
+            /** Confidence */
+            confidence: number;
+            /** Potential False Positive */
+            potential_false_positive: boolean;
+            /** False Positive Reason */
+            false_positive_reason: string;
+            /** Metrics */
+            metrics: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
         /** CodeIntelQuickScanRequest */
         CodeIntelQuickScanRequest: {
             /** File Path */
             file_path: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** CodeIntelRedisOptimization */
+        CodeIntelRedisOptimization: {
+            /** Optimization Type */
+            optimization_type: string;
+            /** Severity */
+            severity: string;
+            /** File Path */
+            file_path: string;
+            /** Line Start */
+            line_start: number;
+            /** Line End */
+            line_end: number;
+            /** Description */
+            description: string;
+            /** Suggestion */
+            suggestion: string;
+            /** Estimated Improvement */
+            estimated_improvement: string;
+            /** Current Code */
+            current_code: string;
+            /** Optimized Code */
+            optimized_code: string;
+            /** Operations Count */
+            operations_count: number;
+            /** Metrics */
+            metrics: {
+                [key: string]: unknown;
+            };
         } & {
             [key: string]: unknown;
         };
@@ -46085,6 +46153,39 @@ export interface components {
             statistics: {
                 [key: string]: unknown;
             };
+        } & {
+            [key: string]: unknown;
+        };
+        /** CodeIntelSecurityFinding */
+        CodeIntelSecurityFinding: {
+            /** Vulnerability Type */
+            vulnerability_type: string;
+            /** Severity */
+            severity: string;
+            /** File Path */
+            file_path: string;
+            /** Line Start */
+            line_start: number;
+            /** Line End */
+            line_end: number;
+            /** Description */
+            description: string;
+            /** Recommendation */
+            recommendation: string;
+            /** Owasp Category */
+            owasp_category: string;
+            /** Cwe Id */
+            cwe_id: string | null;
+            /** Current Code */
+            current_code: string;
+            /** Secure Alternative */
+            secure_alternative: string;
+            /** Confidence */
+            confidence: number;
+            /** False Positive Risk */
+            false_positive_risk: string;
+            /** References */
+            references: string[];
         } & {
             [key: string]: unknown;
         };
@@ -67170,7 +67271,7 @@ export interface components {
                 [key: string]: unknown;
             };
             /** Findings */
-            findings: unknown[];
+            findings: components["schemas"]["CodeIntelPerformanceFinding"][];
             /** Total Findings */
             total_findings: number;
         } & {
@@ -69837,7 +69938,7 @@ export interface components {
             /** Source Id */
             source_id: string;
             /** Optimizations */
-            optimizations: unknown[];
+            optimizations: components["schemas"]["CodeIntelRedisOptimization"][];
             /** Summary */
             summary: {
                 [key: string]: unknown;
@@ -72999,7 +73100,7 @@ export interface components {
                 [key: string]: unknown;
             };
             /** Findings */
-            findings: unknown[];
+            findings: components["schemas"]["CodeIntelSecurityFinding"][];
             /** Total Findings */
             total_findings: number;
         } & {
@@ -73077,8 +73178,8 @@ export interface components {
             status: string;
             /** Timestamp */
             timestamp: string;
-            /** Path */
-            path: string;
+            /** Source Id */
+            source_id: string;
             /** Security Score */
             security_score: number;
             /** Grade */
@@ -132436,7 +132537,7 @@ export interface operations {
     get_security_score_api_code_intelligence_security_score_get: {
         parameters: {
             query: {
-                path: string;
+                source_id: string;
             };
             header?: never;
             path?: never;
@@ -132465,7 +132566,7 @@ export interface operations {
     get_security_report_api_code_intelligence_security_report_get: {
         parameters: {
             query: {
-                path: string;
+                source_id: string;
                 format?: string;
             };
             header?: never;
@@ -132607,7 +132708,7 @@ export interface operations {
     get_performance_report_api_code_intelligence_performance_report_get: {
         parameters: {
             query: {
-                path: string;
+                source_id: string;
                 format?: string;
             };
             header?: never;
@@ -132817,7 +132918,6 @@ export interface operations {
     start_security_analysis_api_code_intelligence_security_score_analyze_post: {
         parameters: {
             query: {
-                path: string;
                 source_id: string;
             };
             header?: never;

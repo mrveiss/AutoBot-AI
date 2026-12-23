@@ -9,6 +9,7 @@
  * Issue #2260: Extracted from useCodeIntelAnalysis.ts during decomposition.
  */
 
+import type { components } from '@/types/generated/api'
 import type { Ref, ComputedRef } from 'vue'
 import type { ToastType } from '@autobot/ui'
 import type { HardcodedValue } from '@/composables/analytics/analyticsTypes'
@@ -79,37 +80,10 @@ export interface RedisHealthResult {
 
 // --- Finding detail types ---
 
-export interface SecurityFindingDetail {
-  severity: string
-  vulnerability_type: string
-  description: string
-  file_path: string
-  line?: number
-  code_snippet?: string
-  recommendation?: string
-  owasp_category?: string
-}
-
-export interface PerformanceFindingDetail {
-  severity: string
-  issue_type: string
-  description: string
-  file_path: string
-  line?: number
-  function_name?: string
-  recommendation?: string
-}
-
-export interface RedisOptimization {
-  severity: string
-  optimization_type: string
-  category?: string
-  description: string
-  file_path: string
-  line?: number
-  code_snippet?: string
-  recommendation?: string
-}
+/** The finding shapes are the generated contract, so reading a field the route does not send fails type checking. */
+export type SecurityFindingDetail = components['schemas']['CodeIntelSecurityFinding']
+export type PerformanceFindingDetail = components['schemas']['CodeIntelPerformanceFinding']
+export type RedisOptimization = components['schemas']['CodeIntelRedisOptimization']
 
 // --- API endpoint types ---
 

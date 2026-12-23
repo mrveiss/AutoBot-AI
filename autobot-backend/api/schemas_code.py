@@ -11,6 +11,7 @@ from typing import Any, Dict, List
 from pydantic import BaseModel, Field, field_validator
 
 from api.code_intelligence_analysis_store import AnalysisFilename
+from api.schemas_code_findings import CodeIntelPerformanceFinding, CodeIntelRedisOptimization, CodeIntelSecurityFinding
 from api.schemas_code_search import (  # noqa: F401 - re-exported for existing importers
     CodeAnalyticsRequest,
     CodeSearchIndexRequest,
@@ -1178,14 +1179,14 @@ class CodeReportResponse(BaseModel):
     """Response for GET /security/report and GET /performance/report.
 
     Delegates to _generate_report_response() which returns a JSONResponse
-    with status, timestamp, path, format, and report fields.
+    with status, timestamp, source_id, format, and report fields.
     Extra fields allowed for both json and markdown formats.
     """
 
     model_config = {"extra": "allow"}
 
     status: str
-    path: str
+    source_id: str
     format: str
 
 
@@ -1785,7 +1786,7 @@ class RedisAnalyzeResultResponse(BaseModel):
     status: str
     timestamp: str
     source_id: str
-    optimizations: List[Any]
+    optimizations: List[CodeIntelRedisOptimization]
     summary: Dict[str, Any]
 
 
@@ -1831,7 +1832,7 @@ class SecurityAnalyzeResultResponse(BaseModel):
     timestamp: str
     source_id: str
     summary: Dict[str, Any]
-    findings: List[Any]
+    findings: List[CodeIntelSecurityFinding]
     total_findings: int
 
 
@@ -1862,7 +1863,7 @@ class SecurityScoreResultResponse(BaseModel):
 
     status: str
     timestamp: str
-    path: str
+    source_id: str
     security_score: float
     grade: str
     risk_level: str
@@ -1882,7 +1883,7 @@ class PerformanceAnalyzeResultResponse(BaseModel):
     timestamp: str
     source_id: str
     summary: Dict[str, Any]
-    findings: List[Any]
+    findings: List[CodeIntelPerformanceFinding]
     total_findings: int
 
 

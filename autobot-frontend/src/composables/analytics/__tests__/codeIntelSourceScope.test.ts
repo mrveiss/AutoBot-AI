@@ -8,17 +8,32 @@
  * The routes answer 422 without `source_id`, so with no source selected nothing is requested.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: vi.fn() }))
 vi.mock('@/config/AppConfig.js', () => ({
   default: { getServiceUrl: vi.fn(async () => 'http://backend.test') },
 }))
 const apiGet = vi.hoisted(() => vi.fn())
-vi.mock('@/utils/ApiClient', () => ({ default: { get: apiGet } }))
+const apiPost = vi.hoisted(() => vi.fn())
+vi.mock('@/utils/ApiClient', () => ({ default: { get: apiGet, post: apiPost } }))
+// The live security score is a polled background task; record what it was started with.
+const startTask = vi.hoisted(() => vi.fn(async () => null))
+vi.mock('@/composables/useTaskLoader', async () => {
+  const { ref } = await import('vue')
+  return {
+    useTaskLoader: (url: string) => ({
+      data: ref(null),
+      loading: ref(false),
+      error: ref(''),
+      load: (...args: unknown[]) => (startTask as (...a: unknown[]) => unknown)(url, ...args),
+    }),
+  }
+})
 
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { useCodeIntelligence } from '@/composables/useCodeIntelligence'
+import { useCodeIntelAnalysis } from '../useCodeIntelAnalysis'
 import { useCodeIntelScores } from '../useCodeIntelScores'
 import { useCodeSmellAnalysis } from '../useCodeSmellAnalysis'
 import type { UseCodeIntelAnalysisDeps } from '../codeIntelTypes'
@@ -31,11 +46,12 @@ function setup(withSourceId: (url: string) => string) {
   const notify = vi.fn()
   const deps = {
     rootPath: ref('/srv/another-tree'),
+    sourceIdQuery: computed((): Record<string, string> => (withSourceId === scoped ? { source_id: 'atlas' } : {})),
     withSourceId,
     t: (key: string) => key,
     notify,
   } as unknown as UseCodeIntelAnalysisDeps
-  return { notify, scores: useCodeIntelScores(deps), smells: useCodeSmellAnalysis(deps) }
+  return { deps, notify, scores: useCodeIntelScores(deps), smells: useCodeSmellAnalysis(deps) }
 }
 
 async function loadEverything({ scores, smells }: ReturnType<typeof setup>) {
@@ -51,6 +67,8 @@ async function loadEverything({ scores, smells }: ReturnType<typeof setup>) {
 describe('code-intelligence source scoping (#23164)', () => {
   beforeEach(() => {
     apiGet.mockReset()
+    apiPost.mockReset()
+    startTask.mockClear()
     mockedFetch.mockReset()
     mockedFetch.mockImplementation(async () => new Response('{"status":"success"}', { status: 200 }))
   })
@@ -83,6 +101,40 @@ describe('code-intelligence source scoping (#23164)', () => {
       ['analytics.codebase.impact.needsSource', 'warning'],
       ['analytics.codebase.impact.needsSource', 'warning'],
     ])
+  })
+
+  it('the live security score is started with the source alone', async () => {
+    await setup(unscoped).scores.loadSecurityScore()
+    expect(startTask).not.toHaveBeenCalled()
+
+    await setup(scoped).scores.loadSecurityScore()
+    expect(startTask).toHaveBeenCalledTimes(1)
+    const [url, body, query] = startTask.mock.calls[0] as unknown[]
+    expect(url).toMatch(/\/code-intelligence\/security\/score$/)
+    expect(body).toBeUndefined()
+    expect(query).toEqual({ source_id: 'atlas' })
+  })
+
+  it('reads the findings fields the routes really send, and sends no path as code', async () => {
+    const found = { severity: 'high', file_path: 'a.py', line_start: 7, description: 'what', current_code: 'x()' }
+    const payloads: Record<string, unknown> = {
+      security: { findings: [{ ...found, vulnerability_type: 'v', recommendation: 'fix s', owasp_category: 'A03' }] },
+      performance: { findings: [{ ...found, issue_type: 'p', recommendation: 'fix p', estimated_impact: 'slow' }] },
+      redis: { optimizations: [{ ...found, optimization_type: 'r', suggestion: 'fix r' }] },
+    }
+    mockedFetch.mockImplementation(async (url) => {
+      const kind = /code-intelligence\/(\w+)\/analyze/.exec(String(url))?.[1] ?? ''
+      return new Response(JSON.stringify({ status: 'success', ...(payloads[kind] as object) }), { status: 200 })
+    })
+    const analysis = useCodeIntelAnalysis(setup(scoped).deps)
+
+    await analysis.runCodeIntelligenceAnalysis()
+
+    expect(analysis.codeIntelSecurityFindings.value[0]).toMatchObject({ line_number: 7, remediation: 'fix s' })
+    expect(analysis.codeIntelPerformanceFindings.value[0]).toMatchObject({ line_number: 7, estimated_impact: 'slow' })
+    expect(analysis.codeIntelRedisFindings.value[0]).toMatchObject({ line_number: 7, recommendation: 'fix r' })
+    expect(analysis.codeIntelTotalFindings.value).toBe(3)
+    expect(apiPost).not.toHaveBeenCalled()
   })
 
   it('the health score refresh sends the source, and skips the request without one', async () => {

@@ -42,32 +42,8 @@ export interface RedisHealthResult {
   files_with_issues: number
 }
 
-export interface SecurityFindingDetail {
-  severity: string
-  vulnerability_type: string
-  description: string
-  file_path: string
-  line?: number
-  recommendation?: string
-  owasp_category?: string
-}
-
-export interface PerformanceFindingDetail {
-  severity: string
-  issue_type: string
-  description: string
-  file_path: string
-  line?: number
-  function_name?: string
-  recommendation?: string
-}
-
-export interface RedisOptimization {
-  severity: string
-  optimization_type: string
-  description: string
-  file_path: string
-  line?: number
-  category?: string
-  recommendation?: string
-}
+export type {
+  SecurityFindingDetail,
+  PerformanceFindingDetail,
+  RedisOptimization,
+} from '@/composables/analytics/codeIntelTypes'

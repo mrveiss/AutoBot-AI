@@ -382,7 +382,7 @@
           <div class="finding-location">
             <Icon name="file-code" />
             {{ finding.file_path }}
-            <span v-if="finding.line">:{{ finding.line }}</span>
+            <span v-if="finding.line_start">:{{ finding.line_start }}</span>
           </div>
           <div v-if="finding.recommendation" class="finding-recommendation">
             <Icon name="lightbulb" /> {{ finding.recommendation }}
@@ -428,10 +428,7 @@
           <div class="finding-location">
             <Icon name="file-code" />
             {{ finding.file_path }}
-            <span v-if="finding.line">:{{ finding.line }}</span>
-            <span v-if="finding.function_name" class="function-name">
-              in {{ finding.function_name }}()
-            </span>
+            <span v-if="finding.line_start">:{{ finding.line_start }}</span>
           </div>
           <div v-if="finding.recommendation" class="finding-recommendation">
             <Icon name="lightbulb" /> {{ finding.recommendation }}
@@ -469,16 +466,15 @@
               {{ opt.severity }}
             </span>
             <span class="finding-type">{{ opt.optimization_type }}</span>
-            <span v-if="opt.category" class="finding-category">{{ opt.category }}</span>
           </div>
           <div class="finding-description">{{ opt.description }}</div>
           <div class="finding-location">
             <Icon name="file-code" />
             {{ opt.file_path }}
-            <span v-if="opt.line">:{{ opt.line }}</span>
+            <span v-if="opt.line_start">:{{ opt.line_start }}</span>
           </div>
-          <div v-if="opt.recommendation" class="finding-recommendation">
-            <Icon name="lightbulb" /> {{ opt.recommendation }}
+          <div v-if="opt.suggestion" class="finding-recommendation">
+            <Icon name="lightbulb" /> {{ opt.suggestion }}
           </div>
         </div>
       </div>

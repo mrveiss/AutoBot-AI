@@ -26,7 +26,6 @@ from fastapi.responses import JSONResponse
 
 from api.analytics_shared import require_source_git_root
 from api.code_intelligence_analysis_store import save_inline_analysis
-from api.code_intelligence_paths import validate_path_exists
 from api.codebase_analytics.endpoints.shared import require_source_access, resolve_scan_root
 from api.codebase_analytics.task_routes import add_clear_stuck_route
 from api.schemas_code import (
@@ -68,7 +67,7 @@ from api.schemas_code import (
     SuggestionsResponse,
 )
 from api.schemas_common import DataResponse
-from api.source_scope import OptionalSourceIdQuery, SourceIdQuery
+from api.source_scope import OptionalSourceIdQuery, SourceIdQuery, source_scoped_prefix
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
@@ -580,7 +579,7 @@ def _build_redis_analysis_response(
 
 async def _generate_report_response(
     analyzer,
-    path: str,
+    source_id: str,
     format_type: str,
 ) -> JSONResponse:
     """
@@ -590,7 +589,7 @@ async def _generate_report_response(
 
     Args:
         analyzer: Analyzer instance with generate_report method
-        path: Analyzed path
+        source_id: Analyzed source
         format_type: Report format ('json' or 'markdown')
 
     Returns:
@@ -604,7 +603,7 @@ async def _generate_report_response(
             content={
                 "status": "success",
                 "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-                "path": path,
+                "source_id": source_id,
                 "format": "markdown",
                 "report": report,
             },
@@ -617,7 +616,7 @@ async def _generate_report_response(
         content={
             "status": "success",
             "timestamp": datetime.now(tz=timezone.utc).isoformat(),
-            "path": path,
+            "source_id": source_id,
             "format": "json",
             "report": json_module.loads(report),
         },
@@ -1278,7 +1277,7 @@ async def list_vulnerability_types(
     error_code_prefix="CODE_INTELLIGENCE",
 )
 async def get_security_score(
-    path: str = Query(..., min_length=1, description="Directory path to analyze"),  # #17758
+    source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
 ):
     """
@@ -1290,9 +1289,8 @@ async def get_security_score(
     of security vulnerabilities detected. Higher scores indicate
     better security posture.
     """
-    path_exists = await asyncio.to_thread(os.path.exists, path)
-    if not path_exists:
-        raise_invalid_input("path", f"does not exist: {path}")
+    root = str(await resolve_scan_root(source_id))
+    prefix = source_scoped_prefix(_REDIS_PREFIX, source_id)
 
     try:
         # #12866: this used to run analyzer.analyze_directory() inline via
@@ -1307,7 +1305,7 @@ async def get_security_score(
         # (POST /security/score/analyze -> run_security_analysis). Serve the
         # latest completed result and enqueue a refresh instead of scanning in
         # the request. Same response shape either way, so callers are unchanged.
-        cached = await get_latest_task_result(f"{_REDIS_PREFIX}path:{path}:")  # #17758: dimension-tagged
+        cached = await get_latest_task_result(prefix)
         if cached and cached.get("result"):
             return JSONResponse(
                 status_code=200,
@@ -1315,20 +1313,20 @@ async def get_security_score(
                     "status": "success",
                     "from_cache": True,
                     "completed_at": cached.get("completed_at"),
-                    "path": path,
                     **cached["result"],
+                    "source_id": source_id,
                 },
             )
 
-        queued = run_security_analysis.delay(path)
-        await store_latest_task_id(f"{_REDIS_PREFIX}path:{path}:", queued.id)  # #17758: same key as the read
-        logger.info("Security score not cached; queued analysis task %s for %s", queued.id, path)
+        queued = run_security_analysis.delay(root)
+        await store_latest_task_id(prefix, queued.id)  # #17758: same key as the read
+        logger.info("Security score not cached; queued analysis task %s for source %s", queued.id, source_id)
         return JSONResponse(
             status_code=200,
             content={
                 "status": "pending",
                 "task_id": queued.id,
-                "path": path,
+                "source_id": source_id,
                 "timestamp": datetime.now(tz=timezone.utc).isoformat(),
                 "message": "Security analysis queued; poll this endpoint for the completed score.",
             },
@@ -1346,7 +1344,7 @@ async def get_security_score(
     error_code_prefix="CODE_INTELLIGENCE",
 )
 async def get_security_report(
-    path: str = Query(..., description="Directory path to analyze"),
+    source_id: SourceIdQuery,
     format: str = Query(default="json", description="Report format: json or markdown"),
     admin_check: bool = Depends(check_admin_permission),
 ):
@@ -1360,12 +1358,12 @@ async def get_security_report(
     all findings with remediation advice, OWASP Top 10 mapping, and
     top recommendations.
     """
-    await validate_path_exists(path)
+    root = str(await resolve_scan_root(source_id))
 
     try:
-        analyzer = SecurityAnalyzer(project_root=path)
+        analyzer = SecurityAnalyzer(project_root=root)
         await run_directory_scan(analyzer)
-        return await _generate_report_response(analyzer, path, format)
+        return await _generate_report_response(analyzer, source_id, format)
 
     except Exception as e:
         logger.error("Security report generation failed: %s", e)
@@ -1586,7 +1584,7 @@ async def get_performance_score(
     error_code_prefix="CODE_INTELLIGENCE",
 )
 async def get_performance_report(
-    path: str = Query(..., description="Directory path to analyze"),
+    source_id: SourceIdQuery,
     format: str = Query(default="json", description="Report format: json or markdown"),
     admin_check: bool = Depends(check_admin_permission),
 ):
@@ -1600,12 +1598,12 @@ async def get_performance_report(
     score and grade, all findings with optimization recommendations,
     complexity analysis, and top recommendations.
     """
-    await validate_path_exists(path)
+    root = str(await resolve_scan_root(source_id))
 
     try:
-        analyzer = PerformanceAnalyzer(project_root=path)
+        analyzer = PerformanceAnalyzer(project_root=root)
         await run_directory_scan(analyzer)
-        return await _generate_report_response(analyzer, path, format)
+        return await _generate_report_response(analyzer, source_id, format)
 
     except Exception as e:
         logger.error("Performance report generation failed: %s", e)
@@ -1939,9 +1937,6 @@ async def get_cached_security_score(
     return {"status": "no_data"}
 
 
-_NO_PATH_RESULT = {"status": "no_data", "message": "Path does not exist", "security_score": 0}
-
-
 @router.post("/security/score/analyze", response_model=StartTaskResponse)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
@@ -1949,26 +1944,17 @@ _NO_PATH_RESULT = {"status": "no_data", "message": "Path does not exist", "secur
     error_code_prefix="CODE_INTELLIGENCE",
 )
 async def start_security_analysis(
-    path: str = Query(..., description="Directory path to analyze"),
-    source_id: str = Query(..., min_length=1, pattern=r"^[A-Za-z0-9_.-]{1,128}$", description="Required (#17758)"),
+    source_id: SourceIdQuery,
     admin_check: bool = Depends(check_admin_permission),
 ):
-    """Enqueue security score analysis as a Celery task (GH#6505).
+    """Enqueue security score analysis of a source's checkout as a Celery task (GH#6505).
 
-    Issue #2655: Return a completed no_data task when the path does not exist.
-    GH#8436: scope latest-result cache by source_id.
+    GH#8436: the latest-result cache is scoped by source_id, and the scanned
+    directory is resolved from that same id (#17767, #23164).
     """
-    path_exists = await asyncio.to_thread(os.path.exists, path)
-    if not path_exists:
-        logger.warning("Security score analysis: path does not exist: %s", path)
-        return {
-            "task_id": "no_path",
-            "status": "completed",
-            "result": {**_NO_PATH_RESULT, "message": f"Path does not exist: {path}"},
-        }
-    prefix = f"{_REDIS_PREFIX}source_id:{source_id}:"  # #17758: tagged, no unscoped branch
-    result = run_security_analysis.delay(path)
-    await store_latest_task_id(prefix, result.id)
+    root = str(await resolve_scan_root(source_id))
+    result = run_security_analysis.delay(root)
+    await store_latest_task_id(source_scoped_prefix(_REDIS_PREFIX, source_id), result.id)
     return {"task_id": result.id, "status": "pending"}
 
 
@@ -1979,18 +1965,7 @@ async def start_security_analysis(
     error_code_prefix="CODE_INTELLIGENCE",
 )
 async def get_security_score_status(task_id: str, _user: Dict = Depends(get_current_user)):
-    """Get security score analysis task status (GH#8437: handle no_path sentinel)."""
-    if task_id == "no_path":
-        return {
-            "task_id": "no_path",
-            "status": "completed",
-            "progress": 100.0,
-            "current_step": "Complete",
-            "started_at": None,
-            "completed_at": None,
-            "error": None,
-            "result": _NO_PATH_RESULT,
-        }
+    """Get security score analysis task status."""
     status = celery_result_to_status(AsyncResult(task_id))
     if status is None:
         raise_not_found("Task", task_id)

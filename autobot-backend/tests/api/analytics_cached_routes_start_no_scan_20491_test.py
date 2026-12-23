@@ -57,13 +57,13 @@ async def test_the_explicit_start_route_does_reach_the_scan_entry_point():
 
     task = MagicMock(id="task-1")
     with (
-        patch.object(mod.os.path, "exists", return_value=True),
+        patch.object(mod, "resolve_scan_root", AsyncMock(return_value="/srv/atlas")),
         patch.object(mod, "store_latest_task_id", AsyncMock()),
         patch.object(mod.run_security_analysis, "delay", MagicMock(return_value=task)) as delay,
     ):
-        body = await mod.start_security_analysis(path=".", source_id=SOURCE, admin_check=True)
+        body = await mod.start_security_analysis(source_id=SOURCE, admin_check=True)
 
-    delay.assert_called_once()
+    delay.assert_called_once_with("/srv/atlas")
     assert body["status"] == "pending"
 
 
