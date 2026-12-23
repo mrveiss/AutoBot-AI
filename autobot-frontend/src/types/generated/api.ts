@@ -7620,6 +7620,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/transcriber/recordings/{recording_id}/rerun": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rerun_recording_api_transcriber_recordings__recording_id__rerun_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/recordings/{recording_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_versions_api_transcriber_recordings__recording_id__versions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/recordings/{recording_id}/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore_version_api_transcriber_recordings__recording_id__versions__version__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/transcriber/recordings/{recording_id}/transcript": {
         parameters: {
             query?: never;
@@ -69828,6 +69876,11 @@ export interface components {
             speech_model_revision?: string | null;
             /** Speech Model Note */
             speech_model_note?: string | null;
+            /**
+             * Has Transcript
+             * @default false
+             */
+            has_transcript: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -70438,6 +70491,20 @@ export interface components {
              * @default true
              */
             reranking_applied: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RerunRequest */
+        RerunRequest: {
+            /** Expected Speakers */
+            expected_speakers?: number | null;
+            /** Language */
+            language?: string | null;
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -78131,6 +78198,22 @@ export interface components {
             speakers: components["schemas"]["SpeakerOut"][];
             /** Segments */
             segments: components["schemas"]["SegmentOut"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** TranscriptVersionOut */
+        TranscriptVersionOut: {
+            /** Version */
+            version: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Engine Used */
+            engine_used: string | null;
+            /** Is Current */
+            is_current: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -97190,6 +97273,98 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rerun_recording_api_transcriber_recordings__recording_id__rerun_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RerunRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingOut"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_versions_api_transcriber_recordings__recording_id__versions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptVersionOut"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_version_api_transcriber_recordings__recording_id__versions__version__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: number;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingOut"];
                 };
             };
             422: {

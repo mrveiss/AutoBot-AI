@@ -221,3 +221,36 @@ register_env_var(
         range=(0, 1000000),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_HEARTBEAT_SECONDS",
+        type=float,
+        default=30.0,
+        description=("How often a running transcription says it is alive (#23666)."),
+        component="voice",
+        range=(1.0, 3600.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_STALE_AFTER_SECONDS",
+        type=float,
+        default=900.0,
+        description=("A processing recording silent for this long counts as abandoned and may be run again (#23666)."),
+        component="voice",
+        range=(60.0, 86400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_PENDING_STUCK_SECONDS",
+        type=float,
+        default=900.0,
+        description=("A queued recording not picked up after this long may be queued again (#23666)."),
+        component="voice",
+        range=(1.0, 86400.0),
+    )
+)

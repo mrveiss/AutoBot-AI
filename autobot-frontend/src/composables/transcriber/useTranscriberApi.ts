@@ -59,6 +59,20 @@ export interface Recording {
   speech_model?: string | null
   speech_model_revision?: string | null
   speech_model_note?: string | null
+  has_transcript?: boolean
+}
+
+export interface RerunOptions {
+  expected_speakers?: number | null
+  language?: string | null
+  confirm?: boolean
+}
+
+export interface TranscriptVersion {
+  version: number
+  created_at: string
+  engine_used: string | null
+  is_current: boolean
 }
 
 export interface Speaker {
@@ -154,6 +168,13 @@ export function useTranscriberApi() {
       if (expectedSpeakers) form.append('expected_speakers', String(expectedSpeakers))
       return api.post<Recording>(`${base}/projects/${projectId}/recordings`, form)
     },
+
+    // Runs and versions (#23666)
+    rerunRecording: (id: number, options: RerunOptions) =>
+      api.post<Recording>(`${base}/recordings/${id}/rerun`, options),
+    listVersions: (id: number) => api.get<TranscriptVersion[]>(`${base}/recordings/${id}/versions`),
+    restoreVersion: (id: number, version: number) =>
+      api.post<Recording>(`${base}/recordings/${id}/versions/${version}/restore`),
 
     // Transcripts
     getTranscript: (recordingId: number) =>

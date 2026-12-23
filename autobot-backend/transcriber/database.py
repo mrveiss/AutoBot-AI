@@ -11,6 +11,7 @@ import aiosqlite
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.sqlite_connection import apply_sqlite_pragmas_async
+from transcriber.db_runs import RunStore
 from transcriber.db_schema import MIGRATIONS
 from transcriber.db_segments import SegmentStore
 from transcriber.db_speakers import SpeakerStore
@@ -23,10 +24,18 @@ logger = get_logger(__name__)
 _WRITABLE_RECORDING_FIELDS = frozenset(
     {"separation_status", "separation_reason", "expected_speakers", "failed_turns", "noise_turns"}
     | {"speech_model", "speech_model_revision", "speech_model_note"}
+    | {"run_requested_at"}
 )
 
 
-class Database(SpeakerStore, SegmentStore):
+#: A recording row, with whether its current version holds a transcript.
+_RECORDING_ROWS = (
+    "SELECT *, EXISTS(SELECT 1 FROM segments s WHERE s.recording_id=recordings.id "
+    "AND s.version=recordings.transcript_version) AS has_transcript FROM recordings"
+)
+
+
+class Database(RunStore, SpeakerStore, SegmentStore):
     def __init__(self, path: str) -> None:
         self._path = path
         self._conn: aiosqlite.Connection | None = None
@@ -142,13 +151,13 @@ class Database(SpeakerStore, SegmentStore):
         return cur.lastrowid
 
     async def get_recording(self, recording_id: int) -> dict | None:
-        cur = await self._db().execute("SELECT * FROM recordings WHERE id=?", (recording_id,))
+        cur = await self._db().execute(f"{_RECORDING_ROWS} WHERE id=?", (recording_id,))  # nosec B608 - constant
         row = await cur.fetchone()
         return dict(row) if row else None
 
     async def list_recordings(self, project_id: int, *, limit: int = 200, offset: int = 0) -> list[dict]:
         cur = await self._db().execute(
-            "SELECT * FROM recordings WHERE project_id=? ORDER BY uploaded_at DESC LIMIT ? OFFSET ?",
+            f"{_RECORDING_ROWS} WHERE project_id=? ORDER BY uploaded_at DESC LIMIT ? OFFSET ?",  # nosec B608
             (project_id, limit, offset),
         )
         return [dict(r) for r in await cur.fetchall()]

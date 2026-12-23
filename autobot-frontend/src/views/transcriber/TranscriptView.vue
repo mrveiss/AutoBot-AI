@@ -6,6 +6,8 @@ import { useRoute } from 'vue-router'
 import WaveformPlayer from '@/components/transcriber/WaveformPlayer.vue'
 import SegmentTable from '@/components/transcriber/SegmentTable.vue'
 import RecordingNotices from '@/components/transcriber/RecordingNotices.vue'
+import TranscriptVersions from '@/components/transcriber/TranscriptVersions.vue'
+import { useI18n } from 'vue-i18n'
 import {
   useTranscriberApi,
   type Recording,
@@ -19,6 +21,7 @@ const logger = createLogger('TranscriptView')
 
 const route = useRoute()
 const api = useTranscriberApi()
+const { t } = useI18n()
 const store = useTranscriberStore()
 
 const recordingId = computed(() => Number(route.params.recordingId))
@@ -46,8 +49,8 @@ async function load() {
   error.value = null
   try {
     recording.value = await api.getRecording(recordingId.value)
-    // Segments only exist once transcription has completed.
-    if (recording.value.status === 'complete') {
+    // A failed re-run still has the earlier transcript (#23666).
+    if (recording.value.status === 'complete' || recording.value.has_transcript) {
       const transcript = await api.getTranscript(recordingId.value)
       store.setTranscript(transcript)
       segments.value = transcript.segments
@@ -93,11 +96,13 @@ onMounted(load)
       <p>Transcription in progress… this view will populate once processing completes.</p>
     </div>
 
-    <div v-else-if="isFailed" class="transcript-state transcript-error">
+    <div v-else-if="isFailed && !recording?.has_transcript" class="transcript-state transcript-error">
       <p>Transcription failed{{ recording?.failure_reason ? `: ${recording.failure_reason}` : '.' }}</p>
     </div>
 
-    <template v-else-if="isComplete">
+    <template v-else-if="isComplete || recording?.has_transcript">
+      <p v-if="isFailed" class="transcript-error" role="alert">{{ t('transcriber.rerun.lastRunFailed') }}</p>
+      <TranscriptVersions :recording-id="recordingId" @restored="load" />
       <RecordingNotices v-if="recording" :recording="recording" />
       <WaveformPlayer
         ref="player"

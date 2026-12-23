@@ -39,12 +39,15 @@ class Draft:
         return sorted(heard) or [SINGLE_SPEAKER_LABEL]
 
 
-async def store_draft(db: Database, recording_id: int, draft: Draft, language: str | None) -> int:
-    """Write speakers and segments; return the speaker count."""
+async def store_draft(db: Database, recording_id: int, draft: Draft, language: str | None) -> tuple[int, int]:
+    """Write speakers and segments as a new, not yet visible version; return ``(version, speaker count)``."""
+    version = await db.next_version(recording_id)
     speaker_ids: dict[str, int] = {}
     for label in draft.labels():
         spoken = draft.speaker_languages.get(label) or language
-        speaker_ids[label] = await db.create_speaker(recording_id, label=label, display_name=label, language=spoken)
+        speaker_ids[label] = await db.create_speaker(
+            recording_id, label=label, display_name=label, language=spoken, version=version
+        )
     for seg in draft.segments:
         await db.create_segment(
             recording_id,
@@ -54,5 +57,6 @@ async def store_draft(db: Database, recording_id: int, draft: Draft, language: s
             text=seg.text,
             is_overlap=seg.is_overlap,
             words=seg.words,
+            version=version,
         )
-    return len(speaker_ids)
+    return version, len(speaker_ids)

@@ -5,6 +5,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { h } from 'vue'
+import { createI18n } from 'vue-i18n'
+import en from '@/i18n/locales/en.json'
 import { createPinia, setActivePinia } from 'pinia'
 import TranscriptView from '@/views/transcriber/TranscriptView.vue'
 
@@ -53,7 +55,7 @@ const SegmentTableStub = {
 function mountView() {
   return mount(TranscriptView, {
     global: {
-      plugins: [createPinia()],
+      plugins: [createPinia(), createI18n({ legacy: false, locale: 'en', messages: { en } })],
       stubs: {
         WaveformPlayer: WaveformPlayerStub,
         SegmentTable: SegmentTableStub,

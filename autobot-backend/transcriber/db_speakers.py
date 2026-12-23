@@ -6,6 +6,8 @@
 
 import aiosqlite
 
+from transcriber.db_runs import CURRENT_VERSION
+
 
 class SpeakerStore:
     """Mixin of :class:`transcriber.database.Database`, which owns the connection."""
@@ -15,18 +17,22 @@ class SpeakerStore:
 
     # ── Speakers ──────────────────────────────────────────────────────────────
 
-    async def create_speaker(self, recording_id: int, label: str, display_name: str, language: str | None) -> int:
+    async def create_speaker(
+        self, recording_id: int, label: str, display_name: str, language: str | None, version: int | None = None
+    ) -> int:
         cur = await self._db().execute(
-            "INSERT INTO speakers (recording_id, label, display_name, language) VALUES (?,?,?,?)",
-            (recording_id, label, display_name, language),
+            f"INSERT INTO speakers (recording_id, label, display_name, language, version) "  # nosec B608 - constant
+            f"VALUES (?,?,?,?,COALESCE(?,{CURRENT_VERSION}))",
+            (recording_id, label, display_name, language, version, recording_id),
         )
         await self._db().commit()
         return cur.lastrowid
 
     async def list_speakers(self, recording_id: int, *, limit: int | None = None, offset: int = 0) -> list[dict]:
         cur = await self._db().execute(
-            "SELECT * FROM speakers WHERE recording_id=? ORDER BY id LIMIT ? OFFSET ?",
-            (recording_id, -1 if limit is None else limit, offset),
+            f"SELECT * FROM speakers WHERE recording_id=? AND version={CURRENT_VERSION} "  # nosec B608 - constant
+            "ORDER BY id LIMIT ? OFFSET ?",
+            (recording_id, recording_id, -1 if limit is None else limit, offset),
         )
         return [dict(r) for r in await cur.fetchall()]
 

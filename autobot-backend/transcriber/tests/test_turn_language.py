@@ -79,11 +79,7 @@ def _registry(*codes, external=None):
 async def _draft(registry, wav, turns, ear, language=None):
     separation = SeparationResult("ran", turns=[SpeakerSegment(*t) for t in turns])
     route = TurnLanguageRoute(wav, language or AUTO_LANGUAGE, language, ear)
-
-    async def beat():
-        return None
-
-    return await draft_per_turn(registry, wav, separation, route, beat)
+    return await draft_per_turn(registry, wav, separation, route)
 
 
 @pytest.mark.asyncio

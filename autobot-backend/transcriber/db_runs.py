@@ -1,0 +1,146 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Runs and transcript versions (#23666).
+
+A run writes a new version beside the old one and moves the recording's pointer to it only when it has
+finished, so a failed run changes nothing a user can see and no earlier transcript or note is deleted.
+Every state change is one conditional UPDATE, so two requests or two workers cannot both win.
+"""
+
+import aiosqlite
+
+CURRENT_VERSION = "(SELECT transcript_version FROM recordings WHERE id=?)"
+
+_EDITED_SQL = "SELECT COUNT(*) FROM segments WHERE recording_id=? AND is_edited=1 AND version="  # nosec B608
+_NOTES_SQL = "SELECT COUNT(*) FROM notes n JOIN segments s ON s.id=n.segment_id WHERE n.recording_id=? "  # nosec B608
+_RENAMED_SQL = "SELECT COUNT(*) FROM speakers WHERE recording_id=? AND display_name<>label AND version="  # nosec B608
+_CORRECTION_COUNTS = (
+    ("edited_segments", _EDITED_SQL + CURRENT_VERSION),
+    ("notes", _NOTES_SQL + "AND s.version=" + CURRENT_VERSION),
+    ("renamed_speakers", _RENAMED_SQL + CURRENT_VERSION),
+)
+
+
+class RunStore:
+    """Mixin of :class:`transcriber.database.Database`, which owns the connection."""
+
+    def _db(self) -> aiosqlite.Connection:
+        raise NotImplementedError
+
+    async def _change(self, sql: str, params: tuple) -> bool:
+        cur = await self._db().execute(sql, params)
+        await self._db().commit()
+        return cur.rowcount == 1
+
+    async def queue_run(
+        self,
+        recording_id: int,
+        *,
+        now: float,
+        stale_after: float,
+        stuck_after: float,
+        expected_speakers: int | None,
+        language: str | None,
+    ) -> bool:
+        """Claim a finished, failed or abandoned recording for a new run; False if one is under way."""
+        return await self._change(
+            """UPDATE recordings SET status='pending', run_requested_at=?, heartbeat_at=NULL,
+                   failure_stage=NULL, failure_reason=NULL, expected_speakers=?, requested_language=?
+               WHERE id=? AND (status IN ('complete','error')
+                   OR (status='pending' AND (run_requested_at IS NULL OR run_requested_at<?))
+                   OR (status='processing' AND (heartbeat_at IS NULL OR heartbeat_at<?)))""",
+            (now, expected_speakers, language, recording_id, now - stuck_after, now - stale_after),
+        )
+
+    async def claim_run(self, recording_id: int, now: float) -> int | None:
+        """A worker takes a pending recording; returns its run id, or None if it was not pending."""
+        claimed = await self._change(
+            "UPDATE recordings SET status='processing', heartbeat_at=?, run_id=run_id+1 "
+            "WHERE id=? AND status='pending'",
+            (now, recording_id),
+        )
+        if not claimed:
+            return None
+        cur = await self._db().execute("SELECT run_id FROM recordings WHERE id=?", (recording_id,))
+        return (await cur.fetchone())[0]
+
+    async def heartbeat(self, recording_id: int, run_id: int, now: float) -> None:
+        await self._change("UPDATE recordings SET heartbeat_at=? WHERE id=? AND run_id=?", (now, recording_id, run_id))
+
+    async def next_version(self, recording_id: int) -> int:
+        """The first version number no row of this recording uses."""
+        cur = await self._db().execute(
+            "SELECT MAX(version) FROM (SELECT version FROM segments WHERE recording_id=? "
+            "UNION ALL SELECT version FROM speakers WHERE recording_id=?)",
+            (recording_id, recording_id),
+        )
+        used = (await cur.fetchone())[0]
+        return (used or 0) + 1
+
+    async def keep_current_version(self, recording_id: int) -> None:
+        """List the current transcript as a version, so it can be returned to."""
+        await self._db().execute(
+            "INSERT OR IGNORE INTO transcript_versions (recording_id, version, engine_used) "
+            "SELECT id, transcript_version, engine_used FROM recordings WHERE id=? AND EXISTS "
+            "(SELECT 1 FROM segments s WHERE s.recording_id=recordings.id AND s.version=transcript_version)",
+            (recording_id,),
+        )
+        await self._db().commit()
+
+    async def publish_run(self, recording_id: int, run_id: int, version: int, done: dict) -> bool:
+        """Show *version* and mark the run complete, unless a later run has taken the recording."""
+        published = await self._change(
+            """UPDATE recordings SET status='complete', transcript_version=?, language_detected=?,
+                   speaker_count=?, process_seconds=?, engine_used=?, failure_stage=NULL, failure_reason=NULL
+               WHERE id=? AND run_id=?""",
+            (
+                version,
+                done["language"],
+                done["speaker_count"],
+                done["process_seconds"],
+                done["engine"],
+                recording_id,
+                run_id,
+            ),
+        )
+        if published:
+            await self.keep_current_version(recording_id)
+        return published
+
+    async def fail_run(
+        self, recording_id: int, run_id: int, stage: str, reason: str, process_seconds: float | None
+    ) -> None:
+        await self._change(
+            "UPDATE recordings SET status='error', failure_stage=?, failure_reason=?, process_seconds=? "
+            "WHERE id=? AND run_id=?",
+            (stage, reason, process_seconds, recording_id, run_id),
+        )
+
+    async def list_versions(self, recording_id: int) -> list[dict]:
+        cur = await self._db().execute(
+            "SELECT v.version, v.created_at, v.engine_used, v.version=r.transcript_version AS is_current "
+            "FROM transcript_versions v JOIN recordings r ON r.id=v.recording_id "
+            "WHERE v.recording_id=? ORDER BY v.version DESC",
+            (recording_id,),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+    async def restore_version(self, recording_id: int, version: int) -> bool:
+        """Show an earlier version again; False if unknown or a run is under way."""
+        return await self._change(
+            "UPDATE recordings SET transcript_version=?, status='complete', failure_stage=NULL, "
+            "failure_reason=NULL, speaker_count=(SELECT COUNT(*) FROM speakers WHERE recording_id=? AND version=?) "
+            "WHERE id=? AND status IN ('complete','error') AND EXISTS "
+            "(SELECT 1 FROM transcript_versions WHERE recording_id=? AND version=?)",
+            (version, recording_id, version, recording_id, recording_id, version),
+        )
+
+    async def corrections(self, recording_id: int) -> dict[str, int]:
+        """What the user has added to the current transcript by hand."""
+        counts = {}
+        for name, sql in _CORRECTION_COUNTS:
+            cur = await self._db().execute(sql, (recording_id, recording_id))
+            counts[name] = (await cur.fetchone())[0]
+        return counts

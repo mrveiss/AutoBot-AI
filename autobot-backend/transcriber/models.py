@@ -68,6 +68,22 @@ class RecordingOut(BaseModel):
     speech_model: str | None = None
     speech_model_revision: str | None = None
     speech_model_note: str | None = None
+    has_transcript: bool = False
+
+
+class RerunRequest(BaseModel):
+    """Options for running a recording again (#23666)."""
+
+    expected_speakers: int | None = Field(default=None, ge=1, le=50)
+    language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}$")
+    confirm: bool = False  # required when the current transcript holds corrections or notes
+
+
+class TranscriptVersionOut(BaseModel):
+    version: int
+    created_at: datetime
+    engine_used: str | None
+    is_current: bool
 
 
 class SpeakerOut(BaseModel):

@@ -7,6 +7,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { getEnvPositiveInt } from '@autobot/ui'
 import UploadModal from '@/components/transcriber/UploadModal.vue'
 import ProcessingProgress from '@/components/transcriber/ProcessingProgress.vue'
+import RerunDialog from '@/components/transcriber/RerunDialog.vue'
+import { useI18n } from 'vue-i18n'
 import {
   useTranscriberApi,
   type Project,
@@ -37,6 +39,8 @@ const recordings = ref<Recording[]>([])
 const loading = ref(true)
 const error = ref<string | null>(null)
 const uploadOpen = ref(false)
+const rerunTarget = ref<Recording | null>(null)
+const { t } = useI18n()
 
 async function loadRecordings() {
   const list = await api.listRecordings(projectId.value)
@@ -62,6 +66,11 @@ async function load() {
 function onUploaded(recording: Recording) {
   // Surface the new recording immediately; polling (or ProcessingProgress) drives it to done.
   recordings.value = [recording, ...recordings.value]
+  store.setRecordings(recordings.value)
+}
+
+function onQueued(recording: Recording) {
+  recordings.value = recordings.value.map((r) => (r.id === recording.id ? recording : r))
   store.setRecordings(recordings.value)
 }
 
@@ -201,7 +210,11 @@ onMounted(load)
             v-else-if="recording.status === 'error'"
             class="recording-failure"
           >
-            {{ recording.failure_reason || 'Transcription failed.' }}
+            {{
+              recording.failure_stage === 'QueueUnavailable'
+                ? t('transcriber.rerun.queueUnavailable')
+                : recording.failure_reason || 'Transcription failed.'
+            }}
           </span>
         </div>
 
@@ -209,10 +222,18 @@ onMounted(load)
           <button
             type="button"
             class="btn btn-sm"
-            :disabled="recording.status !== 'complete'"
+            :disabled="recording.status !== 'complete' && !recording.has_transcript"
             @click="openTranscript(recording)"
           >
             View transcript
+          </button>
+          <button
+            v-if="recording.status !== 'processing'"
+            type="button"
+            class="btn btn-sm rerun-button"
+            @click="rerunTarget = recording"
+          >
+            {{ t('transcriber.rerun.action') }}
           </button>
           <button
             type="button"
@@ -225,6 +246,8 @@ onMounted(load)
         </div>
       </li>
     </ul>
+
+    <RerunDialog :recording="rerunTarget" @close="rerunTarget = null" @queued="onQueued" />
 
     <UploadModal
       v-if="project"

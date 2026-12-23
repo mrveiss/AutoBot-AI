@@ -38,6 +38,7 @@ from security.upload_filename_policy import require_safe_upload
 from transcriber.database import Database
 from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_transcriber_db_from_request
 from transcriber.models import MAX_EXPECTED_SPEAKERS, RecordingOut, RecordingStatus
+from transcriber.queueing import enqueue_transcription
 from transcriber.upload_security import MAX_FILE_SIZE
 
 logger = get_logger(__name__)
@@ -122,19 +123,8 @@ async def upload_recording(
         file.filename,
     )
 
-    # GH#10128 F5: enqueue transcription pipeline via Celery.
-    # Guard against broker unavailability — a broken broker must not 500 the upload.
-    try:
-        from tasks.transcriber_tasks import transcribe_recording
-
-        transcribe_recording.delay(rid)
-        logger.info("Transcription task enqueued for recording_id=%s", rid)
-    except Exception as _enqueue_err:
-        logger.warning(
-            "Failed to enqueue transcription task for recording_id=%s (broker unavailable?): %s",
-            rid,
-            _enqueue_err,
-        )
+    # GH#10128 F5: a broken broker must not 500 the upload; the recording shows it instead (#23666).
+    await enqueue_transcription(db, rid)
 
     rec = await db.get_recording(rid)
     return RecordingOut(**rec)

@@ -70,16 +70,12 @@ def _separated(*turns):
     return SeparationResult("ran", turns=[SpeakerSegment(*t) for t in turns])
 
 
-async def _beat():
-    return None
-
-
 @pytest.mark.asyncio
 async def test_a_change_of_speaker_splits_the_text_between_both_speakers(tmp_path):
     registry = SpeechProviderRegistry()
     registry.register("en", _provider("local", side_effect=[_said("good morning"), _said("thank you")]))
     separation = _separated(("A", 0.0, 2.0), ("B", 2.0, 4.0))
-    draft = await draft_per_turn(registry, _tone(tmp_path / "a.wav", 4), separation, RecordingRoute("en", "en"), _beat)
+    draft = await draft_per_turn(registry, _tone(tmp_path / "a.wav", 4), separation, RecordingRoute("en", "en"))
     assert [(s.label, s.text, s.start_time) for s in draft.segments] == [
         ("A", "good morning", 0.0),
         ("B", "thank you", 2.0),
@@ -91,7 +87,7 @@ async def test_a_failed_turn_is_counted_and_the_rest_are_kept(tmp_path):
     registry = SpeechProviderRegistry()
     registry.register("en", _provider("local", side_effect=[RuntimeError("boom"), _said("still here")]))
     separation = _separated(("A", 0.0, 2.0), ("B", 2.0, 4.0))
-    draft = await draft_per_turn(registry, _tone(tmp_path / "a.wav", 4), separation, RecordingRoute("en", "en"), _beat)
+    draft = await draft_per_turn(registry, _tone(tmp_path / "a.wav", 4), separation, RecordingRoute("en", "en"))
     assert draft.failed_turns == 1
     assert [s.text for s in draft.segments] == ["still here"]
 
@@ -112,7 +108,7 @@ async def test_one_recording_reaches_at_most_one_external_provider(tmp_path):
         async def transcribe(self, reg, path, turn, session):
             return await reg.transcribe_with_fallback(path, "en" if turn.start_time < 2 else "xx", session)
 
-    draft = await draft_per_turn(registry, _tone(tmp_path / "a.wav", 4), separation, Route("en", "en"), _beat)
+    draft = await draft_per_turn(registry, _tone(tmp_path / "a.wav", 4), separation, Route("en", "en"))
     second.transcribe.assert_not_called()
     assert [s.text for s in draft.segments] == ["one", "here"]
 
@@ -122,7 +118,7 @@ async def test_overlapping_speech_is_marked(tmp_path):
     registry = SpeechProviderRegistry()
     registry.register("en", _provider("local", return_value=_said("words")))
     separation = _separated(("A", 0.0, 3.0), ("B", 2.0, 4.0))
-    draft = await draft_per_turn(registry, _tone(tmp_path / "a.wav", 4), separation, RecordingRoute("en", "en"), _beat)
+    draft = await draft_per_turn(registry, _tone(tmp_path / "a.wav", 4), separation, RecordingRoute("en", "en"))
     assert [s.is_overlap for s in draft.segments] == [True, True]
 
 

@@ -112,3 +112,24 @@ ALTER TABLE recordings ADD COLUMN speech_model_note TEXT;
 """,
     )
 )
+MIGRATIONS.append(
+    (
+        6,
+        """
+ALTER TABLE recordings ADD COLUMN transcript_version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE recordings ADD COLUMN run_id INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE recordings ADD COLUMN run_requested_at REAL;
+ALTER TABLE recordings ADD COLUMN heartbeat_at REAL;
+ALTER TABLE recordings ADD COLUMN requested_language TEXT;
+ALTER TABLE speakers ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE segments ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE IF NOT EXISTS transcript_versions (
+    recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    engine_used TEXT,
+    PRIMARY KEY (recording_id, version)
+);
+""",
+    )
+)

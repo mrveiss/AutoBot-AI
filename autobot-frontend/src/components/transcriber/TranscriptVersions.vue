@@ -1,0 +1,61 @@
+<!-- AutoBot - AI-Powered Automation Platform -->
+<!-- Copyright (c) 2026 mrveiss -->
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useTranscriberApi, type TranscriptVersion } from '@/composables/transcriber/useTranscriberApi'
+import { createLogger } from '@/utils/debugUtils'
+
+const props = defineProps<{ recordingId: number }>()
+const emit = defineEmits<{ (e: 'restored'): void }>()
+
+const { t } = useI18n()
+const api = useTranscriberApi()
+const logger = createLogger('TranscriptVersions')
+const versions = ref<TranscriptVersion[]>([])
+
+async function load() {
+  try {
+    versions.value = (await api.listVersions(props.recordingId)) ?? []
+  } catch (err) {
+    logger.warn('Failed to list transcript versions', err)
+  }
+}
+
+async function restore(version: number) {
+  try {
+    await api.restoreVersion(props.recordingId, version)
+    emit('restored')
+    await load()
+  } catch (err) {
+    logger.error('Failed to restore a transcript version', err)
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <details v-if="versions.length > 1" class="transcript-versions">
+    <summary>{{ t('transcriber.versions.title') }}</summary>
+    <ul>
+      <li v-for="item in versions" :key="item.version">
+        <span>{{ t('transcriber.versions.item', { version: item.version }) }}</span>
+        <span v-if="item.engine_used">{{ item.engine_used }}</span>
+        <span v-if="item.is_current">{{ t('transcriber.versions.current') }}</span>
+        <button v-else type="button" class="btn btn-sm" @click="restore(item.version)">
+          {{ t('transcriber.versions.restore') }}
+        </button>
+      </li>
+    </ul>
+  </details>
+</template>
+
+<style scoped>
+.transcript-versions li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+}
+</style>

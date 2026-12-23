@@ -72,62 +72,45 @@ class TranscriberOrchestrator:
         return routing, recorded
 
     async def process_recording(self, recording_id: int) -> dict:
-        """Process a recording through the full pipeline.
+        """Run a pending recording through the pipeline and publish the result as a new version.
 
-        Pipeline stages:
-        1. Validate + guard status
-        2. Extract and normalize audio (FFmpeg)
-        3. Detect language
-        4. Speaker diarization (Pyannote, or single-speaker fallback)
-        5. Transcribe audio
-        6. Merge transcription segments with speakers by time-overlap
-        7. Persist speakers + segments to database
+        Extract audio, decide the language, separate speakers, transcribe, then store. Nothing the user
+        can see changes until the whole run has succeeded (#23666).
         """
         if self.db is None:
             self.db = await get_transcriber_db()
-
         recording = await self.db.get_recording(recording_id)
         if recording is None:
             raise ValueError(f"Recording {recording_id} not found")
-
+        refusal = f"Recording {recording_id} is not pending (current: {recording['status']})"
         if recording["status"] != RecordingStatus.PENDING.value:
-            raise ValueError(f"Recording {recording_id} is not pending (current: {recording['status']})")
-
+            raise ValueError(refusal)
         _validate_file_path(recording["filepath"])
-
-        await self.db.update_recording_status(recording_id, RecordingStatus.PROCESSING.value)
-
-        start_ts = time.monotonic()
-        tmp_wav_path: Optional[str] = None
+        run_id = await self.db.claim_run(recording_id, time.time())
+        if run_id is None:  # another worker claimed it between the read and the claim
+            raise ValueError(refusal)
+        beat = asyncio.create_task(self._heartbeats(recording_id, run_id))
         try:
-            tmp_wav_path = await self._extract_audio(recording_id, recording["filepath"])
-            duration = await self.ffmpeg_service.get_audio_duration(tmp_wav_path)
+            return await self._run(recording, run_id)
+        finally:
+            beat.cancel()
+
+    async def _heartbeats(self, recording_id: int, run_id: int) -> None:
+        while True:
+            await asyncio.sleep(env("AUTOBOT_TRANSCRIBER_HEARTBEAT_SECONDS"))
+            await self.db.heartbeat(recording_id, run_id, time.time())
+
+    async def _run(self, recording: dict, run_id: int) -> dict:
+        recording_id, start_ts, wav_path = recording["id"], time.monotonic(), None
+        try:
+            wav_path = await self._extract_audio(recording_id, recording["filepath"])
+            duration = await self.ffmpeg_service.get_audio_duration(wav_path)
             await self.db.update_recording_duration(recording_id, duration)
             logger.info("Recording %d: audio duration=%.2fs", recording_id, duration)
-
-            routing, language = await self._route_language(recording_id, tmp_wav_path, recording["filename"])
-
+            routing, language = await self._language_for(recording, wav_path)
             with tracking_models() as models:
-                draft = await self._build_draft(recording, tmp_wav_path, routing, language)
-            await self._record_model(recording_id, models)
-            speaker_count = await self._save(recording_id, draft, language)
-            process_seconds = time.monotonic() - start_ts
-            engine_name = draft.engine
-            await self.db.update_recording_status(
-                recording_id,
-                RecordingStatus.COMPLETE.value,
-                language_detected=language,
-                speaker_count=speaker_count,
-                process_seconds=process_seconds,
-                engine_used=engine_name,
-            )
-            logger.info(
-                "Recording %d complete: speakers=%d segments=%d engine=%s",
-                recording_id,
-                speaker_count,
-                len(draft.segments),
-                engine_name,
-            )
+                draft = await self._build_draft(recording, wav_path, routing, language)
+            await self._publish(recording_id, run_id, draft, models, language, start_ts)
             return {
                 "recording_id": recording_id,
                 "status": RecordingStatus.COMPLETE.value,
@@ -135,22 +118,49 @@ class TranscriberOrchestrator:
                 "language": language,
                 "duration": duration,
             }
-
         except Exception as exc:
-            process_seconds = time.monotonic() - start_ts
             failure_stage = type(exc).__name__
             logger.error("Recording %d failed at %s", recording_id, failure_stage)
-            await self.db.update_recording_status(
-                recording_id,
-                RecordingStatus.ERROR.value,
-                process_seconds=process_seconds,
-                failure_stage=failure_stage,
-                failure_reason=_failure_reason(exc),
+            await self.db.fail_run(
+                recording_id, run_id, failure_stage, _failure_reason(exc), time.monotonic() - start_ts
             )
             raise
         finally:
-            if tmp_wav_path:
-                Path(tmp_wav_path).unlink(missing_ok=True)
+            if wav_path:
+                Path(wav_path).unlink(missing_ok=True)
+
+    async def _language_for(self, recording: dict, wav_path: str) -> tuple[str, str | None]:
+        """The language the user named for this run, else the one heard in the audio."""
+        requested = recording.get("requested_language")
+        if not requested:
+            return await self._route_language(recording["id"], wav_path, recording["filename"])
+        routing = requested if self.provider_registry.get_all_providers(requested) else AUTO_LANGUAGE
+        return routing, requested
+
+    async def _publish(
+        self, recording_id: int, run_id: int, draft: Draft, models: list, language: str | None, start_ts: float
+    ) -> None:
+        """Store the draft as a new version, then point the recording at it in one update."""
+        await self.db.keep_current_version(recording_id)
+        version, speaker_count = await store_draft(self.db, recording_id, draft, language)
+        done = {
+            "language": language,
+            "speaker_count": speaker_count,
+            "process_seconds": time.monotonic() - start_ts,
+            "engine": draft.engine,
+        }
+        await self._record_model(recording_id, models)
+        await self._record_outcome(recording_id, draft)
+        if not await self.db.publish_run(recording_id, run_id, version, done):
+            logger.warning("Recording %d: run %d was superseded; its result is not shown", recording_id, run_id)
+            return
+        logger.info(
+            "Recording %d complete: speakers=%d segments=%d engine=%s",
+            recording_id,
+            speaker_count,
+            len(draft.segments),
+            draft.engine,
+        )
 
     # ── private helpers ───────────────────────────────────────────────────────
 
@@ -183,7 +193,7 @@ class TranscriberOrchestrator:
         separation = await self._diarize(wav_path, expected)
         if env("AUTOBOT_TRANSCRIBER_SEGMENTATION") != "whole_file" and separation.turns:
             route = self._turn_route(recording, wav_path, routing, language)
-            return await draft_per_turn(self.provider_registry, wav_path, separation, route, _no_heartbeat)
+            return await draft_per_turn(self.provider_registry, wav_path, separation, route)
         return await self._whole_file_draft(wav_path, routing, expected, separation)
 
     def _turn_route(self, recording: dict, wav_path: str, routing: str, language: str | None):
@@ -211,7 +221,7 @@ class TranscriberOrchestrator:
             speech_model_note=choice.note if choice else None,
         )
 
-    async def _save(self, recording_id: int, draft: Draft, language: str | None) -> int:
+    async def _record_outcome(self, recording_id: int, draft: Draft) -> None:
         await self.db.update_recording_fields(
             recording_id,
             separation_status=draft.separation.status,
@@ -219,11 +229,6 @@ class TranscriberOrchestrator:
             failed_turns=draft.failed_turns,
             noise_turns=draft.noise_turns,
         )
-        return await store_draft(self.db, recording_id, draft, language)
-
-
-async def _no_heartbeat() -> None:
-    return None
 
 
 def _failure_reason(exc: Exception) -> str:

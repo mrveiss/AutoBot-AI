@@ -8,6 +8,8 @@ import json
 
 import aiosqlite
 
+from transcriber.db_runs import CURRENT_VERSION
+
 
 def _segment(row: aiosqlite.Row) -> dict:
     """A segment row with its stored word times decoded; absent stays ``None``."""
@@ -33,11 +35,12 @@ class SegmentStore:
         text: str,
         is_overlap: bool = False,
         words: list[dict] | None = None,
+        version: int | None = None,
     ) -> int:
         cur = await self._db().execute(
             """INSERT INTO segments
-               (recording_id, speaker_id, start_time, end_time, text, original_text, is_overlap, words)
-               VALUES (?,?,?,?,?,?,?,?)""",
+               (recording_id, speaker_id, start_time, end_time, text, original_text, is_overlap, words, version)
+               VALUES (?,?,?,?,?,?,?,?,COALESCE(?,(SELECT transcript_version FROM recordings WHERE id=?)))""",
             (
                 recording_id,
                 speaker_id,
@@ -47,6 +50,8 @@ class SegmentStore:
                 text,
                 int(is_overlap),
                 json.dumps(words) if words else None,
+                version,
+                recording_id,
             ),
         )
         await self._db().commit()
@@ -54,8 +59,9 @@ class SegmentStore:
 
     async def list_segments(self, recording_id: int, *, limit: int | None = None, offset: int = 0) -> list[dict]:
         cur = await self._db().execute(
-            "SELECT * FROM segments WHERE recording_id=? ORDER BY start_time LIMIT ? OFFSET ?",
-            (recording_id, -1 if limit is None else limit, offset),
+            f"SELECT * FROM segments WHERE recording_id=? AND version={CURRENT_VERSION} "  # nosec B608 - constant
+            "ORDER BY start_time, id LIMIT ? OFFSET ?",
+            (recording_id, recording_id, -1 if limit is None else limit, offset),
         )
         return [_segment(r) for r in await cur.fetchall()]
 
@@ -87,8 +93,9 @@ class SegmentStore:
 
     async def list_notes(self, recording_id: int, *, limit: int | None = None, offset: int = 0) -> list[dict]:
         cur = await self._db().execute(
-            "SELECT * FROM notes WHERE recording_id=? ORDER BY created_at LIMIT ? OFFSET ?",
-            (recording_id, -1 if limit is None else limit, offset),
+            f"SELECT n.* FROM notes n JOIN segments s ON s.id=n.segment_id WHERE n.recording_id=? "  # nosec B608
+            f"AND s.version={CURRENT_VERSION} ORDER BY n.created_at LIMIT ? OFFSET ?",
+            (recording_id, recording_id, -1 if limit is None else limit, offset),
         )
         return [dict(r) for r in await cur.fetchall()]
 

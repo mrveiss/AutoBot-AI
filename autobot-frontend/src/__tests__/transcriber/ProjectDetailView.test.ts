@@ -5,6 +5,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { h } from 'vue'
+import { createI18n } from 'vue-i18n'
+import en from '@/i18n/locales/en.json'
 import { createPinia, setActivePinia } from 'pinia'
 import ProjectDetailView from '@/views/transcriber/ProjectDetailView.vue'
 
@@ -65,7 +67,7 @@ function recording(id: number, status: string, extra: Record<string, unknown> = 
 function mountView() {
   return mount(ProjectDetailView, {
     global: {
-      plugins: [createPinia()],
+      plugins: [createPinia(), createI18n({ legacy: false, locale: 'en', messages: { en } })],
       stubs: { UploadModal: UploadModalStub, ProcessingProgress: ProcessingProgressStub },
     },
   })
