@@ -110,7 +110,7 @@ Both outputs are `ubuntu-latest` on an untrusted run. A summary gate only queues
 
 The python-suite shards route one by one. The `route` step emits `shard_routes`, which python-shard's matrix attaches through `include`.
 
-- **Pool:** shards 1 to `HEAVY_RUNNER_CAPACITY` (a repository variable; 2 = what a host's memory holds at once) of a trusted run.
+- **Pool:** shards 1 to `HEAVY_RUNNER_CAPACITY` of a trusted run. This repository variable (4 on 2026-12-23) caps how many of one run's python shards go to the pool as a whole, not per host and not across runs; the online `autobot-heavy` count caps it too. A host's memory is bounded separately, by the shard lease ([below](#per-host-memory-pool-and-shard-lease-23210)).
 - **Hosted:** every later shard runs on GitHub-hosted runners in parallel, so a stack's shards no longer serialise behind each other.
 - **A hosted shard:** maps Redis on the fixed port and passes `trusted: false`, so it never publishes the host venv cache.
 - **Unset or non-numeric:** every shard of a trusted run stays on the pool.
