@@ -17,12 +17,12 @@ import secrets
 import uuid
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.ssot_constants import TTL_10_MINUTES
 from autobot_shared.user_management import sso_account_policy as account_policy
-from autobot_shared.user_management.email_normalization import normalize_email
+from autobot_shared.user_management.email_normalization import email_matches, normalize_email
 from user_management.models.role import Role
 from user_management.models.sso import SSOProvider, SSOProviderType, UserSSOLink
 from user_management.models.user import User
@@ -158,8 +158,8 @@ class SSOService(BaseService):
         }
         return templates.get(provider_type, {})
 
-    async def create_provider(self, data: SSOProviderCreate) -> SSOProvider:
-        """Create a new SSO provider with encrypted credential storage."""
+    async def create_provider(self, data: SSOProviderCreate, *, actor: str | None = None) -> SSOProvider:
+        """Create a new SSO provider with encrypted credential storage; *actor* is the signed-in administrator."""
         # Create provider with placeholder ID for secret key generation
         provider = SSOProvider(
             provider_type=data.provider_type,
@@ -177,7 +177,7 @@ class SSOService(BaseService):
 
         # Store sensitive secrets separately and sanitize config
         secrets_mgr = SSOSecretsManager(self.session)
-        provider.config = await secrets_mgr.store_secrets(provider.id, data.config)
+        provider.config = await secrets_mgr.store_secrets(provider.id, data.config, actor=actor)
         await self.session.flush()
 
         logger.info("Created SSO provider: %s (%s)", provider.name, provider.provider_type)
@@ -204,17 +204,17 @@ class SSOService(BaseService):
             raise SSOProviderNotFoundError(f"SSO provider {provider_id} not found")
         return provider
 
-    async def update_provider(self, provider_id: uuid.UUID, data: SSOProviderUpdate) -> SSOProvider:
-        """Update an existing SSO provider with secure credential handling."""
+    async def update_provider(
+        self, provider_id: uuid.UUID, data: SSOProviderUpdate, *, actor: str | None = None
+    ) -> SSOProvider:
+        """Update an existing SSO provider with secure credential handling; *actor* is the signed-in admin."""
         provider = await self.get_provider(provider_id)
         update_data = data.model_dump(exclude_unset=True)
 
         # Handle config updates specially to extract/update secrets
         if "config" in update_data:
             secrets_mgr = SSOSecretsManager(self.session)
-            # Update secrets and get sanitized config
-            sanitized_config = await secrets_mgr.store_secrets(provider_id, update_data["config"])
-            update_data["config"] = sanitized_config
+            update_data["config"] = await secrets_mgr.store_secrets(provider_id, update_data["config"], actor=actor)
 
         for field, value in update_data.items():
             setattr(provider, field, value)
@@ -222,13 +222,13 @@ class SSOService(BaseService):
         logger.info("Updated SSO provider: %s", provider_id)
         return provider
 
-    async def delete_provider(self, provider_id: uuid.UUID) -> None:
-        """Delete an SSO provider and its encrypted secrets."""
+    async def delete_provider(self, provider_id: uuid.UUID, *, actor: str | None = None) -> None:
+        """Delete an SSO provider and its secrets (*actor*: the admin). Gap: the vault commits in ``delete_secrets``
+        before this session does, so a failed provider commit leaves it without credentials (a two-phase delete)."""
         provider = await self.get_provider(provider_id)
 
-        # Delete associated secrets first
         secrets_mgr = SSOSecretsManager(self.session)
-        await secrets_mgr.delete_secrets(provider_id)
+        await secrets_mgr.delete_secrets(provider_id, actor=actor)
 
         await self.session.delete(provider)
         await self.session.flush()
@@ -639,8 +639,8 @@ class SSOService(BaseService):
         return result.scalar_one_or_none()
 
     async def _find_user_by_email(self, email: str) -> User | None:
-        """Find user by email, case and compatibility forms folded (#18395), so a variant links instead of cloning."""
-        query = select(User).where(func.lower(User.email) == normalize_email(email)).limit(2)
+        """Find a user by email across case, compatibility forms (#18395) and a legacy lower() row (#23040)."""
+        query = select(User).where(email_matches(User.email, email)).limit(2)
         rows = (await self.session.execute(query)).scalars().all()
         _refuse_if(account_policy.ambiguous_email_refusal(rows))  # never guess which duplicate to sign in to
         return next(iter(rows), None)

@@ -14,14 +14,14 @@ import secrets
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from autobot_shared import node_proxy
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.node_proxy import internal_api_key
-from autobot_shared.user_management.email_normalization import normalize_email
+from autobot_shared.user_management.email_normalization import email_matches
 from autobot_shared.user_management.schemas.user import refuse_reserved_username
 from autobot_shared.user_management.user_service_errors import DuplicateUserError, ReservedUsernameError
 from user_management.models import User
@@ -61,17 +61,18 @@ class SlmPerson:
     password_hash: str | None
 
 
-def require_internal_key(consequence: str) -> str:
-    """The internal API key, or raise ``FirstAdminLinkError`` (``internal_key_missing``) having sent nothing.
+def require_internal_headers(consequence: str) -> dict[str, str]:
+    """The internal-key header (``node_proxy.key_headers``), or raise ``FirstAdminLinkError`` (``internal_key_missing``)
+    having sent nothing.
 
     Never send an empty header: the SLM answers 403 and the failure is skipped unseen.
     """
-    key = internal_api_key()
-    if not key:
+    headers = node_proxy.key_headers()
+    if not headers:
         message = f"Person link: no internal API key is configured, so {consequence}"
         logger.error(message)
         raise FirstAdminLinkError(message, LINK_KEY_MISSING)
-    return key
+    return headers
 
 
 async def fetch_first_slm_admin() -> SlmPerson | None:
@@ -84,8 +85,8 @@ async def fetch_first_slm_admin() -> SlmPerson | None:
     session = await client._get_session()
     url = client._rest_url(_FIRST_ADMIN_PATH)
     await assert_egress_policy(url)
-    key = require_internal_key("the SLM's first admin cannot be read")
-    async with session.get(url, headers={"X-Internal-API-Key": key}, allow_redirects=False) as response:
+    headers = require_internal_headers("the SLM's first admin cannot be read")
+    async with session.get(url, headers=headers, allow_redirects=False) as response:
         if response.status == 403:
             message = "Person link: the SLM refused the internal API key (403); backend and SLM keys differ"
             logger.error(message)
@@ -110,7 +111,7 @@ async def _main_store_may_hold_them(session: AsyncSession, person: SlmPerson) ->
         or_(
             User.is_platform_admin.is_(True),
             User.username == person.username.lower(),
-            func.lower(User.email) == normalize_email(person.email),
+            email_matches(User.email, person.email),
         ),
     )
     return (await session.execute(query.limit(1))).first() is not None

@@ -8,15 +8,24 @@
 
 """Secure file upload handling for transcriber module."""
 
+import logging
 import os
 import uuid
 from pathlib import Path
 
+from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import SecurityConstants
 
 logger = get_logger(__name__)
+
+# The transcriber's store lives under the configured data dir (AUTOBOT_DATA_DIR), and its database file in it
+# (#23454, #23511). The old default was base_dir-relative, i.e. inside the code tree.
+TRANSCRIBER_DATA_SUBDIR = "transcriber"
+LEGACY_TRANSCRIBER_DATA_SUBDIR = "data/transcriber"
+TRANSCRIBER_DB_NAME = "transcriber.db"
 
 # Allowed audio file extensions — canonical set, shared with the route guard
 # and the ffmpeg processing guard so the three cannot drift (#13512).
@@ -31,8 +40,67 @@ class UploadSecurityError(Exception):
 
 
 def transcriber_data_dir() -> Path:
-    """The transcriber's data directory, absolute: ``create_recording`` rejects relative paths (#12310)."""
-    return Path(os.getenv("TRANSCRIBER_DATA_DIR", "data/transcriber")).resolve()
+    """The transcriber's data directory, absolute: ``create_recording`` rejects relative paths (#12310).
+
+    ``TRANSCRIBER_DATA_DIR`` (SSOT ``base_dir``-relative unless absolute), else ``transcriber`` under the
+    configured data dir, never the process's working directory or the code tree: the backend and Celery
+    must land on one directory, and a test run must not write into the checkout (#23454, #23511).
+    """
+    configured = os.getenv("TRANSCRIBER_DATA_DIR")
+    if configured:
+        return config.path.resolve(configured).resolve()
+    return (config.path.data_path / TRANSCRIBER_DATA_SUBDIR).resolve()
+
+
+def store_location_overridden() -> bool:
+    """True when an explicit setting pins where the store lives, so nothing moved under the default.
+
+    ``TRANSCRIBER_DATA_DIR``, ``AUTOBOT_TRANSCRIBER_DB_PATH`` and the upload-dir key each choose a location
+    themselves; a relocation proposal or a legacy-store warning about the DEFAULT would be wrong for them.
+    """
+    return bool(
+        os.getenv("TRANSCRIBER_DATA_DIR")
+        or (env("AUTOBOT_TRANSCRIBER_DB_PATH") or "").strip()
+        or (_configured_upload_dir() or "").strip()
+    )
+
+
+def _warn_if_legacy_store_unmoved() -> None:
+    """Name both paths, once per process, when the pre-#23511 store exists and the new one does not.
+
+    Nothing is moved or copied here: relocating stored data is only ever proposed to a human (#17038).
+    """
+    if store_location_overridden():
+        return
+    legacy = config.path.resolve(LEGACY_TRANSCRIBER_DATA_SUBDIR).resolve()
+    current = transcriber_data_dir()
+    if legacy != current and (legacy / TRANSCRIBER_DB_NAME).exists() and not current.exists():
+        log_once(
+            logger,
+            logging.WARNING,
+            "legacy-store-unmoved",
+            "Transcriber store found at the old location %s but not at the new one %s; "
+            "it is NOT moved automatically, relocation needs human approval (#23511, #17038)",
+            legacy,
+            current,
+        )
+
+
+def transcriber_db_path() -> Path:
+    """The transcriber's SQLite file: the one path the backend and the Celery pipeline both open (#23454).
+
+    ``AUTOBOT_TRANSCRIBER_DB_PATH`` (SSOT ``base_dir``-relative unless absolute), else ``transcriber.db``
+    in :func:`transcriber_data_dir`. Its directory is created here, so whichever process opens the file
+    first (the backend at startup, or Celery) never fails on a missing parent.
+    """
+    configured = (env("AUTOBOT_TRANSCRIBER_DB_PATH") or "").strip()
+    if configured:
+        path = config.path.resolve(configured).resolve()
+    else:
+        _warn_if_legacy_store_unmoved()
+        path = transcriber_data_dir() / TRANSCRIBER_DB_NAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def _configured_upload_dir() -> str:
@@ -48,8 +116,9 @@ def get_upload_base_dir() -> Path:
     Raises:
         RuntimeError: If upload directory cannot be created
     """
-    configured = _configured_upload_dir()
-    upload_path = Path(configured).resolve() if configured else transcriber_data_dir() / "uploads"
+    configured = (_configured_upload_dir() or "").strip()
+    # base_dir-relative like every SSOT path, never the working directory (#23454)
+    upload_path = config.path.resolve(configured).resolve() if configured else transcriber_data_dir() / "uploads"
 
     # Create directory if it doesn't exist
     try:

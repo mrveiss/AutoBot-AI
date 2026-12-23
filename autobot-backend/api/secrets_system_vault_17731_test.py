@@ -175,7 +175,8 @@ def test_a_non_uuid_caller_keeps_legacy_secrets_working(client_and_vault, monkey
     "handler, helper",
     [
         (secrets_module.create_secret, "_create_system_vault_secret"),
-        (secrets_module.update_secret, "rotate_system_vault_secret"),
+        (secrets_module._rotate_secret, "rotate_system_vault_secret"),
+        (secrets_module.update_secret, "_rotate_secret"),  # the update handler still reaches the rotate step
         (secrets_module.delete_secret, "delete_system_vault_secret"),
     ],
 )

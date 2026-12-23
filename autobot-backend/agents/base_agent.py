@@ -45,13 +45,15 @@ from agents.base_agent_types import (  # noqa: F401
     serialize_agent_request,
     serialize_agent_response,
 )
+from agents.declared_scope_check import malformed_scope_response
 
 # The exchanged data types live in `base_agent_types` (#15950): this module was
 # at its size ceiling, and they were the part of it that never referenced
 # `BaseAgent`. Re-exported here so the existing import sites keep working.
-from agents.declared_scope_check import malformed_scope_response
+from agents.request_user import request_user_id
 from agents.scope_enforcement import hold_scopes, refused_response
-from protocols.message_origin import acting_for, origin_of
+from protocols.agent_request_error import AgentRequestError
+from protocols.message_origin import ChainCycleError, acting_for, origin_of
 
 
 class BaseAgent(ABC):
@@ -283,7 +285,7 @@ class BaseAgent(ABC):
                     request.request_id,
                     _diary_entry,
                     topic="turn",
-                    user_id=(request.metadata or {}).get("user_id"),  # #16665: the entry is owned by the session's user
+                    user_id=request_user_id(request),  # #16665/#16968: the producer-stamped user, never metadata
                 )
             )
 
@@ -328,7 +330,7 @@ class BaseAgent(ABC):
                 except Exception as analytics_err:
                     logger.debug("Analytics failure record failed: %s", analytics_err)
 
-            logger.error("Agent %s error: %s", self.agent_type, e)
+            logger.exception("Agent %s error: %s", self.agent_type, e)
             return StandardizedAgentResponse(
                 request_id=request.request_id,
                 agent_type=self.agent_type,
@@ -474,7 +476,7 @@ class BaseAgent(ABC):
             )
 
     async def send_message_to_agent(self, recipient_id: str, message_data: Any, timeout: float = 30.0) -> Any | None:
-        """Send a message to another agent"""
+        """Send to another agent: None = no reply; raises ChainCycleError (#23254), AgentRequestError (#23270)."""
         if not self.communication_protocol:
             logger.error("Communication not initialized for agent %s", self.agent_id)
             return None
@@ -483,6 +485,8 @@ class BaseAgent(ABC):
             from protocols.agent_communication import send_agent_request
 
             return await send_agent_request(self.agent_id, recipient_id, message_data, timeout)
+        except (ChainCycleError, AgentRequestError):
+            raise  # #23254, #23270: a refused cycle or a failed peer is reported to the caller, not logged and lost
         except Exception as e:
             logger.error("Error sending message to %s: %s", recipient_id, e)
             return None

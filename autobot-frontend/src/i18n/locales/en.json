@@ -158,7 +158,27 @@
       "reasoningEffortAuto": "Auto",
       "reasoningEffortLow": "Low",
       "reasoningEffortMedium": "Medium",
-      "reasoningEffortHigh": "High"
+      "reasoningEffortHigh": "High",
+      "remoteApproval": {
+        "label": "Remote approvals (Slack)",
+        "description": "Also ask this chat's approvals in Slack. Only the Slack account behind the secret you choose can answer.",
+        "none": "No Slack target is set for this chat. Approvals are asked in the app, and in Slack only for the approvers set in the server settings, if any.",
+        "registered": "Slack target set. Approvals are posted to the server's Slack approvals channel, and only the Slack account behind the secret you chose can answer them.",
+        "revoked": "The remote target was removed because its secret changed or was deleted. Choose a secret to set it again.",
+        "unverified": "The remote target could not be confirmed just now. Approvals stay in the app until it can.",
+        "accountLabel": "Slack account",
+        "accountPlaceholder": "Choose a Slack account",
+        "save": "Save",
+        "clear": "Remove",
+        "errorUnusable": "This secret can't be used. Pick a Slack user token (xoxp-) from your own secrets.",
+        "errorUnavailable": "Slack is unreachable, try again.",
+        "slackAccountOption": "Slack account added {date} ({id})",
+        "slackAccountOptionUndated": "Slack account ({id})",
+        "accountsLoadFailed": "Your Slack accounts could not be loaded.",
+        "retry": "Retry",
+        "unknown": "This chat's Slack target could not be read, so whether one is set is unknown.",
+        "errorGeneric": "The remote approval setting could not be changed."
+      }
     },
     "editName": "Edit Name",
     "copyMessage": "Copy message",
@@ -174,6 +194,7 @@
       "copy": "Copy message",
       "delete": "Delete message",
       "saveAsDocument": "Save as document",
+      "toolOutputToggle": "Show tool output ({count} characters)",
       "tokens": "{count} tokens",
       "thinking": {
         "badge": "🧠 Extended thinking ({count} tokens)",
@@ -850,7 +871,9 @@
       "hintTapToSpeak": "Tap to speak",
       "realtimeWebrtc": "Realtime WebRTC",
       "realtimeConnecting": "Connecting to Realtime...",
-      "realtimeConnected": "Realtime — speak anytime"
+      "realtimeConnected": "Realtime — speak anytime",
+      "micRequired": "Mic access required for {mode} mode.",
+      "micUnavailable": "Mic access unavailable for {mode} mode. Your browser requires a trusted HTTPS certificate. Fix: install the AutoBot CA cert as a trusted root, or in Chrome/Edge open chrome://flags/#unsafely-treat-insecure-origin-as-secure and add {origin}."
     },
     "typing": {
       "aiAssistant": "AI Assistant",
@@ -1253,6 +1276,21 @@
     "speech": {
       "url": "a link",
       "path": "a file path"
+    },
+    "errors": {
+      "inUse": "This voice is being used by a synthesis right now. Try deleting it again in a moment.",
+      "consentRequired": "Cloning a voice needs the speaker's consent. Confirm it is your own voice, or name the speaker who agreed."
+    },
+    "micProcessing": {
+      "label": "Clean up microphone audio",
+      "hint": "Echo cancellation, noise suppression and automatic gain, so the assistant's own voice from your speakers is not heard as you. Turn off for a headset or studio microphone."
+    },
+    "consent": {
+      "title": "Speaker consent",
+      "self": "This is my own voice",
+      "speakerLabel": "Name of the speaker who agreed to be cloned",
+      "hint": "A voice is cloned only with the speaker's consent. Your attestation is stored with the voice.",
+      "notRecorded": "Consent not recorded"
     }
   },
   "analytics": {
@@ -1346,6 +1384,7 @@
       "progress": {
         "indexingInProgress": "Indexing in Progress",
         "indexingStatus": "Indexing Status",
+        "panelsStatus": "Analysis Panels",
         "job": "Job",
         "batchProgress": "Batch Progress",
         "files": "files",
@@ -1669,7 +1708,8 @@
         "step3CrossLanguage": "Step 3/3: Cross-language analysis...",
         "analysisComplete": "Analysis complete: {succeeded}/{total} passed",
         "loadPartialFailed": "{failed} of {total} scans failed",
-        "loadComplete": "All scans completed successfully"
+        "loadComplete": "All scans completed successfully",
+        "panelsLoaded": "Analysis panels loaded: {loaded} / {total}"
       },
       "notify": {
         "codeIntelComplete": "Code Intelligence analysis complete: {count} suggestions",
@@ -1768,6 +1808,15 @@
         "overview": "Overview",
         "ariaLabel": "Project analytics"
       },
+      "rebuildGraph": {
+        "action": "Rebuild code graph",
+        "running": "Rebuilding code graph…",
+        "done": "Code graph rebuilt.",
+        "failed": "The code graph rebuild failed.",
+        "partial": "Code graph rebuilt with failed files: {message}",
+        "startFailed": "Could not start the code graph rebuild. Please try again.",
+        "statusLost": "Lost track of the rebuild: its status could not be read. Check again in a moment."
+      },
       "impact": {
         "title": "Impact Analysis",
         "hint": "What transitively calls a node — use it before changing or removing one.",
@@ -1776,7 +1825,7 @@
         "analyze": "Analyze",
         "analyzing": "Analyzing…",
         "notIndexedTitle": "Code graph not built",
-        "notIndexedBody": "Run an index for this source before analysing impact.",
+        "notIndexedBody": "Use Rebuild code graph for this source before analysing impact.",
         "partialTitle": "Partial result — this is a lower bound",
         "partialDepth": "The walk stopped at depth {depth} with {frontier} node(s) still unexpanded. There may be more callers than shown.",
         "partialUnresolved": "{count} edge(s) could not be resolved, so some callers may be missing.",
@@ -1788,7 +1837,9 @@
         "depth": "depth reached",
         "noCallersTitle": "No callers found",
         "noCallersBody": "Nothing in the indexed graph calls this node.",
-        "skippedHeading": "Show {count} unresolved edge(s)"
+        "skippedHeading": "Show {count} unresolved edge(s)",
+        "needsNodeId": "A node id is required.",
+        "needsSource": "Select a code source first."
       },
       "shared": {
         "lines": "{count} line | {count} lines",
@@ -2069,6 +2120,12 @@
         "cancel": "Cancel",
         "analyzing": "Analyzing...",
         "startAnalysis": "Start Analysis"
+      },
+      "errors": {
+        "analysisFailed": "Analysis failed",
+        "fetchTimeline": "Failed to fetch timeline",
+        "fetchPatterns": "Failed to fetch pattern data",
+        "exportFailed": "Export failed"
       }
     },
     "bi": {
@@ -3369,6 +3426,21 @@
       "retry": "Retry",
       "tabPath": "Connection Path"
     },
+    "orgModelConfig": {
+      "title": "Organisation model preference",
+      "description": "The LLM provider, LLM model and embedding model this organisation prefers. A field left empty uses the system default shown in it.",
+      "notSet": "This organisation has not saved a preference yet; the system defaults apply.",
+      "refresh": "Refresh",
+      "save": "Save preference",
+      "saved": "Organisation model preference saved.",
+      "loadFailed": "Could not load the organisation model preference.",
+      "saveFailed": "Could not save the organisation model preference.",
+      "fields": {
+        "llm_provider": "LLM provider",
+        "llm_model": "LLM model",
+        "embedding_model": "Embedding model"
+      }
+    },
     "embeddingSwitch": {
       "title": "Embedding Model Switch",
       "description": "Rebuild the knowledge base with another embedding model. Search keeps using the current model until the rebuild completes without failures.",
@@ -3397,7 +3469,8 @@
         "stale": "Stale",
         "orphaned": "Orphaned",
         "unknown": "Unknown"
-      }
+      },
+      "actionFailed": "The embedding switch action failed"
     },
     "failedVectorizations": {
       "title": "Failed Vectorizations",
@@ -3824,6 +3897,9 @@
         "typeForgejoDesc": "Index issues, pull requests, and files from Forgejo",
         "gitToken": "Personal Access Token",
         "gitTokenHint": "Token with read access to repositories and issues.",
+        "credentialKeepHint": "Leave blank to keep the stored credential",
+        "dbConnectionStringPlaceholder": "postgresql://<user>:<password>@<host>:5432/<database>",
+        "tokenPlaceholder": "Paste a personal access token",
         "gitlabUrl": "GitLab URL",
         "gitlabProjectIds": "Project IDs (optional)",
         "gitlabProjectIdsHint": "Comma-separated project IDs or paths. Leave blank to sync all accessible projects.",
@@ -3845,6 +3921,8 @@
         "includePatterns": "Include Patterns",
         "excludePatterns": "Exclude Patterns",
         "commaSeparatedGlob": "Comma-separated glob patterns",
+        "includePatternsHint": "Comma-separated glob patterns. Leave empty to index the default text files; ** means all files.",
+        "excludePatternsHint": "Comma-separated glob patterns. Leave empty to use the default excludes (dependency folders, minified files).",
         "maxFileSize": "Max File Size (MB)",
         "urls": "URLs",
         "oneUrlPerLine": "One URL per line",
@@ -4807,9 +4885,79 @@
       "free": "Free upload",
       "freeFailed": "The upload could not be freed.",
       "confirm": "Free this abandoned upload? Its staged data is removed and the decision is recorded."
+    },
+    "collaboration": {
+      "errors": {
+        "fetchFacts": "Failed to fetch facts",
+        "fetchOrganizationFacts": "Failed to fetch organization facts",
+        "fetchGroupFacts": "Failed to fetch group facts",
+        "share": "Failed to share knowledge",
+        "unshare": "Failed to unshare knowledge",
+        "updatePermissions": "Failed to update permissions",
+        "accessInfo": "Failed to get access information",
+        "accessibleScopes": "Failed to get accessible scopes",
+        "search": "Search failed"
+      }
     }
   },
   "workflow": {
+    "versions": {
+      "title": "Version History",
+      "selectWorkflow": "Workflow",
+      "chooseWorkflow": "-- Select a workflow --",
+      "loading": "Loading versions...",
+      "empty": "No versions saved for this workflow yet.",
+      "versionLabel": "Version {version}",
+      "pick": "Select version {version} to compare",
+      "noNotes": "No notes",
+      "notes": {
+        "initial": "Initial version",
+        "notificationUpdated": "Notification settings updated",
+        "restoredFrom": "Restored from version {version}"
+      },
+      "restore": "Restore",
+      "restoreTitle": "Restore version",
+      "restoreConfirm": "Restore version {version}? The current definition is kept in history and a new version is added.",
+      "compare": "Compare selected",
+      "pickTwo": "Select two versions to compare.",
+      "diffTitle": "Changes from version {from} to version {to}",
+      "noChanges": "No differences between these versions.",
+      "added": "Added steps",
+      "removed": "Removed steps",
+      "modified": "Modified steps",
+      "changedFields": "Changed fields",
+      "restored": "Restored as version {version}.",
+      "restoredReloadFailed": "Restored as version {version}, but the history list could not be refreshed. Use Reload history to see the change.",
+      "reloadHistory": "Reload history",
+      "loadMore": "Load more versions ({shown} of {total})",
+      "restoreBlocked": "Only a workflow that has not run can be restored.",
+      "stepFieldsChanged": "changed: {fields}",
+      "fields": {
+        "name": "Name",
+        "description": "Description",
+        "automation_mode": "Automation mode",
+        "notification_config": "Notification routing",
+        "steps": "Steps",
+        "step_id": "Step ID",
+        "command": "Command",
+        "explanation": "Explanation",
+        "requires_confirmation": "Requires confirmation",
+        "risk_level": "Risk level",
+        "estimated_duration": "Estimated duration",
+        "dependencies": "Dependencies",
+        "timeout_seconds": "Timeout (seconds)",
+        "step_type": "Step type",
+        "step_config": "Step configuration"
+      },
+      "errors": {
+        "running": "This workflow is running, so it cannot be restored.",
+        "finished": "This workflow has already run, so it cannot be restored.",
+        "forbidden": "Only an administrator can restore a version.",
+        "notFound": "That workflow or version no longer exists.",
+        "unavailable": "Version history is temporarily unavailable.",
+        "generic": "The version request failed. Try again."
+      }
+    },
     "title": "Workflows",
     "create": "Create Workflow",
     "edit": "Edit Workflow",
@@ -5110,6 +5258,8 @@
       "started": "Workflow started",
       "startFailed": "Could not start the workflow",
       "selectFailed": "Could not open the workflow",
+      "restoreListsStale": "The version was restored but the workflow lists could not be reloaded. Refresh the page to see the restored definition.",
+      "restoreRefreshFailed": "The version was restored but the workflow's status could not be refreshed. Select the workflow again to reload it.",
       "startUnconfirmed": "The workflow was started but its status could not be confirmed. Refresh to check.",
       "paused": "Workflow paused",
       "resumed": "Workflow resumed",
@@ -7389,6 +7539,15 @@
       "dependentsTitle": "Secret is in use",
       "dependentsMessage": "\"{name}\" is still used by: {dependents}. Delete it anyway? These will stop receiving it.",
       "writeFailed": "The change could not be confirmed. It may have been refused, or applied with the response lost. Check the list before retrying.",
+      "slackUserToken": {
+        "title": "Slack user token",
+        "description": "Your own Slack user token (xoxp-). It lets the Slack account behind it answer this app's approval questions in Slack; choose it under chat settings, Remote approvals. It is stored encrypted and never shown again.",
+        "adminNote": "An administrator adds Slack accounts for remote approvals.",
+        "placeholder": "xoxp-...",
+        "save": "Save token",
+        "saved": "Slack user token saved.",
+        "failed": "The Slack user token could not be saved."
+      },
       "systemVault": {
         "title": "System vault",
         "unavailable": "The system vault is unavailable, so its secrets cannot be shown.",
@@ -7606,7 +7765,7 @@
       "loading": "Loading...",
       "refresh": "Refresh",
       "virusTotal": "VirusTotal",
-      "urlVoid": "URLVoid",
+      "urlVoid": "APIVoid",
       "cache": "Cache",
       "overallStatus": "Overall Status",
       "configured": "Configured",
@@ -7656,8 +7815,8 @@
       "remaining": "Remaining:",
       "reqPerMin": "{count} req/min",
       "requestsCount": "{count} requests",
-      "urlVoidIntegration": "URLVoid Integration",
-      "urlVoidDesc": "URLVoid checks domains against 30+ blocklist engines and provides domain age, registration info, and reputation data.",
+      "urlVoidIntegration": "APIVoid Integration",
+      "urlVoidDesc": "APIVoid (formerly URLVoid) checks domains against 30+ blocklist engines and provides domain age, registration info, and reputation data.",
       "cacheSettings": "Cache Settings",
       "cacheActive": "Active",
       "cacheDesc": "URL reputation results are cached to reduce API calls and improve response times. Cached results are marked with a badge in the dashboard.",
@@ -8698,7 +8857,12 @@
       "userHasControl": "{user} has control",
       "unknown": "Control status unknown",
       "acquireFailed": "Failed to take control: {error}",
-      "releaseFailed": "Failed to release control: {error}"
+      "releaseFailed": "Failed to release control: {error}",
+      "errors": {
+        "fetchStatus": "Failed to fetch control status",
+        "takeControl": "Failed to take control",
+        "releaseControl": "Failed to release control"
+      }
     },
     "accessDenied": {
       "title": "Remote desktop is not available for your role",
@@ -9085,7 +9249,8 @@
       "tooLarge": "The company details are too large to send. Shorten the mission and try again."
     },
     "ceoChat": {
-      "selectCompany": "Select a company to view threads."
+      "selectCompany": "Select a company to view threads.",
+      "sessionTitle": "CEO · {company}"
     },
     "dashboard": {
       "title": "Company Dashboard",
@@ -10733,6 +10898,11 @@
         "present": "The column is still in this database.",
         "absent": "The column is not in this database."
       },
+      "logEnvOverrides": {
+        "title": "Credential values in old rotated logs",
+        "description": "Older backend log lines recorded mapped environment overrides with their values. Approving removes those lines from rotated log files only; the live log is skipped until it rotates. Rotating the credentials stays a manual step. Values are never shown.",
+        "files": "In {count} rotated file(s)."
+      },
       "secretDuplicates": {
         "title": "Duplicated stored credentials",
         "description": "Several stored credentials share one name and vault. Each copy is checked against what it connects to; the proposal asks an administrator to remove the copies that do not work, or to choose when that cannot be told. Names and values are never shown.",
@@ -10815,6 +10985,9 @@
   "chat.modelPicker.label": "Model",
   "chat.modelPicker.auto": "Auto (default model)",
   "chat.modelPicker.title": "Choose the model and provider for this conversation",
+  "chat.modelPicker.unavailable": "unavailable",
+  "chat.modelPicker.error": "Model list unavailable",
+  "chat.modelPicker.notApplied": "Your model choice isn't applied — the model list couldn't be loaded; messages use the default model.",
   "budgetPolicies": {
     "title": "Budget Policies",
     "subtitle": "Manage spend thresholds and auto-pause rules for agents",
@@ -11538,5 +11711,26 @@
     "spoken": "Spoken:",
     "speakToInteractWith": "Speak, and hear it read back",
     "voiceId": "Voice ID"
+  },
+  "sandboxFileTree": {
+    "label": "Sandbox file tree",
+    "empty": "Sandbox is empty",
+    "loading": "Loading…",
+    "errors": {
+      "viewFile": "Failed to view file",
+      "previewFile": "Failed to preview file",
+      "loadTree": "Failed to load tree",
+      "loadStats": "Failed to load stats",
+      "rename": "Rename failed",
+      "delete": "Delete failed",
+      "createDirectory": "Failed to create directory"
+    }
+  },
+  "autoResearch": {
+    "errors": {
+      "fetchExperiments": "Failed to fetch experiments",
+      "fetchExperimentStats": "Failed to fetch experiment stats",
+      "fetchOptimizerStatus": "Failed to fetch optimizer status"
+    }
   }
 }

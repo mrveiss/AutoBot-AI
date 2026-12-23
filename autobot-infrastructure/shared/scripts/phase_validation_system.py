@@ -26,6 +26,7 @@ import requests
 from phase_feature_checks import declares_compose_services, defines_callable
 from phase_score import LIVE_STACK_GROUPS, PhaseScore, overall, project_report
 
+from autobot_shared import paths as shared_paths
 from autobot_shared.network_constants import ServiceURLs
 from autobot_shared.ollama_urls import ollama_tags_url
 from autobot_shared.redis_client import get_async_redis_client, get_redis_client  # noqa: F401
@@ -231,7 +232,6 @@ class PhaseValidationCriteria:
                 ".github/workflows/_gate-frontend-test.yml",
                 ".github/workflows/visual-regression.yml",
                 ".github/workflows/stylelint-tokens.yml",
-                ".github/workflows/frontend-typecheck-regression.yml",
             ],
             "weight": 75,
         },
@@ -379,10 +379,9 @@ class PhaseValidator:
         """
         # #7496: this file lives at
         # ``autobot-infrastructure/shared/scripts/phase_validation_system.py``,
-        # so the repo root is THREE parents up — not two. The old default
-        # resolved to ``autobot-infrastructure/shared/``, so every
-        # ``project_root / "autobot-backend/main.py"`` lookup missed.
-        self.project_root = project_root or Path(__file__).resolve().parents[3]
+        # so the repo root is THREE parents up, not two (#7496: the old default hit
+        # ``autobot-infrastructure/shared/``); the canonical resolver counts none.
+        self.project_root = project_root or shared_paths.project_root()
         self.validation_results = {}
         self.overall_score = 0
         self.ci_mode = ci_mode

@@ -7,7 +7,11 @@
 # its bottom band (push to main, merge group), so the merge that caused it is the one that goes red.
 # This workflow is the other half: after every merge to main, and once a day for growth that
 # arrived without a run, it runs scripts/repin_reach_floors.py and, if that changed anything,
-# opens ONE pull request -- or updates the one already open -- that re-pins every stale floor.
+# opens ONE pull request that re-pins every stale floor.
+#
+# One bot PR, and never a replaced head (#22203, owner decision "freeze while open"): with its PR open this
+# workflow leaves the branch and the body as reviewed and records what main has left since in ONE marker comment,
+# updated in place. The first run after the PR lands opens a fresh PR for the rest. Pattern: repin-size-ceilings.yml.
 #
 # It never pushes to main and never merges. The write token lives only in this workflow, where no
 # scanned code runs beyond the repo's own re-pin script. Pattern: duplication-guard.yml `lower-pins`.
@@ -29,8 +33,11 @@ env:
   # The bot PR carries #22110's milestone and phase label, read from here and nowhere else.
   PR_MILESTONE: "M5 - Engineering platform: CI/CD security, debugging and dependency tooling"
   PR_PHASE_LABEL: phase:M5.7
-  # The one bot branch every run force-pushes and the one PR lookup reads; declared once.
+  # The one bot branch a run with no open PR pushes and the one PR lookup reads; declared once.
   BRANCH: automation/reach-floors
+  # The invisible marker of the one comment kept current on the open bot PR (#22203); distinct from the
+  # "no longer needed" marker below.
+  LEFT_MARKER: "<!-- repin-reach-floors: left for the next run -->"
 
 concurrency:
   # One bot branch, one PR: two runs must not race on it.
@@ -40,6 +47,8 @@ concurrency:
 jobs:
   repin:
     name: Re-pin stale reach floors
+    # A workflow_dispatch from a branch would run that branch's modified copy with the PAT; main only (#22203).
+    if: github.ref == 'refs/heads/main'
     # #22910: the shared trust expression (docs: repo_tests/ci_trusted_sidepiece_all_workflows_test.py). Pool only for our own
     # runs; a fork, bot or external-author run stays hosted.
     runs-on: >-
@@ -63,6 +72,13 @@ jobs:
       - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
 
       - uses: ./.github/actions/setup-python-suite
+
+      # #23424: the repo hook a self-hosted workspace keeps in .git/hooks needs `pre-commit` on PATH. It goes into
+      # the overlay, never the shared suite venv (#22943).
+      - name: Create the overlay virtualenv (the shared one stays as cached, #22943)
+        run: bash scripts/ci/overlay_venv.sh
+      - name: Install pre-commit for the repo's git hooks
+        run: python -m pip install --quiet pre-commit
 
       - name: Re-pin every stale floor
         id: repin
@@ -88,6 +104,24 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Stand down when main moved past the measured commit
+        id: tip
+        # Every push to main queues its own run (the concurrency group above), and that run measures the tree with
+        # the merge in it. This run's tree is older: acting on it reopens a change that already landed (#23280).
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEASURED: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          TIP="$(retry_gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
+          if [ "${TIP}" = "${MEASURED}" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main is at ${TIP}, past the measured ${MEASURED}; the run for the newer main acts"
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Collect the re-pinned path:line cells
         id: pins
         if: steps.repin.outputs.changed == 'true'
@@ -98,8 +132,23 @@ jobs:
           lines="$(grep -E '^(UN)?PIN' repin.log | sed -n 's/^.* in \([^ |]*:[0-9][0-9]*\)$/\1/p' | paste -sd ';' - | sed 's/;/; /g')" || true
           echo "lines=${lines:-see repin.log (no PIN line)}" >> "$GITHUB_OUTPUT"
 
-      - name: Open or update the re-pin PR
-        if: steps.repin.outputs.changed == 'true'
+      - name: Find the open bot PR
+        id: find
+        if: steps.repin.outputs.changed == 'true' && steps.tip.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          # --state open: a MERGED earlier PR for this branch name must not freeze a new one (#20057).
+          OPEN="$(retry_gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          echo "open=${OPEN}" >> "$GITHUB_OUTPUT"
+
+      - name: Open the re-pin PR
+        # Only with NO open bot PR. With one open, its branch and body are never touched (#22203): see the next step.
+        if: >-
+          steps.repin.outputs.changed == 'true' && steps.tip.outputs.current == 'true'
+          && steps.find.outputs.open == ''
         env:
           # A PAT, deliberately not GITHUB_TOKEN: a PR opened with GITHUB_TOKEN triggers no
           # workflow run, so its required checks would never report and it could never merge.
@@ -120,9 +169,10 @@ jobs:
           git checkout -B "$BRANCH"
           git add repo_tests
           git commit -m "ci(guards): re-pin the reach floors main has outgrown (#22110)"
-          # The bot branch is regenerated from main, but never over a hand commit (#22910): a person's
-          # completion of this PR was destroyed once by a plain force-push. The guard exits 3 when the remote
-          # head holds a commit the bot did not author; then nothing is pushed and the open PR stays as it is.
+          # No open PR, so no review is on this branch: a leftover head from a merged PR is regenerated from main,
+          # but never over a hand commit (#22910): a person's completion of this PR was destroyed once by a plain
+          # force-push. The guard exits 3 when the remote head holds a commit the bot did not author; then nothing
+          # is pushed or opened.
           REMOTE_HEAD="$(git ls-remote "${REMOTE}" "refs/heads/${BRANCH}" | cut -f1)"
           guard=0
           bash scripts/ci/bot_branch_guard.sh "$BRANCH" "$BOT_EMAIL" "$REMOTE_HEAD" "github-actions[bot]" || guard=$?
@@ -130,17 +180,30 @@ jobs:
           [ "$guard" = 0 ] || exit "$guard"
           git push --force-with-lease="${BRANCH}:${REMOTE_HEAD}" "${REMOTE}" "$BRANCH"
 
-          # --state open: a MERGED earlier PR for this branch name must not stop a new one.
-          OPEN="$(retry_gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
-          if [ -n "${OPEN}" ]; then
-            echo "::notice::updated the open re-pin PR #${OPEN}"
-            exit 0
-          fi
+          # One row per PIN or UNPIN line (#22785): a run that unpins argues computed_floor, not the pin formula.
+          # A line the script wrote ends "in <path>:<line>"; that cell is the establishing line.
+          proof_rows() {
+            local line kind name where
+            while IFS= read -r line; do
+              kind="${line%% *}"
+              name="${line#"$kind"}"; name="${name#"${name%%[! ]*}"}"; name="${name%%:*}"
+              where="$(sed -n 's/^.* in \([^ |]*:[0-9][0-9]*\)$/\1/p' <<<"$line")"
+              where="${where:-repin.log}"
+              if [ "$kind" = "UNPIN" ]; then
+                echo "| Unpin the reach floor ${name} | the base declaration of ${name} now computes its floor | the literal is gone and the floor is \`computed_floor\` from the base declaration (#19676) | ${where} | an UNPIN removes a literal; \`computed_floor\` in repo_tests/_reach_base.py derives the floor from the base population | pending |"
+              else
+                echo "| Re-pin the reach floor ${name} | ${name} is stale or in its bottom band on main | it is pinned mid-window | ${where} | a PIN writes \`population - skips - growth//2\`, inside the window and outside the bottom band | pending |"
+              fi
+            done < <(grep -E '^(UN)?PIN' repin.log || true)
+          }
+          ROWS="$(proof_rows)"
+          # No PIN or UNPIN line to argue from: one true row that points at the log.
+          ROWS="${ROWS:-| Re-pin the reach floors main outgrew | the floors in repin.log are stale on main | each is re-pinned | ${PIN_LINES} | see repin.log | pending |}"
           BODY_FILE="$(mktemp)"
           {
             echo "## Thinking Path"
             echo
-            echo "Generated by \`repin-reach-floors.yml\`. A reach floor the tree outgrew, or one in the bottom band of its window, fails main's own run and then an unrelated PR. This re-pins each to the middle of its window, measured on main ${SHORT_SHA}."
+            echo "Generated by \`repin-reach-floors.yml\`. A reach floor the tree outgrew, or one in the bottom band of its window, fails main's own run and then an unrelated PR. This re-pins each to the middle of its window (a PIN: \`population - skips - growth//2\`), or unpins one whose floor the base now computes (an UNPIN: \`computed_floor\`, #19676), measured on main ${SHORT_SHA}."
             echo
             echo "## What Changed"
             echo
@@ -156,7 +219,7 @@ jobs:
             echo
             echo "| AC | Precondition | Postcondition | Establishing lines | Argument | Reviewer |"
             echo "|---|---|---|---|---|---|"
-            echo "| Re-pin the reach floors main outgrew | the floors listed under What Changed are stale or in their band on main | each is pinned mid-window | ${PIN_LINES} | the script writes \`population - skips - growth//2\`, inside the window and outside the bottom band | pending |"
+            echo "${ROWS}"
             echo
             echo "## Model Used"
             echo
@@ -174,9 +237,54 @@ jobs:
             --body-file "$BODY_FILE"
           rm -f "$BODY_FILE"
 
+      - name: Work out what the open PR lacks
+        id: lack
+        # The #22203 contrast: with a bot PR open there is NO push, NO new PR and NO body edit here, only a comment.
+        if: >-
+          steps.repin.outputs.changed == 'true' && steps.tip.outputs.current == 'true'
+          && steps.find.outputs.open != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPEN: ${{ steps.find.outputs.open }}
+        run: |
+          set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+          retry_gh pr view "$OPEN" --json body --jq .body > pr_body.txt
+          grep -E '^(UN)?PIN' repin.log > pinned.log || true
+          # PIN and UNPIN lines the open PR does not already carry (whole-line matches; -x keeps a blank line inert).
+          grep -vxFf pr_body.txt pinned.log > fresh.log || true
+          if [ ! -s fresh.log ]; then
+            echo "::notice::the open re-pin PR #${OPEN} already carries every change; nothing to record"
+            echo "fresh=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "${LEFT_MARKER}"
+            echo "Main has moved since this PR's head was built. Its branch and body are left as reviewed;"
+            echo "the floors below are picked up by the first run after it lands."
+            echo
+            echo '```'
+            cat fresh.log
+            echo '```'
+          } > comment.md
+          echo "fresh=true" >> "$GITHUB_OUTPUT"
+
+      - name: Record the new floors on the open PR without touching its head
+        # The one sticky-comment upsert every workflow uses (#12984): it reads every page of comments.
+        if: >-
+          steps.repin.outputs.changed == 'true' && steps.tip.outputs.current == 'true'
+          && steps.find.outputs.open != '' && steps.lack.outputs.fresh == 'true'
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          marker: ${{ env.LEFT_MARKER }}
+          body-file: comment.md
+          number: ${{ steps.find.outputs.open }}
+
       - name: Say a still-open re-pin PR is no longer needed
         # Never closed here: no PR is closed without a merge. A comment, once, so a person decides.
-        if: steps.repin.outputs.changed == 'false' && steps.repin.outputs.stale_left != 'true'
+        if: >-
+          steps.repin.outputs.changed == 'false' && steps.repin.outputs.stale_left != 'true'
+          && steps.tip.outputs.current == 'true'
         env:
           GH_TOKEN: ${{ secrets.AUTOBOT_PUSH_TOKEN }}
           MARKER: "<!-- repin-reach-floors: no longer needed -->"

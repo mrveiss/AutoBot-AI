@@ -28,12 +28,12 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from autobot_shared.paths import scrubbed_git_env  # noqa: E402 - follows the sys.path setup above
+from autobot_shared.paths import project_root, scrubbed_git_env  # noqa: E402 - follows the sys.path setup above
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger(__name__)
 
-PROJECT_ROOT = Path(__file__).parent.parent
+PROJECT_ROOT = project_root()  # #18101: the canonical resolver, not a depth
 
 # Mapping: test filename (without test_ prefix and .py suffix) -> target directory
 # relative to PROJECT_ROOT. The test will be placed in target_dir/{name}_test.py

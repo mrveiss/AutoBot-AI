@@ -16,6 +16,7 @@ from datetime import datetime
 
 # Add project root to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from autobot_shared.paths import project_root  # noqa: E402
 from constants.network_constants import NetworkConstants
 from utils.terminal_input_handler import safe_input
 
@@ -30,10 +31,7 @@ class OutputCapture:
 
     def __init__(self, log_file=None):
         if log_file is None:
-            # Use proper logs directory
-            from pathlib import Path
-
-            logs_dir = Path(__file__).parent.parent / "logs" / "debug"
+            logs_dir = project_root() / "logs" / "debug"
             logs_dir.mkdir(parents=True, exist_ok=True)
             self.log_file = str(logs_dir / f"autobot_output_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log")
         else:

@@ -5,7 +5,8 @@
 """The shared frontend setup action and its workflow caller (#22114).
 
 ``.github/actions/setup-frontend`` is the one home of setup-node on ``.nvmrc``, the npm cache and the dependency install.
-ci.yml's ``frontend-tests`` calls it. This file pins the action's
+ci.yml's ``frontend-related-specs`` calls it (the inline ``frontend-tests`` job was removed in #23520).
+This file pins the action's
 install rules (``npm ci`` only, a failed install collected and failing the step after the
 loop) and that the caller passes what it needs. What it does not cover: that the action runs on a runner.
 """
@@ -28,7 +29,8 @@ def _action_step(name: str) -> dict[str, Any]:
 
 
 def _ci_setup_inputs() -> dict[str, Any]:
-    suite = yaml.safe_load(_SUITE.read_text(encoding="utf-8"))["jobs"]["frontend-tests"]["steps"]
+    jobs = yaml.safe_load(_SUITE.read_text(encoding="utf-8"))["jobs"]
+    suite = jobs["frontend-related-specs"]["steps"]
     return next(s for s in suite if s.get("uses") == _SETUP_ACTION)["with"]
 
 
@@ -36,7 +38,8 @@ def test_node_is_set_up_by_the_one_setup_action() -> None:
     """The caller uses the ONE setup action (#22114); the action holds the setup-node pin, .nvmrc, cache and ``npm ci``."""
     theirs = _ci_setup_inputs()
     assert "allow-install-fallback" not in theirs, "the test job always installs with npm ci"
-    assert (_ROOT / theirs["cache-dependency-path"]).is_file()
+    lockfiles = theirs["cache-dependency-path"].split()
+    assert lockfiles and all((_ROOT / lock).is_file() for lock in lockfiles)
     node = _action_step("Setup Node.js")
     assert node["uses"].startswith("actions/setup-node@") and node["with"]["node-version-file"] == ".nvmrc"
     install = _action_step("Install frontend dependencies")

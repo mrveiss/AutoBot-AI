@@ -67,7 +67,13 @@ from typing import Sequence
 #: #22746 pruned the values identical to English from the ten non-English main-app locale
 #: files, and the 409 `Secret Keyword` findings that sat on those copies left the baseline
 #: with them. Lowered in the change that removes the entries, as this file's own rule requires.
-FLOOR = 960
+#:
+#: 956 measured 2026-12-20 against 956 committed. DOWN from 960 because #23409 moved the
+#: speech-provider credentials to the vault: six `Secret Keyword` findings on literal env-key
+#: reads and test fixtures left the baseline with them (google_provider.py: 1,
+#: test_cloud_providers.py: 4, test_selection.py: 1). Lowered in the change that removes the
+#: entries, as this file's own rule requires.
+FLOOR = 956
 
 
 def count_findings(baseline: object) -> int:

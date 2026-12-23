@@ -46,7 +46,6 @@ UNCOVERED_READS: frozenset[str] = frozenset(
         ".github/workflows/sync-branches-with-main.yml",
         ".mcp/autobot-mcp-server.js",
         ".pre-commit-config.yaml",
-        "autobot-frontend/scripts/check-ts-delta.sh",
         # #17329: hardcoded_values_scope_agreement_test.py passes these three as
         # PARAMETERS to hv_path_in_scan_dirs, a pure string predicate -- it never
         # opens them, and its verdict cannot change when their content does.
@@ -63,8 +62,6 @@ UNCOVERED_READS: frozenset[str] = frozenset(
         # #18653: uninstall_covers_role_components_18653_test.py composes `Path(tmp) / "autobot"`
         # -- a synthetic /opt/autobot inside a tmp dir, never a read of a repo tree.
         "autobot",
-        "docker/secrets-init.sh",
-        "docker/with-secrets.sh",
         "docs/audit/python_314_consistency.md",
         "docs/developer/CLAUDE_GIT.md",
         "docs/developer/THREAT_MODEL.md",
@@ -146,7 +143,11 @@ UNCOVERED_READS: frozenset[str] = frozenset(
 #: `frontend-test.yml` no longer exist (their gates are `_gate-*.yml` bodies the filter now names), so no guard
 #: reads them.
 #: LOWERED 27 -> 26 by #22745: the SLM `openapi.json` is no longer committed (gitignored) and no guard reads it.
-MAX_UNCOVERED_READS = 26
+#: LOWERED 26 -> 24 by #19368: the filter now covers `docker/**/*.sh`, so `docker/secrets-init.sh` and
+#: `docker/with-secrets.sh` are covered rather than recorded.
+#: LOWERED 24 -> 23 by #23520: `autobot-frontend/scripts/check-ts-delta.sh` is retired (vue-tsc has one gate at 0), and
+#: with it the only guard that read it.
+MAX_UNCOVERED_READS = 23
 
 #: A deliberate raise of ``MAX_UNCOVERED_READS`` is recorded here, as
 #: ``(value, "#issue")``. #17650's criterion is that raising is **justified**, not

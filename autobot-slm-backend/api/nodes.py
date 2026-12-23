@@ -9,7 +9,6 @@ SLM Nodes API Routes
 import asyncio
 import hashlib
 import logging
-import os
 import time
 import uuid
 from datetime import datetime, timezone
@@ -32,7 +31,7 @@ from api.node_ssh_helpers import (  # noqa: F401  # used by test-connection belo
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.install_paths import safe_relative_dir
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_ssh import effective_ssh_port
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from models.database import (
     Certificate,
     CodeStatus,
@@ -91,6 +90,7 @@ from services.role_removal_dir import record_role_report, role_removal_path
 from services.self_model_store import acknowledged_inventory_hash
 from services.ssh_utils import build_ssh_base_cmd
 from services.temp_inventory import write_linked_inventory
+from services.vnc_proxy_target import forget_node_origins
 
 logger = logging.getLogger(__name__)
 _SSH_TEST_TIMEOUT_S = 15.0  # one value for the SSH test wait and its message (#18056)
@@ -203,11 +203,11 @@ async def _handle_enrollment_completed(db: AsyncSession, node_id: str) -> dict:
     # during enrollment).  Preserve the original ssh_user in extra_data
     # so decommission can connect as the original user to remove autobot.
     # (#2826)
-    if node and node.ssh_user and node.ssh_user != "autobot":
+    if node and node.ssh_user and node.ssh_user != effective_ssh_user():
         extra = node.extra_data or {}
         extra["original_ssh_user"] = node.ssh_user
         node.extra_data = extra
-        node.ssh_user = "autobot"
+        node.ssh_user = effective_ssh_user()
         logger.info(
             "Node %s: ssh_user updated to 'autobot' (original: %s)",
             node_id,
@@ -619,15 +619,10 @@ async def update_node(
         raise
     await db.refresh(node)
 
-    # Warn when IP changes — agent config has a stale admin_url until
-    # re-provisioned (#2833).
+    # Warn when IP changes (stale agent admin_url, #2833); drop the VNC egress origins cached for it (#22144).
     if "ip_address" in update_data and node.ip_address != old_ip:
-        logger.warning(
-            "Node %s IP changed %s -> %s; re-provision to update agent config",
-            node_id,
-            old_ip,
-            node.ip_address,
-        )
+        forget_node_origins()
+        logger.warning("Node %s IP changed %s -> %s; re-provision the agent config", node_id, old_ip, node.ip_address)
 
     logger.info("Node updated: %s", node_id)
     return NodeResponse.model_validate(node)
@@ -1505,7 +1500,7 @@ async def decommission_node(
         # Use original SSH user for decommission so Ansible can remove
         # the autobot account without killing its own session (#2826)
         extra = node.extra_data or {}
-        decom_user = extra.get("original_ssh_user", node.ssh_user or "autobot")
+        decom_user = extra.get("original_ssh_user") or effective_ssh_user(node.ssh_user)
         ansible_result = await _execute_decommission(
             db,
             deployment,
@@ -1635,6 +1630,7 @@ async def delete_node(
     await db.commit()
 
     logger.info("Node deleted: %s", node_id)
+    forget_node_origins()  # #22144: its credentials' cached VNC egress origins are stale
 
     # Broadcast lifecycle event via WebSocket
     await _broadcast_lifecycle_event(
@@ -2709,7 +2705,6 @@ async def get_node_service_order(
 # =============================================================================
 
 _DEFAULT_SSH_KEY = config.path.ssh_key_path  # canonical inter-node key (#12429)
-_DEFAULT_SSH_USER = os.environ.get("SLM_SSH_USER", "autobot")
 
 
 class NodeExecRequest(BaseModel):
@@ -2747,7 +2742,7 @@ async def exec_node_command(
     if not node:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
 
-    ssh_user = node.ssh_user or _DEFAULT_SSH_USER
+    ssh_user = effective_ssh_user(node.ssh_user)
     ssh_port = effective_ssh_port(node.ssh_port)
     cmd = build_ssh_base_cmd(node.ip_address, ssh_user, ssh_port, _DEFAULT_SSH_KEY)
     cmd.append(body.command)

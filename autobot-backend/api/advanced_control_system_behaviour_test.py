@@ -10,11 +10,11 @@ metrics it reports, the health route reflects the real streaming state, the emer
 report, a failing collaborator is a fixed 500 envelope that never carries its cause, and both WebSockets refuse before
 the handshake, hand an admitted client to the right handler and end without an error when the peer leaves.
 
-Not asserted: ``GET /system/health`` when a collaborator fails. The handler returns ``{"status": "unhealthy",
-"error": ...}``, which its ``AdvancedControlHealthResponse`` model (five required fields) cannot serialise, so the
-caller gets an unenveloped 500. That is a production defect, reported on the PR, and is left unpinned here; the
-WebSocket, which calls the handler directly, does get that dict and is covered. The two WebSocket handlers' own
-unexpected-error path is also not asserted.
+Not asserted here: ``GET /system/health`` when a collaborator fails. That REST path answers a valid ``{"status":
+"unhealthy"}`` body (the model's count fields default to ``None``, "unknown"), and it is pinned through TestClient in
+``advanced_control_failures_test.py`` (``test_system_health_failure_answers_a_valid_unhealthy_body``, #22957). The
+WebSocket, which calls the handler directly, streams that same body and is covered below. The two WebSocket handlers'
+own unexpected-error path is also not asserted.
 """
 
 from __future__ import annotations
@@ -209,7 +209,8 @@ def test_a_failing_health_is_streamed_as_the_unhealthy_frame_without_its_cause(w
     with client.websocket_connect(f"{BASE}/ws/monitoring") as socket:
         frame = socket.receive_json()
 
-    assert frame == {"type": "system_health", "data": {"status": "unhealthy", "error": "Internal server error"}}
+    # The frame is the REST body (AdvancedControlHealthResponse): status only, every count unknown, no error text (#22957).
+    assert frame == {"type": "system_health", "data": {"status": "unhealthy"}}
 
 
 def test_a_failure_while_streaming_sends_a_fixed_error_frame_and_closes(ws, client, monkeypatch) -> None:

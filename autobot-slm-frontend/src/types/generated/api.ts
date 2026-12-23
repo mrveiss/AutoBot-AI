@@ -4341,6 +4341,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/secrets/migration/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["propose_secret_migration_api_secrets_migration_proposals_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/secrets/migration/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["run_secret_migration_api_secrets_migration_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/secrets/vault/rotation/abort": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["abort_vault_rotation_api_secrets_vault_rotation_abort_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/secrets/vault/rotation/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["finish_vault_rotation_api_secrets_vault_rotation_finish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/secrets/{key}": {
         parameters: {
             query?: never;
@@ -4671,6 +4735,38 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["test_llm_connection_api_settings_admin_llm_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/admin/tts-worker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_tts_worker_config_api_settings_admin_tts_worker_get"];
+        put: operations["save_tts_worker_config_api_settings_admin_tts_worker_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/admin/tts-worker/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["apply_tts_worker_config_api_settings_admin_tts_worker_apply_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6862,6 +6958,10 @@ export interface components {
             process_divergence: {
                 [key: string]: string;
             };
+            /** Release Notes */
+            release_notes?: string | null;
+            /** Release Version */
+            release_version?: string | null;
             /** Self Update Detail */
             self_update_detail?: string | null;
             /**
@@ -8474,6 +8574,45 @@ export interface components {
         MigrateRequest: {
             /** Target Node Id */
             target_node_id: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** MigrationKeys */
+        MigrationKeys: {
+            /** Keys */
+            keys: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** MigrationProposal */
+        MigrationProposal: {
+            /** Approval Id */
+            approval_id: string;
+            /** Created */
+            created: boolean;
+            /** Status */
+            status: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** MigrationResult */
+        MigrationResult: {
+            /** Copied */
+            copied: string[];
+            /** Skipped */
+            skipped: string[];
+        } & {
+            [key: string]: unknown;
+        };
+        /** MigrationRun */
+        MigrationRun: {
+            /**
+             * Approval Id
+             * Format: uuid
+             */
+            approval_id: string;
+            /** Keys */
+            keys: string[];
         } & {
             [key: string]: unknown;
         };
@@ -10363,6 +10502,13 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** RotationKey */
+        RotationKey: {
+            /** New Root Key */
+            new_root_key: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** SLOCreateRequest */
         SLOCreateRequest: {
             /** Description */
@@ -12036,6 +12182,44 @@ export interface components {
             total: number;
             /** Traces */
             traces: components["schemas"]["PerformanceTraceModel"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** TtsWorkerApplyRequest */
+        TtsWorkerApplyRequest: {
+            /** Node Ids */
+            node_ids?: string[] | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** TtsWorkerApplyResponse */
+        TtsWorkerApplyResponse: {
+            /** Message */
+            message: string;
+            /** Node Count */
+            node_count: number;
+            /** Output */
+            output?: string | null;
+            /** Success */
+            success: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** TtsWorkerConfig */
+        TtsWorkerConfig: {
+            /**
+             * Watermark Enabled
+             * @default false
+             */
+            watermark_enabled: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** TtsWorkerConfigResponse */
+        TtsWorkerConfigResponse: {
+            config: components["schemas"]["TtsWorkerConfig"];
+            /** Message */
+            message?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -19815,7 +19999,9 @@ export interface operations {
                 page?: number;
                 per_page?: number;
             };
-            header?: never;
+            header?: {
+                "X-Internal-API-Key"?: string | null;
+            };
             path: {
                 node_id: string;
             };
@@ -22265,6 +22451,134 @@ export interface operations {
             };
         };
     };
+    propose_secret_migration_api_secrets_migration_proposals_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MigrationKeys"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationProposal"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_secret_migration_api_secrets_migration_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MigrationRun"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationResult"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    abort_vault_rotation_api_secrets_vault_rotation_abort_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotationKey"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    finish_vault_rotation_api_secrets_vault_rotation_finish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotationKey"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_secret_api_secrets__key__get: {
         parameters: {
             query?: never;
@@ -23082,6 +23396,87 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LLMTestResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_tts_worker_config_api_settings_admin_tts_worker_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TtsWorkerConfigResponse"];
+                };
+            };
+        };
+    };
+    save_tts_worker_config_api_settings_admin_tts_worker_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TtsWorkerConfig"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TtsWorkerConfigResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_tts_worker_config_api_settings_admin_tts_worker_apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TtsWorkerApplyRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TtsWorkerApplyResponse"];
                 };
             };
             422: {

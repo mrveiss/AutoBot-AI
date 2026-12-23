@@ -126,7 +126,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
     "*.yaml": (
         {
             "repo_tests/browser_port_single_home_19324_test.py",
-            "repo_tests/generate_service_keys_export_dir_16348_test.py",
             "repo_tests/git_merge_rejects_pull_only_flags_15938_test.py",
             "repo_tests/hook_suites_run_in_ci_test.py",
             "repo_tests/hooks_path_override_15961_test.py",
@@ -222,13 +221,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         {"repo_tests/code_quality_guard_reach_test.py"},
         "CI metadata tree; covering it runs twelve shards on almost every pull request (#15900)",
     ),
-    ".github/workflows/*.yaml": (
-        {
-            "repo_tests/python_version_declaration_drift_test.py",
-            "repo_tests/workflow_rc_capture_test.py",
-        },
-        "CI metadata tree; covering it runs twelve shards on almost every pull request (#15900)",
-    ),
     # `autobot-frontend/src/*.{js,ts,vue}` and `autobot-frontend/src/i18n/locales/*.json`
     # DRAINED (#17885), the same way #17174 drained the SLM locales below: the
     # frontend file-size ratchet needs `autobot-frontend/src/**` in
@@ -299,9 +291,11 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
     ".github/workflows/*.yml": (
         {
             "repo_tests/_pr_dispatch.py",
+            "repo_tests/bot_commit_installs_pre_commit_23424_test.py",
             "repo_tests/ci_download_caches_22924_test.py",
             "repo_tests/ci_shared_suite_venv_is_never_mutated_test.py",
             "repo_tests/ci_sidepiece_every_job_22975_test.py",
+            "repo_tests/ci_smoke_http_timeout_23391_test.py",
             "repo_tests/ci_trusted_sidepiece_all_workflows_test.py",
             "repo_tests/ci_venv_cache_trust_boundary_test.py",
             "repo_tests/comment_line_number_citations_test.py",
@@ -314,7 +308,8 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
         "actionlint.yml fires on every workflow change, "
         "and covering `.github/workflows/**` in the python filter would run the twelve-shard suite on each one "
         "(#20825; #22743 adds the durations-cache guard; #22924 the download-cache guard; "
-        "#22943/#22944 the venv guards; #22975 the sidepiece-trust guards)",
+        "#22943/#22944 the venv guards; #22975 the sidepiece-trust guards; #23391 the smoke wget-bounds guard; "
+        "#23424 the bot-commit pre-commit guard)",
     ),
     # #22924/#22948, #22943/#22944: the download-cache and shared-venv guards read every composite action's
     # `action.yml`, as the version-drift guard already did; actionlint.yml fires on `.github/actions/**` and runs

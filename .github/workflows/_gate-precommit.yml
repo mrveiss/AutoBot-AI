@@ -23,6 +23,10 @@ on:
         description: "'true' runs the repo-wide pre-commit sweep; 'false' (a docs-only diff) skips it. Scheduled and manual runs keep the default."
         type: string
         default: 'true'
+      full_hook_set:
+        description: "true keeps every hook in the sweep (the nightly whole-tree sweep, #23520); ci.yml leaves it off, where code-quality and the always-run steps below are the homes of the skipped hooks"
+        type: boolean
+        default: false
       is_pr:
         description: "'true' for a dispatched pull request run"
         type: string
@@ -180,7 +184,9 @@ jobs:
           # verify-generated-types gate is the authority, on the pinned environment it builds; this job
           # has neither the pinned backend packages nor the frontends' node_modules, so the hooks could
           # only fail to run here, and a hook that cannot run is enforced as a failure below.
+          # #21728 hooks only here; the #23520 duplicate-hook skips are added in the script below.
           SKIP: regen-generated-api-types-main,regen-generated-api-types-slm
+          FULL_HOOK_SET: ${{ inputs.full_hook_set }}
         run: |
           # #14181: this used to swallow the result entirely with
           # `|| { echo "::warning::..."; exit 0; }`. The comment said the goal was
@@ -190,9 +196,10 @@ jobs:
           # step was right to avoid) and 5 could not EXECUTE at all. Both were
           # discarded, so sixteen dormant hooks scrolled past under a green check.
           #
-          # Findings still only warn. A hook that could not run is a different thing:
-          # it reports nothing about the code, so a pass over it is a false clean
-          # bill of health. The next step fails on those.
+          # #22600: findings used to only warn, which is how two files main's own hooks reject reached main
+          # unseen. They now fail the job (the step "Fail when a hook reported a finding (#22600)"); a hook
+          # that could not run is a different thing: it reports nothing about the code, so a pass over it is
+          # a false clean bill of health, and a later step names that cause first.
           # No `set -o pipefail` here: there is no pipeline in this step, only a
           # redirection and `||`. An earlier version added it with a comment about
           # broken pipes, which was inaccurate -- there is no pipe to break. The
@@ -210,13 +217,25 @@ jobs:
           # A push to main or a merge group checks the pushed range, not the tree: --all-files took over
           # 30 minutes there and the timeout cancelled main's verdict. The nightly scheduled-precommit
           # run keeps the repo-wide sweep.
+          # #23520: each hook below has ONE home that runs on every ci.yml run, so that sweep skips it rather than
+          # runs it twice. The nightly whole-tree sweep (scheduled-precommit.yml, FULL_HOOK_SET=true) keeps them all.
+          # black, isort, flake8, autoflake, mypy and bandit: _gate-code-quality.yml (same file sets via
+          # tools/lint/hook_scope.py and the same arguments; the F821 hook is covered by its undefined-names audit).
+          # insert-license, no-tracked-symlink, no-gitignore-shadow, workflow-path-filters: the always-run steps further
+          # down in THIS job (SPDX header, symlink and shadow blocks, path-filter check).
+          if [ "$FULL_HOOK_SET" != "true" ]; then
+            SKIP="$SKIP,black,isort,flake8,autoflake,mypy,bandit,insert-license,no-tracked-symlink,no-gitignore-shadow,workflow-path-filters"
+            export SKIP
+          fi
           scope="$(scripts/ci/precommit_scope.sh)"
-          # shellcheck disable=SC2086  # $scope is two or three known flags
-          pre-commit run $scope --show-diff-on-failure > precommit-output.txt 2>&1 || {
-            echo "::warning::Pre-commit hooks found issues. Developers should run 'pre-commit run --all-files' locally."
-            echo "::warning::Findings are informational here; hooks that could not RUN are enforced in the next step."
-          }
+          # #22600: findings are FATAL, but not in this step. The exit code is kept for the step that fails on it,
+          # after the tree restore and the could-not-run check below have run, so a failure still names the
+          # more specific cause first and a fixer's rewrite never leaks into an enforcing step.
+          rc=0
+          # shellcheck disable=SC2086  # $scope is two or three known flags; it must split into separate words
+          pre-commit run $scope --show-diff-on-failure > precommit-output.txt 2>&1 || rc=$?
           cat precommit-output.txt
+          echo "$rc" > precommit-exit-code.txt
 
       - name: Restore the checkout to the committed content (#21535)
         if: inputs.sweep == 'true'
@@ -241,6 +260,17 @@ jobs:
           # is a second thing to go stale (#14202). As each is woken both guards
           # tighten together, and this becomes absolute when the baseline empties.
           python3 pipeline-scripts/check_precommit_hooks_executed.py precommit-output.txt
+
+      - name: Fail when a hook reported a finding (#22600)
+        if: inputs.sweep == 'true'
+        run: |
+          # The exit code of the run above, kept so the restore and the could-not-run check could go first. A
+          # missing file is a step that never ran to its end: fail closed, never read as zero.
+          rc="$(cat precommit-exit-code.txt)"
+          if [ "$rc" != "0" ]; then
+            echo "::error::pre-commit hooks reported findings (exit $rc); the findings are in the log of the pre-commit step above. Reproduce locally with all files selected."
+            exit 1
+          fi
 
       # #15358: the gating hooks get their own FULL-SCOPE invocation. The sweep
       # above is now diff-scoped, and pre-commit reports `Skipped` for any hook

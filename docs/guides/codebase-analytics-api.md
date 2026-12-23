@@ -251,8 +251,8 @@ async def index_project(root_path: str = None, source_id: str = None) -> dict:
         status = data.get("status")
         print(f"Indexing response: status={status}, task_id={task_id}")
 
-        # Handle queued or syncing states
-        if status in ("queued", "syncing"):
+        # Handle queued, contended or syncing states
+        if status in ("queued", "contended", "syncing"):
             print(f"Job is {status}: {data.get('message')}")
             return data
 
@@ -498,6 +498,28 @@ neither, or with both, is rejected with HTTP 422).
 }
 ```
 
+**Response** (already running -- this source's job is in flight, nothing started or queued; HTTP 200):
+
+```json
+{
+  "task_id": "<running task id>",
+  "status": "already_running",
+  "message": "An indexing job for this source is already running. Poll /api/analytics/codebase/index/status/<task_id> for progress."
+}
+```
+
+A source already in the queue gets the `queued` response again with its existing position, and no second entry (#22435).
+
+**Response** (contended -- another worker is starting a job for this source, no task id yet; re-send shortly):
+
+```json
+{
+  "task_id": null,
+  "status": "contended",
+  "message": "Another worker is starting an indexing job for this source; it will show as running shortly."
+}
+```
+
 **Response** (syncing -- source needs git clone first):
 
 ```json
@@ -509,7 +531,7 @@ neither, or with both, is rejected with HTTP 422).
 ```
 
 **Implementation notes:**
-- Only one indexing job runs at a time. Concurrent requests are queued (FIFO).
+- Only one indexing job runs at a time. Concurrent requests for other sources are queued (FIFO); one job per source, so a duplicate is never started or queued (claim: Redis set-if-absent per source, TTL `AUTOBOT_CODEBASE_INDEX_CLAIM_TTL_S`).
 - The scanner runs in a subprocess to prevent ChromaDB SIGSEGV issues.
 - Progress is written to Redis so the parent process can report it.
 - A cleanup callback auto-starts the next queued job on completion.
@@ -2066,7 +2088,7 @@ Key configuration:
 
 Progress is communicated through Redis (the subprocess writes progress
 updates to a Redis key that the parent process reads via
-`_load_task_from_redis`).
+`load_task_from_redis`).
 
 ### NPU Embeddings
 
@@ -2266,7 +2288,7 @@ the file patterns for environment analysis.
 trigger `_start_next_queued_job`.
 
 **Fix:** Cancel the stuck job with `POST /index/cancel`, which resets the
-`_current_indexing_task_id` and allows queued jobs to proceed.
+running-job id (read through `current_indexing_task_id()`) and allows queued jobs to proceed.
 
 ### Source sync fails with "not a git repository"
 

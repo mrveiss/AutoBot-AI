@@ -19,16 +19,14 @@ from contextlib import aclosing
 from contextvars import ContextVar
 from typing import Any, Dict, FrozenSet, List
 
-import redis.asyncio as async_redis
-
+import chat_workflow.limits as limits
 from async_chat_workflow import WorkflowMessage
 from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY
 from autobot_shared.env_utils import env_int
 from autobot_shared.error_boundaries import error_boundary, get_error_boundary_manager
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.redis_client import get_redis_client as get_redis_manager
 from browser_tool_prompt import render_tool_name_reminder_lines
-from chat_workflow import limits
+from chat_history.conversation_tombstone import get_chat_async_redis
 from chat_workflow.generation_timing import log_generation_timing
 from chat_workflow.invalid_call_abort import abort_message, should_abort
 from chat_workflow.persisted_metadata import persisted_metadata
@@ -45,6 +43,7 @@ from chat_workflow.step_collapse import render_history
 from chat_workflow.step_guidance import latest_step_guidance, return_code_line
 from chat_workflow.step_outcome import executed_count, not_run_note
 from chat_workflow.stream_identity import (
+    stamp_lightweight,
     stream_identity_marker,
     streamed_prose_identity,
     streamed_prose_model,
@@ -61,7 +60,7 @@ from chat_workflow.tool_call_grammar import (
 )
 from chat_workflow.tool_call_loop import framed_tool_output
 from constants.api_constants import PATH_OLLAMA_GENERATE
-from constants.ttl_constants import TIMEOUT_HTTP_DEFAULT, TTL_24_HOURS
+from constants.ttl_constants import TTL_24_HOURS
 from llm_shared.run_credentials import llm_principal_scope_for
 from services.tool_output_filter import cap_unmatched_output, get_tool_output_filter
 from slash_command_handler import get_slash_command_handler
@@ -89,7 +88,7 @@ from .session_handler import SessionHandlerMixin
 from .session_role import resolve_auth_role, stamp_verified_identity
 from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start
 from .tool_handler import ToolHandlerMixin
-from .turn_control import CHAT_LLM_CALL_TIMEOUT_SECONDS, stream_graph_turn, stream_legacy_turn
+from .turn_control import LlmCallTimeout, capped_llm_post, stream_graph_turn, stream_legacy_turn
 from .vision_capability import image_fits_budget, model_name_suggests_vision, resolve_model_supports_vision
 
 logger = get_logger(__name__)
@@ -303,11 +302,12 @@ class ChatWorkflowManager(
     async def _init_redis_client(self) -> None:
         """Initialize Redis client for conversation history."""
         try:
-            client = get_redis_manager(async_client=True, database="main")
-            if isinstance(client, async_redis.Redis):  # an async client is connected by awaiting it
-                client = await client
-            self.redis_client = client
-            logger.info("✅ Redis client initialized for conversation history")
+            # #23287: awaited accessor; the sync one returns a coroutine
+            self.redis_client = await get_chat_async_redis()
+            if self.redis_client is None:
+                logger.warning("Redis unavailable at init: conversation cache off until it is re-acquired on use")
+            else:
+                logger.info("✅ Redis client initialized for conversation history")
         except Exception as redis_error:
             logger.warning(
                 "⚠️ Redis initialization failed: %s - continuing without persistence",
@@ -839,10 +839,10 @@ class ChatWorkflowManager(
         streaming_msg.set_metadata("message_type", "llm_response_chunk")
 
     def _handle_tool_call_done(self, chunk_data: Dict[str, Any], llm_response: str):
-        """Handle completion when tool call is done. Issue #620."""
+        """Tool call done (#620); the final chunk's usage rides out (#22123), model blank: the segment marker has it."""
         if chunk_data.get("done", False):
             self._log_stream_completion(llm_response)
-            return (None, llm_response, True, False)
+            return (usage_marker(chunk_data, ""), llm_response, True, False)
         return None
 
     def _process_chunk_with_transitions(
@@ -2038,8 +2038,6 @@ before summarizing.
         Spend exemption (#16924): records no LLM spend. True only while ``ollama_endpoint`` is self-hosted inference
         with no per-token bill; pointed at a metered endpoint, this must record via ``services.llm_usage_recording``.
         """
-        import aiohttp
-
         if (refusal := await budget_refusal_message()) is not None:  # budget gate, before any spend (#16845)
             yield refusal
             yield (None, None)
@@ -2056,37 +2054,30 @@ before summarizing.
         )
         llm_response = ""
 
-        try:
-            async with await http_client.post(
-                ollama_endpoint,
-                json=payload,
-                timeout=aiohttp.ClientTimeout(total=CHAT_LLM_CALL_TIMEOUT_SECONDS, connect=TIMEOUT_HTTP_DEFAULT),
-            ) as response:
-                logger.info("[ChatWorkflowManager] Ollama response status: %s", response.status)
-                if response.status != 200:
-                    yield self._create_llm_service_error(response.status)
-                    yield (None, None)
-                    return
+        async with capped_llm_post(http_client, ollama_endpoint, payload) as response:
+            logger.info("[ChatWorkflowManager] Ollama response status: %s", response.status)
+            if response.status != 200:
+                yield self._create_llm_service_error(response.status)
+                yield (None, None)
+                return
 
-                async for item in self._stream_and_collect_llm_chunks(
-                    response,
-                    selected_model,
-                    terminal_session_id,
-                    used_knowledge,
-                    rag_citations,
-                ):
-                    if isinstance(item, str):
-                        llm_response = item
-                    else:
-                        yield item
+            async for item in self._stream_and_collect_llm_chunks(
+                response,
+                selected_model,
+                terminal_session_id,
+                used_knowledge,
+                rag_citations,
+            ):
+                if isinstance(item, str):
+                    llm_response = item
+                else:
+                    yield item
 
-                logger.info(
-                    "[ChatWorkflowManager] Full LLM response length: %d chars (iter %d)",
-                    len(llm_response),
-                    iteration,
-                )
-        finally:
-            await http_client.decrement_active()
+            logger.info(
+                "[ChatWorkflowManager] Full LLM response length: %d chars (iter %d)",
+                len(llm_response),
+                iteration,
+            )
 
         tool_calls = await self._log_and_parse_tool_calls(llm_response, iteration, terminal_session_id, {})
         yield (llm_response, tool_calls)
@@ -2641,11 +2632,9 @@ before summarizing.
         Run a single loop iteration. Yields (llm_response, should_continue) at end.
 
         Issue #375: Uses LLMIterationContext to reduce parameter count from 12 to 4.
-        Issue #11612: Sets the lightweight_mode_used ContextVar here — the single
-        seam both the legacy continuation loop (_run_llm_iterations) and the
-        LangGraph path (graph.py::_run_llm_iteration_plan) call through — instead of
-        in the outer _execute_llm_continuation_loop wrapper, which the graph
-        path bypasses entirely (causing the cost badge to always read False).
+        Issue #11612: Sets the lightweight_mode_used ContextVar here, per iteration, instead of in the outer
+        _execute_llm_continuation_loop wrapper. Its callers are ``_run_llm_iterations`` (the legacy fallback turn and
+        the internal-subagent delegation); the graph's own iteration is ``_run_llm_iteration_plan_only`` (#23119).
         """
         logger.info(
             "[ChatWorkflowManager] Continuation iteration %d/%d",
@@ -2865,8 +2854,6 @@ before summarizing.
         _run_continuation_loop_iteration (the shared seam both this loop and the
         LangGraph path call through), not here — see that method's docstring.
         """
-        import aiohttp
-
         from autobot_shared.http_client import get_http_client
 
         try:
@@ -2874,10 +2861,8 @@ before summarizing.
             async for item in self._run_llm_iterations(http_client, ctx):
                 yield item
 
-        except aiohttp.ClientError as error:
-            error_msg = self._create_llm_error_message(error, ctx.workflow_messages)
-            yield error_msg
-            yield ([], [], error_msg)
+        except LlmCallTimeout:
+            raise  # turn control classifies it (timeout log + TIMEOUT_MESSAGE), #23508
 
         except Exception as error:
             error_msg = self._create_llm_error_message(error, ctx.workflow_messages)
@@ -2987,6 +2972,7 @@ before summarizing.
         for entry in tool_entries:
             stamp_model(entry, model)
         stamp_usage(surviving_reply(final_entry, tool_entries), streamed_prose_usage(iter_messages))  # #21880
+        stamp_lightweight(surviving_reply(final_entry, tool_entries), iter_messages)  # #23204
         return entries, consumed, final_entry
 
     def _build_persist_batch(
@@ -3081,6 +3067,7 @@ before summarizing.
         turn_id: str = "",
         history: List[Dict[str, Any]] | None = None,
         user_message: str = "",
+        raise_on_failure: bool = False,
     ) -> WorkflowMessage | None:
         """Persist WorkflowMessages to chat history in a single batch.
 
@@ -3131,11 +3118,9 @@ before summarizing.
             return proof_message(target) if target else None  # the live answer's sources, as stored (#21976)
 
         except Exception as persist_error:
-            logger.error(
-                "Failed to persist WorkflowMessages to chat history: %s",
-                persist_error,
-                exc_info=True,
-            )
+            logger.error("Failed to persist WorkflowMessages to chat history: %s", persist_error, exc_info=True)
+            if raise_on_failure:
+                raise
         return None
 
     async def _persist_user_message(self, session_id: str, message: str) -> None:
@@ -3378,17 +3363,17 @@ before summarizing.
             else:
                 yield item
 
-        # Issue #716/#11867: strip any internal continuation prompt the LLM echoed
-        # back before the response is persisted / shown to the user — per-iteration
-        # (Issue #13295: _persist_workflow_messages now needs each iteration's
-        # prose separately to interleave with its tool output), which is at least
-        # as precise as the prior joined-then-filtered pass since each pattern is
-        # matched within one iteration's own text.
+        # Issue #716/#11867: strip any internal continuation prompt the LLM echoed back before the response is
+        # persisted / shown — per-iteration (#13295: _persist_workflow_messages interleaves each iteration's prose
+        # with its tool output), as precise as the old joined pass since each pattern matches within one iteration.
         filtered_responses = [self._filter_internal_prompts(r) for r in all_llm_responses]
         combined_response = "\n\n".join(filtered_responses)
-        await self._persist_conversation(session_id, session, message, combined_response, model=ctx.selected_model)
-        proof = await self._persist_workflow_messages(
+        proof = await self._persist_turn(
             session_id,
+            session,
+            message,
+            combined_response,
+            ctx.selected_model,
             workflow_messages,
             filtered_responses,
             selected_model=ctx.selected_model,
@@ -3641,6 +3626,8 @@ before summarizing.
             ):
                 yield msg
 
+        except LlmCallTimeout:
+            raise  # turn control classifies it (timeout log + TIMEOUT_MESSAGE), #23508
         except Exception as e:
             yield self._create_processing_error_message(session_id, e, workflow_messages)
 

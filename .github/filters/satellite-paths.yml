@@ -28,6 +28,12 @@ actionlint:
   - 'repo_tests/comment_line_number_citations_test.py'  # #20825
   - 'repo_tests/python_version_declaration_drift_test.py'  # #20825
   - 'repo_tests/workflow_rc_capture_test.py'  # #20825
+  - 'repo_tests/ci_smoke_http_timeout_23391_test.py'  # #23391: run by actionlint.yml
+  - 'repo_tests/bot_commit_installs_pre_commit_23424_test.py'  # #23424: run by actionlint.yml
+  - 'repo_tests/colocated_ws_probe_23479_test.py'  # #23479: run by actionlint.yml, with the probe's docker files
+  - 'docker/slm/Dockerfile'  # #23479: curl in the SLM image
+  - 'docker/nginx/nginx.conf'  # #23479: the catch-all server the probe reaches
+  - 'docker/nginx/nginx-slm-locations.conf'  # #23479: the /slm/api/ws/ location it tests
   - 'repo_tests/durations_cache_save_and_restore_test.py'  # #22743
   - '.github/actions/**'  # #22828: the gh-retry guard reads every composite action
   - 'repo_tests/gh_calls_go_through_retry_test.py'  # #22828
@@ -35,6 +41,7 @@ actionlint:
   - 'repo_tests/ci_shared_suite_venv_is_never_mutated_test.py'  # #22943
   - 'repo_tests/ci_venv_cache_trust_boundary_test.py'  # #22944
   - 'repo_tests/ci_download_caches_22924_test.py'  # #22948: the download-cache guard runs from here
+  - 'repo_tests/cache_saves_only_on_default_branch_test.py'  # #23497: the cache-save guard runs from here
   - 'repo_tests/ci_sidepiece_every_job_22975_test.py'  # #22975: the sidepiece-trust guard runs from here
   - 'repo_tests/ci_trusted_sidepiece_all_workflows_test.py'  # #22975: the trusted-sidepiece guard runs from here
   - 'scripts/lib/gh_retry.py'  # #22830: the helper that guard holds the workflow-run scripts to
@@ -67,6 +74,7 @@ ansible-role-facts-test:
   - 'autobot-slm-backend/ansible/playbooks/**'
   - 'autobot-slm-backend/ansible/roles/**'
   - 'autobot-slm-backend/ansible/tests/**'
+  - 'autobot-slm-backend/ansible/ci_checks/**'
   - 'autobot-slm-backend/ansible/tests/**'
   - 'autobot-slm-backend/ansible/deploy.yml'
   - 'tools/lint/check_role_facts_single_source.py'
@@ -135,7 +143,7 @@ constraint-drift:
   - '**/pyproject.toml'
   - '**/setup.py'
   - 'scripts/check_constraint_drift.py'
-  - 'scripts/check_websockets_cap.py'
+  - 'scripts/check_websockets_floor.py'
   - '.github/workflows/constraint-drift.yml'
 coverage:
   # #22910: the nightly-only workflow lost its push trigger; a stack that touches what it measures (`--cov=`) or the
@@ -225,12 +233,8 @@ frontend-codegen-drift:
   - '.github/workflows/frontend-codegen-drift.yml'
   - 'requirements-ci/framework.txt'
   - 'constraints/shared.txt'
-frontend-typecheck-regression:
-  - 'autobot-frontend/src/**/*.ts'
-  - 'autobot-frontend/src/**/*.vue'
-  - 'autobot-frontend/tsconfig*.json'
-  - 'autobot-frontend/package*.json'
-  - '.github/workflows/frontend-typecheck-regression.yml'
+# #23520: the frontend-typecheck-regression key is gone with its workflow (the same check at zero tolerance is
+# `npm run type-check` in _gate-frontend-test.yml); a key with no workflow file would 404 the fan-out dispatch.
 import-hermeticity-sweep:
   - 'autobot-backend/**'
   - 'autobot-slm-backend/**'
@@ -305,8 +309,14 @@ llm-optimization-real-torch:
   - 'autobot_shared/stream_logging.py'
   - 'autobot_shared/token_count.py'
   - 'autobot_shared/url_safety.py'
-  - 'requirements-ci/monitoring.txt'
+  # #23520: the job runs in the suite environment, so everything that environment is built from triggers it.
+  - 'requirements-ci.txt'
+  - 'requirements-ci/**'
+  - 'requirements-ci-test.txt'
   - 'constraints/shared.txt'
+  - '.python-version'
+  - '.github/actions/setup-python-suite/**'
+  - 'scripts/ci/host_venv_cache.sh'
   - '.github/workflows/llm-optimization-real-torch.yml'
 marker-tests:
   - '.github/workflows/marker-tests.yml'

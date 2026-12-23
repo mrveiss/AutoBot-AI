@@ -54,6 +54,7 @@ from urllib.parse import urlparse
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.url_safety import embedded_ipv4
 
 logger = get_logger(__name__)
 
@@ -66,8 +67,10 @@ EGRESS_PROVIDER_TIMEOUT_S: int = env_int("AUTOBOT_EGRESS_PROVIDER_TIMEOUT_S", 5)
 _DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
 
 OriginProvider = Callable[[], Awaitable[Iterable[str]]]
+OriginSource = Callable[[], Iterable[str]]
 
 _providers: list[OriginProvider] = []
+_sources: list[OriginSource] = []  # sync, in-memory, uncached: read on every check (#23502)
 _cache: tuple[float, frozenset[str], bool] | None = None  # (expiry, provider origins, every provider answered)
 _generation = 0  # bumped by every registration/invalidation; a refresh that straddles a bump is not cached
 _state_lock = threading.Lock()  # guards the cache publish and every mutation; invalidation can come from any thread
@@ -98,15 +101,19 @@ _ALWAYS_REFUSED_HOSTS = frozenset(ipaddress.ip_address(h) for h in ("169.254.169
 
 
 def _never_internal(origin: str) -> bool:
-    """True for a literal link-local, cloud-metadata or unspecified host (loopback stays: single-host default)."""
+    """True for a literal link-local, cloud-metadata or unspecified host (loopback stays: single-host default).
+
+    Also when the address is one of those written as another IPv6 encoding of an IPv4 address (#18261): the
+    shared :func:`embedded_ipv4` (mapped, NAT64, compat, Teredo) and 6to4. The zone id is dropped first, as
+    ``IPv6Address`` equality includes it.
+    """
     host = origin.split("://", 1)[1].rsplit(":", 1)[0].strip("[]")
     try:
-        ip = ipaddress.ip_address(host)
+        ip = ipaddress.ip_address(host.split("%", 1)[0])
     except ValueError:
         return False  # a DNS name: not resolved here (#18199)
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped  # ::ffff:169.254.169.254 is not is_link_local until unwrapped
-    return ip.is_link_local or ip.is_unspecified or ip in _ALWAYS_REFUSED_HOSTS
+    candidates = [ip, embedded_ipv4(ip), getattr(ip, "sixtofour", None)]
+    return any(c.is_link_local or c.is_unspecified or c in _ALWAYS_REFUSED_HOSTS for c in candidates if c is not None)
 
 
 def _normalized(urls: Iterable[object]) -> frozenset[str]:
@@ -162,7 +169,8 @@ def _server_called_urls() -> list[str]:
     ``vm.browser`` on ``port.vnc``; the websockify call is ``wss://``, so both schemes), and
     ``api/monitoring.py`` Alertmanager queries (``ServiceURLs.ALERTMANAGER_API``), the SLM event websocket
     (``config.slm_url`` with the scheme mapped http->ws, https->wss), and the local LLM servers the provider
-    health probes call (``config.llm.lmstudio_host`` and ``config.vllm_host``, both full URLs).
+    health probes call (``config.llm.lmstudio_host`` and ``config.vllm_host``, both full URLs) and the GPU Ollama chat
+    routing target (``config.llm.ollama_gpu_endpoint``).
     Prometheus is deliberately absent: its host is derived two ways (``vm.main`` vs ``REDIS_VM_IP``), pending #18326.
     """
     from autobot_shared.deployment_profile import try_frontend_url
@@ -180,12 +188,26 @@ def _server_called_urls() -> list[str]:
         _ws_scheme(config.slm_url),
         config.llm.lmstudio_host,
         config.vllm_host,
+        config.llm.ollama_gpu_endpoint,  # GPU-routed chat Ollama (#1070); '' when unset is dropped
     ]
 
 
+def _source_origins() -> frozenset[str]:
+    """Origins of every registered sync source, read now; a raising source loses only its own (fails closed)."""
+    with _state_lock:
+        sources = list(_sources)
+    found: set[str] = set()
+    for source in sources:
+        try:
+            found |= _normalized(source())
+        except Exception:
+            logger.warning("Internal-origin source %r failed; its origins are not admitted", source, exc_info=True)
+    return frozenset(found)
+
+
 def static_internal_origins() -> frozenset[str]:
-    """Origins derived from the SSOT, recomputed on every call (config may reload)."""
-    return _normalized(_ssot_service_urls())
+    """Origins derived from the SSOT plus the sync sources, recomputed on every call (config may reload)."""
+    return _normalized(_ssot_service_urls()) | _source_origins()
 
 
 def internal_origins_snapshot() -> frozenset[str]:
@@ -236,6 +258,22 @@ def register_internal_origin_provider(provider: OriginProvider) -> None:
             _providers.append(provider)
         _cache = None
         _generation += 1
+
+
+def register_internal_origin_source(source: OriginSource) -> None:
+    """Add a synchronous callable yielding extra internal URLs/origins from in-memory state (no I/O).
+
+    Unlike a provider it is never cached: :func:`static_internal_origins` calls it on every check, so a change
+    in its source is seen at once. It does not touch the provider cache or its completeness flag.
+
+    Contract: a source reads memory only. It does no I/O and never blocks, because it runs inline on every
+    egress check, with no timeout (a provider has one). Anything slower belongs in a provider.
+    Note that :func:`reset_internal_origin_state` drops every source, so a test that resets re-registers
+    what it needs.
+    """
+    with _state_lock:
+        if source not in _sources:
+            _sources.append(source)
 
 
 def invalidate_internal_origin_cache() -> None:
@@ -314,9 +352,10 @@ async def is_internal_origin(url: str) -> bool:
 
 
 def reset_internal_origin_state() -> None:
-    """Drop providers and the cache (test isolation)."""
+    """Drop providers, sources and the cache (test isolation)."""
     global _cache, _generation
     with _state_lock:
         _providers.clear()
+        _sources.clear()
         _cache = None
         _generation += 1

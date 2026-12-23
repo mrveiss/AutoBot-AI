@@ -17,6 +17,7 @@
 import { getConfig, getServiceUrl as ssotGetServiceUrl, getApiBase, getBackendUrl } from './ssot-config';
 import { buildDefaultServiceUrl, buildDefaultVncUrl } from './defaults.js';
 import { createLogger } from '@/utils/debugUtils';
+import { VNC_CLIENT_PATH } from '@/config/vnc-client';
 
 const logger = createLogger('ServiceDiscovery');
 
@@ -421,7 +422,7 @@ export default class ServiceDiscovery {
       let testEndpoint = `${getApiBase()}/system/health`;
       // DORMANT: VNC health-check preserved for #5136 re-integration (#1130).
       if (serviceName.startsWith('vnc_')) {
-        testEndpoint = '/vnc.html';
+        testEndpoint = VNC_CLIENT_PATH;
       }
 
       // eslint-disable-next-line no-restricted-syntax -- reachability probe of candidate hosts, not the backend

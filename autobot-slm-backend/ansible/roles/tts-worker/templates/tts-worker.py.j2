@@ -10,13 +10,15 @@ Voice profiles are .safetensors files stored in VOICES_DIR.
 """
 
 import asyncio
+import importlib.util
 import io
 import json
 import logging
 import os
 import threading
 import uuid
-from contextlib import asynccontextmanager
+import wave
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -24,7 +26,7 @@ from typing import Optional
 import numpy as np
 import torch
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 
 logging.basicConfig(
@@ -37,6 +39,8 @@ TTS_HOST = os.getenv("TTS_HOST", "{{ tts_host }}")
 TTS_PORT = int(os.getenv("TTS_PORT", "{{ tts_port }}"))
 VOICES_DIR = Path(os.getenv("TTS_VOICES_DIR", "{{ tts_voices_dir }}"))
 MODELS_DIR = Path(os.getenv("TTS_MODELS_DIR", "{{ tts_models_dir }}"))
+# AudioSeal watermark on every synthesized sample (#23316); off unless the admin switch renders "true".
+TTS_WATERMARK = os.getenv("TTS_WATERMARK", "false").strip().lower() == "true"
 
 # Built-in Pocket TTS voices
 BUILTIN_VOICES = [
@@ -50,6 +54,8 @@ BUILTIN_VOICES = [
     "azelma",
 ]
 DEFAULT_VOICE = "alba"
+#: The 422 detail code for an undecodable reference; equal to the backend's UNSUPPORTED_AUDIO_CODE (#18477).
+UNSUPPORTED_AUDIO_CODE = "voice.unsupported_audio"
 
 # Streaming chunk batching target (#12501): emit audio in ~250ms increments
 # so playback can start well under a second instead of waiting for a full
@@ -79,6 +85,13 @@ _model = None
 _model_loaded = False
 _model_error: Optional[str] = None
 _voice_cache: dict = {}  # voice_id -> voice_state
+#: voice_id -> number of renders holding it (#23315). A render takes its voice before resolving it and releases it
+#: exactly once however it ends (done, failed, cancelled); a delete of a held voice is refused. One lock guards
+#: both sides, so no render can take a voice between a delete's check and the delete. It also serialises every
+#: metadata.json read-modify-write (create, delete), so neither loses the other's change.
+_voice_leases: dict = {}
+_lease_lock = threading.Lock()
+VOICE_IN_USE_CODE = "voice.in_use"
 
 # Degraded-engine tracking (#11718): an invalid/missing HF token makes the
 # worker silently fall back to the ungated base model while /health still
@@ -94,6 +107,7 @@ async def lifespan(app: FastAPI):
     """Load Pocket TTS model and pre-warm DEFAULT_VOICE on startup."""
     global _model_loaded, _model_error
     loop = asyncio.get_event_loop()
+    await loop.run_in_executor(None, _preload_watermark)  # #23316: raises, so a broken watermark stops startup
     success, err = await loop.run_in_executor(None, _load_model)
     _model_loaded = success
     _model_error = err
@@ -244,6 +258,10 @@ def _compute_degraded_state() -> tuple[bool, Optional[str]]:
     return False, None
 
 
+class VoiceNotFound(ValueError):
+    """No built-in or stored voice has this id; a ``ValueError`` so every existing 404 mapping still applies (#23372)."""
+
+
 def _get_voice_state(voice_id: str):
     """Get voice state, using cache for repeated calls."""
     if voice_id in _voice_cache:
@@ -254,7 +272,7 @@ def _get_voice_state(voice_id: str):
     else:
         sf_path = VOICES_DIR / f"{voice_id}.safetensors"
         if not sf_path.exists():
-            raise ValueError(f"Voice profile not found: {voice_id}")
+            raise VoiceNotFound(f"Voice profile not found: {voice_id}")
         state = _model.get_state_for_audio_prompt(str(sf_path))
 
     _voice_cache[voice_id] = state
@@ -274,6 +292,24 @@ def _prewarm_default_voice() -> None:
         logger.warning("Failed to pre-warm default voice %s: %s", DEFAULT_VOICE, e)
 
 
+def _preload_watermark() -> None:
+    """With ``TTS_WATERMARK`` on, fetch and verify the weights and load the generator before serving (#23316).
+
+    A failure is logged with its cause and re-raised, so the worker fails startup loudly instead of failing
+    every synthesis (a node without audioseal) or downloading weights under the first request's lock.
+    """
+    if not TTS_WATERMARK:
+        return
+    try:
+        module = _load_watermark_module()
+        module.ensure_weights((module.GENERATOR_FILE,))  # the detector is diagnostic-only
+        module.load_watermarker()
+    except Exception:
+        logger.exception("TTS_WATERMARK is on but the AudioSeal watermark cannot load; refusing to start")
+        raise
+    logger.info("AudioSeal watermark preloaded")
+
+
 def _get_metadata_path() -> Path:
     """Path to voice profiles metadata file."""
     return VOICES_DIR / "metadata.json"
@@ -288,9 +324,41 @@ def _load_metadata() -> dict:
 
 
 def _save_metadata(meta: dict) -> None:
-    """Save voice profiles metadata."""
+    """Save voice profiles metadata atomically: a reader sees the old file or the new one, never a truncated one.
+
+    Callers hold ``_lease_lock``, so the one temp path is never written by two savers at once (#23315).
+    """
     path = _get_metadata_path()
-    path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    staged = path.with_name(path.name + ".tmp")
+    staged.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    os.replace(staged, path)
+
+
+_watermark_lock = threading.Lock()
+_watermark_module = None
+
+
+def _load_watermark_module():
+    """The standalone ``tts-watermark.py`` deployed beside this file, imported once (its name is not an identifier)."""
+    global _watermark_module
+    with _watermark_lock:
+        if _watermark_module is None:
+            path = Path(__file__).with_name("tts-watermark.py")
+            spec = importlib.util.spec_from_file_location("tts_watermark", path)
+            if spec is None or spec.loader is None:
+                raise RuntimeError(f"cannot load the watermark module from {path}; was tts-watermark.py deployed?")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _watermark_module = module
+    return _watermark_module
+
+
+def _watermarked(audio_np, sample_rate: int, mode: str):
+    """Watermark one render's samples and log its cost; a failure raises, never serving unmarked audio (#23316)."""
+    marked, elapsed_ms = _load_watermark_module().watermark(audio_np, sample_rate)
+    audio_ms = 1000.0 * audio_np.shape[0] / sample_rate
+    logger.info("watermark_ms=%.1f audio_ms=%.0f mode=%s", elapsed_ms, audio_ms, mode)
+    return np.clip(marked, -1.0, 1.0)
 
 
 def _to_wav_bytes(audio_tensor, sample_rate: int, fixed_scale: Optional[float] = None) -> bytes:
@@ -314,16 +382,42 @@ def _to_wav_bytes(audio_tensor, sample_rate: int, fixed_scale: Optional[float] =
         audio_np = audio_np * (0.9 / peak)
     else:
         audio_np = np.clip(audio_np * fixed_scale, -1.0, 1.0)
+    if TTS_WATERMARK:
+        audio_np = _watermarked(audio_np, sample_rate, "blocking" if fixed_scale is None else "chunk")
     buf = io.BytesIO()
     sf.write(buf, audio_np, sample_rate, format="WAV", subtype="PCM_16")
     buf.seek(0)
     return buf.read()
 
 
+@contextmanager
+def _voice_lease(voice_id: str):
+    """Hold *voice_id* for one render; released exactly once, whether the render completes, fails or is cancelled."""
+    with _lease_lock:
+        _voice_leases[voice_id] = _voice_leases.get(voice_id, 0) + 1
+    try:
+        yield
+    finally:
+        with _lease_lock:
+            held = _voice_leases[voice_id] - 1
+            if held:
+                _voice_leases[voice_id] = held
+            else:
+                del _voice_leases[voice_id]
+
+
+def _resolve_leased(voice_id: str):
+    """Resolve (and cache) *voice_id* while holding it, so no delete can land between the load and the cache
+    write and leave a deleted voice's state cached (#23315)."""
+    with _voice_lease(voice_id):
+        return _get_voice_state(voice_id)
+
+
 def _run_synthesis(text: str, voice_id: str) -> bytes:
-    """Synchronous TTS synthesis with voice profile."""
-    voice_state = _get_voice_state(voice_id)
-    audio = _model.generate_audio(voice_state, text)
+    """Synchronous TTS synthesis with voice profile; the voice is leased for the render (#23315)."""
+    with _voice_lease(voice_id):
+        voice_state = _get_voice_state(voice_id)
+        audio = _model.generate_audio(voice_state, text)
     return _to_wav_bytes(audio, _model.sample_rate)
 
 
@@ -346,26 +440,28 @@ def _run_synthesis_stream(text: str, voice_id: str, cancel_flag: "threading.Even
     away) instead of running to the end of the abandoned utterance while
     holding the model lock (#12501).
     """
-    voice_state = _get_voice_state(voice_id)
-    sample_rate = _model.sample_rate
-    target_samples = int(sample_rate * _STREAM_CHUNK_MS / 1000)
+    with _voice_lease(voice_id):  # released when the generator ends, fails or is closed (#23315)
+        voice_state = _get_voice_state(voice_id)
+        frames = _model.generate_audio_stream(voice_state, text)
+        yield from _batched_wav_chunks(frames, _model.sample_rate, cancel_flag)
 
+
+def _batched_wav_chunks(frames, sample_rate: int, cancel_flag: "threading.Event | None"):
+    """Group decoded *frames* into ~``_STREAM_CHUNK_MS`` mini-WAVs, flushing the final partial batch (#12501)."""
+    target_samples = int(sample_rate * _STREAM_CHUNK_MS / 1000)
     buffered: list = []
     buffered_samples = 0
-    for frame in _model.generate_audio_stream(voice_state, text):
+    for frame in frames:
         if cancel_flag is not None and cancel_flag.is_set():
             break
         buffered.append(frame)
         buffered_samples += frame.shape[0]
         if buffered_samples >= target_samples:
-            batch = torch.cat(buffered, dim=0)
-            yield _to_wav_bytes(batch, sample_rate, fixed_scale=_STREAM_FIXED_SCALE)
+            yield _to_wav_bytes(torch.cat(buffered, dim=0), sample_rate, fixed_scale=_STREAM_FIXED_SCALE)
             buffered = []
             buffered_samples = 0
-
     if buffered:
-        batch = torch.cat(buffered, dim=0)
-        yield _to_wav_bytes(batch, sample_rate, fixed_scale=_STREAM_FIXED_SCALE)
+        yield _to_wav_bytes(torch.cat(buffered, dim=0), sample_rate, fixed_scale=_STREAM_FIXED_SCALE)
 
 
 # Sentinel signalling generator completion across the thread -> loop hop
@@ -427,22 +523,61 @@ async def _stream_synthesis_async(text: str, voice_id: str):
         await producer
 
 
-def _run_create_voice(name: str, audio_path: str) -> str:
-    """Extract voice embedding and save as .safetensors."""
+#: What pocket_tts's reader raises for a reference it cannot decode. pocket_tts 3.3.0
+#: ``pocket_tts/data/audio.py:audio_read`` opens a ``.wav`` with stdlib ``wave.open`` (``wave.Error``: no RIFF
+#: header; ``EOFError``: too short for one; ``ValueError``: frames that are not whole 16-bit samples) and any
+#: other format, or a non-16-bit WAV, with ``soundfile.read`` (``LibsndfileError``, matched by name in
+#: ``_read_reference``: soundfile is imported by pocket_tts, not by this module) (#18477).
+_READER_DECODE_ERRORS = (wave.Error, EOFError, ValueError)
+#: The 422 message; fixed text, never the exception's, which names the worker's temp file (#18477).
+UNSUPPORTED_AUDIO_MESSAGE = "Reference audio could not be decoded"
+
+
+class UndecodableReference(Exception):
+    """The reference audio failed inside pocket_tts's own reader: the client's file, answered 422 (#18477)."""
+
+
+def _read_reference(audio_path: str) -> None:
+    """Decode the reference with pocket_tts's own reader, so only a failure HERE is the client's 422 (#18477).
+
+    ``get_state_for_audio_prompt`` reads it again; a reference is seconds long, so the second read is cheap. An
+    error anywhere else (the model, torch, a truncated checkpoint's ``EOFError``, the file system) stays a 500,
+    and so does a missing soundfile (``ImportError``), which is the worker's install, not the client's file.
+    """
+    from pocket_tts.data.audio import audio_read
+
+    try:
+        audio_read(audio_path)
+    except Exception as e:
+        if isinstance(e, _READER_DECODE_ERRORS) or type(e).__name__ == "LibsndfileError":
+            raise UndecodableReference(type(e).__name__) from e
+        raise
+
+
+def _unsupported_audio() -> HTTPException:
+    """The coded 422 for an undecodable reference; the backend's ``TTSClient`` keys on the code (#18477)."""
+    return HTTPException(422, detail={"code": UNSUPPORTED_AUDIO_CODE, "message": UNSUPPORTED_AUDIO_MESSAGE})
+
+
+def _run_create_voice(name: str, audio_path: str, consent: "dict | None" = None) -> str:
+    """Extract voice embedding and save as .safetensors, with the speaker's consent record (#23316)."""
     from pocket_tts import export_model_state
 
+    _read_reference(audio_path)
     vid = str(uuid.uuid4())[:8]
     voice_state = _model.get_state_for_audio_prompt(audio_path)
     sf_path = VOICES_DIR / f"{vid}.safetensors"
     export_model_state(voice_state, str(sf_path))
 
-    meta = _load_metadata()
-    meta["voices"][vid] = {
-        "name": name,
-        "created": datetime.now(timezone.utc).isoformat(),
-        "file": f"{vid}.safetensors",
-    }
-    _save_metadata(meta)
+    with _lease_lock:  # the one lock over metadata.json read-modify-writes, so a concurrent delete loses nothing
+        meta = _load_metadata()
+        meta["voices"][vid] = {
+            "name": name,
+            "created": datetime.now(timezone.utc).isoformat(),
+            "file": f"{vid}.safetensors",
+            "consent": consent,
+        }
+        _save_metadata(meta)
     _voice_cache[vid] = voice_state
     logger.info("Voice profile created: %s (%s)", name, vid)
     return vid
@@ -456,6 +591,7 @@ def _run_clone_synthesis(text: str, audio_path: str) -> bytes:
     so the derived state is used once and dropped. ``/voices/create`` is
     the endpoint for a reusable voice.
     """
+    _read_reference(audio_path)
     voice_state = _model.get_state_for_audio_prompt(audio_path)
     audio = _model.generate_audio(voice_state, text)
     return _to_wav_bytes(audio, _model.sample_rate)
@@ -501,7 +637,8 @@ async def synthesize(
         raise HTTPException(404, detail=str(e)) from e
     except Exception as e:
         logger.error("Synthesis error: %s", e)
-        raise HTTPException(500, detail=f"Synthesis failed: {e}") from e
+        # Type only: the text of a voice-state load failure names the worker's voices directory (#18477).
+        raise HTTPException(500, detail=f"Synthesis failed: {type(e).__name__}") from e
     return StreamingResponse(
         io.BytesIO(wav),
         media_type="audio/wav",
@@ -509,15 +646,56 @@ async def synthesize(
     )
 
 
+#: A stream's terminal frames (#23372). After its WAV frames, a complete stream sends a zero length; a render
+#: that fails sends an error frame, ``STREAM_ERROR_LENGTH`` then ``[4-byte length][UTF-8 code]``. Without them a
+#: failure on a frame boundary read as a clean end, and the reply played silence. The backend asks for them with
+#: this request header and the worker answers with the same response header, so neither side meets a format it
+#: predates: a backend that does not ask gets the old body, and a worker that does not answer is read as before.
+STREAM_ERROR_LENGTH = 0xFFFFFFFF
+STREAM_END_MARKER_HEADER = "X-TTS-Stream-End"
+STREAM_VOICE_NOT_FOUND_CODE = "voice.not_found"
+STREAM_SYNTHESIS_FAILED_CODE = "synthesis.failed"
+
+
+def _stream_error_frame(error: Exception) -> bytes:
+    """The terminal frame for a failed render; ``VoiceNotFound`` is the voice gone between resolve and lease."""
+    code = STREAM_VOICE_NOT_FOUND_CODE if isinstance(error, VoiceNotFound) else STREAM_SYNTHESIS_FAILED_CODE
+    body = code.encode("utf-8")
+    return STREAM_ERROR_LENGTH.to_bytes(4, "big") + len(body).to_bytes(4, "big") + body
+
+
+async def _framed_stream(text: str, voice_id: str, terminal: bool = True):
+    """The stream body: one ``[length][WAV]`` frame per chunk, then, with *terminal*, the end or error frame.
+
+    Without *terminal* (a backend that did not ask) the body ends at EOF, failed or not, as it did before #23372.
+    A client that hangs up (barge-in) closes this generator with ``GeneratorExit``, which is not an
+    ``Exception``: nothing more is sent to a socket that is already gone.
+    """
+    try:
+        async for wav_chunk in _stream_synthesis_async(text, voice_id):
+            yield len(wav_chunk).to_bytes(4, "big") + wav_chunk
+    except Exception as e:
+        # The 200 has already started, so the failure travels in the body as a coded frame.
+        logger.error("Streaming synthesis error: %s", e)
+        if terminal:
+            yield _stream_error_frame(e)
+        return
+    if terminal:
+        yield (0).to_bytes(4, "big")
+
+
 @app.post("/tts/synthesize/stream")
 async def synthesize_stream(
     text: str = Form(...),
     voice_id: str = Form(DEFAULT_VOICE),
+    stream_end: str = Header("", alias=STREAM_END_MARKER_HEADER),
 ) -> StreamingResponse:
     """Stream ~250ms mini-WAV chunks as they're generated (#12501).
 
     Wire format: ``[4-byte big-endian length][WAV bytes]`` repeated back
-    to back, ``media_type=application/octet-stream``. Each WAV payload is
+    to back, then, when the request asked with ``STREAM_END_MARKER_HEADER``,
+    a terminal frame (``_framed_stream``, #23372),
+    ``media_type=application/octet-stream``. Each WAV payload is
     a complete, independently-decodable file (the same ``_to_wav_bytes``
     output the whole-utterance endpoint produces), so the caller
     (``tts_client.synthesize_stream``) can forward every chunk to the
@@ -534,22 +712,18 @@ async def synthesize_stream(
     try:
         # Resolve (and warm the cache for) the voice before the response
         # starts streaming, so a bad voice_id fails fast with a real 404.
-        await loop.run_in_executor(None, _get_voice_state, voice_id)
+        # Leased, so a delete cannot interleave with the cache write (#23315). A delete after this returns and
+        # before the stream's own lease is taken still ends the stream early, as an unknown voice did before.
+        await loop.run_in_executor(None, _resolve_leased, voice_id)
     except ValueError as e:
         raise HTTPException(404, detail=str(e)) from e
 
-    async def _framed():
-        try:
-            async for wav_chunk in _stream_synthesis_async(text, voice_id):
-                yield len(wav_chunk).to_bytes(4, "big") + wav_chunk
-        except Exception as e:
-            # The 200 response has already started, so this can only be
-            # surfaced as a truncated body — the client's readexactly()
-            # (tts_client.synthesize_stream) turns that into an explicit
-            # error rather than silently-short audio.
-            logger.error("Streaming synthesis error: %s", e)
-
-    return StreamingResponse(_framed(), media_type="application/octet-stream")
+    terminal = stream_end == "1"
+    return StreamingResponse(
+        _framed_stream(text, voice_id, terminal),
+        media_type="application/octet-stream",
+        headers={STREAM_END_MARKER_HEADER: "1"} if terminal else None,
+    )
 
 
 @app.post("/tts/clone-voice")
@@ -581,9 +755,13 @@ async def clone_voice(
     loop = asyncio.get_event_loop()
     try:
         wav = await loop.run_in_executor(None, _run_clone_synthesis, text, tmp_path)
+    except UndecodableReference as e:
+        logger.warning("Voice cloning: the reference audio could not be decoded: %s", e.__cause__)
+        raise _unsupported_audio() from e
     except Exception as e:
         logger.error("Voice cloning error: %s", e)
-        raise HTTPException(500, detail=f"Voice cloning failed: {e}") from e
+        # The detail names the failure's type only: its text can carry the worker's temp-file path (#18477).
+        raise HTTPException(500, detail=f"Voice cloning failed: {type(e).__name__}") from e
     finally:
         os.unlink(tmp_path)
     return StreamingResponse(
@@ -607,19 +785,34 @@ async def list_voices() -> JSONResponse:
                 "name": info.get("name", vid),
                 "builtin": False,
                 "created": info.get("created", ""),
+                # #23316: None for a voice created before consent was recorded, shown as "consent not recorded".
+                "consent": info.get("consent"),
             }
         )
     return JSONResponse(voices)
+
+
+def _parse_consent(consent: str) -> dict | None:
+    """The backend's consent record (#23316): ``None`` when absent (an older backend), 400 unless a JSON object."""
+    try:
+        record = json.loads(consent) if consent else None
+    except ValueError as e:
+        raise HTTPException(400, detail="consent is not a JSON object") from e
+    if record is not None and not isinstance(record, dict):
+        raise HTTPException(400, detail="consent is not a JSON object")
+    return record
 
 
 @app.post("/voices/create")
 async def create_voice(
     name: str = Form(...),
     audio: UploadFile = File(...),
+    consent: str = Form(""),
 ) -> JSONResponse:
-    """Create voice profile from reference audio."""
+    """Create voice profile from reference audio; ``consent`` is the backend's attestation record as JSON (#23316)."""
     if not _model_loaded:
         raise HTTPException(503, detail=f"Model not ready: {_model_error}")
+    consent_record = _parse_consent(consent)
     import tempfile
 
     audio_bytes = await audio.read()
@@ -629,31 +822,42 @@ async def create_voice(
         tmp_path = tmp.name
     loop = asyncio.get_event_loop()
     try:
-        vid = await loop.run_in_executor(None, _run_create_voice, name, tmp_path)
+        vid = await loop.run_in_executor(None, _run_create_voice, name, tmp_path, consent_record)
+    except UndecodableReference as e:
+        logger.warning("Voice creation: the reference audio could not be decoded: %s", e.__cause__)
+        raise _unsupported_audio() from e
     except Exception as e:
         logger.error("Voice creation error: %s", e)
-        if type(e).__name__ == "LibsndfileError":  # #18477: the reference could not be decoded: the client's file
-            raise HTTPException(422, detail=f"Reference audio could not be decoded: {e}") from e
-        raise HTTPException(500, detail=f"Voice creation failed: {e}") from e
+        # The detail names the failure's type only: its text can carry the worker's temp-file path (#18477).
+        raise HTTPException(500, detail=f"Voice creation failed: {type(e).__name__}") from e
     finally:
         os.unlink(tmp_path)
     return JSONResponse({"id": vid, "name": name})
 
 
+def _delete_voice_profile(voice_id: str) -> None:
+    """Remove *voice_id*'s file, metadata entry and cached state; blocking disk I/O, run off the event loop."""
+    with _lease_lock:  # no render can take the voice between these checks and the delete (#23315)
+        meta = _load_metadata()
+        if voice_id not in meta.get("voices", {}):  # codeql[py/path-injection]
+            raise HTTPException(404, detail=f"Voice not found: {voice_id}")  # codeql[py/path-injection]
+        if voice_id in _voice_leases:
+            logger.info("Delete of voice %s refused: held by %d render(s)", voice_id, _voice_leases[voice_id])
+            raise HTTPException(409, detail={"code": VOICE_IN_USE_CODE, "message": "Voice is in use by a synthesis"})
+        sf_path = VOICES_DIR / f"{voice_id}.safetensors"
+        if sf_path.exists():
+            sf_path.unlink()
+        del meta["voices"][voice_id]
+        _save_metadata(meta)
+        _voice_cache.pop(voice_id, None)
+
+
 @app.delete("/voices/{voice_id}")
 async def delete_voice(voice_id: str) -> JSONResponse:
-    """Delete a custom voice profile."""
+    """Delete a custom voice profile; refused with 409 ``voice.in_use`` while a render holds it (#23315)."""
     if voice_id in BUILTIN_VOICES:
         raise HTTPException(400, detail="Cannot delete built-in voice")
-    meta = _load_metadata()
-    if voice_id not in meta.get("voices", {}):  # codeql[py/path-injection]
-        raise HTTPException(404, detail=f"Voice not found: {voice_id}")  # codeql[py/path-injection]
-    sf_path = VOICES_DIR / f"{voice_id}.safetensors"
-    if sf_path.exists():
-        sf_path.unlink()
-    del meta["voices"][voice_id]
-    _save_metadata(meta)
-    _voice_cache.pop(voice_id, None)
+    await asyncio.to_thread(_delete_voice_profile, voice_id)
     return JSONResponse({"deleted": voice_id})
 
 

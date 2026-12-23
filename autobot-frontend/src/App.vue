@@ -113,7 +113,6 @@ import { useRuntimeFeaturesStore } from '@/stores/useRuntimeFeaturesStore'
 import { useSystemStatus } from '@/composables/useSystemStatus'
 import { SYSTEM_STATUS_KEY } from '@/composables/systemStatusContext'
 import { useHostSelection, type InfrastructureHost } from '@/composables/useHostSelection';
-import { useRestoredChatCloseOnce } from '@/composables/chat/useChatCompanyScope'
 import { useGlobalShortcuts } from '@/composables/useGlobalShortcuts'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import SystemStatusModal from '@/components/layout/SystemStatusModal.vue'
@@ -169,7 +168,6 @@ export default {
     }));
     const userStore = useUserStore();
     const chatStore = useChatStore();
-    useRestoredChatCloseOnce(); // #23167: a restored other-company chat is closed on every route
     const knowledgeStore = useKnowledgeStore();
     // #10502: runtime (deployment) feature flags from /api/frontend-config,
     // used to gate the Company OS nav item when the deployment lacks the

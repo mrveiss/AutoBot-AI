@@ -11,12 +11,16 @@ import asyncio
 import json
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Tuple
+from typing import Any, AsyncIterator, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from llm_shared import streaming
+from llm_shared.usage import ollama_usage
 
 logger = get_logger(__name__)
+
+#: Raised (and logged) when a stream is cut by a limit or provider error before any answer text arrived (#23416).
+NO_ANSWER_CONTENT = "stream ended before any answer content was produced"
 
 # Issue #380: Module-level frozenset for O(1) lookup
 _OPENAI_PROVIDERS = frozenset({"openai", "gpt"})
@@ -56,6 +60,7 @@ class StreamProcessor:
         self.chunk_count = 0
         self.accumulated_content = ""
         self.start_time = None
+        self.usage: Dict[str, int] | None = None  # the token counts the provider's final chunk reported (#22123)
 
     async def process_chunk(self, chunk_data: str) -> Tuple[bool, str | None]:
         """
@@ -100,6 +105,7 @@ class OllamaStreamProcessor(StreamProcessor):
             if chunk_json.get("done", False):
                 logger.info("🎯 Ollama stream completion signal received (done=true)")
                 self.expecting_done = True
+                self.usage = ollama_usage(chunk_json)  # the done chunk is the only one that carries the counts
                 return True, None  # Natural completion
 
             # Extract content from message
@@ -195,20 +201,23 @@ class OpenAIStreamProcessor(StreamProcessor):
 
 
 def _check_stream_limits(
-    chunk_count: int,
-    max_chunks: int,
     current_buffer_size: int,
     max_buffer_size: int,
+    total_chunk_count: int = 0,
+    max_total_chunks: int | None = None,
 ) -> StreamCompletionSignal | None:
     """Issue #665: Extracted from _process_stream_loop to reduce function length.
 
-    Check if stream has exceeded chunk or buffer limits.
+    Check if stream has exceeded the total-chunk or buffer limits; ``total_chunk_count`` already
+    includes the current chunk (``>``). The ``max_chunks`` content cap is not here: it is checked
+    where a content chunk arrives (``_iter_stream_content``), so a ``done`` chunk that follows exactly
+    ``max_chunks`` content chunks is still read and its usage kept (#23416).
 
     Returns:
         StreamCompletionSignal if limit exceeded, None otherwise.
     """
-    if chunk_count > max_chunks:
-        logger.warning("⚠️ Reached maximum chunk limit (%s)", max_chunks)
+    if max_total_chunks is not None and total_chunk_count > max_total_chunks:
+        logger.warning("⚠️ Reached maximum total chunk limit (%s), thinking included", max_total_chunks)
         return StreamCompletionSignal.MAX_CHUNKS_REACHED
 
     if current_buffer_size > max_buffer_size:
@@ -265,61 +274,79 @@ def _check_error_condition(processor: StreamProcessor, chunk_data: str) -> Strea
     return None
 
 
+@dataclass
+class _LoopState:
+    """What a stream loop learned besides its text: how it ended, how many chunks, the first-token time."""
+
+    total_chunks: int = 0  # every chunk, thinking-only included: what ``max_total_chunks`` bounds
+    content_chunks: int = 0  # content-bearing chunks: what ``max_chunks`` bounds (#23416)
+    buffer_size: int = 0
+    signal: StreamCompletionSignal | None = None
+    ttft_seconds: float | None = None
+
+
+async def _iter_stream_content(
+    response,
+    processor: StreamProcessor,
+    state: _LoopState,
+    max_chunks: int,
+    max_buffer_size: int,
+    stream_start: float | None,
+    max_total_chunks: int | None,
+) -> AsyncIterator[str]:
+    """The ONE chunk loop (Issue #281, #551, #665): yields each content chunk until completion or a limit.
+
+    ``state`` ends up holding the completion signal. Issue #14211: when ``stream_start`` (a
+    ``streaming.mark_stream_start()`` reference) is given, the time to the first content chunk is captured.
+    """
+    content_parts: List[str] = []
+    async for chunk_bytes in response.content:
+        state.total_chunks += 1
+        state.buffer_size += len(chunk_bytes)
+        state.signal = _check_stream_limits(state.buffer_size, max_buffer_size, state.total_chunks, max_total_chunks)
+        if state.signal:
+            return
+        chunk_data = _decode_chunk(chunk_bytes, state.total_chunks)
+        if chunk_data is None:
+            continue
+        state.signal = _check_error_condition(processor, chunk_data)
+        if state.signal:
+            return
+        is_complete, content_to_add = await processor.process_chunk(chunk_data)
+        if content_to_add:
+            if state.content_chunks >= max_chunks:
+                logger.warning("⚠️ Reached maximum chunk limit (%s)", max_chunks)
+                state.signal = StreamCompletionSignal.MAX_CHUNKS_REACHED
+                return
+            state.content_chunks += 1
+            if state.ttft_seconds is None and stream_start is not None:
+                state.ttft_seconds = streaming.time_to_first_token(stream_start)
+            content_parts.append(content_to_add)
+            yield content_to_add
+        if is_complete:
+            state.signal = _determine_completion_signal(processor, chunk_data, content_parts, state.total_chunks)
+            return
+        if state.total_chunks % 10 == 0:  # brief yield to prevent blocking
+            await asyncio.sleep(0)
+
+
 async def _process_stream_loop(
     response,
     processor: StreamProcessor,
     max_chunks: int,
     max_buffer_size: int = 10 * 1024 * 1024,
     stream_start: float | None = None,
+    max_total_chunks: int | None = None,
 ) -> Tuple[List[str], int, StreamCompletionSignal | None, float | None]:
-    """Process stream chunks until completion or limit (Issue #281, #551, #665).
-
-    Issue #14211: when ``stream_start`` (a ``streaming.mark_stream_start()``
-    reference) is provided, the elapsed time to the first non-empty content
-    chunk is captured and returned as time-to-first-token.
-    """
-    content_parts: List[str] = []
-    chunk_count = 0
-    completion_signal: StreamCompletionSignal | None = None
-    current_buffer_size = 0
-    ttft_seconds: float | None = None
-
-    async for chunk_bytes in response.content:
-        chunk_count += 1
-        current_buffer_size += len(chunk_bytes)
-
-        # Check stream limits
-        limit_signal = _check_stream_limits(chunk_count, max_chunks, current_buffer_size, max_buffer_size)
-        if limit_signal:
-            completion_signal = limit_signal
-            break
-
-        # Decode chunk
-        chunk_data = _decode_chunk(chunk_bytes, chunk_count)
-        if chunk_data is None:
-            continue
-
-        # Check for error conditions
-        error_signal = _check_error_condition(processor, chunk_data)
-        if error_signal:
-            completion_signal = error_signal
-            break
-
-        # Process chunk and check completion
-        is_complete, content_to_add = await processor.process_chunk(chunk_data)
-        if content_to_add:
-            if ttft_seconds is None and stream_start is not None:
-                ttft_seconds = streaming.time_to_first_token(stream_start)
-            content_parts.append(content_to_add)
-        if is_complete:
-            completion_signal = _determine_completion_signal(processor, chunk_data, content_parts, chunk_count)
-            break
-
-        # Brief yield to prevent blocking every 10 chunks
-        if chunk_count % 10 == 0:
-            await asyncio.sleep(0)
-
-    return content_parts, chunk_count, completion_signal, ttft_seconds
+    """Collect ``_iter_stream_content`` whole: the accumulate-then-return form of the one chunk loop."""
+    state = _LoopState()
+    content_parts = [
+        text
+        async for text in _iter_stream_content(
+            response, processor, state, max_chunks, max_buffer_size, stream_start, max_total_chunks
+        )
+    ]
+    return content_parts, state.total_chunks, state.signal, state.ttft_seconds
 
 
 class StreamProcessorFactory:
@@ -381,6 +408,8 @@ async def process_llm_stream(
     provider: str = "ollama",
     max_chunks: int = 1000,
     max_buffer_size: int = 10 * 1024 * 1024,  # 10MB default
+    usage_sink: Dict[str, int] | None = None,
+    max_total_chunks: int | None = None,
 ) -> Tuple[str, bool, float | None]:
     """
     Process LLM streaming response using completion signals instead of timeouts.
@@ -391,8 +420,10 @@ async def process_llm_stream(
     Args:
         response: HTTP response object with streaming content
         provider: LLM provider name
-        max_chunks: Maximum chunks to process (safety limit)
+        max_chunks: Maximum content-bearing chunks (thinking-only chunks do not count, #23416)
         max_buffer_size: Maximum buffer size in bytes (default 10MB)
+        usage_sink: When given, filled with the token counts the final chunk reported (#22123)
+        max_total_chunks: Bound on all chunks incl. thinking-only ones; None = unbounded (#23416)
 
     Returns:
         Tuple of (accumulated_content, completed_successfully, time_to_first_token_seconds)
@@ -411,7 +442,7 @@ async def process_llm_stream(
     ttft_seconds: float | None = None
     try:
         content_parts, chunk_count, completion_signal, ttft_seconds = await _process_stream_loop(
-            response, processor, max_chunks, max_buffer_size, stream_start
+            response, processor, max_chunks, max_buffer_size, stream_start, max_total_chunks
         )
     except Exception as e:
         completion_signal = StreamCompletionSignal.ERROR_CONDITION
@@ -422,6 +453,8 @@ async def process_llm_stream(
     accumulated_content = "".join(content_parts)
     processing_time = asyncio.get_running_loop().time() - processor.start_time
     completed_successfully = _determine_stream_completion(completion_signal)
+    if usage_sink is not None and processor.usage:
+        usage_sink.update(processor.usage)
 
     _log_stream_completion(
         chunk_count,
@@ -431,6 +464,38 @@ async def process_llm_stream(
         processing_time,
     )
     return accumulated_content, completed_successfully, ttft_seconds
+
+
+async def iter_llm_stream(
+    response,
+    provider: str = "ollama",
+    max_chunks: int = 1000,
+    max_buffer_size: int = 10 * 1024 * 1024,
+    usage_sink: Dict[str, int] | None = None,
+    max_total_chunks: int | None = None,
+) -> AsyncIterator[str]:
+    """Yield an LLM stream's text chunks as they arrive: ``process_llm_stream``'s incremental form (#23416).
+
+    Same processor, same chunk loop, same caps as ``process_llm_stream`` (``max_chunks`` counts content chunks,
+    ``max_total_chunks`` all of them). ``usage_sink`` is filled from the final chunk when the stream ends or
+    is closed early. Raises ``RuntimeError`` when the stream is cut before any answer text, so no empty reply
+    is taken for an answer.
+    """
+    processor = StreamProcessorFactory.create_processor(provider, max_chunks)
+    state = _LoopState()
+    stream_start = streaming.mark_stream_start()
+    try:
+        async for text in _iter_stream_content(
+            response, processor, state, max_chunks, max_buffer_size, stream_start, max_total_chunks
+        ):
+            yield text
+    finally:  # an early close (client gone) still records the usage seen so far
+        if usage_sink is not None and processor.usage:
+            usage_sink.update(processor.usage)
+    if not _determine_stream_completion(state.signal):
+        logger.warning("%s stream did not complete properly (signal=%s)", provider, state.signal)
+        if not state.content_chunks:
+            raise RuntimeError(NO_ANSWER_CONTENT)
 
 
 async def process_stream_with_cancellation(

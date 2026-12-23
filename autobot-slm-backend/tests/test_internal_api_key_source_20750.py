@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import yaml
+from _vault_client_loader import load_vault_client
 
 _ROOT = Path(__file__).resolve().parents[1]
 _ANSIBLE = _ROOT / "ansible"
@@ -269,26 +270,14 @@ async def test_a_failing_finding_never_replaces_the_callers_error(monkeypatch) -
     await mod.report_backend_refused_internal_key("/x")  # does not raise
 
 
-def _load_vault_client():
-    """vault_client from its file: the conftest stubs `user_management` session-wide."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "_vault_client_20750", _ROOT / "user_management/services/vault_client.py"
-    )
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def _vault(monkeypatch, status: int, internal_key: str, service_key: str):
-    vc = _load_vault_client()
+    vc = load_vault_client()
 
     resp = AsyncMock(status=status, ok=status < 400)
     resp.text = AsyncMock(return_value="refused")
     cm = AsyncMock(__aenter__=AsyncMock(return_value=resp), __aexit__=AsyncMock(return_value=False))
     monkeypatch.setattr(vc, "get_http_client", lambda: MagicMock(tracked_request=MagicMock(return_value=cm)))
-    monkeypatch.setattr(vc, "_INTERNAL_API_KEY", internal_key)
+    monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", internal_key)
     monkeypatch.setattr(vc, "_SERVICE_KEY", service_key)
     report = AsyncMock()
     monkeypatch.setitem(
@@ -315,3 +304,17 @@ async def test_only_a_refused_internal_key_is_that_finding(monkeypatch, status: 
     with pytest.raises(vc.VaultClientError):
         await vc._request("GET", "/api/v2/secrets/system")
     report.assert_not_awaited()
+
+
+def test_copy_id_or_none_is_none_for_empty_or_malformed_and_never_logs_the_value(caplog) -> None:
+    """The one stored backend-copy id parser: empty and malformed are no copy; a valid id parses."""
+    import uuid
+
+    parse = load_vault_client().copy_id_or_none
+    valid = uuid.uuid4()
+    assert parse(None, label="t") is None and parse("", label="t") is None
+    assert parse(str(valid), label="t") == valid
+    with caplog.at_level("WARNING"):
+        assert parse("not-a-uuid-secret", label="provider=p") is None
+        assert parse(12345, label="provider=p") is None
+    assert "provider=p" in caplog.text and "not-a-uuid-secret" not in caplog.text

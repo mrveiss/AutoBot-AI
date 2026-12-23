@@ -138,11 +138,14 @@ def surviving_reply(
     """The one entry that shows an iteration's answer: its prose, else the ``respond`` bubble that made it redundant.
 
     Narration dropped as a repeat of the ``respond`` text leaves the bubble as the reply, so the iteration's
-    usage belongs on it (#21880).
+    usage belongs on it (#21880). An iteration that only called a tool (no prose, no ``respond``), such as one cut
+    off after its command ran, keeps its usage on the first assistant step it stored (#22123).
     """
     if final_entry is not None:
         return final_entry
-    return next((e for e in tool_entries if _is_respond_entry(e)), None)
+    entries = list(tool_entries)
+    respond = next((e for e in entries if _is_respond_entry(e)), None)
+    return respond or next((e for e in entries if e.get("sender") == "assistant"), None)
 
 
 def stable_entry_id(turn_id: str, iteration: int | None, kind: str, text: str, occurrence: int = 0) -> str:

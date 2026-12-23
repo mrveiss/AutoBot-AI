@@ -29,7 +29,7 @@ WORKFLOW_REACH = declare(
     discover=lambda root: sorted(root.glob(".github/workflows/*.yml")),
     what="workflow files checked for a self-hosted runner reached outside the trust gate",
     roots=(".github/workflows",),
-    floor=82,
+    floor=81,  # mid-window: population 82; lowered: #23575 removed the AI security review workflow (owner, #23154)
     growth=10,
 )
 _RUNS_ON = "${{ fromJSON(needs.changes.outputs.runner) }}"
@@ -39,7 +39,9 @@ _RUNNER_INPUT = "${{ needs.changes.outputs.runner }}"
 _GATE_RUNS_ON = "${{ fromJSON(needs.changes.outputs.gate_runner) }}"
 
 # ci.yml direct jobs that stay on GitHub-hosted runners, and why. None: release-eligible moved to its own workflow.
-_HOSTED_DIRECT: dict[str, str] = {}
+_HOSTED_DIRECT: dict[str, str] = {
+    "live": "#22945: the runner-liveness query cannot run on the pool it decides about",
+}
 
 # ci.yml `uses:` jobs that stay on GitHub-hosted runners, and why.
 _HOSTED_CALLS = {
@@ -109,14 +111,17 @@ def test_summary_gates_are_found_and_gate_runner_is_hosted_exactly_when_runner_i
     assert _jobs()["changes"]["outputs"]["gate_runner"] == "${{ steps.route.outputs.gate_runner }}"
     route = next(st for st in _jobs()["changes"]["steps"] if st.get("id") == "route")["run"]
     lines = [line.strip() for line in route.splitlines()]
-    # The trust branch, not the first whole-line `else` (the shard-route loop above it has its own, #23081).
-    opening = lines.index('if [ "${HEAVY}" = "true" ]; then')
-    branch = lines.index("else", opening)
-    echo = "echo '{}' >> \"$GITHUB_OUTPUT\""
-    routes = (("runner", '["self-hosted","autobot-heavy"]'), ("gate_runner", '["self-hosted","autobot-light"]'))
-    for key, pooled in routes:
-        assert echo.format(f"{key}={pooled}") in lines[:branch], f"{key} is not pooled on the trusted branch"
-        assert echo.format(f'{key}="ubuntu-latest"') in lines[branch:], f"{key} is not hosted on the other branch"
+    # #22945: each is hosted unless the trust gate AND an online runner of its label say otherwise; the value
+    # is executed per case in ci_shard_overflow_23081_test.py (test_the_run_wide_runners_follow_the_online_runners).
+    pooled = (
+        ("runner", "POOL_ONLINE", '["self-hosted","autobot-heavy"]'),
+        ("gate_runner", "LIGHT_ONLINE", '["self-hosted","autobot-light"]'),
+    )
+    for key, online, value in pooled:
+        assert f"{key}='\"ubuntu-latest\"'" in lines, f"{key} does not default to hosted"
+        want = f'if [ "${{HEAVY}}" = "true" ] && [ "${{{online}}}" -gt 0 ]; then {key}=\'{value}\'; fi'
+        assert want in lines, f"{key} is not pooled on the trusted, online branch"
+        assert f'echo "{key}=${{{key}}}" >> "$GITHUB_OUTPUT"' in lines
 
 
 def test_every_called_workflow_gets_the_runner_or_is_listed_hosted() -> None:
@@ -194,7 +199,7 @@ def test_pool_by_hand_detector_contrast(name: str, text: str, called: set[str], 
     assert _reaches_pool_by_hand(name, text, called) is expected
 
 
-def _changes_routes(event: str, ref: str, var: str, ours: str) -> bool:
+def _changes_routes(event: str, ref: str, var: str, ours: str, online: str = "2") -> bool:
     """The `changes` runs-on expression, evaluated; True = it picks the pool."""
     expr = _norm(_jobs()["changes"]["runs-on"])
     body = expr.removeprefix("${{").removesuffix("}}").split("&& fromJSON(")[0]
@@ -202,7 +207,13 @@ def _changes_routes(event: str, ref: str, var: str, ours: str) -> bool:
     body = body.replace("!startsWith(github.ref, 'refs/heads/ci/pr-')", guard)
     stack = "'x' == 'x'" if ref.startswith("refs/heads/stack/") else "'x' == 'y'"
     body = body.replace("startsWith(github.ref, 'refs/heads/stack/')", stack)
-    ctx = {"github.event_name": event, "github.ref": ref, "vars.HEAVY_RUNNER": var, "inputs.ours": ours}
+    ctx = {
+        "github.event_name": event,
+        "github.ref": ref,
+        "vars.HEAVY_RUNNER": var,
+        "inputs.ours": ours,
+        "needs.live.outputs.pool_online": online,
+    }
     return evaluate("${{" + body + "}}", ctx)
 
 
@@ -287,3 +298,9 @@ def test_folded_pool_detector_contrast() -> None:
     assert _ungated_pool_bodies(_FOLDED_UNGATED)
     assert not _ungated_pool_bodies(_FOLDED_GATED)
     assert not _ungated_pool_bodies("jobs:\n  x:\n    runs-on: >-\n      ubuntu-latest\n")
+
+
+@pytest.mark.parametrize(("online", "expected"), [("2", True), ("1", True), ("0", False), ("", False)])
+def test_changes_job_runs_on_the_pool_only_while_a_runner_is_online(online: str, expected: bool) -> None:
+    """#22945: a trusted stack run whose pool is offline (or unknown) runs `changes` hosted, never queued."""
+    assert _changes_routes("workflow_dispatch", "refs/heads/stack/x", "on", "true", online) is expected

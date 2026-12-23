@@ -24,7 +24,7 @@ import time
 from typing import Any, AsyncIterator, Dict, List, Sequence
 
 from autobot_shared.logging_manager import get_logger
-from llm_shared.models import LLMRequest, LLMResponse, ToolCall
+from llm_shared.models import UNSET_TOP_P, LLMRequest, LLMResponse, ToolCall
 from llm_shared.structured_output import StructuredOutputMode, response_format_for_mode
 
 from ..base_provider import BaseProvider
@@ -159,7 +159,7 @@ class OpenAICompatibleProvider(BaseProvider):
         if self._accepts_temperature(model):
             params["temperature"] = request.temperature
         if self.include_top_p:
-            params["top_p"] = request.top_p
+            params["top_p"] = UNSET_TOP_P if request.top_p is None else request.top_p
         max_tokens = request.max_tokens or self.default_max_tokens
         if max_tokens:
             params[self._max_tokens_param(model)] = max_tokens

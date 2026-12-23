@@ -14,9 +14,17 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, field_validator
+from pydantic_settings import SettingsConfigDict
 
+from autobot_shared.paths import project_root
+from autobot_shared.ssot_config import config
+from autobot_shared.ssot_llm_sampling import (
+    TEMPERATURE_ENV,
+    TOP_P_ENV,
+    LegacySamplingSettings,
+    coerce_sampling,
+)
 from constants.model_constants import ModelConfig, ModelConstants
 from constants.network_constants import NetworkConstants
 
@@ -24,11 +32,13 @@ from .admission import AdmissionPriority
 from .types import LLMType, ProviderType
 
 
-class LLMSettings(BaseSettings):
+class LLMSettings(LegacySamplingSettings):
     """LLM configuration using pydantic-settings for async config management"""
 
+    # The project-root .env first (the file the SSOT reads), the cwd .env over it: a backend started from
+    # autobot-backend/ resolves the sampling settings from the same file as ``config.llm_*`` (#23428).
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(str(project_root() / ".env"), ".env"),
         env_file_encoding="utf-8",
         extra="allow",
         populate_by_name=True,
@@ -49,17 +59,19 @@ class LLMSettings(BaseSettings):
         default=ModelConstants.DEFAULT_OLLAMA_MODEL,
         validation_alias="DEFAULT_LLM_MODEL",
     )
+    # Sampling: AUTOBOT_LLM_TEMPERATURE / AUTOBOT_LLM_TOP_P are the settings (the SSOT ``config.llm_*``, the
+    # default here); LLM_TEMPERATURE / LLM_TOP_P are deprecated aliases and the AUTOBOT_* name wins (#23428).
     temperature: float = Field(
-        default=ModelConfig.DEFAULT_TEMPERATURE,
-        validation_alias="LLM_TEMPERATURE",
+        default_factory=lambda: config.llm_temperature,
+        validation_alias="AUTOBOT_LLM_TEMPERATURE",
     )
     top_k: int = Field(
         default=ModelConfig.DEFAULT_TOP_K,
         validation_alias="LLM_TOP_K",
     )
     top_p: float = Field(
-        default=ModelConfig.DEFAULT_TOP_P,
-        validation_alias="LLM_TOP_P",
+        default_factory=lambda: config.llm_top_p,
+        validation_alias="AUTOBOT_LLM_TOP_P",
     )
     repeat_penalty: float = Field(
         default=ModelConfig.DEFAULT_REPEAT_PENALTY,
@@ -69,6 +81,14 @@ class LLMSettings(BaseSettings):
         default=ModelConfig.DEFAULT_NUM_CTX,
         validation_alias="LLM_CONTEXT_SIZE",
     )
+
+    @field_validator("temperature", "top_p", mode="before")
+    @classmethod
+    def _lenient_sampling(cls, value: Any, info: Any) -> float:
+        """An unparseable env value falls back to the SSOT value with a warning, as ``config.llm_*`` does."""
+        canonical = TEMPERATURE_ENV if info.field_name == "temperature" else TOP_P_ENV
+        fallback = config.llm_temperature if info.field_name == "temperature" else config.llm_top_p
+        return coerce_sampling(value, fallback, canonical)
 
     # Performance settings - optimized for high-end hardware
     max_retries: int = Field(
@@ -96,6 +116,11 @@ class LLMSettings(BaseSettings):
     max_chunks: int = Field(
         default=ModelConfig.DEFAULT_MAX_CHUNKS,
         validation_alias="LLM_MAX_CHUNKS",
+    )
+    # Bound on every chunk incl. thinking-only ones, so a runaway think loop still ends (#23416)
+    max_total_chunks: int = Field(
+        default=ModelConfig.DEFAULT_MAX_TOTAL_CHUNKS,
+        validation_alias="LLM_MAX_TOTAL_CHUNKS",
     )
 
 
@@ -150,6 +175,21 @@ class LLMChatMessage:
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
+#: What an OpenAI-compatible API gets when the request supplied no ``top_p`` (the old ``LLMRequest`` default).
+UNSET_TOP_P = 1.0
+
+#: What a vLLM engine gets when the request supplied no ``top_p`` (vLLM's own sampling default).
+VLLM_UNSET_TOP_P = 0.95
+
+#: vLLM accepts ``top_p`` only in (0, 1]; the OpenAI-compatible schema also accepts 0, which becomes this floor.
+VLLM_MIN_TOP_P = 1e-5
+
+
+def vllm_top_p(value: float) -> float:
+    """*value* as a ``top_p`` vLLM accepts: anything at or below 0 is raised to :data:`VLLM_MIN_TOP_P`."""
+    return max(value, VLLM_MIN_TOP_P)
+
+
 @dataclass
 class LLMRequest:
     """Standardized LLM request structure."""
@@ -158,9 +198,10 @@ class LLMRequest:
     llm_type: LLMType | str = LLMType.GENERAL
     provider: ProviderType | None = None
     model_name: str | None = None
-    temperature: float = ModelConfig.DEFAULT_TEMPERATURE
+    temperature: float = field(default_factory=lambda: config.llm_temperature)  # the one home (#23428)
     max_tokens: int | None = None
-    top_p: float = 1.0
+    max_tokens_explicit: bool = False  # the caller set max_tokens; a task default is not a cap to send (#23416)
+    top_p: float | None = None  # None = not supplied: Ollama uses settings.top_p, OpenAI-compatible APIs 1.0 (#23428)
     frequency_penalty: float = 0.0
     presence_penalty: float = 0.0
     stop: List[str] | None = None
@@ -181,6 +222,10 @@ class LLMRequest:
     # #21917: admission class. Callers that set nothing stay INTERACTIVE, which is
     # exactly today's behaviour; background jobs set AdmissionPriority.BACKGROUND.
     priority: AdmissionPriority = AdmissionPriority.INTERACTIVE
+    # #23416: a streamed call's out-channel. A provider fills it from the stream's final chunk with the token counts it
+    # reported (prompt_tokens / completion_tokens / total_tokens) and the ``model`` that answered; the caller reads it
+    # once the stream ends. ``LLMService.stream`` passes it through ``**kwargs``; the str-yield contract is unchanged.
+    usage_sink: Dict[str, Any] | None = field(default=None, repr=False, compare=False)
 
 
 __all__ = [

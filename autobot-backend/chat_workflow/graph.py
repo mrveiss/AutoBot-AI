@@ -28,9 +28,9 @@ from typing import Any, Dict, List
 
 from langchain_core.runnables import RunnableConfig
 
+import chat_workflow.limits as limits
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as _ssot_config
-from chat_workflow import limits
 from chat_workflow.approval_binding import approval_card, bind_decision, decision_fingerprints
 from chat_workflow.attachment_context import attachment_prompt, deliver_notices, without_block
 from chat_workflow.checkpointer_connection import describe_connection, describe_error, get_checkpointer_connection
@@ -59,11 +59,10 @@ from chat_workflow.reflection_gate import (
 from chat_workflow.session_init_guard import missing_turn_state
 from chat_workflow.stall_escalation import add_stall_nodes, stall_mode
 from chat_workflow.state_messages import workflow_message_from_state
+from chat_workflow.stream_identity import stored_stream_marker
 from chat_workflow.tool_call_loop import (
     _LOOP_ABORT_THRESHOLD,
     _append_loop_abort_message,
-    _inline_loop_update,
-    are_already_executed,
     planned_loop_update,
 )
 from chat_workflow.verifier_flag import needs_card
@@ -463,14 +462,20 @@ async def _run_llm_iteration_plan(manager, ctx, iteration, messages, stream_cb):
         if isinstance(item, tuple) and len(item) == 3:
             llm_response, tool_calls, should_stop = item
         else:
-            msg_dict = item.to_dict() if hasattr(item, "to_dict") else item
-            if stream_cb:
-                stream_cb(msg_dict)
-            is_streaming = msg_dict.get("metadata", {}).get("streaming", False)
-            if not is_streaming:
-                messages.append(msg_dict)
+            _store_plan_item(item, iteration, messages, stream_cb)
 
     return messages, llm_response, tool_calls, should_stop
+
+
+def _store_plan_item(item, iteration: int, messages: list, stream_cb) -> None:
+    """Stream a plan-pass item and store what persists: whole messages, and a streamed reply's id marker (#23204)."""
+    msg_dict = item.to_dict() if hasattr(item, "to_dict") else item
+    if stream_cb:
+        stream_cb(msg_dict)
+    if not msg_dict.get("metadata", {}).get("streaming", False):
+        messages.append(msg_dict)
+    elif marker := stored_stream_marker(item, iteration, messages):  # stored only, so the reply keeps its id
+        messages.append(marker)
 
 
 async def _generate_response_planned(
@@ -735,28 +740,6 @@ async def request_approval(state: ChatState, config: RunnableConfig) -> dict:
     }
 
 
-async def _inline_dispatched_update(manager, state: ChatState, turn: tuple) -> dict:
-    """execute_tools for calls already run inline (GH#11958): no re-dispatch; loop check and plan step only."""
-    from chat_workflow.cot_events import emit_step_complete
-
-    messages, stream_cb, cot_start = turn
-    tool_calls, session_id = state.get("tool_calls", []), state.get("session_id")
-    logger.debug("execute_tools: %d call(s) already dispatched inline (session=%s)", len(tool_calls), session_id)
-    emit_step_complete(
-        "execute_tools",
-        cot_start,
-        output_summary="tools already dispatched inline — skipped re-dispatch",
-        session_id=session_id,
-    )
-    return {
-        "should_continue": state.get("should_continue", False),
-        "workflow_messages": messages,
-        "tool_calls": [],
-        **_inline_loop_update(state, tool_calls, messages, stream_cb, state.get("iteration_count", 0)),
-        **await advance_after_tools(manager, state, tool_calls),  # #21023: these are this pass's results
-    }
-
-
 async def execute_tools(state: ChatState, config: RunnableConfig) -> dict:
     """Execute approved tool calls.
 
@@ -786,9 +769,6 @@ async def execute_tools(state: ChatState, config: RunnableConfig) -> dict:
         session_id=session_id,
         agent_type="chat_workflow",
     )
-
-    if are_already_executed(tool_calls):
-        return await _inline_dispatched_update(manager, state, (messages, stream_cb, _cot_exec_start))
 
     refusals: list = []
     if decision and not decision.get("approved", False):  # #19957: the refused calls become results; the rest run
@@ -968,7 +948,9 @@ async def _persist_error_turn(manager, state: ChatState) -> None:
         # list (not "") falls through _build_persist_batch's iteration loop
         # untouched, so every wf_messages entry is appended via its unchanged
         # leftover fallback, exactly as before.
-        await manager._persist_workflow_messages(session_id, wf_messages, [])
+        # #22123: the turn's model; without it every stored entry says "unknown" (a failed turn still has one).
+        model = (state.get("llm_params") or {}).get("selected_model", "")
+        await manager._persist_workflow_messages(session_id, wf_messages, [], selected_model=model)
     except Exception as exc:  # noqa: BLE001
         logger.error("Failed to persist error turn for session %s: %s", session_id, exc, exc_info=True)
 
@@ -1033,11 +1015,13 @@ async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict
         # all_llm_responses: one edited string cannot be split back into per-iteration entries.
         combined_response = await _emit_before_response_send_safe(combined_response, session_id)
         model = (state.get("llm_params") or {}).get("selected_model")  # the rolling-summary refresh folds with it
-        await manager._persist_conversation(session_id, session, state["user_message"], combined_response, model)
-
         wf_messages = _build_workflow_messages_from_state(state)
-        proof = await manager._persist_workflow_messages(
+        proof = await manager._persist_turn(
             session_id,
+            session,
+            state["user_message"],
+            combined_response,
+            model,
             wf_messages,
             all_llm_responses,
             selected_model=(state.get("llm_params") or {}).get("selected_model", ""),
@@ -1048,11 +1032,7 @@ async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict
             user_message=state.get("user_message", ""),
         )
 
-        logger.info(
-            "Persisted conversation for session=%s, messages=%d",
-            session_id,
-            len(wf_messages),
-        )
+        logger.info("Persisted conversation for session=%s, messages=%d", session_id, len(wf_messages))
 
         # Issue #4263: notify extensions after the response is sent
         await _emit_after_response_send_safe(combined_response, session_id)

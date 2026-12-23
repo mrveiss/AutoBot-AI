@@ -113,10 +113,10 @@ async def _upsert_credential(
     return secret, True
 
 
-async def _record_attempt(secret_id: str, http_request: Request, actor: str, secret_name: str) -> None:
-    """The required intent record of a rotation, written before the old credential is replaced (#20557)."""
+async def _record_attempt(operation: str, secret_id: str, http_request: Request, actor: str, secret_name: str) -> None:
+    """The required intent record of a rotation or delete, written before the credential changes (#20557, #22992)."""
     await audit_secret_op(
-        "UPDATE",
+        operation,
         secret_id,
         http_request,
         "attempted",
@@ -140,7 +140,7 @@ async def _audited_upsert(
     existing = await _find_credential(db, user_id, secret_name)
     existing_id = str(existing.id) if existing else ""  # scalar: a failed commit expires the row (#22641)
     if existing:
-        await _record_attempt(existing_id, http_request, actor, secret_name)
+        await _record_attempt("UPDATE", existing_id, http_request, actor, secret_name)
     try:
         secret, created = await _upsert_credential(db, user_id, request, secret_name, existing)
     except Exception as exc:
@@ -165,6 +165,19 @@ async def _record_completed(
     )
     if created:  # after the CREATE record: a failed refresh must not lose the committed row's event
         await db.refresh(secret)
+
+
+async def _audited_delete(db: AsyncSession, secret: Secret, http_request: Request, actor: str, name: str) -> None:
+    """Soft-delete one credential behind a required ``attempted`` record, so a failed delete leaves a trail (#22992)."""
+    secret_id = str(secret.id)  # scalar: a failed commit expires the row (#22641)
+    await _record_attempt("DELETE", secret_id, http_request, actor, name)
+    try:
+        secret.deactivate()
+        await db.commit()
+    except Exception as exc:
+        await audit_secret_op("DELETE", secret_id, http_request, "failed", actor=actor, reason=type(exc).__name__)
+        raise
+    await audit_secret_op("DELETE", secret_id, http_request, actor=actor, phase="completed", name=name)
 
 
 @router.post(
@@ -269,7 +282,7 @@ async def delete_credential(
 ) -> None:
     """Delete a user's provider credential.
 
-    Soft-delete by setting is_active = False.
+    Soft-delete by setting is_active = False, after the required ``attempted`` audit record (#22992).
     """
     secret_name = f"provider_credential_{provider_name}"
     secret = await _find_credential(db, user_id, secret_name)
@@ -280,11 +293,7 @@ async def delete_credential(
             detail=f"Provider credential for {provider_name} not found",
         )
 
-    secret.deactivate()
-    await db.commit()
-    await audit_secret_op(
-        "DELETE", str(secret.id), http_request, actor=str(user_id), phase="completed", name=secret_name
-    )
+    await _audited_delete(db, secret, http_request, str(user_id), secret_name)
 
     logger.info(
         "Deleted provider credential for user %s, provider %s",

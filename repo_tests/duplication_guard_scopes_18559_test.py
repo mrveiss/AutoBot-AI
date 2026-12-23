@@ -83,10 +83,28 @@ def _steps() -> dict[str, dict]:
     return {step["id"]: step for step in job["steps"] if "id" in step}
 
 
-def _scanned_trees(run: str) -> tuple[str, ...]:
-    """The positional paths between ``jscpd@...`` and the first flag."""
+def _scanned_trees(run: str, env: dict | None = None) -> tuple[str, ...]:
+    """The trees jscpd scans: the positional paths between ``jscpd@...`` and the first flag.
+
+    A scope is stated once, as the job-env value ``<NAME>_SCOPE_DIRS`` that the step reads into ``scope``
+    (#23125), so the positional is ``"${scope[@]}"`` and the trees are that env value. *env* is the job's env
+    mapping (the real workflow's when omitted); a test passes its own to prove the contract tells scopes apart.
+    """
     head = run.split('"jscpd@${JSCPD_VERSION}"', 1)[1].split(" -k ", 1)[0]
-    return tuple(head.replace("\\", " ").split())
+    positional = tuple(head.replace("\\", " ").split())
+    if positional != ('"${scope[@]}"',):
+        return positional
+    var = re.search(r'<<< "\$\{(\w+_SCOPE_DIRS)\}"', run).group(1)
+    return tuple((env if env is not None else _document()["jobs"]["duplication-guard"]["env"])[var].split())
+
+
+def test_the_scope_contract_tells_a_missing_tree_in_the_env_value_from_the_right_one() -> None:
+    """#23538 review: the env-resolved scope had no contrast pair; a dropped directory must stop matching."""
+    run = _steps()["main_scope"]["run"]
+    trees, _pin, _log = EXPECTED_SCOPES["main_scope"]
+    var = re.search(r'<<< "\$\{(\w+_SCOPE_DIRS)\}"', run).group(1)
+    assert _scanned_trees(run, {var: " ".join(trees)}) == trees  # the valid value matches the contract
+    assert _scanned_trees(run, {var: " ".join(trees[:-1])}) != trees  # one directory removed no longer does
 
 
 def _flags(run: str) -> str:
@@ -99,8 +117,10 @@ def test_every_scope_scans_exactly_its_trees_and_is_gated_on_its_pin() -> None:
         assert step_id in steps, f"scope step {step_id} is gone from {WORKFLOW}"
         run = steps[step_id]["run"]
         assert _scanned_trees(run) == trees, f"{step_id} no longer scans {trees}"
-        assert f"tee /tmp/{log}" in run, f"{step_id} no longer tees /tmp/{log}"
-        assert f'duplication_gate.py /tmp/{log} "${{{pin_var}}}"' in run, f"{step_id} is not gated on {pin_var}"
+        assert f'tee "${{DUP_LOG_DIR}}/{log}"' in run, f"{step_id} no longer tees ${{DUP_LOG_DIR}}/{log}"
+        assert (
+            f'duplication_gate.py "${{DUP_LOG_DIR}}/{log}" "${{{pin_var}}}"' in run
+        ), f"{step_id} is not gated on {pin_var}"
 
 
 def test_no_scope_step_is_added_without_joining_the_contract() -> None:

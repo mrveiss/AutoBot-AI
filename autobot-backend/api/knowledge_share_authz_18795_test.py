@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from api import knowledge_collaboration as collab
 from api.schemas_knowledge import ShareKnowledgeRequest
+from knowledge.fact_delete import FACT_NOT_FOUND
 
 OWNER = {"user_id": "alice", "role": "user"}
 OTHER = {"user_id": "carol", "role": "user"}
@@ -73,7 +74,7 @@ async def test_a_non_reader_gets_404(action):
     kb = _kb({"owner_id": "bob", "visibility": "private"})
     with pytest.raises(HTTPException) as err:
         await _call(action, kb, OTHER)
-    assert (err.value.status_code, err.value.detail) == (404, "Fact not found")
+    assert (err.value.status_code, err.value.detail) == (404, FACT_NOT_FOUND)
     kb.update_fact.assert_not_awaited()
 
 
@@ -84,7 +85,7 @@ async def test_a_missing_fact_is_the_same_404_for_a_non_admin(action):
     kb.get_fact = MagicMock(return_value=None)
     with pytest.raises(HTTPException) as err:
         await _call(action, kb, OTHER)
-    assert (err.value.status_code, err.value.detail) == (404, "Fact not found")
+    assert (err.value.status_code, err.value.detail) == (404, FACT_NOT_FOUND)
 
 
 @pytest.mark.parametrize(

@@ -196,7 +196,20 @@ jobs:
       # autobot-backend + autobot-slm-backend + autobot_shared + plugins: 4,107 duplicated
       # lines, 274 clones, 933,488 lines in 3,003 files (#18559).
       JSCPD_VERSION: '5.0.6'
+      # The trees each gate scans, stated ONCE (#23125): the scan steps and "Explain failure" both read these, so
+      # a scope cannot be widened in one place and forgotten in the other (repo_tests/duplication_guard_scope_is_stated_once_test.py).
+      MAIN_SCOPE_DIRS: 'autobot-backend autobot-frontend/src'
+      SLM_SCOPE_DIRS: 'autobot_shared autobot-slm-backend autobot-slm-frontend/src'
+      TOOLING_SCOPE_DIRS: 'scripts tools pipeline-scripts'
+      CROSS_GUI_SCOPE_DIRS: 'autobot-frontend/src autobot-slm-frontend/src autobot-plugins libs/autobot-ui'
+      CROSS_BACKEND_SCOPE_DIRS: 'autobot-backend autobot-slm-backend autobot_shared plugins'
     steps:
+      # #23274: the measured logs live in a directory made for THIS job. They were fixed /tmp
+      # files, which a persistent runner keeps after the job; the next job on that machine then
+      # found `/tmp/main-dup.log` already there and the #17377 test skipped, failing the evidence gate.
+      - name: Make this job's log directory
+        run: echo "DUP_LOG_DIR=$(mktemp -d "${RUNNER_TEMP}/duplication-guard.XXXXXX")" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v7
 
       # #20903: the repo scripts import autobot_shared, which refuses an interpreter
@@ -219,13 +232,14 @@ jobs:
         id: main_scope
         run: |
           set -o pipefail
+          read -r -a scope <<< "${MAIN_SCOPE_DIRS}"
           npx --yes "jscpd@${JSCPD_VERSION}" \
-            autobot-backend autobot-frontend/src \
+            "${scope[@]}" \
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
-            -r console 2>&1 | tee /tmp/main-dup.log
-          python3 scripts/duplication_gate.py /tmp/main-dup.log "${MAX_DUP_LINES}"
+            -r console 2>&1 | tee "${DUP_LOG_DIR}/main-dup.log"
+          python3 scripts/duplication_gate.py "${DUP_LOG_DIR}/main-dup.log" "${MAX_DUP_LINES}"
 
       # The report-only scan that used to run before this one existed to print the
       # figure for an UNMEASURED pin. The gate prints it on every run now, and an
@@ -239,49 +253,53 @@ jobs:
         id: slm_scope
         run: |
           set -o pipefail
+          read -r -a scope <<< "${SLM_SCOPE_DIRS}"
           npx --yes "jscpd@${JSCPD_VERSION}" \
-            autobot_shared autobot-slm-backend autobot-slm-frontend/src \
+            "${scope[@]}" \
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
-            -r console 2>&1 | tee /tmp/slm-gate.log
-          python3 scripts/duplication_gate.py /tmp/slm-gate.log "${SLM_MAX_DUP_LINES}"
+            -r console 2>&1 | tee "${DUP_LOG_DIR}/slm-gate.log"
+          python3 scripts/duplication_gate.py "${DUP_LOG_DIR}/slm-gate.log" "${SLM_MAX_DUP_LINES}"
 
       - name: Gate the tooling trees (#18461)
         id: tooling_scope
         run: |
           set -o pipefail
+          read -r -a scope <<< "${TOOLING_SCOPE_DIRS}"
           npx --yes "jscpd@${JSCPD_VERSION}" \
-            scripts tools pipeline-scripts \
+            "${scope[@]}" \
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
-            -r console 2>&1 | tee /tmp/tooling-gate.log
-          python3 scripts/duplication_gate.py /tmp/tooling-gate.log "${TOOLING_MAX_DUP_LINES}"
+            -r console 2>&1 | tee "${DUP_LOG_DIR}/tooling-gate.log"
+          python3 scripts/duplication_gate.py "${DUP_LOG_DIR}/tooling-gate.log" "${TOOLING_MAX_DUP_LINES}"
 
       - name: Gate the GUIs and the UI kit together (#18559)
         id: cross_gui_scope
         run: |
           set -o pipefail
+          read -r -a scope <<< "${CROSS_GUI_SCOPE_DIRS}"
           npx --yes "jscpd@${JSCPD_VERSION}" \
-            autobot-frontend/src autobot-slm-frontend/src autobot-plugins libs/autobot-ui \
+            "${scope[@]}" \
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
-            -r console 2>&1 | tee /tmp/cross-gui-gate.log
-          python3 scripts/duplication_gate.py /tmp/cross-gui-gate.log "${CROSS_GUI_MAX_DUP_LINES}"
+            -r console 2>&1 | tee "${DUP_LOG_DIR}/cross-gui-gate.log"
+          python3 scripts/duplication_gate.py "${DUP_LOG_DIR}/cross-gui-gate.log" "${CROSS_GUI_MAX_DUP_LINES}"
 
       - name: Gate the backends and shared together (#18559)
         id: cross_backend_scope
         run: |
           set -o pipefail
+          read -r -a scope <<< "${CROSS_BACKEND_SCOPE_DIRS}"
           npx --yes "jscpd@${JSCPD_VERSION}" \
-            autobot-backend autobot-slm-backend autobot_shared plugins \
+            "${scope[@]}" \
             -k 70 -l 8 --skip-comments \
             -f python,typescript,javascript,vue \
             -i "**/node_modules/**,**/__pycache__/**,**/tests/**,**/test_*,**/*_test.py,**/*.test.ts,**/__tests__/**,**/*.stories.*,**/generated/**,**/migrations/**,**/mocks/**,**/i18n/**" \
-            -r console 2>&1 | tee /tmp/cross-backend-gate.log
-          python3 scripts/duplication_gate.py /tmp/cross-backend-gate.log "${CROSS_BACKEND_MAX_DUP_LINES}"
+            -r console 2>&1 | tee "${DUP_LOG_DIR}/cross-backend-gate.log"
+          python3 scripts/duplication_gate.py "${DUP_LOG_DIR}/cross-backend-gate.log" "${CROSS_BACKEND_MAX_DUP_LINES}"
 
       # #16324: hand the measured logs to the `lower-pins` job. Only on the nightly run of main,
       # where the count is the merged tree's; a PR or stack run measures a tree that may not land.
@@ -289,7 +307,7 @@ jobs:
         if: ${{ github.event_name == 'schedule' }}
         run: |
           mkdir -p dup-logs
-          cp /tmp/main-dup.log /tmp/slm-gate.log /tmp/tooling-gate.log /tmp/cross-gui-gate.log /tmp/cross-backend-gate.log dup-logs/
+          cp "${DUP_LOG_DIR}/main-dup.log" "${DUP_LOG_DIR}/slm-gate.log" "${DUP_LOG_DIR}/tooling-gate.log" "${DUP_LOG_DIR}/cross-gui-gate.log" "${DUP_LOG_DIR}/cross-backend-gate.log" dup-logs/
 
       - name: Upload the measured logs
         if: ${{ github.event_name == 'schedule' }}
@@ -335,28 +353,28 @@ jobs:
           failed=0
           if [ "${MAIN_OUTCOME}" = "failure" ]; then
             failed=1
-            report "The backend/frontend duplication scope" "${MAIN_LOG:-/tmp/main-dup.log}" "${MAX_DUP_LINES}" \
-              "autobot-backend + autobot-frontend/src" MAX_DUP_LINES
+            report "The backend/frontend duplication scope" "${MAIN_LOG:-${DUP_LOG_DIR}/main-dup.log}" "${MAX_DUP_LINES}" \
+              "${MAIN_SCOPE_DIRS// / + }" MAX_DUP_LINES
           fi
           if [ "${SLM_OUTCOME}" = "failure" ]; then
             failed=1
-            report "The shared/SLM duplication scope" "${SLM_LOG:-/tmp/slm-gate.log}" "${SLM_MAX_DUP_LINES}" \
-              "autobot_shared + autobot-slm-backend + autobot-slm-frontend/src" SLM_MAX_DUP_LINES
+            report "The shared/SLM duplication scope" "${SLM_LOG:-${DUP_LOG_DIR}/slm-gate.log}" "${SLM_MAX_DUP_LINES}" \
+              "${SLM_SCOPE_DIRS// / + }" SLM_MAX_DUP_LINES
           fi
           if [ "${TOOLING_OUTCOME}" = "failure" ]; then
             failed=1
-            report "The tooling duplication scope" "${TOOLING_LOG:-/tmp/tooling-gate.log}" "${TOOLING_MAX_DUP_LINES}" \
-              "scripts + tools + pipeline-scripts" TOOLING_MAX_DUP_LINES
+            report "The tooling duplication scope" "${TOOLING_LOG:-${DUP_LOG_DIR}/tooling-gate.log}" "${TOOLING_MAX_DUP_LINES}" \
+              "${TOOLING_SCOPE_DIRS// / + }" TOOLING_MAX_DUP_LINES
           fi
           if [ "${CROSS_GUI_OUTCOME}" = "failure" ]; then
             failed=1
-            report "The cross-GUI duplication scope" "${CROSS_GUI_LOG:-/tmp/cross-gui-gate.log}" "${CROSS_GUI_MAX_DUP_LINES}" \
-              "autobot-frontend/src + autobot-slm-frontend/src + autobot-plugins + libs/autobot-ui" CROSS_GUI_MAX_DUP_LINES
+            report "The cross-GUI duplication scope" "${CROSS_GUI_LOG:-${DUP_LOG_DIR}/cross-gui-gate.log}" "${CROSS_GUI_MAX_DUP_LINES}" \
+              "${CROSS_GUI_SCOPE_DIRS// / + }" CROSS_GUI_MAX_DUP_LINES
           fi
           if [ "${CROSS_BACKEND_OUTCOME}" = "failure" ]; then
             failed=1
-            report "The cross-backend duplication scope" "${CROSS_BACKEND_LOG:-/tmp/cross-backend-gate.log}" "${CROSS_BACKEND_MAX_DUP_LINES}" \
-              "autobot-backend + autobot-slm-backend + autobot_shared + plugins" CROSS_BACKEND_MAX_DUP_LINES
+            report "The cross-backend duplication scope" "${CROSS_BACKEND_LOG:-${DUP_LOG_DIR}/cross-backend-gate.log}" "${CROSS_BACKEND_MAX_DUP_LINES}" \
+              "${CROSS_BACKEND_SCOPE_DIRS// / + }" CROSS_BACKEND_MAX_DUP_LINES
           fi
           if [ "${failed}" = "0" ]; then
             echo "::error::This job failed outside every duplication gate."
@@ -404,9 +422,10 @@ jobs:
       # below the .python-version floor; the runner default python3 is not guaranteed to meet it.
       - uses: ./.github/actions/setup-gh   # #22910: no gh on the self-hosted pool
       - name: Set up Python from .python-version
-        uses: actions/setup-python@v7
+        # #23424: pre-commit too, for the repo hook a self-hosted workspace keeps in .git/hooks (#13517 route).
+        uses: ./.github/actions/setup-python-ci
         with:
-          python-version-file: '.python-version'
+          extra-packages: pre-commit
 
       - uses: actions/download-artifact@v8
         with:
@@ -446,7 +465,9 @@ jobs:
           REMOTE_HEAD="$(git ls-remote "${REMOTE}" "refs/heads/${BRANCH}" | cut -f1)"
           git push --force-with-lease="${BRANCH}:${REMOTE_HEAD}" "${REMOTE}" "$BRANCH"
 
-          if retry_gh pr view "$BRANCH" --json number >/dev/null 2>&1; then
+          # Only an OPEN pull request counts (#23078, #20057): `gh pr view <branch>` also answers with the newest CLOSED
+          # one, which would report "updated" and never open the PR that carries the lowered pins.
+          if grep -q OPEN <<<"$(retry_gh pr view "$BRANCH" --json state --jq '.state')"; then
             echo "::notice::updated the existing pin-lowering PR"
           else
             BODY_FILE="$(mktemp)"

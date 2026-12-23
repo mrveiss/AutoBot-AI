@@ -22,7 +22,8 @@ COPY docker/apt/apt-retry /usr/local/bin/apt-retry
 
 # Install build deps
 RUN apt-retry apt-get update && apt-retry apt-get install -y --no-install-recommends \
-    build-essential curl \
+    build-essential curl git pkgconf \
+    libjpeg-dev zlib1g-dev libwebp-dev libtiff-dev libfreetype-dev liblcms2-dev libopenjp2-7-dev \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m pip install --no-cache-dir --upgrade pip setuptools wheel
 
@@ -95,6 +96,8 @@ COPY docker/apt/apt-retry /usr/local/bin/apt-retry
 # CLAUDE_CLI_VERSION pins an exact package version for reproducible builds
 # (e.g. 2.1.89); leave empty to take the current build from the stable channel.
 ARG CLAUDE_CLI_VERSION=""
+# #23105: the session workspaces root; compose mounts its volume and sets AUTOBOT_WORKSPACES_DIR to the same path
+ARG AUTOBOT_WORKSPACES_DIR=/var/lib/autobot-workspaces
 
 # Install runtime deps + LLC agent CLIs (GH#9793) from signed apt repos — no
 # pipe-to-bash for either CLI. `claude` lands on the system PATH (no HOME
@@ -103,6 +106,7 @@ ARG CLAUDE_CLI_VERSION=""
 # breaking LLC dispatch.
 RUN apt-retry apt-get update && apt-retry apt-get install -y --no-install-recommends \
     curl ca-certificates \
+    libjpeg62-turbo libwebp7 libwebpdemux2 libwebpmux3 libtiff6 libfreetype6 liblcms2-2 libopenjp2-7 \
     && install -m 0755 -d /etc/apt/keyrings \
     # gh — official GitHub signed apt repo
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
@@ -152,7 +156,9 @@ COPY docker/backend/entrypoint.sh /app/entrypoint.sh
 
 # Create required directories (including /opt/autobot for model storage)
 RUN mkdir -p /app/data /app/logs /app/huggingface /app/autobot-backend/data /opt/autobot/data \
-    && chown -R autobot:autobot /app /opt/autobot
+    # #23105: the session workspaces root, outside the app root, so a fresh volume inherits the service user
+    && mkdir -p -m 0700 "${AUTOBOT_WORKSPACES_DIR}" \
+    && chown -R autobot:autobot /app /opt/autobot "${AUTOBOT_WORKSPACES_DIR}"
 
 # Symlink for legacy import compatibility (database only)
 RUN ln -s /app/autobot-backend/database /app/database

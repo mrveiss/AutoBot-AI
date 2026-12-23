@@ -23,9 +23,9 @@ from typing import Any, Dict, Mapping
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
+import chat_workflow.limits as limits
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.prompt_rules import frame_untrusted_block
-from chat_workflow import limits
 from events.bus import PersistStrategy
 from events.bus import publish_event as _bus_publish_event
 from events.event_types import HUMAN_ANSWER_RECEIVED, HUMAN_QUESTION

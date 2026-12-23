@@ -22,6 +22,7 @@ import { usePollingJob } from '@/composables/usePollingJob'
 import { clearDuplicateResults } from './duplicatePayload'
 import { jobBelongsToSource } from './indexingJobSource'
 import { createPollSession } from './pollSession'
+import type { AnalyticsProgressState } from './useAnalyticsProgressState'
 import { endedRunOutcome, type RunStateHandle } from './useRunState'
 
 const logger = createLogger('useIndexingJob')
@@ -64,6 +65,7 @@ export interface UseIndexingJobDeps {
   progressPercent: Ref<number>
   /** Human-readable progress status string. */
   progressStatus: Ref<string>
+  reportStatus: (text: string, state: AnalyticsProgressState) => void // outcome text + its icon state
   /** Currently selected code source (if any). */
   selectedSource: Ref<{ id: string } | null>
   /** Names the selected source (the key `useRunState` receives); a change drops the old source's job. */
@@ -264,17 +266,17 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
     }
 
     if (status === 'completed') {
-      deps.progressStatus.value = deps.t('analytics.codebase.status.indexingCompleted')
+      deps.reportStatus(deps.t('analytics.codebase.status.indexingCompleted'), 'indexingCompleted')
       deps.progressPercent.value = 100
       deps.notify(deps.t('analytics.codebase.notify.indexingCompleted'), 'success')
       deps.showKnowledgeBaseOptIn.value = true
       await deps.onIndexComplete()
     } else if (status === 'cancelled') {
-      deps.progressStatus.value = deps.t('analytics.codebase.status.indexingCancelled')
+      deps.reportStatus(deps.t('analytics.codebase.status.indexingCancelled'), 'indexingCancelled')
       deps.notify(deps.t('analytics.codebase.notify.indexingCancelled'), 'warning')
     } else if (status === 'failed' || error) {
       const errMsg = error || deps.t('analytics.codebase.errors.unknown')
-      deps.progressStatus.value = deps.t('analytics.codebase.status.indexingFailed', { error: errMsg })
+      deps.reportStatus(deps.t('analytics.codebase.status.indexingFailed', { error: errMsg }), 'indexingFailed')
       deps.notify(deps.t('analytics.codebase.notify.indexingFailed', { error: errMsg }), 'error')
     }
     if (isStale()) return // the page moved on while the follow-up ran: its job id is not ours to clear
@@ -387,9 +389,7 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
       deps.analyzing.value = false
       stopJobPolling()
       currentJobId.value = null
-      deps.progressStatus.value = deps.t(
-        'analytics.codebase.status.indexingCancelledByUser',
-      )
+      deps.reportStatus(deps.t('analytics.codebase.status.indexingCancelledByUser'), 'indexingCancelled')
       deps.notify(
         deps.t('analytics.codebase.notify.indexingJobCancelled'),
         'success',
@@ -479,7 +479,7 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
   const _handleIndexResponseStatus = (
     data: Record<string, unknown>,
   ): boolean => {
-    if (data.status === 'syncing') {
+    if (data.status === 'syncing' || data.status === 'contended') {
       deps.progressStatus.value = deps.t('analytics.codebase.status.syncingRepo')
       deps.notify(deps.t('analytics.codebase.notify.syncStarted'), 'info')
       startJobPolling()
@@ -566,9 +566,9 @@ export function useIndexingJob(deps: UseIndexingJobDeps) {
       logger.error('Indexing failed:', error)
       if (isStale()) return
       const errorMessage = error instanceof Error ? error.message : String(error)
-      deps.progressStatus.value = deps.t(
-        'analytics.codebase.status.indexingFailedToStart',
-        { error: errorMessage },
+      deps.reportStatus(
+        deps.t('analytics.codebase.status.indexingFailedToStart', { error: errorMessage }),
+        'indexingFailed',
       )
       deps.notify(
         deps.t('analytics.codebase.notify.indexingFailed', {

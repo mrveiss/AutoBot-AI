@@ -15,7 +15,8 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from repo_tests._pr_dispatch import FILTERS, WORKFLOWS, load, triggers, workflow_files
+from repo_tests._pr_dispatch import FILTERS, WORKFLOWS, load, triggers
+from scheduled_failure_report import workflow_files
 
 #: The workflows allowed a `push` trigger, and why each is automation rather than CI.
 POST_MERGE_AUTOMATION: Dict[str, str] = {
@@ -27,7 +28,6 @@ POST_MERGE_AUTOMATION: Dict[str, str] = {
     "release-eligible.yml": "publishes release eligibility from the stack run that verified the pushed tree",
     "ci-image-mirror.yml": "mirrors the CI base images to the registry; publishes, tests nothing",
     "autoresearch-image.yml": "builds and publishes the experiment image",
-    "pages.yml": "publishes the documentation site",
     "wiki.yml": "publishes the generated wiki (its build check also runs from the stack's fan-out)",
     "release.yml": "release plumbing: push to the release branch",
     "image-sign.yml": "signs release images on a version tag",
@@ -43,7 +43,7 @@ POST_MERGE_AUTOMATION: Dict[str, str] = {
 FORMER_PUSH_CHECKS = (
     "actionlint", "ansible-file-references", "ansible-role-facts-test", "company-os-contract",
     "company-os-workflow-e2e", "constraint-drift", "coverage", "docs-liquid-tags", "duplication-guard",
-    "frontend-codegen-drift", "frontend-typecheck-regression", "hardened-smoke-test", "import-hermeticity-sweep",
+    "frontend-codegen-drift", "hardened-smoke-test", "import-hermeticity-sweep",
     "llm-optimization-real-torch", "marker-tests", "mcp-dxt-pack", "phase_validation", "pr-merge-conflict-gate",
     "ratchet-base-guard", "slm-migration-gate", "slm-postgres-copy", "ssot-coverage",
     "trajectory-eval", "ci",
@@ -55,7 +55,7 @@ def _push(doc: Dict[Any, Any]) -> Any:
 
 
 def test_only_listed_post_merge_automation_has_a_push_trigger() -> None:
-    pushing = {p.name for p in workflow_files() if "push" in triggers(load(p))}
+    pushing = {p.name for p in workflow_files(WORKFLOWS) if "push" in triggers(load(p))}
     assert pushing == set(POST_MERGE_AUTOMATION), (
         f"unlisted: {sorted(pushing - set(POST_MERGE_AUTOMATION))}; listed but no push: "
         f"{sorted(set(POST_MERGE_AUTOMATION) - pushing)}"
@@ -73,7 +73,8 @@ def test_no_former_push_check_listens_to_a_push() -> None:
         doc = load(WORKFLOWS / f"{name}.yml")
         assert _push(doc) is None and "push" not in triggers(doc), f"{name}.yml listens to a push"
         checked += 1
-    assert checked == len(FORMER_PUSH_CHECKS) >= 24
+    # 24 -> 23: frontend-typecheck-regression.yml is retired (#23520), so its name left FORMER_PUSH_CHECKS.
+    assert checked == len(FORMER_PUSH_CHECKS) >= 23
 
 
 def test_ci_has_no_push_trigger_and_keeps_its_dispatch_and_merge_group() -> None:

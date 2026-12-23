@@ -170,3 +170,42 @@ register_env_var(
         range=(100, 60000),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DB_INIT_MAX_ATTEMPTS",
+        type=int,
+        default=5,
+        description=(
+            "Attempts the backend makes to reach the users database at startup before it gives up (#12293). Only a "
+            "transient fault is retried; a credential or missing-database fault fails fast on the first attempt."
+        ),
+        component="postgres",
+        range=(1, None),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DB_INIT_RETRY_DELAY_SECONDS",
+        type=float,
+        default=3.0,
+        description="Seconds between the backend's startup attempts to reach the users database (#12293).",
+        component="postgres",
+        range=(0.0, None),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_DB_DRIVER_TIMEOUT_SECONDS",
+        type=float,
+        default=10.0,
+        description=(
+            "Seconds asyncpg waits to connect, and per command, on the pooled users-database engine (#10491, #23391): "
+            "bounds pool_pre_ping so a dropped idle connection fails fast instead of hanging on the dead socket."
+        ),
+        component="postgres",
+        range=(1.0, 600.0),
+    )
+)

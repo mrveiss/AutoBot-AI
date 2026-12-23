@@ -95,6 +95,8 @@ migrations:
   - 'autobot-backend/services/credential_*.py'
   - 'autobot-backend/services/orphan_repair*.py'
   - 'autobot-backend/services/provider_key_vault.py'
+  # #23255: the vault's split-out provider_key_*.py modules, which its migration tests import
+  - 'autobot-backend/services/provider_key_*.py'
   - 'autobot-backend/api/**'
   - 'autobot_shared/secrets_envelope.py'
   - 'autobot_shared/status_enums.py'
@@ -195,6 +197,8 @@ security_scope:
   - 'autobot_shared/pyproject.toml'
   - '**/package*.json'
   - '.secrets.baseline'  # #17067: a baseline-only PR must trigger the whole-tree secret scan too
+  - 'pipeline-scripts/npm_audit_gate.py'  # the npm audit scan reads these two
+  - 'pipeline-scripts/npm_audit_exceptions.py'
 
 # ci.yml CodeQL gate: one key per language, and the matrix analyses the ones that matched.
 codeql_python:

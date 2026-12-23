@@ -72,12 +72,12 @@ from autobot_shared.ssot_ssh import SSHIdentitySettings
 from autobot_shared.ssot_tls import TLSConfig, TLSMode
 
 _Env = Annotated[str, BeforeValidator(_profile.env_field), Field(validation_alias=AliasChoices(*_profile.ENV_NAMES))]
-# Determine project root for .env file location.
-# The resolution itself lives in ``autobot_shared.paths`` (#13149) so that the
-# 50-odd standalone tooling scripts that also need the project root can ask for
-# it without importing this module, which builds every pydantic settings model.
-# Keeping one implementation is the point: the same defect was fixed in
-# isolation twice (#4945, #13092) and both times failed to propagate.
+# A root-relative URL path: one leading slash however the env value is written (#22144).
+_RootPath = Annotated[str, BeforeValidator(lambda v: "/" + str(v).lstrip("/"))]
+# Determine project root for .env file location. The resolution itself lives in ``autobot_shared.paths``
+# (#13149) so that the 50-odd standalone tooling scripts that also need the project root can ask for it
+# without importing this module, which builds every pydantic settings model. Keeping one implementation
+# is the point: the same defect was fixed in isolation twice (#4945, #13092) and both times failed to propagate.
 PROJECT_ROOT = project_root()
 
 
@@ -189,9 +189,9 @@ class PortConfig(RedactedSettings):
     redis: int = Field(default=6379, alias="AUTOBOT_REDIS_PORT")
     ollama: int = Field(default=11434, alias="AUTOBOT_OLLAMA_PORT")
     vnc: int = Field(default=6080, alias="AUTOBOT_VNC_PORT")
-    # Raw VNC protocol port (x11vnc), NOT the noVNC web port above (#14173):
-    # roles/vnc/defaults/main.yml computes 5900 + vnc_display (default 1 -> 5901),
-    # as does status-all-vms.sh. network-config.sh's old 5902 was the outlier.
+    vnc_client_path: _RootPath = Field(default="/vnc.html", alias="AUTOBOT_VNC_CLIENT_PATH")  # noVNC page (#22144)
+    # Raw VNC protocol port (x11vnc), NOT the noVNC web port above (#14173); network-config.sh's old 5902 was off:
+    # roles/vnc/defaults/main.yml computes 5900 + vnc_display (default 1 -> 5901), as does status-all-vms.sh.
     vnc_server: int = Field(default=5901, alias="AUTOBOT_VNC_SERVER_PORT")
     vnc_base: int = Field(default=5900, alias="AUTOBOT_VNC_BASE_PORT")  # RFB port 5900 + display (#22146)
     browser: int = Field(default=9001, alias="AUTOBOT_BROWSER_SERVICE_PORT")  # Issue #4052: 9001; 3000 is Grafana
@@ -1233,17 +1233,16 @@ class PathConfig(RedactedSettings, SSHIdentitySettings):
 
     # Installation root — all derived paths use this as their base.
     #
-    # Default is lazily resolved via the canonical ``project_root()`` (#13149,
-    # #14050) rather than frozen at import time to a hardcoded literal: a real
-    # Ansible deployment always sets AUTOBOT_BASE_DIR explicitly (see
-    # ansible/roles/backend/templates/backend.env.j2), so this default only
-    # governs the *unset* case — a developer running from a checkout, who must
-    # resolve into the checkout rather than into the live install.
+    # Default is lazily resolved via the canonical ``project_root()`` (#13149, #14050) rather than frozen at import
+    # time to a hardcoded literal: a real Ansible deployment always sets AUTOBOT_BASE_DIR explicitly (see
+    # ansible/roles/backend/templates/backend.env.j2), so this default only governs the *unset* case — a developer
+    # running from a checkout, who must resolve into the checkout rather than into the live install.
     base_dir: str = Field(default_factory=lambda: str(install_base_dir()), alias="AUTOBOT_BASE_DIR")
 
     # Well-known sub-directories (relative to base_dir unless absolute); override via AUTOBOT_PLUGINS_DIR etc.
     plugins_dir: str = Field(default="plugins", alias="AUTOBOT_PLUGINS_DIR")
     data_dir: str = Field(default="data", alias="AUTOBOT_DATA_DIR")
+    workspaces_dir: str = Field(default="", alias="AUTOBOT_WORKSPACES_DIR")  # #23105: session workspaces root
     logs_dir: str = Field(default=LOGS_DIR_DEFAULT, alias="AUTOBOT_LOGS_DIR")  # #20894: unset -> resolver
     models_dir: str = Field(default="models", alias="AUTOBOT_MODELS_DIR")
     docs_dir: str = Field(default="docs", alias="AUTOBOT_DOCS_DIR")
@@ -1435,10 +1434,7 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     chat_history_file: str = Field(default="", alias="AUTOBOT_CHAT_HISTORY_FILE")
     chat_recent_max_entries: str = Field(default="", alias="AUTOBOT_CHAT_RECENT_MAX_ENTRIES")
     chat_session_cache_ttl: str = Field(default="", alias="AUTOBOT_CHAT_SESSION_CACHE_TTL")
-    contradiction_surface_threshold: str = Field(
-        default="",
-        alias="AUTOBOT_CONTRADICTION_SURFACE_THRESHOLD",
-    )
+    contradiction_surface_threshold: str = Field(default="", alias="AUTOBOT_CONTRADICTION_SURFACE_THRESHOLD")
     # #13884: fraction of a paginated document's pages that must carry a text
     # layer before the extraction is treated as usable. Below it the document is
     # reported as having no usable text layer rather than as a successful
@@ -1448,10 +1444,7 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     # The ratio alone counts a page as readable when it carries a single
     # character, which a page-number stamp, Bates number, or filename footer
     # satisfies on every page of a scan. This floor catches that shape.
-    document_min_chars_per_page: str = Field(
-        default="",
-        alias="AUTOBOT_DOCUMENT_MIN_CHARS_PER_PAGE",
-    )
+    document_min_chars_per_page: str = Field(default="", alias="AUTOBOT_DOCUMENT_MIN_CHARS_PER_PAGE")
     # #13896: rasterization resolution for the OCR fallback. 150 DPI is the
     # usual cause of OCR failures that get blamed on the engine; 300 is the
     # scanning baseline tesseract's own documentation assumes.
@@ -1476,7 +1469,6 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     # documents for a guaranteed CPU ceiling.
     document_ocr_enabled: str = Field(default="", alias="AUTOBOT_DOCUMENT_OCR_ENABLED")
     chat_ssot_strict: str = Field(default="", alias="AUTOBOT_CHAT_SSOT_STRICT")
-    chat_timeout: int = Field(default=30, alias="AUTOBOT_CHAT_TIMEOUT")
     chromadb_auth_token: str = Field(
         default="",
         alias="AUTOBOT_CHROMADB_AUTH_TOKEN",
@@ -1598,7 +1590,6 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     llm_key_rotation_grace_secs: str = Field(default="", alias="AUTOBOT_LLM_KEY_ROTATION_GRACE_SECS")
     llm_key_rotation_interval_minutes: str = Field(default="", alias="AUTOBOT_LLM_KEY_ROTATION_INTERVAL_MINUTES")
     llm_models_yaml: str = Field(default="", alias="AUTOBOT_LLM_MODELS_YAML")
-    llm_temperature: str = Field(default="", alias="AUTOBOT_LLM_TEMPERATURE")
     log_backup_count: int = Field(default=5, alias="AUTOBOT_LOG_BACKUP_COUNT")
     log_max_bytes: int = Field(default=52428800, alias="AUTOBOT_LOG_MAX_BYTES")
     # #13263: deliberately NO default. The pre-#7437 value was "dev", but a
@@ -1962,6 +1953,9 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     service_key_file: str = Field(default="", alias="SERVICE_KEY_FILE")
     shell: str = Field(default="", alias="SHELL")
     slack_approvals_channel: str = Field(default="", alias="SLACK_APPROVALS_CHANNEL")
+    # Comma-separated Slack user ids allowed to decide an agent-loop approval when the
+    # session has no Slack remote target (#23292). Empty admits nobody.
+    slack_approver_ids: str = Field(default="", alias="SLACK_APPROVER_IDS")
     slack_bot_token: str = Field(default="", alias="SLACK_BOT_TOKEN")
     discord_bot_token: str = Field(default="", alias="DISCORD_BOT_TOKEN")
     slack_notifications_channel: str = Field(default="", alias="SLACK_NOTIFICATIONS_CHANNEL")
@@ -2502,12 +2496,12 @@ class AutoBotConfig(RedactedSettings):
     @property
     def vnc_url(self) -> str:
         """Get the VNC desktop URL."""
-        return f"http://{self.vm.main}:{self.port.vnc}/vnc.html"
+        return f"http://{self.vm.main}:{self.port.vnc}{self.port.vnc_client_path}"
 
     @property
     def browser_vnc_url(self) -> str:
         """Browser VM noVNC (browser-vnc-websockify); not ``vnc_url``, the backend desktop VNC (#18094)."""
-        return f"http://{self.vm.browser}:{self.port.vnc}/vnc.html"
+        return f"http://{self.vm.browser}:{self.port.vnc}{self.port.vnc_client_path}"
 
     @property
     def slm_url(self) -> str:
@@ -2712,12 +2706,6 @@ class AutoBotConfig(RedactedSettings):
     def llm_timeout(self) -> int:
         """Backward-compat: config.llm_timeout → config.timeout.llm."""
         return max(MIN_LLM_TIMEOUT_SECONDS, int(self.timeout.llm))
-
-    @property
-    def llm_temperature(self) -> float:
-        """Backward-compat: config.llm_temperature with float default 0.7."""
-        raw = self.misc.llm_temperature
-        return float(raw) if raw else 0.7
 
     def __getattr__(self, name: str):
         """Fall back to misc/sub-configs for unmapped top-level attribute access.

@@ -31,63 +31,88 @@ from api.codebase_analytics.chromadb_storage import (
     _prepare_stats_document,
 )
 from autobot_shared.testfile_names import is_test_filename
+from tests.fixtures.paged_collection import PagedCollection
+from utils import chroma_paging
+
+
+def _source_collection(ids, source_id="source-X", **kwargs):
+    """Paged-contract collection holding ``ids`` for ``source_id`` (limit/offset asserted on every get; #23426)."""
+    rows = [(i, {"source_id": source_id}, "") for i in ids]
+    collection = PagedCollection(rows, is_async=True, **kwargs)
+    collection.delete = AsyncMock(return_value=None)
+    return collection
 
 
 class TestDeleteSourceDocuments:
-    """Issue #6695: async-in-to_thread bug for AsyncChromaDBCollection."""
+    """Issue #6695: async-in-to_thread bug for AsyncChromaDBCollection; #23426: the scan is paged."""
 
     @pytest.mark.asyncio
     async def test_awaits_get_directly_and_deletes_returned_ids(self):
         """``collection.get`` and ``.delete`` must be awaited (not to_thread'd)."""
-        collection = AsyncMock()
-        collection.get = AsyncMock(return_value={"ids": ["a", "b", "c"]})
-        collection.delete = AsyncMock(return_value=None)
+        collection = _source_collection(["a", "b", "c"])
 
         await _delete_source_documents(collection, "task-1", "source-X")
 
-        collection.get.assert_awaited_once_with(where={"source_id": "source-X"}, include=[])
+        assert [(c["where"], c["include"]) for c in collection.calls] == [({"source_id": "source-X"}, [])]
         collection.delete.assert_awaited_once_with(ids=["a", "b", "c"])
 
     @pytest.mark.asyncio
     async def test_no_op_when_no_existing_documents(self):
         """Empty result must not call delete."""
-        collection = AsyncMock()
-        collection.get = AsyncMock(return_value={"ids": []})
-        collection.delete = AsyncMock(return_value=None)
+        collection = _source_collection([])
 
         await _delete_source_documents(collection, "task-2", "source-Y")
 
-        collection.get.assert_awaited_once()
+        assert len(collection.calls) == 1
         collection.delete.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_batches_delete_for_large_id_sets(self):
-        """``delete`` must be called once per 5000-id batch."""
-        ids = [f"id-{i}" for i in range(12_345)]  # 3 batches: 5000 + 5000 + 2345
-        collection = AsyncMock()
-        collection.get = AsyncMock(return_value={"ids": ids})
-        collection.delete = AsyncMock(return_value=None)
+    async def test_batches_delete_for_large_id_sets(self, monkeypatch):
+        """The scan pages the whole source first, then ``delete`` runs once per 5000-id batch."""
+        monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 3000)
+        ids = [f"id-{i}" for i in range(12_345)]  # 3 batches: 5000 + 5000 + 2345; 5 scan pages
+        collection = _source_collection(ids, source_id="source-Z")
 
         await _delete_source_documents(collection, "task-3", "source-Z")
 
+        assert collection.offsets() == [0, 3000, 6000, 9000, 12000]
         assert collection.delete.await_count == 3
         called_batches = [c.kwargs["ids"] for c in collection.delete.await_args_list]
-        assert len(called_batches[0]) == 5000
-        assert len(called_batches[1]) == 5000
-        assert len(called_batches[2]) == 2345
+        assert [len(b) for b in called_batches] == [5000, 5000, 2345]
+        assert [i for b in called_batches for i in b] == ids
 
     @pytest.mark.asyncio
-    async def test_swallows_exceptions_with_warning(self, caplog):
-        """Errors must not propagate but must be logged."""
+    async def test_exact_multiple_of_the_page_has_no_duplicate_ids(self, monkeypatch):
+        monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 4)
+        ids = [f"id-{i}" for i in range(8)]
+        collection = _source_collection(ids)
+
+        await _delete_source_documents(collection, "task-5", "source-X")
+
+        assert collection.offsets() == [0, 4, 8]
+        assert [i for c in collection.delete.await_args_list for i in c.kwargs["ids"]] == ids
+
+    @pytest.mark.asyncio
+    async def test_other_sources_rows_are_never_deleted(self):
+        collection = _source_collection(["a", "b"], source_id="source-OTHER")
+
+        await _delete_source_documents(collection, "task-6", "source-X")
+
+        collection.delete.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_swallows_exceptions_with_warning(self, caplog, monkeypatch):
+        """Errors must not propagate but must be logged; a failure mid-scan deletes nothing."""
         import logging
 
-        collection = AsyncMock()
-        collection.get = AsyncMock(side_effect=RuntimeError("chroma down"))
+        monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 4)
+        collection = _source_collection([f"id-{i}" for i in range(8)], fail_at_call=2)
 
         with caplog.at_level(logging.WARNING):
-            await _delete_source_documents(collection, "task-4", "source-W")
+            await _delete_source_documents(collection, "task-4", "source-X")
 
         assert any("Could not delete source" in r.message for r in caplog.records)
+        collection.delete.assert_not_awaited()
 
 
 class TestPrepareImportDocument:

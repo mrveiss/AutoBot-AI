@@ -48,6 +48,9 @@ class _Store:
             return self._delivery
         return None
 
+    async def consume(self, approval_id):
+        return True
+
     async def record_delivery(self, delivery):
         self.recorded.append(delivery)
         return True
@@ -144,7 +147,7 @@ class TestDeliveryCarriesTheAllowlist:
             approval_id="a1b2c3",
             body="Approval required",
             send=_send,
-            routing=_Routing(RemoteTarget("slack", "C42", allowed_senders=("U-operator",))),
+            routing=_Routing(RemoteTarget("telegram", "C42", allowed_senders=("U-operator",))),
             store=store,
         )
         assert ok is True
@@ -181,7 +184,7 @@ class TestDeliveryCarriesTheAllowlist:
                 approval_id="a1b2c3",
                 body="Approval required",
                 send=_send,
-                routing=_Routing(RemoteTarget("slack", "C42", allowed_senders=("U-operator",))),
+                routing=_Routing(RemoteTarget("telegram", "C42", allowed_senders=("U-operator",))),
                 store=store,
             )
             is False

@@ -294,7 +294,6 @@ stay empty, or this entry needs replacing with the migration.
 
 **Reason:** (1) `models/database.py` must stay path-loadable without a package path
 (`database.py:35`, `:215`; the migration gate;
-`migrations/migrate_system_secrets_to_vault_test.py:87`;
 `tests/services/test_security_posture_auditor.py:28-50`), and the bare name
 `status_enums` there resolves to the SLM's own `autobot-slm-backend/status_enums.py`
 (`database.py:41`; `conftest.py:399-405`), so `autobot_shared.status_enums` cannot be
@@ -727,6 +726,62 @@ truncates with an ellipsis. The selector uses the kit's stable `data-slot` attri
 
 ---
 
+## SQL Column Default for the SSH Port (`DEFAULT 22`)
+
+**File:** `autobot-slm-backend/database/schemas/infrastructure_management_schema.sql` (line 40, `ssh_port INTEGER DEFAULT 22`)
+**Mirrors:** `autobot_shared/ssot_ssh.py` (`DEFAULT_SSH_PORT`)
+**Diverges from:** one home for the SSH port default, read from the SSOT by every code path
+**Issue:** #22391
+
+**Reason:** There is no code path from SQL DDL to the Python SSOT. The schema file is plain SQL applied by
+the database, so it cannot import `DEFAULT_SSH_PORT`; the literal is a mirrored copy. It is the only SQL
+site carrying the value. The Python sites import the SSOT, and the TypeScript sites read it through the
+generated `ssotConstants.ts`.
+
+**Sync cadence:** the literal must equal `DEFAULT_SSH_PORT`. When the SSOT value changes, change this line
+in the same PR.
+
+**Removal condition:** either (1) a schema generator or migration emits the DDL from
+`autobot_shared.ssot_ssh`, the way `gen_frontend_constants.py` emits the TypeScript constants, or (2) the
+column default is dropped so the API default (`effective_ssh_port`) is the only default applied. The entry
+is then deleted.
+
+**Grep check:** `git grep -n 'DEFAULT 22\b' -- '*.sql'` returns only the line above.
+
+---
+
+## Chat Import — Two Accepted Existence Signals
+
+**File:** `autobot-backend/services/conversation_export.py` (`_recorded_owner`, `_ownerless_refusal`)
+**Mirrors:** `autobot-backend/security/session_posture.py` (`deny_unreadable_owner`)
+**Diverges from:** #21731, where a free id and a foreign id answer an import identically (no existence oracle)
+**Issue:** #21766
+
+Two residual signals remain after #21731. Neither is closed, because each follows a decision that outranks
+the oracle.
+
+1. **Unreadable owner answers 403 while a free id answers 200.**
+   - *Observable:* the import of an existing session whose stored owner cannot be read is refused by
+     `_recorded_owner` (via `deny_unreadable_owner`).
+   - *Who can observe it:* any authenticated importer, but only for a session whose owner record is damaged.
+   - *Kept by:* #14033, an owner that cannot be read fails closed and is never treated as "unowned".
+   - *Why accepted:* answering like a free id would let the import write into a session whose owner is
+     unknown. A damaged record is a defect to repair, not a state to hide.
+
+2. **Admin over an ownerless existing session answers a conflict while a free id succeeds.**
+   - *Observable:* `_ownerless_refusal` returns the conflict result for an existing session with no owner.
+   - *Who can observe it:* an admin only; a non-admin importer gets a fresh id like any foreign id.
+   - *Kept by:* #17038, owners are assigned only through the human approval queue, so an import never claims one.
+   - *Why accepted:* the admin role already reads session existence; the refusal protects the approval rule.
+
+**Removal condition:** the owner record is repaired or assigned through the approval queue (signal 1 and 2
+disappear for that session), or an owner-recovery path replaces the fail-closed refusal. A change to either
+function is checked against this entry.
+
+**Grep check:** `git grep -n 'deny_unreadable_owner\|_ownerless_refusal' -- autobot-backend/services/conversation_export.py`
+
+---
+
 ## Root pytest plugins — stdlib logging
 
 **File:** root `pytest_plugins` modules named in `conftest.py` (e.g. `repo_tests/worker_rss_report.py`)
@@ -741,3 +796,28 @@ keeps `get_logger`.
 
 **Grep check:** `repo_tests/root_plugins_bind_no_backend_package_test.py` imports every root plugin in a fresh
 interpreter and fails naming any that binds a backend package.
+
+---
+
+## Code-index run claim — `index_dedup.py`, not `work_claims`
+
+**File:** `autobot-backend/api/codebase_analytics/index_dedup.py` (with `index_fence.py`)
+**Diverges from:** the one claim registry, `autobot_shared/coordination/work_claims.py` (#16653)
+**Issue:** #22435 (the fork); #23236 (the consolidation: a tracked fork until `work_claims` can hold these three)
+
+**Reason:** An index run writes ChromaDB results for one source, and a run whose claim lapsed must be told
+apart from a run that another worker superseded. That takes a last-owner mark that outlives the claim and is
+written in the same script that acquires it, plus fenced writes that check that mark in the writer's own Redis
+database (`analytics`). `work_claims` writes only the claim key and its index set, both gone on expiry or
+release. It keeps its registry in the `main` database, so one Lua script cannot guard an `analytics` write.
+It has no revive-if-unsuperseded renewal. Its holder model needs an agent and task id, which the holderless
+admission mark has none of. Moving the claim would mean adding a fencing record, a guard prefix and
+per-database placement to the registry, which is a registry redesign rather than a migration. The exception
+covers the three primitives in `index_dedup.py`: the acquire script, the renew-or-revive script and the
+admission mark.
+
+**Removal condition:** #23236 gives `work_claims` a last-owner mark, a revive-if-unsuperseded renewal and
+cross-database fencing; the three primitives then move onto it and this entry is deleted.
+
+**Grep check:** `repo_tests/one_claim_registry_16653_test.py` pins the file at exactly 3 primitives, so a 4th
+fails as unreviewed and a removed one fails as a stale entry.

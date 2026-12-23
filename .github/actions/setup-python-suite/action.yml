@@ -52,7 +52,8 @@ inputs:
   system-packages:
     description: >-
       'false' skips the apt install of ffmpeg and tesseract (#22924). Only the python-suite shards need them; a job
-      that just wants the cached virtualenv sets it, so it downloads no .debs.
+      that just wants the cached virtualenv sets it, so it downloads no .debs. It never skips the pillow build
+      headers (hosted install, self-hosted preflight): the virtualenv build needs them whatever this says (#23520).
     default: 'true'
 
 outputs:
@@ -69,6 +70,12 @@ outputs:
       reach it by this path explicitly so it coexists with the backend venv
       above without either clobbering the other's ambient state.
     value: ${{ steps.host-venv-slm.outputs.venv || steps.env-slm.outputs.slm-venv }}
+  venv-key:
+    description: The actions/cache key of the backend (or, with test-packages 'false', the audit) virtualenv (#23497).
+    value: ${{ steps.env.outputs.venv-key }}
+  slm-venv-key:
+    description: The actions/cache key of the SLM virtualenv (#23497).
+    value: ${{ steps.env-slm.outputs.slm-venv-key }}
 
 runs:
   using: composite
@@ -213,27 +220,71 @@ runs:
         APT_NETWORK_CONFIG_SCRIPT: ${{ github.action_path }}/../../../scripts/ci/apt_network_config.sh
       run: |
         set -euo pipefail
-        if [ "${SYSTEM_PACKAGES:-true}" = "false" ]; then
-          echo "apt cache verdict: skip (system-packages=false) -- 0 bytes downloaded"
-          exit 0
-        fi
+        # #23520: system-packages=false drops the TEST packages (ffmpeg, tesseract, PostgreSQL tools) only. The
+        # pillow headers are a build dependency of the virtualenv every caller builds on a cache miss, so they are
+        # provisioned (hosted) or preflighted (self-hosted) whatever this input says.
+        test_pkgs=true
+        if [ "${SYSTEM_PACKAGES:-true}" = "false" ]; then test_pkgs=false; fi
         # #22912: the self-hosted host carries both tools; it never runs apt here (six concurrent jobs would
         # queue on its dpkg lock). A missing tool is a host defect, named and failed, never silently skipped.
+        # #23594: the headers pillow's source build needs for every codec the wheel bundles (jpeg, zlib, webp, tiff,
+        # freetype, lcms2, openjpeg); the Debian/Ubuntu -dev names, installed beside ffmpeg and tesseract below.
+        readonly PILLOW_DEV_PACKAGES="pkgconf libjpeg-dev zlib1g-dev libwebp-dev libtiff-dev libfreetype-dev liblcms2-dev libopenjp2-7-dev"
         if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
-          for tool in ffmpeg tesseract; do
+          host_tools="git gcc"
+          if [ "$test_pkgs" = true ]; then host_tools="ffmpeg tesseract ${host_tools}"; fi
+          for tool in $host_tools; do
             command -v "$tool" >/dev/null 2>&1 && continue
             echo "::error title=self-hosted host lacks ${tool}::install it on the host; jobs never run apt there" >&2
             exit 1
           done
+          # #23594: pillow is built from its upstream fix commit until 13.1.0 ships, so the host needs the full
+          # codec set's headers beside the compiler (a build silently drops any codec whose header is absent).
+          # Named and failed here, not 400 lines into a build log.
+          # The build needs the compiler name Python's own build config uses (the triplet-named one build-essential
+          # ships, not just `gcc`), Python.h, and pkg-config (without it the build skips libtiff silently).
+          py_cc="$(python3 -c 'import sysconfig; print(sysconfig.get_config_var("CC").split()[0])')"
+          if ! command -v "$py_cc" >/dev/null 2>&1; then
+            echo "::error title=self-hosted host lacks ${py_cc}::install build-essential on the host; jobs never run apt there" >&2
+            exit 1
+          fi
+          py_include="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["include"])')"
+          if [ ! -e "${py_include}/Python.h" ]; then
+            echo "::error title=self-hosted host lacks Python.h::install the python3 -dev package on the host; jobs never run apt there" >&2
+            exit 1
+          fi
+          if ! command -v pkg-config >/dev/null 2>&1; then
+            echo "::error title=self-hosted host lacks pkg-config::install pkgconf on the host; jobs never run apt there" >&2
+            exit 1
+          fi
+          # HOST_INCLUDE_ROOT exists so the host test can fake a header tree; on the host it is /usr/include.
+          include_root="${HOST_INCLUDE_ROOT:-/usr/include}"
+          multiarch="$(gcc -dumpmachine)"
+          for header in jpeglib.h zlib.h webp/decode.h tiff.h freetype2/ft2build.h lcms2.h; do
+            if [ -e "${include_root}/${header}" ] || [ -e "${include_root}/${multiarch}/${header}" ]; then
+              continue
+            fi
+            echo "::error title=self-hosted host lacks ${header}::install ${PILLOW_DEV_PACKAGES} on the host; jobs never run apt there" >&2
+            exit 1
+          done
+          if ! compgen -G "${include_root}/openjpeg-2.*/openjpeg.h" >/dev/null; then
+            echo "::error title=self-hosted host lacks openjpeg.h::install ${PILLOW_DEV_PACKAGES} on the host; jobs never run apt there" >&2
+            exit 1
+          fi
           # #22910: the host carries no PostgreSQL; the live-psql tests need a real initdb/pg_ctl/psql, so the
           # binaries come unprivileged from the host tool cache, never from an apt install on the shared host.
-          bash "${APT_FALLBACK_SCRIPT%/*}/install_pg_tools.sh"
-          echo "apt cache verdict: skip (self-hosted, ffmpeg and tesseract preinstalled) -- 0 bytes downloaded"
+          if [ "$test_pkgs" = true ]; then
+            bash "${APT_FALLBACK_SCRIPT%/*}/install_pg_tools.sh"
+            echo "apt cache verdict: skip (self-hosted, ffmpeg and tesseract preinstalled) -- 0 bytes downloaded"
+          else
+            echo "apt cache verdict: skip (self-hosted, system-packages=false, pillow build preflight passed) -- 0 bytes downloaded"
+          fi
           exit 0
         fi
-        if command -v ffmpeg >/dev/null 2>&1 && command -v tesseract >/dev/null 2>&1; then
+        # Hosted: the test packages are skipped when asked for or already on the image; the pillow headers never are.
+        if [ "$test_pkgs" = true ] && command -v ffmpeg >/dev/null 2>&1 && command -v tesseract >/dev/null 2>&1; then
           echo "ffmpeg and tesseract already present"
-          exit 0
+          test_pkgs=false
         fi
         export DEBIAN_FRONTEND=noninteractive
         apt_ok_labels=""   # #23030: labels whose apt call succeeded; printed with any failure
@@ -389,19 +440,27 @@ runs:
           sudo cp "$PREFETCHED_DEBS"/*.deb /var/cache/apt/archives/
           # Installed exactly as they were downloaded: ffmpeg without recommends and
           # tesseract-ocr with them, so the cached set matches what apt resolves here.
-          if sudo apt-get install -y --no-download --no-install-recommends ffmpeg \
-            && sudo apt-get install -y --no-download tesseract-ocr; then
-            echo "installed: $(ffmpeg -version | head -1); $(tesseract --version 2>&1 | head -1)"
+          # shellcheck disable=SC2086 -- the package list is deliberately word-split
+          if { [ "$test_pkgs" != true ] \
+            || { sudo apt-get install -y --no-download --no-install-recommends ffmpeg \
+              && sudo apt-get install -y --no-download tesseract-ocr; }; } \
+            && sudo apt-get install -y --no-download --no-install-recommends $PILLOW_DEV_PACKAGES; then
+            if [ "$test_pkgs" = true ]; then echo "installed: $(ffmpeg -version | head -1); $(tesseract --version 2>&1 | head -1)"; fi
             exit 0
           fi
           echo "::warning title=prefetched .debs did not satisfy the install::falling back to a network fetch (#18102)" >&2
         fi
         # download_set TRIES: fetch both package sets, TRIES tries each (it resumes).
         download_set() {
-          APT_TRIES=$1 apt_retry "download ffmpeg" \
-            timeout "$APT_DOWNLOAD_TIMEOUT_S" sudo apt-get install -y --download-only --no-install-recommends ffmpeg \
-            && APT_TRIES=$1 apt_retry "download tesseract-ocr" \
-              timeout "$APT_DOWNLOAD_TIMEOUT_S" sudo apt-get install -y --download-only tesseract-ocr
+          if [ "$test_pkgs" = true ]; then
+            APT_TRIES=$1 apt_retry "download ffmpeg" \
+              timeout "$APT_DOWNLOAD_TIMEOUT_S" sudo apt-get install -y --download-only --no-install-recommends ffmpeg \
+              && APT_TRIES=$1 apt_retry "download tesseract-ocr" \
+                timeout "$APT_DOWNLOAD_TIMEOUT_S" sudo apt-get install -y --download-only tesseract-ocr \
+              || return 1
+          fi
+          APT_TRIES=$1 apt_retry "download pillow build headers" \
+              timeout "$APT_DOWNLOAD_TIMEOUT_S" sudo apt-get install -y --download-only --no-install-recommends $PILLOW_DEV_PACKAGES
         }
         # #19308: scripts/ci/apt_fallback_mirror.sh edits the runner's mirror list (the
         # archive is `mirror+file:/etc/apt/apt-mirrors.txt` on GitHub's images) and any plain
@@ -426,9 +485,13 @@ runs:
           apt_use_fallback_mirror
           download_set 1
         fi
-        apt_retry "install ffmpeg" timeout "$APT_TIMEOUT_S" sudo apt-get install -y --no-install-recommends ffmpeg
-        apt_retry "install tesseract-ocr" timeout "$APT_TIMEOUT_S" sudo apt-get install -y tesseract-ocr
-        echo "installed: $(ffmpeg -version | head -1); $(tesseract --version 2>&1 | head -1)"
+        if [ "$test_pkgs" = true ]; then
+          apt_retry "install ffmpeg" timeout "$APT_TIMEOUT_S" sudo apt-get install -y --no-install-recommends ffmpeg
+          apt_retry "install tesseract-ocr" timeout "$APT_TIMEOUT_S" sudo apt-get install -y tesseract-ocr
+        fi
+        apt_retry "install pillow build headers" timeout "$APT_TIMEOUT_S" \
+          sudo apt-get install -y --no-install-recommends $PILLOW_DEV_PACKAGES
+        if [ "$test_pkgs" = true ]; then echo "installed: $(ffmpeg -version | head -1); $(tesseract --version 2>&1 | head -1)"; fi
 
     # The venv lives OUTSIDE the workspace on purpose. Inside it, `actions/
     # checkout` and the several `rm -rf .venv` cleanup steps elsewhere in this
@@ -683,6 +746,8 @@ runs:
         "$SLM_VENV/bin/python" -m pip check \
           || echo "::warning::pip check reported dependency conflicts (pre-existing, not introduced by the cache)"
 
+    # #23497: only the default branch saves. A stack branch is new every run, so what it saved was never read;
+    # cache-warm.yml saves both venvs from main, which every stack reads.
     # #22943: the saves are explicit, here, right after the pinned install and its verify -- never an implicit
     # post-job save. A caller that goes on to `pip install` extras (it must use scripts/ci/overlay_venv.sh) can then
     # no longer leave a mutated venv under the content key the python-suite shards share.
@@ -690,6 +755,7 @@ runs:
       if: >-
         inputs.slm != 'false' && inputs.cold-cache != 'true' && runner.environment != 'self-hosted'
         && steps.venv-cache-slm.outputs.cache-hit != 'true'
+        && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       uses: actions/cache/save@v6
       with:
         path: ${{ steps.env-slm.outputs.slm-venv }}
@@ -737,6 +803,7 @@ runs:
       if: >-
         inputs.cold-cache != 'true' && runner.environment != 'self-hosted'
         && steps.venv-cache.outputs.cache-hit != 'true'
+        && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       uses: actions/cache/save@v6
       with:
         path: ${{ steps.env.outputs.venv }}

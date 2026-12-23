@@ -421,9 +421,9 @@ class LLMHandlerMixin:
         Returns base URL (no /api/generate suffix) or None if unavailable.
         """
         try:
-            from services.slm_client import discover_service
+            from chat_workflow.ollama_egress_origins import discover_ollama_url
 
-            url = await discover_service("ollama")
+            url = await discover_ollama_url()
             if url and url.startswith(_VALID_URL_SCHEMES):
                 logger.info("Ollama endpoint from SLM discovery: %s", url)
                 return url
@@ -956,7 +956,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         ):
             yield msg
 
-    async def _save_to_chat_history(self, session_id: str, interpretation: str) -> None:
+    async def _save_to_chat_history(self, session_id: str, interpretation: str) -> bool:
         """
         Save interpretation to chat history.
 
@@ -964,8 +964,7 @@ Do NOT conclude the task or provide a final summary - just explain this specific
             session_id: Chat session ID
             interpretation: Interpretation text to save
 
-        Raises:
-            Exception: If save fails (logged, not propagated)
+        Returns: True once stored; False if the save failed (logged, not propagated)
         """
         try:
             from chat_history import ChatHistoryManager
@@ -978,8 +977,10 @@ Do NOT conclude the task or provide a final summary - just explain this specific
                 session_id=session_id,
             )
             logger.info(f"[interpret_terminal_command] Saved interpretation " f"to chat session {session_id}")
+            return True
         except Exception as e:
             logger.error(f"[interpret_terminal_command] Failed to save interpretation: {e}")
+            return False
 
     async def _get_last_user_message(self, session_id: str) -> str | None:
         """
@@ -994,13 +995,13 @@ Do NOT conclude the task or provide a final summary - just explain this specific
         Raises:
             asyncio.TimeoutError: If Redis operation times out (logged, returns None)
         """
-        if self.redis_client is None:
+        if (redis := await self._chat_redis()) is None:
             return None
 
         session_key = f"chat:session:{session_id}"
         try:
             session_data_json = await asyncio.wait_for(
-                self.redis_client.get(session_key),
+                redis.get(session_key),
                 timeout=_ssot_config.timeout.redis_op,
             )
             if not session_data_json:
@@ -1125,10 +1126,9 @@ Do NOT conclude the task or provide a final summary - just explain this specific
             if not session_id or not interpretation:
                 return interpretation
 
-            await self._save_to_chat_history(session_id, interpretation)
-            model = provide_config_manager().get_selected_model()  # the rolling-summary refresh folds with it
-            await self._persist_to_conversation_history(session_id, interpretation, model, user_message)
-
+            if await self._save_to_chat_history(session_id, interpretation):  # cache only a committed turn (#23287)
+                model = provide_config_manager().get_selected_model()  # the rolling-summary refresh folds with it
+                await self._persist_to_conversation_history(session_id, interpretation, model, user_message)
             return interpretation
 
         except Exception as e:

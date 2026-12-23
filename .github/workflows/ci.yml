@@ -63,6 +63,10 @@ on:
         description: Merge base of the head with the PR's base branch; change detection and ratchets diff from it
         required: true
         type: string
+      stack_ordinal:
+        description: "A stack run: this stack's number, counted by the dispatcher (every N-th stack runs the whole suite, #23551); empty falls back to the run number"
+        required: false
+        type: string
       # #22975: "trusted" for the self-hosted pool means code WE worked on. The coordinator sets it to `true` only when
       # every pull request in this run is ours (a stack's whole PR list); empty or `false` is hosted (fail closed).
       ours:
@@ -92,20 +96,96 @@ permissions:
   packages: read  # pull the ghcr CI image mirror (#18160)
 
 jobs:
+  # #22945: which self-hosted tiers have a runner ONLINE right now, asked BEFORE any job is placed on one. A tiny hosted job
+  # of its own, because `changes` picks its own runner and the query cannot run on the runner it is deciding whether to
+  # use. An offline pool takes jobs and queues them for ever (the kali host, 2026-12-18: every trusted run held a queued
+  # provision-packages (kali) job), so `changes` runs on the pool only when one is online, and the `route` step routes a
+  # shard only to a tier with an online runner (kali -> pooled -> hosted).
+  # `/actions/runners` needs the repository's Administration: read permission, which neither GITHUB_TOKEN nor the push
+  # PAT has (403 on every run after #23330). #23452: the query reads only AUTOBOT_RUNNER_READ_TOKEN, a dedicated
+  # read-only secret the owner creates for this count and nothing else (least privilege; no fallback to a push token).
+  # FAIL-SAFE: a failed query (the secret unset, a token without the scope, an API error) counts every tier as 0, so
+  # the run goes hosted -- it can never queue for ever -- and the cause is VISIBLE: an ::error:: line plus a step
+  # summary entry, naming the secret when it is the one missing (a ::warning:: never reached the annotations API).
+  # It queries only while HEAVY_RUNNER is on, and never on a mirrored fork head (`ci/pr-*`, always hosted).
+  live:
+    name: Count the online self-hosted runners
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      kali_online: ${{ steps.live.outputs.kali_online }}
+      pool_online: ${{ steps.live.outputs.pool_online }}
+      light_online: ${{ steps.live.outputs.light_online }}
+    steps:
+      # scripts/lib only: retry.sh gives `retry_gh` (#22828), so one GitHub 502 does not turn the count into hosted.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/lib
+          persist-credentials: false
+      - name: Count the online self-hosted runners per tier
+        id: live
+        # A mirrored fork head (`ci/pr-*`) is always hosted (HEAVY is false), so the counts are unused there; the
+        # outputs stay empty, which the route step reads as 0 (hosted).
+        if: ${{ !startsWith(github.ref, 'refs/heads/ci/pr-') }}
+        env:
+          GH_TOKEN: ${{ secrets.AUTOBOT_RUNNER_READ_TOKEN }}  # Administration: read only (#23452)
+          REPO: ${{ github.repository }}
+          HEAVY_ON: ${{ vars.HEAVY_RUNNER == 'on' }}
+        run: |
+          kali=0
+          heavy=0
+          light=0
+          why=""
+          if [ "${HEAVY_ON}" = "true" ] && [ -z "${GH_TOKEN}" ]; then
+            why="the AUTOBOT_RUNNER_READ_TOKEN secret is not set (it needs Administration: read on this repository)"
+          elif [ "${HEAVY_ON}" = "true" ]; then
+            source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
+            if names=$(retry_gh api --paginate "repos/${REPO}/actions/runners?per_page=100" \
+              --jq '.runners[] | select(.status == "online") | .labels[].name' 2>"${RUNNER_TEMP}/runners.err"); then
+              kali=$(printf '%s\n' "${names}" | grep -cx 'autobot-kali' || true)
+              heavy=$(printf '%s\n' "${names}" | grep -cx 'autobot-heavy' || true)
+              light=$(printf '%s\n' "${names}" | grep -cx 'autobot-light' || true)
+            else
+              # The error text is API-controlled: one line, and no leading `::` that would read as a workflow command.
+              why=$(head -c 300 "${RUNNER_TEMP}/runners.err" | tr '\n\r' '  ' | sed -E 's/^[[:space:]]*(::)+//')
+              why="AUTOBOT_RUNNER_READ_TOKEN query failed: ${why:-the runner API returned no error text}"
+            fi
+          fi
+          if [ -n "${why}" ]; then
+            # #23452: an error line (an annotation the run page shows) and a summary entry, not a dropped warning.
+            echo "::error::runner query failed, so no self-hosted tier counts as online and the run goes hosted (#22945): ${why}"
+            printf '### Self-hosted runner count failed: this run is fully hosted (#23452)\n\n%s\n' "${why}" \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+          {
+            echo "kali_online=${kali}"
+            echo "pool_online=${heavy}"
+            echo "light_online=${light}"
+          } >> "$GITHUB_OUTPUT"
+
   changes:
     # A hand dispatch on a pull request that is not admitted (land-next slot, or a main->release
     # promotion) is safe: `admitted` is read LIVE, every gate fails closed, so no required context can
     # report success for a branch the coordinator did not admit (#20825).
     name: Detect changed paths
-    # #22975: the self-hosted runners on a run of OUR code, else GitHub-hosted. This job has no `needs`, so it cannot
-    # read the route step's verdict; it admits only a dispatch the coordinator marked `ours` on a stack, and refuses
-    # every `ci/pr-*` ref (a mirrored fork head). An unknown or external run is hosted. The route step below re-checks
-    # a pull request's live author, so this pre-filter is never looser than it.
+    # #22975: the self-hosted runners on a run of OUR code, else GitHub-hosted. This job runs before the route
+    # step, so it cannot read that step's verdict. It admits only a dispatch the coordinator marked `ours` on a
+    # stack, and refuses every `ci/pr-*` ref (a mirrored fork head). An unknown or external run is hosted. The
+    # route step below re-checks a pull request's live author, so this pre-filter is never looser than it.
+    # #22945: it also needs an online `autobot-heavy` runner (`live`; empty or 0 = hosted), else this job would
+    # queue for ever on an offline pool before any route is decided.
+    needs: [live]
+    # A failed or cancelled-around `live` leaves its outputs empty, which `runs-on` and the route step read as hosted,
+    # so the run degrades to hosted instead of ending red. `!cancelled()` still stops a cancelled run.
+    if: ${{ !cancelled() }}
     runs-on: >-
       ${{ vars.HEAVY_RUNNER == 'on' &&
       (github.event_name == 'workflow_dispatch' && inputs.ours == 'true' &&
       startsWith(github.ref, 'refs/heads/stack/')) &&
       !startsWith(github.ref, 'refs/heads/ci/pr-') &&
+      needs.live.outputs.pool_online != '' && needs.live.outputs.pool_online != '0' &&
       fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
@@ -165,7 +245,6 @@ jobs:
       run_python_suite: ${{ steps.gp.outputs.self == 'true' || steps.suite.outputs.python == 'true' }}
       # #22584: only frontend paths changed (PR into main, no `ci:full`). Empty (step failed) means the full suite.
       frontend_only: ${{ steps.guard_subjects.outputs.frontend_only }}
-      run_frontend_tests: ${{ steps.gp.outputs.self == 'true' || steps.fe.outputs.frontend == 'true' }}
       run_code_quality: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.cq.outputs.backend == 'true' }}
       run_startup_smoke: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.startup_smoke == 'true' }}
       run_unit_tests: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.fe.outputs.frontend == 'true' }}
@@ -192,14 +271,17 @@ jobs:
       run_slm_types: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.slm_types != 'false' }}
       # verify-precommit-config is never filtered; only its repo-wide sweep is scoped.
       run_precommit_sweep: ${{ steps.docs.outputs.precommit_sweep == 'true' }}
+      # #23520: the frontend Security Scan this check absorbed ran on merge_group; a merge_group has no PR-sized diff.
       run_security: >-
         ${{ steps.pr.outputs.is-stack == 'true'
+            || github.event_name == 'merge_group'
+            || steps.fe.outputs.frontend == 'true'
             || (steps.pr.outputs.is-pr == 'true'
                 && (steps.gp.outputs.self == 'true' || steps.gp.outputs.security_scope == 'true')) }}
-      run_deps_scan: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' }}
+      # #23520: the frontend npm audit moved into this scan from the frontend suite, which ran it on frontend source.
+      run_deps_scan: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' || steps.fe.outputs.frontend == 'true' }}
       run_static_analysis: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.static_analysis == 'true' }}
       codeql_languages: ${{ steps.langs.outputs.languages }}
-      run_ai_review: ${{ steps.pr.outputs.is-pr == 'true' && (steps.gp.outputs.self == 'true' || steps.bp.outputs.reviewable == 'true') }}
       run_npm: >-
         ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.npm_browser_worker == 'true'
             || steps.gp.outputs.npm_mcp == 'true' || steps.gp.outputs.npm_sdk_ts == 'true'
@@ -242,40 +324,80 @@ jobs:
             (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') &&
             ((steps.pr.outputs.is-pr == 'true' && steps.pr.outputs.author == github.repository_owner) ||
             (steps.pr.outputs.is-stack == 'true' && inputs.ours == 'true')) }}
-          # #23081: shards 1..HEAVY_RUNNER_CAPACITY of a trusted run use the pool, the rest overflow to hosted
-          # runners in parallel. Unset or non-numeric = every shard on the pool. SHARD_COUNT is held equal to
-          # python-shard's `shard:` list (the shard count) by ci_shard_overflow_23081_test.py.
+          # #23081, owner 2026-12-15: three tiers on a trusted run. Shards 1..HEAVY_RUNNER_KALI_SHARDS go to the kali
+          # runners on the second host (labels autobot-heavy + autobot-kali), the next shards up to
+          # HEAVY_RUNNER_CAPACITY to the shared-host pool, and the rest overflow to hosted runners in parallel.
+          # Recommended: KALI 2, CAPACITY 4 = 2 kali, 2 shared-host and 4 hosted shards. Unset or non-numeric
+          # CAPACITY = every shard on the pools; unset or non-numeric KALI = 0. KALI is clamped to the effective
+          # pool size (CAPACITY, itself at most SHARD_COUNT), so kali shards are never more than the pooled ones.
+          # An untrusted run is all hosted. SHARD_COUNT is held equal to python-shard's `shard:` list (the shard
+          # count) by ci_shard_overflow_23081_test.py.
           POOL_SHARDS: ${{ vars.HEAVY_RUNNER_CAPACITY }}
+          KALI_SHARDS: ${{ vars.HEAVY_RUNNER_KALI_SHARDS }}
+          # #22945: online runners per label (the `live` job). A tier with none gets no shards; its shards fall through
+          # kali -> pooled -> hosted. Non-numeric = 0 (hosted). The label autobot-heavy is on the kali runners too, so
+          # the shared-host count is POOL_ONLINE - KALI_ONLINE. The run-wide `runner` is the pool only while one
+          # heavy-capable runner is online, and `gate_runner` only while an `autobot-light` runner is.
+          KALI_ONLINE: ${{ needs.live.outputs.kali_online }}
+          POOL_ONLINE: ${{ needs.live.outputs.pool_online }}
+          LIGHT_ONLINE: ${{ needs.live.outputs.light_online }}
           SHARD_COUNT: '8'
         run: |
           pool="${POOL_SHARDS}"
           case "${pool}" in ''|*[!0-9]*) pool="${SHARD_COUNT}" ;; esac
+          [ "${pool}" -le "${SHARD_COUNT}" ] || pool="${SHARD_COUNT}"
+          kali="${KALI_SHARDS}"
+          case "${kali}" in ''|*[!0-9]*) kali=0 ;; esac
+          [ "${kali}" -le "${pool}" ] || kali="${pool}"
+          case "${KALI_ONLINE}" in ''|*[!0-9]*) KALI_ONLINE=0 ;; esac
+          case "${POOL_ONLINE}" in ''|*[!0-9]*) POOL_ONLINE=0 ;; esac
+          case "${LIGHT_ONLINE}" in ''|*[!0-9]*) LIGHT_ONLINE=0 ;; esac
+          shared=$(( POOL_ONLINE - KALI_ONLINE ))
+          [ "${shared}" -ge 0 ] || shared=0
+          [ "${kali}" -le "${KALI_ONLINE}" ] || kali="${KALI_ONLINE}"
+          pooled=$(( pool - kali ))
+          [ "${pooled}" -le "${shared}" ] || pooled="${shared}"
+          pool=$(( kali + pooled ))
+          kali_route="\"runner\":[\"self-hosted\",\"autobot-kali\"],\"pool\":true"
           pooled_route="\"runner\":[\"self-hosted\",\"autobot-heavy\"],\"pool\":true"
           hosted_route="\"runner\":\"ubuntu-latest\",\"pool\":false"
           routes=""
-          pooled=""
-          hosted=""
+          seen_kali=""
+          seen_pooled=""
+          seen_hosted=""
           for shard in $(seq 1 "${SHARD_COUNT}"); do
-            if [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${pool}" ]; then
+            if [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${kali}" ]; then
+              route="${kali_route}"
+              seen_kali="{${kali_route}}"
+            elif [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${pool}" ]; then
               route="${pooled_route}"
-              pooled="{${pooled_route}}"
+              seen_pooled="{${pooled_route}}"
             else
               route="${hosted_route}"
-              hosted="{${hosted_route}}"
+              seen_hosted="{${hosted_route}}"
             fi
             routes="${routes:+${routes},}{\"shard\":${shard},${route}}"
           done
           echo "shard_routes=[${routes}]" >> "$GITHUB_OUTPUT"
-          # One provision-packages per runner kind the shards use: the pool one warms the host venv cache, the
-          # hosted one fetches the .debs a hosted shard installs offline (#18102).
-          provision="${pooled}${pooled:+${hosted:+,}}${hosted}"
+          # One provision-packages per DISTINCT runner kind the shards use: each pool kind warms its own host's venv
+          # cache (the shared host and the kali host do not share one), the hosted one fetches the .debs a hosted
+          # shard installs offline (#18102). Each kind is recorded once in its own variable, so no ordering or
+          # pattern matching is involved in the dedupe.
+          provision=""
+          for kind in "${seen_pooled}" "${seen_kali}" "${seen_hosted}"; do
+            [ -z "${kind}" ] || provision="${provision:+${provision},}${kind}"
+          done
           echo "provision_routes=[${provision}]" >> "$GITHUB_OUTPUT"
+          # The run-wide runners (#22945): each is the pool only on a trusted run AND while a runner with its label is
+          # online; otherwise hosted, so no direct or reusable-workflow job queues on an offline pool. Independent.
+          runner='"ubuntu-latest"'
+          gate_runner='"ubuntu-latest"'
+          if [ "${HEAVY}" = "true" ] && [ "${POOL_ONLINE}" -gt 0 ]; then runner='["self-hosted","autobot-heavy"]'; fi
+          if [ "${HEAVY}" = "true" ] && [ "${LIGHT_ONLINE}" -gt 0 ]; then gate_runner='["self-hosted","autobot-light"]'; fi
+          echo "runner=${runner}" >> "$GITHUB_OUTPUT"
+          echo "gate_runner=${gate_runner}" >> "$GITHUB_OUTPUT"
           if [ "${HEAVY}" = "true" ]; then
-            echo 'runner=["self-hosted","autobot-heavy"]' >> "$GITHUB_OUTPUT"
-            echo 'gate_runner=["self-hosted","autobot-light"]' >> "$GITHUB_OUTPUT"
-          else
-            echo 'runner="ubuntu-latest"' >> "$GITHUB_OUTPUT"
-            echo 'gate_runner="ubuntu-latest"' >> "$GITHUB_OUTPUT"
+            echo "Heavy routing (#22945): online runners kali=${KALI_ONLINE} heavy-labelled=${POOL_ONLINE} light=${LIGHT_ONLINE}; shards kali=${kali} pooled=${pooled} hosted=$(( SHARD_COUNT - pool )); runner=${runner} gate_runner=${gate_runner}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           fi
 
       # #16320: one of four python-suite shard lanes per pull request. Fails open to lane 0 on a non-numeric number.
@@ -572,7 +694,9 @@ jobs:
   # #18102: fetch the CI system packages ONCE per run, not once per shard (a slow mirror reddened random shards).
   # This job runs the setup action UNCHANGED, not a second copy of its apt retry logic, and warms the venv cache.
   provision-packages:
-    name: provision-packages${{ matrix.pool && ' (pool)' || '' }}
+    name: >-
+      provision-packages${{ matrix.pool &&
+      (contains(toJSON(matrix.runner), 'autobot-kali') && ' (kali)' || ' (pool)') || '' }}
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true' }}
     # #22912 / #23081: one entry per runner kind the shards route to. On the self-hosted host it builds the host
@@ -598,18 +722,11 @@ jobs:
     # #19308: `env.ImageVersion` was always empty -- ImageOS/ImageVersion are runner
     # environment variables, not entries of the `env` context -- so every key read
     # `ci-apt-archives-Linux--<run>` and debs from any runner image were restored alike.
+    # The key is computed once, in the action cache-warm.yml also uses (#23497).
     - name: "Runner image for the apt cache key (#19308)"
       id: image
       if: runner.environment != 'self-hosted'
-      shell: bash
-      run: |
-        echo "image=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
-        # #22924: the package list is the `apt-get install` lines of the suite's install step (names and flags). Only a
-        # change to those lines mints a new archive key; any other edit to the action leaves the entry as it is.
-        suite=.github/actions/setup-python-suite/action.yml
-        pkgs=$(grep -ohE 'apt-get install -y[^\\]*' "$suite" | LC_ALL=C sort | sha256sum | cut -c1-16)
-        test -n "$pkgs"
-        echo "key=ci-apt-archives-${RUNNER_OS}-${ImageOS}-${ImageVersion}-${pkgs}" >> "$GITHUB_OUTPUT"
+      uses: ./.github/actions/apt-archive-key
 
     # #22924: the key is the image plus a hash of the suite's `apt-get install` lines (the package list), so a
     # second run with the same image and package set is an EXACT hit: nothing is saved (the
@@ -648,18 +765,15 @@ jobs:
       if: success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
       shell: bash
       run: |
-        set -euo pipefail
-        dst="${RUNNER_TEMP}/apt-archive-cache"
-        rm -rf "$dst" && mkdir -p "$dst/partial"
-        sudo cp /var/cache/apt/archives/*.deb "$dst"/ 2>/dev/null || true
-        sudo cp /var/cache/apt/archives/partial/* "$dst/partial"/ 2>/dev/null || true
-        sudo chown -R "$(id -u):$(id -g)" "$dst"
-        echo "staged $(find "$dst" -maxdepth 1 -name '*.deb' | wc -l) .deb(s), $(du -sb "$dst" | cut -f1) bytes"
+        bash scripts/ci/stage_apt_archive.sh "${RUNNER_TEMP}/apt-archive-cache"
 
     # Saved only on success and only on a miss: the key is content-addressed, so a partial archive saved under
-    # it would be an exact hit forever after (#22924).
+    # it would be an exact hit forever after (#22924). Only the default branch saves (#23497): a stack branch is
+    # new every run and never reads another's entries; cache-warm.yml saves it on main, where every stack reads it.
     - name: "Save the apt archive cache (#18102)"
-      if: success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
+      if: >-
+        success() && runner.environment != 'self-hosted' && steps.apt-restore.outputs.cache-hit != 'true'
+        && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/apt-archive-cache
@@ -751,8 +865,23 @@ jobs:
     # timeout-minutes cannot read the `env` context, and expressions have no
     # arithmetic to turn seconds into minutes.
     # repo_tests/ci_faulthandler_timeout_16516_test.py pins the wiring.
+    #
+    # #23190: that dump was not enough. Stack run 49340859977 shard 7/8 hung at 99%; the dump held only execnet,
+    # pytest_asyncio and selectors.select frames (a suspended test coroutine is not on the thread stack), and the
+    # step timeout killed pytest before the crash gate ran, so no test was named. repo_tests/inflight_test_watch.py
+    # (loaded with `-p` in both invocations) adds two things. It records each worker's running node id under
+    # PYTEST_INFLIGHT_DIR, and the `if: !cancelled()` step after the pytest steps prints any id still recorded, which
+    # works even when the step timeout killed pytest. And a SIGALRM after PYTEST_TEST_TIMEOUT_S prints that id plus every
+    # thread's and every asyncio task's stack and fails the test by name, without killing the worker (--max-worker-restart=0
+    # makes a dead worker end the shard).
+    #
+    # 720s: above PYTEST_FAULTHANDLER_TIMEOUT_S (600) so the faulthandler dump fires first and the named failure
+    # follows 2 minutes later; 4x the slowest recorded test (180.6s), clearing the ~2x runner variance; and a shard
+    # whose slowest observed run is 21.3 min still finishes inside the 35 min step timeout with one hung test
+    # (21.3 + 12 = 33.3 min), so the other results still report. repo_tests/ci_inflight_watch_23190_test.py pins it.
     env:
       PYTEST_FAULTHANDLER_TIMEOUT_S: 600
+      PYTEST_TEST_TIMEOUT_S: 720
       # #22975: the kernel memcg-OOM-killed single xdist workers at 3.2-3.5 GB RSS inside the runner service's 6 GiB cap:
       # stack run 48444116929 with `-n auto` (12 workers, 3552720 kB peak) and run 48464315449 with 2 workers (3060612 kB,
       # sidepiece-1 04:21:59Z). Budget 6144 MB cap - 1536 MB reserve = 4608 MB; one worker can need 3.5 GB, so the pool runs
@@ -769,7 +898,7 @@ jobs:
       CI_MEM_LEASE_SHARD_MB: ${{ vars.CI_MEM_LEASE_SHARD_MB || '5120' }}
       CI_MEM_LEASE_POLL_S: ${{ vars.CI_MEM_LEASE_POLL_S || '15' }}
       CI_MEM_LEASE_TIMEOUT_S: ${{ vars.CI_MEM_LEASE_TIMEOUT_S || '3600' }}
-      CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '4200' }}
+      CI_MEM_LEASE_MAX_AGE_S: ${{ vars.CI_MEM_LEASE_MAX_AGE_S || '7200' }}
 
     strategy:
       # Never cancel sibling shards. Cancelling them would hide every failure
@@ -829,7 +958,7 @@ jobs:
     - name: Lease memory on the shared host (#22975)
       id: mem-lease
       if: ${{ runner.environment == 'self-hosted' }}
-      run: bash scripts/ci/mem_lease.sh acquire "$CI_MEM_LEASE_SHARD_MB"
+      run: bash scripts/ci/mem_lease.sh acquire CI_MEM_LEASE_SHARD_MB
 
     # #19283 review: the base a ratchet compares with. A merge group names its own base; a stack run and a
     # pull request dispatch name the merge base `pr-context` validated, so a raise a pull request's own run missed
@@ -1079,6 +1208,17 @@ jobs:
         CI_WORKER_MB: ${{ env.PYTEST_WORKER_MB }}
       run: bash scripts/ci/cgroup_memory_budget.sh
 
+    # #23551: a stack run selects the python tests its diff can reach instead of running the suite; STACK_SELECTION
+    # (env, for the two steps below) is `false` for a full run. Every N-th stack (repo variable
+    # TEST_SELECTION_FULL_EVERY, default 5) is a full run, so a selector miss turns a later stack red.
+    - name: Select the stack's tests (#23551)
+      timeout-minutes: 35
+      if: ${{ needs.changes.outputs.is_stack == 'true' }}
+      env:
+        TEST_SELECTION_FULL_EVERY: ${{ vars.TEST_SELECTION_FULL_EVERY }}
+        STACK_ORDINAL: ${{ inputs.stack_ordinal || github.run_number }}  # env, never inlined in the script (#23551)
+      run: bash scripts/ci/stack_selection.sh "$AUTOBOT_RATCHET_BASE_SHA" "$STACK_ORDINAL" "$RUNNER_TEMP/stack-selection.txt"
+
     - name: Run unit tests — backend, shared, tts-worker, repo_tests
       timeout-minutes: 35
       env:
@@ -1161,11 +1301,26 @@ jobs:
         # #23050: pytest's output is kept in a log so a crashed worker is named (pytest_crash_gate.sh); exit 5 from a
         # worker killed during collection otherwise reads as an empty shard.
         pytest_log="$RUNNER_TEMP/pytest-backend.log"
+        # #23190: the in-flight node id per worker, printed by the "Name the test" step below
+        export PYTEST_INFLIGHT_DIR="$RUNNER_TEMP/pytest-inflight/backend"
+        rm -rf "$PYTEST_INFLIGHT_DIR"  # a previous job's leftovers would read as hung tests
         set +e
+        targets=(autobot-backend autobot_shared autobot-tts-worker repo_tests tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit autobot-infrastructure/shared/tests libs plugins/core-plugins)
+        if [ "${STACK_SELECTION:-false}" = "true" ]; then  # #23551: the selected tests replace the directory list; repo_tests/ always runs
+          mapfile -t selected < <(bash scripts/ci/stack_selection_targets.sh "$RUNNER_TEMP/stack-selection.txt" "${targets[@]}")
+          slm_selected=$(bash scripts/ci/stack_selection_targets.sh "$RUNNER_TEMP/stack-selection.txt" autobot-slm-backend)
+          if [ -s "$RUNNER_TEMP/stack-selection.txt" ] && [ "${#selected[@]}" -eq 0 ] && [ -z "$slm_selected" ]; then
+            # tests were selected but none sits under a directory this job collects: that is no selection, run it all
+            echo "::warning::stack selection chose tests outside every collected directory: running the whole suite (#23551)"
+            echo "STACK_SELECTION=false" >> "$GITHUB_ENV"
+          else
+            targets=(repo_tests "${selected[@]}")
+          fi
+        fi
         python -m pytest \
-          autobot-backend autobot_shared autobot-tts-worker repo_tests tools scripts pipeline-scripts autobot-infrastructure/shared/scripts/hooks autobot-infrastructure/shared/scripts/monitoring .claude/skills/claims-audit autobot-infrastructure/shared/tests libs plugins/core-plugins \
+          "${targets[@]}" \
           -n "${XDIST_WORKERS:-auto}" --dist loadscope \
-          -p repo_tests.stable_shard \
+          -p repo_tests.stable_shard -p repo_tests.inflight_test_watch \
           --shard-splits ${{ strategy.job-total }} --shard-group ${{ matrix.shard }} \
           --shard-durations .test_durations \
           -m "not integration and not slow and not distributed and not performance" \
@@ -1218,11 +1373,21 @@ jobs:
         # empties one, and that must stay announced rather than red. The empty
         # shard is printed, and 5 remains the only tolerated code.
         pytest_log="$RUNNER_TEMP/pytest-slm.log"
+        export PYTEST_INFLIGHT_DIR="$RUNNER_TEMP/pytest-inflight/slm"  # #23190
+        rm -rf "$PYTEST_INFLIGHT_DIR"
         set +e
+        targets=(autobot-slm-backend)
+        if [ "${STACK_SELECTION:-false}" = "true" ]; then  # #23551: the selected SLM tests replace the directory
+          mapfile -t targets < <(bash scripts/ci/stack_selection_targets.sh "$RUNNER_TEMP/stack-selection.txt" autobot-slm-backend)
+          if [ "${#targets[@]}" -eq 0 ]; then
+            echo "::notice::stack selection chose no autobot-slm-backend tests (#23551)"
+            exit 0
+          fi
+        fi
         "$SLM_PYTHON" -m pytest \
-          autobot-slm-backend \
+          "${targets[@]}" \
           -n "${XDIST_WORKERS:-auto}" --dist loadscope \
-          -p repo_tests.stable_shard \
+          -p repo_tests.stable_shard -p repo_tests.inflight_test_watch \
           --shard-splits ${{ strategy.job-total }} --shard-group ${{ matrix.shard }} \
           --shard-durations .test_durations_slm \
           -m "not integration and not slow and not distributed and not performance" \
@@ -1241,6 +1406,14 @@ jobs:
           exit 0
         fi
         exit "$status"
+
+    # #23190: a step timeout kills pytest before the crash gate runs. A step timeout fails the step, not the job's
+    # cancellation, so `!cancelled()` still fires here and names the test each worker never finished.
+    - name: Name the test a hung shard was stuck in (#23190)
+      # #22975: every step after the memory lease carries the old 35 min work bound itself.
+      timeout-minutes: 35
+      if: ${{ !cancelled() }}
+      run: bash scripts/ci/pytest_inflight_report.sh "$RUNNER_TEMP/pytest-inflight"
 
     # #19647: autobot-backend/conftest.py leaves a hollow chromadb stub in sys.modules, so in a shared
     # session a test of the real library skips itself and reads as green. Its own session, and a skip fails.
@@ -1268,7 +1441,12 @@ jobs:
         else
           git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
         fi
-        out=$(python -m pytest scripts/lint_conventions_test.py repo_tests/python_filter_covers_its_guards_test.py -q -rs) || { echo "$out"; exit 1; }
+        # #23520: only the two tests that skip in a shallow checkout (the allowlist's two history entries); the
+        # rest of both files already ran once in the shards.
+        out=$(python -m pytest \
+          scripts/lint_conventions_test.py::test_every_sha_exemption_names_a_commit_that_exists \
+          repo_tests/python_filter_covers_its_guards_test.py::test_the_ceiling_may_not_rise_above_the_base_revision \
+          -q -rs) || { echo "$out"; exit 1; }
         echo "$out"
         if grep -q SKIPPED <<< "$out"; then
           echo "::error::a git-history guard was skipped"
@@ -1281,8 +1459,12 @@ jobs:
     - name: Record this shard's evidence
       timeout-minutes: 35
       run: |
+        # #23588: a stack run that selected tests collected only repo_tests/ plus the selection, so the required files
+        # and the floor are over that scope; STACK_SELECTION is already false after the whole-suite fallback above.
+        selection=""
+        [ "${STACK_SELECTION:-false}" = "true" ] && selection="$RUNNER_TEMP/stack-selection.txt"
         python3 pipeline-scripts/suite_evidence.py meta --shard "$SHARD" --splits "$SPLITS" \
-          --out "$RUNNER_TEMP/python-suite-evidence/shard-meta.json"
+          --selection "$selection" --out "$RUNNER_TEMP/python-suite-evidence/shard-meta.json"
       env:
         SHARD: ${{ matrix.shard }}
         SPLITS: ${{ strategy.job-total }}
@@ -1496,61 +1678,6 @@ jobs:
             echo "::endgroup::"
           done
           exit "$rc"
-
-  frontend-tests:
-    needs: [changes, short-check]
-    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_frontend_tests == 'true' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
-    steps:
-    - uses: actions/checkout@v7
-
-    - name: Set up the frontend toolchain
-      uses: ./.github/actions/setup-frontend
-      with:
-        package-dirs: autobot-frontend
-        cache-dependency-path: autobot-frontend/package-lock.json
-
-    - name: Run frontend linting
-      run: |
-        cd autobot-frontend
-        npm run lint
-
-    - name: Check i18n keys
-      run: |
-        cd autobot-frontend
-        npm run check:i18n
-
-    - name: Run frontend type checking
-      env:
-        # Baseline from #7227: known type-debt. Same gate as frontend-typecheck-regression.yml.
-        BASELINE: 240
-      run: |
-        cd autobot-frontend
-        set +e
-        ERRORS=$(npx vue-tsc --noEmit -p tsconfig.app.json 2>&1 | grep -cE "error TS")
-        echo "Type error baseline: $BASELINE  current: $ERRORS"
-        if [ "$ERRORS" -gt "$BASELINE" ]; then
-          echo "Regression: $ERRORS > $BASELINE type errors"
-          exit 1
-        fi
-        echo "Type check passed ($ERRORS errors within baseline of $BASELINE)"
-
-    - name: Build frontend
-      run: |
-        cd autobot-frontend
-        npm run build
-
-    - name: Run frontend unit tests with coverage gate
-      run: |
-        cd autobot-frontend
-        # test:coverage enforces the floors in autobot-frontend/vitest.config.ts
-        # (source of truth, #17324); 70% is the long-term target, not the enforced value.
-        npm run test:coverage
-
-    - name: Cleanup
-      if: always()
-      run: |
-        rm -rf autobot-frontend/node_modules autobot-frontend/dist || true
 
   # Work behind the `code-quality` gate. Only the body's one secret is passed, by name (never `secrets: inherit`).
   run-code-quality:
@@ -1943,21 +2070,6 @@ jobs:
       draft: ${{ needs.changes.outputs.draft }}
       runner: ${{ needs.changes.outputs.runner }}
 
-  run-ai-security-review:
-    needs: [changes, short-check]
-    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.run_ai_review == 'true' }}
-    uses: ./.github/workflows/_gate-ai-security-review.yml
-    with:
-      runner: ${{ needs.changes.outputs.runner }}
-      pr_number: ${{ needs.changes.outputs.pr_number }}
-      base_sha: ${{ needs.changes.outputs.base_sha }}
-      head_sha: ${{ needs.changes.outputs.head_sha }}
-    secrets:
-      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-    permissions:
-      contents: read
-      pull-requests: write
-
   run-npm-package-tests:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_npm == 'true' }}
@@ -1989,13 +2101,13 @@ jobs:
 
   deployment-check:
     runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
-    needs: [changes, short-check, python-suite, frontend-tests]
+    needs: [changes, short-check, python-suite, run-frontend-test]
     # The ref test that limited this to a push to main or release is gone with the push trigger (that run never
     # exists now); it runs after the suites on every run that has them.
     if: |
       needs.changes.outputs.ready == 'true' &&
       (needs.python-suite.result == 'success' || needs.python-suite.result == 'skipped') &&
-      (needs.frontend-tests.result == 'success' || needs.frontend-tests.result == 'skipped')
+      (needs.run-frontend-test.result == 'success' || needs.run-frontend-test.result == 'skipped')
 
     steps:
     - uses: actions/checkout@v7

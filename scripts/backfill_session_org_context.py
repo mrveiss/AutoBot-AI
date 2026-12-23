@@ -22,10 +22,10 @@ Usage:
 import asyncio
 import json
 import logging
-import os
 import sys
 from pathlib import Path
 
+from autobot_shared.paths import project_root
 from autobot_shared.ssot_constants import TTL_24_HOURS, TTL_30_DAYS
 
 logging.basicConfig(
@@ -174,7 +174,6 @@ if __name__ == "__main__":
         logger.info("Running in DRY RUN mode")
 
     # Add backend to path
-    backend_dir = os.path.join(os.path.dirname(__file__), "..", "autobot-backend")
-    sys.path.insert(0, os.path.abspath(backend_dir))
+    sys.path.insert(0, str(project_root() / "autobot-backend"))
 
     asyncio.run(backfill_sessions(dry_run=dry_run))

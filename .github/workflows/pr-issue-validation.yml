@@ -61,7 +61,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository) ||
       (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
       !endsWith(github.actor, '[bot]'))) &&
-      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+      fromJSON('["self-hosted","autobot-light"]') || 'ubuntu-latest' }}
 
     steps:
       - uses: actions/checkout@v7
@@ -244,7 +244,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository) ||
       (contains(fromJSON('["push","workflow_dispatch","schedule","merge_group","release"]'), github.event_name) &&
       !endsWith(github.actor, '[bot]'))) &&
-      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+      fromJSON('["self-hosted","autobot-light"]') || 'ubuntu-latest' }}
 
     steps:
       - uses: actions/checkout@v7

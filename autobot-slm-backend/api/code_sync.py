@@ -47,6 +47,10 @@ from api._rsync_paths import (  # noqa: F401 -- re-exported: callers and tests r
 # still import the constants from this module by their original name (#16713).
 from api.code_sync_paths import (  # noqa: F401
     _CONSTRAINTS_SOURCE_SUBDIR,
+    _NPM_BUILD_TIMEOUT,
+    _NPM_INSTALL_TIMEOUT,
+    _PG_DUMP_TIMEOUT,
+    _PYTHON_PROVISION_TIMEOUT,
     _REPO_ROOT_REQUIREMENT_FILES,
     _deploy_constraints_dir,
     _deploy_repo_root_requirements,
@@ -67,9 +71,10 @@ from autobot_shared.cron_expression import INVALID_CRON_ERROR_CODE, validate_cro
 from autobot_shared.db_url import assemble_postgres_url
 from autobot_shared.env_utils import env_float, env_int, env_int_clamped
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
+from autobot_shared.release_info import read_release
 from autobot_shared.secret_redaction import redact_mapping
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_ssh import effective_ssh_port
+from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from autobot_shared.time_utils import utc_timestamp
 from config import settings
 from models.database import CodeStatus
@@ -101,6 +106,7 @@ from models.schemas import (
     ScheduleRunResponse,
     ScheduleUpdate,
 )
+from models.schemas_code_sync import MarkSyncedRequest, MarkSyncedResponse
 from services.ansible_utils import ansible_run_failure, parse_unreachable_hosts, summarize_playbook_failure
 from services.auth import get_current_user
 from services.code_distributor import get_code_distributor
@@ -814,6 +820,7 @@ async def get_sync_status(
             )
         )
     outdated_nodes = outdated_result.scalar() or 0
+    await db.rollback()  # #23171: every read is done; hand the pooled connection back before the slow git probes
 
     # Check if local repo has updates
     has_update = local_version is not None and latest_version is not None and local_version != latest_version
@@ -826,9 +833,13 @@ async def get_sync_status(
     # #12776: the self-update restarts this backend, so the log has the verdict; #19770: liveness reads it.
     verdict = _read_last_self_update_verdict(run_alive=deploy_activity.in_progress)
 
+    release, release_notes = await read_release(Path(tracker.repo_path), commit=local_version, own_root=True)  # #23171
+
     return CodeSyncStatusResponse(
         latest_version=latest_version,
         local_version=local_version,
+        release_version=release.version,
+        release_notes=release_notes,
         last_fetch=tracker.last_fetch,
         has_update=has_update,
         outdated_nodes=outdated_nodes,
@@ -1629,13 +1640,6 @@ assert len(_ALL_COMPONENT_PIP_BINS) == len(
     set(_ALL_COMPONENT_PIP_BINS)
 ), "_COMPONENT_PIP_PATHS/_WORKER_COMPONENT_PIP map two components to the same venv (#15063)"
 
-# Timeout (seconds) for `npm ci` (dependency install).  Windows-generated
-# package-lock.json on WSL can be slow; 300 s default matches pip (#11351).
-_NPM_INSTALL_TIMEOUT: float = env_float("AUTOBOT_NPM_INSTALL_TIMEOUT", 300.0)
-
-# Timeout (seconds) for `npm run <build>` (vite build step) (#11351).
-_NPM_BUILD_TIMEOUT: float = env_float("AUTOBOT_NPM_BUILD_TIMEOUT", 300.0)
-
 # Marker file stored inside node_modules after a successful npm ci.  Holds the
 # sha256 hex-digest of the package-lock.json that was installed (#11351).
 _NPM_LOCK_HASH_MARKER: str = ".autobot-lock-hash"
@@ -1767,7 +1771,7 @@ async def _run_python_provision_playbook(target: str, steps: List[str]) -> bool:
             cwd=str(_ANSIBLE_DIR),
             env={**os.environ, "ANSIBLE_CONFIG": str(_ANSIBLE_CONFIG)},
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=600.0)
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_PYTHON_PROVISION_TIMEOUT)
         out = stdout.decode(errors="replace") if stdout else ""
         failure = ansible_run_failure(out, "localhost", proc.returncode)  # #19475: exit 0 is not proof
         if not failure:
@@ -1779,7 +1783,7 @@ async def _run_python_provision_playbook(target: str, steps: List[str]) -> bool:
         return False
     except asyncio.TimeoutError:
         logger.error("drift resolve: interpreter provision timed out for %s", target)
-        steps.append("python-provision: timed out after 600s")
+        steps.append(f"python-provision: timed out after {_PYTHON_PROVISION_TIMEOUT:g}s")
         return False
     except Exception as exc:
         logger.error("drift resolve: interpreter provision error for %s: %s", target, exc)
@@ -2092,7 +2096,7 @@ async def _pg_dump_before_migration(component: str, deployed_dir: str, steps: Li
             stderr=asyncio.subprocess.STDOUT,
             env=env,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=300.0)
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_PG_DUMP_TIMEOUT)
         out = stdout.decode(errors="replace") if stdout else ""
         if proc.returncode != 0:
             logger.error("pg_dump FAILED (rc=%d) for %s: %s", proc.returncode, component, out[-400:])
@@ -2106,7 +2110,7 @@ async def _pg_dump_before_migration(component: str, deployed_dir: str, steps: Li
         return str(dump_path)
     except asyncio.TimeoutError:
         logger.error("pg_dump: timed out for %s", component)
-        steps.append("pg_dump: timed out after 300s")
+        steps.append(f"pg_dump: timed out after {_PG_DUMP_TIMEOUT:g}s")
         return None
     except Exception as exc:
         logger.error("pg_dump: error for %s: %s", component, exc)
@@ -2912,7 +2916,7 @@ async def _fetch_code_source_connection_info(
 
             return (
                 source_node.ip_address,
-                source_node.ssh_user or "autobot",
+                effective_ssh_user(source_node.ssh_user),
                 source.repo_path,
             )
     except Exception as db_err:
@@ -3565,20 +3569,6 @@ async def _advance_node_version_if_fully_synced(component: str) -> None:
         logger.warning("drift resolve %s: could not advance node code_version: %s", component, exc)
 
 
-class MarkSyncedRequest(BaseModel):
-    """Request to mark a node as synced without running rsync."""
-
-    version: str | None = None  # commit hash; defaults to slm_agent_latest_commit
-
-
-class MarkSyncedResponse(BaseModel):
-    """Response for mark-synced endpoint."""
-
-    success: bool
-    node_id: str
-    version: str
-
-
 @router.post("/nodes/{node_id}/mark-synced", response_model=MarkSyncedResponse)
 async def mark_node_synced(
     node_id: str,
@@ -3627,7 +3617,7 @@ def _build_fleet_sync_job_from_nodes(nodes: List[Node], request: FleetSyncReques
             node_id=node.node_id,
             hostname=node.hostname,
             ip_address=node.ip_address,
-            ssh_user=node.ssh_user or "autobot",
+            ssh_user=effective_ssh_user(node.ssh_user),
             ssh_port=effective_ssh_port(node.ssh_port),
         )
     return job
@@ -4076,7 +4066,7 @@ def _create_fleet_sync_job(nodes: List[Node], schedule: UpdateSchedule) -> Fleet
             node_id=node.node_id,
             hostname=node.hostname,
             ip_address=node.ip_address,
-            ssh_user=node.ssh_user or "autobot",
+            ssh_user=effective_ssh_user(node.ssh_user),
             ssh_port=effective_ssh_port(node.ssh_port),
         )
 

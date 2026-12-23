@@ -8,7 +8,6 @@ SLM Backend - Service Lifecycle Manager
 Main FastAPI application entry point.
 """
 
-import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -52,7 +51,6 @@ from api import (
     secrets_backup_status_router,
     secrets_router,
     security_router,
-    services_router,
     settings_router,
     setup_wizard_router,
     slm_users_router,
@@ -60,22 +58,23 @@ from api import (
     sso_router,
     stateful_router,
     tls_router,
+    tts_worker_config_router,
     updates_router,
     vnc_router,
     websocket_router,
 )
 from api.code_source import router as code_source_router
 from api.memory_lifecycle_proxy import router as memory_lifecycle_router
+from api.node_service_mounts import mount_backend_read_routers
 from api.node_ssh_password_internal import router as node_ssh_password_internal_router
 from api.performance import metrics_router as performance_metrics_router
 from api.performance import router as performance_router
 from api.personality_proxy import router as personality_proxy_router
-from api.roles import router as roles_router
 from api.voice_proxy import router as voice_proxy_router
 from autobot_shared.fastapi_validation_handlers import register_validation_error_handlers
 from autobot_shared.integrity_manifest import verify_integrity_at_startup
 from autobot_shared.logging_manager import setup_logging
-from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT
+from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT, effective_ssh_user
 from autobot_shared.stream_logging import (
     build_stderr_handler,
     build_stdout_handler,
@@ -85,6 +84,7 @@ from config import settings
 from middleware import install_middleware
 from services.a2a_card_fetcher import start_card_refresh_task
 from services.auth import require_service_management, require_service_management_or_internal
+from services.background_tasks import cancel_and_wait
 from services.compose_fleet import (
     _compose_nodes_enabled,
     seed_compose_nodes,
@@ -101,6 +101,7 @@ from services.generated_system_secrets import (
 from services.git_tracker import start_version_checker
 from services.local_admin_socket import start_local_admin_socket
 from services.node_seeder import heal_existing_slm_node_roles
+from services.pending_backend_copy_deletes import start_pending_copy_delete_worker
 from services.reconciler import reconciler_service
 from services.schedule_executor import start_schedule_executor, stop_schedule_executor
 from services.security_posture_auditor import (
@@ -307,6 +308,10 @@ async def lifespan(app: FastAPI):
     a2a_card_task = start_card_refresh_task()
     logger.info("A2A card refresh task started")
 
+    # Retry main-backend key-copy deletes a committed LLM-settings save left pending (#23200)
+    copy_delete_task = start_pending_copy_delete_worker()
+    logger.info("Pending backend-copy delete worker started")
+
     # Credential-free local admin socket for the self-update trigger (#15728).
     # None whenever this process was not started via systemd socket
     # activation (dev checkout, CI, an install predating the socket unit) --
@@ -321,21 +326,12 @@ async def lifespan(app: FastAPI):
     if local_admin_socket is not None:
         await local_admin_socket.stop()
         logger.info("Local self-update admin socket stopped")
-    self_heartbeat_task.cancel()
-    version_checker_task.cancel()
-    a2a_card_task.cancel()
-    try:
-        await self_heartbeat_task
-    except asyncio.CancelledError:
-        logger.info("Self-managed node heartbeat stopped")
-    try:
-        await version_checker_task
-    except asyncio.CancelledError:
-        logger.info("Version checker stopped")
-    try:
-        await a2a_card_task
-    except asyncio.CancelledError:
-        logger.info("A2A card refresh task stopped")
+    await cancel_and_wait(
+        (self_heartbeat_task, "Self-managed node heartbeat stopped"),
+        (version_checker_task, "Version checker stopped"),
+        (a2a_card_task, "A2A card refresh task stopped"),
+        (copy_delete_task, "Pending backend-copy delete worker stopped"),
+    )
     stop_schedule_executor()
     logger.info("Schedule executor stopped")
     stop_security_posture_auditor()
@@ -362,6 +358,7 @@ async def _ensure_local_node() -> None:
     from sqlalchemy import select
 
     from models.database import Node, NodeRole, NodeStatus
+    from services.vnc_proxy_target import forget_node_origins
 
     _SLM_NODE_ID = settings.slm_node_id  # #9956: env-driven, not hardcoded
     _SLM_ROLES = ["slm-backend", "slm-frontend", "slm-database", "slm-monitoring"]
@@ -391,15 +388,14 @@ async def _ensure_local_node() -> None:
         if existing:
             # Heal stale IP — happens when slm-secrets.env has a wrong IP from
             # a previous install (e.g. wrong interface selected) and was corrected.
-            if existing.ip_address != local_ip:
-                logger.info(
-                    "Updating SLM manager IP: %s -> %s (slm-secrets.env changed)",
-                    existing.ip_address,
-                    local_ip,
-                )
+            ip_changed = existing.ip_address != local_ip
+            if ip_changed:
+                logger.info("Updating SLM manager IP: %s -> %s", existing.ip_address, local_ip)
                 existing.ip_address = local_ip
             await heal_existing_slm_node_roles(session, existing, _SLM_NODE_ID, _SLM_ROLES)
             await session.commit()
+            if ip_changed:
+                forget_node_origins()  # #22144: drop the VNC egress origins cached for the old address
             return
 
         node = Node(
@@ -407,7 +403,7 @@ async def _ensure_local_node() -> None:
             ansible_name=_SLM_NODE_ID,
             hostname=hostname,
             ip_address=local_ip,
-            ssh_user="autobot",
+            ssh_user=effective_ssh_user(),
             ssh_port=DEFAULT_SSH_PORT,
             auth_method="key",
             status=NodeStatus.ONLINE.value,
@@ -548,7 +544,7 @@ install_middleware(app, cors_origins=settings.cors_origins)  # the whole stack, 
 #   auth_router     — login, /me, refresh, JWKS consumer; authentication entry points
 #   sso_router      — SSO provider list; accessed before credentials are available
 #   sso_auth_router — OAuth callback; must complete before a token exists
-#   websocket_router — out of scope (#10198); has separate async auth handling
+#   websocket_router — out of scope (#10198); per-handler auth; also carries ws/vnc/{id}, which self-authorizes (#22144)
 #   scim_router     — authenticated per route by _require_scim_bearer (all 11 carry it), not by this gate;
 #       declared here because that is what this list tracks, and it was absent before #14339 added the check below
 #   performance_metrics_router — prometheus scrape surface; a scraper cannot
@@ -594,7 +590,7 @@ app.include_router(scim_router)
 # --- Service-management–gated routers ---
 app.include_router(browser_router, prefix="/api", dependencies=_SM)
 app.include_router(agents_router, prefix="/api", dependencies=_SM)
-app.include_router(services_router, prefix="/api", dependencies=_SM)
+mount_backend_read_routers(app, _SM, _SM_OR_AGENT)  # services + roles routers, #23533
 app.include_router(nodes_router, prefix="/api", dependencies=_SM_OR_AGENT)
 app.include_router(nodes_execution_router, prefix="/api", dependencies=_SM)  # Issue #3406
 app.include_router(fleet_services_router, prefix="/api", dependencies=_SM)
@@ -624,7 +620,6 @@ app.include_router(tls_router, prefix="/api", dependencies=_SM)
 app.include_router(secrets_router, prefix="/api", dependencies=_SM)
 app.include_router(security_router, prefix="/api", dependencies=_SM)
 app.include_router(code_sync_router, prefix="/api", dependencies=_SM_OR_AGENT)
-app.include_router(roles_router, prefix="/api", dependencies=_SM_OR_AGENT)
 app.include_router(code_source_router, prefix="/api", dependencies=_SM)
 app.include_router(personality_proxy_router, prefix="/api", dependencies=_SM)  # Issue #1145
 app.include_router(voice_proxy_router, prefix="/api", dependencies=_SM)  # Voice proxy for personality voice assignment
@@ -650,6 +645,7 @@ app.include_router(api_keys_router, prefix="/api", dependencies=_SM)
 app.include_router(setup_wizard_router, prefix="/api", dependencies=_SM)
 # LLM Configuration (Issue #2371)
 app.include_router(llm_config_router, prefix="/api", dependencies=_SM)
+app.include_router(tts_worker_config_router, prefix="/api", dependencies=_SM)
 # Redis service lifecycle control (Issue #11340)
 app.include_router(redis_service_router, prefix="/api", dependencies=_SM)
 

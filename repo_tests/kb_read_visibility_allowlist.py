@@ -242,6 +242,10 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "NOT_USER_FACING: the executor of a human-approved removal reads the fact to check protection "
         "before deleting it; the content is never returned (#20028)"
     ),
+    ("autobot-backend/knowledge_sync_removal_proposals.py", "_set_mark"): (
+        "NOT_USER_FACING: withholds or releases a fact of a removal proposal (#22384); the fact is read to check "
+        "its flag and protection, and its content is never returned"
+    ),
     ("autobot-backend/mcp_server/autobot_server.py", "AutoBotMCPServer._kb_get_document"): _MCP_NON_PRIVATE,
     ("autobot-backend/mcp_server/autobot_server.py", "AutoBotMCPServer._kb_search"): _MCP_NON_PRIVATE,
     ("autobot-backend/npu_cpu_fallback.py", "cpu_search"): _T2,
@@ -294,7 +298,7 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("autobot-backend/memory/ownership_reassign.py", "_reassign_chroma_store"): _RAW_ADMIN_MEMORY,
     ("autobot-backend/services/semantic_query_cache.py", "SemanticQueryCache.lookup"): _RAG_CACHE,
     ("autobot-backend/services/semantic_query_cache.py", "SemanticQueryCache._maybe_evict"): _CACHE_EVICT,
-    ("autobot-backend/services/semantic_query_cache.py", "SemanticQueryCache.clear"): _RAW_ADMIN,
+    ("autobot-backend/services/semantic_query_cache.py", "SemanticQueryCache._collect_entries"): _RAW_ADMIN,
     ("autobot-backend/services/topic_retrieval_cache.py", "TopicRetrievalCache.lookup"): _RAG_CACHE,
     ("autobot-backend/services/topic_retrieval_cache.py", "TopicRetrievalCache._maybe_evict"): _CACHE_EVICT,
     ("autobot-backend/services/kb_watch_ingest.py", "remove_watched_file"): _WATCH_RECONCILE,

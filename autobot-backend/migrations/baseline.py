@@ -130,11 +130,18 @@ INDEX_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
     "20261124_123": (("approvals", "uq_approvals_pending_stale_sync_files_cleanup"),),
     "20261124_124": (("approvals", "uq_approvals_pending_chat_company"),),
     "20261124_125": (("approvals", "uq_approvals_pending_workflow_grant_remap"),),
+    # renumbered from 20261124_127 onto 20261215_132 (#23230); left in its old slot so the two PRs merge cleanly.
+    # Out of id order on purpose: every reader looks a revision up by key, none iterates this dict in order.
+    "20261216_133": (("approvals", "uq_approvals_pending_code_graph_unscoped_delete"),),
+    "20261220_134": (("approvals", "uq_approvals_pending_log_env_override_purge"),),
+    "20261221_135": (("approvals", "uq_approvals_pending_transcriber_store_relocate"),),
     "20261205_129": (("approvals", "uq_approvals_pending_kb_sync_removal"),),
     "20261208_130": (
         ("secrets", "ix_secrets_owner_scope"),
         ("llc_work_products", "ix_llc_work_products_work_item_created"),
     ),
+    # the column alone would stamp 132 applied on a schema that has it without the (path, generation) index
+    "20261215_132": (("llc_workspace_leases", "uq_llc_workspace_leases_path_generation"),),
 }
 
 # Structural markers for constraint-only revisions: they create no table and no column, so the AST probe sees

@@ -16,6 +16,7 @@ import pytest
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from knowledge.summary_search import SummarySearchService
+from utils import chroma_paging
 
 logger = get_logger(__name__)
 
@@ -36,6 +37,28 @@ def service(mock_chromadb):
 @pytest.fixture
 def mock_collection():
     return AsyncMock()
+
+
+def _paged_reads(*results):
+    """``get`` side effect for the paged contract (#23426): the Nth scan's rows, sliced by limit/offset.
+
+    A scan is every read from ``offset=0`` until the next ``offset=0``; an ``ids=`` lookup is one point read.
+    A ``where`` read without ``limit`` and ``offset`` fails the test.
+    """
+    scans = iter(results)
+    current = {}
+
+    def _get(**kwargs):
+        if "ids" in kwargs:
+            return next(scans)
+        assert kwargs.get("limit") is not None and kwargs.get("offset") is not None, "unbounded read"
+        if kwargs["offset"] == 0:
+            current["rows"] = next(scans)
+        rows = current["rows"]
+        lo, hi = kwargs["offset"], kwargs["offset"] + kwargs["limit"]
+        return {key: value[lo:hi] for key, value in rows.items()}
+
+    return _get
 
 
 # --- Search Summaries ---
@@ -107,7 +130,7 @@ class TestGetDocumentOverview:
         doc_id = uuid4()
         mock_chromadb.get_collection.return_value = mock_collection
 
-        mock_collection.get.side_effect = [
+        mock_collection.get.side_effect = _paged_reads(
             {
                 "ids": ["doc-sum"],
                 "documents": ["Full document summary"],
@@ -118,7 +141,7 @@ class TestGetDocumentOverview:
                 "documents": ["Section 1", "Section 2"],
                 "metadatas": [{"level": "section"}, {"level": "section"}],
             },
-        ]
+        )
 
         overview = await service.get_document_overview(doc_id)
         assert overview["document_id"] == str(doc_id)
@@ -129,14 +152,36 @@ class TestGetDocumentOverview:
     async def test_overview_no_document_summary(self, service, mock_chromadb, mock_collection):
         doc_id = uuid4()
         mock_chromadb.get_collection.return_value = mock_collection
-        mock_collection.get.side_effect = [
+        mock_collection.get.side_effect = _paged_reads(
             {"ids": [], "documents": [], "metadatas": []},
             {"ids": [], "documents": [], "metadatas": []},
-        ]
+        )
 
         overview = await service.get_document_overview(doc_id)
         assert overview["document_summary"] == []
         assert overview["section_summaries"] == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("sections", [5, 4, 0])
+    async def test_overview_pages_sections_larger_than_one_page(
+        self, service, mock_chromadb, mock_collection, monkeypatch, sections
+    ):
+        """5 sections is a short last page, 4 an exact multiple of the page (trailing empty read), 0 none."""
+        monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 2)
+        mock_chromadb.get_collection.return_value = mock_collection
+        doc = {"ids": ["d"], "documents": ["Doc"], "metadatas": [{"level": "document"}]}
+        secs = {
+            "ids": [f"s{i}" for i in range(sections)],
+            "documents": [f"Section {i}" for i in range(sections)],
+            "metadatas": [{"level": "section"}] * sections,
+        }
+        mock_collection.get.side_effect = _paged_reads(doc, secs)
+
+        overview = await service.get_document_overview(uuid4())
+
+        assert [s["id"] for s in overview["section_summaries"]] == secs["ids"]
+        offsets = [c.kwargs["offset"] for c in mock_collection.get.await_args_list]
+        assert offsets[0] == 0 and len(offsets) == 1 + sections // 2 + 1
 
     @pytest.mark.asyncio
     async def test_overview_error_returns_empty(self, service, mock_chromadb):
@@ -158,7 +203,7 @@ class TestDrillDown:
         summary_id = uuid4()
         mock_chromadb.get_collection.return_value = mock_collection
 
-        mock_collection.get.side_effect = [
+        mock_collection.get.side_effect = _paged_reads(
             {
                 "ids": [str(summary_id)],
                 "documents": ["Parent summary"],
@@ -169,7 +214,7 @@ class TestDrillDown:
                 "documents": ["Child 1", "Child 2"],
                 "metadatas": [{"level": "chunk"}, {"level": "chunk"}],
             },
-        ]
+        )
 
         result = await service.drill_down(summary_id)
         assert result["summary"] is not None

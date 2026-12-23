@@ -21,6 +21,7 @@ with no prior context until an approved #17038 backfill moves its legacy turns i
 
 import asyncio
 import json
+import time
 from typing import Dict, List, Optional
 
 from autobot_shared.async_compat import fire_and_forget
@@ -28,6 +29,12 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import REDIS_KEY
 from autobot_shared.store_authority import system_of_record
+from chat_history.conversation_tombstone import (
+    REDIS_REACQUIRE_INTERVAL_S,
+    get_chat_async_redis,
+    is_deleted,
+    run_unless_deleted,
+)
 from chat_history.rolling_summary import schedule_refresh
 
 from .models import WorkflowSession
@@ -39,6 +46,15 @@ logger = get_logger(__name__)
 SYSTEM_OF_RECORD = system_of_record("chat_sessions")
 
 
+async def _write_history_cache(redis, session_id: str, key: str, value: str, ttl: int) -> bool:
+    """SET the ``chat:conversation:*`` cache entry unless the session is tombstoned; True when written (#23333).
+
+    The write itself is spelled here, on the redis transaction, so this module stays the one declared
+    writer of the cache (#18293); the tombstone module owns only the WATCH/EXISTS/MULTI/EXEC skeleton.
+    """
+    return await run_unless_deleted(redis, session_id, lambda redis_pipe: redis_pipe.set(key, value, ex=ttl))
+
+
 class ConversationHandlerMixin:
     """Mixin for conversation history management."""
 
@@ -46,18 +62,39 @@ class ConversationHandlerMixin:
         """Generate Redis key for conversation history."""
         return f"{REDIS_KEY.CHAT_CONVERSATION_PREFIX}{session_id}"
 
+    _redis_retry_at: float = 0.0  # monotonic time before which a missing client is not asked for again
+
+    async def _chat_redis(self):
+        """The chat Redis client, re-acquired when init found none (Redis disabled or down); may be None.
+
+        The accessor is not cheap while Redis is disabled (it logs per call) or down with the breaker still closed
+        (it tries a connect), so after a None the next ask waits ``REDIS_REACQUIRE_INTERVAL_S`` (#23287).
+        """
+        if self.redis_client is not None:
+            return self.redis_client
+        now = time.monotonic()
+        if now < self._redis_retry_at:
+            return None
+        self._redis_retry_at = now + REDIS_REACQUIRE_INTERVAL_S  # set first: a raising accessor is limited too
+        self.redis_client = await get_chat_async_redis()
+        return self.redis_client
+
     async def _try_redis_history(self, session_id: str) -> List[Dict[str, str]] | None:
         """Try to load conversation history from Redis (Issue #332 - extracted helper).
 
         Returns:
-            History list if found, None if not found or error
+            History list if found, None if not found or on timeout. Non-timeout errors propagate
+            to the callers, which log them.
         """
-        if self.redis_client is None:
+        client = await self._chat_redis()
+        if client is None:
             return None
 
         key = self._get_conversation_key(session_id)
         try:
-            history_json = await asyncio.wait_for(self.redis_client.get(key), timeout=config.timeout.redis_op)
+            if await is_deleted(client, session_id):  # #23333: a tombstoned chat never serves its leftover
+                return None
+            history_json = await asyncio.wait_for(client.get(key), timeout=config.timeout.redis_op)
             if history_json:
                 logger.debug("Loaded conversation history from Redis for session %s", session_id)
                 return json.loads(history_json)
@@ -98,7 +135,7 @@ class ConversationHandlerMixin:
             history = await self._project_from_chat_sessions(session_id)
             if history is None:  # unreadable: a cached projection is better than none, never a legacy transcript
                 return await self._try_redis_history(session_id) or []
-            if history and self.redis_client is not None and await self._cache_is_stale(session_id, history):
+            if history and await self._chat_redis() is not None and await self._cache_is_stale(session_id, history):
                 fire_and_forget(  # #21847: no Redis write per turn when the cache already equals the projection
                     self._save_conversation_history(session_id, history),
                     name="conversation-history-cache-refill",
@@ -127,18 +164,24 @@ class ConversationHandlerMixin:
         first (#21847), serving the cache only when chat_sessions is unreadable. If the bounded delete
         also fails, the load still prefers chat_sessions and the entry expires with its TTL.
         """
-        if self.redis_client is None:
+        client = await self._chat_redis()
+        if client is None:
             return
         try:
-            await asyncio.wait_for(
-                self.redis_client.set(
+            written = await asyncio.wait_for(  # the one write point: refused while the delete tombstone exists (#23333)
+                _write_history_cache(
+                    client,
+                    session_id,
                     self._get_conversation_key(session_id),
                     json.dumps(history),
-                    ex=self.conversation_history_ttl,
+                    self.conversation_history_ttl,
                 ),
                 timeout=config.timeout.redis_op,
             )
-            logger.debug("Saved conversation history for session %s to Redis", session_id)
+            if written:
+                logger.debug("Saved conversation history for session %s to Redis", session_id)
+            else:
+                logger.info("Session %s was deleted: conversation history not cached", session_id)
         except asyncio.TimeoutError:
             logger.warning(
                 "Redis set timeout after %gs for session %s - invalidating cached history",
@@ -241,6 +284,32 @@ class ConversationHandlerMixin:
         schedule_refresh(session, model)
 
         await self._save_conversation_history(session_id, session.conversation_history)
+
+    async def _persist_turn(
+        self,
+        session_id: str,
+        session: WorkflowSession,
+        message: str,
+        llm_response: str,
+        model: Optional[str],
+        workflow_messages: list,
+        all_llm_responses: List[str],
+        **persist_kwargs,
+    ):
+        """Commit the turn to chat_sessions, then publish the Redis context cache -- in that order (#23287).
+
+        The cache is a projection of chat_sessions, so it may only ever hold a reply chat_sessions accepted.
+        When the durable write fails nothing is cached (and the in-process history is not extended), so a later
+        fallback read cannot serve a reply the system of record never saw. Returns the proof message or None.
+        """
+        try:
+            proof = await self._persist_workflow_messages(
+                session_id, workflow_messages, all_llm_responses, raise_on_failure=True, **persist_kwargs
+            )
+        except Exception:  # noqa: BLE001 - already logged with traceback by the writer
+            return None
+        await self._persist_conversation(session_id, session, message, llm_response, model=model)
+        return proof
 
     def _register_user_message_in_history(self, session: WorkflowSession, message: str) -> None:
         """

@@ -31,6 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.prompt_rules import framed_tool_output
 from autobot_shared.ssot_config import config
 from services.ai_line_enforcement import Outcome, enforce_line
 from services.mcp_aggregation import discover_and_resolve, server_id_from_uri
@@ -78,7 +79,8 @@ VOICE_NOT_RUN_NEEDS_APPROVAL = (
 def _line_refusal(verdict: Any) -> "RealtimeToolResult":
     """The stated result of a call the AI line did not let run; a hold also says nothing ran (#23111)."""
     held = f" {VOICE_NOT_RUN_NEEDS_APPROVAL}" if verdict.outcome is Outcome.HOLD else ""
-    return RealtimeToolResult(content=f"{verdict.message}.{held}", is_error=True)
+    # #22284: the message names the tool, and an external MCP server chose that name; framed like a result.
+    return RealtimeToolResult(content=framed_tool_output(f"{verdict.message}.{held}"), is_error=True)
 
 
 @dataclass
@@ -331,7 +333,8 @@ class RealtimeMCPBridge:
                 details={**audit_details, "error": "unknown_tool"},
             )
             return RealtimeToolResult(
-                content=f"Unknown tool '{name}'. No MCP server registered this tool.",
+                # #22284: the name came from the request, so it is not echoed back into the model's context.
+                content="Unknown tool. No MCP server registered a tool by that name.",
                 is_error=True,
             )
 
@@ -342,7 +345,6 @@ class RealtimeMCPBridge:
             user_id=user_id,
             requested_by=str(user_id or session_id or "realtime"),
             surface="realtime_voice",
-            hold_in_approvals=False,  # #23111: voice has no resume for a queue row; the hold is a stated "not run"
         )
         if verdict.outcome is not Outcome.RUN:
             return _line_refusal(verdict)
@@ -350,7 +352,8 @@ class RealtimeMCPBridge:
         start = time.monotonic()
         try:
             raw_result = await self._call_via_transport(entry, arguments)
-            content = self._format_result(raw_result)
+            # #22284: the result may hold web, mail or document text; the model gets it framed as data.
+            content = framed_tool_output(self._format_result(raw_result))
             latency_s = time.monotonic() - start
             await _audit_log(
                 "voice.realtime.tool_call",
@@ -380,7 +383,7 @@ class RealtimeMCPBridge:
                 details={**audit_details, "error": str(exc)},
             )
             await self._emit_telemetry(session_id, name, latency_s, "error")
-            return RealtimeToolResult(content=str(exc), is_error=True)
+            return RealtimeToolResult(content=framed_tool_output(str(exc)), is_error=True)
 
     @staticmethod
     async def _emit_telemetry(session_id: str | None, tool: str, latency_s: float, outcome: str) -> None:

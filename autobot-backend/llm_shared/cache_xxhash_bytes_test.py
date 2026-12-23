@@ -174,3 +174,9 @@ def test_non_ascii_content_is_hashed_rather_than_exploding() -> None:
 
     assert key.startswith("llm_cache:")
     assert key != _key(), "distinct content must produce a distinct key"
+
+
+def test_an_unset_top_p_keys_apart_from_every_explicit_value() -> None:
+    """Unset means the provider resolves it (#23428) — never the old 0.9 stand-in."""
+    assert _key() == _key(top_p=None)
+    assert _key() != _key(top_p=0.9)

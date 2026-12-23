@@ -21,15 +21,15 @@
 // is still required so focus-related DOM state stays live (document.activeElement
 // only updates for elements attached to a real document).
 //
-// modelValue starts `true` on every mount here (not toggled false→true) so
-// Vue's <Transition> never has to run and complete a real enter transition
-// under jsdom — Vue skips the enter transition entirely for content already
-// present on the very first render (no `appear` prop is set), so the dialog
-// is synchronously in the DOM after mount. All the close-trigger tests just
-// assert the emit, which `handleClose` fires synchronously regardless of any
-// transition/animation state.
+// modelValue starts `true` on every mount here (not toggled false→true), so the
+// dialog is in the DOM right after mount. BaseModal's <Transition> has `appear`
+// (#14777), so an enter transition still runs on that first render: its
+// after-enter hook, which moves initial focus in, fires a few animation frames
+// later. Focus tests wait for it with settleInitialFocus() (#22026). All the
+// close-trigger tests just assert the emit, which `handleClose` fires
+// synchronously regardless of any transition/animation state.
 
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import BaseModal, { type ModalSize } from '../BaseModal.vue'
 
@@ -44,6 +44,16 @@ function mountModal(props: Record<string, unknown> = {}, slots: Record<string, s
     global: { stubs: { Teleport: true, Transition: false } },
     attachTo: document.body,
   })
+}
+
+// BaseModal moves focus in from <Transition appear @after-enter> (useInitialFocus), which fires after
+// the transition's frame callbacks, not on mount(). A test that moves focus first and then awaits
+// races that step under load (#22026): the late focusFirst() steals focus back to the close button.
+// Wait for the component's own step to land before the test touches focus.
+async function settleInitialFocus(wrapper: ReturnType<typeof mountModal>) {
+  await flushPromises()
+  const dialog = wrapper.find('[role="dialog"]').element
+  await vi.waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
 }
 
 describe('BaseModal', () => {
@@ -374,7 +384,7 @@ describe('BaseModal focus trap (#5016)', () => {
 
   it('renders the dialog with a close button and slotted content', async () => {
     const wrapper = mountModal({}, FOCUS_SLOTS)
-    await flushPromises()
+    await settleInitialFocus(wrapper)
     const dialog = wrapper.find('[role="dialog"]')
     expect(dialog.exists()).toBe(true)
     expect(dialog.find('.aui-dialog-close').exists()).toBe(true)
@@ -384,7 +394,7 @@ describe('BaseModal focus trap (#5016)', () => {
 
   it('Shift+Tab on the first focusable wraps focus to the last', async () => {
     const wrapper = mountModal({}, FOCUS_SLOTS)
-    await flushPromises()
+    await settleInitialFocus(wrapper)
     const dialog = wrapper.find('[role="dialog"]').element as HTMLElement
     const focusables = getFocusables(dialog)
     expect(focusables.length).toBeGreaterThanOrEqual(2)
@@ -402,7 +412,7 @@ describe('BaseModal focus trap (#5016)', () => {
 
   it('Tab on the last focusable wraps focus to the first', async () => {
     const wrapper = mountModal({}, FOCUS_SLOTS)
-    await flushPromises()
+    await settleInitialFocus(wrapper)
     const dialog = wrapper.find('[role="dialog"]').element as HTMLElement
     const focusables = getFocusables(dialog)
     const first = focusables[0]
@@ -418,7 +428,7 @@ describe('BaseModal focus trap (#5016)', () => {
 
   it('Tab on a middle focusable uses browser default (no preventDefault)', async () => {
     const wrapper = mountModal({}, FOCUS_SLOTS)
-    await flushPromises()
+    await settleInitialFocus(wrapper)
     const dialog = wrapper.find('[role="dialog"]').element as HTMLElement
     const focusables = getFocusables(dialog)
     // A middle element must exist: close-btn, body-btn, cancel, confirm
@@ -442,7 +452,7 @@ describe('BaseModal focus trap (#5016)', () => {
     document.body.appendChild(outside)
 
     const wrapper = mountModal({}, FOCUS_SLOTS)
-    await flushPromises()
+    await settleInitialFocus(wrapper)
 
     outside.focus()
     // Give the browser a tick, then assert focus stayed on the outside button.
@@ -467,7 +477,7 @@ describe('BaseModal focus trap (#5016)', () => {
     it('ignores Escape pressed inside the dialog and keeps focus inside', async () => {
       // fails if a locked dialog closes, or lets focus escape, on Escape from a focused control
       const wrapper = mountModal({ locked: true }, FOCUS_SLOTS)
-      await flushPromises()
+      await settleInitialFocus(wrapper)
       const inner = wrapper.find('.body-btn')
       ;(inner.element as HTMLElement).focus()
       await inner.trigger('keydown', { key: 'Escape' })
@@ -526,7 +536,7 @@ describe('BaseModal focus restore (#14777)', () => {
     const opener = addOpener()
     const wrapper = mountModal({ modelValue: false })
     await wrapper.setProps({ modelValue: true })
-    await flushPromises()
+    await settleInitialFocus(wrapper)
     const inner = wrapper.find('.body-btn').element as HTMLElement
     inner.focus()
     expect(document.activeElement).toBe(inner)
@@ -542,7 +552,7 @@ describe('BaseModal focus restore (#14777)', () => {
     // safe: the handler only runs on Escape, long after mount() has assigned `wrapper`
     const wrapper = mountModal({ modelValue: false, 'onUpdate:modelValue': (v: boolean) => wrapper.setProps({ modelValue: v }) })
     await wrapper.setProps({ modelValue: true })
-    await flushPromises()
+    await settleInitialFocus(wrapper)
     const inner = wrapper.find('.body-btn')
     ;(inner.element as HTMLElement).focus()
     await inner.trigger('keydown', { key: 'Escape' })

@@ -59,6 +59,19 @@ _RUNS_ON = (
     "github.event_name) && !endsWith(github.actor, '[bot]'))) && "
     "fromJSON('[\"self-hosted\",\"autobot-heavy\"]') || 'ubuntu-latest' }}"
 )
+# #23247: the same trust guard, light-pool label. Every heavy runner also carries `autobot-light`, so a light job can
+# still land anywhere, but the light-only runners are idle while stack CI saturates the heavy pool.
+_RUNS_ON_LIGHT = _RUNS_ON.replace("autobot-heavy", "autobot-light")
+# Trivial gates (sparse checkout, `gh` calls, a short script) that pr-coordinator dispatches. Only pr-blocking-findings
+# is waited on synchronously (stack-land runs `pr-coordinator --findings-gate`); the rest are cheap and ride along.
+# Test and build jobs never belong here: they take a heavy slot on purpose.
+_LIGHT_WORKFLOWS = {
+    "pr-blocking-findings.yml",
+    "pr-template-check.yml",
+    "pr-issue-validation.yml",
+    "pr-structure.yml",
+    "no-commit-trailers.yml",
+}
 _CALLED = "${{ fromJSON(inputs.runner) }}"  # a reusable workflow ci.yml calls: the gated runner arrives as an input
 _POOL = ["self-hosted", "autobot-heavy"]
 _REASONS = {
@@ -66,6 +79,7 @@ _REASONS = {
     "pull_request_target": "runs with secrets against fork-controlled refs (the expression itself)",
     "runner-health": "reports or repairs the pool itself: it must not queue behind the outage it detects",
     "shared-host": "fixed host ports, fixed compose names or host-wide sudo: two runners on one host collide",
+    "actions-cache": "saves the hosted-only GitHub Actions caches from main; a self-hosted runner has none (#23497)",
     "hosted-precheck": "the pre-stack check of one pull request must run beside a landing stack, not queue behind it (#23083)",
 }
 _HOSTED_ONLY = {
@@ -84,6 +98,7 @@ _HOSTED_ONLY = {
     "scheduled-cold-cache-canary.yml": "shared-host",
     "slm-postgres-copy.yml": "shared-host",
     "pr-precheck.yml": "hosted-precheck",
+    "cache-warm.yml": "actions-cache",
 }
 # Jobs inside a pool-routed workflow that run hosted on purpose: (workflow, job) -> reason. The one list: the
 # per-job routing test in ci_sidepiece_every_job_22975_test imports it rather than keeping its own (#22975).
@@ -107,13 +122,14 @@ def _files() -> list[Path]:
     return sorted(p for p in _ROOT.glob(".github/workflows/*.yml") if p.name != "ci.yml")
 
 
-# Every workflow but ci.yml (82 on disk, #22975): an empty glob would parametrise nothing and pass.
+# Every workflow but ci.yml (82 measured 2026-12-14, #22975; pinned by design, #23154): an empty glob would
+# parametrise nothing and pass.
 WORKFLOW_REACH = declare(
     "ci-trusted-sidepiece-all-workflows",
     discover=lambda root: sorted(p for p in root.glob(".github/workflows/*.yml") if p.name != "ci.yml"),
     what="workflow files (all but ci.yml) checked for the shared trust expression",
     roots=(".github/workflows",),
-    floor=81,
+    floor=80,  # mid-window: population 81; lowered: #23575 removed the AI security review workflow (owner, #23154)
     growth=10,
 )
 
@@ -132,6 +148,8 @@ def test_every_job_routes_through_the_shared_expression_or_is_listed_hosted(path
             assert runs_on in {"ubuntu-latest", "ubuntu-24.04"}, f"{path.name}:{name} is hosted on purpose, not literal"
         elif path.name in _HOSTED_ONLY:
             assert runs_on in {"ubuntu-latest", "ubuntu-24.04"}, f"{path.name}:{name} is hosted-only but says otherwise"
+        elif path.name in _LIGHT_WORKFLOWS:
+            assert runs_on == _norm(_RUNS_ON_LIGHT), f"{path.name}:{name} is not the light trust expression"
         else:
             assert runs_on in {_norm(_RUNS_ON), _CALLED}, f"{path.name}:{name} is not the shared trust expression"
 
@@ -143,6 +161,11 @@ def test_hosted_only_list_is_current_and_every_reason_is_declared() -> None:
     for fname in _HOSTED_ONLY:
         literal = [_runs_on(j) for j in _doc(_WORKFLOWS / fname)["jobs"].values() if "uses" not in j]
         assert literal and all(r in {"ubuntu-latest", "ubuntu-24.04"} for r in literal), f"{fname}: not literal hosted"
+
+
+def test_light_workflow_list_is_current_and_disjoint_from_hosted_only() -> None:
+    assert _LIGHT_WORKFLOWS <= {p.name for p in _files()}, "stale light entries"
+    assert not _LIGHT_WORKFLOWS & set(_HOSTED_ONLY), "a workflow is either hosted-only or light"
 
 
 def test_no_workflow_has_a_pull_request_target_job_on_the_pool() -> None:
@@ -287,7 +310,7 @@ SPARSE_REACH = declare(
     discover=lambda root: sorted([*root.glob(".github/workflows/*.yml"), *_action_files(root)]),
     what="workflows and composite actions checked for cone-compatible sparse checkouts",
     roots=(".github/workflows", ".github/actions"),
-    floor=98,
+    floor=98,  # mid-window: population 99; kept: never lowered (owner, #23154)
     growth=10,
 )
 
@@ -346,7 +369,7 @@ SETUP_CACHE_REACH = declare(
     ],
     what="workflows and composites with a setup-node or setup-python built-in cache that a pool job can run",
     roots=(".github/workflows", ".github/actions"),
-    floor=14,
+    floor=14,  # mid-window: population 15; kept: never lowered (owner, #23154)
     growth=10,
 )
 

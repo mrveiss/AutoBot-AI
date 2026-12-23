@@ -13,13 +13,12 @@ The nodes join the section ``knowledge.graph_buckets`` defines (``CODE_SECTION_K
 section of its own.
 """
 
-from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 from fastapi import HTTPException
 
 from api.codebase_analytics.call_graph_summary import load_call_graph_summary
-from api.codebase_analytics.code_graph_queries import provenance_root_dir
+from api.codebase_analytics.code_graph_queries import graphed_source_ids
 from api.codebase_analytics.endpoints.dependencies import DEPENDENCIES_TASK_PREFIX
 from api.codebase_analytics.endpoints.shared import caller_owner_id
 from api.codebase_analytics.source_models import CodeSource, SourceStatus
@@ -34,29 +33,24 @@ logger = get_logger(__name__)
 DEPENDENCY_SUMMARY_FIELDS = ("total_modules", "total_import_relationships", "circular_dependency_count")
 
 
-def _clone_is(source: CodeSource, root_dir: str | None) -> bool:
-    """True when the source's clone is the tree the persistent code graph was indexed from."""
-    return bool(root_dir and source.clone_path and Path(source.clone_path).resolve() == Path(root_dir).resolve())
-
-
-def order_codebases(sources: List[CodeSource], index_root: str | None) -> List[CodeSource]:
-    """The source cloned at the code graph's index root first; every other by (name, id), so the order is stable."""
+def order_codebases(sources: List[CodeSource], indexed_ids: set[str]) -> List[CodeSource]:
+    """The sources with a persisted code graph first; every other by (name, id), so the order is stable (#21010)."""
     by_name = sorted(sources, key=lambda s: (s.name.casefold(), s.id))
-    return [s for s in by_name if _clone_is(s, index_root)] + [s for s in by_name if not _clone_is(s, index_root)]
+    return [s for s in by_name if s.id in indexed_ids] + [s for s in by_name if s.id not in indexed_ids]
 
 
-async def _index_root() -> str | None:
+async def _indexed_ids() -> set[str]:
     try:
-        return await provenance_root_dir()
-    except Exception as e:  # no readable provenance: every codebase is then "other", in the stable order
-        logger.warning("Code graph index root unavailable, no codebase is ordered first: %s", e)
-        return None
+        return await graphed_source_ids()
+    except Exception as e:  # no readable graph: every codebase is then "other", in the stable order
+        logger.warning("Code graph index unavailable, no codebase is ordered first: %s", e)
+        return set()
 
 
 async def indexed_codebases(user: Dict[str, Any] | None) -> List[CodeSource]:
-    """Indexed sources the caller may see, the provenance-root source first (there is no default source, #20513)."""
+    """Indexed sources the caller may see, the sources with a persisted code graph first (#20513, #21010)."""
     visible = [s for s in await list_sources(caller_owner_id(user)) if s.status == SourceStatus.READY]
-    return order_codebases(visible, await _index_root()) if visible else []
+    return order_codebases(visible, await _indexed_ids()) if visible else []
 
 
 async def dependencies_summary(source_id: str) -> Dict[str, Any] | None:

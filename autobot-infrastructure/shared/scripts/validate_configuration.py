@@ -28,7 +28,9 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
     if str(_root) not in sys.path:
         sys.path.insert(0, str(_root))
-project_root = Path(__file__).parent.parent  # shared/, where docker/compose lives
+from autobot_shared.paths import project_root  # noqa: E402
+
+_SHARED_DIR = project_root() / "autobot-infrastructure" / "shared"  # shared/, where docker/compose lives
 
 
 def test_default_configuration():
@@ -137,7 +139,7 @@ def test_docker_configuration():
         # Test that environment variables are properly substituted
         test_env = {"AUTOBOT_BACKEND_PORT": "8002", "AUTOBOT_REDIS_PORT": "6380"}
 
-        compose_file = project_root / "docker" / "compose" / "docker-compose.hybrid.yml"
+        compose_file = _SHARED_DIR / "docker" / "compose" / "docker-compose.hybrid.yml"
 
         if compose_file.exists():
             # Test docker-compose config command

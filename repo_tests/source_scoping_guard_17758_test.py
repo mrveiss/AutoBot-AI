@@ -96,8 +96,8 @@ _MAX_KNOWN_UNSCOPED_FALLBACKS = 1
 
 
 #: Scan entry points must resolve their root through the source-aware resolver.
-#: `get_project_root` is a hardcoded `parents[4]` (#12393 established it lands on
-#: a non-repository path in the deployed layout) and `resolve_project_root` is
+#: `get_project_root` is the install root via `project_root()` (#18101; #12393
+#: established it lands on a non-repository path in the deployed layout) and `resolve_project_root` is
 #: AutoBot's own repo -- neither knows which project was asked for.
 _UNSCOPED_ROOT_RESOLVERS = ("get_project_root", "resolve_project_root")
 

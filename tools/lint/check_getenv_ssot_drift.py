@@ -54,7 +54,7 @@ assertions):
   warning threshold, same module. 0 makes ``abs(diff) > threshold`` true for
   almost every allocation. Pre-#7437: 500 / 1.
 - ``chat_timeout``: ``api/chat.py`` reads it unguarded; 0 timed out every
-  chat request immediately. Pre-#7437: 30.
+  chat request immediately. Pre-#7437: 30; now ``TimeoutConfig.llm_long`` (#23503).
 - ``cache_enabled``/``vllm_async_output``/``vllm_prefix_caching``:
   ``config/defaults.py`` guards all three with
   ``X if X is not None else True`` (or the ``"" if ... else True`` string
@@ -134,15 +134,11 @@ import sys
 from pathlib import Path
 from typing import Any
 
-# Importable both as ``tools.lint.check_getenv_ssot_drift`` (the test) and as a
-# bare script (``python3 tools/lint/check_getenv_ssot_drift.py``); the latter
-# only puts ``tools/lint/`` on the path, so the repository root is added here.
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-
 # #13842: sibling-directory insert, so this resolves whether the checker
 # runs as a script (`python3 tools/lint/<name>.py`, which CI does) or is
 # imported as a module. A `tools.lint.` path works only in the second
-# case and fails the first with ModuleNotFoundError.
+# case and fails the first with ModuleNotFoundError. The repository root for `autobot_shared` is put on
+# the path by `_check_harness` (via `_scan_helpers`), not counted from this file's depth (#18101).
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from _check_harness import VacuousScan, run_anchored  # noqa: E402

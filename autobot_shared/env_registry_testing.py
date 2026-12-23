@@ -464,3 +464,33 @@ register_env_var(
         range=(0, 50),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PROJECT_ROOT_FIXTURE",
+        type=bool,
+        default=False,
+        description=(
+            "Set to 1 by a test fixture whose AUTOBOT_PROJECT_ROOT names a checkout-shaped throwaway "
+            "tree on purpose (#18101). Without it, an override naming a different checkout than the "
+            "one running raises ProjectRootOverrideMismatch (autobot_shared/paths.py), because every "
+            "guard would otherwise sweep that other checkout and pass without reading this one."
+        ),
+        component="testing",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PR_BODY_GH_TIMEOUT_SECONDS",
+        type=int,
+        default=120,
+        description=(
+            "Seconds scripts/validate_pr_body.py waits for `gh pr view` before reporting the lookup as failed "
+            "(exit 2, the body not judged) rather than as a bad body (exit 1), so the pre-push hook can tell the "
+            "two apart (#23513). Clamped to at least 1."
+        ),
+        component="tooling",
+        range=(1, None),
+    )
+)

@@ -132,8 +132,8 @@ HOOK_REGISTRY: Dict[str, HookSignature] = {
         {"tool_name": "str", "args": "dict", "session_id": "str"},
     ),
     Hook.ON_TOOL_COMPLETE.value: HookSignature(
-        "Called after a tool returns.",
-        {"tool_name": "str", "args": "dict", "result": "Any"},
+        "Called after a turn's tool calls have run, with the turn's execution history (#23162).",
+        {"session_id": "str", "execution_history": "list"},
     ),
     Hook.ON_TOOL_ERROR.value: HookSignature(
         "Called when a tool raises an error.",
@@ -148,8 +148,8 @@ HOOK_REGISTRY: Dict[str, HookSignature] = {
         {"session_id": "str", "message": "str"},
     ),
     Hook.ON_KB_SEARCH.value: HookSignature(
-        "Called when the knowledge base is queried.",
-        {"query": "str", "results": "list"},
+        "Called after an agentic knowledge-base search, with the retrieved context's length (#23162).",
+        {"session_id": "str", "query": "str", "context_length": "int"},
     ),
     Hook.ON_KB_DOCUMENT_ADDED.value: HookSignature(
         "Called when a document is added to the knowledge base.",

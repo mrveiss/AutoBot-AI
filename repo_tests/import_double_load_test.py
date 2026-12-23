@@ -51,9 +51,10 @@ def _first_party_paths(root: Path) -> list[str]:
 REACH = declare(
     "double-load-static-sources",
     discover=_first_party_paths,
-    # 3951 measured by this discovery function; pinned at 3951 - growth/2 = 3851. New in this PR, so there is no
-    # base declaration to compute from: the pin can go after merge (#19676).
-    floor=3851,
+    # 4064 measured by this discovery function at #23223's head on 2026-12-19 (main 4055 + 9 new sources);
+    # pinned mid-window at 4064 - 0 skips - growth/2 = 3964 (was 3878 from 3978 on 2026-12-14).
+    # Pinned by design (PINNED_BY_DESIGN, owner decision on #23154), so the repin script keeps it.
+    floor=3964,  # mid-window: population 4064, window (3864, 4064); raised, never lowered (#23154)
     growth=200,
     what="first-party source files",
     roots=_TREES,
@@ -107,6 +108,31 @@ def test_control_a_failed_import_retried_is_caught() -> None:
     ok, detail = _run_planted({"planted_flaky.py": _FLAKY, "planted_driver.py": driver}, "planted_driver")
     assert not ok, "a module re-executed after its first import failed was reported clean"
     assert "double load" in detail and "planted_flaky.py" in detail, detail
+
+
+def test_control_the_report_names_the_exception_that_aborted_the_first_run() -> None:
+    """The sweep must say WHY the first run was abandoned, or a same-name double load has no site (#23026)."""
+    driver = "try:\n    import planted_flaky\nexcept RuntimeError:\n    pass\nimport planted_flaky\n"
+    ok, detail = _run_planted({"planted_flaky.py": _FLAKY, "planted_driver.py": driver}, "planted_driver")
+    assert not ok
+    assert "aborted by RuntimeError: first import fails part-way" in detail, detail
+
+
+def test_control_a_multiline_abort_message_keeps_the_double_load_on_the_last_line() -> None:
+    """CodeRabbit on #23538: the probe reads only a report's last line, so the abort cause must stay on one line."""
+    multi = _FLAKY.replace("'first import fails part-way'", "'first line\\nsecond line'")
+    driver = "try:\n    import planted_flaky\nexcept RuntimeError:\n    pass\nimport planted_flaky\n"
+    ok, detail = _run_planted({"planted_flaky.py": multi, "planted_driver.py": driver}, "planted_driver")
+    assert not ok and "double load" in detail, detail
+    assert "first line\\nsecond line" in detail, detail
+
+
+def test_control_an_exception_whose_str_raises_still_reaches_the_importer() -> None:
+    """A hostile ``__str__`` must not replace the error the hook records (#23538)."""
+    odd = "class Odd(Exception):\n    def __str__(self):\n        raise ValueError('str broke')\n" "raise Odd()\n"
+    driver = "try:\n    import planted_odd\nexcept Exception as exc:\n    assert type(exc).__name__ == 'Odd', exc\n"
+    ok, detail = _run_planted({"planted_odd.py": odd, "planted_driver.py": driver}, "planted_driver")
+    assert ok, detail
 
 
 def test_control_one_file_under_two_names_is_caught() -> None:

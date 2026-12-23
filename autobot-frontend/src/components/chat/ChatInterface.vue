@@ -1,6 +1,6 @@
 <template>
   <ErrorBoundary :fallback="$t('chat.interface.loadFailed')">
-    <div class="chat-interface flex h-full bg-autobot-bg-card overflow-hidden">
+    <div class="chat-interface flex h-full bg-autobot-bg-elevated overflow-hidden">
 
       <!-- Mobile Sidebar Backdrop -->
       <div
@@ -246,7 +246,7 @@
 
     <!-- Chat Settings Modal (MVA-2006) -->
     <ChatSettingsModal
-      :show="showChatSettings"
+      :show="showChatSettings" :session-id="store.currentSessionId || ''"
       @close="showChatSettings = false"
     />
   </ErrorBoundary>
@@ -310,6 +310,7 @@ import { useToolApproval, type PendingToolApproval } from '@/composables/useTool
 import MultiModelChat from './MultiModelChat.vue'
 // GH#8990: context window usage indicator
 import { useContextWindow } from '@/composables/chat/useContextWindow'
+import { closeOpenChatIfCompanyTagged } from '@/stores/chatSurfaceSession'
 // GH#9043: context overflow protection — auto-summarize on overflow
 import { useContextOverflowProtection } from '@/composables/chat/useContextOverflowProtection'
 
@@ -631,8 +632,7 @@ const submitOverseerQuery = async (query: string) => {
     await new Promise(resolve => setTimeout(resolve, 500))
   }
 
-  overseerAgent.value.submitQuery(query)
-  return true
+  return overseerAgent.value.submitQuery(query) // false while still unconnected: the composer falls back (#23167)
 }
 
 // Provide submit function to child components
@@ -1079,6 +1079,7 @@ const initializeChatInterface = async () => {
         const intentionalEmpty = Boolean(data.chat_sessions.intentional_empty)
         // Backend JSON boundary: raw session objects match ChatSession at runtime
         store.syncSessionsWithBackend(sessions as unknown as ChatSession[], intentionalEmpty)
+        closeOpenChatIfCompanyTagged(store, sessions) // #23167: a company chat is not a personal one
       } else if (data.chat_sessions?.error) {
         // Handled below by the fallback loadChatSessions() retry — debug only.
         logger.debug('Chat sessions unavailable from backend:', data.chat_sessions.error)
@@ -1419,7 +1420,7 @@ watch(
   @apply fixed inset-0 z-50 flex items-center justify-center bg-black/50;
 }
 .tool-approval-dialog {
-  @apply bg-autobot-bg-card rounded-xl shadow-2xl max-w-md w-full mx-4 p-0 overflow-hidden;
+  @apply bg-autobot-bg-elevated rounded-xl shadow-2xl max-w-md w-full mx-4 p-0 overflow-hidden;
   border: 1px solid var(--border-light);
 }
 .tool-approval-header {

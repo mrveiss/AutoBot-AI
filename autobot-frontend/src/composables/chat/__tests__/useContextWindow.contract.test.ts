@@ -9,9 +9,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref } from 'vue'
 
-const get = vi.fn()
+const call = vi.fn()
 
-vi.mock('@/utils/ApiClient', () => ({ default: { get: (...args: unknown[]) => get(...args) } }))
+vi.mock('@/utils/ApiClient', () => ({ default: { call: (...args: unknown[]) => call(...args) } }))
 
 import { useContextWindow } from '../useContextWindow'
 
@@ -20,11 +20,11 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe('useContextWindow with the real model list', () => {
   beforeEach(() => {
-    get.mockReset()
+    call.mockReset()
   })
 
   it('carries the fetched Claude window to the indicator', async () => {
-    get.mockResolvedValue({
+    call.mockResolvedValue({
       models: [
         { name: 'claude-test-model', provider: 'anthropic', available: true, context_window: 1_000_000, capabilities: [] },
       ],
@@ -38,7 +38,7 @@ describe('useContextWindow with the real model list', () => {
   })
 
   it('reports the request failure for a model that has no window', async () => {
-    get.mockRejectedValue(new Error('boom'))
+    call.mockRejectedValue(new Error('boom'))
     const state = useContextWindow(messages, ref('claude-test-model'))
     await flush()
     expect(state.contextWindow.value).toBe(0)

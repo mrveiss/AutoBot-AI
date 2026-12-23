@@ -257,6 +257,13 @@ class GitHubApi:
             params["status"] = run_status
         return self._list_runs(params, f"recent runs (status={run_status or 'any'})")
 
+    def get_run(self, run_id: int) -> Dict[str, Any]:
+        """One run by id (#23480); a refusal, including 404, raises with ``status`` set."""
+        status, body = self.request("GET", f"/repos/{self.repository}/actions/runs/{run_id}")
+        if status != 200 or not isinstance(body, dict):
+            raise WatchdogApiError(f"cannot fetch run {run_id} (HTTP {status}): {body}", status)
+        return body
+
     def run_jobs(self, run_id: int) -> List[Dict[str, Any]]:
         query = urllib.parse.urlencode({"per_page": "100"})
         status, body = self.request("GET", f"/repos/{self.repository}/actions/runs/{run_id}/jobs?{query}")

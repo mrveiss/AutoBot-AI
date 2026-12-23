@@ -557,7 +557,9 @@
       "hintResponding": "AutoBot répond...",
       "hintRespondingShort": "Répondre...",
       "hintAutoStart": "L'écoute démarrera automatiquement",
-      "hintTapToSpeak": "Appuyez pour parler"
+      "hintTapToSpeak": "Appuyez pour parler",
+      "micRequired": "L'accès au micro est requis pour le mode « {mode} ».",
+      "micUnavailable": "Accès au micro indisponible pour le mode « {mode} ». Votre navigateur exige un certificat HTTPS de confiance. Solution : installez le certificat de l'AC AutoBot comme racine de confiance, ou dans Chrome/Edge ouvrez chrome://flags/#unsafely-treat-insecure-origin-as-secure et ajoutez {origin}."
     },
     "typing": {
       "aiAssistant": "Assistant IA",
@@ -764,6 +766,21 @@
     "speech": {
       "url": "un lien",
       "path": "un chemin de fichier"
+    },
+    "errors": {
+      "inUse": "Cette voix est en cours d'utilisation par une synthèse. Réessayez de la supprimer dans un instant.",
+      "consentRequired": "Cloner une voix exige le consentement de la personne qui parle. Confirmez qu'il s'agit de votre propre voix, ou indiquez le nom de la personne qui a donné son accord."
+    },
+    "micProcessing": {
+      "label": "Nettoyer l'audio du micro",
+      "hint": "Annulation d'écho, réduction du bruit et gain automatique, pour que la voix de l'assistant dans vos haut-parleurs ne soit pas entendue comme la vôtre. Désactivez-le avec un casque ou un micro de studio."
+    },
+    "consent": {
+      "title": "Consentement de la personne enregistrée",
+      "self": "C'est ma propre voix",
+      "speakerLabel": "Nom de la personne qui a accepté que sa voix soit clonée",
+      "hint": "Une voix n'est clonée qu'avec le consentement de la personne qui parle. Votre attestation est enregistrée avec la voix.",
+      "notRecorded": "Consentement non enregistré"
     }
   },
   "analytics": {
@@ -4124,7 +4141,8 @@
       "tooLarge": "Les informations de l'entreprise sont trop volumineuses pour être envoyées. Raccourcissez la mission et réessayez."
     },
     "ceoChat": {
-      "selectCompany": "Sélectionnez une entreprise pour afficher les fils."
+      "selectCompany": "Sélectionnez une entreprise pour afficher les fils.",
+      "sessionTitle": "Chat du PDG · {company}"
     },
     "dashboard": {
       "title": "Tableau de bord de l'entreprise",
@@ -5163,6 +5181,9 @@
   "chat.modelPicker.label": "Modèle",
   "chat.modelPicker.auto": "Auto (modèle par défaut)",
   "chat.modelPicker.title": "Choisir le modèle et le fournisseur pour cette conversation",
+  "chat.modelPicker.unavailable": "indisponible",
+  "chat.modelPicker.error": "Liste des modèles indisponible",
+  "chat.modelPicker.notApplied": "Votre choix de modèle n'est pas appliqué : la liste des modèles n'a pas pu être chargée ; les messages utilisent le modèle par défaut.",
   "budgetPolicies": {
     "title": "Politiques de budget",
     "subtitle": "Gérez les seuils de dépenses et les règles de pause automatique des agents",
@@ -5662,5 +5683,10 @@
     "spoken": "Prononcé :",
     "speakToInteractWith": "Parlez et écoutez la lecture à voix haute",
     "voiceId": "ID de voix"
+  },
+  "sandboxFileTree": {
+    "label": "Arborescence des fichiers du bac à sable",
+    "empty": "Le bac à sable est vide",
+    "loading": "Chargement…"
   }
 }
