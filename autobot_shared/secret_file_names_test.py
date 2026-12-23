@@ -128,3 +128,17 @@ def test_the_copy_marks_taken_off_one_name_are_bounded_23641():
     assert is_secret_file_name(".netrc" + "~" * (_MAX_COPY_MARKS + 1))
     assert is_secret_file_name(".env" + "~" * (_MAX_COPY_MARKS + 1))
     assert not is_secret_file_name("a" + "~" * 10_000)
+
+
+_CLIENT_CONFIGS = [".my.cnf", ".s3cfg", ".boto", ".dockercfg", ".terraformrc"]
+
+
+@pytest.mark.parametrize("name", _CLIENT_CONFIGS)
+@pytest.mark.parametrize("shape", ["{n}", "{N}", "{n}.bak", "{n}~", "#{n}#"])
+def test_client_configs_with_credentials_and_their_copies_are_secret_23674(name: str, shape: str) -> None:
+    assert is_secret_file_name(shape.format(n=name, N=name.upper()))
+
+
+@pytest.mark.parametrize("name", ["my.cnf.md", "s3cfg.md", "boto.py", "dockercfg.md"])
+def test_names_near_a_client_config_are_not_23674(name: str) -> None:
+    assert not is_secret_file_name(name)

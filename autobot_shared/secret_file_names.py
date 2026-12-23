@@ -32,6 +32,8 @@ SECRET_FILE_GLOBS: tuple[str, ...] = (
     "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
     ".env", ".env.*", "*.env", "*.env.*", ".netrc", ".pgpass", ".htpasswd",
     ".npmrc", ".pypirc", "shadow", "gshadow", "shadow-", "gshadow-", "credentials*.json",
+    # Client configs that hold a password or token in plain text (#23674).
+    ".my.cnf", ".s3cfg", ".boto", ".dockercfg", ".terraformrc",
     # Directories whose ordinary-looking files (``.kube/config``) hold credentials: a path check tests each part.
     ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker",
 )  # fmt: skip
