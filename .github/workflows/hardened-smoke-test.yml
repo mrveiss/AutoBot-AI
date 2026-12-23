@@ -126,6 +126,7 @@ jobs:
         run: docker compose --env-file docker/.env.docker up -d
 
       - name: Wait for services to be healthy
+        timeout-minutes: 20  # #23391: the loop has no deadline of its own
         run: |
           echo "Waiting for hardened services to become healthy..."
           . .github/smoke/lib.sh  # #23036
@@ -173,8 +174,8 @@ jobs:
         # the backend container against the live SLM. The generated AUTOBOT_JWT_SECRET differs from
         # secrets/slm_jwt_secret.txt, so a pass also shows the mounted file beats the env. No value is printed.
         run: |
-          docker compose --env-file docker/.env.docker exec -T autobot-backend \
-            python3 - < .github/smoke/slm_service_jwt_probe.py
+          . .github/smoke/lib.sh  # #23391
+          compose_exec autobot-backend python3 - < .github/smoke/slm_service_jwt_probe.py
 
       - name: Verify hardened constraints are active
         shell: bash
@@ -190,9 +191,15 @@ jobs:
 
           echo ""
           echo "=== Verify read-only root filesystem on backend ==="
-          if docker exec autobot-backend sh -c "touch /readonly-test 2>/dev/null"; then
+          . .github/smoke/lib.sh  # #23391; also provides fe for the health checks below
+          rc=0
+          bounded "docker exec autobot-backend: touch /readonly-test" \
+            docker exec autobot-backend sh -c "touch /readonly-test 2>/dev/null" || rc=$?
+          if [ "$rc" = 0 ]; then
             echo "FAIL: backend root filesystem is writable (read_only not enforced)"
             exit 1
+          elif [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+            exit 1  # a hung exec is not evidence of a read-only filesystem
           else
             echo "OK backend root filesystem is read-only"
           fi
@@ -209,7 +216,6 @@ jobs:
 
           echo ""
           echo "=== Health endpoint checks ==="
-          . .github/smoke/lib.sh  # #23036: probes run inside the frontend container
           fe wget -S -O /dev/null http://localhost 2>&1 | head -20 || true
           echo ""
           fe wget -S -O /dev/null http://localhost/api/system/health 2>&1 | head -20 || true
@@ -228,12 +234,13 @@ jobs:
             docker compose -f docker-compose.yml -f docker-compose.hardened.yml \
               --env-file docker/.env.docker "$@"
           }
+          . .github/smoke/lib.sh  # #23391: SMOKE_HTTP_TIMEOUT_S bounds the curls below
           compose down
           compose up -d --no-build autobot-slm-gui
 
           for attempt in $(seq 1 60); do
-            if curl -s -f http://localhost:8080/slm/ > /dev/null 2>&1 \
-               && curl -s -f http://localhost:8080/slm/api/health > /dev/null 2>&1; then
+            if curl -s -f --max-time "$SMOKE_HTTP_TIMEOUT_S" http://localhost:8080/slm/ > /dev/null 2>&1 \
+               && curl -s -f --max-time "$SMOKE_HTTP_TIMEOUT_S" http://localhost:8080/slm/api/health > /dev/null 2>&1; then
               echo "OK SLM GUI and SLM API respond with the SLM GUI started alone"
               break
             fi

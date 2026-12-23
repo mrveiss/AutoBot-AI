@@ -203,6 +203,7 @@ jobs:
         run: docker compose --env-file docker/.env.docker up -d
 
       - name: Wait for services to be healthy
+        timeout-minutes: 20  # #23391: the loop has no deadline of its own
         run: |
           echo "Waiting for frontend, backend, and SLM..."
           . .github/smoke/lib.sh  # #23036
@@ -268,7 +269,8 @@ jobs:
           # actually deployed on co-located installs (strict headers template).
           # #23274: a fresh per-job directory; `cp` into a leftover one nests html/ and the scan reads stale files.
           dist="$(mktemp -d "${RUNNER_TEMP}/colocated.XXXXXX")"
-          docker compose --env-file docker/.env.docker cp \
+          . .github/smoke/lib.sh  # #23391
+          bounded "docker compose cp autobot-frontend html" docker compose --env-file docker/.env.docker cp \
             autobot-frontend:/usr/share/nginx/html "${dist}/html"
           python3 scripts/check_colocated_csp.py \
             --csp-template autobot-slm-backend/ansible/roles/slm_manager/templates/autobot-security-headers-strict.conf.j2 \

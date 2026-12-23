@@ -145,6 +145,7 @@ jobs:
         run: |
           set -euo pipefail
           fail() { echo "::error::$*"; exit 1; }
+          . .github/smoke/lib.sh  # #23391: compose_exec bounds the psql below
           net="$(docker network ls -q --filter label=com.docker.compose.network=autobot-mgmt)"
           [ -n "$net" ] || fail "no autobot-mgmt network found"
           net_name="$(docker network inspect -f '{{.Name}}' "$net")"
@@ -192,7 +193,7 @@ jobs:
           # `set -e`. User and database come from the container, where compose set them.
           rows="" why="the SLM registered no fleet nodes"
           for _ in $(seq 1 12); do
-            rows="$(docker compose --env-file docker/.env.docker exec -T autobot-slm-postgres \
+            rows="$(SMOKE_WHAT="psql SELECT nodes" compose_exec autobot-slm-postgres \
               sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -F " " -c "SELECT node_id, ip_address FROM nodes ORDER BY node_id"' \
               2>/dev/null)" || rows=""
             if [ -n "$rows" ]; then why="$(compare_nodes "$rows")" && { why=""; break; }; fi
@@ -203,8 +204,8 @@ jobs:
           echo "✓ all ${#declared[@]} compose services are registered at the address Docker gave them, all in ${subnet}"
 
       - name: The SLM reads autobot_users, and logs in with that database down (#19406)
-        # #23391: budget = 6 requests x SMOKE_HTTP_TIMEOUT_S (20s) x SMOKE_HTTP_TRIES (1) = 2 min, plus two
-        # psql calls and the login hashing, so 10 minutes leaves margin and never the 38 minutes a hang took.
+        # #23391: each request and psql call is one compose_exec, ended by name after SMOKE_EXEC_TIMEOUT_S (60s);
+        # 4 requests and 2 psql calls stay under 10 minutes even if every one of them hangs.
         timeout-minutes: 10
         # The SLM owns the first login and works without the main app, so its login must not
         # need autobot_users. The refused read while the database is closed is the control:
@@ -216,7 +217,7 @@ jobs:
           # #23036: nothing is published on the host; fe_http reaches the SLM from the frontend container
           . .github/smoke/lib.sh
           users_sql() {
-            docker compose --env-file docker/.env.docker exec -T autobot-postgres \
+            SMOKE_WHAT="psql ALTER DATABASE autobot_users" compose_exec autobot-postgres \
               sh -c 'psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -q' <<< "$1" > /dev/null
           }
           login() {
