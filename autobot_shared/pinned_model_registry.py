@@ -100,6 +100,24 @@ _REGISTRY: dict[str, PinnedModel] = {
             "model.safetensors": "07cadb9f25677c8d50df603e66a98fbd842cce45047139baeb16e6219a1e807b",
         },
     ),
+    # Bumped by: mrveiss, 2026-12-23, via the procedure in this module's docstring (#23664).
+    "openai/whisper-small": PinnedModel(
+        repo_id="openai/whisper-small",
+        revision="973afd24965f72e36ca33b3055d56a652f456b4d",  # pragma: allowlist secret
+        weight_digests={
+            # pragma: allowlist nextline secret
+            "model.safetensors": "1d7734884874f1a1513ed9aa760a4f8e97aaa02fd6d93a3a85d27b2ae9ca596b",
+        },
+    ),
+    # Bumped by: mrveiss, 2026-12-23, via the procedure in this module's docstring (#23664).
+    "openai/whisper-large-v3-turbo": PinnedModel(
+        repo_id="openai/whisper-large-v3-turbo",
+        revision="41f01f3fe87f28c78e2fbf8b568835947dd65ed9",  # pragma: allowlist secret
+        weight_digests={
+            # pragma: allowlist nextline secret
+            "model.safetensors": "542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1",
+        },
+    ),
     "Salesforce/blip2-opt-2.7b": PinnedModel(
         repo_id="Salesforce/blip2-opt-2.7b",
         revision="59a1ef6c1e5117b3f65523d1c6066825bcf315e3",

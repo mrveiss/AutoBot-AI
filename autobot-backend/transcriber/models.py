@@ -65,6 +65,9 @@ class RecordingOut(BaseModel):
     expected_speakers: int | None = None
     failed_turns: int = 0
     noise_turns: int = 0
+    speech_model: str | None = None
+    speech_model_revision: str | None = None
+    speech_model_note: str | None = None
 
 
 class SpeakerOut(BaseModel):

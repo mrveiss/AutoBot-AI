@@ -18,6 +18,7 @@ from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio.diarization_service import SpeakerSegment, get_diarization_service, is_diarization_available
 from media.audio.ffmpeg_service import get_ffmpeg_service
+from media.audio.recorded_model import tracking_models
 from transcriber.database import Database, get_transcriber_db
 from transcriber.draft import SINGLE_SPEAKER_LABEL, Draft, store_draft
 from transcriber.models import RecordingStatus
@@ -106,7 +107,9 @@ class TranscriberOrchestrator:
 
             routing, language = await self._route_language(recording_id, tmp_wav_path, recording["filename"])
 
-            draft = await self._build_draft(recording, tmp_wav_path, routing, language)
+            with tracking_models() as models:
+                draft = await self._build_draft(recording, tmp_wav_path, routing, language)
+            await self._record_model(recording_id, models)
             speaker_count = await self._save(recording_id, draft, language)
             process_seconds = time.monotonic() - start_ts
             engine_name = draft.engine
@@ -197,6 +200,16 @@ class TranscriberOrchestrator:
             return draft_from_provider(transcribed.provider, transcribed.segments)
         separation = separation or await self._diarize(wav_path, expected)
         return draft_from_whole_file(transcribed.provider, transcribed.segments, separation)
+
+    async def _record_model(self, recording_id: int, models: list) -> None:
+        """Which local model and revision transcribed; cleared when another engine did (#23664)."""
+        choice = models[-1] if models else None
+        await self.db.update_recording_fields(
+            recording_id,
+            speech_model=choice.model_id if choice else None,
+            speech_model_revision=choice.revision if choice else None,
+            speech_model_note=choice.note if choice else None,
+        )
 
     async def _save(self, recording_id: int, draft: Draft, language: str | None) -> int:
         await self.db.update_recording_fields(

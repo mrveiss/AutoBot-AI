@@ -56,6 +56,9 @@ export interface Recording {
   expected_speakers?: number | null
   failed_turns?: number
   noise_turns?: number
+  speech_model?: string | null
+  speech_model_revision?: string | null
+  speech_model_note?: string | null
 }
 
 export interface Speaker {

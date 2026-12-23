@@ -195,3 +195,29 @@ register_env_var(
         range=(1, 5),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_RECORDED_MODEL",
+        type=str,
+        default="",
+        description=(
+            "Speech model for recorded files, one of ssot_hf_models.RECORDED_SPEECH_MODELS; empty: the "
+            "live-speech model. Live speech is not affected (#23664)."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_RECORDED_MODEL_MIN_FREE_MB",
+        type=int,
+        default=0,
+        description=(
+            "Free memory required before loading the recorded-file model; 0: the model's own estimate " "(#23664)."
+        ),
+        component="voice",
+        range=(0, 1000000),
+    )
+)

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio.pipeline import LanguageGuess, get_whisper_pipeline, language_ranking_path, transcription_score
+from media.audio.recorded_model import recorded_pipeline
 from transcriber.audio_slices import turn_slice
 from voice_processing.providers import AUTO_LANGUAGE
 
@@ -34,11 +35,11 @@ class WhisperEar:
     """Language ranking and transcription scores from the local model. Both calls BLOCK."""
 
     def rank(self, path: str) -> list[LanguageGuess]:
-        pipe = get_whisper_pipeline()
+        pipe = recorded_pipeline(get_whisper_pipeline)[0]
         return [] if pipe is None else language_ranking_path(pipe, path)
 
     def score(self, path: str, code: str) -> float | None:
-        pipe = get_whisper_pipeline()
+        pipe = recorded_pipeline(get_whisper_pipeline)[0]
         return None if pipe is None else transcription_score(pipe, path, code)
 
 

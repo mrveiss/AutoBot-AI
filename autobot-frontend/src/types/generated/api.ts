@@ -69822,6 +69822,12 @@ export interface components {
              * @default 0
              */
             noise_turns: number;
+            /** Speech Model */
+            speech_model?: string | null;
+            /** Speech Model Revision */
+            speech_model_revision?: string | null;
+            /** Speech Model Note */
+            speech_model_note?: string | null;
         } & {
             [key: string]: unknown;
         };

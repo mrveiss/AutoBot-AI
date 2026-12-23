@@ -23,6 +23,7 @@ from media.audio.pipeline import (
     whisper_dependency_failed,
     whisper_loadable,
 )
+from media.audio.recorded_model import note_used, recorded_pipeline
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 from voice_processing.providers import AUTO_LANGUAGE, ProviderUnavailable, SpeechProvider, TranscriptSegment
 from voice_processing.providers.generic_provider import GENERIC_LANGUAGES
@@ -105,12 +106,13 @@ class WhisperProvider(SpeechProvider):
 
     def _transcribe_blocking(self, audio_path: str, language: str) -> List[TranscriptSegment]:
         """Load (first use) and run Whisper with ``return_timestamps=True`` (any length)."""
-        pipe = get_whisper_pipeline()
+        pipe, choice = recorded_pipeline(get_whisper_pipeline)
         if pipe is None and whisper_dependency_failed():
             raise ProviderUnavailable("Whisper's transformers dependency failed to import")
         if pipe is None:
             raise WhisperUnavailableError("Whisper pipeline could not be loaded")
         result, worded = self._run(pipe, audio_path, language)
+        note_used(choice)
         if not result.text or self._is_phantom(result.text, audio_path, language):
             return []
         return _word_segments(result, language) if worded else _segments_from(result, language)

@@ -102,3 +102,13 @@ ALTER TABLE recordings ADD COLUMN noise_turns INTEGER NOT NULL DEFAULT 0;
 """,
     )
 )
+MIGRATIONS.append(
+    (
+        5,
+        """
+ALTER TABLE recordings ADD COLUMN speech_model TEXT;
+ALTER TABLE recordings ADD COLUMN speech_model_revision TEXT;
+ALTER TABLE recordings ADD COLUMN speech_model_note TEXT;
+""",
+    )
+)
