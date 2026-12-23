@@ -503,7 +503,7 @@ def revoke_run_jwt(token: str, agent_id: str | None = None) -> None:
 
 
 async def validate_unbound_run_jwt(token: str) -> Dict[str, object]:
-    """``validate_run_jwt`` for the acceptors outside ``get_current_user``, none of which is a listed bridge route.
+    """``validate_run_jwt`` for acceptors outside ``get_current_user`` (refresh, ``/api/mcp/tool``, stdio worker).
 
     Raises:
         JWTDecodeError: also when the token is user-bound (#23347).
