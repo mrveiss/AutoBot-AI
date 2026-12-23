@@ -103,7 +103,7 @@ def _positive_controls() -> dict[str, str]:
         "sk-api-key": fake.openai_api_key(),
         "stripe-key": "sk_" + "live_" + body[:24],
         "github-token": fake.github_token(),
-        "gitlab-token": "glpat-" + body[:20],
+        "gitlab-token": fake.gitlab_token(),
         "slack-token": fake.slack_bot_token(),
         "slack-webhook": "hooks.slack.com/" + "services/T0AB/B0CD/" + body[:24],
         "google-api-key": "AIza" + body[:35],
@@ -132,7 +132,7 @@ def test_the_detector_fires(shape: str) -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ['KEY = "sk-" + "abc"', "AKIA<16 characters>", "xoxp-", "-----BEGIN CERTIFICATE-----", "task-" + "a" * 24],
+    ['KEY = "sk-%s" % suffix', "AKIA<16 characters>", "xoxp-", "-----BEGIN CERTIFICATE-----", "task-" + "a" * 24],
 )
 def test_prefixes_and_run_time_construction_are_not_findings(text: str) -> None:
     assert findings(text) == []

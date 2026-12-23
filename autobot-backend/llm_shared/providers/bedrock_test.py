@@ -21,6 +21,7 @@ dotted path -- patching the wrong one would silently no-op.
 
 from __future__ import annotations
 
+from autobot_shared.fake_credentials import aws_access_key_id
 import sys
 from unittest.mock import MagicMock
 
@@ -51,9 +52,9 @@ _PROVIDER_GLOBALS = BedrockProvider._resolve_credentials.__globals__
 #: so these fixtures exercise credential *resolution* without tripping the *format*
 #: validation restored by #15080. Distinct per source so priority-order assertions
 #: still tell vault and env values apart.
-_WELL_FORMED_VAULT_ACCESS_KEY_ID = "AKIA" + "V" * 16
+_WELL_FORMED_VAULT_ACCESS_KEY_ID = aws_access_key_id(body="V" * 16)
 _WELL_FORMED_VAULT_SECRET_ACCESS_KEY = "V" * 40
-_WELL_FORMED_ENV_ACCESS_KEY_ID = "ASIA" + "E" * 16  # STS prefix avoids the AKIA warning below
+_WELL_FORMED_ENV_ACCESS_KEY_ID = aws_access_key_id("ASIA", "E" * 16)  # STS prefix avoids the AKIA warning below
 _WELL_FORMED_ENV_SECRET_ACCESS_KEY = "E" * 40
 
 
@@ -254,7 +255,7 @@ class _RotatingCredentials:
     def __call__(self) -> tuple[str, str, str]:
         self.calls += 1
         marker = str(self.calls)
-        return ("AKIA" + marker * 16, marker * 40, "us-east-1")
+        return (aws_access_key_id(body=marker * 16), marker * 40, "us-east-1")
 
 
 def _fake_boto3(monkeypatch) -> MagicMock:
@@ -395,8 +396,8 @@ async def test_a_failed_probe_never_logs_the_credential_or_a_fragment_of_one(mon
 @pytest.mark.parametrize(
     "access_key, secret_key",
     [
-        ("AKIA" + "A" * 16, "A" * 40),  # long-lived IAM user credentials
-        ("ASIA" + "0" * 16, "B" * 40),  # temporary STS credentials
+        (aws_access_key_id(body="A" * 16), "A" * 40),  # long-lived IAM user credentials
+        (aws_access_key_id("ASIA", "0" * 16), "B" * 40),  # temporary STS credentials
         (None, None),  # IAM role authentication -- both absent is well-formed too
     ],
 )
@@ -408,16 +409,16 @@ def test_well_formed_credential_pair_is_accepted(access_key, secret_key):
 @pytest.mark.parametrize(
     "access_key, secret_key",
     [
-        ("AKIA" + "A" * 16, None),  # secret key missing
+        (aws_access_key_id(body="A" * 16), None),  # secret key missing
         (None, "A" * 40),  # access key missing
         ("not-shaped-like-an-access-key", "A" * 40),  # wrong prefix/length
-        ("AKIA" + "a" * 16, "A" * 40),  # lowercase suffix, not the AWS charset
-        ("AKIA" + "A" * 15, "A" * 40),  # one character short
-        ("AKIA" + "A" * 16, "A" * 39),  # secret key one character short
-        ("AKIA" + "A" * 16, "A" * 41),  # secret key one character long
-        ("AKIA" + "A" * 16, "not base64 at all!!"),  # secret key outside the charset
-        ("AKIA" + "A" * 16, 12345),  # non-string secret key (malformed vault JSON)
-        (["AKIA" + "A" * 16], "A" * 40),  # non-string access key (malformed vault JSON)
+        (aws_access_key_id(body="a" * 16), "A" * 40),  # lowercase suffix, not the AWS charset
+        (aws_access_key_id(body="A" * 15), "A" * 40),  # one character short
+        (aws_access_key_id(body="A" * 16), "A" * 39),  # secret key one character short
+        (aws_access_key_id(body="A" * 16), "A" * 41),  # secret key one character long
+        (aws_access_key_id(body="A" * 16), "not base64 at all!!"),  # secret key outside the charset
+        (aws_access_key_id(body="A" * 16), 12345),  # non-string secret key (malformed vault JSON)
+        ([aws_access_key_id(body="A" * 16)], "A" * 40),  # non-string access key (malformed vault JSON)
     ],
 )
 def test_malformed_credential_pair_is_rejected(access_key, secret_key):
@@ -429,7 +430,7 @@ def test_rejection_never_echoes_the_credential_value():
     """The whole point of #15080: a malformed value must never reach the exception text."""
     telltale = "TELLTALE-MARKER-VALUE-THAT-MUST-NEVER-APPEAR"
     with pytest.raises(ValueError) as excinfo:
-        validate_credential_pair("AKIA" + telltale[:16], "A" * 40)
+        validate_credential_pair(aws_access_key_id(body=telltale[:16]), "A" * 40)
     assert telltale not in str(excinfo.value)
     assert "TELLTALE" not in str(excinfo.value)
 

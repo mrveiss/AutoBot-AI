@@ -4,7 +4,7 @@
 # Author: mrveiss
 """Tests for credential redaction (GH#9037)."""
 
-from autobot_shared.fake_credentials import jwt_token, openai_api_key
+from autobot_shared.fake_credentials import jwt_token, openai_api_key, pem_marker
 from pathlib import Path
 
 import pytest
@@ -120,9 +120,9 @@ def test_redact_string_catches_a_password_stated_in_prose():
 def test_redact_string_catches_a_pem_private_key_block():
     pem = "\n".join(
         [
-            "-----BEGIN " + "RSA PRIVATE KEY-----",
+            pem_marker(kind="RSA"),
             "MIIBOgIBAAJBAK...",
-            "-----END " + "RSA PRIVATE KEY-----",
+            pem_marker("END", "RSA"),
         ]
     )
     text = f"Attached is our key:\n{pem}\nKeep it safe."
@@ -222,7 +222,7 @@ def test_redact_dict_still_masks_a_count_of_a_credential_noun() -> None:
 # fixed-width placeholder (no fragment of the secret), and no caller's masked set shrinks.
 # ---------------------------------------------------------------------------
 
-_SECRET = "sk-" + "Zq7" * 8  # pragma: allowlist secret
+_SECRET = openai_api_key(body="Zq7" * 8)  # pragma: allowlist secret
 _CORPUS = Path(__file__).resolve().parents[3] / "autobot_shared" / "redaction_corpus_17336.txt"
 _JWT = jwt_token()
 

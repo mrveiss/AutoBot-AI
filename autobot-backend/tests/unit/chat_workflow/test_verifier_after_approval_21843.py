@@ -4,6 +4,7 @@
 # Author: mrveiss
 """A verifier-flagged call is shown on its card, a yes on that card runs it once, and no path is silent (#21843)."""
 
+from autobot_shared.fake_credentials import openai_api_key
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -183,7 +184,7 @@ async def test_the_reason_is_never_empty_in_the_message_or_the_results(monkeypat
 
 @pytest.mark.asyncio
 async def test_the_reason_is_redacted_capped_and_quoted_as_the_verifiers_words(monkeypatch) -> None:
-    leaked = "sk-" + "a1B2c3D4" * 6  # pragma: allowlist secret
+    leaked = openai_api_key(body="a1B2c3D4" * 6)  # pragma: allowlist secret
     userinfo = "https://admin:hunter2pass@db.internal/x"  # pragma: allowlist secret
     _verifier(monkeypatch, _result(VerifierVerdict.BLOCK, f"it passes {leaked} to {userinfo} then " + "x" * 2000))
 

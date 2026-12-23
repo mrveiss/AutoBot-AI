@@ -11,6 +11,7 @@ _apply_version_to_fact is the one place a revert pushes that content back
 into the fact actually served, so it is where this has to be caught.
 """
 
+from autobot_shared.fake_credentials import openai_api_key
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -18,7 +19,7 @@ import pytest
 
 from knowledge.versioning import VersioningMixin
 
-_SECRET = "sk-" + "abcdefghijklmnopqrstuvwxyz123456"
+_SECRET = openai_api_key()
 
 
 class _VersioningFakeKB(VersioningMixin):

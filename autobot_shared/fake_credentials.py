@@ -18,9 +18,9 @@ def _filler(length: int) -> str:
     return (_ALNUM * (length // len(_ALNUM) + 1))[:length]
 
 
-def aws_access_key_id(prefix: str = "AKIA") -> str:
-    """AWS access key id shape: a 4-letter prefix and 16 uppercase characters."""
-    return prefix + "IOSFODNN7" + "EXAMPLE"
+def aws_access_key_id(prefix: str = "AKIA", body: str | None = None) -> str:
+    """AWS access key id shape: a 4-letter prefix and 16 uppercase characters. *body* replaces the 16."""
+    return prefix + ("IOSFODNN7" + "EXAMPLE" if body is None else body)
 
 
 def aws_secret_access_key() -> str:
@@ -28,19 +28,24 @@ def aws_secret_access_key() -> str:
     return "/".join(("wJalr" + "XUtnFEMI", "K7MDENG", "bPxRfiCY" + "EXAMPLE" + "KEY"))
 
 
-def openai_api_key(length: int = 32) -> str:
-    """``sk-`` provider key shape."""
-    return "sk-" + _filler(length)
+def openai_api_key(length: int = 32, body: str | None = None) -> str:
+    """``sk-`` provider key shape. *body* sets what follows the prefix."""
+    return "sk-" + (_filler(length) if body is None else body)
 
 
-def github_token(length: int = 36) -> str:
+def github_token(length: int = 36, body: str | None = None) -> str:
     """GitHub personal access token shape."""
-    return "ghp_" + _filler(length)
+    return "ghp_" + (_filler(length) if body is None else body)
 
 
-def slack_bot_token() -> str:
+def slack_bot_token(body: str = "test-token") -> str:
     """Slack bot token shape."""
-    return "-".join(("xoxb", "test", "token"))
+    return "xoxb-" + body
+
+
+def gitlab_token(length: int = 20) -> str:
+    """GitLab personal access token shape."""
+    return "glpat-" + _filler(length)
 
 
 def jwt_token() -> str:

@@ -22,6 +22,7 @@ Redis/ChromaDB/the durable row are faked out the same way
 
 from __future__ import annotations
 
+from autobot_shared.fake_credentials import openai_api_key
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -40,7 +41,7 @@ from knowledge.connectors.slack import SlackConnector
 from knowledge.connectors.web_crawler import WebCrawlerConnector, _url_to_source_id
 from knowledge.facts import FactsMixin
 
-_SECRET = "sk-" + "abcdefghijklmnopqrstuvwxyz123456"  # pragma: allowlist secret
+_SECRET = openai_api_key()  # pragma: allowlist secret
 
 
 class _FakeKB(FactsMixin):

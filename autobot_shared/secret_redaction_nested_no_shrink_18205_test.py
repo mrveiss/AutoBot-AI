@@ -5,7 +5,7 @@
 The 'before' is pinned DATA (generated once from main c5279ee366's own code), so vocabulary drift cannot move it.
 """
 
-from autobot_shared.fake_credentials import jwt_token
+from autobot_shared.fake_credentials import jwt_token, openai_api_key
 from pathlib import Path
 
 import pytest
@@ -22,7 +22,7 @@ _VALUES = {
     "digits": ("4821", None),
     "jwt": (_JWT, "eyJhbGciOiJIUzI1NiJ9"),
     "true": (True, None),
-    "sk": ("sk-" + "Zq7" * 8, "Zq7Zq7"),
+    "sk": (openai_api_key(body="Zq7" * 8), "Zq7Zq7"),
     "urlpath": ("https://hooks.example.com/services/T0/B0/AbCdEfGh", "AbCdEfGh"),
     "userinfo": (f"https://u:{_PW}@ingest.example/1", _PW),
 }

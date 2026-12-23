@@ -8,6 +8,7 @@ Integration tests for PipelineRunner with mock tasks.
 Issue #1075: Test coverage for knowledge pipeline runner.
 """
 
+from autobot_shared.fake_credentials import openai_api_key
 from typing import Any
 from uuid import uuid4
 
@@ -165,7 +166,7 @@ class TestPipelineRunnerExecution:
         (f"Chunk {i}: {input_data}"), so if redaction happens before the extract
         stage's task loop, no chunk -- and therefore nothing chromadb_loader.py
         or sqlite_loader.py would persist -- carries the raw secret."""
-        secret = "sk-" + "abcdefghijklmnopqrstuvwxyz123456"
+        secret = openai_api_key()
         runner = PipelineRunner(pipeline_config)
         context = PipelineContext()
         context.document_id = uuid4()

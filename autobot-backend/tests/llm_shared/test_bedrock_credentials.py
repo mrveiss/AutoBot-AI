@@ -56,7 +56,7 @@ class TestBedrockCredentialValidation:
         [
             aws_access_key_id("ZKIA"),  # prefix is neither AKIA nor ASIA
             _ACCESS_KEY[:-5],  # too short
-            "AKIA" + _ACCESS_KEY[4:].lower(),  # lowercase after the prefix
+            aws_access_key_id(body=_ACCESS_KEY[4:].lower()),  # lowercase after the prefix
             aws_access_key_id("akia"),  # lowercase AKIA
             aws_access_key_id("asia"),  # lowercase ASIA
             aws_access_key_id("AKIA-")[:-2],  # special character

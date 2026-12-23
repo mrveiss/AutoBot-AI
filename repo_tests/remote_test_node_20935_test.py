@@ -9,6 +9,7 @@ check (stubbed commands), and the pre-push hook's fallback to local runs.
 
 from __future__ import annotations
 
+from autobot_shared.fake_credentials import pem_marker
 import os
 import re
 import shutil
@@ -291,7 +292,7 @@ def _hardcoded_secrets(text: str) -> list[str]:
     return found + (["private key"] if "BEGIN" in text and "PRIVATE KEY" in text else [])
 
 
-@pytest.mark.parametrize("text", ["ssh 10.0.0.5", "-----BEGIN " + "OPENSSH PRIVATE" + " KEY-----"])
+@pytest.mark.parametrize("text", ["ssh 10.0.0.5", pem_marker(kind="OPENSSH")])
 def test_the_detector_trips_on_an_address_and_a_key(text):
     assert _hardcoded_secrets(text)
 

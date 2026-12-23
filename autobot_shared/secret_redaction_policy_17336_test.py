@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """One vocabulary, two named policies (#17336, #17337): nothing may leave the masked set."""
 
-from autobot_shared.fake_credentials import jwt_token
+from autobot_shared.fake_credentials import jwt_token, openai_api_key
 import re
 from pathlib import Path
 
@@ -160,10 +160,10 @@ _JWT = jwt_token()
         ("token_count", "42", True),  # a digit STRING is a PIN-shaped secret, not a count (#17336 gate B)
         ("token_count", 4.5, False),
         ("token_count", True, True),
-        ("api_keys", ["sk-" + "a" * 24], True),
+        ("api_keys", [openai_api_key(body="a" * 24)], True),
         ("api_keys", {"k": "v"}, True),
         ("max_tokens", 4096, False),
-        ("max_tokens", "sk-" + "b" * 24, True),
+        ("max_tokens", openai_api_key(body="b" * 24), True),
         ("password_limit", "hunter2", True),
         ("password_limit", 8, False),
         ("secret_size", 32, False),
@@ -305,7 +305,7 @@ def test_every_value_bearing_surface_still_masks_max_tokens_as_its_retired_match
     assert redact_value("token_count", _JWT) == "**********"
     assert redact_value("max_tokens", 4096) == "**********"
     assert redact_value("max_tokens", "4096") == "**********"
-    assert redact_value("api_keys", ["sk-" + "c" * 24]) == "**********"
+    assert redact_value("api_keys", [openai_api_key(body="c" * 24)]) == "**********"
 
 
 # ---------------------------------------------------------------------------

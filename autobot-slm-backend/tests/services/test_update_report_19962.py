@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from autobot_shared.fake_credentials import pem_marker
 import importlib.util
 import json
 import sys
@@ -93,7 +94,7 @@ def test_a_clean_run_names_no_failure_and_a_missing_log_says_so(tmp_path):
     assert report["log_present"] is False and report["failed_task"] is None
 
 
-_PEM_BEGIN = "-----BEGIN " + "PRIVATE KEY-----"
+_PEM_BEGIN = pem_marker()
 _PEM_END = "-----END " + "PRIVATE KEY-----"
 
 

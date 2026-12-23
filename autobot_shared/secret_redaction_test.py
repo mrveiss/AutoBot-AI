@@ -18,6 +18,7 @@ well-known, publicly-documented placeholder shape for a real one.
 
 from __future__ import annotations
 
+from autobot_shared.fake_credentials import github_token, openai_api_key, pem_marker, slack_bot_token
 import pytest
 
 from autobot_shared.secret_redaction import (
@@ -27,10 +28,10 @@ from autobot_shared.secret_redaction import (
     scan_content_for_credentials,
 )
 
-_OPENAI_SHAPED = "sk-" + "abcdefghijklmnopqrstuvwxyz123456"
-_GITHUB_SHAPED = "ghp_" + "abcdefghij1234567890ABCDEFGHIJ1234"
+_OPENAI_SHAPED = openai_api_key()
+_GITHUB_SHAPED = github_token(body="abcdefghij1234567890ABCDEFGHIJ1234")
 _AWS_SHAPED = "".join(["AK", "IA", "IOSF", "ODNN7", "EXAMPLE"])
-_SLACK_SHAPED = "xoxb-" + "123456789012-abcdefghijklmnop"
+_SLACK_SHAPED = slack_bot_token("123456789012-abcdefghijklmnop")
 _JWT_SHAPED = ".".join(
     [
         "eyJhbGciOiJIUzI1NiJ9",
@@ -55,9 +56,9 @@ _JWT_NON_EYJ_PAYLOAD = ".".join(
 )
 _PEM_SHAPED = "\n".join(
     [
-        "-----BEGIN " + "RSA PRIVATE KEY-----",
+        pem_marker(kind="RSA"),
         "MIIBOgIBAAJBAK...",
-        "-----END " + "RSA PRIVATE KEY-----",
+        pem_marker("END", "RSA"),
     ]
 )
 

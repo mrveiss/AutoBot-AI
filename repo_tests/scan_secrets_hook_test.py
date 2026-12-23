@@ -26,6 +26,7 @@ no later edit to it could pass the very hook it is testing.
 
 from __future__ import annotations
 
+from autobot_shared.fake_credentials import aws_access_key_id
 import json
 import shutil
 import subprocess
@@ -42,7 +43,7 @@ _ALLOW = 0
 
 #: Random-looking, not a real credential -- it exists to be rejected.
 _LITERAL = "Xk3pQ9mZv" + "2Lb7Tn4Rd" + "8Ws1Ye6Uc0Ai5O"
-_AWS_KEY = "AKIA" + "IOSFODNN7EXAMPLE"
+_AWS_KEY = aws_access_key_id()
 _CONN = "postgresql://user:" + "hunter2hunter2" + "@db:5432/app"
 #: Password-only userinfo -- what a Redis URL with AUTH actually looks like.
 _CONN_NO_USER = "redis://:" + "hunter2hunter2" + "@cache:6379/0"

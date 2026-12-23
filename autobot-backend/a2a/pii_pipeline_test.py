@@ -15,7 +15,7 @@ Covers:
 - Performance: <5ms p99 on 1KB message (benchmarked via timeit)
 """
 
-from autobot_shared.fake_credentials import aws_access_key_id, github_token, jwt_token, openai_api_key
+from autobot_shared.fake_credentials import aws_access_key_id, github_token, jwt_token, openai_api_key, pem_marker
 import time
 import timeit
 import unittest
@@ -163,11 +163,11 @@ class TestAPIKeyDetector(unittest.TestCase):
 # (same reasoning as the importer's own test fixtures) — the pii_pipeline
 # detectors still match the assembled strings at test time.
 _FIXTURE_VALUE = "myTestPlaceholderNotReal" + "XYZ890"
-_PEM_BEGIN = "-----BEGIN " + "PRIVATE KEY-----"
-_PEM_BEGIN_RSA = "-----BEGIN RSA " + "PRIVATE KEY-----"
-_PEM_END_RSA = "-----END RSA " + "PRIVATE KEY-----"
-_PEM_BEGIN_OPENSSH = "-----BEGIN OPENSSH " + "PRIVATE KEY-----"
-_PEM_END_OPENSSH = "-----END OPENSSH " + "PRIVATE KEY-----"
+_PEM_BEGIN = pem_marker()
+_PEM_BEGIN_RSA = pem_marker(kind="RSA")
+_PEM_END_RSA = pem_marker("END", "RSA")
+_PEM_BEGIN_OPENSSH = pem_marker(kind="OPENSSH")
+_PEM_END_OPENSSH = pem_marker("END", "OPENSSH")
 
 
 class TestGenericCredentialAssignment(unittest.TestCase):
