@@ -30,6 +30,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Set, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from constants.rag_graph_constants import RAG_GRAPH_PATH_DEPTH, RAG_GRAPH_TRAVERSAL_DEPTH
 
 logger = get_logger(__name__)
@@ -106,8 +107,8 @@ def _deserialize_props(raw: Dict[bytes, bytes]) -> Dict[str, Any]:
     """Convert Redis hgetall bytes result back to Python dict."""
     out: Dict[str, Any] = {}
     for bk, bv in raw.items():
-        key = bk.decode("utf-8") if isinstance(bk, bytes) else bk
-        val = bv.decode("utf-8") if isinstance(bv, bytes) else bv
+        key = decode_redis_value(bk)
+        val = decode_redis_value(bv)
         # Try to restore JSON-encoded values
         if val.startswith(("{", "[")):
             try:
@@ -243,8 +244,7 @@ class PropertyGraph:
         all_out_key = _adj_out_all_key(node_id)
         out_members = await self._redis.smembers(all_out_key)
         for member in out_members:
-            rel_edge = member.decode("utf-8") if isinstance(member, bytes) else member
-            relation, edge_id = rel_edge.split("\x00", 1)
+            relation, edge_id = decode_redis_value(member).split("\x00", 1)
             await self._delete_edge_by_id(edge_id, node_id, relation)
 
         await self._redis.delete(all_out_key)
@@ -253,8 +253,7 @@ class PropertyGraph:
         all_in_key = _adj_in_all_key(node_id)
         in_members = await self._redis.smembers(all_in_key)
         for member in in_members:
-            rel_edge = member.decode("utf-8") if isinstance(member, bytes) else member
-            relation, edge_id = rel_edge.split("\x00", 1)
+            relation, edge_id = decode_redis_value(member).split("\x00", 1)
             edge_raw = await self._redis.hgetall(_edge_key(edge_id))
             if edge_raw:
                 edge = _deserialize_props(edge_raw)
@@ -410,7 +409,7 @@ class PropertyGraph:
             members = await self._redis.smembers(all_key)
             seen_rels: Set[str] = set()
             for m in members:
-                rel_part = (m.decode("utf-8") if isinstance(m, bytes) else m).split("\x00")[0]
+                rel_part = decode_redis_value(m).split("\x00")[0]
                 seen_rels.add(rel_part)
             relations_to_query = list(seen_rels)
 
@@ -418,7 +417,7 @@ class PropertyGraph:
             adj_key = _adj_out_key(node_id, rel) if direction == "outgoing" else _adj_in_key(node_id, rel)
             edge_ids = await self._redis.zrange(adj_key, 0, -1)
             for eid_bytes in edge_ids:
-                eid = eid_bytes.decode("utf-8") if isinstance(eid_bytes, bytes) else eid_bytes
+                eid = decode_redis_value(eid_bytes)
                 edge_raw = await self._redis.hgetall(_edge_key(eid))
                 if not edge_raw:
                     continue
@@ -454,7 +453,7 @@ class PropertyGraph:
         for k, v in property_filter.items():
             idx_key = _prop_index_key(k, str(v))
             raw_members = await self._redis.smembers(idx_key)
-            candidate_sets.append({m.decode("utf-8") if isinstance(m, bytes) else m for m in raw_members})
+            candidate_sets.append({decode_redis_value(m) for m in raw_members})
 
         if not candidate_sets:
             return []

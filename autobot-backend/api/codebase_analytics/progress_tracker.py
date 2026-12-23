@@ -268,7 +268,7 @@ async def _queue_entry_in_redis(entry: Dict) -> bool | None:
         redis = await get_async_redis_client(database="analytics")
         if redis:
             items = await redis.lrange(_QUEUE_REDIS_KEY, 0, -1)
-            return json.dumps(entry, default=str) in [i.decode("utf-8") if isinstance(i, bytes) else i for i in items]
+            return json.dumps(entry, default=str) in [decode_redis_value(i) for i in items]
     except Exception as e:
         logger.warning("Redis queue membership check failed: %s", e)
     return None
