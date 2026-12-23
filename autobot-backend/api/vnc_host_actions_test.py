@@ -70,3 +70,21 @@ async def test_desktop_context_requires_a_secrets_host_and_never_reads_the_local
     ctx = await vnc_manager._host_desktop_context("h1")
     assert ctx["desktop"] == {"resolution": "800x600"}
     assert ctx["system"] == {} and ctx["processes"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_save_leaves_no_session_and_holds_no_lock(monkeypatch):
+    from fastapi import HTTPException
+
+    from api import vnc_manager
+
+    async def fail(host_id):
+        assert not vnc_manager._session_lock.locked()
+        raise HTTPException(status_code=502, detail="unreachable")
+
+    monkeypatch.setattr(vnc_manager, "_host_desktop_context", fail)
+    monkeypatch.setattr(vnc_manager, "_session_states", {})
+    save = vnc_manager.save_session_desktop_state.__wrapped__
+    with pytest.raises(HTTPException):
+        await save(session_id="s1", host_id="h1", admin_check=True)
+    assert vnc_manager._session_states == {}

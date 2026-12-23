@@ -1097,15 +1097,12 @@ async def save_session_desktop_state(
     Returns:
         {"status": "success|error", "message": "..."}
     """
+    # Read the host first, outside the lock: a slow host must not block other sessions, and a failed
+    # read must not leave a session behind that restore would report as saved.
+    context = await _host_desktop_context(host_id)
+
     async with _session_lock:
-        # Get or create session state
-        if session_id not in _session_states:
-            _session_states[session_id] = DesktopSessionState(session_id=session_id)
-
-        state = _session_states[session_id]
-
-        # Capture current desktop context
-        context = await _host_desktop_context(host_id)
+        state = _session_states.setdefault(session_id, DesktopSessionState(session_id=session_id))
 
         # Save window layout (from desktop info)
         if "desktop" in context:
