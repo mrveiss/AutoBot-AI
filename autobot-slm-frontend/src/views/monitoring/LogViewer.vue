@@ -9,6 +9,7 @@
  * Displays logs from all services with real-time updates and filtering.
  */
 
+import { LOG_POLL_INTERVAL_MS } from '@/constants/monitoring'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PollingPausedAlert, createLogger, createDateFormatter } from '@autobot/ui'
@@ -144,7 +145,7 @@ function clearLogs() {
 // #19482: shared dashboard policy (stop on unmount and after repeated failures, paused alert)
 const logsPoller = useDashboardPoller(async () => {
   throwUnlessLoaded(await fetchLogs())
-}, 5000)
+}, LOG_POLL_INTERVAL_MS)
 
 // Refresh restarts the poller (also a paused one); with auto-refresh off it is a one-off read
 function refreshLogs() {
