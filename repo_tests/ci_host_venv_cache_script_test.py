@@ -213,11 +213,16 @@ _PUBLISHER = {"CI_HOST_CACHE_PUBLISH": "true", "CI_HOST_CACHE_BUILD_HOLD_S": "60
 _WAITED_OUT = "::warning title=host venv build lock"
 
 
+def _markers(root: Path) -> list[Path]:
+    """The build-lock markers in a test's cache root."""
+    return [entry for entry in root.iterdir() if entry.name.endswith(".building")]
+
+
 @pytest.fixture(name="root")
 def _root_releasing_its_holders(tmp_path: Path) -> Iterator[Path]:
     """Removing a marker ends its lock holder, so no test leaves one behind."""
     yield tmp_path
-    for marker in tmp_path.glob("*.building"):
+    for marker in _markers(tmp_path):
         marker.unlink(missing_ok=True)
 
 
@@ -267,7 +272,7 @@ def test_a_job_with_a_different_key_does_not_wait(root: Path) -> None:
 
 def test_a_dead_lock_holder_releases_the_lock(root: Path) -> None:
     _run(root, "lookup", "backend", "k1", **_PUBLISHER)
-    (marker,) = root.glob("*.building")
+    (marker,) = _markers(root)
     os.kill(int(marker.read_text(encoding="utf-8")), signal.SIGKILL)
     result, out, _ = _run(root, "lookup", "backend", "k1", CI_HOST_CACHE_BUILD_WAIT_S="30")
     assert out["hit"] == "false"
@@ -280,7 +285,7 @@ def test_a_wait_past_the_bound_builds_its_own_copy(root: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert out["hit"] == "false" and out["venv"] != first["venv"]
     assert _WAITED_OUT in result.stderr
-    assert len(list(root.glob("*.building"))) == 1, "a job that did not get the lock must not claim to hold it"
+    assert len(_markers(root)) == 1, "a job that did not get the lock must not claim to hold it"
 
 
 def test_a_job_that_will_not_publish_does_not_hold_the_lock(root: Path) -> None:
