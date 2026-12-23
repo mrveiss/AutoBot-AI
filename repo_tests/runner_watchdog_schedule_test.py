@@ -218,6 +218,13 @@ def test_the_real_routes_name_only_declared_labels():
         "runs-on: {labels: [autobot-gone]}",
         """runs-on: ${{ fromJSON('["self-hosted","autobot-gone"]') }}""",
         """steps: [{run: 'route="\\"runner\\":[\\"self-hosted\\",\\"autobot-gone\\"]"'}]""",
+        # An expression, a matrix value and a runner input, none naming self-hosted (#23650 review).
+        """runs-on: ${{ github.x && 'autobot-gone' || 'ubuntu-latest' }}""",
+        """runs-on: ${{ fromJSON('"autobot-gone"') }}""",
+        "strategy: {matrix: {runner: [autobot-gone]}}\n    runs-on: ${{ matrix.runner }}",
+        "strategy: {matrix: {include: [{runner: autobot-gone}]}}\n    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}",
+        """uses: ./.github/workflows/w.yml\n    with: {runner: '"autobot-gone"'}""",
+        "steps: [{uses: ./.github/actions/a, with: {gate_runner: autobot-gone}}]",
     ],
 )
 def test_a_route_to_an_undeclared_label_goes_red(tmp_path, job):
@@ -226,6 +233,60 @@ def test_a_route_to_an_undeclared_label_goes_red(tmp_path, job):
     _, problems = checker.audit_routes(inventory, tmp_path)
 
     assert len(problems) == 1 and "'autobot-gone'" in problems[0]
+
+
+def test_a_runner_input_default_or_option_naming_an_undeclared_label_goes_red(tmp_path):
+    workflow = """\
+        on:
+          workflow_call:
+            inputs:
+              runner: {type: string, default: '"autobot-gone"'}
+          workflow_dispatch:
+            inputs:
+              gate_runner: {type: choice, options: [ubuntu-latest, autobot-also-gone]}
+        jobs:
+          j:
+            runs-on: ${{ fromJSON(inputs.runner) }}
+        """
+    inventory = _github_tree(tmp_path, workflow)
+
+    _, problems = checker.audit_routes(inventory, tmp_path)
+
+    assert [problem.split("'")[1] for problem in problems] == ["autobot-also-gone", "autobot-gone"]
+
+
+def test_autobot_names_outside_a_route_are_not_read_as_labels(tmp_path):
+    # A component matrix key runs-on does not read, a path input, a quoted name in a script and an expression
+    # item of a runs-on list are not labels; only the matrix key runs-on reads and the runner input are.
+    workflow = """\
+        jobs:
+          j:
+            strategy: {matrix: {component: [autobot-backend], runner: [autobot-heavy]}}
+            runs-on: [self-hosted, "${{ matrix.runner }}"]
+            steps:
+              - uses: ./.github/actions/a
+                with: {path: autobot-backend, runner: '["self-hosted","autobot-heavy"]'}
+              - run: cd "autobot-backend" && echo "${{ github.event_name == 'push' }}"
+        """
+    inventory = _github_tree(tmp_path, workflow)
+
+    labels, problems = checker.audit_routes(inventory, tmp_path)
+
+    assert problems == [] and labels == 2  # self-hosted and autobot-heavy
+
+
+#: Labels GitHub's runner applies to every self-hosted runner: not this repo's naming.
+_GITHUB_DEFAULT_LABELS = {"self-hosted", "Linux", "Windows", "macOS", "X64", "ARM", "ARM64"}
+
+
+def test_every_custom_inventory_label_carries_the_prefix_the_route_scan_reads():
+    # Outside a literal runs-on the scan knows a label only by CUSTOM_LABEL_PREFIX, so a custom label without it
+    # would be unread there: declaring one must move that boundary on purpose (RATCHET_BASELINES.md rule 2).
+    labels = {label for entry in checker.load_inventory()["runners"] for label in entry.get("labels") or []}
+    custom = labels - _GITHUB_DEFAULT_LABELS
+
+    assert custom, "no custom label in the inventory: the prefix check asserted nothing"
+    assert all(label.startswith(checker.CUSTOM_LABEL_PREFIX) for label in custom), sorted(custom)
 
 
 def test_a_composite_action_route_is_read_and_hosted_labels_are_ignored(tmp_path):

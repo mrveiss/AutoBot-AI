@@ -120,7 +120,9 @@ There are two self-hosted hosts. Each runs 4 heavy runners (`autobot-heavy` and 
 
 The `route` step in `ci.yml` splits a trusted run's python shards over two tiers, pool then hosted. `HEAVY_RUNNER_CAPACITY` sets the split: shards 1 to CAPACITY go to `autobot-heavy` (never more than the runners online), later shards go hosted. Unset or non-numeric means every shard goes to the pool.
 
-A workflow that routes to a self-hosted label no inventory runner declares fails `tools/lint/check_runner_watchdog_schedule.py --audit`.
+A workflow that routes to a self-hosted label no inventory runner declares fails `tools/lint/check_runner_watchdog_schedule.py --audit`. Outside a literal `runs-on` and a list or JSON route naming `self-hosted`, the audit knows a label only by its `autobot-` prefix, so a new custom label carries it (a test fails otherwise). The module docstring lists the forms it reads and the ones it does not.
+
+The pool's `provision-packages` entry warms the venv cache of the one host it lands on; a pool shard on the other host builds a new requirements key itself (#23660).
 
 ## Stack test selection: `TEST_SELECTION_FULL_EVERY` (#23551)
 

@@ -385,8 +385,9 @@ jobs:
             routes="${routes:+${routes},}{\"shard\":${shard},${route}}"
           done
           echo "shard_routes=[${routes}]" >> "$GITHUB_OUTPUT"
-          # One provision-packages per DISTINCT runner kind the shards use: each pool kind warms its own host's venv
-          # cache (hosts do not share one), the hosted one fetches the .debs a hosted
+          # One provision-packages per DISTINCT runner kind the shards use. The one pool entry warms the venv cache
+          # of the host it lands on only: both hosts carry autobot-heavy and do not share a cache, so a pool shard on
+          # the other host builds a new requirements key itself (#23660). The hosted entry fetches the .debs a hosted
           # shard installs offline (#18102). Each kind is recorded once in its own variable, so no ordering or
           # pattern matching is involved in the dedupe.
           provision=""
@@ -652,7 +653,7 @@ jobs:
   short-check:
     name: short-check
     needs: changes
-    # #22912: the self-hosted host on a trusted run (the same gate output as the shards); it uses no secret.
+    # #22912: the self-hosted pool on a trusted run (the same gate output as the shards); it uses no secret.
     runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     timeout-minutes: 15
     steps:
@@ -696,20 +697,21 @@ jobs:
           | grep -vE '^repo_tests/reach_(declarations|roots_record|scope_claim)' \
           | xargs python -m pytest -q -p no:cacheprovider -m "not reach_floor" --tb=short -n auto
 
-  # #13316: the suite is split eight ways (#19527); `python-suite` below reports the combined verdict.
-  # Sharding, not impact analysis: every test still runs, and impact analysis under-selects against this repo's
-  # conftest stubs (PEP 562 `__getattr__` returns a MagicMock for ANY attribute). Shards run on ubuntu-latest,
-  # not the singleton self-hosted pool, so a matrix costs that queue nothing (the original #10691 objection).
+  # #13316: the suite is split eight ways (#19527); `python-suite` below reports the combined verdict. Every test
+  # runs, except on a stack run, which runs the selection its diff reaches (#23551). Impact analysis under-selects
+  # against this repo's conftest stubs (PEP 562 `__getattr__` returns a MagicMock for ANY attribute), so every N-th
+  # stack and the nightly on main run in full (#23643). On a trusted run the shards go to the self-hosted pool up to
+  # HEAVY_RUNNER_CAPACITY and its online runners, the rest to hosted runners (the `route` step, #23081, #22945).
   # #18102: fetch the CI system packages ONCE per run, not once per shard (a slow mirror reddened random shards).
   # This job runs the setup action UNCHANGED, not a second copy of its apt retry logic, and warms the venv cache.
   provision-packages:
     name: provision-packages${{ matrix.pool && ' (pool)' || '' }}
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.run_python_suite == 'true' && (needs.changes.outputs.ready == 'true' || inputs.nightly == true) }}
-    # #22912 / #23081: one entry per runner kind the shards route to. On the self-hosted host it builds the host
-    # venv cache once before the pool shards start; the apt archive steps are skipped there (it carries the tools)
-    # and the setup action skips apt and the actions/cache round-trip. On a hosted runner it fetches the .debs the
-    # hosted shards -- every shard of an untrusted run, the overflow shards of a trusted one -- install offline.
+    # #22912 / #23081: one entry per runner kind the shards route to. On the pool it builds the venv cache of the one
+    # host it lands on (#23660) before the pool shards start, skipping the apt archive steps (the host carries the
+    # tools); the setup action skips apt and the actions/cache round-trip there. On a hosted runner it fetches the
+    # .debs the hosted shards (every shard of an untrusted run, the overflow shards of a trusted one) install offline.
     strategy:
       # A hosted entry's failure must not cancel the pool entry: the gate would read a real red as cancelled.
       fail-fast: false
@@ -1002,7 +1004,7 @@ jobs:
     # falls back to fetching, which is exactly its behaviour for coverage.yml.
     - uses: actions/download-artifact@v8
       timeout-minutes: 35
-      # #22912: the self-hosted host carries the tools; a shard there never waits on or downloads the .debs.
+      # #22912: each self-hosted host carries the tools; a shard there never waits on or downloads the .debs.
       if: runner.environment != 'self-hosted'
       continue-on-error: true
       with:
