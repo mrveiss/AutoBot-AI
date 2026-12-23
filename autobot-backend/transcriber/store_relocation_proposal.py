@@ -24,6 +24,7 @@ from services.transcriber_store_relocation_action import (
     pending_relocation,
     register_transcriber_store_relocation,
 )
+from transcriber.upload_security import split_stores
 
 logger = get_logger(__name__)
 
@@ -44,18 +45,29 @@ async def _prior_proposal(db, old: Path, new: Path) -> tuple[str, str] | None:
     return (str(found[0]), str(found[1])) if found else None
 
 
-async def _create_proposal(db, old: Path, new: Path) -> str:
+_COPY_TEXT = (
+    "Copy the transcriber store into the data directory",
+    "The transcriber store default moved under the data directory (#23511). Approving COPIES the old "
+    "store, verified, beside the new location and rewrites the recording paths; the copy takes effect "
+    "at the next backend start, only while the new location is still unused. The old store stays in place "
+    "and stays in use until then.",
+)
+_SPLIT_TEXT = (
+    "Transcriber data exists in two places",
+    "Both the old and the new transcriber store hold projects or recordings. The new one is in use; the old "
+    "one is not read. Nothing is merged or deleted. Approving changes nothing and records a refusal: decide "
+    "which store to keep, resolve the two directories by hand, then reject this request (#23459).",
+)
+
+
+async def _create_proposal(db, old: Path, new: Path, text: tuple[str, str] = _COPY_TEXT) -> str:
     from models.approval import ApprovalType
     from services.approval_gate_service import ApprovalGateService
 
     approval = await ApprovalGateService(db).create_approval(
-        title="Copy the transcriber store into the data directory",
+        title=text[0],
         approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
-        description=(
-            "The transcriber store default moved under the data directory (#23511). Approving COPIES the old "
-            "store, verified, beside the new location and rewrites the recording paths; the copy takes effect "
-            "at the next backend start, only while the new location is still unused. The old store stays in place."
-        ),
+        description=text[1],
         context={"action": ACTION, "old": str(old), "new": str(new)},
     )
     return str(approval.id)
@@ -67,7 +79,9 @@ async def propose_store_relocation() -> str | None:
     Also ``None`` when a human already rejected this pair. A relocation that succeeded leaves a used store at
     the destination, so :func:`pending_relocation` is already ``None`` and nothing is proposed.
     """
-    plan = pending_relocation()
+    plan, text = pending_relocation(), _COPY_TEXT
+    if plan is None:
+        plan, text = split_stores(), _SPLIT_TEXT
     if plan is None:
         return None
     from models.approval import ApprovalStatus
@@ -78,7 +92,7 @@ async def propose_store_relocation() -> str | None:
             gate_id, status = prior
             return gate_id if status == ApprovalStatus.PENDING.value else None
         try:
-            gate_id = await _create_proposal(db, *plan)
+            gate_id = await _create_proposal(db, *plan, text)
         except IntegrityError:
             await db.rollback()  # uq_approvals_pending_transcriber_store_relocate: another worker's proposal won
             winner = await _prior_proposal(db, *plan)

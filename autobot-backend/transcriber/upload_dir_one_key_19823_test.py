@@ -4,11 +4,14 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
 from autobot_shared.logging_once import reset_log_once
+from services import transcriber_store_transfer as transfer
 from transcriber import orchestrator, upload_security
 
 
@@ -76,9 +79,9 @@ def test_an_unmoved_legacy_store_is_named_and_never_moved(scratch_config: Path, 
     (legacy / upload_security.TRANSCRIBER_DB_NAME).write_bytes(b"x")
     with caplog.at_level("WARNING"):
         db_path = upload_security.transcriber_db_path()
-    assert str(legacy.resolve()) in caplog.text and str(db_path.parent) in caplog.text
+    assert str(legacy.resolve()) in caplog.text and str(upload_security.transcriber_data_dir()) in caplog.text
     assert (legacy / upload_security.TRANSCRIBER_DB_NAME).read_bytes() == b"x"
-    assert not db_path.exists()
+    assert db_path == legacy.resolve() / upload_security.TRANSCRIBER_DB_NAME  # read where it is (#23459)
 
 
 def _legacy_store(scratch_config: Path) -> Path:
@@ -113,3 +116,67 @@ def test_an_explicit_store_location_silences_the_legacy_warning(
 
 def test_no_override_means_the_default_location_applies(scratch_config: Path) -> None:
     assert upload_security.store_location_overridden() is False
+
+
+def _database(store: Path, *, projects: int) -> None:
+    store.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(str(store / upload_security.TRANSCRIBER_DB_NAME))) as conn, conn:
+        conn.execute("CREATE TABLE projects (id INTEGER PRIMARY KEY)")
+        conn.execute("CREATE TABLE recordings (id INTEGER PRIMARY KEY, filepath TEXT NOT NULL)")
+        conn.executemany("INSERT INTO projects (id) VALUES (?)", [(i,) for i in range(projects)])
+
+
+@pytest.mark.parametrize(
+    ("old_rows", "new_rows", "expected"),
+    [
+        (2, None, "old"),  # only the old store
+        (None, 2, "new"),  # only the new store
+        (None, None, "new"),  # neither
+        (2, 0, "old"),  # an empty new database must not hide the old data
+        (2, 1, "new"),  # both: the one in use stays
+    ],
+    ids=["only-old", "only-new", "neither", "both-new-empty", "both-with-data"],
+)
+def test_one_resolver_chooses_the_store_for_database_and_uploads(scratch_config, old_rows, new_rows, expected) -> None:
+    stores = {"old": scratch_config / "code" / "data" / "transcriber", "new": scratch_config / "state" / "transcriber"}
+    for name, rows in (("old", old_rows), ("new", new_rows)):
+        if rows is not None:
+            _database(stores[name], projects=rows)
+    chosen = stores[expected].resolve()
+
+    assert upload_security.active_store_dir() == chosen
+    assert upload_security.transcriber_db_path() == chosen / upload_security.TRANSCRIBER_DB_NAME
+    assert upload_security.get_upload_base_dir() == chosen / "uploads"
+    assert (upload_security.split_stores() is not None) == (old_rows == 2 and new_rows == 1)
+
+
+def test_an_explicit_data_dir_wins_over_an_old_store(scratch_config, monkeypatch) -> None:
+    _database(scratch_config / "code" / "data" / "transcriber", projects=2)
+    monkeypatch.setenv("TRANSCRIBER_DATA_DIR", str(scratch_config / "pinned"))
+
+    assert upload_security.active_store_dir() == (scratch_config / "pinned").resolve()
+
+
+def test_a_file_in_the_old_store_passes_the_path_guard_while_it_is_in_use(scratch_config) -> None:
+    _database(scratch_config / "code" / "data" / "transcriber", projects=1)
+    recording = upload_security.get_user_upload_dir(7) / "a.wav"
+    recording.write_bytes(b"audio")
+
+    assert upload_security.validate_upload_path(str(recording), 7) == recording.resolve()
+    assert recording.is_relative_to((scratch_config / "code").resolve())
+
+
+def test_an_approved_copy_takes_what_was_added_to_the_old_store_after_staging(scratch_config) -> None:
+    old, new = scratch_config / "code" / "data" / "transcriber", scratch_config / "state" / "transcriber"
+    _database(old, projects=1)
+    transfer.stage_store(old, new)
+    with closing(sqlite3.connect(str(old / upload_security.TRANSCRIBER_DB_NAME))) as conn, conn:
+        conn.execute("INSERT INTO projects (id) VALUES (99)")
+    assert upload_security.active_store_dir() == old.resolve(), "the old store stays in use until the swap"
+
+    transfer.refresh_staged_store(old, new)
+    assert transfer.apply_staged_store(new) is True
+
+    assert upload_security.active_store_dir() == new.resolve()
+    with closing(sqlite3.connect(str(new / upload_security.TRANSCRIBER_DB_NAME))) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 2

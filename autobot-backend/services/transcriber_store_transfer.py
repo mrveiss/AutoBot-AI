@@ -69,8 +69,8 @@ def is_staged(new: Path) -> bool:
     return (store_staging_dir(new) / STAGED_MARKER).is_file()
 
 
-def _db_has_rows(db_file: Path) -> bool:
-    """Whether the destination DB holds any recording or project (a missing table or file means none)."""
+def db_has_rows(db_file: Path) -> bool:
+    """Whether a store DB holds any recording or project (a missing table or file means none)."""
     if not db_file.exists():
         return False
     return any(_row_counts(db_file).values())
@@ -99,7 +99,7 @@ def destination_is_unused(new: Path) -> bool:
     if not new.exists():
         return True
     files = [p for p in new.rglob("*") if p.is_file()]
-    return all(p.name in _DB_FILES and p.parent == new for p in files) and not _db_has_rows(new / TRANSCRIBER_DB_NAME)
+    return all(p.name in _DB_FILES and p.parent == new for p in files) and not db_has_rows(new / TRANSCRIBER_DB_NAME)
 
 
 def _check_integrity(db_file: Path) -> None:
@@ -261,6 +261,26 @@ def _swap_into_place(staging: Path, new: Path, aside: Path) -> None:
         if moved_aside and not new.exists():
             aside.rename(new)  # the swap failed half way: put the destination back as it was
         raise
+
+
+def refresh_staged_store(old: Path, new: Path) -> None:
+    """Copy *old* again before an approved copy takes effect: it stayed in use after staging (#23459).
+
+    Called with no process holding either store. Only our own staging copy is replaced; *old* is never
+    touched. If the new copy fails, nothing is staged, *old* stays in use and the relocation is proposed again.
+    """
+    staging = store_staging_dir(new)
+    if not is_staged(new) or not (old / TRANSCRIBER_DB_NAME).is_file() or not destination_is_unused(new):
+        return
+    _refuse_overlap(old, new)
+    _refuse_symlinks(old)
+    with _staging_lock(new):
+        shutil.rmtree(staging)
+        try:
+            _stage(old, staging, new)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
 
 
 def apply_staged_store(new: Path) -> bool:

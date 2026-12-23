@@ -98,9 +98,9 @@ def hold_store_shared(store: Path) -> None:
 async def _open_store(app) -> None:
     """Open the one transcriber DB and publish its paths on ``app.state`` for the dependency layer."""
     from transcriber.database import Database
-    from transcriber.upload_security import get_upload_base_dir, transcriber_data_dir, transcriber_db_path
+    from transcriber.upload_security import active_store_dir, get_upload_base_dir, transcriber_db_path
 
-    data_dir = transcriber_data_dir()
+    data_dir = active_store_dir()  # the old location until an approved relocation took effect (#23459)
     data_dir.mkdir(parents=True, exist_ok=True)
     upload_dir = get_upload_base_dir()  # the one the path guard allows (#19823)
     (data_dir / "processed").mkdir(exist_ok=True)
@@ -115,8 +115,8 @@ async def _open_store(app) -> None:
 
 def _apply_staged_relocation() -> bool:
     """Put an approved, verified staged copy in place when the destination is still unused (#23526)."""
-    from services.transcriber_store_transfer import apply_staged_store
-    from transcriber.upload_security import store_location_overridden, transcriber_data_dir
+    from services.transcriber_store_transfer import apply_staged_store, refresh_staged_store
+    from transcriber.upload_security import legacy_data_dir, store_location_overridden, transcriber_data_dir
 
     if store_location_overridden():
         return False  # an explicit location was chosen; no relocation was ever staged for it
@@ -124,6 +124,7 @@ def _apply_staged_relocation() -> bool:
     if not claim_store(store):
         return False  # another worker has the store open (a replacement worker): the swap waits for a full start
     try:
+        refresh_staged_store(legacy_data_dir(), store)  # the old store stayed in use since the copy (#23459)
         return apply_staged_store(store)
     finally:
         fcntl.flock(_held_fd, fcntl.LOCK_SH)  # the swap step is over: later workers see the store in use
