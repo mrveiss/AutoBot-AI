@@ -12,6 +12,7 @@ Contains tag-based filtering functionality.
 from typing import Any, Dict, List, Set
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -33,7 +34,7 @@ class TagFilter:
         tag_fact_sets = []
         for fact_ids in tag_results:
             if fact_ids:
-                decoded_ids = {fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in fact_ids}
+                decoded_ids = {decode_redis_value(fid) for fid in fact_ids}
                 tag_fact_sets.append(decoded_ids)
             else:
                 tag_fact_sets.append(set())

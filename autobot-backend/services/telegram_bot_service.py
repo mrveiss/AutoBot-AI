@@ -18,6 +18,7 @@ from autobot_shared.field_encryption import is_plaintext, open_tagged, seal_tagg
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from services.gateway.egress_governor import egress_governor
 
 logger = get_logger(__name__)
@@ -46,7 +47,7 @@ async def _read_sealed(redis: Any, redis_key: str) -> Optional[str]:
     raw = await redis.get(redis_key)
     if not raw:
         return None
-    value = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+    value = decode_redis_value(raw)
     if is_plaintext(value):
         logger.warning("Telegram credential %s is stored in plaintext (not encrypted)", redis_key)
     return open_tagged(value, context=_context(redis_key))
@@ -523,7 +524,7 @@ async def get_telegram_bot_id() -> Optional[str]:
     bot_id = await redis.get(TELEGRAM_BOT_ID_KEY)
     if bot_id is None:
         return None
-    return bot_id.decode("utf-8") if isinstance(bot_id, bytes) else bot_id
+    return decode_redis_value(bot_id)
 
 
 async def save_telegram_webhook_secret(secret: str) -> None:

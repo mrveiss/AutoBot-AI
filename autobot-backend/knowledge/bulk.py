@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import project_root
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.path_validator import require_path_string
 from autobot_shared.time_utils import parse_utc_iso
 from constants.threshold_constants import CategoryDefaults
@@ -294,11 +295,8 @@ class BulkOperationsMixin:
 
     def _decode_redis_field(self, data: dict, *keys: str) -> str | None:
         """Decode a Redis field value (Issue #398: extracted)."""
-        for key in keys:
-            value = data.get(key.encode()) or data.get(key)
-            if value:
-                return value.decode("utf-8") if isinstance(value, bytes) else value
-        return None
+        values = (data.get(key.encode()) or data.get(key) for key in keys)
+        return decode_redis_value(next((value for value in values if value), None))
 
     def _parse_fact_data(self, fact_id: str, fact_data: dict) -> Dict[str, Any]:
         """Parse Redis fact data to dict (Issue #398: extracted)."""
