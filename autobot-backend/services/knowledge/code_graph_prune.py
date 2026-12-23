@@ -24,7 +24,7 @@ from autobot_shared.ssot_codebase_index import DEFAULT_CODEBASE_INDEX_DELETE_BAT
 from autobot_shared.store_authority import system_of_record
 from services.knowledge.code_graph_records import WriteFenced, call_collection, edge_id
 from services.knowledge.code_graph_scope import graph_where, is_scoped_record
-from utils.chroma_paging import gather_pages
+from utils.chroma_paging import METADATA_PAGE_SIZE, fold_pages, gather_pages
 
 logger = get_logger(__name__)
 
@@ -57,7 +57,35 @@ async def _stored_records(read: Read, source_id: str, *clauses: dict) -> list[tu
     """
     found = await gather_pages(read, where=graph_where(source_id, *clauses), include=["metadatas"])
     pairs = zip(found.get("ids") or [], found.get("metadatas") or [])
-    return [(rid, meta) for rid, meta in pairs if is_scoped_record(meta) and meta.get("record_type") in _PRUNABLE_KINDS]
+    return [(rid, meta) for rid, meta in pairs if _is_prunable(meta)]
+
+
+def _is_prunable(meta: dict | None) -> bool:
+    """True for a scoped node or edge record, the only kinds a prune may remove."""
+    return is_scoped_record(meta) and meta.get("record_type") in _PRUNABLE_KINDS
+
+
+async def _stored_paths(read: Read, source_id: str) -> set[str]:
+    """The distinct ``source_path`` values of the source's records; no page is kept once its paths are taken."""
+
+    def add(paths: set[str], page: Any) -> set[str]:
+        metadatas = page.get("metadatas") or []
+        paths.update(meta["source_path"] for meta in metadatas if _is_prunable(meta) and meta.get("source_path"))
+        return paths
+
+    where = graph_where(source_id)
+    return await fold_pages(
+        read, page_size=METADATA_PAGE_SIZE, fold=add, initial=set(), where=where, include=["metadatas"]
+    )
+
+
+async def _records_of_paths(read: Read, source_id: str, rel_paths: list[str]) -> Stored:
+    """The source's node and edge records of *rel_paths* only, asked for in batches."""
+    stored: Stored = []
+    for start in range(0, len(rel_paths), DELETE_BATCH_SIZE):
+        named = {"source_path": {"$in": rel_paths[start : start + DELETE_BATCH_SIZE]}}
+        stored += await _stored_records(read, source_id, named)
+    return stored
 
 
 async def _delete_records(write: Write, delete: Callable[..., Any], stale: list[tuple[str, dict]]) -> dict[str, int]:
@@ -156,13 +184,14 @@ class GraphPruner:
         """
         keep, gone = produced_ids(extracted), set()
 
-        async def pick(stored: Stored) -> Stored:
+        async def pick() -> Stored:
+            where = {"source_path": {"$eq": rel_path}}
+            stored = await _stored_records(self._read, self._source_id, where)
             stale = [(rid, meta) for rid, meta in stored if rid not in keep]
             gone.update(rid for rid, meta in stale if meta["record_type"] == "node")
             return stale
 
-        where = {"source_path": {"$eq": rel_path}}
-        callers = await self._guarded(result, rel_path, where, pick, f"file {rel_path}")
+        callers = await self._guarded(result, rel_path, pick, f"file {rel_path}")
         if known_ids is not None:
             known_ids -= gone
         return rel_path in callers
@@ -180,20 +209,19 @@ class GraphPruner:
             logger.warning("code graph prune: source %s has no indexable files, keeping its records", self._source_id)
             return
 
-        async def pick(stored: Stored) -> Stored:
-            candidates = {m.get("source_path") for _, m in stored if m.get("source_path") not in live_paths}
-            missing = await asyncio.to_thread(_missing_on_disk, Path(root_dir), {c for c in candidates if c})
+        async def pick() -> Stored:
+            candidates = await _stored_paths(self._read, self._source_id) - live_paths
+            missing = sorted(await asyncio.to_thread(_missing_on_disk, Path(root_dir), candidates))
             for rel_path in missing:
                 self._forget(rel_path)
-            return [(rid, meta) for rid, meta in stored if meta.get("source_path") in missing]
+            return await _records_of_paths(self._read, self._source_id, missing)
 
-        await self._guarded(result, "the source", None, pick, "deleted files")
+        await self._guarded(result, "the source", pick, "deleted files")
 
-    async def _guarded(self, result: Any, label: str, where: dict | None, pick: Callable, what: str) -> set[str]:
+    async def _guarded(self, result: Any, label: str, pick: Callable[[], Awaitable[Stored]], what: str) -> set[str]:
         """Prune what *pick* selects; a failure other than a lost claim is recorded on *result*."""
         try:
-            stored = await _stored_records(self._read, self._source_id, *((where,) if where else ()))
-            return await self._remove(await pick(stored), what)
+            return await self._remove(await pick(), what)
         except WriteFenced:
             raise
         except Exception as exc:

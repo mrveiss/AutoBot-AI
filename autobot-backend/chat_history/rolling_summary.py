@@ -366,7 +366,12 @@ async def _fold(
     turns = [pair for _, pair in chunk]
     folded = entry.folded + len(turns)
     text = await summarizer.summarize_messages(
-        _as_messages(turns), model, prior_summary=entry.text, turns_summarized=folded, on_call=lock.renew
+        _as_messages(turns),
+        model,
+        prior_summary=entry.text,
+        turns_summarized=folded,
+        on_call=lock.renew,
+        background=True,
     )
     last_start, last = chunk[-1]
     return replace(

@@ -511,3 +511,34 @@ async def test_a_legacy_edge_whose_caller_id_matches_the_source_is_never_deleted
     await delete_source_graph(store, SOURCE)
 
     assert set(store.records) == {"legacy-edge"}
+
+
+@pytest.mark.asyncio
+async def test_finding_deleted_files_never_holds_every_record_of_the_source(tmp_path, monkeypatch) -> None:
+    store = _Store()
+    for i in range(20):
+        rel = "gone.py" if i < 2 else "live.py"
+        store.records[f"n{i}"] = (None, {"source_id": SOURCE, "record_type": "node", "source_path": rel})
+    _write(tmp_path, {"live.py": "x = 1\n"})
+    pages, gathered = [], []
+    real_gather = code_graph_prune.gather_pages
+
+    async def gather(read, **kwargs):
+        found = await real_gather(read, **kwargs)
+        gathered.append(len(found["ids"]))
+        return found
+
+    def get(**kwargs):
+        found = store.get(**kwargs)
+        pages.append(len(found["ids"]))
+        return found
+
+    monkeypatch.setattr(code_graph_prune, "gather_pages", gather)
+    monkeypatch.setattr(code_graph_prune, "METADATA_PAGE_SIZE", 3)
+    pruner = _pruner(SimpleNamespace(get=get, update=store.update, delete=store.delete))
+
+    await pruner.prune_missing_files(str(tmp_path), {"live.py"}, SimpleNamespace(errors=[]))
+
+    assert store.ids_of(SOURCE) == {f"n{i}" for i in range(2, 20)}
+    assert gathered[0] == 2 and max(gathered) == 2  # only the missing file's records are ever held together
+    assert max(pages) <= 3  # the scan for the paths is paged
