@@ -27,6 +27,7 @@ from api.codebase_analytics.index_fence import (
 from api.codebase_analytics.index_graph_claim_22435_test import _real_redis
 from api.source_scope import analysis_scope
 from autobot_shared.eventually import eventually
+from autobot_shared.redis_utils import decode_redis_value
 from constants.path_constants import PATH
 from tests.fixtures.paged_collection import PagedCollection
 
@@ -45,9 +46,8 @@ class FakeRedis:
     async def eval(self, script, numkeys, *args):
         """The guarded in-flight mark: refused (None) once another task owns the claim, like ``OWNER_GUARD_LUA``."""
         if script.startswith(index_dedup.OWNER_GUARD_LUA):
-            owner, holder, last = args[numkeys], index_dedup._decode(self.holder), index_dedup._decode(self.last)
-            if holder not in (None, owner) or holder is None and last != owner:
-                return None
+            owner, holder, last = args[numkeys], decode_redis_value(self.holder), decode_redis_value(self.last)
+            return None if holder not in (None, owner) or holder is None and last != owner else 1
         return 1
 
     async def zrem(self, *_args):

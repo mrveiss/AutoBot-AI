@@ -2594,7 +2594,6 @@
       "create": "Erstellen",
       "entityTypesLegend": "Entitätstypen",
       "entity": {
-        "ariaLabel": "Entitätsdetails: {name}",
         "closeAriaLabel": "Entitätsdetails schließen",
         "confidence": "Konfidenz",
         "description": "Beschreibung",
@@ -4249,7 +4248,9 @@
       "vncCompanionName": "{name} (VNC-Zugangsdaten)",
       "vncCompanionDescription": "VNC-Zugangsdaten für {host}",
       "vncCompanionNoHostId": "Der Host wurde gespeichert, aber seine ID wurde nicht zurückgegeben; die VNC-Zugangsdaten wurden daher nicht gespeichert.",
-      "vncRetry": "Der Host wurde gespeichert, sein VNC-Passwort jedoch nicht. Speichern Sie erneut, um es noch einmal zu versuchen; der Host wird nicht doppelt angelegt."
+      "vncRetry": "Der Host wurde gespeichert, sein VNC-Passwort jedoch nicht. Speichern Sie erneut, um es noch einmal zu versuchen; der Host wird nicht doppelt angelegt.",
+      "passwordPlaceholder": "Passwort eingeben",
+      "secretValuePlaceholder": "Geheimen Wert eingeben"
     }
   },
   "vision": {

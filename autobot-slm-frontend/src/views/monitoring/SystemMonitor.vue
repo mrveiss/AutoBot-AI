@@ -10,6 +10,7 @@
  * detailed service health information.
  */
 
+import { MONITORING_POLL_INTERVAL_MS, usageLevel } from '@/constants/monitoring'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PollingPausedAlert } from '@autobot/ui'
@@ -25,7 +26,7 @@ const fleetStore = useFleetStore()
 // #19851: MonitoringView owns the poll and shows the paused notice; this view only
 // polls (and shows its own notice) when rendered without that layout.
 const { state: fleetMetrics, ownsPoll } = injectFleetMetrics(() =>
-  useFleetMetrics({ autoFetch: true, pollInterval: 30000 })
+  useFleetMetrics({ autoFetch: true, pollInterval: MONITORING_POLL_INTERVAL_MS })
 )
 const {
   cpuUsage,
@@ -78,8 +79,9 @@ function getStatusColor(status: string): string {
 }
 
 function getMetricColor(value: number): string {
-  if (value >= 90) return 'text-autobot-error'
-  if (value >= 70) return 'text-autobot-warning'
+  const level = usageLevel(value)
+  if (level === 'critical') return 'text-autobot-error'
+  if (level === 'warn') return 'text-autobot-warning'
   return 'text-autobot-success'
 }
 </script>

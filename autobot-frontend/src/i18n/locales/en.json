@@ -3770,7 +3770,6 @@
       "create": "Create",
       "entityTypesLegend": "Entity Types",
       "entity": {
-        "ariaLabel": "Entity details: {name}",
         "closeAriaLabel": "Close entity details",
         "confidence": "Confidence",
         "description": "Description",
@@ -7759,7 +7758,8 @@
         "serverLabel": "Server Host",
         "serverDesc": "SSH/VNC server access"
       },
-      "vncRetry": "The host was saved, but its VNC password was not. Save again to retry; the host will not be created twice."
+      "vncRetry": "The host was saved, but its VNC password was not. Save again to retry; the host will not be created twice.",
+      "secretValuePlaceholder": "Enter secret value"
     },
     "threatDashboard": {
       "title": "Threat Intelligence",
@@ -9903,6 +9903,7 @@
       "runHistoryTitle": "Run History – {name}",
       "loadingRuns": "Loading runs...",
       "noRuns": "No runs yet.",
+      "loadRunsFailed": "Failed to load run history.",
       "producedWorkItem": "created work item",
       "archive": "Archive",
       "confirmArchive": "Archive routine \"{name}\"? It will stop running future jobs.",
@@ -11727,6 +11728,12 @@
       "delete": "Delete failed",
       "createDirectory": "Failed to create directory"
     }
+  },
+  "agentDiary": {
+    "allEntriesTitle": "All entries — {agent}",
+    "loadFailed": "Failed to load entries.",
+    "loading": "Loading…",
+    "noEntries": "No entries found."
   },
   "autoResearch": {
     "errors": {

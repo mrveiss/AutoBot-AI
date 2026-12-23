@@ -1797,7 +1797,6 @@
       "create": "Utwórz",
       "entityTypesLegend": "Typy encji",
       "entity": {
-        "ariaLabel": "Szczegóły encji: {name}",
         "closeAriaLabel": "Zamknij szczegóły encji",
         "confidence": "Pewność",
         "description": "Opis",
@@ -3386,7 +3385,9 @@
       "vncCompanionName": "{name} (dane logowania VNC)",
       "vncCompanionDescription": "Dane logowania VNC dla {host}",
       "vncCompanionNoHostId": "Host został zapisany, ale jego identyfikator nie został zwrócony, więc danych logowania VNC nie zapisano.",
-      "vncRetry": "Host został zapisany, ale jego hasło VNC nie. Zapisz ponownie, aby spróbować jeszcze raz; host nie zostanie utworzony dwukrotnie."
+      "vncRetry": "Host został zapisany, ale jego hasło VNC nie. Zapisz ponownie, aby spróbować jeszcze raz; host nie zostanie utworzony dwukrotnie.",
+      "passwordPlaceholder": "Wprowadź hasło",
+      "secretValuePlaceholder": "Wprowadź tajną wartość"
     }
   },
   "vision": {

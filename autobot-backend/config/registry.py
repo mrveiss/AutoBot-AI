@@ -38,6 +38,7 @@ import time
 from typing import Any, Dict
 
 from autobot_shared.env_utils import env_float, env_float_clamped
+from autobot_shared.redis_utils import decode_redis_value
 
 # stdlib logging avoids circular import: network_constants → config.registry → get_logger
 # → logging_manager → from config import config_manager (partially initialized) GH#7765
@@ -270,7 +271,7 @@ class ConfigRegistry:
         """A Redis reply as text; None stays None."""
         if value is None:
             return None
-        return value.decode("utf-8") if isinstance(value, bytes) else value
+        return decode_redis_value(value)
 
     @classmethod
     async def _aget_redis(cls):

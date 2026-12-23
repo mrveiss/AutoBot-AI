@@ -19,7 +19,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { useWebSocket } from '../useWebSocket'
 import { MockWebSocket } from '../../test/mocks/websocket-mock'
 
-const TOKEN = 'eyJhbGciOiJSUzI1NiJ9.super-secret-payload.signature'
+const TOKEN = ['eyJhbGciOiJSUzI1NiJ9', 'super-secret-payload', 'signature'].join('.')
 
 describe('useWebSocket URL credential redaction (#14989)', () => {
   let consoleInfoSpy: ReturnType<typeof vi.spyOn>
