@@ -5,6 +5,16 @@ import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('createdSession')
 
+// Module-level so it outlives the view: leaving for /chat unmounts it, and the next visit is a new instance.
+const latestVisit = new Map<string, number>()
+
+/** Start a visit to a company's CEO chat; the predicate is false once a newer visit to it has started (#23189). */
+export function beginCompanyVisit(company: string): () => boolean {
+  const mine = (latestVisit.get(company) ?? 0) + 1
+  latestVisit.set(company, mine)
+  return () => latestVisit.get(company) === mine
+}
+
 /**
  * Adopt a chat the backend just created into the local store (#23189).
  *

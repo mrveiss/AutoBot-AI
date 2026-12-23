@@ -59,14 +59,14 @@ async def test_filesystem_time_is_the_last_resort_and_not_ctime(tmp_path):
 @pytest.mark.asyncio
 async def test_legacy_local_created_time_is_read_as_server_local_time(tmp_path, monkeypatch):
     # session.py writes created_time as local wall time ("%Y-%m-%d %H:%M:%S"); under UTC+5 that is 5h behind UTC
-    monkeypatch.setenv("TZ", "Etc/GMT-5")
-    time.tzset()
     try:
-        _write(tmp_path, "d", {"name": "D", "created_time": "2026-07-01 10:00:00", "messages": []})
-        assert await _created(tmp_path, "d") == "2026-07-01T05:00:00+00:00"
+        with monkeypatch.context() as tz:
+            tz.setenv("TZ", "Etc/GMT-5")
+            time.tzset()
+            _write(tmp_path, "d", {"name": "D", "created_time": "2026-07-01 10:00:00", "messages": []})
+            assert await _created(tmp_path, "d") == "2026-07-01T05:00:00+00:00"
     finally:
-        monkeypatch.delenv("TZ")
-        time.tzset()
+        time.tzset()  # the context has put the original TZ back
 
 
 @pytest.mark.asyncio

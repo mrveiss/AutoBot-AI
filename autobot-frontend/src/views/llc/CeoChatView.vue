@@ -27,6 +27,7 @@ import { useRoute } from 'vue-router'
 import ChatInterface from '@/components/chat/ChatInterface.vue'
 import { useChatStore } from '@/stores/useChatStore'
 import { useChatController } from '@/models/controllers'
+import { beginCompanyVisit } from '@/models/controllers/createdSession'
 import { companySessionKey, PERSONAL_SESSION_KEY, readSurfaceSession, readSurfaceSessionOrUnknown } from '@/stores/chatSurfaceSession'
 import type { ChatSession } from '@/stores/useChatStore'
 import { chatRepository } from '@/models/repositories'
@@ -71,16 +72,14 @@ const ceoTitle = (company: string) => i18n.global.t('llc.ceoChat.sessionTitle', 
 // Bumped by every enter and every leave: an enter whose awaits resolve after the visit ended (another company, or
 // /chat) applies nothing, or it would select its chat under the surface now shown.
 let generation = 0
-// Per company, the newest visit's number. A create is superseded only by a newer visit to ITS company (#23189), never
-// by leaving: a one-way departure keeps the late chat as that company's saved one (#23167).
-const latestVisit = new Map<string, number>()
 
 async function enterScope(id: string) {
   if (!id) return
   const mine = ++generation
   const isCurrent = () => mine === generation
-  latestVisit.set(id, mine)
-  const isNewestVisit = () => latestVisit.get(id) === mine
+  // A create is superseded only by a newer visit to ITS company (#23189), never by leaving: a one-way departure
+  // keeps the late chat as that company's saved one (#23167).
+  const isNewestVisit = beginCompanyVisit(id)
   chatStore.setActiveChatContext({ company_id: id })
   scoped = true
   try {

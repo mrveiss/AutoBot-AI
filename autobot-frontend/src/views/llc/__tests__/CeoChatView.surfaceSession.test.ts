@@ -216,6 +216,24 @@ describe('CeoChatView surface sessions (#23167)', () => {
       expect(c1Calls[1][2]()).toBe(true)
     })
 
+    it('a re-entry after the view unmounted (via /chat) still supersedes the first create', async () => {
+      const store = seed()
+      store.sessions = store.sessions.filter((c) => c.id !== 'ceo-c1')
+      h.getMessages.mockRejectedValue(new HttpError(404, 'gone'))
+      const first = mount(CeoChatView)
+      await flushPromises()
+      navigateTo('/chat')
+      first.unmount()
+      await flushPromises()
+      navigateTo('/llc/companies/c1/ceo-chat')
+      mount(CeoChatView)
+      await flushPromises()
+      const c1Calls = h.controller.createNewSession.mock.calls.filter((c) => c[0] === 'CEO · c1')
+      expect(c1Calls).toHaveLength(2)
+      expect(c1Calls[0][2]()).toBe(false)
+      expect(c1Calls[1][2]()).toBe(true)
+    })
+
     it('a one-way departure to /chat does not supersede the create: the late chat stays the saved one', async () => {
       const store = seed()
       store.sessions = store.sessions.filter((c) => c.id !== 'ceo-c1')
