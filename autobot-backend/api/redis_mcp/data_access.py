@@ -13,7 +13,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
-from autobot_shared.redis_utils import decode_redis_value as _decode
+from autobot_shared.redis_utils import decode_redis_value
 from constants.ttl_constants import TTL_24_HOURS
 from type_defs.common import Metadata
 
@@ -60,7 +60,7 @@ async def handle_redis_get(key: str, database: str = "main") -> Metadata:
     return {
         "status": "success",
         "key": key,
-        "value": value.decode("utf-8") if isinstance(value, bytes) else value,
+        "value": decode_redis_value(value),
         "exists": value is not None,
     }
 
@@ -110,7 +110,7 @@ async def handle_redis_hget(key: str, field: str, database: str = "main") -> Met
         "status": "success",
         "key": key,
         "field": field,
-        "value": value.decode("utf-8") if isinstance(value, bytes) else value,
+        "value": decode_redis_value(value),
         "exists": value is not None,
     }
 
@@ -119,10 +119,7 @@ async def handle_redis_hgetall(key: str, database: str = "main") -> Metadata:
     """Get all fields and values from a hash."""
     client = await _get_client(database)
     raw = await client.hgetall(key)
-    data = {
-        (k.decode("utf-8") if isinstance(k, bytes) else k): (v.decode("utf-8") if isinstance(v, bytes) else v)
-        for k, v in raw.items()
-    }
+    data = {decode_redis_value(k): decode_redis_value(v) for k, v in raw.items()}
     return {
         "status": "success",
         "key": key,
@@ -158,7 +155,7 @@ async def handle_redis_lrange(key: str, start: int = 0, stop: int = -1, database
     """Get a range of list elements."""
     client = await _get_client(database)
     raw = await client.lrange(key, start, stop)
-    items = [v.decode("utf-8") if isinstance(v, bytes) else v for v in raw]
+    items = [decode_redis_value(v) for v in raw]
     return {
         "status": "success",
         "key": key,
@@ -235,13 +232,13 @@ async def handle_redis_zrange(
     if withscores:
         items = [
             {
-                "member": m.decode("utf-8") if isinstance(m, bytes) else m,
+                "member": decode_redis_value(m),
                 "score": s,
             }
             for m, s in raw
         ]
     else:
-        items = [v.decode("utf-8") if isinstance(v, bytes) else v for v in raw]
+        items = [decode_redis_value(v) for v in raw]
     return {
         "status": "success",
         "key": key,
@@ -268,7 +265,10 @@ async def handle_redis_xrange(
     if count is not None:
         kwargs["count"] = count
     raw = await client.xrange(key, min=start, max=end, **kwargs)
-    entries = [{"id": _decode(eid), "fields": {_decode(k): _decode(v) for k, v in f.items()}} for eid, f in raw]
+    entries = [
+        {"id": decode_redis_value(eid), "fields": {decode_redis_value(k): decode_redis_value(v) for k, v in f.items()}}
+        for eid, f in raw
+    ]
     return {
         "status": "success",
         "key": key,
@@ -296,7 +296,7 @@ async def handle_redis_xadd(
         kwargs["maxlen"] = maxlen
         kwargs["approximate"] = True
     entry_id = await client.xadd(key, fields, **kwargs)
-    decoded_id = entry_id.decode("utf-8") if isinstance(entry_id, bytes) else entry_id
+    decoded_id = decode_redis_value(entry_id)
     effective_ttl = _resolve_ttl(ttl, key)
     if effective_ttl:
         await client.expire(key, effective_ttl)
@@ -326,7 +326,7 @@ async def handle_redis_scan_keys(
     while True:
         cursor, batch = await client.scan(cursor=cursor, match=pattern, count=scan_count)
         for k in batch:
-            keys.append(k.decode("utf-8") if isinstance(k, bytes) else k)
+            keys.append(decode_redis_value(k))
             if len(keys) >= _SCAN_MAX_KEYS:
                 break
         if cursor == 0 or len(keys) >= _SCAN_MAX_KEYS:
@@ -344,7 +344,7 @@ async def handle_redis_type(key: str, database: str = "main") -> Metadata:
     """Get the data type of a key."""
     client = await _get_client(database)
     key_type = await client.type(key)
-    decoded = key_type.decode("utf-8") if isinstance(key_type, bytes) else key_type
+    decoded = decode_redis_value(key_type)
     return {"status": "success", "key": key, "type": decoded}
 
 

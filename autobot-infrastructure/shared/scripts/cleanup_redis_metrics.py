@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_scan import scan_keys
+from autobot_shared.redis_utils import decode_redis_value
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -173,7 +174,7 @@ async def _delete_keys(all_keys: list, redis_client, kb_redis_client, results: d
 async def _scan_key_names(redis_client, pattern: str) -> list:
     """Key names matching ``pattern`` via the shared SCAN walk (#18999), decoded to str."""
     keys = await scan_keys(redis_client, pattern)
-    return [k.decode("utf-8") if isinstance(k, bytes) else k for k in keys]
+    return [decode_redis_value(k) for k in keys]
 
 
 async def cleanup_redis_metrics(dry_run: bool = True, force: bool = False) -> dict:

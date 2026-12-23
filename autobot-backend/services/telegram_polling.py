@@ -38,6 +38,7 @@ from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.leader_lease import DEFAULT_TTL_MS, LeaderLease
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from services.telegram_bot_service import TelegramBotService
 
 if TYPE_CHECKING:
@@ -95,7 +96,7 @@ async def get_ingest_mode() -> str:
     if redis is None:
         return INGEST_MODE_WEBHOOK
     mode = await redis.get(TELEGRAM_INGEST_MODE_KEY)
-    mode = mode.decode("utf-8") if isinstance(mode, bytes) else mode
+    mode = decode_redis_value(mode)
     return mode if mode in INGEST_MODES else INGEST_MODE_WEBHOOK
 
 
