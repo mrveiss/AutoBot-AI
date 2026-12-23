@@ -22,6 +22,7 @@ import { getAutomationOpportunities } from '@/composables/useVisionApi'
 import type { AutomationOpportunity } from '@/types/visionMultimodal'
 import { createLogger } from '@/utils/debugUtils'
 import { normalizeUrl } from '@/utils/urlUtils'
+import { useAddressBar } from '@/composables/useAddressBar'
 import Icon from '@/components/ui/Icon.vue'
 import { BROWSER_DEFAULT_URL, BROWSER_VIEWPORT_WIDTH, BROWSER_VIEWPORT_HEIGHT } from '@/config/browser-panel'
 
@@ -38,9 +39,8 @@ const props = defineProps<{ sessionId?: string | null }>()
 
 const loading = ref(false)
 const error = ref<string | null>(null)
-const url = ref(BROWSER_DEFAULT_URL)
+const { url, currentUrl, inputEvents, takeAddress, showPageUrl } = useAddressBar(BROWSER_DEFAULT_URL)
 const screenshot = ref<string | null>(null)
-const currentUrl = ref<string | null>(null)
 const pageTitle = ref<string | null>(null)
 const isConnected = ref(false)
 const statusChecked = ref(false)
@@ -98,7 +98,7 @@ async function navigate(): Promise<void> {
 
   // #5139: normalise the raw input to a fully-qualified URL (#5575).
   const targetUrl = normalizeUrl(url.value)
-  url.value = targetUrl
+  takeAddress(targetUrl)
 
   try {
     const nav = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/navigate`, {
@@ -139,7 +139,7 @@ async function navStep(step: 'back' | 'forward' | 'reload', failure: string): Pr
     const nav = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/${step}`, {
       session_id: props.sessionId || undefined
     })
-    if (nav.url) { currentUrl.value = nav.url as string; url.value = nav.url as string }
+    if (nav.url) showPageUrl(nav.url as string)
     if (nav.title) pageTitle.value = nav.title as string
     if (nav.screenshot) screenshot.value = nav.screenshot as string
     applyViewport(nav)
@@ -164,7 +164,7 @@ async function handleInteract(payload: { action: string; params: Record<string, 
       session_id: props.sessionId || undefined,
     })
     if (result.screenshot) screenshot.value = result.screenshot as string
-    if (result.url) { currentUrl.value = result.url as string; url.value = result.url as string }
+    if (result.url) showPageUrl(result.url as string)
     if (result.title) pageTitle.value = result.title as string
     applyViewport(result)
   } catch (e) {
@@ -215,7 +215,6 @@ onMounted(() => {
             <Icon name="arrow-right" />
           </button>
           <button @click="reload" :disabled="!isConnected || loading" class="nav-btn" :title="$t('chat.visualBrowser.reload')" :aria-label="$t('chat.visualBrowser.reload')">
-
             <Icon name="redo" :spin="loading" />
           </button>
         </div>
@@ -225,6 +224,7 @@ onMounted(() => {
           <Icon name="globe" class="url-icon" />
           <input
             v-model="url"
+            v-on="inputEvents"
             @keydown="handleKeydown"
             type="text"
             class="url-input"

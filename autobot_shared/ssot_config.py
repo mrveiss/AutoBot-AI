@@ -1281,6 +1281,7 @@ class PathConfig(RedactedSettings, SSHIdentitySettings):
         validation_alias=AliasChoices("AUTOBOT_SSH_KEY_PATH", "SLM_SSH_KEY"),
     )
 
+    system_config_dir: str = Field(default="/etc/autobot", alias="AUTOBOT_SYSTEM_CONFIG_DIR")  # secret env files
     # Override for the `claude` CLI binary (LLC claude_code adapter, GH#12478); empty =
     # PATH, then per-user install locations (set it when ~/.local/bin is off the service PATH).
     claude_cli_path: str = Field(default="", alias="AUTOBOT_CLAUDE_CLI_PATH")

@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api import files, files_admin_paths, files_admin_raw
+from autobot_shared.ssot_config import PathConfig
 
 _SECRETS = (
     ".env",
@@ -107,9 +108,16 @@ def test_the_system_config_directory_is_refused_even_when_a_root_reaches_it(clie
     config_dir = root / "system-config"
     config_dir.mkdir()
     target = _write(config_dir, "settings.txt")
-    monkeypatch.setattr(files_admin_paths, "_SYSTEM_CONFIG_DIR", config_dir)
+    monkeypatch.setattr(files_admin_paths.config.path, "system_config_dir", str(config_dir))
     monkeypatch.setattr(files_admin_paths, "_admin_roots", lambda: [str(root), str(config_dir)])
     path = config_dir if route == "/files" else target
 
     assert client.get(route, params={"path": str(path)}).status_code == 400
     assert "system-config" not in _listed(client, root)
+
+
+def test_the_system_config_directory_comes_from_the_ssot_config(monkeypatch):
+    monkeypatch.delenv("AUTOBOT_SYSTEM_CONFIG_DIR", raising=False)
+    assert PathConfig().system_config_dir == "/etc/autobot"
+    monkeypatch.setenv("AUTOBOT_SYSTEM_CONFIG_DIR", "/srv/autobot-config")
+    assert PathConfig().system_config_dir == "/srv/autobot-config"
