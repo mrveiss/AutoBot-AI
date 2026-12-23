@@ -11,6 +11,7 @@ the project name, so transcripts and exports show it, and keep it after the proj
 import aiosqlite
 
 from transcriber.db_runs import CURRENT_VERSION
+from transcriber.db_schema import StaleTranscript
 
 
 class PeopleStore:
@@ -103,6 +104,18 @@ class PeopleStore:
         await self._db().commit()
 
 
+async def _merge_side(conn: aiosqlite.Connection, speaker_id: int) -> aiosqlite.Row:
+    cur = await conn.execute(
+        "SELECT s.recording_id, s.version, r.transcript_version AS shown FROM speakers s "
+        "JOIN recordings r ON r.id=s.recording_id WHERE s.id=?",
+        (speaker_id,),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        raise KeyError(f"no speaker with id={speaker_id}")
+    return row
+
+
 class SpeakerStore:
     """Mixin of :class:`transcriber.database.Database`, which owns the connection."""
 
@@ -142,32 +155,22 @@ class SpeakerStore:
             raise KeyError(f"no speaker with id={speaker_id}")
 
     async def merge_speakers(self, source_speaker_id: int, target_speaker_id: int) -> None:
-        """Merge source speaker into target speaker.
+        """Move the source speaker's segments to the target and delete the source.
 
-        All segments referencing source will point to target, then source is deleted.
+        Both must belong to the shown transcript of one recording. The moved segments are marked edited, so
+        running the recording again asks for confirmation first (#23666).
         """
-        # Verify both speakers exist and belong to the same recording
-        src_cur = await self._db().execute("SELECT recording_id FROM speakers WHERE id=?", (source_speaker_id,))
-        src_row = await src_cur.fetchone()
-        if not src_row:
-            raise KeyError(f"no speaker with id={source_speaker_id}")
-
-        tgt_cur = await self._db().execute("SELECT recording_id FROM speakers WHERE id=?", (target_speaker_id,))
-        tgt_row = await tgt_cur.fetchone()
-        if not tgt_row:
-            raise KeyError(f"no speaker with id={target_speaker_id}")
-
-        if src_row[0] != tgt_row[0]:
-            raise ValueError("Cannot merge speakers from different recordings")
-
-        if source_speaker_id == target_speaker_id:
-            raise ValueError("Cannot merge a speaker into itself")
-
-        # Update all segments that reference source speaker to point to target speaker
-        await self._db().execute(
-            "UPDATE segments SET speaker_id=? WHERE speaker_id=?", (target_speaker_id, source_speaker_id)
-        )
-
-        # Delete the source speaker
-        await self._db().execute("DELETE FROM speakers WHERE id=?", (source_speaker_id,))
-        await self._db().commit()
+        async with self._write() as conn:
+            source = await _merge_side(conn, source_speaker_id)
+            target = await _merge_side(conn, target_speaker_id)
+            if source["recording_id"] != target["recording_id"]:
+                raise ValueError("Cannot merge speakers from different recordings")
+            if source_speaker_id == target_speaker_id:
+                raise ValueError("Cannot merge a speaker into itself")
+            if source["version"] != source["shown"] or target["version"] != target["shown"]:
+                raise StaleTranscript("a speaker belongs to a version that is not shown")
+            await conn.execute(
+                "UPDATE segments SET speaker_id=?, is_edited=1 WHERE speaker_id=?",
+                (target_speaker_id, source_speaker_id),
+            )
+            await conn.execute("DELETE FROM speakers WHERE id=?", (source_speaker_id,))

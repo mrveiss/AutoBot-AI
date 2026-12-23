@@ -2,20 +2,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Running a recording again keeps the earlier transcript and starts one job (#23666)."""
+"""Running a recording again keeps the earlier transcript and starts one job (#23666); upgrading the store."""
 
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import aiosqlite
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
 
 from transcriber.database import Database
+from transcriber.db_schema import MIGRATIONS
 from transcriber.deps import authenticate, get_transcriber_db_from_request
 from transcriber.draft import Draft, DraftSegment, SeparationResult, store_draft
+from transcriber.orchestrator import TranscriberOrchestrator
 from transcriber.routes.runs import router
 
 
@@ -117,3 +120,83 @@ async def test_another_user_cannot_rerun_or_restore(setup):
     assert (await setup.client.post(_url(setup), json={})).status_code == 404
     assert (await setup.client.get(_url(setup, "versions"))).status_code == 404
     assert (await setup.client.post(_url(setup, "versions/1/restore"))).status_code == 404
+
+
+async def _version_two_store(path, *, extra: str = "") -> None:
+    """A store as the released schema left it, holding one recording, optionally partly upgraded."""
+    async with aiosqlite.connect(path) as conn:
+        await conn.executescript(MIGRATIONS[0][1] + MIGRATIONS[1][1] + extra)
+        await conn.executescript(
+            "CREATE TABLE _schema_migrations (version INTEGER PRIMARY KEY, applied_at TIMESTAMP);"
+            "INSERT INTO _schema_migrations (version) VALUES (1), (2);"
+            "INSERT INTO projects (name, user_id) VALUES ('P', 'u1');"
+            "INSERT INTO recordings (project_id, filename, filepath, user_id) VALUES (1, 'a.mp4', '/tmp/a', 'u1');"
+            "INSERT INTO segments (recording_id, start_time, end_time, text) VALUES (1, 0, 1, 'kept');"
+        )
+        await conn.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("partly", ["", "ALTER TABLE recordings ADD COLUMN separation_status TEXT;"])
+async def test_an_old_store_with_rows_is_upgraded_even_after_an_interrupted_attempt(tmp_path, partly):
+    await _version_two_store(tmp_path / "old.db", extra=partly)
+    db = Database(str(tmp_path / "old.db"))
+    await db.connect()
+    recording = await db.get_recording(1)
+    assert recording["has_video"] == 1 and recording["separation_reason"] is None
+    assert [s["text"] for s in await db.list_segments(1)] == ["kept"]
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_two_connections_upgrading_at_once_both_succeed(tmp_path):
+    await _version_two_store(tmp_path / "old.db")
+    both = [Database(str(tmp_path / "old.db")) for _ in range(2)]
+    await asyncio.gather(*(db.connect() for db in both))
+    cur = await both[0]._db().execute("SELECT COUNT(*), MAX(version) FROM _schema_migrations")
+    assert tuple(await cur.fetchone()) == (len(MIGRATIONS), len(MIGRATIONS))
+    for db in both:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_an_abandoned_run_that_finishes_before_the_new_worker_claims_is_not_shown(setup):
+    await setup.db.update_recording_status(setup.rid, "pending")
+    old_run = await setup.db.claim_run(setup.rid, 0.0)
+    with patch("tasks.transcriber_tasks.transcribe_recording", MagicMock()):
+        assert (await setup.client.post(_url(setup), json={})).status_code == 202
+    done = {"language": None, "speaker_count": 1, "process_seconds": 1.0, "engine": None}
+    assert not await setup.db.publish_run(setup.rid, old_run, 9, done)
+    assert (await setup.db.get_recording(setup.rid))["status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_each_version_shows_the_metadata_of_the_run_that_made_it(setup):
+    await setup.db.keep_current_version(setup.rid)
+    with patch("tasks.transcriber_tasks.transcribe_recording", MagicMock()):
+        await setup.client.post(_url(setup), json={})
+    run_id = await setup.db.claim_run(setup.rid, 1.0)
+    draft = Draft([DraftSegment("SPEAKER_00", 0.0, 1.0, "second")], SeparationResult("ran"))
+    version, speakers = await store_draft(setup.db, setup.rid, draft, "en")
+    done = {"language": "en", "speaker_count": speakers, "process_seconds": 1.0, "engine": "e"}
+    assert await setup.db.publish_run(setup.rid, run_id, version, {**done, "speech_model": "larger"})
+    assert (await setup.db.get_recording(setup.rid))["speech_model"] == "larger"
+    await setup.client.post(_url(setup, "versions/1/restore"))
+    restored = await setup.db.get_recording(setup.rid)
+    assert restored["speech_model"] is None and restored["language_detected"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path_ok,error,stage", [(False, ValueError, "ValueError"), (True, asyncio.CancelledError, "Cancelled")]
+)
+async def test_a_run_that_is_refused_or_cancelled_is_recorded_as_failed(setup, path_ok, error, stage):
+    await setup.db.update_recording_status(setup.rid, "pending")
+    check = MagicMock(side_effect=None if path_ok else ValueError("outside the store"))
+    orchestrator = TranscriberOrchestrator(db=setup.db)
+    with patch("transcriber.orchestrator._validate_file_path", check):
+        with patch.object(orchestrator, "_extract_audio", side_effect=asyncio.CancelledError):
+            with pytest.raises(error):
+                await orchestrator.process_recording(setup.rid)
+    recording = await setup.db.get_recording(setup.rid)
+    assert recording["status"] == "error" and recording["failure_stage"] == stage

@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Reassign, split and join segments (#23667)."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +14,7 @@ from httpx import ASGITransport, AsyncClient
 
 from transcriber.corrections import split_segment
 from transcriber.database import Database
+from transcriber.db_schema import StaleTranscript
 from transcriber.deps import authenticate, get_transcriber_db_from_request
 from transcriber.export.segments import build_segment_list
 from transcriber.export.srt_export import segments_to_srt
@@ -111,3 +113,40 @@ async def test_every_correction_route_refuses_another_user(ctx):
         ctx.client.post("/api/transcriber/segments/join", json={"segment_ids": [first, second]}),
     ]
     assert [(await call).status_code for call in calls] == [403, 403, 403]
+
+
+@pytest.mark.asyncio
+async def test_two_splits_of_one_row_apply_once(ctx):
+    row = await ctx.db.get_segment(ctx.segments[0])
+    first, second = split_segment(row, 4)
+    results = await asyncio.gather(
+        ctx.db.apply_split(row, first, second), ctx.db.apply_split(row, first, second), return_exceptions=True
+    )
+    assert sum(isinstance(r, StaleTranscript) for r in results) == 1
+    assert len(await ctx.db.list_segments(ctx.rid)) == 4
+
+
+@pytest.mark.asyncio
+async def test_a_join_made_from_text_that_has_since_changed_is_refused(ctx):
+    keep, merged = [await ctx.db.get_segment(i) for i in ctx.segments[1:]]
+    await ctx.db.update_segment_text(merged["id"], "typed meanwhile")
+    with pytest.raises(StaleTranscript):
+        await ctx.db.apply_join(keep, merged, {**keep, "text": "four five", "original_text": "four five"})
+    assert [s["text"] for s in await ctx.db.list_segments(ctx.rid)][1:] == ["four", "typed meanwhile"]
+
+
+@pytest.mark.asyncio
+async def test_a_merge_needs_the_shown_version_and_counts_as_a_correction(ctx):
+    speakers = await ctx.db.list_speakers(ctx.rid)
+    earlier = await ctx.db.create_speaker(ctx.rid, "SPEAKER_09", "SPEAKER_09", None, version=7)
+    with pytest.raises(StaleTranscript):
+        await ctx.db.merge_speakers(earlier, speakers[0]["id"])
+    await ctx.db.merge_speakers(speakers[1]["id"], speakers[0]["id"])
+    assert (await ctx.db.corrections(ctx.rid))["edited_segments"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_row_cannot_be_corrected_while_the_recording_is_being_run_again(ctx):
+    await ctx.db.update_recording_status(ctx.rid, "processing")
+    refused = await ctx.client.patch(_seg(ctx.segments[0], "speaker"), json={"speaker_id": ctx.ben})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "already_running"

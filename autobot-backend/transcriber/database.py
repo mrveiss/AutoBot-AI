@@ -13,7 +13,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.sqlite_connection import apply_sqlite_pragmas_async
 from transcriber.db_people import PeopleStore, SpeakerStore
 from transcriber.db_runs import AnalysisStore, RunStore
-from transcriber.db_schema import MIGRATIONS
+from transcriber.db_schema import MIGRATIONS, apply_migration, write_transaction
 from transcriber.db_segments import SegmentStore
 from transcriber.store_startup import hold_store_shared
 from transcriber.upload_security import transcriber_data_dir, transcriber_db_path
@@ -44,6 +44,10 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
         if self._conn is None:
             raise RuntimeError("Database.connect() has not been called")
         return self._conn
+
+    def _write(self):
+        """A transaction on a connection of its own; see :func:`transcriber.db_schema.write_transaction`."""
+        return write_transaction(self._path)
 
     async def connect(self) -> None:
         if self._conn is not None:
@@ -79,12 +83,8 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
         row = await cur.fetchone()
         current: int = row[0]
         for version, sql in MIGRATIONS:
-            if version <= current:
-                continue
-            await self._db().executescript(sql)
-            await self._db().execute("INSERT INTO _schema_migrations (version) VALUES (?)", (version,))
-            await self._db().commit()
-            logger.info("Transcriber DB: applied migration %d", version)
+            if version > current and await apply_migration(self._path, version, sql):
+                logger.info("Transcriber DB: applied migration %d", version)
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -264,8 +264,9 @@ async def get_transcriber_db() -> Database:
     if _db_instance is None:
         async with _db_lock:
             if _db_instance is None:  # re-check: another caller may have built it
+                # The hold comes first: resolving the path reads the store a backend may be swapping (#23526).
+                await asyncio.to_thread(hold_store_shared, transcriber_data_dir())
                 db_path = str(transcriber_db_path())  # the backend's file too; its directory is made there (#23454)
-                await asyncio.to_thread(hold_store_shared, transcriber_data_dir())  # visible to a backend swap (#23526)
                 db = Database(db_path)
                 await db.connect()  # publish the singleton only once setup succeeded
                 _db_instance = db

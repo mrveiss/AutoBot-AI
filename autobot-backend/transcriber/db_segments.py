@@ -9,6 +9,7 @@ import json
 import aiosqlite
 
 from transcriber.db_runs import CURRENT_VERSION
+from transcriber.db_schema import StaleTranscript
 
 
 def _values(fields: dict) -> tuple:
@@ -21,6 +22,20 @@ def _segment(row: aiosqlite.Row) -> dict:
     segment = dict(row)
     segment["words"] = json.loads(segment["words"]) if segment.get("words") else None
     return segment
+
+
+_UNCHANGED = ("speaker_id", "start_time", "end_time", "text", "version")
+
+
+async def _require_unchanged(conn: aiosqlite.Connection, expected: dict) -> None:
+    cur = await conn.execute(
+        "SELECT s.*, r.transcript_version AS shown FROM segments s JOIN recordings r ON r.id=s.recording_id "
+        "WHERE s.id=?",
+        (expected["id"],),
+    )
+    row = await cur.fetchone()
+    if row is None or row["version"] != row["shown"] or any(row[k] != expected[k] for k in _UNCHANGED):
+        raise StaleTranscript("the segment changed or is not in the shown transcript")
 
 
 class SegmentStore:
@@ -85,31 +100,42 @@ class SegmentStore:
         await self._db().execute("UPDATE segments SET speaker_id=?, is_edited=1 WHERE id=?", (speaker_id, segment_id))
         await self._db().commit()
 
-    async def apply_split(self, segment_id: int, first: dict, second: dict) -> int:
-        """Shorten *segment_id* to *first* (its notes stay) and add *second* after it."""
-        cur = await self._db().execute(
-            "INSERT INTO segments (recording_id, speaker_id, start_time, end_time, text, original_text, "
-            "is_edited, is_overlap, words, version) SELECT recording_id, speaker_id, ?, ?, ?, ?, 1, is_overlap, "
-            "?, version FROM segments WHERE id=?",
-            (*_values(second), segment_id),
-        )
-        await self._db().execute(
-            "UPDATE segments SET start_time=?, end_time=?, text=?, original_text=?, words=?, is_edited=1 WHERE id=?",
-            (*_values(first), segment_id),
-        )
-        await self._db().commit()
+    async def apply_split(self, segment: dict, first: dict, second: dict) -> int:
+        """Shorten *segment* to *first* (its notes stay) and add *second* after it.
+
+        Raises :class:`StaleTranscript` when the row is no longer the one *first* and *second* were cut from.
+        """
+        segment_id = segment["id"]
+        async with self._write() as conn:
+            await _require_unchanged(conn, segment)
+            cur = await conn.execute(
+                "INSERT INTO segments (recording_id, speaker_id, start_time, end_time, text, original_text, "
+                "is_edited, is_overlap, words, version) SELECT recording_id, speaker_id, ?, ?, ?, ?, 1, "
+                "is_overlap, ?, version FROM segments WHERE id=?",
+                (*_values(second), segment_id),
+            )
+            await conn.execute(
+                "UPDATE segments SET start_time=?, end_time=?, text=?, original_text=?, words=?, is_edited=1 "
+                "WHERE id=?",
+                (*_values(first), segment_id),
+            )
         return cur.lastrowid
 
-    async def apply_join(self, keep_id: int, merged_id: int, joined: dict) -> None:
-        """Write *joined* over *keep_id*, move the other segment's notes to it, then drop the merged row."""
-        await self._db().execute(
-            "UPDATE segments SET start_time=?, end_time=?, text=?, original_text=?, words=?, is_overlap=?, "
-            "is_edited=1 WHERE id=?",
-            (*_values(joined), int(joined["is_overlap"]), keep_id),
-        )
-        await self._db().execute("UPDATE notes SET segment_id=? WHERE segment_id=?", (keep_id, merged_id))
-        await self._db().execute("DELETE FROM segments WHERE id=?", (merged_id,))
-        await self._db().commit()
+    async def apply_join(self, keep: dict, merged: dict, joined: dict) -> None:
+        """Write *joined* over *keep*, move the other segment's notes to it, then drop the merged row.
+
+        Raises :class:`StaleTranscript` when either row changed since *joined* was made from them.
+        """
+        async with self._write() as conn:
+            await _require_unchanged(conn, keep)
+            await _require_unchanged(conn, merged)
+            await conn.execute(
+                "UPDATE segments SET start_time=?, end_time=?, text=?, original_text=?, words=?, is_overlap=?, "
+                "is_edited=1 WHERE id=?",
+                (*_values(joined), int(joined["is_overlap"]), keep["id"]),
+            )
+            await conn.execute("UPDATE notes SET segment_id=? WHERE segment_id=?", (keep["id"], merged["id"]))
+            await conn.execute("DELETE FROM segments WHERE id=?", (merged["id"],))
 
     # ── Notes ─────────────────────────────────────────────────────────────────
 

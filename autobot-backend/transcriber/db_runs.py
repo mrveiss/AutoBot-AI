@@ -25,6 +25,35 @@ _CORRECTION_COUNTS = (
 )
 
 
+_DONE_FIELDS = (
+    "language",
+    "speaker_count",
+    "process_seconds",
+    "engine",
+    "separation_status",
+    "separation_reason",
+    "failed_turns",
+    "noise_turns",
+    "speech_model",
+    "speech_model_revision",
+    "speech_model_note",
+)
+_PUBLISH_SQL = """UPDATE recordings SET status='complete', transcript_version=?, language_detected=?,
+    speaker_count=?, process_seconds=?, engine_used=?, separation_status=?, separation_reason=?,
+    failed_turns=COALESCE(?, 0), noise_turns=COALESCE(?, 0), speech_model=?, speech_model_revision=?,
+    speech_model_note=?, failure_stage=NULL, failure_reason=NULL WHERE id=? AND run_id=?"""
+_RESTORE_SQL = """UPDATE recordings SET transcript_version=?, status='complete', failure_stage=NULL,
+    failure_reason=NULL,
+    speaker_count=(SELECT COUNT(*) FROM speakers WHERE recording_id=? AND version=?),
+    (engine_used, language_detected, separation_status, separation_reason, failed_turns, noise_turns,
+     speech_model, speech_model_revision, speech_model_note) =
+    (SELECT engine_used, language_detected, separation_status, separation_reason, failed_turns, noise_turns,
+     speech_model, speech_model_revision, speech_model_note FROM transcript_versions
+     WHERE recording_id=? AND version=?)
+    WHERE id=? AND status IN ('complete','error') AND EXISTS
+    (SELECT 1 FROM transcript_versions WHERE recording_id=? AND version=?)"""
+
+
 class RunStore:
     """Mixin of :class:`transcriber.database.Database`, which owns the connection."""
 
@@ -48,7 +77,7 @@ class RunStore:
     ) -> bool:
         """Claim a finished, failed or abandoned recording for a new run; False if one is under way."""
         return await self._change(
-            """UPDATE recordings SET status='pending', run_requested_at=?, heartbeat_at=NULL,
+            """UPDATE recordings SET status='pending', run_id=run_id+1, run_requested_at=?, heartbeat_at=NULL,
                    failure_stage=NULL, failure_reason=NULL, expected_speakers=?, requested_language=?
                WHERE id=? AND (status IN ('complete','error')
                    OR (status='pending' AND (run_requested_at IS NULL OR run_requested_at<?))
@@ -82,31 +111,22 @@ class RunStore:
         return (used or 0) + 1
 
     async def keep_current_version(self, recording_id: int) -> None:
-        """List the current transcript as a version, so it can be returned to."""
+        """List the current transcript as a version, with the metadata of the run that made it."""
         await self._db().execute(
-            "INSERT OR IGNORE INTO transcript_versions (recording_id, version, engine_used) "
-            "SELECT id, transcript_version, engine_used FROM recordings WHERE id=? AND EXISTS "
+            "INSERT OR IGNORE INTO transcript_versions (recording_id, version, engine_used, language_detected, "
+            "separation_status, separation_reason, failed_turns, noise_turns, speech_model, "
+            "speech_model_revision, speech_model_note) SELECT id, transcript_version, engine_used, "
+            "language_detected, separation_status, separation_reason, failed_turns, noise_turns, speech_model, "
+            "speech_model_revision, speech_model_note FROM recordings WHERE id=? AND EXISTS "
             "(SELECT 1 FROM segments s WHERE s.recording_id=recordings.id AND s.version=transcript_version)",
             (recording_id,),
         )
         await self._db().commit()
 
     async def publish_run(self, recording_id: int, run_id: int, version: int, done: dict) -> bool:
-        """Show *version* and mark the run complete, unless a later run has taken the recording."""
-        published = await self._change(
-            """UPDATE recordings SET status='complete', transcript_version=?, language_detected=?,
-                   speaker_count=?, process_seconds=?, engine_used=?, failure_stage=NULL, failure_reason=NULL
-               WHERE id=? AND run_id=?""",
-            (
-                version,
-                done["language"],
-                done["speaker_count"],
-                done["process_seconds"],
-                done["engine"],
-                recording_id,
-                run_id,
-            ),
-        )
+        """Show *version*, with its metadata, unless a later run has taken the recording."""
+        values = tuple(done.get(name) for name in _DONE_FIELDS)
+        published = await self._change(_PUBLISH_SQL, (version, *values, recording_id, run_id))
         if published:
             await self.keep_current_version(recording_id)
         return published
@@ -131,13 +151,8 @@ class RunStore:
 
     async def restore_version(self, recording_id: int, version: int) -> bool:
         """Show an earlier version again; False if unknown or a run is under way."""
-        return await self._change(
-            "UPDATE recordings SET transcript_version=?, status='complete', failure_stage=NULL, "
-            "failure_reason=NULL, speaker_count=(SELECT COUNT(*) FROM speakers WHERE recording_id=? AND version=?) "
-            "WHERE id=? AND status IN ('complete','error') AND EXISTS "
-            "(SELECT 1 FROM transcript_versions WHERE recording_id=? AND version=?)",
-            (version, recording_id, version, recording_id, recording_id, version),
-        )
+        pair = (recording_id, version)
+        return await self._change(_RESTORE_SQL, (version, *pair, *pair, recording_id, *pair))
 
     async def corrections(self, recording_id: int) -> dict[str, int]:
         """What the user has added to the current transcript by hand."""

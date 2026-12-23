@@ -4,6 +4,8 @@
 # Author: mrveiss
 """Project speakers and the links to them (#23669)."""
 
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from transcriber.database import Database
@@ -108,7 +110,8 @@ async def speaker_suggestions(
 ):
     await _require_recording_owner(recording_id, request, db)
     recording = await db.get_recording(recording_id)
-    found = suggest(
+    found = await asyncio.to_thread(  # CPU-bound over every segment: off the event loop
+        suggest,
         await db.list_segments(recording_id),
         await db.list_project_speakers(recording["project_id"]),
         await db.list_speakers(recording_id),

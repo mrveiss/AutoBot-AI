@@ -94,7 +94,6 @@ class TranscriberOrchestrator:
         refusal = f"Recording {recording_id} is not pending (current: {recording['status']})"
         if recording["status"] != RecordingStatus.PENDING.value:
             raise ValueError(refusal)
-        _validate_file_path(recording["filepath"])
         run_id = await self.db.claim_run(recording_id, time.time())
         if run_id is None:  # another worker claimed it between the read and the claim
             raise ValueError(refusal)
@@ -112,23 +111,12 @@ class TranscriberOrchestrator:
     async def _run(self, recording: dict, run_id: int) -> dict:
         recording_id, start_ts, wav_path = recording["id"], time.monotonic(), None
         try:
+            _validate_file_path(recording["filepath"])  # after the claim, so a refusal is recorded
             wav_path = await self._extract_audio(recording_id, recording["filepath"])
-            duration = await self.ffmpeg_service.get_audio_duration(wav_path)
-            await self.db.update_recording_duration(recording_id, duration)
-            logger.info("Recording %d: audio duration=%.2fs", recording_id, duration)
-            has_video = await self.ffmpeg_service.has_video_stream(recording["filepath"])
-            await self.db.update_recording_fields(recording_id, has_video=int(has_video is True))
-            routing, language = await self._language_for(recording, wav_path)
-            with tracking_models() as models:
-                draft = await self._build_draft(recording, wav_path, routing, language)
-            await self._publish(recording_id, run_id, draft, models, language, start_ts)
-            return {
-                "recording_id": recording_id,
-                "status": RecordingStatus.COMPLETE.value,
-                "segments_count": len(draft.segments),
-                "language": language,
-                "duration": duration,
-            }
+            return await self._process_audio(recording, run_id, wav_path, start_ts)
+        except asyncio.CancelledError:
+            await asyncio.shield(self._record_cancelled(recording_id, run_id, time.monotonic() - start_ts))
+            raise
         except Exception as exc:
             failure_stage = type(exc).__name__
             logger.error("Recording %d failed at %s", recording_id, failure_stage)
@@ -139,6 +127,28 @@ class TranscriberOrchestrator:
         finally:
             if wav_path:
                 Path(wav_path).unlink(missing_ok=True)
+
+    async def _process_audio(self, recording: dict, run_id: int, wav_path: str, start_ts: float) -> dict:
+        recording_id = recording["id"]
+        duration = await self.ffmpeg_service.get_audio_duration(wav_path)
+        await self.db.update_recording_duration(recording_id, duration)
+        logger.info("Recording %d: audio duration=%.2fs", recording_id, duration)
+        has_video = await self.ffmpeg_service.has_video_stream(recording["filepath"])
+        await self.db.update_recording_fields(recording_id, has_video=int(has_video is True))
+        routing, language = await self._language_for(recording, wav_path)
+        with tracking_models() as models:
+            draft = await self._build_draft(recording, wav_path, routing, language)
+        await self._publish(recording_id, run_id, draft, models, language, start_ts)
+        return {
+            "recording_id": recording_id,
+            "status": RecordingStatus.COMPLETE.value,
+            "segments_count": len(draft.segments),
+            "language": language,
+            "duration": duration,
+        }
+
+    async def _record_cancelled(self, recording_id: int, run_id: int, seconds: float) -> None:
+        await self.db.fail_run(recording_id, run_id, "Cancelled", "Processing was cancelled; run it again.", seconds)
 
     async def _language_for(self, recording: dict, wav_path: str) -> tuple[str, str | None]:
         """The language the user named for this run, else the one heard in the audio."""
@@ -159,9 +169,8 @@ class TranscriberOrchestrator:
             "speaker_count": speaker_count,
             "process_seconds": time.monotonic() - start_ts,
             "engine": draft.engine,
+            **_run_metadata(draft, models),
         }
-        await self._record_model(recording_id, models)
-        await self._record_outcome(recording_id, draft)
         if not await self.db.publish_run(recording_id, run_id, version, done):
             logger.warning("Recording %d: run %d was superseded; its result is not shown", recording_id, run_id)
             return
@@ -224,24 +233,19 @@ class TranscriberOrchestrator:
         separation = separation or await self._diarize(wav_path, expected)
         return draft_from_whole_file(transcribed.provider, transcribed.segments, separation)
 
-    async def _record_model(self, recording_id: int, models: list) -> None:
-        """Which local model and revision transcribed; cleared when another engine did (#23664)."""
-        choice = models[-1] if models else None
-        await self.db.update_recording_fields(
-            recording_id,
-            speech_model=choice.model_id if choice else None,
-            speech_model_revision=choice.revision if choice else None,
-            speech_model_note=choice.note if choice else None,
-        )
 
-    async def _record_outcome(self, recording_id: int, draft: Draft) -> None:
-        await self.db.update_recording_fields(
-            recording_id,
-            separation_status=draft.separation.status,
-            separation_reason=draft.separation.reason,
-            failed_turns=draft.failed_turns,
-            noise_turns=draft.noise_turns,
-        )
+def _run_metadata(draft: Draft, models: list) -> dict:
+    """What is stored with this run's version: separation outcome and the local model used (#23664)."""
+    choice = models[-1] if models else None
+    return {
+        "separation_status": draft.separation.status,
+        "separation_reason": draft.separation.reason,
+        "failed_turns": draft.failed_turns,
+        "noise_turns": draft.noise_turns,
+        "speech_model": choice.model_id if choice else None,
+        "speech_model_revision": choice.revision if choice else None,
+        "speech_model_note": choice.note if choice else None,
+    }
 
 
 def _failure_reason(exc: Exception) -> str:
