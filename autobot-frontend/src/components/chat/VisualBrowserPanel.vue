@@ -39,7 +39,7 @@ const props = defineProps<{ sessionId?: string | null }>()
 
 const loading = ref(false)
 const error = ref<string | null>(null)
-const { url, currentUrl, inputEvents, takeAddress, showPageUrl } = useAddressBar(BROWSER_DEFAULT_URL)
+const { url, currentUrl, inputEvents, takeAddress, startRequest, showPageUrl } = useAddressBar(BROWSER_DEFAULT_URL)
 const screenshot = ref<string | null>(null)
 const pageTitle = ref<string | null>(null)
 const isConnected = ref(false)
@@ -135,11 +135,12 @@ async function navStep(step: 'back' | 'forward' | 'reload', failure: string): Pr
   if (!isConnected.value) return
   loading.value = true
   error.value = null
+  const since = startRequest()
   try {
     const nav = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/${step}`, {
       session_id: props.sessionId || undefined
     })
-    if (nav.url) showPageUrl(nav.url as string, { reload: step === 'reload' })
+    if (nav.url) showPageUrl(nav.url as string, since, { reload: step === 'reload' })
     if (nav.title) pageTitle.value = nav.title as string
     if (nav.screenshot) screenshot.value = nav.screenshot as string
     applyViewport(nav)
@@ -157,6 +158,7 @@ const reload = () => navStep('reload', t('chat.visualBrowser.reloadFailed'))
 async function handleInteract(payload: { action: string; params: Record<string, unknown> }): Promise<void> {
   if (!isConnected.value || loading.value) return
   loading.value = true
+  const since = startRequest()
   try {
     const result = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/interact`, {
       action: payload.action,
@@ -164,7 +166,7 @@ async function handleInteract(payload: { action: string; params: Record<string, 
       session_id: props.sessionId || undefined,
     })
     if (result.screenshot) screenshot.value = result.screenshot as string
-    if (result.url) showPageUrl(result.url as string)
+    if (result.url) showPageUrl(result.url as string, since)
     if (result.title) pageTitle.value = result.title as string
     applyViewport(result)
   } catch (e) {
@@ -172,10 +174,6 @@ async function handleInteract(payload: { action: string; params: Record<string, 
   } finally {
     loading.value = false
   }
-}
-
-function handleKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Enter') navigate()
 }
 
 onMounted(() => {
@@ -225,7 +223,7 @@ onMounted(() => {
           <input
             v-model="url"
             v-on="inputEvents"
-            @keydown="handleKeydown"
+            @keydown.enter="navigate"
             type="text"
             class="url-input"
             :placeholder="$t('chat.visualBrowser.urlPlaceholder')"

@@ -9,15 +9,21 @@ import { createI18n } from 'vue-i18n'
 import en from '@/i18n/locales/en.json'
 import VisualBrowserPanel from '../VisualBrowserPanel.vue'
 
+// A test sets this to keep responses in flight until it releases them.
+const flight = vi.hoisted(() => ({ gate: null as Promise<void> | null }))
+
 // Plain functions: the shared setup resets vi.fn implementations between tests.
 vi.mock('@/utils/ApiClient', () => ({
   default: {
     get: async () => ({ status: 'connected' }),
-    post: async (path: string) => ({
-      url: path.endsWith('/interact') ? 'https://clicked.example/' : 'https://page.example/',
-      title: 'Page',
-      screenshot: 'shot'
-    })
+    post: async (path: string) => {
+      await flight.gate
+      return {
+        url: path.endsWith('/interact') ? 'https://clicked.example/' : 'https://page.example/',
+        title: 'Page',
+        screenshot: 'shot'
+      }
+    }
   }
 }))
 
@@ -53,9 +59,22 @@ async function render() {
     await wrapper.get('button.page-click').trigger('click')
     await flushPromises()
   }
+  // Starts a step, runs `during` while its response is still in flight, then lets it land.
+  const whileInFlight = async (button: string, during: () => Promise<unknown>) => {
+    let land = () => {}
+    flight.gate = new Promise<void>((resolve) => { land = resolve })
+    await wrapper.get(button).trigger('click')
+    await during()
+    land()
+    flight.gate = null
+    await flushPromises()
+    expect(wrapper.get('.page-title').text()).toBe('Page')
+  }
   return {
     input,
     clickPage,
+    whileInFlight,
+    forward: () => press(en.chat.visualBrowser.forward),
     walkAwayFrom,
     reload: () => press(en.chat.visualBrowser.reload),
     back: () => press(en.chat.visualBrowser.back)
@@ -105,6 +124,35 @@ describe('VisualBrowserPanel address bar', () => {
     await input.trigger('focus')
     await input.setValue('abc')
     await input.trigger('keydown', { key: 'Escape' })
+    expect(input.element.value).toBe('https://page.example/')
+  })
+
+  const steps = {
+    Back: `button[aria-label="${en.chat.visualBrowser.back}"]`,
+    Forward: `button[aria-label="${en.chat.visualBrowser.forward}"]`,
+    'a click on the page': 'button.page-click'
+  }
+
+  it.each(Object.entries(steps))('keeps an address typed while %s is in flight', async (_step, button) => {
+    const { input, reload, walkAwayFrom, whileInFlight } = await render()
+    await reload() // the page is only clickable once there is a screenshot
+    await whileInFlight(button, () => walkAwayFrom('typed-later.exa'))
+    expect(input.element.value).toBe('typed-later.exa')
+  })
+
+  it('keeps an address submitted while Back is in flight', async () => {
+    const { input, whileInFlight } = await render()
+    await whileInFlight(steps.Back, async () => {
+      await input.setValue('https://submitted.example/')
+      await input.trigger('keydown', { key: 'Enter' })
+    })
+    expect(input.element.value).toBe('https://submitted.example/')
+  })
+
+  it('shows where Forward went over an edit abandoned before the request', async () => {
+    const { input, walkAwayFrom, forward } = await render()
+    await walkAwayFrom('abc')
+    await forward()
     expect(input.element.value).toBe('https://page.example/')
   })
 })
