@@ -98,6 +98,7 @@ async function _registerTools(tools: RealtimeTool[]): Promise<void> {
   _sendDataChannelEvent({
     type: 'session.update',
     session: {
+      type: 'realtime',
       tools: tools.map((t) => ({
         type: 'function',
         name: t.name,
@@ -130,12 +131,23 @@ async function _fetchTools(): Promise<RealtimeTool[] | null> {
 
 // The call carries on without tools; the user is told why none can be used.
 async function _loadTools(): Promise<void> {
+  const channel = _dataChannel
   const tools = await _fetchTools()
+  if (channel !== _dataChannel) return // that call is over; the result is not the new one's
   if (tools) {
     await _registerTools(tools)
-  } else if (_dataChannel) {
+  } else {
     useToast().showToast(i18n.global.t('llc.orgChart.canvasToolsUnavailable'), 'warning')
   }
+}
+
+function _sendToolOutput(callId: string, output: unknown): void {
+  _sendDataChannelEvent({
+    type: 'conversation.item.create',
+    item: { type: 'function_call_output', call_id: callId, output: JSON.stringify(output) },
+  })
+  // Ask the model to generate a response after tool output, a failed one included
+  _sendDataChannelEvent({ type: 'response.create' })
 }
 
 async function _dispatchToolCall(call: OaiToolCall): Promise<void> {
@@ -159,32 +171,16 @@ async function _dispatchToolCall(call: OaiToolCall): Promise<void> {
 
     if (!res.ok) {
       logger.warn('Tool call %s failed: %s', call.call_id, res.status)
-      _sendDataChannelEvent({
-        type: 'conversation.item.create',
-        item: {
-          type: 'function_call_output',
-          call_id: call.call_id,
-          output: JSON.stringify({ error: `Backend returned ${res.status}` }),
-        },
-      })
+      _sendToolOutput(call.call_id, { error: `Backend returned ${res.status}` })
       return
     }
 
-    const result = await res.json() as unknown
-    _sendDataChannelEvent({
-      type: 'conversation.item.create',
-      item: {
-        type: 'function_call_output',
-        call_id: call.call_id,
-        output: JSON.stringify(result),
-      },
-    })
-    // Ask the model to generate a response after tool output
-    _sendDataChannelEvent({ type: 'response.create' })
+    _sendToolOutput(call.call_id, await res.json() as unknown)
     logger.debug('Tool call %s dispatched and result sent', call.call_id)
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') return
     logger.error('Tool call dispatch error:', e)
+    _sendToolOutput(call.call_id, { error: 'The tool call could not be made' })
   } finally {
     _pendingToolCalls.delete(call.call_id)
   }
@@ -261,6 +257,38 @@ function _handleDataChannelMessage(raw: string): void {
   }
 }
 
+// The existing voice error text for a handshake that was refused or lost (#23697).
+function _connectionFailedText(): string {
+  const status = i18n.global.t('chat.voice.disconnected')
+  return i18n.global.t('chat.voice.connectionLabel', { status })
+}
+
+// Why the mic could not be opened, in the voice UI's existing words.
+function _micFailedText(): string {
+  const mode = i18n.global.t('chat.voice.realtimeWebrtc')
+  if (canOpenMic()) return i18n.global.t('chat.voice.micRequired', { mode })
+  return i18n.global.t('chat.voice.micUnavailable', { mode, origin: window.location.origin })
+}
+
+// Offer and answer through the backend proxy: form fields out, the provider's SDP text back.
+async function _negotiate(peer: RTCPeerConnection): Promise<void> {
+  const offer = await peer.createOffer()
+  await peer.setLocalDescription(offer)
+
+  const form = new FormData()
+  form.append('sdp', offer.sdp ?? '')
+  form.append('session', '{}') // required by the route; the server decides the session configuration
+  const res = await fetchWithAuth(`${getApiBase()}/voice/realtime/session`, { method: 'POST', body: form })
+  if (!res.ok) {
+    throw new Error(`SDP proxy returned ${res.status}`)
+  }
+
+  // Issue #7421: capture session_id for telemetry
+  _sessionId = res.headers.get('X-Realtime-Session-Id')
+  await peer.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp: await res.text() }))
+  logger.debug('WebRTC Realtime connection established session_id=%s', _sessionId)
+}
+
 // ─── Main composable ─────────────────────────────────────
 
 export function useRealtimeVoice() {
@@ -268,7 +296,7 @@ export function useRealtimeVoice() {
    * Connect to OpenAI Realtime via backend SDP proxy.
    * 1. getUserMedia
    * 2. create RTCPeerConnection + oai-events data channel
-   * 3. createOffer → POST /api/voice/realtime/session → setRemoteDescription
+   * 3. createOffer → POST /api/voice/realtime/session (form) → setRemoteDescription (SDP text)
    * 4. register tool list via session.update
    */
   async function connect(): Promise<void> {
@@ -279,6 +307,7 @@ export function useRealtimeVoice() {
 
     connectionState.value = 'connecting'
     errorMessage.value = ''
+    let peer: RTCPeerConnection | null = null
 
     try {
       // Step 1: mic
@@ -289,6 +318,7 @@ export function useRealtimeVoice() {
 
       // Step 2: peer + data channel
       _peerConnection = new RTCPeerConnection()
+      peer = _peerConnection
 
       _localStream.getTracks().forEach((track) => {
         _peerConnection!.addTrack(track, _localStream!)
@@ -307,43 +337,24 @@ export function useRealtimeVoice() {
         logger.debug('PeerConnection state:', s)
         if (s === 'connected') {
           connectionState.value = 'connected'
-        } else if (s === 'failed' || s === 'closed') {
-          connectionState.value = s === 'failed' ? 'failed' : 'disconnected'
-          if (s === 'failed') {
-            errorMessage.value = 'WebRTC connection failed.'
-          }
+        } else if (s === 'failed') {
+          errorMessage.value = _connectionFailedText()
+          connectionState.value = 'failed'
+          _cleanup('error')
+        } else if (s === 'closed') {
+          connectionState.value = 'disconnected'
         }
       }
 
       // Step 3: SDP exchange
-      const offer = await _peerConnection.createOffer()
-      await _peerConnection.setLocalDescription(offer)
-
-      const sessionRes = await fetchWithAuth(`${getApiBase()}/voice/realtime/session`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sdp: offer.sdp }),
-      })
-
-      if (!sessionRes.ok) {
-        throw new Error(`SDP proxy returned ${sessionRes.status}`)
-      }
-
-      // Issue #7421: capture session_id for telemetry
-      _sessionId = sessionRes.headers.get('X-Realtime-Session-Id')
-
-      const sessionData = await sessionRes.json() as { sdp: string }
-      await _peerConnection.setRemoteDescription(
-        new RTCSessionDescription({ type: 'answer', sdp: sessionData.sdp }),
-      )
-
-      logger.debug('WebRTC Realtime connection established session_id=%s', _sessionId)
+      await _negotiate(peer)
     } catch (e) {
+      if (peer !== _peerConnection) return // disconnected while connecting; nothing to report
       const err = e instanceof Error ? e : new Error(String(e))
       logger.error('Realtime connect failed:', err)
-      errorMessage.value = err.message || 'Realtime connection failed.'
+      errorMessage.value = _localStream ? _connectionFailedText() : _micFailedText()
       connectionState.value = 'failed'
-      _cleanup()
+      _cleanup('error')
     }
   }
 

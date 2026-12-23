@@ -20,7 +20,7 @@ import asyncio
 import uuid
 from typing import Annotated, Any, Optional
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -50,6 +50,10 @@ router = APIRouter(dependencies=[Depends(get_current_user)])
 
 #: Largest page ``GET /sessions`` serves.
 _MAX_SESSION_LIST_LIMIT = 100
+
+#: What the client is told when a negotiation fails, by status; the provider's own words are only logged.
+_NEGOTIATION_FAILURES = {503: "Voice service is not available"}
+_NEGOTIATION_FAILED = "Could not reach the voice service"
 
 
 # ── Telemetry endpoint models (Issue #7421) ───────────────────────────────────
@@ -117,10 +121,8 @@ async def _negotiate(provider: Any, offer: str, session_config: str, session_id:
         return await provider.negotiate(offer=offer, session_config=session_config, session_id=session_id)
     except RealtimeProviderError as exc:
         logger.warning("Realtime provider %r negotiation failed: %s", provider.provider_id, exc)
-        raise HTTPException(
-            status_code=exc.status,
-            detail={"success": False, "message": str(exc)},
-        )
+        message = _NEGOTIATION_FAILURES.get(exc.status, _NEGOTIATION_FAILED)
+        raise HTTPException(status_code=exc.status, detail={"success": False, "message": message})
     except Exception as exc:
         logger.error("Unexpected error negotiating realtime session: %s", exc)
         raise HTTPException(
@@ -140,7 +142,8 @@ async def create_realtime_session(
 
     Accepts multipart form fields:
       - sdp (text/plain): WebRTC SDP offer from the browser
-      - session (application/json): session configuration JSON
+      - session (application/json): required; a provider decides which of it to honour
+        (OpenAI: none, the server builds the session configuration)
 
     Returns the provider's negotiation answer. For WebRTC providers this is the
     SDP answer with Content-Type: application/sdp. Provider errors map to 503
@@ -262,14 +265,12 @@ async def _own_session_id(session_id: str | None, user_id: str | None) -> str | 
 
 
 @router.post("/tools/call")
-async def call_realtime_tool(
-    body: ToolCallRequest, request: Request, current_user: dict = Depends(get_current_user)
-) -> dict:
+async def call_realtime_tool(body: ToolCallRequest, current_user: dict = Depends(get_current_user)) -> dict:
     """The one handler for ``POST /api/voice/realtime/tools/call`` (#7343, #18721).
 
     Only a tool in the caller's active voice bundle may run (403 otherwise), and the call carries the
-    authenticated session, user and company, never the model's (#18430). ``X-Session-Id`` stands in when the
-    body names no session.
+    authenticated session, user and company, never the model's (#18430). The session is the body's
+    ``session_id`` only: the ``X-Session-ID`` header is a login credential and is never read here.
     """
     from services.realtime_mcp_bridge import get_realtime_bridge
 
@@ -279,7 +280,7 @@ async def call_realtime_tool(
     allowed = {t.name for t in await bridge.list_realtime_tools(user_id=user_id, role=role)}
     if body.name not in allowed:
         raise HTTPException(status_code=403, detail="Tool not permitted in active voice bundle")
-    session_id = await _own_session_id(body.session_id or request.headers.get("X-Session-Id"), user_id)
+    session_id = await _own_session_id(body.session_id, user_id)
     result = await bridge.call_tool(
         name=body.name,
         arguments=body.arguments,

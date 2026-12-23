@@ -15,6 +15,7 @@ Covers:
 from __future__ import annotations
 
 import inspect
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -408,11 +409,11 @@ class TestToolCallIsTheOneScopedHandler:
         bridge.call_tool = AsyncMock(return_value=MagicMock(content="ok", is_error=False))
         return bridge
 
-    def _post(self, client: TestClient, bridge: MagicMock, headers: dict | None = None):
+    def _post(self, client: TestClient, bridge: MagicMock, headers: dict | None = None, **extra):
         with patch("services.realtime_mcp_bridge.get_realtime_bridge", AsyncMock(return_value=bridge)):
             return client.post(
                 "/api/voice/realtime/tools/call",
-                json={"call_id": "c1", "name": "crm", "arguments": {"a": 1}},
+                json={"call_id": "c1", "name": "crm", "arguments": {"a": 1}, **extra},
                 headers=headers or {},
             )
 
@@ -421,26 +422,21 @@ class TestToolCallIsTheOneScopedHandler:
         assert self._post(client, bridge).status_code == 403
         bridge.call_tool.assert_not_called()
 
-    def test_a_permitted_call_carries_the_authenticated_scope_and_the_session_header(self, client: TestClient):
+    def test_a_permitted_call_carries_the_authenticated_scope_and_the_session_id(self, client: TestClient):
         bridge = self._bridge(["crm"])
-        response = self._post(client, bridge, {"X-Session-Id": "sess-1"})
+        response = self._post(client, bridge, session_id="sess-1")
         assert response.json() == {"call_id": "c1", "content": "ok", "is_error": False}
         kwargs = bridge.call_tool.call_args.kwargs
         assert (kwargs["session_id"], kwargs["user_id"]) == ("sess-1", "test-user")
         assert kwargs["company_id"] == "test-org"
         bridge.list_realtime_tools.assert_awaited_once_with(user_id="test-user", role="user")
 
-    def test_the_session_id_in_the_body_reaches_the_bridge_and_wins_over_the_header(self, client: TestClient):
-        """The ``session_id`` -> ``realtime_mcp_bridge`` capability the shadowed handler had (#17851)."""
+    def test_the_login_session_header_is_never_taken_as_the_realtime_session_id(self, client: TestClient):
+        """``X-Session-ID`` is the login credential ``auth_middleware`` reads; it must not reach bridge or audit."""
         bridge = self._bridge(["crm"])
-        with patch("services.realtime_mcp_bridge.get_realtime_bridge", AsyncMock(return_value=bridge)):
-            response = client.post(
-                "/api/voice/realtime/tools/call",
-                json={"call_id": "c1", "name": "crm", "arguments": {}, "session_id": "body-sess"},
-                headers={"X-Session-Id": "header-sess"},
-            )
-        assert response.status_code == 200
-        assert bridge.call_tool.call_args.kwargs["session_id"] == "body-sess"
+        assert self._post(client, bridge, {"X-Session-ID": "login-token"}).status_code == 200
+        assert bridge.call_tool.call_args.kwargs["session_id"] is None
+        assert "login-token" not in repr(bridge.call_tool.call_args)
 
     def test_the_handler_itself_declares_get_current_user_so_an_anonymous_caller_is_refused(self):
         """The handler's own parameters (not only the router) carry the auth dependency (#17851).
@@ -468,7 +464,7 @@ class TestTelemetryWriteFailureDegrades:
         from services.voice_realtime_telemetry import CapBreachError, DisconnectReason
 
         t = MagicMock()
-        t.get_session = AsyncMock(return_value=None)  # no record: the write is allowed (#23695)
+        t.get_session_strict = AsyncMock(return_value=None)  # no record: the write is allowed (#23695)
         t.record_response_done = AsyncMock(side_effect=write_error)
         t.session_end = AsyncMock(side_effect=write_error)
         exc = CapBreachError(DisconnectReason.COST_CAP, "session ended: cost limit reached") if breach else None
@@ -503,3 +499,50 @@ class TestTelemetryWriteFailureDegrades:
         assert response.status_code == 200 and response.json()["session_id"] == "s1"
         t.session_end.assert_awaited_once()
         assert "session_id=s1" in caplog.text
+
+
+class TestHandshakeFormat:
+    """#23697 -- the request the browser builds, the answer it reads, and who decides the session configuration."""
+
+    _BROWSER_SESSION = '{"model": "browser-choice", "tools": [{"name": "x"}], "max_output_tokens": 999999}'
+
+    @staticmethod
+    def _negotiate(client: TestClient, **request):
+        upstream = _patch_http_client(_mock_upstream(201, _SDP_ANSWER))
+        key = patch("voice_processing.realtime.openai_provider.OpenAIRealtimeProvider._api_key", return_value="sk-test")
+        with key, upstream as tracked:
+            return client.post("/api/voice/realtime/session", **request), tracked
+
+    def test_the_client_form_gets_the_providers_sdp_text_back(self, client: TestClient):
+        response, _ = self._negotiate(client, files=_form(session="{}"))
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("application/sdp")
+        assert response.text == _SDP_ANSWER.decode()
+
+    def test_a_json_body_is_refused(self, client: TestClient):
+        response, tracked = self._negotiate(client, json={"sdp": _SDP_OFFER})
+        assert response.status_code == 422
+        tracked.assert_not_called()
+
+    def test_the_server_alone_builds_the_upstream_session(self, client: TestClient):
+        from autobot_shared.ssot_config import get_config
+
+        _, tracked = self._negotiate(client, files=_form(session=self._BROWSER_SESSION))
+        (method, url), kwargs = tracked.call_args.args, tracked.call_args.kwargs
+        fields = {options["name"]: value for options, _headers, value in kwargs["data"]._fields}
+        assert method == "POST"
+        assert url == get_config().llm.openai_endpoint.rstrip("/") + "/realtime/calls"
+        assert set(fields) == {"sdp", "session"} and "OpenAI-Beta" not in kwargs["headers"]
+        sent = json.loads(fields["session"])
+        assert set(sent) == {"type", "model"} and sent["type"] == "realtime"
+        assert sent["model"] != "browser-choice"
+
+    @pytest.mark.parametrize(
+        "status,message", [(401, "Could not reach the voice service"), (500, "Could not reach the voice service")]
+    )
+    def test_a_refused_handshake_does_not_echo_the_providers_words(self, client: TestClient, status, message):
+        upstream = _patch_http_client(_mock_upstream(status, b"provider detail"))
+        key = patch("voice_processing.realtime.openai_provider.OpenAIRealtimeProvider._api_key", return_value="sk-test")
+        with key, upstream:
+            response = client.post("/api/voice/realtime/session", files=_form())
+        assert response.json()["detail"]["message"] == message

@@ -6,14 +6,17 @@
 OpenAI Realtime provider (Issue #9025) — first concrete RealtimeVoiceProvider.
 
 Wraps the existing SDP-proxy upstream call (originally inline in
-``api.realtime_session``, GH#7342) behind the provider abstraction. Behaviour is
-byte-identical to the previous inline implementation: it forwards the browser's
-SDP offer as multipart to OpenAI's Realtime API with the server-side
-OPENAI_API_KEY injected and returns the SDP answer. The key never reaches the
-browser.
+``api.realtime_session``, GH#7342) behind the provider abstraction. It sends the
+browser's SDP offer and a server-built session configuration as multipart to
+OpenAI's Realtime API with the server-side OPENAI_API_KEY injected and returns
+the SDP answer (#23697). The key never reaches the browser.
+
+Format: the provider's "Realtime API with WebRTC" guide, unified interface.
 """
 
 from __future__ import annotations
+
+import json
 
 import aiohttp
 
@@ -29,8 +32,7 @@ from voice_processing.realtime.base import (
 
 logger = get_logger(__name__)
 
-_OPENAI_REALTIME_URL = "https://api.openai.com/v1/realtime/sessions"
-_OPENAI_BETA_HEADER = "realtime=v1"
+_OPENAI_REALTIME_PATH = "/realtime/calls"  # under the configured OpenAI endpoint
 _DEFAULT_MODEL = "gpt-realtime-2"
 
 
@@ -91,6 +93,10 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
         cfg = get_config()
         return cfg.misc.voice_realtime_model or _DEFAULT_MODEL
 
+    @staticmethod
+    def _url() -> str:
+        return get_config().llm.openai_endpoint.rstrip("/") + _OPENAI_REALTIME_PATH
+
     async def negotiate(
         self,
         *,
@@ -98,20 +104,21 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
         session_config: str,
         session_id: str,
     ) -> RealtimeNegotiation:
-        """Proxy the SDP offer to OpenAI Realtime and return the SDP answer."""
+        """Proxy the SDP offer to OpenAI Realtime and return the SDP answer.
+
+        ``session_config`` (the browser's) is not forwarded: the model, and anything else that decides cost or
+        permissions, comes from server config only (#23697).
+        """
         api_key = self._api_key()
         if not api_key:
             logger.error("OPENAI_API_KEY not configured — cannot proxy SDP offer")
             raise RealtimeProviderError("Voice service not available: API key not configured", status=503)
 
         form = aiohttp.FormData()
-        form.add_field("model", self._model())
-        form.add_field("sdp", offer, content_type="text/plain")
-        form.add_field("session", session_config, content_type="application/json")
-        headers = {
-            "Authorization": f"Bearer {api_key}",
-            "OpenAI-Beta": _OPENAI_BETA_HEADER,
-        }
+        form.add_field("sdp", offer, content_type="application/sdp")
+        session = json.dumps({"type": "realtime", "model": self._model()})
+        form.add_field("session", session, content_type="application/json")
+        headers = {"Authorization": f"Bearer {api_key}"}
 
         body = await self._post(form, headers)
         return RealtimeNegotiation(answer=body, media_type="application/sdp")
@@ -123,7 +130,7 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
             from autobot_shared.http_client import get_http_client
 
             async with get_http_client().tracked_request(
-                "POST", _OPENAI_REALTIME_URL, data=form, headers=headers, timeout=timeout
+                "POST", self._url(), data=form, headers=headers, timeout=timeout
             ) as upstream:
                 body = await upstream.read()
                 self._raise_for_status(upstream.status, body)

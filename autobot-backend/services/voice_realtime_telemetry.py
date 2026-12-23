@@ -296,6 +296,18 @@ class VoiceRealtimeTelemetry(AsyncRedisClientMixin):
         """Return the current (or completed) record for a session."""
         return await self._load_record(session_id)
 
+    async def get_session_strict(self, session_id: str) -> RealtimeSessionRecord | None:
+        """The stored record for an ownership check: a failed Redis read raises unless a local copy answers."""
+        local = self._in_memory_sessions.get(session_id)
+        try:
+            redis = await self._authoritative_redis()
+            raw = None if redis is None else await redis.get(_session_key(session_id))
+        except Exception:
+            if local is None:
+                raise
+            return local
+        return _parse_record(raw, session_id) or local
+
     async def list_recent_sessions(
         self,
         user_id: str | None = None,
@@ -513,7 +525,9 @@ def _parse_record(raw: str | bytes | None, session_id: str) -> RealtimeSessionRe
     if raw is None:
         return None
     try:
-        return RealtimeSessionRecord.from_dict(json.loads(raw))
+        record = RealtimeSessionRecord.from_dict(json.loads(raw))
+        _parse_iso(record.started_at)  # an unreadable start time is an unreadable record
+        return record
     except Exception as exc:
         logger.warning("voice_realtime: failed to parse record session_id=%s: %s", session_id, exc)
         return None

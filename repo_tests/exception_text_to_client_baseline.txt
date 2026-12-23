@@ -80,7 +80,6 @@ autobot-backend/api/provider_auth.py::_resolve_client::HTTPException::9205ea50
 autobot-backend/api/provider_auth.py::_resolve_client::HTTPException::f198836b
 autobot-backend/api/provider_auth.py::_resolve_client::HTTPException::f198836b#2
 autobot-backend/api/provider_auth.py::_validate_outbound_url::HTTPException::f198836b
-autobot-backend/api/realtime_session.py::create_realtime_session::HTTPException::f198836b
 autobot-backend/api/realtime_session.py::ingest_response_done::return-dict::f198836b
 autobot-backend/api/realtime_session.py::set_provider::HTTPException::f198836b
 autobot-backend/api/redis_service.py::get_redis_status::HTTPException::760f6653

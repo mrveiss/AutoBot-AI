@@ -127,7 +127,7 @@ def _untouched(redis, session_id: str, before: str) -> bool:
 
 @pytest.mark.parametrize("path", ["end", "response_done"])
 class TestWriteOwnership:
-    def test_another_users_session_is_untouched_and_answers_like_an_unknown_one(self, redis, path):
+    def test_another_users_session_is_untouched_and_answers_like_an_unknown_one(self, redis, path, caplog):
         _store(redis, "b1", "bob")
         before = redis.stored["voice_realtime_session:b1"]
 
@@ -135,6 +135,7 @@ class TestWriteOwnership:
         unknown = _write(_ALICE, "nope", path)
 
         assert _untouched(redis, "b1", before)
+        assert "session_id=b1" in caplog.text
         assert foreign.status_code == unknown.status_code == 200
         assert foreign.json() == {k: ("b1" if v == "nope" else v) for k, v in unknown.json().items()}
 
@@ -159,13 +160,37 @@ class TestWriteOwnership:
         assert _untouched(redis, "old", before)
 
 
-def test_a_failed_owner_lookup_refuses_without_failing_the_request():
-    telemetry = MagicMock(get_session=AsyncMock(side_effect=RuntimeError("boom")), session_end=AsyncMock())
-    with patch("services.voice_realtime_telemetry.get_voice_realtime_telemetry", return_value=telemetry):
-        response = _write(_ALICE, "s1", "end")
+class _FirstReadFails(_ScanRedis):
+    """A Redis whose first GET raises and every later one works: the transient failure."""
 
-    assert response.status_code == 200
-    telemetry.session_end.assert_not_awaited()
+    failed = False
+
+    async def get(self, key):
+        if not self.failed:
+            self.failed = True
+            raise ConnectionError("redis blip")
+        return await super().get(key)
+
+
+def test_a_failed_owner_lookup_refuses_without_failing_the_request(monkeypatch):
+    """The real service: a swallowed read error would count as "no record" and let the write through."""
+    fake = _FirstReadFails()
+    telemetry = bare_telemetry(fake)
+    monkeypatch.setattr("services.voice_realtime_telemetry.get_telemetry_settings", lambda: {"enabled": True})
+    monkeypatch.setattr("services.voice_realtime_telemetry.get_voice_realtime_telemetry", lambda: telemetry)
+    _store(fake, "b1", "bob")
+    before = fake.stored["voice_realtime_session:b1"]
+
+    response = _write(_ALICE, "b1", "end")
+
+    assert response.status_code == 200 and fake.failed
+    assert _untouched(fake, "b1", before)
+
+
+def test_one_unreadable_start_time_does_not_break_the_listing(redis):
+    _store(redis, "good", "alice")
+    _store(redis, "bad", "alice", started_at="not a time")
+    assert _listed(_ALICE) == {"good"}
 
 
 def _bridge():
@@ -179,7 +204,7 @@ def _bridge():
     return bridge
 
 
-def _call_tool(session_id: str) -> AsyncMock:
+def _call_tool(session_id: str | None, headers: dict | None = None) -> AsyncMock:
     """POST one permitted tool call as alice; returns the audit sink."""
     from services.ai_line_enforcement import Outcome
 
@@ -193,6 +218,7 @@ def _call_tool(session_id: str) -> AsyncMock:
         response = _client(_ALICE).post(
             f"{_BASE}/tools/call",
             json={"call_id": "c1", "name": "crm", "arguments": {}, "session_id": session_id},
+            headers=headers or {},
         )
     assert response.status_code == 200 and response.json()["is_error"] is False
     return audit
@@ -201,6 +227,12 @@ def _call_tool(session_id: str) -> AsyncMock:
 def test_the_tool_audit_record_names_the_caller(redis):
     audit = _call_tool("unknown-session")
     assert audit.await_args.kwargs["user_id"] == "alice"
+
+
+def test_the_login_session_header_never_reaches_the_audit_record(redis):
+    audit = _call_tool(None, {"X-Session-ID": "login-token"})
+    assert audit.await_args.kwargs["session_id"] is None
+    assert "login-token" not in repr(audit.await_args_list)
 
 
 @pytest.mark.parametrize("owner,attributed,calls", [("alice", "s1", 1), ("bob", None, 0)])

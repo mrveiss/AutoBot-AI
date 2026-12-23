@@ -93,10 +93,20 @@ function makeJsonResponse(body: unknown, ok = true): Response {
   } as unknown as Response
 }
 
+const ANSWER_SDP = 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\n'
+
+// What the route really answers: SDP text, not JSON (#23697).
+function sdpResponse(sessionId = 'sess-1'): Response {
+  return new Response(ANSWER_SDP, {
+    status: 200,
+    headers: { 'Content-Type': 'application/sdp', 'X-Realtime-Session-Id': sessionId },
+  })
+}
+
 function setFetchMock(overrides: Record<string, unknown> = {}) {
   mockFetchWithAuth.mockImplementation(async (url: string) => {
     if (url.includes('/voice/realtime/session')) {
-      return makeJsonResponse(overrides['session'] ?? { sdp: 'answer-sdp' })
+      return sdpResponse()
     }
     if (url.includes('/voice/realtime/tools/call')) {
       return overrides['toolsCall']
@@ -137,7 +147,7 @@ describe('useRealtimeVoice', () => {
     ;(navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>)
       .mockClear()
       .mockResolvedValue(mockStream)
-    setFetchMock({ session: { sdp: 'answer-sdp' }, tools: [] })
+    setFetchMock({ tools: [] })
     rtv = useRealtimeVoice()
   })
 
@@ -165,16 +175,48 @@ describe('useRealtimeVoice', () => {
       expect.objectContaining({ method: 'POST' }),
     )
     expect(mockPC.setRemoteDescription).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'answer', sdp: 'answer-sdp' }),
+      expect.objectContaining({ type: 'answer', sdp: ANSWER_SDP }),
     )
   })
 
+  it('posts the offer as the form fields the route requires, with no forced content type', async () => {
+    await rtv.connect()
+
+    const [, init] = mockFetchWithAuth.mock.calls[0] as [string, RequestInit]
+    const form = init.body as FormData
+    expect(form).toBeInstanceOf(FormData)
+    expect(form.get('sdp')).toBe('offer-sdp')
+    expect(form.get('session')).toBe('{}')
+    expect(init.headers).toBeUndefined()
+  })
+
+  it('shows an error and releases the mic and peer when the connection fails after the handshake', async () => {
+    await rtv.connect()
+    mockPC.connectionState = 'failed'
+    mockPC.onconnectionstatechange?.()
+    mockPC.connectionState = 'connected'
+
+    expect(rtv.connectionState.value).toBe('failed')
+    expect(rtv.errorMessage.value).toBe('chat.voice.connectionLabel')
+    expect(mockTrack.stop).toHaveBeenCalledOnce()
+    expect(mockPC.close).toHaveBeenCalledOnce()
+  })
+
   it('sets failed state when SDP proxy returns non-200', async () => {
-    setFetchMock({ session: undefined })
     mockFetchWithAuth.mockImplementation(async () => makeJsonResponse({}, false))
     await rtv.connect()
     expect(rtv.connectionState.value).toBe('failed')
-    expect(rtv.errorMessage.value).toMatch(/SDP proxy/i)
+    expect(rtv.errorMessage.value).toBe('chat.voice.connectionLabel')
+    expect(mockTrack.stop).toHaveBeenCalledOnce()
+    expect(mockPC.close).toHaveBeenCalledOnce()
+  })
+
+  it('reports a mic that cannot be opened with the existing voice text', async () => {
+    ;(navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('denied'))
+    await rtv.connect()
+
+    expect(rtv.connectionState.value).toBe('failed')
+    expect(rtv.errorMessage.value).toBe('chat.voice.micRequired')
   })
 
   it('closes peer and stops mic tracks on disconnect()', async () => {
@@ -198,7 +240,7 @@ describe('useRealtimeVoice', () => {
     const tools = [
       { name: 'search', description: 'Search KB', parameters: { type: 'object', properties: {} } },
     ]
-    setFetchMock({ session: { sdp: 'answer-sdp' }, tools })
+    setFetchMock({ tools })
 
     await rtv.connect()
 
@@ -212,12 +254,14 @@ describe('useRealtimeVoice', () => {
     })
     expect(raw).toBeDefined()
     const msg = JSON.parse(raw!) as { session: { tools: Array<{ name: string; type: string }> } }
+    // The provider rejects a session.update without its session type.
+    expect((msg.session as unknown as { type: string }).type).toBe('realtime')
     expect(msg.session.tools).toHaveLength(1)
     expect(msg.session.tools[0]).toMatchObject({ type: 'function', name: 'search', description: 'Search KB' })
   })
 
   it('skips session.update without a failure notice when no tools are configured', async () => {
-    setFetchMock({ session: { sdp: 'answer-sdp' }, tools: [] })
+    setFetchMock({ tools: [] })
     await rtv.connect()
     mockDC.onopen?.()
     await nextTick()
@@ -236,7 +280,7 @@ describe('useRealtimeVoice', () => {
   ])('tells the user and registers nothing when the tool request hits %s', async (_label, toolsFetch) => {
     mockFetchWithAuth.mockImplementation(async (url: string) => {
       if (url.includes('/voice/realtime/tools')) return toolsFetch()
-      return makeJsonResponse({ sdp: 'answer-sdp' })
+      return sdpResponse()
     })
     await rtv.connect()
     mockDC.onopen?.()
@@ -250,7 +294,7 @@ describe('useRealtimeVoice', () => {
   // ── Tool-call routing ────────────────────────────────
 
   it('dispatches tool call to backend and returns result via data channel', async () => {
-    setFetchMock({ session: { sdp: 'answer-sdp' }, tools: [], toolsCall: { answer: 42 } })
+    setFetchMock({ tools: [], toolsCall: { answer: 42 } })
     await rtv.connect()
 
     mockDC.onmessage?.({ data: JSON.stringify({
@@ -279,10 +323,9 @@ describe('useRealtimeVoice', () => {
   })
 
   it('sends object arguments and the session id with a tool call', async () => {
-    mockFetchWithAuth.mockImplementation(async (url: string) => {
-      const response = makeJsonResponse(url.includes('/tools/call') ? {} : { sdp: 'answer-sdp' })
-      return { ...response, headers: { get: () => 'sess-9' } } as unknown as Response
-    })
+    mockFetchWithAuth.mockImplementation(async (url: string) =>
+      url.includes('/tools/call') ? makeJsonResponse({}) : sdpResponse('sess-9'),
+    )
     await rtv.connect()
 
     mockDC.onmessage?.({ data: JSON.stringify({
@@ -300,8 +343,43 @@ describe('useRealtimeVoice', () => {
     })
   })
 
+  it('answers the model with an error when the tool arguments are not JSON', async () => {
+    await rtv.connect()
+    mockDC.onmessage?.({ data: JSON.stringify({
+      type: 'response.function_call_arguments.done',
+      call_id: 'call_bad',
+      name: 'search',
+      arguments: '{not json',
+    }) })
+    await new Promise((r) => setTimeout(r, 20))
+
+    expect(mockFetchWithAuth.mock.calls.some(([url]) => String(url).includes('/tools/call'))).toBe(false)
+    const [output, next] = sentMessages.map((m) => JSON.parse(m) as { type: string; item?: { output: string } })
+    expect(output.type).toBe('conversation.item.create')
+    expect(JSON.parse(output.item!.output)).toHaveProperty('error')
+    expect(next.type).toBe('response.create')
+  })
+
+  it('drops a tool-list failure that belongs to an earlier call', async () => {
+    let failEarlier: () => void = () => {}
+    mockFetchWithAuth.mockImplementation(async (url: string) => {
+      if (!url.includes('/voice/realtime/tools')) return sdpResponse()
+      return new Promise<Response>((_, reject) => { failEarlier = () => reject(new TypeError('late')) })
+    })
+    await rtv.connect()
+    mockDC.onopen?.()
+    rtv.disconnect()
+    mockPC.createDataChannel.mockReturnValue({ ...mockDC })
+    await rtv.connect()
+
+    failEarlier()
+    await new Promise((r) => setTimeout(r, 20))
+
+    expect(mockShowToast).not.toHaveBeenCalled()
+  })
+
   it('sends error output when tool call backend returns non-200', async () => {
-    setFetchMock({ session: { sdp: 'answer-sdp' }, tools: [] })
+    setFetchMock({ tools: [] })
     // toolsCall not set → defaults to non-200 in setFetchMock
     await rtv.connect()
 
@@ -344,7 +422,7 @@ describe('useRealtimeVoice', () => {
           )
         })
       }
-      if (url.includes('/voice/realtime/session')) return makeJsonResponse({ sdp: 'answer-sdp' })
+      if (url.includes('/voice/realtime/session')) return sdpResponse()
       return makeJsonResponse({ tools: [] })
     })
 
