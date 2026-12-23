@@ -161,7 +161,10 @@ _OWN_ROUTING = (
 #: Pool-capable callers that stay outside the publish path, each with why.
 _UNLOCKED_BY_DESIGN = {
     ("_gate-security.yml", "dependency-security"): "the audit venv: its own kind and key, one caller per run",
-    ("auto-fix-generated-types.yml", "autofix-types"): "runs after run-generated-types, whose setup publishes first",
+    ("auto-fix-generated-types.yml", "autofix-types"): (
+        "runs after run-generated-types fails: its backend job published the key if it got past setup, "
+        "but on an SLM-only change that job is skipped, so this one can build its own copy"
+    ),
     ("company-os-contract.yml", "company-os-e2e"): _OWN_ROUTING,
     ("company-os-contract.yml", "company-os-wiring-audit"): _OWN_ROUTING,
     ("dispatch-generated-types.yml", "autofix-types"): _OWN_ROUTING,
