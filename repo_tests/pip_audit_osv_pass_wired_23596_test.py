@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """The pip-audit gate step runs an OSV pass and hands it to the gate (#23596)."""
 
-from pathlib import Path
+from repo_tests._paths import repo_root
 
-WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "_gate-security.yml"
+WORKFLOW = repo_root() / ".github" / "workflows" / "_gate-security.yml"
 
 
 def _step() -> str:
