@@ -4826,6 +4826,21 @@
       "confirm": "Apstiprināt",
       "pushFailed": "Neizdevās pievienot šo ierakstu zināšanu bāzei. Lūdzu, mēģiniet vēlreiz.",
       "collectionNotJoined": "Saglabāts, bet norādītā kolekcija netika atrasta — transkripts ir zināšanu bāzē, taču nav šajā kolekcijā."
+    },
+    "notices": {
+      "separation": {
+        "unavailable": "Runātāju atdalīšana netika veikta, tāpēc šajā ierakstā redzams viens runātājs.",
+        "failed": "Runātāju atdalīšana neizdevās, tāpēc šajā ierakstā redzams viens runātājs."
+      },
+      "separationReason": {
+        "library_missing": "Runātāju atdalīšanas bibliotēka nav instalēta serverī.",
+        "token_missing": "Saglabājiet HF_TOKEN noslēpumu lapā pēc modeļa licences akceptēšanas vietnē huggingface.co.",
+        "token_rejected": "HF_TOKEN tika noraidīts. Saglabājiet derīgu pilnvaru noslēpumu lapā.",
+        "token_unreadable": "HF_TOKEN ir saglabāts, bet to nevar nolasīt. Pārbaudiet noslēpumu lapu.",
+        "licence_not_accepted": "Modeļa licence šai pilnvarai nav akceptēta. Akceptējiet to vietnē huggingface.co.",
+        "model_integrity": "Modeļa faili neatbilst fiksētajām kontrolsummām; nekas netika ielādēts.",
+        "error": "Cēloni skatiet servera žurnālos."
+      }
     }
   },
   "systemStatus": {

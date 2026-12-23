@@ -1,0 +1,66 @@
+# Copyright 2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A recording says whether speaker separation ran, and the loader names what to do (#23661)."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from media.audio import diarization_loader as loader
+from media.audio.diarization_loader import SeparationError
+from transcriber.separation import run_separation
+
+REPO = "pyannote/speaker-diarization-community-1"
+
+
+def _service(**kwargs):
+    return SimpleNamespace(diarize=AsyncMock(**kwargs))
+
+
+@pytest.mark.asyncio
+async def test_missing_library_is_recorded_as_unavailable():
+    service = _service(side_effect=SeparationError(loader.REASON_LIBRARY_MISSING, "not installed"))
+    result = await run_separation(service, "a.wav")
+    assert (result.status, result.reason, result.turns) == ("unavailable", "library_missing", [])
+
+
+@pytest.mark.asyncio
+async def test_a_raised_exception_is_recorded_as_failed():
+    result = await run_separation(_service(side_effect=RuntimeError("boom")), "a.wav")
+    assert (result.status, result.reason, result.turns) == ("failed", "error", [])
+
+
+@pytest.mark.asyncio
+async def test_expected_speakers_reach_diarize():
+    service = _service(return_value=[])
+    await run_separation(service, "a.wav", expected_speakers=3)
+    service.diarize.assert_awaited_once_with("a.wav", min_speakers=3, max_speakers=3)
+
+
+def _vault(value):
+    return patch("services.provider_key_vault.resolve_provider_key", return_value=value)
+
+
+def test_token_is_asked_of_the_secrets_manager_with_no_environment_fallback(monkeypatch):
+    monkeypatch.setenv("HF_TOKEN", "from-the-environment")
+    with _vault("") as resolve, pytest.raises(SeparationError) as caught:
+        loader.load_pipeline(REPO)
+    resolve.assert_called_once_with("HF_TOKEN", "")
+    assert caught.value.reason == "token_missing"
+    assert "Secrets page" in str(caught.value)
+
+
+@pytest.mark.parametrize(("status", "reason"), [(401, "token_rejected"), (403, "licence_not_accepted")])
+def test_a_refusal_names_the_step_and_never_the_token(status, reason, caplog):
+    token = "hf_made_up_value_for_this_test"  # pragma: allowlist secret
+    refusal = RuntimeError(f"refused {token}")
+    refusal.response = MagicMock(status_code=status)
+    with _vault(token), patch.object(loader, "_fetch_files", side_effect=refusal):
+        with pytest.raises(SeparationError) as caught:
+            loader.load_pipeline(REPO)
+    assert caught.value.reason == reason
+    assert token not in str(caught.value)
+    assert token not in caplog.text

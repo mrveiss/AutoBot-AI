@@ -9,22 +9,22 @@
 """Pyannote service for speaker diarization (lazy-loaded, CPU-based)."""
 
 import asyncio
+import wave
 from typing import Any, List, Optional, Tuple
 
+import numpy as np
+
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.pinned_model_registry import get_pinned_revision
-from llm_shared.torch_loader import LazyAttr, modules_available
+from llm_shared.torch_loader import lazy_torch, modules_available
+from media.audio.diarization_loader import REASON_ERROR, REASON_LIBRARY_MISSING, SeparationError, load_pipeline
 
 logger = get_logger(__name__)
 
-# Pyannote is optional and heavy (it imports torch): resolved on first use through the shared loader, so a
-# failed first import is recorded once and never re-run (#22946).
-_pipeline: Optional[Any] = None
-Pipeline = LazyAttr("pyannote.audio", "Pipeline")
+# Pyannote is optional and heavy (it imports torch): imported on first load only, by diarization_loader.
 # Top-level name: find_spec on a dotted name imports the parent package, pulling pyannote in at API import.
 _pyannote_available = modules_available("pyannote")
 if not _pyannote_available:
-    logger.warning("Pyannote not available. Install with: pip install pyannote.audio")
+    logger.warning("Pyannote not available. Install with: pip install -r requirements-media.txt")
 
 
 class SpeakerSegment:
@@ -66,47 +66,29 @@ class SpeakerSegment:
 class DiarizationService:
     """Service for speaker diarization using Pyannote."""
 
-    def __init__(self, model_name: str = "pyannote/speaker-diarization-3.1"):
+    def __init__(self, model_name: str = "pyannote/speaker-diarization-community-1"):
         """Initialize diarization service.
 
         Args:
-            model_name: Pyannote model identifier
+            model_name: Pyannote model identifier, registered in the pinned-model registry
         """
         self.model_name = model_name
         self._pipeline: Optional[Any] = None
 
     def _load_pipeline(self) -> Any:
-        """Lazy-load Pyannote pipeline.
-
-        Returns:
-            Pyannote Pipeline instance
+        """Lazy-load Pyannote pipeline. BLOCKING on first use.
 
         Raises:
-            RuntimeError: If Pyannote is not available
+            SeparationError: library missing, token or licence refused, or the load failed
         """
         if not _pyannote_available:
-            raise RuntimeError("Pyannote not available. Install with: pip install pyannote.audio")
-
+            raise SeparationError(
+                REASON_LIBRARY_MISSING, "Pyannote not available. Install with: pip install -r requirements-media.txt"
+            )
         if self._pipeline is None:
-            logger.info(f"Loading Pyannote pipeline: {self.model_name}")
-            try:
-                # Pinned to a verified revision, never the mutable default branch
-                # (#17087). No weight-digest verification here: this repo is a
-                # pipeline definition (config.yaml), not weights, and config.yaml
-                # is gated -- the segmentation/embedding sub-models it points to
-                # cannot be resolved and pinned without an authenticated,
-                # license-accepted HF session. See pinned_model_registry.py's
-                # entry for this repo_id for the full reasoning.
-                self._pipeline = Pipeline.from_pretrained(
-                    self.model_name,
-                    use_auth_token=None,  # Add HF token support if needed
-                    revision=get_pinned_revision(self.model_name),
-                )
-                logger.info("Pyannote pipeline loaded successfully")
-            except Exception as exc:
-                logger.error(f"Failed to load Pyannote pipeline: {exc}")
-                raise RuntimeError(f"Failed to load Pyannote pipeline: {exc}")
-
+            logger.info("Loading Pyannote pipeline: %s", self.model_name)
+            self._pipeline = load_pipeline(self.model_name)
+            logger.info("Pyannote pipeline loaded successfully")
         return self._pipeline
 
     async def diarize(
@@ -126,12 +108,11 @@ class DiarizationService:
             List of SpeakerSegment objects with (speaker_label, start_time, end_time)
 
         Raises:
-            RuntimeError: If diarization fails
-            FileNotFoundError: If audio file doesn't exist
+            SeparationError: If separation cannot run or fails
         """
-        pipeline = self._load_pipeline()
+        pipeline = await asyncio.to_thread(self._load_pipeline)
 
-        logger.info(f"Running diarization on: {audio_path}")
+        logger.info("Running diarization on: %s", audio_path)
 
         try:
             # Run diarization in thread to avoid blocking event loop
@@ -141,7 +122,7 @@ class DiarizationService:
 
             # Convert to speaker segments
             segments = []
-            for turn, _, speaker in diarization.itertracks(yield_label=True):
+            for turn, _, speaker in _annotation_of(diarization).itertracks(yield_label=True):
                 segment = SpeakerSegment(
                     speaker_label=speaker,
                     start_time=turn.start,
@@ -157,8 +138,8 @@ class DiarizationService:
             return segments
 
         except Exception as exc:
-            logger.error(f"Diarization failed: {exc}")
-            raise RuntimeError(f"Diarization failed: {exc}")
+            logger.error("Diarization failed: %s", exc)
+            raise SeparationError(REASON_ERROR, f"Diarization failed: {type(exc).__name__}") from exc
 
     def _run_diarization(
         self,
@@ -184,7 +165,27 @@ class DiarizationService:
         if max_speakers is not None:
             kwargs["max_speakers"] = max_speakers
 
-        return pipeline(audio_path, **kwargs)
+        return pipeline(_audio_input(audio_path), **kwargs)
+
+
+def _annotation_of(output: Any) -> Any:
+    """pyannote 4.x returns an object holding the annotation; 3.x returned the annotation itself."""
+    return output if hasattr(output, "itertracks") else output.speaker_diarization
+
+
+def _audio_input(audio_path: str) -> Any:
+    """A 16-bit PCM WAV as an in-memory waveform, so decoding does not depend on torchcodec; else the path."""
+    try:
+        with wave.open(audio_path, "rb") as source:
+            if source.getsampwidth() != 2:
+                return audio_path
+            channels, rate = source.getnchannels(), source.getframerate()
+            frames = source.readframes(source.getnframes())
+    except (wave.Error, EOFError, OSError):
+        return audio_path
+    samples = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
+    waveform = lazy_torch().from_numpy(samples.reshape(-1, channels).T.copy())
+    return {"waveform": waveform, "sample_rate": rate}
 
 
 # Singleton instance

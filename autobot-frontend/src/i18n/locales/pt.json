@@ -5199,6 +5199,21 @@
       "confirm": "Confirmar",
       "pushFailed": "Não foi possível adicionar esta gravação à base de conhecimento. Tente novamente.",
       "collectionNotJoined": "Guardado, mas a coleção indicada não foi encontrada — a transcrição está na base de conhecimento e não nessa coleção."
+    },
+    "notices": {
+      "separation": {
+        "unavailable": "A separação de falantes não foi executada, por isso esta gravação mostra um único falante.",
+        "failed": "A separação de falantes falhou, por isso esta gravação mostra um único falante."
+      },
+      "separationReason": {
+        "library_missing": "A biblioteca de separação de falantes não está instalada no servidor.",
+        "token_missing": "Guarde HF_TOKEN na página de segredos depois de aceitar a licença do modelo em huggingface.co.",
+        "token_rejected": "O HF_TOKEN foi rejeitado. Guarde um token válido na página de segredos.",
+        "token_unreadable": "O HF_TOKEN está guardado mas não pode ser lido. Verifique a página de segredos.",
+        "licence_not_accepted": "A licença do modelo não foi aceite para este token. Aceite-a em huggingface.co.",
+        "model_integrity": "Os ficheiros do modelo não correspondem aos resumos fixados; nada foi carregado.",
+        "error": "Consulte os registos do servidor para saber a causa."
+      }
     }
   },
   "systemStatus": {

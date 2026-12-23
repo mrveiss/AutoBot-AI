@@ -69804,6 +69804,10 @@ export interface components {
             failure_stage: string | null;
             /** Failure Reason */
             failure_reason: string | null;
+            /** Separation Status */
+            separation_status?: ("ran" | "unavailable" | "failed" | "provider") | null;
+            /** Separation Reason */
+            separation_reason?: string | null;
         } & {
             [key: string]: unknown;
         };

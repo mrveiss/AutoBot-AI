@@ -5499,6 +5499,21 @@
       "confirm": "Confirmer",
       "pushFailed": "Impossible d'ajouter cet enregistrement à la base de connaissances. Veuillez réessayer.",
       "collectionNotJoined": "Enregistré, mais la collection indiquée est introuvable — la transcription est dans la base de connaissances et non dans cette collection."
+    },
+    "notices": {
+      "separation": {
+        "unavailable": "La séparation des locuteurs n’a pas été exécutée ; cet enregistrement n’affiche qu’un locuteur.",
+        "failed": "La séparation des locuteurs a échoué ; cet enregistrement n’affiche qu’un locuteur."
+      },
+      "separationReason": {
+        "library_missing": "La bibliothèque de séparation des locuteurs n’est pas installée sur le serveur.",
+        "token_missing": "Enregistrez HF_TOKEN sur la page Secrets après avoir accepté la licence du modèle sur huggingface.co.",
+        "token_rejected": "HF_TOKEN a été refusé. Enregistrez un jeton valide sur la page Secrets.",
+        "token_unreadable": "HF_TOKEN est enregistré mais illisible. Vérifiez la page Secrets.",
+        "licence_not_accepted": "La licence du modèle n’est pas acceptée pour ce jeton. Acceptez-la sur huggingface.co.",
+        "model_integrity": "Les fichiers du modèle ne correspondent pas aux empreintes épinglées ; rien n’a été chargé.",
+        "error": "Consultez les journaux du serveur pour connaître la cause."
+      }
     }
   },
   "systemStatus": {

@@ -11383,6 +11383,21 @@
       "confirm": "Confirm",
       "pushFailed": "Could not add this recording to the knowledge base. Please try again.",
       "collectionNotJoined": "Stored, but the collection you named was not found — the transcript is in the Knowledge Base and is not in that collection."
+    },
+    "notices": {
+      "separation": {
+        "unavailable": "Speaker separation did not run, so this recording shows one speaker.",
+        "failed": "Speaker separation failed, so this recording shows one speaker."
+      },
+      "separationReason": {
+        "library_missing": "The speaker-separation library is not installed on the server.",
+        "token_missing": "Store HF_TOKEN on the Secrets page, after accepting the model licence on huggingface.co.",
+        "token_rejected": "HF_TOKEN was rejected. Store a valid token on the Secrets page.",
+        "token_unreadable": "HF_TOKEN is stored but cannot be read. Check the Secrets page.",
+        "licence_not_accepted": "The model licence is not accepted for this token. Accept it on huggingface.co.",
+        "model_integrity": "The model files do not match their pinned digests; nothing was loaded.",
+        "error": "See the server logs for the cause."
+      }
     }
   },
   "systemStatus": {

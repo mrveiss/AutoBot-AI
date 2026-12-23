@@ -51,6 +51,8 @@ export interface Recording {
   uploaded_at: string
   failure_stage: string | null
   failure_reason: string | null
+  separation_status?: 'ran' | 'unavailable' | 'failed' | 'provider' | null
+  separation_reason?: string | null
 }
 
 export interface Speaker {

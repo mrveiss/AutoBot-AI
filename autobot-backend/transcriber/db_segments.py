@@ -1,0 +1,86 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Segment and note rows of the transcriber store (split out of database.py, #23661)."""
+
+import aiosqlite
+
+
+class SegmentStore:
+    """Mixin of :class:`transcriber.database.Database`, which owns the connection."""
+
+    def _db(self) -> aiosqlite.Connection:
+        raise NotImplementedError
+
+    # ── Segments ──────────────────────────────────────────────────────────────
+
+    async def create_segment(
+        self,
+        recording_id: int,
+        speaker_id: int | None,
+        start_time: float,
+        end_time: float,
+        text: str,
+        is_overlap: bool = False,
+    ) -> int:
+        cur = await self._db().execute(
+            """INSERT INTO segments
+               (recording_id, speaker_id, start_time, end_time, text, original_text, is_overlap)
+               VALUES (?,?,?,?,?,?,?)""",
+            (recording_id, speaker_id, start_time, end_time, text, text, int(is_overlap)),
+        )
+        await self._db().commit()
+        return cur.lastrowid
+
+    async def list_segments(self, recording_id: int, *, limit: int = 200, offset: int = 0) -> list[dict]:
+        cur = await self._db().execute(
+            "SELECT * FROM segments WHERE recording_id=? ORDER BY start_time LIMIT ? OFFSET ?",
+            (recording_id, limit, offset),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+    async def get_segment(self, segment_id: int) -> dict | None:
+        cur = await self._db().execute("SELECT * FROM segments WHERE id=?", (segment_id,))
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+    async def update_segment_text(self, segment_id: int, text: str) -> None:
+        cur = await self._db().execute("UPDATE segments SET text=?, is_edited=1 WHERE id=?", (text, segment_id))
+        await self._db().commit()
+        if cur.rowcount == 0:
+            raise KeyError(f"no segment with id={segment_id}")
+
+    # ── Notes ─────────────────────────────────────────────────────────────────
+
+    async def create_note(self, segment_id: int, recording_id: int, content: str) -> int:
+        cur = await self._db().execute(
+            "INSERT INTO notes (segment_id, recording_id, content) VALUES (?,?,?)",
+            (segment_id, recording_id, content),
+        )
+        await self._db().commit()
+        return cur.lastrowid
+
+    async def get_note(self, note_id: int) -> dict | None:
+        cur = await self._db().execute("SELECT * FROM notes WHERE id=?", (note_id,))
+        row = await cur.fetchone()
+        return dict(row) if row else None
+
+    async def list_notes(self, recording_id: int, *, limit: int = 200, offset: int = 0) -> list[dict]:
+        cur = await self._db().execute(
+            "SELECT * FROM notes WHERE recording_id=? ORDER BY created_at LIMIT ? OFFSET ?",
+            (recording_id, limit, offset),
+        )
+        return [dict(r) for r in await cur.fetchall()]
+
+    async def update_note(self, note_id: int, content: str) -> None:
+        cur = await self._db().execute("UPDATE notes SET content=? WHERE id=?", (content, note_id))
+        await self._db().commit()
+        if cur.rowcount == 0:
+            raise KeyError(f"no note with id={note_id}")
+
+    async def delete_note(self, note_id: int) -> None:
+        cur = await self._db().execute("DELETE FROM notes WHERE id=?", (note_id,))
+        await self._db().commit()
+        if cur.rowcount == 0:
+            raise KeyError(f"no note with id={note_id}")

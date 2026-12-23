@@ -60,6 +60,8 @@ class RecordingOut(BaseModel):
     uploaded_at: datetime
     failure_stage: str | None
     failure_reason: str | None
+    separation_status: Literal["ran", "unavailable", "failed", "provider"] | None = None
+    separation_reason: str | None = None
 
 
 class SpeakerOut(BaseModel):

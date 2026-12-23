@@ -4809,6 +4809,21 @@
       "confirm": "Potwierdź",
       "pushFailed": "Nie udało się dodać tego nagrania do bazy wiedzy. Spróbuj ponownie.",
       "collectionNotJoined": "Zapisano, ale nie znaleziono wskazanej kolekcji — transkrypcja jest w bazie wiedzy, ale nie w tej kolekcji."
+    },
+    "notices": {
+      "separation": {
+        "unavailable": "Rozdzielanie mówców nie zostało uruchomione, dlatego nagranie pokazuje jednego mówcę.",
+        "failed": "Rozdzielanie mówców nie powiodło się, dlatego nagranie pokazuje jednego mówcę."
+      },
+      "separationReason": {
+        "library_missing": "Biblioteka rozdzielania mówców nie jest zainstalowana na serwerze.",
+        "token_missing": "Zapisz HF_TOKEN na stronie sekretów po zaakceptowaniu licencji modelu na huggingface.co.",
+        "token_rejected": "HF_TOKEN został odrzucony. Zapisz ważny token na stronie sekretów.",
+        "token_unreadable": "HF_TOKEN jest zapisany, ale nie można go odczytać. Sprawdź stronę sekretów.",
+        "licence_not_accepted": "Licencja modelu nie została zaakceptowana dla tego tokenu. Zaakceptuj ją na huggingface.co.",
+        "model_integrity": "Pliki modelu nie zgadzają się z przypiętymi sumami; nic nie załadowano.",
+        "error": "Przyczynę sprawdź w dziennikach serwera."
+      }
     }
   },
   "systemStatus": {

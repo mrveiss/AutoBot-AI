@@ -5997,6 +5997,21 @@
       "confirm": "Bestätigen",
       "pushFailed": "Diese Aufnahme konnte nicht zur Wissensdatenbank hinzugefügt werden. Bitte erneut versuchen.",
       "collectionNotJoined": "Gespeichert, aber die angegebene Sammlung wurde nicht gefunden — das Transkript ist in der Wissensdatenbank, aber nicht in dieser Sammlung."
+    },
+    "notices": {
+      "separation": {
+        "unavailable": "Die Sprechertrennung wurde nicht ausgeführt; die Aufnahme zeigt daher nur einen Sprecher.",
+        "failed": "Die Sprechertrennung ist fehlgeschlagen; die Aufnahme zeigt daher nur einen Sprecher."
+      },
+      "separationReason": {
+        "library_missing": "Die Bibliothek zur Sprechertrennung ist auf dem Server nicht installiert.",
+        "token_missing": "Speichern Sie HF_TOKEN auf der Seite „Secrets“, nachdem Sie die Modelllizenz auf huggingface.co akzeptiert haben.",
+        "token_rejected": "HF_TOKEN wurde abgelehnt. Speichern Sie ein gültiges Token auf der Seite „Secrets“.",
+        "token_unreadable": "HF_TOKEN ist gespeichert, kann aber nicht gelesen werden. Prüfen Sie die Seite „Secrets“.",
+        "licence_not_accepted": "Die Modelllizenz wurde für dieses Token nicht akzeptiert. Akzeptieren Sie sie auf huggingface.co.",
+        "model_integrity": "Die Modelldateien stimmen nicht mit den festgelegten Prüfsummen überein; nichts wurde geladen.",
+        "error": "Die Ursache steht in den Serverprotokollen."
+      }
     }
   },
   "systemStatus": {

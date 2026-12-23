@@ -18,6 +18,12 @@ from media.audio.diarization_service import SpeakerSegment, get_diarization_serv
 from media.audio.ffmpeg_service import get_ffmpeg_service
 from transcriber.database import Database, get_transcriber_db
 from transcriber.models import RecordingStatus
+from transcriber.separation import (
+    SEPARATION_BY_PROVIDER,
+    SeparationResult,
+    library_missing,
+    run_separation,
+)
 from voice_processing.language_detection import detect_audio_language
 from voice_processing.providers import (
     AUTO_LANGUAGE,
@@ -158,18 +164,16 @@ class TranscriberOrchestrator:
         await self.ffmpeg_service.extract_audio(input_path=filepath, output_path=tmp_path)
         return tmp_path
 
-    async def _diarize(self, wav_path: str) -> List[SpeakerSegment]:
-        """Diarize audio; return single-speaker fallback if Pyannote unavailable."""
+    async def _diarize(self, wav_path: str) -> SeparationResult:
+        """Separate speakers; the result says whether it ran (#23661)."""
         if not is_diarization_available():
-            logger.info("Pyannote unavailable — using single-speaker fallback")
-            return []
-        try:
-            segments = await self.diarization_service.diarize(wav_path)
-            logger.info("Diarization: %d segments", len(segments))
-            return segments
-        except Exception as exc:
-            logger.warning("Diarization failed (%s) — using single-speaker fallback", exc)
-            return []
+            return library_missing()
+        return await run_separation(self.diarization_service, wav_path)
+
+    async def _record_separation(self, recording_id: int, result: SeparationResult) -> None:
+        await self.db.update_recording_fields(
+            recording_id, separation_status=result.status, separation_reason=result.reason
+        )
 
     async def _persist_transcript(
         self,
@@ -186,10 +190,13 @@ class TranscriberOrchestrator:
                 recording_id,
                 getattr(provider, "provider_name", "?"),
             )
+            await self._record_separation(recording_id, SeparationResult(SEPARATION_BY_PROVIDER))
             speaker_ids = await self._persist_speakers_from_segments(recording_id, transcript_segments, language)
             await self._persist_segments_diarized(recording_id, transcript_segments, speaker_ids)
             return speaker_ids
-        speaker_segments = await self._diarize(wav_path)
+        separation = await self._diarize(wav_path)
+        await self._record_separation(recording_id, separation)
+        speaker_segments = separation.turns
         speaker_ids = await self._persist_speakers(recording_id, speaker_segments, language)
         await self._persist_segments(recording_id, transcript_segments, speaker_segments, speaker_ids)
         return speaker_ids

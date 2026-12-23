@@ -37,3 +37,10 @@ transformers>=5.26.0
 
 # Frame extraction for the video pipeline. Import name is cv2.
 opencv-python
+
+# Speaker separation in the transcriber: media/audio/diarization_service.py (#23661). Without it every
+# recording is transcribed as one speaker and is marked "separation unavailable". Install into the venv of
+# the Celery worker (it runs the transcription) with `pip install -r requirements-media.txt`; it also needs
+# ffmpeg's shared libraries, an HF_TOKEN stored on the Secrets page, and the licence of
+# pyannote/speaker-diarization-community-1 accepted on huggingface.co by that token's account.
+pyannote.audio==4.2.0

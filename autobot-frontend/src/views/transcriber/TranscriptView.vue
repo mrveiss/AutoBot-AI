@@ -5,6 +5,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import WaveformPlayer from '@/components/transcriber/WaveformPlayer.vue'
 import SegmentTable from '@/components/transcriber/SegmentTable.vue'
+import RecordingNotices from '@/components/transcriber/RecordingNotices.vue'
 import {
   useTranscriberApi,
   type Recording,
@@ -97,6 +98,7 @@ onMounted(load)
     </div>
 
     <template v-else-if="isComplete">
+      <RecordingNotices v-if="recording" :recording="recording" />
       <WaveformPlayer
         ref="player"
         class="transcript-player"
