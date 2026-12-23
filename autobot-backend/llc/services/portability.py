@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.redaction import safe_log_text
 from llc.adapters import adapter_unavailable_reason, registered_adapter_types
 from llc.models.enums import ActivityEventType, LLCCompanyStatus
@@ -254,7 +255,7 @@ class PortabilityService(PortabilityExportMixin, PortabilityImportMixin, LLCServ
         keys = await redis.keys(pattern)
         names = []
         for k in keys:
-            key_str = k.decode("utf-8") if isinstance(k, bytes) else k
+            key_str = decode_redis_value(k)
             parts = key_str.split(":")
             if len(parts) >= 4:
                 names.append(":".join(parts[3:]))

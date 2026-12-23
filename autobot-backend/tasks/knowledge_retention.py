@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
@@ -54,7 +55,7 @@ def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[s
     while True:
         cursor, keys = redis_client.scan(cursor, match=_FACT_PATTERN, count=200)
         for key in keys:
-            key_str = key.decode("utf-8") if isinstance(key, bytes) else key
+            key_str = decode_redis_value(key)
             if not is_fact_key(key_str):  # only fact hashes, not the other fact: key families
                 continue
             fact_id = key_str.split(":", 1)[1]
@@ -63,7 +64,7 @@ def _collect_expired_facts(redis_client, cutoff: datetime) -> Tuple[List[Tuple[s
                 if not raw_ts:
                     skipped += 1
                     continue
-                ts_str = raw_ts.decode("utf-8") if isinstance(raw_ts, bytes) else raw_ts
+                ts_str = decode_redis_value(raw_ts)
                 fact_ts = datetime.fromisoformat(ts_str)
                 if fact_ts.tzinfo is None:
                     fact_ts = fact_ts.replace(tzinfo=timezone.utc)
