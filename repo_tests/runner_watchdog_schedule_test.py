@@ -267,6 +267,36 @@ def test_a_matrix_reference_the_scan_cannot_resolve_goes_red_naming_the_job(tmp_
     assert "w.yml: job 'j'" in problems[0]
 
 
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "'my-host'",
+        "github.x && 'my-host' || 'ubuntu-latest'",
+        "vars.X || 'my-host'",
+        "(github.x == 'push' && 'my-host') || 'ubuntu-latest'",
+        "!(github.x) && 'my-host' || 'ubuntu-latest'",
+    ],
+)
+def test_an_unprefixed_label_in_an_expression_value_position_goes_red(tmp_path, expression):
+    inventory = _github_tree(tmp_path, f'jobs:\n  j:\n    runs-on: "${{{{ {expression} }}}}"\n')
+
+    _, problems = checker.audit_routes(inventory, tmp_path)
+
+    assert len(problems) == 1 and "'my-host'" in problems[0]
+
+
+def test_comparison_operands_and_function_arguments_are_not_read_as_labels(tmp_path):
+    expression = (
+        "(github.event_name == 'push' || 'release' != github.ref) && contains(github.ref, 'stack') "
+        "&& startsWith(format('{0}', 'main'), 'ma') && github.event['number'] && 'autobot-heavy' || 'ubuntu-latest'"
+    )
+    inventory = _github_tree(tmp_path, f'jobs:\n  j:\n    runs-on: "${{{{ {expression} }}}}"\n')
+
+    labels, problems = checker.audit_routes(inventory, tmp_path)
+
+    assert problems == [] and labels == 1  # autobot-heavy alone
+
+
 def test_a_runner_input_default_or_option_naming_an_undeclared_label_goes_red(tmp_path):
     workflow = """\
         on:

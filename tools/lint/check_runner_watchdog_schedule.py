@@ -32,17 +32,22 @@ true for the host-side schedule to even be installable:
   routes to is declared by some inventory runner's ``labels`` (#23650): a route
   naming a retired host's label otherwise queues, or clamps to nothing, silently.
   Read as a label: every value of a literal ``runs-on`` that is not a
+  GitHub-hosted image; every label quoted in a value position of a ``runs-on``
+  expression (the bare literal and the operands of ``&&`` and ``||``; not a
+  comparison operand, a function argument or an index) that is not a
   GitHub-hosted image; every item of a list, or of a bracketed JSON route in
   any string, that names ``self-hosted``; and, by the ``autobot-`` prefix every
-  custom inventory label carries, a label quoted in a ``runs-on`` expression, a
-  value of a matrix key that ``runs-on`` reads (nested too: ``matrix.a.b`` or
-  ``matrix['a']['b']``), and a runner input (a ``with:`` value, or an input's
-  ``default`` or ``options``, named ``runner`` or ``*_runner``). Not read: a
-  label without that prefix in those three places, a scalar label a script
-  computes, and a label that reaches ``runs-on`` through a repository variable
-  or a matrix an expression builds. A ``runs-on`` that reads ``matrix`` whole
-  (``toJSON(matrix)``, a comparison), or by a numeric or computed index or a
-  ``*`` filter, cannot be resolved, so the audit fails and names the job.
+  custom inventory label carries, a label quoted anywhere in a ``runs-on``
+  expression, a value of a matrix key that ``runs-on`` reads (nested too:
+  ``matrix.a.b`` or ``matrix['a']['b']``), and a runner input (a ``with:``
+  value, or an input's ``default`` or ``options``, named ``runner`` or
+  ``*_runner``). Not read: a label without that prefix as a function argument of
+  a ``runs-on`` expression, in a matrix value or in a runner input; a scalar
+  label a script computes; and a label that reaches ``runs-on`` through a
+  repository variable or a matrix an expression builds. A ``runs-on`` that reads
+  ``matrix`` whole (``toJSON(matrix)``, a comparison), or by a numeric or
+  computed index or a ``*`` filter, cannot be resolved, so the audit fails and
+  names the job.
 - No inventory entry's ``verified`` date has gone stale past
   ``max_verified_age_days`` — the SSOT is only trustworthy if someone keeps
   re-confirming it against ``gh api repos/:owner/:repo/actions/runners``, and
@@ -135,6 +140,11 @@ _UNREAD_MATRIX_RE = re.compile(r"(?<![.\w-])matrix\s*[\[.]", re.IGNORECASE)
 _EXPRESSION_RE = re.compile(r"\$\{\{((?:'[^']*'|[^'}]|\}(?!\}))*)\}\}")
 _LITERAL_RE = re.compile(r"'[^']*'")
 _BARE_MATRIX_RE = re.compile(r"(?<![.\w-])matrix(?![\w-])(?!\s*[\[.])", re.IGNORECASE)
+
+#: One token of an expression: a string literal (``''`` escapes a quote), a name, a comparison or any other sign.
+_TOKEN_RE = re.compile(r"'(?:[^']|'')*'|[A-Za-z_][A-Za-z0-9_-]*|==|!=|<=|>=|\S")
+_COMPARISONS = frozenset({"==", "!=", "<", "<=", ">", ">="})
+_NAME_START_RE = re.compile(r"[A-Za-z_]")
 
 #: An input that carries a runner: ``runner``, or a name ending ``_runner`` or ``-runner``.
 _RUNNER_INPUT_RE = re.compile(r"^(?:.*[_-])?runner$", re.IGNORECASE)
@@ -346,14 +356,39 @@ def _custom_labels(value: object) -> set[str]:
     return set(_QUOTED_CUSTOM_RE.findall(value))
 
 
+def _value_literals(body: str) -> list[str]:
+    """The string literals of one expression body that can become its value: not a comparison operand, and not
+    inside a function call's parentheses or an index. Grouping parentheses keep their literals."""
+    tokens = ["", *_TOKEN_RE.findall(body), ""]
+    skipped: list[bool] = []  # one entry per open bracket: True for a call or an index
+    found: list[str] = []
+    for before, token, after in zip(tokens, tokens[1:], tokens[2:]):
+        if token in ("(", "["):
+            skipped.append(token == "[" or bool(_NAME_START_RE.match(before)))
+        elif token in (")", "]"):
+            del skipped[-1:]
+        elif len(token) > 1 and token.startswith("'") and not any(skipped):
+            if before not in _COMPARISONS and after not in _COMPARISONS:
+                found.append(token[1:-1])
+    return found
+
+
+def _expression_labels(values: list[object]) -> set[str]:
+    """Self-hosted labels quoted in a value position of the ``runs-on`` expressions among ``values``."""
+    bodies = [body for v in values if isinstance(v, str) for body in _EXPRESSION_RE.findall(v)]
+    literals = [literal for body in bodies for literal in _value_literals(body)]
+    return {v.strip('"') for v in literals if _LABEL_RE.match(v) and not v.startswith(_HOSTED_PREFIXES)}
+
+
 def _runs_on_labels(runs_on: object) -> set[str]:
-    """Labels of a ``runs-on``: every literal value that is not GitHub-hosted, and every ``autobot-*`` label quoted
-    in an expression (``cond && 'autobot-x' || 'ubuntu-latest'``, ``fromJSON('"autobot-x"')``)."""
+    """Labels of a ``runs-on``: every literal value that is not GitHub-hosted, every such label quoted in a value
+    position of an expression (``cond && 'my-host' || 'ubuntu-latest'``), and every ``autobot-*`` label quoted
+    anywhere in one (``fromJSON('"autobot-x"')``)."""
     if isinstance(runs_on, dict):
         runs_on = runs_on.get("labels")
     values = runs_on if isinstance(runs_on, list) else [runs_on]
     literal = {v for v in values if isinstance(v, str) and "${{" not in v and not v.startswith(_HOSTED_PREFIXES)}
-    return literal | _custom_labels(values)
+    return literal | _expression_labels(values) | _custom_labels(values)
 
 
 def _strings(node: object) -> list[str]:

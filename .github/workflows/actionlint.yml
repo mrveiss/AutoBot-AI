@@ -77,8 +77,7 @@ jobs:
 
   # #21713: every job a PR into release runs that runs a base-reading guard must take the #19466 base.
   # The guard reads every workflow file, so it runs here, on every workflow change, rather than
-  # spending the python suite on each one (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in
-  # repo_tests/_glob_declared_uncovered.py). It reads the ratchet base itself, so it takes the same two
+  # waiting on the python suite (which covers `.github/workflows/**` too since #23643). It reads the ratchet base itself, so it takes the same two
   # steps it requires of every other job.
   promotion-base-wiring:
     # Held (dependabot / release promotion), draft and un-admitted pull requests never reach this job: ci.yml's `fan-out` dispatches only what its `changes` job marked ready (#20825).
