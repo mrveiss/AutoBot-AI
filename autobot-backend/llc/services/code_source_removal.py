@@ -9,6 +9,8 @@ transaction as the project delete, and :func:`drain_removals` performs it after 
 until the source is gone. A failed commit rolls the entry back with the project, so no source is removed;
 a failed removal keeps the entry. After ``AUTOBOT_LLC_CODE_SOURCE_REMOVAL_MAX_ATTEMPTS`` failures an entry
 is marked stuck, kept, counted, and raised as one pending approval per company (#17038); it is never dropped.
+Approving it retries the listed removals (``code_source_removal_action``); rejecting it stands, and those
+entries are not proposed again.
 
 The source-store record is the source of truth for "is it gone": ``delete_source_and_cleanup`` returns False
 both for a missing source and for a failed cleanup, so success is re-read from the store, not inferred.
@@ -41,6 +43,10 @@ MAX_REMOVALS_PER_DRAIN = 50
 #: Marks the proposal this module raises, and the requester recorded on it (there is no agent UUID to invent).
 PROPOSAL_KIND = "code_source_removal_stuck"
 PROPOSAL_REQUESTER = "llc-code-source-removal"
+#: The post-approval action a proposal names; its executor is ``code_source_removal_action``.
+ACTION = "llc.code_source_removal_retry"
+#: Entries one proposal lists. An approval acts on the listed entries only, so none is decided unseen.
+MAX_ENTRIES_PER_PROPOSAL = 20
 
 
 def enqueue_removal(session: AsyncSession, project: Any, code_source_id: str) -> Entry:
@@ -52,16 +58,17 @@ def enqueue_removal(session: AsyncSession, project: Any, code_source_id: str) ->
     return entry
 
 
-def _claim_statement() -> sa.Select:
-    """Entries due now, oldest attempt first, locked against a concurrent drain."""
+def _claim_statement(only_ids: list[uuid.UUID] | None = None) -> sa.Select:
+    """Entries due now (of *only_ids* when given), oldest attempt first, locked against a concurrent drain."""
     retry_before = now_utc() - timedelta(seconds=LLC_CODE_SOURCE_REMOVAL_RETRY_SECONDS)
-    return (
+    due = (
         sa.select(Entry)
         .where(Entry.stuck_at.is_(None), sa.or_(Entry.last_attempt_at.is_(None), Entry.last_attempt_at <= retry_before))
         .order_by(Entry.last_attempt_at.asc().nulls_first(), Entry.created_at)
         .limit(MAX_REMOVALS_PER_DRAIN)
         .with_for_update(skip_locked=True)
     )
+    return due if only_ids is None else due.where(Entry.id.in_(only_ids))
 
 
 async def _remove_source(code_source_id: str) -> str | None:
@@ -108,12 +115,12 @@ async def _attempt(session: AsyncSession, entry: Entry) -> bool:
     return True
 
 
-async def drain_removals(session: AsyncSession) -> dict[str, int]:
-    """Claim and attempt the due entries; returns ``{removed, failed, stuck}``.
+async def drain_removals(session: AsyncSession, only_ids: list[uuid.UUID] | None = None) -> dict[str, int]:
+    """Claim and attempt the due entries (only *only_ids* when given); returns ``{removed, failed, stuck}``.
 
     Commits. An entry another worker holds is not seen (SKIP LOCKED), so a lost race drains nothing.
     """
-    entries = list((await session.execute(_claim_statement())).scalars().all())
+    entries = list((await session.execute(_claim_statement(only_ids))).scalars().all())
     removed = 0
     for entry in entries:
         removed += await _attempt(session, entry)
@@ -122,29 +129,56 @@ async def drain_removals(session: AsyncSession) -> dict[str, int]:
     return {"removed": removed, "failed": len(entries) - removed, "stuck": int(stuck or 0)}
 
 
-async def _companies_awaiting_review(session: AsyncSession) -> set:
-    """Companies that already hold a pending proposal from this module."""
-    pending = await session.execute(
-        sa.select(Approval.company_id).where(
-            Approval.requested_by_agent == PROPOSAL_REQUESTER,
-            Approval.approval_type == ApprovalType.DESTRUCTIVE_ACTION.value,
-            Approval.status == ApprovalStatus.PENDING.value,
-        )
+def _own_proposals(column: sa.ColumnElement, *statuses: ApprovalStatus) -> sa.Select:
+    """*column* of this module's proposals in any of *statuses*."""
+    return sa.select(column).where(
+        Approval.requested_by_agent == PROPOSAL_REQUESTER,
+        Approval.approval_type == ApprovalType.DESTRUCTIVE_ACTION.value,
+        Approval.status.in_([status.value for status in statuses]),
     )
-    return set(pending.scalars().all())
+
+
+async def _companies_awaiting_review(session: AsyncSession) -> set:
+    """Companies that already hold an undecided proposal from this module."""
+    undecided = (ApprovalStatus.PENDING, ApprovalStatus.REVISION_REQUESTED)
+    return set((await session.execute(_own_proposals(Approval.company_id, *undecided))).scalars().all())
+
+
+async def _rejected_entry_ids(session: AsyncSession) -> set[str]:
+    """Entries a person rejected a proposal for. The rejection stands: they are not proposed again (#17038)."""
+    contexts = await session.execute(_own_proposals(Approval.context, ApprovalStatus.REJECTED))
+    return {entry_id for context in contexts.scalars().all() for entry_id in (context or {}).get("removal_ids", [])}
 
 
 def _proposal_payload(rows: list[Entry]) -> dict[str, Any]:
+    listed = rows[:MAX_ENTRIES_PER_PROPOSAL]
     return {
         "kind": PROPOSAL_KIND,
-        "summary": f"Review {len(rows)} code source removal(s) that could not be completed",
-        "count": len(rows),
+        "action": ACTION,
+        "summary": (
+            f"{len(listed)} code source removal(s) could not be completed. Approve to retry them; "
+            "reject to keep the sources and not be asked about them again."
+        ),
+        "count": len(listed),
+        "removal_ids": [str(r.id) for r in listed],
         "removals": [
             {"project_id": str(r.project_id), "code_source_id": r.code_source_id, "error": r.last_error}
-            for r in rows[:20]
+            for r in listed
         ],
         "proposed_at": datetime.now(timezone.utc).isoformat(),
     }
+
+
+async def _proposable_by_company(session: AsyncSession) -> dict[Any, list[Entry]]:
+    """Stuck entries no one has rejected, grouped by their company, oldest first."""
+    stuck = sa.select(Entry).where(Entry.stuck_at.is_not(None)).order_by(Entry.created_at)
+    rows = (await session.execute(stuck)).scalars().all()
+    refused = await _rejected_entry_ids(session) if rows else set()
+    by_company: dict[Any, list[Entry]] = {}
+    for row in rows:
+        if str(row.id) not in refused:
+            by_company.setdefault(row.company_id, []).append(row)
+    return by_company
 
 
 async def propose_stuck(session: AsyncSession) -> list:
@@ -152,10 +186,7 @@ async def propose_stuck(session: AsyncSession) -> list:
 
     Returns them unpublished. The caller commits, then calls ``ApprovalService().publish_requested`` on each.
     """
-    stuck = sa.select(Entry).where(Entry.stuck_at.is_not(None)).order_by(Entry.created_at)
-    by_company: dict[Any, list[Entry]] = {}
-    for row in (await session.execute(stuck)).scalars().all():
-        by_company.setdefault(row.company_id, []).append(row)
+    by_company = await _proposable_by_company(session)
     if not by_company:
         return []
     waiting = await _companies_awaiting_review(session)

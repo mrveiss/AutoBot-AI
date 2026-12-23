@@ -32,6 +32,8 @@ from services.approval_execution import registered_action_proposers
 
 _BACKEND = pathlib.Path(__file__).resolve().parent.parent
 _REGISTER_CALL = "register_post_approval_action("
+#: The two ways a proposer files an approval: the general gate service, and the company-scoped LLC service.
+_CREATE_CALLS = ("create_approval(", "ApprovalService().request_approval(")
 #: Where the function is DEFINED -- not a registration, so never a call site.
 _DEFINITION = _BACKEND / "services" / "approval_execution.py"
 _SKIP_DIRS = {"__pycache__", "node_modules", ".venv", "venv", ".git"}
@@ -155,7 +157,7 @@ def test_every_proposer_actually_names_its_action_and_creates_an_approval(regist
             "spells the action out nor holds it in a module attribute -- it cannot be the "
             "thing that creates approvals naming it"
         )
-        assert "create_approval(" in source, (
+        assert any(call in source for call in _CREATE_CALLS), (
             f"action {action!r} declares proposer {proposed_by!r}, but that module never calls "
             "create_approval() -- the action would stay unreachable in production, which is "
             "exactly the defect #17315 fixed"

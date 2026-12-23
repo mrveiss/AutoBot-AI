@@ -35,8 +35,18 @@ def _sweep_session(due):
     return session
 
 
+@pytest.fixture
+def outbox():
+    """#22642: the sweep's outbox retry, patched so the session's project rows are not read as outbox entries."""
+    with (
+        patch("llc.scheduler.project_disposal_sweep.drain_removals", AsyncMock(return_value={})) as drain,
+        patch("llc.scheduler.project_disposal_sweep.propose_stuck", AsyncMock(return_value=[])) as propose,
+    ):
+        yield drain, propose
+
+
 @pytest.mark.asyncio
-async def test_sweep_disposes_due_projects():
+async def test_sweep_disposes_due_projects(outbox):
     due = [SimpleNamespace(id=uuid.uuid4(), code_source_id=None, disposal_approval_id=None)]
     session = _sweep_session(due)
     with (
@@ -48,10 +58,13 @@ async def test_sweep_disposes_due_projects():
         count = await _async_sweep()
     assert count == 1
     disp.assert_awaited_once()
+    drain, propose = outbox
+    drain.assert_awaited_once_with(session)
+    propose.assert_awaited_once_with(session)
 
 
 @pytest.mark.asyncio
-async def test_sweep_skips_unapproved_projects():
+async def test_sweep_skips_unapproved_projects(outbox):
     due = [SimpleNamespace(id=uuid.uuid4(), code_source_id=None, disposal_approval_id=uuid.uuid4())]
     session = _sweep_session(due)
     with (

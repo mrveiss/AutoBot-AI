@@ -35,14 +35,19 @@ async def _child_ids(session: AsyncSession, project_id: uuid.UUID) -> tuple[list
     return list(work_items), list(sprints)
 
 
-async def dispose(project: LLCProject, session: AsyncSession) -> tuple[Path, list[uuid.UUID]]:
+#: What one disposal owes after its commit: the attachment store root, the attachment removal ids, and the
+#: code-source outbox ids.
+Removals = tuple[Path, list[uuid.UUID], list[uuid.UUID]]
+
+
+async def dispose(project: LLCProject, session: AsyncSession) -> Removals:
     """Delete the project's work-items, sprints, the project row, and — when the
     linked CodeSource is not shared with other users — that source's clone + index.
     Idempotent; caller owns the surrounding transaction/commit. The KB collections are dropped only after
     that commit succeeds (#22587); the source removal is a durable outbox entry written in this transaction
     and drained after the commit with retry (#22642).
 
-    Returns ``(root, entry_ids)``: the attachment-file removals recorded in this transaction (#20160).
+    Returns ``(root, entry_ids, source_entry_ids)``: the removals recorded in this transaction (#20160, #22642).
     The caller commits through ``commit_and_drain``."""
     project_id = project.id
     code_source_id = project.code_source_id
@@ -60,28 +65,30 @@ async def dispose(project: LLCProject, session: AsyncSession) -> tuple[Path, lis
     await session.execute(delete(LLCProject).where(LLCProject.id == project_id))
 
     # #22642: the source removal is recorded here and performed after the commit, retried until it succeeds.
-    if code_source_id:
-        enqueue_removal(session, project, code_source_id)
+    source_entry_ids = [enqueue_removal(session, project, code_source_id).id] if code_source_id else []
     _drop_kb_after_commit(session, project_id, list(child_work_items), list(child_sprints))
     logger.info("Disposed project %s (source=%s)", project_id, code_source_id)
-    return root, entry_ids
+    return root, entry_ids, source_entry_ids
 
 
-async def commit_and_drain(session: AsyncSession, removals: list[tuple[Path, list[uuid.UUID]]]) -> None:
+async def commit_and_drain(session: AsyncSession, removals: list[Removals]) -> None:
     """Commit the disposal, then unlink the attachment files and drop the code sources it recorded (#20160, #22642).
 
     A failed commit raises before any unlink; the outbox rows roll back with it."""
     await session.commit()
-    for root, entry_ids in removals:
+    for root, entry_ids, _ in removals:
         await get_attachment_service().drain_after_work_item_delete(session, root, entry_ids)
-    await _drain_sources_best_effort(session)
+    await _drain_sources_best_effort(session, [entry_id for *_, ids in removals for entry_id in ids])
 
 
-async def _drain_sources_best_effort(session: AsyncSession) -> None:
-    """Drain the code-source outbox right after the commit; the disposal is already durable, so a failure
-    here is logged and the entries stay for the sweep (#22642)."""
+async def _drain_sources_best_effort(session: AsyncSession, entry_ids: list[uuid.UUID]) -> None:
+    """Drain the entries this disposal enqueued, and no others, right after the commit (#22642).
+
+    The disposal is already durable, so a failure here is logged and the entries stay for the sweep."""
+    if not entry_ids:
+        return
     try:
-        await drain_source_removals(session)
+        await drain_source_removals(session, only_ids=entry_ids)
     except Exception:  # noqa: BLE001 - the commit succeeded; the outbox entries remain for the sweep
         logger.exception("#22642: immediate code source removal failed; the sweep will retry")
         await session.rollback()

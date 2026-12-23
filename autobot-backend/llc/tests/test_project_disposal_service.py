@@ -85,7 +85,7 @@ async def test_dispose_records_one_removal_per_attachment_of_every_disposed_item
     get_svc.return_value.record_removals_for_work_items.assert_awaited_once_with(
         session, str(project.company_id), item_ids
     )
-    assert out == handle
+    assert out == (*handle, [])
 
 
 @pytest.mark.asyncio
@@ -100,12 +100,12 @@ async def test_commit_and_drain_drains_only_after_a_successful_commit():
 
     with patch("llc.services.project_disposal.get_attachment_service") as get_svc:
         get_svc.return_value.drain_after_work_item_delete = AsyncMock(side_effect=drain)
-        await commit_and_drain(session, [("root", ["e1"])])
+        await commit_and_drain(session, [("root", ["e1"], [])])
         assert order == ["commit", "drain"]
         session.commit = AsyncMock(side_effect=RuntimeError("commit failed"))
         get_svc.return_value.drain_after_work_item_delete.reset_mock()
         with pytest.raises(RuntimeError):
-            await commit_and_drain(session, [("root", ["e1"])])
+            await commit_and_drain(session, [("root", ["e1"], [])])
         get_svc.return_value.drain_after_work_item_delete.assert_not_awaited()
 
 
@@ -179,7 +179,8 @@ async def test_successful_commit_drains_sources_and_drops_kb_after_commit():
         drop.assert_not_awaited()
         await commit_and_drain(session, [removals])
         await _settle_after_commit()
-    drain.assert_awaited_once_with(session)
+    drain.assert_awaited_once_with(session, only_ids=removals[2])
+    assert removals[2] == [session.add.call_args.args[0].id]  # this disposal's own entry, no other company's
     drop.assert_awaited_once()
 
 

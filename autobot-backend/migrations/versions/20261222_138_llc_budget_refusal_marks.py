@@ -4,8 +4,8 @@
 # Author: mrveiss
 """Database mark that makes the budget-refusal record's de-duplication atomic (#22521).
 
-Revision ID: 20261222_137
-Revises: 20261222_136
+Revision ID: 20261222_138
+Revises: 20261222_137
 Create Date: 2026-12-22 00:00:02.000000
 
 ``NO DATA LOSS``: one new table with a unique key (company, agent node, remaining budget); no
@@ -14,7 +14,7 @@ existing row is read, rewritten or backfilled. Guarded for a database that ``cre
 Downgrade drops the table. Its rows are only de-duplication marks for activity rows that stay in
 ``llc_activity_log``; the worst effect of losing them is one repeated refusal row per open episode.
 
-Chain: descends from ``20261222_136``. A single head is required, so this one is re-parented if another
+Chain: descends from ``20261222_137``. A single head is required, so this one is re-parented if another
 revision lands first.
 """
 
@@ -26,8 +26,8 @@ from sqlalchemy.dialects.postgresql import UUID
 
 from migrations.guards import has_table
 
-revision: str = "20261222_137"
-down_revision: Union[str, None] = "20261222_136"
+revision: str = "20261222_138"
+down_revision: Union[str, None] = "20261222_137"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

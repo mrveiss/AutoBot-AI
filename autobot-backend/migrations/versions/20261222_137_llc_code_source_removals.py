@@ -4,8 +4,8 @@
 # Author: mrveiss
 """Removal outbox for a disposed project's code source (#22642).
 
-Revision ID: 20261222_136
-Revises: 20261221_135
+Revision ID: 20261222_137
+Revises: 20261221_136
 Create Date: 2026-12-22 00:00:01.000000
 
 ``NO DATA LOSS``: one new table; no existing row is read, rewritten or backfilled. Guarded for a database
@@ -14,7 +14,7 @@ that ``create_all`` already built.
 Downgrade drops the table only while it is empty: a pending row is an owed source removal, and dropping the
 table would forget it. It refuses, naming the count, rather than lose it silently.
 
-Chain: descends from ``20261221_135``. A single head is required, so this one is re-parented if another
+Chain: descends from ``20261221_136``. A single head is required, so this one is re-parented if another
 revision lands first.
 """
 
@@ -26,8 +26,8 @@ from sqlalchemy.dialects.postgresql import UUID
 
 from migrations.guards import has_table
 
-revision: str = "20261222_136"
-down_revision: Union[str, None] = "20261221_135"
+revision: str = "20261222_137"
+down_revision: Union[str, None] = "20261221_136"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

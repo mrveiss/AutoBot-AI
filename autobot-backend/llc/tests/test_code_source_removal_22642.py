@@ -10,6 +10,8 @@ import pytest
 
 from llc.models.code_source_removal import LLCCodeSourceRemoval as Entry
 from llc.services import code_source_removal as svc
+from llc.services import code_source_removal_action as action
+from services.approval_execution import ActionRefused, is_registered_action, is_server_only_action
 
 
 def _entry(attempts: int = 0) -> Entry:
@@ -109,7 +111,7 @@ def _rows(items: list) -> MagicMock:
 async def test_each_company_is_proposed_only_its_own_stuck_entries_and_nothing_is_deleted():
     ours, theirs = _entry(attempts=10), _entry(attempts=10)
     session = AsyncMock()
-    session.execute = AsyncMock(side_effect=[_rows([ours, theirs]), _rows([])])
+    session.execute = AsyncMock(side_effect=[_rows([ours, theirs]), _rows([]), _rows([])])
     with patch.object(svc, "ApprovalService") as approval:
         approval.return_value.request_approval = AsyncMock(side_effect=["a1", "a2"])
         assert await svc.propose_stuck(session) == ["a1", "a2"]
@@ -124,7 +126,60 @@ async def test_each_company_is_proposed_only_its_own_stuck_entries_and_nothing_i
 async def test_a_company_with_a_pending_proposal_is_not_proposed_again():
     entry = _entry(attempts=10)
     session = AsyncMock()
-    session.execute = AsyncMock(side_effect=[_rows([entry]), _rows([entry.company_id])])
+    session.execute = AsyncMock(side_effect=[_rows([entry]), _rows([]), _rows([entry.company_id])])
     with patch.object(svc, "ApprovalService") as approval:
         assert await svc.propose_stuck(session) == []
         approval.return_value.request_approval.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_proposal_stands_and_its_entry_is_not_proposed_again():
+    refused, fresh = _entry(attempts=10), _entry(attempts=10)
+    session = AsyncMock()
+    rejected = _rows([{"removal_ids": [str(refused.id)]}])
+    session.execute = AsyncMock(side_effect=[_rows([refused, fresh]), rejected, _rows([])])
+    with patch.object(svc, "ApprovalService") as approval:
+        approval.return_value.request_approval = AsyncMock(return_value="a1")
+        assert await svc.propose_stuck(session) == ["a1"]
+    payload = approval.return_value.request_approval.await_args.kwargs["payload"]
+    assert payload["removal_ids"] == [str(fresh.id)] and payload["action"] == svc.ACTION
+
+
+def _approval(requester: str, ids: list) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        company_id=uuid.uuid4(),
+        status="approved",
+        requested_by_agent=requester,
+        decided_by_user="u",
+        context={"action": svc.ACTION, "removal_ids": ids},
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_approved_proposal_requeues_only_its_listed_entries_of_its_own_company():
+    entry_id = uuid.uuid4()
+    approval = _approval(svc.PROPOSAL_REQUESTER, [str(entry_id)])
+    session = AsyncMock()
+    session.add = MagicMock()
+    session.execute = AsyncMock(return_value=SimpleNamespace(rowcount=1))
+    with patch.object(action, "audit_log", AsyncMock()):
+        await action.execute_removal_retry(approval, session)
+    statement = session.execute.await_args.args[0].compile()
+    assert statement.params["company_id_1"] == approval.company_id and statement.params["id_1"] == [entry_id]
+    assert statement.params["stuck_at"] is None and statement.params["attempts"] == 0
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_proposal_someone_else_filed_is_refused():
+    session = AsyncMock()
+    with pytest.raises(ActionRefused):
+        await action.execute_removal_retry(_approval("a-user", [str(uuid.uuid4())]), session)
+    session.execute.assert_not_awaited()
+
+
+def test_the_retry_action_is_registered_server_only_and_the_board_route_runs_it():
+    import llc.api.approvals  # noqa: F401,PLC0415 -- the route module registers the handler
+
+    assert is_registered_action(svc.ACTION) and is_server_only_action(svc.ACTION)
