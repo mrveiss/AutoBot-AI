@@ -82,7 +82,7 @@ logger = get_logger(__name__)
 # Process-level locks keyed by cache file path.  Two concurrent index_directory()
 # calls that share the same cache file (same CodeIndexer instance or different
 # instances pointing at the same path) will serialize through this lock so that
-# neither loses the other's cache entries.
+# neither loses the other's cache entries. Other worker processes are excluded by the save itself (code_index_cache).
 _CACHE_FILE_LOCKS: dict[str, asyncio.Lock] = {}
 
 
@@ -1019,6 +1019,7 @@ class CodeIndexer:
     def _load_cache(self) -> dict[str, str]:
         """Load the per-file content-hash cache; why it was discarded is logged only if a run consults it (#23514)."""
         entries, self._report_discard = load_hash_cache(self._cache_file, self._cache_version, self._source_id, logger)
+        self._saved_cache = dict(entries)  # a save writes only what changed since: other builds share the file
         return entries
 
     def _log_discarded_cache(self) -> None:
@@ -1028,4 +1029,6 @@ class CodeIndexer:
             self._report_discard = None
 
     def _save_cache(self) -> None:
-        save_hash_cache(self._cache_file, self._hash_cache, self._cache_version, logger)
+        self._saved_cache = save_hash_cache(
+            self._cache_file, self._hash_cache, self._saved_cache, self._cache_version, logger
+        )

@@ -7,6 +7,9 @@
 A load never logs by itself. It returns the log call explaining a discard, and ``CodeIndexer`` makes it when a
 run first consults the cache: so a run that loads twice says it once, and a forced run, which embeds every file
 because its caller asked, never blames the cache.
+
+The file is shared by every source, and by every backend worker process. A save therefore writes only what its
+build changed, merged under a cross-process lock into the file as it is now, and replaces the file atomically.
 """
 
 import json
@@ -15,10 +18,23 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
+
 # Key under which the hash cache carries the version that wrote it (EXTRACTOR_VERSION +
 # grammar versions, #21316). Deliberately not a valid relative path, so it can never
 # collide with a cached file entry.
 CACHE_VERSION_KEY = "::extractor_version"
+
+
+def _read_cache(path: Path) -> "tuple[dict[str, str], str]":
+    """What *path* holds, and why it cannot be used ("" when it can)."""
+    if not path.exists():
+        return {}, "missing"
+    try:
+        cached = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return {}, "unreadable" if isinstance(exc, OSError) else "malformed"
+    return (cached, "") if isinstance(cached, dict) else ({}, "malformed")
 
 
 def load_hash_cache(
@@ -28,13 +44,7 @@ def load_hash_cache(
 
     #13508: bumping ``EXTRACTOR_VERSION`` must re-extract unchanged files too.
     """
-    reason = "missing"
-    if path.exists():
-        try:
-            cached = json.loads(path.read_text(encoding="utf-8"))
-            reason = "" if isinstance(cached, dict) else "malformed"
-        except Exception as exc:
-            reason = "unreadable" if isinstance(exc, OSError) else "malformed"
+    cached, reason = _read_cache(path)
     if reason:
         message = "code_indexer: hash cache %s, source %s: embedding every file"
         return {}, partial(logger.warning, message, reason, source_id)
@@ -48,11 +58,32 @@ def load_hash_cache(
     return cached, None
 
 
-def save_hash_cache(path: Path, entries: dict[str, str], version: str, logger: Any) -> None:
-    """Write *entries* to *path*, stamped with *version*; a failed write is logged, never raised."""
+def _merged(path: Path, entries: dict[str, str], saved: dict[str, str], version: str) -> dict[str, str]:
+    """The file's entries with this build's changes since *saved* applied: every other build's entry is kept.
+
+    A file that cannot be used, or that another version wrote, holds nothing to keep: *entries* replace it.
+    """
+    stored, reason = _read_cache(path)
+    if reason or stored.pop(CACHE_VERSION_KEY, None) != version:
+        return dict(entries)
+    for key in saved.keys() - entries.keys():
+        stored.pop(key, None)
+    stored.update({key: value for key, value in entries.items() if saved.get(key) != value})
+    return stored
+
+
+def save_hash_cache(
+    path: Path, entries: dict[str, str], saved: dict[str, str], version: str, logger: Any
+) -> dict[str, str]:
+    """Merge the changes from *saved* to *entries* into *path*; a failed write is logged, never raised.
+
+    Returns the *saved* of the next call: unchanged after a failure, so the changes are written again.
+    """
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {**entries, CACHE_VERSION_KEY: version}
-        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        with exclusive_file_lock(path):
+            payload = {**_merged(path, entries, saved, version), CACHE_VERSION_KEY: version}
+            write_atomically(path, json.dumps(payload, indent=2))
     except OSError as e:
         logger.warning("Could not save code index cache: %s", e)
+        return saved
+    return dict(entries)
