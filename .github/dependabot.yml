@@ -74,8 +74,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -194,8 +194,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -498,8 +498,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -574,8 +574,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -639,8 +639,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -709,8 +709,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -793,8 +793,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -883,8 +883,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -942,8 +942,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -990,8 +990,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
@@ -1093,8 +1093,8 @@ updates:
         # #21472 (maintainer decision 2026-11-16): held at main's line; croniter 7.
         versions: [">=7.0.0"]
       - dependency-name: "pypdf"
-        # #21472 (maintainer decision 2026-11-16): held at main's line; pypdf 7.
-        versions: [">=7.0.0"]
+        # #23619: pypdf 7.2 is the CVE-2026-150312 fix (constraints/shared.txt <8); pypdf 8 held.
+        versions: [">=8.0.0"]
       - dependency-name: "watchdog"
         # #21472 (maintainer decision 2026-11-16): held at main's line; watchdog 7.
         versions: [">=7.0.0"]
