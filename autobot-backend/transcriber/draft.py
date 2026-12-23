@@ -40,6 +40,8 @@ class SeparationResult:
     status: str
     turns: list = field(default_factory=list)
     reason: str | None = None
+    #: The turns with no two speakers at once, for cutting audio; empty when the separator gives none.
+    exclusive_turns: list = field(default_factory=list)
 
 
 def library_missing() -> SeparationResult:
@@ -59,7 +61,8 @@ async def run_separation(service, wav_path: str, expected_speakers: int | None =
         logger.warning("Speaker separation failed: %s", type(exc).__name__)
         return SeparationResult(SEPARATION_FAILED, reason=REASON_ERROR)
     logger.info("Speaker separation: %d turns", len(turns))
-    return SeparationResult(SEPARATION_RAN, turns=turns)
+    exclusive = getattr(turns, "exclusive", None) or []
+    return SeparationResult(SEPARATION_RAN, turns=turns, exclusive_turns=exclusive)
 
 
 SINGLE_SPEAKER_LABEL = "SPEAKER_00"

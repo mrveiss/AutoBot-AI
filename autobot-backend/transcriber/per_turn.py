@@ -96,7 +96,7 @@ async def _transcribe_turn(registry, wav_path: str, turn, route, session: Extern
 
 def readable_turns(separation: SeparationResult) -> list:
     return join_turns(
-        separation.turns,
+        separation.exclusive_turns or separation.turns,  # exclusive: overlapped words are heard once
         max_gap=env("AUTOBOT_TRANSCRIBER_TURN_JOIN_GAP_SECONDS"),
         max_seconds=env("AUTOBOT_TRANSCRIBER_TURN_MAX_SECONDS"),
     )

@@ -79,3 +79,19 @@ async def test_video_has_the_audio_route_ownership_and_path_checks(ctx):
 def test_every_format_the_upload_page_offers_is_accepted():
     offered = re.search(r"const ACCEPT = '([^']+)'", _UPLOAD_MODAL.read_text(encoding="utf-8")).group(1)
     assert set(offered.split(",")) <= SecurityConstants.ALLOWED_AUDIO_EXTENSIONS
+
+
+@pytest.mark.asyncio
+async def test_a_suffix_range_is_the_end_of_the_file_and_an_end_past_it_is_clamped(ctx):
+    suffix = await _get(ctx, ctx.rid, "bytes=-100")
+    assert suffix.status_code == 206 and suffix.headers["content-range"] == "bytes 199900-199999/200000"
+    clamped = await _get(ctx, ctx.rid, "bytes=199000-999999")
+    assert clamped.status_code == 206 and clamped.headers["content-range"] == "bytes 199000-199999/200000"
+
+
+@pytest.mark.asyncio
+async def test_416_only_for_a_range_that_cannot_be_satisfied(ctx):
+    for unsatisfiable in ("bytes=200000-", "bytes=-0"):
+        assert (await _get(ctx, ctx.rid, unsatisfiable)).status_code == 416
+    ignored = await _get(ctx, ctx.rid, "bytes=9-3")
+    assert ignored.status_code == 200 and ignored.headers["content-length"] == "200000"

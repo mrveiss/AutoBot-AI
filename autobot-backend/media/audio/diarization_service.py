@@ -63,6 +63,12 @@ class SpeakerSegment:
         }
 
 
+class SpeakerTurns(list):
+    """The turns as heard, overlaps included; ``exclusive`` holds them with one speaker at a time (pyannote 4)."""
+
+    exclusive: Optional[List[SpeakerSegment]] = None
+
+
 class DiarizationService:
     """Service for speaker diarization using Pyannote."""
 
@@ -121,14 +127,10 @@ class DiarizationService:
             )
 
             # Convert to speaker segments
-            segments = []
-            for turn, _, speaker in _annotation_of(diarization).itertracks(yield_label=True):
-                segment = SpeakerSegment(
-                    speaker_label=speaker,
-                    start_time=turn.start,
-                    end_time=turn.end,
-                )
-                segments.append(segment)
+            segments = SpeakerTurns(_segments_of(_annotation_of(diarization)))
+            exclusive = getattr(diarization, "exclusive_speaker_diarization", None)
+            if exclusive is not None and not hasattr(diarization, "itertracks"):
+                segments.exclusive = _segments_of(exclusive)
 
             logger.info(
                 f"Diarization complete: {len(segments)} segments, "
@@ -171,6 +173,13 @@ class DiarizationService:
 def _annotation_of(output: Any) -> Any:
     """pyannote 4.x returns an object holding the annotation; 3.x returned the annotation itself."""
     return output if hasattr(output, "itertracks") else output.speaker_diarization
+
+
+def _segments_of(annotation: Any) -> List["SpeakerSegment"]:
+    return [
+        SpeakerSegment(speaker_label=speaker, start_time=turn.start, end_time=turn.end)
+        for turn, _, speaker in annotation.itertracks(yield_label=True)
+    ]
 
 
 def _audio_input(audio_path: str) -> Any:
