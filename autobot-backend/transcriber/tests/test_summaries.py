@@ -15,8 +15,12 @@ import pytest_asyncio
 from docx import Document
 from fastapi import HTTPException
 
-from transcriber.ai.context import main_language
+from api import transcripts
+from api.schemas_transcripts import AnalysisType, TranscriptAnalyzeRequest
+from services.llm_fallback_chain import ProviderNotAllowed, only_external, resolve_attempt_provider
+from transcriber.ai.context import Transcript, main_language
 from transcriber.database import Database
+from transcriber.export.segments import build_segment_list
 from transcriber.models import AiAskRequest, TranscriberExportRequest
 from transcriber.routes import ai
 from transcriber.routes.export import export_recording
@@ -50,7 +54,8 @@ def _model(monkeypatch, fail_on: str | None = None) -> list[tuple[str, str]]:
         calls.append((system, user))
         if fail_on and fail_on in user and "one part of a longer one" in system:
             raise RuntimeError("model unavailable")
-        yield "decision: pump" if _DECISION in user else "nothing decided"
+        # A part answers from the transcript line; the merge call answers from the parts' replies.
+        yield "decision: pump" if _DECISION in user or "decision: pump" in user else "nothing decided"
 
     monkeypatch.setattr(ai, "get_llm_service", lambda: MagicMock(stream=stream))
     monkeypatch.setenv("AUTOBOT_TRANSCRIPT_PART_CHARS", "2000")
@@ -140,3 +145,53 @@ async def test_a_stored_summary_is_exported_on_its_own_or_with_the_transcript(db
 
     assert "decision: pump" in alone and _DECISION not in alone
     assert "decision: pump" in together and _DECISION in together
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_local_model_never_falls_over_to_an_unselected_external_one():
+    """owner ruling of 2026-10-30/31 (#18229): private content leaves only to a provider the user selected."""
+    reached = []
+
+    class _Registry:
+        async def get_provider_for_request(self, **_kwargs):
+            return MagicMock(provider_name="openai", stream_completion=reached.append)
+
+    with only_external("ollama"), pytest.raises(ProviderNotAllowed, match="openai"):
+        await resolve_attempt_provider(_Registry(), "ollama", None)
+    with only_external("openai"):
+        assert (await resolve_attempt_provider(_Registry(), "openai", None))[0].provider_name == "openai"
+    assert not reached
+
+
+@pytest.mark.asyncio
+async def test_the_analyze_socket_reads_every_part_too(db, monkeypatch):
+    calls: list[str] = []
+
+    async def stream(messages, **_kwargs):
+        calls.append(messages[-1]["content"])
+        yield "decision: pump"
+
+    monkeypatch.setattr(transcripts, "get_llm_service", lambda: MagicMock(stream=stream))
+    monkeypatch.setenv("AUTOBOT_TRANSCRIPT_PART_CHARS", "2000")
+    rid = await _recording(db)
+    content = Transcript(await build_segment_list(rid, db))
+    request = TranscriptAnalyzeRequest(analysis_type=AnalysisType.SUMMARIZE)
+
+    tokens = [t async for t in transcripts._stream_analysis(content, request, user_id="u1", recording_id=rid)]
+
+    assert len(calls) > 3 and any(_DECISION in sent for sent in calls)
+    assert "decision: pump" in "".join(tokens)
+
+
+@pytest.mark.asyncio
+async def test_an_export_says_when_the_summary_is_outdated(db, monkeypatch):
+    _model(monkeypatch)
+    rid = await _recording(db, lines=2)
+    await _ask(db, rid)
+    await db.update_segment_text((await db.list_segments(rid))[0]["id"], "corrected")
+
+    body = TranscriberExportRequest(format="docx", summary="summarize", include_transcript=False)
+    response = await export_recording(rid, body, _as("u1"), db)
+
+    text = "\n".join(p.text for p in Document(io.BytesIO(response.body)).paragraphs)
+    assert "changed after this text was written" in text

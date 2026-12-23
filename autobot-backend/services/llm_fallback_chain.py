@@ -25,12 +25,15 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from typing import Any, List
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Iterator, List
 
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_constants import TTL_1_HOUR
+from llm_shared.failover_policy import is_local_provider
 from llm_shared.fallback_events import emit_fallback_event
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
 
@@ -53,6 +56,39 @@ class StreamRetry(Exception):
         self.next_provider = next_provider
 
 
+#: When set, the one external provider the calls in this context may reach (#18233); local ones always may.
+_ALLOWED_EXTERNAL: ContextVar[str | None] = ContextVar("llm_allowed_external", default=None)
+
+
+class ProviderNotAllowed(RuntimeError):
+    """The only provider that could answer is an external one the user has not selected."""
+
+    def __init__(self, provider_name: str, allowed: str) -> None:
+        super().__init__(
+            f"The selected language model ({allowed}) is not reachable, and {provider_name} is an external "
+            "service that has not been selected, so nothing was sent to it."
+        )
+
+
+@contextmanager
+def only_external(allowed: str) -> Iterator[None]:
+    """For calls carrying private content: no external provider but *allowed*, on first try or fallback."""
+    token = _ALLOWED_EXTERNAL.set(allowed)
+    try:
+        yield
+    finally:
+        _ALLOWED_EXTERNAL.reset(token)
+
+
+def _require_allowed(provider: Any) -> None:
+    allowed = _ALLOWED_EXTERNAL.get()
+    if provider is None or allowed is None:
+        return
+    name = provider.provider_name
+    if name != allowed and not is_local_provider(name):
+        raise ProviderNotAllowed(name, allowed)
+
+
 async def resolve_attempt_provider(
     registry: Any, current_provider_name: str | None, conversation_id: str | None
 ) -> tuple[Any, str | None]:
@@ -69,6 +105,7 @@ async def resolve_attempt_provider(
         )
     except AllCredentialsNeedReauthError as exc:
         return None, str(exc)
+    _require_allowed(provider)
     return provider, None
 
 

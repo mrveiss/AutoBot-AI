@@ -5,9 +5,8 @@
 # Author: mrveiss
 """Streaming AI analysis route, and the stored results.
 
-Streams through ``LLMService.stream()``, which resolves the provider, falls back
-on a rate limit, and records the spend against the caller and the recording
-(#16924).
+Streams through ``LLMService.stream()``, which records the spend against the caller and the recording
+(#16924). The transcript reaches a local model or the provider the user selected, never another external one.
 """
 
 import json
@@ -20,9 +19,17 @@ from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import CategoryDefaults
 from llm_shared.run_credentials import llm_principal_scope
 from services.chat_budget_gate import ChatBudgetExceeded
+from services.llm_fallback_chain import ProviderNotAllowed, only_external
 from services.llm_service import get_llm_service
 from services.llm_usage_recording import spend_attribution
-from transcriber.ai.context import analyse_parts, build_context, fingerprint, main_language, split_into_parts
+from transcriber.ai.context import (
+    analyse_parts,
+    build_context,
+    chosen_llm_provider,
+    fingerprint,
+    main_language,
+    split_into_parts,
+)
 from transcriber.ai.prompts import ANALYSIS_MAX_TOKENS, get_system_prompt, language_instruction
 from transcriber.database import Database
 from transcriber.deps import authenticate, caller_can_access, caller_principal_of, get_transcriber_db_from_request
@@ -55,12 +62,14 @@ async def _owned_recording(recording_id: int, request: Request, db: Database):
     return rec
 
 
-def _asker(attribution: dict):
+def _asker(attribution: dict, provider: str):
     """The LLM path for every call of one ask, all recorded against the same caller and recording."""
 
     def ask(system_prompt: str, context: str):
         messages = _ask_messages(system_prompt, context)
-        return get_llm_service().stream(messages, max_tokens=ANALYSIS_MAX_TOKENS, metadata=attribution)
+        return get_llm_service().stream(
+            messages, provider_name=provider, max_tokens=ANALYSIS_MAX_TOKENS, metadata=attribution
+        )
 
     return ask
 
@@ -94,13 +103,15 @@ def _saver(db: Database, recording_id: int, action: str, language: str | None, s
     return save
 
 
-async def _sse(events, principal: tuple, recording_id: int):
+async def _sse(events, principal: tuple, recording_id: int, provider: str):
     try:
-        with llm_principal_scope(*principal):
+        with llm_principal_scope(*principal), only_external(provider):
             async for event in events:
                 yield f"data: {json.dumps(event)}\n\n"
     except ChatBudgetExceeded as exc:
         yield f"data: {json.dumps({'error': exc.message, **exc.detail})}\n\n"
+    except ProviderNotAllowed as exc:
+        yield f"data: {json.dumps({'error': str(exc)})}\n\n"
     except Exception:
         logger.exception("AI analysis failed for recording=%s", recording_id)
         yield f"data: {json.dumps({'error': 'AI analysis failed'})}\n\n"
@@ -122,9 +133,12 @@ async def ai_ask(
 
     principal_id, org_id = caller_principal_of(request)
     attribution = spend_attribution(user_id=principal_id, endpoint=_ASK_ENDPOINT, recording_id=recording_id)
-    events = _events(segments, system_prompt, _asker(attribution))
+    provider = chosen_llm_provider()
+    events = _events(segments, system_prompt, _asker(attribution, provider))
     events = _keep_result(events, _saver(db, recording_id, body.action, language, segments))
-    return StreamingResponse(_sse(events, (principal_id, org_id), recording_id), media_type="text/event-stream")
+    return StreamingResponse(
+        _sse(events, (principal_id, org_id), recording_id, provider), media_type="text/event-stream"
+    )
 
 
 @router.get("/recordings/{recording_id}/ai/results")

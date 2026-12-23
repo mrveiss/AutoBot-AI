@@ -38,9 +38,16 @@ from constants.threshold_constants import CategoryDefaults
 from knowledge import get_knowledge_base
 from llm_shared.run_credentials import llm_principal_scope_for
 from services.chat_budget_gate import ChatBudgetExceeded
+from services.llm_fallback_chain import ProviderNotAllowed, only_external
 from services.llm_service import get_llm_service
 from services.llm_usage_recording import spend_attribution
-from transcriber.ai.context import build_context
+from transcriber.ai.context import (
+    Transcript,
+    analyse_parts,
+    chosen_llm_provider,
+    split_into_parts,
+    time_ranges,
+)
 from transcriber.ai.prompts import ANALYSIS_MAX_TOKENS, get_system_prompt
 from transcriber.deps import can_access_transcriber_row, resolve_user_id
 from transcriber.export.segments import build_segment_list
@@ -77,7 +84,7 @@ async def _load_transcript_content(state: State, transcript_id: str, caller_id: 
     if rec["status"] != "complete":
         raise HTTPException(status_code=400, detail="Recording not yet transcribed")
     segments = await build_segment_list(rec["id"], state.transcriber_db)
-    return build_context(segments)
+    return Transcript(segments)
 
 
 def _validate_analysis_request(request: TranscriptAnalyzeRequest) -> None:
@@ -100,6 +107,41 @@ def _analysis_messages(transcript_content: str, request: TranscriptAnalyzeReques
     return messages
 
 
+async def _analysis_tokens(transcript: str, request: TranscriptAnalyzeRequest, ask) -> AsyncIterator[str]:
+    """One call for a transcript that fits; parts and a merge for a longer one, as the transcriber does (#23676)."""
+    segments = getattr(transcript, "segments", [])
+    parts = split_into_parts(segments)
+    messages = _analysis_messages(transcript, request)
+    if len(parts) <= 1:
+        async for token in ask(messages):
+            yield token
+        return
+
+    def ask_part(system_prompt: str, text: str):
+        part_messages = _analysis_messages(text, request)
+        part_messages[0]["content"] = system_prompt
+        return ask(part_messages)
+
+    async for event in analyse_parts(parts, messages[0]["content"], ask_part):
+        if "missing" in event:
+            yield f"[Missing from this analysis: {time_ranges(event['missing'])}]\n\n"
+        if "content" in event:
+            yield event["content"]
+
+
+def _llm_ask(user_id: str | None, recording_id: int | None):
+    """``(provider, ask)``: one streamed call to the model the user chose, recorded against them."""
+    attribution = spend_attribution(user_id=user_id, endpoint=_ANALYZE_ENDPOINT, recording_id=recording_id)
+    provider = chosen_llm_provider()
+
+    def ask(messages):
+        return get_llm_service().stream(
+            messages, provider_name=provider, max_tokens=ANALYSIS_MAX_TOKENS, metadata=attribution
+        )
+
+    return provider, ask
+
+
 async def _stream_analysis(
     transcript_content: str,
     request: TranscriptAnalyzeRequest,
@@ -107,21 +149,20 @@ async def _stream_analysis(
     user_id: str | None = None,
     recording_id: int | None = None,
 ) -> AsyncIterator[str]:
-    """Stream AI analysis of transcript content through ``LLMService.stream()``.
+    """Stream AI analysis of a transcript; prompts and the part-by-part path are the transcriber's own.
 
-    Prompts are shared with the transcriber SSE endpoint
-    (transcriber/routes/ai.py) via transcriber.ai.prompts so the two
-    analysis surfaces cannot drift. ``LLMService.stream()`` resolves the
-    provider, falls back on a rate limit, and records the spend against
-    ``user_id`` and the recording (#16924).
+    The transcript reaches a local model or the provider the user selected, never another external one
+    (#18233); spend is recorded against ``user_id`` (#16924).
     """
     try:
-        attribution = spend_attribution(user_id=user_id, endpoint=_ANALYZE_ENDPOINT, recording_id=recording_id)
-        messages = _analysis_messages(transcript_content, request)
-        async for token in get_llm_service().stream(messages, max_tokens=ANALYSIS_MAX_TOKENS, metadata=attribution):
-            yield token
+        provider, ask = _llm_ask(user_id, recording_id)
+        with only_external(provider):
+            async for token in _analysis_tokens(transcript_content, request, ask):
+                yield token
     except ChatBudgetExceeded as exc:
         yield f"\n\n[ERROR: {exc.message}]"  # the refusal text is written for the user (#16845)
+    except ProviderNotAllowed as exc:
+        yield f"\n\n[ERROR: {exc}]"
     except Exception as e:
         # Security: Log full error but only send generic message to client
         logger.error("Analysis streaming failed: %s", e, exc_info=True)

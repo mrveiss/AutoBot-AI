@@ -14,6 +14,7 @@ from typing import AsyncIterator, Callable
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from services.chat_budget_gate import ChatBudgetExceeded
+from services.llm_fallback_chain import ProviderNotAllowed
 from transcriber.util import format_timestamp as _fmt_ts
 
 _LANGUAGE_CODE = re.compile(r"[a-z]{2,3}(-[A-Za-z]+)?")
@@ -58,7 +59,28 @@ def split_into_parts(segments: list[dict], *, max_chars: int | None = None) -> l
             total = 0
         groups[-1].append(seg)
         total += size
-    return [Part("\n".join(map(_line, g)), g[0]["start"], max(s["end"] for s in g)) for g in groups]
+    return [Part("\n".join(map(_line, g)), g[0]["start"], max(s.get("end", s["start"]) for s in g)) for g in groups]
+
+
+class Transcript(str):
+    """The whole transcript as text, keeping the segments so that a long one is analysed in parts."""
+
+    def __new__(cls, segments: list[dict]) -> "Transcript":
+        made = super().__new__(cls, "\n".join(map(_line, segments)))
+        made.segments = segments
+        return made
+
+
+def chosen_llm_provider() -> str:
+    """The LLM provider the user has selected in settings: the only external one a transcript may go to."""
+    from config import config_manager
+    from config.model_config import resolve_active_llm
+
+    return resolve_active_llm(config_manager.get_llm_config())[0]
+
+
+def time_ranges(ranges: list) -> str:
+    return ", ".join(f"{_fmt_ts(start)}-{_fmt_ts(end)}" for start, end in ranges)
 
 
 def fingerprint(segments: list[dict]) -> str:
@@ -93,7 +115,7 @@ async def _collect(ask: Ask, system_prompt: str, text: str) -> str | None:
     """One whole reply, or None when the call failed or said nothing."""
     try:
         reply = "".join([chunk async for chunk in ask(system_prompt, text)])
-    except ChatBudgetExceeded:
+    except (ChatBudgetExceeded, ProviderNotAllowed):
         raise
     except Exception:
         logger.exception("transcript analysis call failed")
