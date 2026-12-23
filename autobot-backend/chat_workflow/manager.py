@@ -2373,8 +2373,6 @@ before summarizing.
                 iteration,
                 len(ctx.execution_history),
             )
-            if fallback := self._parse_exhausted_fallback(ctx, llm_response, iteration):
-                yield fallback
             yield (llm_response, tool_calls, True)
             return
 
@@ -2524,6 +2522,9 @@ before summarizing.
             else:
                 yield item
 
+        if should_stop and llm_response is not None:  # graph path: apply_parse_feedback owns it (#23296)
+            if fallback := self._parse_exhausted_fallback(ctx, llm_response, iteration):
+                yield fallback
         yield (llm_response, tool_calls, should_stop)
 
     async def _yield_tool_results_and_decide(

@@ -15,6 +15,7 @@ import pytest
 
 import chat_workflow.graph as graph
 from async_chat_workflow import WorkflowMessage
+from chat_workflow import final_pass, limits
 from chat_workflow.graph_parse_feedback import apply_parse_feedback
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
@@ -259,3 +260,80 @@ def test_a_fence_emptied_by_removing_its_call_is_no_answer():  # #23626 review
     broken = '<TOOL_CALL name="web_search" params=\'{"q": \'>x</TOOL_CALL>'
     assert visible_answer(f"```\n{CALL}\n```") == "" and visible_answer(f"```json\n{broken}\n```") == ""
     assert "ls -la" in visible_answer("```\nls -la\n```")
+
+
+THOUGHT_ONLY = "[THOUGHT] ask first[/THOUGHT]"
+BROKEN_CALL = '<TOOL_CALL name="web_search" params=\'{"query": \'>look it up'
+
+
+def _manager_replying(text: str) -> ChatWorkflowManager:
+    """A real manager whose model call returns *text* with no parsed tool call."""
+
+    async def _reply(_client, _prompt, _iteration, _ctx):
+        yield (text, None)
+
+    manager = ChatWorkflowManager.__new__(ChatWorkflowManager)
+    manager._collect_llm_iteration_response = _reply
+    return manager
+
+
+def _iteration_ctx(parse_failures: int = 0) -> SimpleNamespace:
+    return SimpleNamespace(
+        context={}, parse_failures=parse_failures, execution_history=[], workflow_messages=[], verifier_verdicts={}
+    )
+
+
+def _fallbacks(messages: list) -> int:
+    contents = [m["content"] if isinstance(m, dict) else getattr(m, "content", None) for m in messages]
+    return contents.count(NO_ANSWER_FALLBACK)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text, spent",
+    [("", 0), (THOUGHT_ONLY, 0), (BROKEN_CALL, limits.INVALID_CALL_LIMIT)],
+    ids=["empty", "thought-only", "parse-exhausted"],
+)
+async def test_graph_turn_stores_and_streams_one_fallback(text, spent):  # #23296
+    streamed: list = []
+    with (
+        patch.object(graph, "attachment_prompt", AsyncMock(return_value="p")),
+        patch.object(graph, "_emit_planned_agent_complete_hook", AsyncMock()),
+    ):
+        out = await graph._generate_response_planned(
+            {"session_id": "s", "parse_retries": spent},
+            _manager_replying(text),
+            _iteration_ctx(spent),
+            2,
+            [],
+            streamed.append,
+            "step",
+            0.0,
+        )
+    assert _fallbacks(out["workflow_messages"]) == 1 and _fallbacks(streamed) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text, spent",
+    [("", 0), (THOUGHT_ONLY, 0), (BROKEN_CALL, limits.INVALID_CALL_LIMIT)],
+    ids=["empty", "thought-only", "parse-exhausted"],
+)
+async def test_legacy_loop_yields_one_fallback(text, spent):  # #23296
+    ctx = _iteration_ctx(spent)
+    stream = _manager_replying(text)._yield_llm_response_and_check_stop(None, "p", 2, ctx)
+    items = [item async for item in stream]
+    assert _fallbacks(items) == 1 and _fallbacks(ctx.workflow_messages) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", ["", THOUGHT_ONLY], ids=["empty", "thought-only"])
+async def test_final_pass_stores_and_streams_one_fallback(text):  # #23296
+    streamed: list = []
+    held = AsyncMock(return_value=(0, [], text, ("step", 0.0)))
+    with (
+        patch.object(final_pass, "_run_held", held),
+        patch("chat_workflow.graph_hooks._emit_planned_agent_complete_hook", AsyncMock()),
+    ):
+        out = await final_pass.run_final_pass({}, {"configurable": {"stream_callback": streamed.append}})
+    assert _fallbacks(out["workflow_messages"]) == 1 and _fallbacks(streamed) == 1

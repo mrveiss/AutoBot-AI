@@ -41,6 +41,8 @@ def apply_parse_feedback(
 ) -> Dict[str, Any]:
     """*update* (one generation's state update) with the parse failure fed back, or the fallback once spent.
 
+    The only place a graph generation adds the fallback: the plan pass it follows emits none (#23296).
+
     *answered* is False when the pass got no response at all (a budget refusal, a provider error): the real error is
     already shown, so nothing is added, as on the manager path.
     """

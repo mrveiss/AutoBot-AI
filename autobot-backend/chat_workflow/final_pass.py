@@ -19,7 +19,7 @@ import aiohttp
 from autobot_shared.logging_manager import get_logger
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
 from chat_workflow.stream_identity import is_stream_marker
-from chat_workflow.tool_call_args import clean_reply_text
+from chat_workflow.tool_call_args import clean_reply_text, lacks_answer
 from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN, normalize_tool_call_brackets
 from chat_workflow.tool_call_loop import FINAL_ANSWER_INSTRUCTION
 
@@ -44,6 +44,15 @@ def settle_final_reply(
             message = {**message, "content": content}
         kept.append(message)
     return kept, _without_tool_calls(llm_response or "")
+
+
+def _with_fallback(kept: List[Dict[str, Any]], reply: str, iteration: int) -> List[Dict[str, Any]]:
+    """*kept*, plus the one ``NO_ANSWER_FALLBACK`` when the pass holds no answer (#23296); this pass owns it."""
+    if reply and not lacks_answer(reply, iteration):
+        return kept
+    metadata = {"parse_fallback": True, "iteration": iteration}
+    fallback = {"type": "response", "content": NO_ANSWER_FALLBACK, "metadata": metadata}
+    return [*kept, fallback] if reply else [fallback]
 
 
 async def _run_held(state, config, iteration: int):
@@ -84,8 +93,7 @@ async def run_final_pass(state, config) -> dict:
     iteration = state.get("iteration_count", 0) + 1
     before, messages, llm_response, (step, started) = await _run_held(state, config, iteration)
     kept, reply = settle_final_reply(messages[before:], llm_response)
-    if not reply:
-        kept = [{"type": "response", "content": NO_ANSWER_FALLBACK, "metadata": {"iteration": iteration}}]
+    kept = _with_fallback(kept, reply, iteration)
     messages = [*messages[:before], *kept]
     for message in kept:
         if stream_cb and not is_stream_marker(message):  # #23204: the id marker is stored, never streamed
