@@ -95,6 +95,7 @@ class Scopes:
         self.locals = {fn: _local_stores(fn) for fn in self.funcs}
         self.method_of = {s: c for c in self.classes for s in c.body if isinstance(s, _FUNCS)}
         self._chains: dict[int, list[FuncNode]] = {}
+        self._lineages: dict[ast.ClassDef, set[ast.ClassDef]] = {}
         for fn in self.funcs:  # outermost first, since ``funcs`` is in line order
             for line in range(fn.lineno, (fn.end_lineno or fn.lineno) + 1):
                 self._chains.setdefault(line, []).append(fn)
@@ -129,6 +130,8 @@ class Scopes:
         """The same-file functions *call* can reach, by owner and not by name alone."""
         name = _name_of(call.func)
         named = [fn for fn in self.funcs if fn.name == name]
+        if not named:  # most calls: nothing in this file to reach, so no class walk
+            return []
         if not isinstance(call.func, ast.Attribute):
             return self._plain(named, call.lineno)
         methods = [fn for fn in named if fn in self.method_of]  # an attribute call never reaches a plain function
@@ -150,7 +153,9 @@ class Scopes:
         return list(dict.fromkeys(fn for c in subclasses for fn in self._method(c, name, set())))
 
     def _lineage(self, cls: ast.ClassDef) -> set[ast.ClassDef]:
-        """*cls* and all its same-file bases."""
+        """*cls* and all its same-file bases, walked once per class."""
+        if cls in self._lineages:
+            return self._lineages[cls]
         seen: set[ast.ClassDef] = set()
         pending = [cls]
         while pending:
@@ -159,6 +164,7 @@ class Scopes:
                 seen.add(node)
                 bases = {_name_of(b) for b in node.bases}
                 pending += [c for c in self.classes if c.name in bases]
+        self._lineages[cls] = seen
         return seen
 
     def _plain(self, named: list[FuncNode], line: int) -> list[FuncNode]:
@@ -217,7 +223,27 @@ class Scopes:
         owner = self.method_of.get(fn)
         if owner is None:
             return True
-        return any(owner in self._lineage(c) for c in self.classes if _encloses(c, import_line))
+        return any(owner in self._lineage(c) for c in self._hosts(import_line, frozenset()))
+
+    def _hosts(self, line: int, visited: frozenset[FuncNode]) -> list[ast.ClassDef]:
+        """The classes the code at *line* can run under: those enclosing it, plus the subclasses of an innermost one
+        pytest does not collect itself; outside any class, those of the enclosing helper's call sites."""
+        own = [c for c in self.classes if _encloses(c, line)]
+        if own:
+            if self._collected(own[-1]):
+                return own
+            return own + [c for c in self.classes if own[-1] in self._lineage(c)]
+        chain = self.chain(line)
+        if not chain or chain[-1] in visited:
+            return []
+        fn = chain[-1]
+        calls = [call for call in self.calls.get(fn.name, ()) if fn in self.helpers_for(call)]
+        return [c for call in calls for c in self._hosts(call.lineno, visited | {fn})]
+
+    def _collected(self, cls: ast.ClassDef) -> bool:
+        """Does the runner collect *cls*: a ``Test`` prefix, or a ``TestCase`` base?"""
+        bases = (_name_of(b) or "" for c in self._lineage(cls) for b in c.bases)
+        return cls.name.startswith("Test") or any(b.endswith("TestCase") for b in bases)
 
     def _requested(self, import_line: int) -> set[str]:
         """Fixture names requested for the import: by parameter, ``usefixtures``, ``pytestmark`` or a fixture."""

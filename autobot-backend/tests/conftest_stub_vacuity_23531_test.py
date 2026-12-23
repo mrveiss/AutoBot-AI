@@ -366,6 +366,24 @@ def test_a_class_hook_or_fixture_serves_only_its_own_class(fake_table) -> None:
         assert [h[1:] for h in _hits(head + outside, fake_table)] == [("stubpkg.reg", "Registry")], setup
 
 
+def test_a_subclass_hook_serves_an_import_in_an_uncollected_base(fake_table) -> None:
+    base = (
+        "import sys\n\nclass Base:\n    def test_a(self):\n"
+        "        from stubpkg.reg import Registry\n        assert Registry().ok\n\n"
+    )
+    hook = "class TestB(Base):\n    def setup_method(self):\n        sys.modules.pop('stubpkg.reg', None)\n"
+    assert _hits(base + hook, fake_table) == []
+    assert [h[1:] for h in _hits(base + "class TestB(Base):\n    pass\n", fake_table)] == [("stubpkg.reg", "Registry")]
+
+
+def test_a_class_hook_serves_a_module_helper_its_class_calls(fake_table) -> None:
+    helper = "import sys\n\ndef _load():\n    from stubpkg.reg import Registry\n    assert Registry().ok\n\n"
+    hook = "class TestB:\n    def setup_method(self):\n        sys.modules.pop('stubpkg.reg', None)\n\n"
+    assert _hits(helper + hook + "    def test_b(self):\n        _load()\n", fake_table) == []
+    uncalled = helper + hook + "    def test_b(self):\n        pass\n\ndef test_x():\n    _load()\n"
+    assert [h[1:] for h in _hits(uncalled, fake_table)] == [("stubpkg.reg", "Registry")]
+
+
 def test_a_fixture_requested_indirectly_runs(fake_table) -> None:
     head = "import sys\nimport pytest\n\n@pytest.fixture\ndef _fresh():\n"
     fixture = head + "    sys.modules.pop('stubpkg.reg', None)\n\n"
