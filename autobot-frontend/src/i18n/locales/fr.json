@@ -5549,6 +5549,17 @@
       "speaker": "Filtrer par locuteur",
       "allSpeakers": "Tous les locuteurs",
       "noMatch": "Aucun segment ne correspond."
+    },
+    "people": {
+      "title": "Locuteurs du projet",
+      "speakers": "Locuteurs",
+      "name": "Nom du locuteur",
+      "link": "Lier à un locuteur du projet",
+      "notLinked": "Non lié",
+      "remove": "Retirer",
+      "addList": "Ajouter des noms, un par ligne",
+      "add": "Ajouter",
+      "failed": "La modification n’a pas pu être enregistrée."
     }
   },
   "systemStatus": {

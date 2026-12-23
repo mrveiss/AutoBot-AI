@@ -1,0 +1,94 @@
+<!-- AutoBot - AI-Powered Automation Platform -->
+<!-- Copyright (c) 2026 mrveiss -->
+<script setup lang="ts">
+import { onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useTranscriberApi, type ProjectSpeaker } from '@/composables/transcriber/useTranscriberApi'
+import { createLogger } from '@/utils/debugUtils'
+
+const props = defineProps<{ projectId: number }>()
+const { t } = useI18n()
+const api = useTranscriberApi()
+const logger = createLogger('ProjectSpeakers')
+
+const people = ref<ProjectSpeaker[]>([])
+const list = ref('')
+const error = ref('')
+
+async function attempt(action: () => Promise<unknown>) {
+  error.value = ''
+  try {
+    await action()
+    people.value = (await api.listProjectSpeakers(props.projectId)) ?? []
+  } catch (err) {
+    logger.error('Project speaker request failed', err)
+    error.value = t('transcriber.people.failed')
+  }
+}
+
+const load = () => attempt(async () => undefined)
+
+function add() {
+  const names = list.value.split('\n').map((n) => n.trim()).filter(Boolean)
+  if (!names.length) return
+  attempt(async () => {
+    await api.addProjectSpeakers(props.projectId, names)
+    list.value = ''
+  })
+}
+
+function rename(person: ProjectSpeaker, event: Event) {
+  const name = (event.target as HTMLInputElement).value.trim()
+  if (name && name !== person.name) attempt(() => api.renameProjectSpeaker(person.id, name))
+}
+
+watch(() => props.projectId, load)
+onMounted(load)
+</script>
+
+<template>
+  <section class="project-speakers">
+    <h2>{{ t('transcriber.people.title') }}</h2>
+    <ul>
+      <li v-for="person in people" :key="person.id">
+        <input
+          :value="person.name"
+          maxlength="100"
+          :aria-label="t('transcriber.people.name')"
+          @change="rename(person, $event)"
+        />
+        <button type="button" class="btn btn-sm" @click="attempt(() => api.removeProjectSpeaker(person.id))">
+          {{ t('transcriber.people.remove') }}
+        </button>
+      </li>
+    </ul>
+    <label>
+      {{ t('transcriber.people.addList') }}
+      <textarea v-model="list" rows="3" />
+    </label>
+    <button type="button" class="btn btn-sm" :disabled="!list.trim()" @click="add">
+      {{ t('transcriber.people.add') }}
+    </button>
+    <p v-if="error" role="alert">{{ error }}</p>
+  </section>
+</template>
+
+<style scoped>
+.project-speakers {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.project-speakers ul {
+  list-style: none;
+  padding: 0;
+}
+
+.project-speakers li {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+</style>

@@ -23,7 +23,13 @@ from transcriber.database import Database, get_transcriber_db
 from transcriber.draft import SINGLE_SPEAKER_LABEL, Draft, store_draft
 from transcriber.models import RecordingStatus
 from transcriber.per_turn import draft_per_turn
-from transcriber.separation import SeparationResult, library_missing, run_separation
+from transcriber.separation import (
+    SEPARATION_BY_PROVIDER,
+    SEPARATION_RAN,
+    SeparationResult,
+    library_missing,
+    run_separation,
+)
 from transcriber.turn_language import TurnLanguageRoute
 from transcriber.turn_route import RecordingRoute
 from transcriber.turns import speaker_of
@@ -154,6 +160,8 @@ class TranscriberOrchestrator:
         if not await self.db.publish_run(recording_id, run_id, version, done):
             logger.warning("Recording %d: run %d was superseded; its result is not shown", recording_id, run_id)
             return
+        if draft.separation.status in (SEPARATION_RAN, SEPARATION_BY_PROVIDER):
+            await self.db.seed_project_speakers(recording_id)
         logger.info(
             "Recording %d complete: speakers=%d segments=%d engine=%s",
             recording_id,

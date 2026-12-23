@@ -6057,6 +6057,17 @@
       "speaker": "Filtrar por hablante",
       "allSpeakers": "Todos los hablantes",
       "noMatch": "Ningún segmento coincide."
+    },
+    "people": {
+      "title": "Hablantes del proyecto",
+      "speakers": "Hablantes",
+      "name": "Nombre del hablante",
+      "link": "Vincular a un hablante del proyecto",
+      "notLinked": "Sin vincular",
+      "remove": "Quitar",
+      "addList": "Añadir nombres, uno por línea",
+      "add": "Añadir",
+      "failed": "No se pudo guardar el cambio."
     }
   },
   "systemStatus": {

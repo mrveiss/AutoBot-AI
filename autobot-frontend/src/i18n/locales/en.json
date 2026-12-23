@@ -11434,6 +11434,17 @@
       "speaker": "Filter by speaker",
       "allSpeakers": "All speakers",
       "noMatch": "No segments match."
+    },
+    "people": {
+      "title": "Project speakers",
+      "speakers": "Speakers",
+      "name": "Speaker name",
+      "link": "Link to a project speaker",
+      "notLinked": "Not linked",
+      "remove": "Remove",
+      "addList": "Add names, one per line",
+      "add": "Add",
+      "failed": "The change could not be saved."
     }
   },
   "systemStatus": {

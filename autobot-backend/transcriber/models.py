@@ -7,7 +7,7 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -92,6 +92,7 @@ class SpeakerOut(BaseModel):
     label: str
     display_name: str
     language: str | None
+    project_speaker_id: int | None = None
 
 
 class SpeakerUpdate(BaseModel):
@@ -111,6 +112,26 @@ class WordOut(BaseModel):
     word: str
     start: float
     end: float
+
+
+class ProjectSpeakerOut(BaseModel):
+    id: int
+    project_id: int
+    name: str
+    is_placeholder: bool
+
+
+class ProjectSpeakersAdd(BaseModel):
+    names: list[Annotated[str, Field(max_length=100)]] = Field(min_length=1, max_length=500)
+
+
+class ProjectSpeakerRename(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class SpeakerLink(BaseModel):
+    project_speaker_id: int | None = Field(default=None, gt=0)
+    from_suggestion: bool = False  # refused if the user has already named this speaker (#23672)
 
 
 class SegmentOut(BaseModel):

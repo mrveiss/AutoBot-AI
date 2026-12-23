@@ -1,0 +1,115 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Named speakers kept across a project's recordings (#23669)."""
+
+from types import SimpleNamespace
+
+import pytest
+import pytest_asyncio
+from fastapi import FastAPI, Request
+from httpx import ASGITransport, AsyncClient
+
+from transcriber.database import Database
+from transcriber.deps import authenticate, get_transcriber_db_from_request
+from transcriber.export.segments import build_segment_list
+from transcriber.routes.people import router
+
+
+async def _recording(db, project_id, owner="u1"):
+    rid = await db.create_recording(project_id, "a.wav", "/tmp/a.wav", owner)
+    speaker = await db.create_speaker(rid, "SPEAKER_00", "SPEAKER_00", None)
+    await db.create_segment(rid, speaker, 0.0, 1.0, "hello")
+    return rid, speaker
+
+
+@pytest_asyncio.fixture
+async def ctx(tmp_path):
+    db = Database(str(tmp_path / "t.db"))
+    await db.connect()
+    pid = await db.create_project("P", "", "u1")
+    who = SimpleNamespace(id="u1", is_admin=False)
+    app = FastAPI()
+
+    def as_caller(request: Request) -> None:
+        request.state.user = who
+
+    async def the_db():
+        return db
+
+    app.dependency_overrides[authenticate] = as_caller
+    app.dependency_overrides[get_transcriber_db_from_request] = the_db
+    app.include_router(router, prefix="/api/transcriber")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        yield SimpleNamespace(client=client, db=db, pid=pid, who=who)
+    await db.close()
+
+
+async def _add(ctx, project_id, *names):
+    response = await ctx.client.post(f"/api/transcriber/projects/{project_id}/speakers", json={"names": list(names)})
+    return response.json()
+
+
+def _link(ctx, speaker_id, person_id, **extra):
+    body = {"project_speaker_id": person_id, **extra}
+    return ctx.client.put(f"/api/transcriber/speakers/{speaker_id}/link", json=body)
+
+
+@pytest.mark.asyncio
+async def test_a_list_is_added_in_one_step_and_renaming_updates_every_link(ctx):
+    people = await _add(ctx, ctx.pid, "Ada Example", "Ben Example", "", "ada example")
+    assert [p["name"] for p in people] == ["Ada Example", "Ben Example"]
+    first_rid, first = await _recording(ctx.db, ctx.pid)
+    second_rid, second = await _recording(ctx.db, ctx.pid)
+    await _link(ctx, first, people[0]["id"])
+    await _link(ctx, second, people[0]["id"])
+    await ctx.client.patch(f"/api/transcriber/project-speakers/{people[0]['id']}", json={"name": "Ada New"})
+    for rid in (first_rid, second_rid):
+        assert [s["speaker_name"] for s in await build_segment_list(rid, ctx.db)] == ["Ada New"]
+
+
+@pytest.mark.asyncio
+async def test_removing_a_project_speaker_keeps_the_last_shown_name(ctx):
+    people = await _add(ctx, ctx.pid, "Ada Example")
+    rid, speaker = await _recording(ctx.db, ctx.pid)
+    await _link(ctx, speaker, people[0]["id"])
+    await ctx.client.delete(f"/api/transcriber/project-speakers/{people[0]['id']}")
+    row = await ctx.db.get_speaker(speaker)
+    assert (row["display_name"], row["project_speaker_id"]) == ("Ada Example", None)
+    assert len(await ctx.db.list_segments(rid)) == 1
+
+
+@pytest.mark.asyncio
+async def test_no_link_across_projects_or_owners(ctx):
+    elsewhere = await ctx.db.create_project("Q", "", "u1")
+    theirs = await ctx.db.create_project("R", "", "u2")
+    await ctx.db.add_project_speakers(theirs, ["Cy Example"])
+    other_person = (await ctx.db.list_project_speakers(theirs))[0]["id"]
+    _, speaker = await _recording(ctx.db, ctx.pid)
+    wrong_project = (await _add(ctx, elsewhere, "Ben Example"))[0]["id"]
+    assert (await _link(ctx, speaker, wrong_project)).status_code == 400
+    assert (await _link(ctx, speaker, other_person)).status_code == 404
+    ctx.who.id = "u2"
+    assert (await _link(ctx, speaker, other_person)).status_code == 403
+    assert (await ctx.client.get(f"/api/transcriber/projects/{ctx.pid}/speakers")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_only_the_first_recording_gets_placeholders(ctx):
+    first_rid, first = await _recording(ctx.db, ctx.pid)
+    await ctx.db.seed_project_speakers(first_rid)
+    people = await ctx.db.list_project_speakers(ctx.pid)
+    assert [(p["name"], p["is_placeholder"]) for p in people] == [("SPEAKER_00", 1)]
+    second_rid, second = await _recording(ctx.db, ctx.pid)
+    await ctx.db.seed_project_speakers(second_rid)
+    assert (await ctx.db.get_speaker(second))["project_speaker_id"] is None
+    await ctx.db.name_speaker(first, "Ada Example")
+    assert (await ctx.db.list_project_speakers(ctx.pid))[0]["name"] == "Ada Example"
+
+
+@pytest.mark.asyncio
+async def test_no_voice_profile_or_embedding_is_stored(ctx):
+    cursor = await ctx.db._db().execute("PRAGMA table_info(project_speakers)")
+    columns = {row["name"] for row in await cursor.fetchall()}
+    assert columns == {"id", "project_id", "name", "is_placeholder", "created_at"}

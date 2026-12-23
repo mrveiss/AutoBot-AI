@@ -81,6 +81,14 @@ export interface Speaker {
   label: string
   display_name: string
   language: string | null
+  project_speaker_id?: number | null
+}
+
+export interface ProjectSpeaker {
+  id: number
+  project_id: number
+  name: string
+  is_placeholder: boolean
 }
 
 export interface Word {
@@ -192,6 +200,20 @@ export function useTranscriberApi() {
     createNote: (segmentId: number, content: string) =>
       api.post(`${base}/segments/${segmentId}/notes`, { content }),
     deleteNote: (noteId: number) => api.delete(`${base}/notes/${noteId}`),
+
+    // Project speakers (#23669)
+    listProjectSpeakers: (projectId: number) =>
+      api.get<ProjectSpeaker[]>(`${base}/projects/${projectId}/speakers`),
+    addProjectSpeakers: (projectId: number, names: string[]) =>
+      api.post<ProjectSpeaker[]>(`${base}/projects/${projectId}/speakers`, { names }),
+    renameProjectSpeaker: (id: number, name: string) =>
+      api.patch<ProjectSpeaker>(`${base}/project-speakers/${id}`, { name }),
+    removeProjectSpeaker: (id: number) => api.delete(`${base}/project-speakers/${id}`),
+    linkSpeaker: (speakerId: number, projectSpeakerId: number | null, fromSuggestion = false) =>
+      api.put<Speaker>(`${base}/speakers/${speakerId}/link`, {
+        project_speaker_id: projectSpeakerId,
+        from_suggestion: fromSuggestion,
+      }),
 
     // Audio playback (#9466)
     // Absolute URL streamed directly by the <audio>/wavesurfer element via HTTP Range.

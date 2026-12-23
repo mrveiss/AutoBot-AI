@@ -8,6 +8,7 @@ import { getEnvPositiveInt } from '@autobot/ui'
 import UploadModal from '@/components/transcriber/UploadModal.vue'
 import ProcessingProgress from '@/components/transcriber/ProcessingProgress.vue'
 import RerunDialog from '@/components/transcriber/RerunDialog.vue'
+import ProjectSpeakers from '@/components/transcriber/ProjectSpeakers.vue'
 import { useI18n } from 'vue-i18n'
 import {
   useTranscriberApi,
@@ -246,6 +247,8 @@ onMounted(load)
         </div>
       </li>
     </ul>
+
+    <ProjectSpeakers v-if="project" :project-id="projectId" />
 
     <RerunDialog :recording="rerunTarget" @close="rerunTarget = null" @queued="onQueued" />
 

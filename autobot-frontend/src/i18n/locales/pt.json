@@ -5250,6 +5250,17 @@
       "speaker": "Filtrar por falante",
       "allSpeakers": "Todos os falantes",
       "noMatch": "Nenhum segmento corresponde."
+    },
+    "people": {
+      "title": "Falantes do projeto",
+      "speakers": "Falantes",
+      "name": "Nome do falante",
+      "link": "Associar a um falante do projeto",
+      "notLinked": "Não associado",
+      "remove": "Remover",
+      "addList": "Adicionar nomes, um por linha",
+      "add": "Adicionar",
+      "failed": "Não foi possível guardar a alteração."
     }
   },
   "systemStatus": {

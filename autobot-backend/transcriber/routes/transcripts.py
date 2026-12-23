@@ -73,7 +73,7 @@ async def update_speaker(
     if not speaker:
         raise HTTPException(404, "Speaker not found")
     await _require_recording_owner(speaker["recording_id"], request, db)
-    await db.update_speaker(speaker_id, body.display_name)
+    await db.name_speaker(speaker_id, body.display_name)
     updated = await db.get_speaker(speaker_id)
     return SpeakerOut(**updated)
 

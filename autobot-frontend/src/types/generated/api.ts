@@ -7540,6 +7540,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/transcriber/projects/{project_id}/speakers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_people_api_transcriber_projects__project_id__speakers_get"];
+        put?: never;
+        post: operations["add_people_api_transcriber_projects__project_id__speakers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/project-speakers/{person_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_person_api_transcriber_project_speakers__person_id__delete"];
+        options?: never;
+        head?: never;
+        patch: operations["rename_person_api_transcriber_project_speakers__person_id__patch"];
+        trace?: never;
+    };
+    "/api/transcriber/speakers/{speaker_id}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["link_speaker_api_transcriber_speakers__speaker_id__link_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/transcriber/projects": {
         parameters: {
             query?: never;
@@ -68926,6 +68974,33 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** ProjectSpeakerOut */
+        ProjectSpeakerOut: {
+            /** Id */
+            id: number;
+            /** Project Id */
+            project_id: number;
+            /** Name */
+            name: string;
+            /** Is Placeholder */
+            is_placeholder: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ProjectSpeakerRename */
+        ProjectSpeakerRename: {
+            /** Name */
+            name: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ProjectSpeakersAdd */
+        ProjectSpeakersAdd: {
+            /** Names */
+            names: string[];
+        } & {
+            [key: string]: unknown;
+        };
         /** ProjectStateActivatePhaseResponse */
         ProjectStateActivatePhaseResponse: {
             /** Success */
@@ -74900,6 +74975,18 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** SpeakerLink */
+        SpeakerLink: {
+            /** Project Speaker Id */
+            project_speaker_id?: number | null;
+            /**
+             * From Suggestion
+             * @default false
+             */
+            from_suggestion: boolean;
+        } & {
+            [key: string]: unknown;
+        };
         /** SpeakerMerge */
         SpeakerMerge: {
             /** Source Speaker Id */
@@ -74921,6 +75008,8 @@ export interface components {
             display_name: string;
             /** Language */
             language: string | null;
+            /** Project Speaker Id */
+            project_speaker_id?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -97027,6 +97116,161 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KbPushStatus"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_people_api_transcriber_projects__project_id__speakers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSpeakerOut"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_people_api_transcriber_projects__project_id__speakers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectSpeakersAdd"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSpeakerOut"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_person_api_transcriber_project_speakers__person_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_person_api_transcriber_project_speakers__person_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectSpeakerRename"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSpeakerOut"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    link_speaker_api_transcriber_speakers__speaker_id__link_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                speaker_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeakerLink"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeakerOut"];
                 };
             };
             422: {

@@ -4860,6 +4860,17 @@
       "speaker": "Filtruj według mówcy",
       "allSpeakers": "Wszyscy mówcy",
       "noMatch": "Brak pasujących segmentów."
+    },
+    "people": {
+      "title": "Mówcy projektu",
+      "speakers": "Mówcy",
+      "name": "Nazwa mówcy",
+      "link": "Powiąż z mówcą projektu",
+      "notLinked": "Niepowiązany",
+      "remove": "Usuń",
+      "addList": "Dodaj nazwiska, po jednym w wierszu",
+      "add": "Dodaj",
+      "failed": "Nie udało się zapisać zmiany."
     }
   },
   "systemStatus": {

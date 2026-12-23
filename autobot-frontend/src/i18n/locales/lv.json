@@ -4877,6 +4877,17 @@
       "speaker": "Filtrēt pēc runātāja",
       "allSpeakers": "Visi runātāji",
       "noMatch": "Neviens segments neatbilst."
+    },
+    "people": {
+      "title": "Projekta runātāji",
+      "speakers": "Runātāji",
+      "name": "Runātāja vārds",
+      "link": "Saistīt ar projekta runātāju",
+      "notLinked": "Nav saistīts",
+      "remove": "Noņemt",
+      "addList": "Pievienot vārdus, pa vienam rindā",
+      "add": "Pievienot",
+      "failed": "Izmaiņu neizdevās saglabāt."
     }
   },
   "systemStatus": {

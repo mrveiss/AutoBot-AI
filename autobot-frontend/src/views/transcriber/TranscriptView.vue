@@ -7,6 +7,7 @@ import WaveformPlayer from '@/components/transcriber/WaveformPlayer.vue'
 import SegmentTable from '@/components/transcriber/SegmentTable.vue'
 import RecordingNotices from '@/components/transcriber/RecordingNotices.vue'
 import TranscriptVersions from '@/components/transcriber/TranscriptVersions.vue'
+import SpeakersPanel from '@/components/transcriber/SpeakersPanel.vue'
 import { useSegmentFilter } from '@/composables/transcriber/useSegmentFilter'
 import { useI18n } from 'vue-i18n'
 import {
@@ -133,6 +134,12 @@ onMounted(load)
         :audio-url="audioUrl"
         :peaks="waveformPeaks"
         @seek="onPlaybackProgress"
+      />
+      <SpeakersPanel
+        v-if="recording && speakers.length"
+        :project-id="recording.project_id"
+        :speakers="speakers"
+        @changed="refresh"
       />
       <div v-if="segments.length" class="transcript-filters">
         <input v-model="query" type="search" :aria-label="t('transcriber.filter.search')" :placeholder="t('transcriber.filter.search')" />

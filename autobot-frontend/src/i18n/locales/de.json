@@ -6047,6 +6047,17 @@
       "speaker": "Nach Sprecher filtern",
       "allSpeakers": "Alle Sprecher",
       "noMatch": "Keine passenden Segmente."
+    },
+    "people": {
+      "title": "Sprecher des Projekts",
+      "speakers": "Sprecher",
+      "name": "Name des Sprechers",
+      "link": "Mit Projektsprecher verknüpfen",
+      "notLinked": "Nicht verknüpft",
+      "remove": "Entfernen",
+      "addList": "Namen hinzufügen, einer pro Zeile",
+      "add": "Hinzufügen",
+      "failed": "Die Änderung konnte nicht gespeichert werden."
     }
   },
   "systemStatus": {
