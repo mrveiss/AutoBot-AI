@@ -353,6 +353,58 @@ def test_displacement_needs_a_pop_that_runs(fake_table) -> None:
     ]
 
 
+def test_a_class_hook_or_fixture_serves_only_its_own_class(fake_table) -> None:
+    pop = "        sys.modules.pop('stubpkg.reg', None)\n\n"
+    local = "        from stubpkg.reg import Registry\n        assert Registry().ok\n"
+    outside = "def test_x():\n    from stubpkg.reg import Registry\n    assert Registry().ok\n"
+    hook = "    def setup_method(self):\n"
+    fixture = "    @pytest.fixture(autouse=True)\n    def _fresh(self):\n"
+    for setup in (hook, fixture):
+        head = "import sys\nimport pytest\n\nclass TestA:\n" + setup + pop
+        assert _hits(head + "    def test_a(self):\n" + local, fake_table) == [], setup
+        assert _hits(head + "class TestB(TestA):\n    def test_b(self):\n" + local, fake_table) == [], setup
+        assert [h[1:] for h in _hits(head + outside, fake_table)] == [("stubpkg.reg", "Registry")], setup
+
+
+def test_a_fixture_requested_indirectly_runs(fake_table) -> None:
+    head = "import sys\nimport pytest\n\n@pytest.fixture\ndef _fresh():\n"
+    fixture = head + "    sys.modules.pop('stubpkg.reg', None)\n\n"
+    test = "def test_x():\n    from stubpkg.reg import Registry\n    assert Registry().ok\n"
+    chained = "@pytest.fixture\ndef _env(_fresh):\n    pass\n\n"
+    requested = (
+        "@pytest.mark.usefixtures('_fresh')\n" + test,
+        "pytestmark = [pytest.mark.usefixtures('_fresh')]\n\n" + test,
+        chained + test.replace("test_x()", "test_x(_env)"),
+    )
+    for source in requested:
+        assert _hits(fixture + source, fake_table) == [], source
+    for source in ("@pytest.mark.usefixtures('_other')\n" + test, chained + test):
+        assert [h[1:] for h in _hits(fixture + source, fake_table)] == [("stubpkg.reg", "Registry")], source
+
+
+def test_a_popping_helper_is_not_called_by_a_namesake_attribute(fake_table) -> None:
+    helper = "import sys\n\ndef reset():\n    sys.modules.pop('stubpkg.reg', None)\n\n"
+    tail = "from stubpkg.reg import Registry\n\ndef test_x():\n    assert Registry().ok\n"
+    assert [h[1:] for h in _hits(helper + "some_mock.reset()\n" + tail, fake_table)] == [("stubpkg.reg", "Registry")]
+    assert _hits(helper + "reset()\n" + tail, fake_table) == []
+
+
+def test_a_self_call_reaches_a_helper_only_a_subclass_supplies(fake_table) -> None:
+    imported = "from stubpkg.reg import Registry\n\n"
+    head = imported + "class Base:\n    def test_a(self):\n        self._check(Registry)\n\n"
+    helper = "    def _check(self, factory):\n        assert factory()\n"
+    assert _hits(head + "class TestB(Base):\n" + helper, fake_table) == [(5, "stubpkg.reg", "Registry")]
+    assert _hits(head + "class TestB:\n" + helper, fake_table) == []
+
+
+def test_a_local_assignment_does_not_configure_the_outer_import(fake_table) -> None:
+    head = "from stubpkg.reg import Registry\n\ndef test_a():\n"
+    tail = "\ndef test_b():\n    assert Registry().ok\n"
+    local = head + "    Registry = object\n" + tail
+    assert _hits(local, fake_table) == [(7, "stubpkg.reg", "Registry")]
+    assert _hits(head + "    global Registry\n    Registry = object\n" + tail, fake_table) == []
+
+
 # --- the stub table itself ---------------------------------------------------------------------------
 
 
