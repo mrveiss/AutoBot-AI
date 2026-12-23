@@ -58,8 +58,9 @@ def _load_sibling(name: str, path: Path):
     return mod
 
 
-#: Every stub THIS file puts in ``sys.modules`` goes in through ``_LIFETIME.install`` so the manager can take it
-#: back out (#16069). Loaded by path: this directory is not on ``sys.path`` when pytest configures.
+#: The stubs ``testkit/slm_conftest_stubs.py`` installs go in through ``_LIFETIME.install`` (apart from the direct
+#: writes its docstring names) so the manager can take them back out (#16069). This file's own writes are the ones
+#: the comment above ``_STUBS`` describes. Loaded by path: this directory is not on ``sys.path`` at configure time.
 _lt_mod = _load_sibling("_slm_stub_lifetime", _SLM_ROOT / "_slm_stub_lifetime.py")
 _LIFETIME = _lt_mod.StubLifetime(_SLM_ROOT)
 
