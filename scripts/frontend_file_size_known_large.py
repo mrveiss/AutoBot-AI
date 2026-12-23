@@ -169,5 +169,5 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-frontend/src/views/settings/admin/LogForwardingSettings.vue": 649,  # #14780: 664 -> 655 (BaseSwitch)
     "autobot-slm-frontend/src/views/settings/admin/NPUWorkersSettings.vue": 715,  # #20601 + #14908: 716 -> 715
     "autobot-slm-frontend/src/views/settings/admin/SSOSettings.vue": 802,  # #18819 + #14777 + #19816 + #22630: -> 802
-    "autobot-slm-frontend/src/views/settings/admin/UserManagementSettings.vue": 1057,  # #18819 + #14777: 1099 -> 1088
+    "autobot-slm-frontend/src/views/settings/admin/UserManagementSettings.vue": 960,  # #18819 + #14777 + #23216
 }

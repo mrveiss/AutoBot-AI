@@ -152,8 +152,8 @@ httpx2  # starlette TestClient uses it; without it starlette warns and falls bac
 pywebpush>=2.5.0        # VAPID/RFC8291 browser push delivery (GH#4459)
 beautifulsoup4  # HTML parsing for link pipeline
 # pillow is built from the immutable upstream commit carrying the CVE-2026-137940 fix (PR 10641, tree 13.1.0.dev0) until the
-# 13.1.0 release; switch back to the PyPI release `pillow>=13.1.0` then (#23594). Unaudited by pip-audit until #23596 lands;
-# the version is checked by OSV query. Building needs every codec's -dev headers (see docker/backend/Dockerfile).
+# 13.1.0 release; switch back to the PyPI release `pillow>=13.1.0` then (#23594). Audited by the OSV pass of the
+# pip-audit gate (#23596); the default service skips it. Building needs every codec's -dev headers (see docker/backend/Dockerfile).
 pillow @ git+https://github.com/python-pillow/Pillow@f1d7ae17507a9131ee5f7599dd045a6ef4d40e08
 # OCR binding (#13885). MUST stay paired with the tesseract-ocr / libtesseract-dev
 # system packages installed by ansible (roles/backend/tasks/main.yml). Without this

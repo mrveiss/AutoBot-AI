@@ -6,7 +6,15 @@ import os
 
 import pytest
 
-from autobot_shared.env_utils import env_flag, env_float, env_float_clamped, env_int, env_int_clamped, truthy
+from autobot_shared.env_utils import (
+    env_flag,
+    env_float,
+    env_float_clamped,
+    env_int,
+    env_int_clamped,
+    env_unit_interval,
+    truthy,
+)
 
 _VAR = "TEST_ENV_INT_CLAMPED_XYZ"
 _FLOAT_VAR = "TEST_ENV_FLOAT_XYZ"
@@ -335,3 +343,29 @@ def test_env_registered_enforces_the_registered_range(monkeypatch):
         assert env_registered(name, positive_finite=True) == expected, raw
     monkeypatch.setenv("AUTOBOT_EVAL_SUBSTANTIVE_MIN_WORDS", "100000")
     assert env_registered("AUTOBOT_EVAL_SUBSTANTIVE_MIN_WORDS") == 500
+
+
+# ---------------------------------------------------------------------------
+# env_unit_interval tests (#19889)
+# ---------------------------------------------------------------------------
+
+_UNIT_VAR = "TEST_ENV_UNIT_INTERVAL_XYZ"
+
+
+@pytest.mark.parametrize("raw", ["nan", "inf", "-0.1", "1.5", "30"])
+def test_env_unit_interval_invalid_falls_back_and_warns_naming_the_variable(monkeypatch, caplog, raw):
+    monkeypatch.setenv(_UNIT_VAR, raw)
+    with caplog.at_level(logging.WARNING):
+        assert env_unit_interval(_UNIT_VAR, 0.3) == 0.3
+    assert _UNIT_VAR in caplog.text
+
+
+@pytest.mark.parametrize("raw,expected", [("0", 0.0), ("1", 1.0), ("0.45", 0.45)])
+def test_env_unit_interval_accepts_the_closed_interval(monkeypatch, raw, expected):
+    monkeypatch.setenv(_UNIT_VAR, raw)
+    assert env_unit_interval(_UNIT_VAR, 0.3) == expected
+
+
+def test_env_unit_interval_absent_is_the_default(monkeypatch):
+    monkeypatch.delenv(_UNIT_VAR, raising=False)
+    assert env_unit_interval(_UNIT_VAR, 0.3) == 0.3

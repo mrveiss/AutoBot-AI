@@ -13,6 +13,7 @@ import { stripBracketTags } from '@/utils/llmProtocolTags'
 import { showAttachmentNotice } from '@/utils/attachmentNotice'
 import { keepUnansweredQuestions } from './stallQuestions'
 import { importLoadedSessions } from './loadedSessions'
+import { adoptCreatedSession } from './createdSession'
 import { currentSurfaceKey } from '@/stores/chatSurfaceSession'
 import { ActiveStreams } from './activeStreams'
 import { StreamThrottle } from './streamThrottle'
@@ -583,7 +584,7 @@ export class ChatController {
   // (e.g. CeoChatView) can stamp first-class tenancy scoping (company_id,
   // session_kind) on creation, instead of the title being the only signal —
   // the fragility that let agent conversations leak into the general list.
-  async createNewSession(title?: string, metadata?: Record<string, unknown>): Promise<string> {
+  async createNewSession(title?: string, metadata?: Record<string, unknown>, isCurrent: () => boolean = () => true): Promise<string> {
     // MVA-164: Client-mint UUID before any API call (server-round-trip-first pattern)
     const sessionId = crypto.randomUUID()
     const surface = currentSurfaceKey() // #23167: the chat belongs to the surface that asked, whatever page it ends on
@@ -598,11 +599,7 @@ export class ChatController {
     }
 
     // Backend succeeded - now create the local session with the same UUID
-    const localSessionId = this.chatStore.createNewSession(title, sessionId, surface)
-    if (localSessionId !== sessionId) {
-      // This shouldn't happen since we're passing the sessionId to createNewSession
-      logger.warn(`Session ID mismatch: generated ${sessionId}, store created ${localSessionId}`)
-    }
+    adoptCreatedSession(this.chatStore, title, sessionId, surface, !isCurrent(), metadata)
 
     return sessionId
   }

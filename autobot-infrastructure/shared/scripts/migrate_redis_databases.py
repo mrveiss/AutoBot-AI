@@ -10,18 +10,16 @@ Migrates data from database 0 to appropriate specialized databases
 
 import logging
 import sys
-from pathlib import Path
 
 # Runs from any directory with no PYTHONPATH: put the repository root on the path for
 # `autobot_shared` (#18289).
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
 # #14518: `utils.redis_database_manager` exists nowhere; the RedisDatabase enum
 # is re-exported by autobot_shared/redis_client.py (see its __all__).
 from autobot_shared.redis_client import RedisDatabase, require_redis_client  # noqa: E402
 from autobot_shared.redis_management.database_names import database_number  # noqa: E402
+from autobot_shared.redis_utils import decode_redis_value  # noqa: E402
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -111,7 +109,7 @@ class RedisMigrator:
 
         for key in all_keys:
             # Decode byte keys to strings for pattern matching
-            key_str = key.decode("utf-8") if isinstance(key, bytes) else key
+            key_str = decode_redis_value(key)
 
             if key_str.startswith("llama_index/vector_"):
                 analysis["vector_keys"].append(key)

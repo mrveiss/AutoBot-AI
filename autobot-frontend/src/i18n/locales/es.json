@@ -2625,7 +2625,6 @@
       "create": "Crear",
       "entityTypesLegend": "Tipos de entidad",
       "entity": {
-        "ariaLabel": "Detalles de la entidad: {name}",
         "closeAriaLabel": "Cerrar detalles de la entidad",
         "confidence": "Confianza",
         "description": "Descripción",
@@ -4201,7 +4200,9 @@
       "vncCompanionName": "{name} (credencial VNC)",
       "vncCompanionDescription": "Credencial VNC para {host}",
       "vncCompanionNoHostId": "El host se guardó pero no se devolvió su id, por lo que no se guardó la credencial VNC.",
-      "vncRetry": "El host se guardó, pero su contraseña VNC no. Guarde de nuevo para reintentarlo; el host no se creará dos veces."
+      "vncRetry": "El host se guardó, pero su contraseña VNC no. Guarde de nuevo para reintentarlo; el host no se creará dos veces.",
+      "passwordPlaceholder": "Introduce la contraseña",
+      "secretValuePlaceholder": "Introduce el valor secreto"
     }
   },
   "vision": {

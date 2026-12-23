@@ -1796,7 +1796,6 @@
       "create": "Criar",
       "entityTypesLegend": "Tipos de entidade",
       "entity": {
-        "ariaLabel": "Detalhes da entidade: {name}",
         "closeAriaLabel": "Fechar detalhes da entidade",
         "confidence": "Confiança",
         "description": "Descrição",
@@ -3401,7 +3400,9 @@
       "vncCompanionName": "{name} (credencial VNC)",
       "vncCompanionDescription": "Credencial VNC para {host}",
       "vncCompanionNoHostId": "O host foi salvo, mas seu id não foi retornado, então a credencial VNC não foi armazenada.",
-      "vncRetry": "O host foi salvo, mas a senha VNC não. Salve novamente para tentar de novo; o host não será criado duas vezes."
+      "vncRetry": "O host foi salvo, mas a senha VNC não. Salve novamente para tentar de novo; o host não será criado duas vezes.",
+      "passwordPlaceholder": "Digite a senha",
+      "secretValuePlaceholder": "Digite o valor secreto"
     }
   },
   "vision": {

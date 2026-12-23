@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from auth_middleware import check_admin_permission
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from constants.error_constants import ERR_EXPERIMENT_NOT_FOUND, ERR_SESSION_NOT_FOUND
 from constants.ttl_constants import TTL_24_HOURS
 from llm_shared.response_failure import response_failed
@@ -631,8 +632,7 @@ async def list_pending_approvals(
             parts = key_str.split(":")
             if len(parts) >= 5:
                 status_key = f"autoresearch:approval:status:{parts[3]}:{parts[4]}"
-                status = await redis.get(status_key)
-                status_str = (status.decode("utf-8") if isinstance(status, bytes) else status) if status else "unknown"
+                status_str = decode_redis_value(await redis.get(status_key)) or "unknown"
                 if status_str == "pending":
                     data["status"] = "pending"
                     approvals.append(data)

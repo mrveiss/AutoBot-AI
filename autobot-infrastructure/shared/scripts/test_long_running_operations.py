@@ -27,19 +27,16 @@ Usage:
 import argparse
 import asyncio
 import logging
-import sys
 from datetime import datetime
-from pathlib import Path
 
 # A backend tool (#18288): it demonstrates the backend's `utils.long_running_operations_framework`.
 # Before this, `autobot_shared` was imported before any path was set, and the framework import
 # always fell through to FRAMEWORK_AVAILABLE = False because only the repo root was appended.
 # It puts the backend and the repository root (for `autobot_shared`) on its own path, so it runs
 # from any directory with no PYTHONPATH; the backend's Python dependencies must be installed.
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
-    if str(_root) not in sys.path:
-        sys.path.insert(0, str(_root))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
+
+repo_root_bootstrap.add_backend_to_path()
 
 from autobot_shared.paths import project_root  # noqa: E402
 
