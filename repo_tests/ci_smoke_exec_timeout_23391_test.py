@@ -89,29 +89,55 @@ def test_every_curl_in_the_smoke_jobs_has_a_max_time():
     assert all("--max-time" in part for _, part in curls), curls
 
 
+# A `sleep` command anywhere on a line, so `...; sleep 5` and `&& sleep 5` count as a wait too.
+_SLEEP = re.compile(r"(?:^\s*|[;&|]\s*|\b(?:do|then|else)\s+)sleep\s+(\d+)", re.MULTILINE)
+# The only accepted header of a waiting loop: the deadline alone, or `&&` an attempt cap. `||` would let it run on.
+_DEADLINE_LOOP = re.compile(
+    r"^(?P<indent>[ \t]*)while (?:\[ \$attempt -lt [\w$]+ \] && )?\[ \$SECONDS -lt \$deadline \]; do[ \t]*\n"
+    r"(?P<body>.*?)^(?P=indent)done\b",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def _lib_seconds(name):
+    return int(re.search(rf'{name}="\$\{{{name}:-(\d+)\}}"', _LIB.read_text(encoding="utf-8")).group(1))
+
+
+def _worst_attempt_s(body):
+    """The longest one pass of a loop body can take: every probe hangs to its own bound, then the loop sleeps."""
+    exec_bound = _lib_seconds("SMOKE_EXEC_TIMEOUT_S") + _lib_seconds("SMOKE_EXEC_KILL_AFTER_S")
+    execs = len(re.findall(r"\b(?:fe_ok|compose_exec)\s", body))
+    curls = len(re.findall(r"\bcurl\s", body))
+    assert execs + curls, f"no probe recognised in the loop body, so its cost is unknown:\n{body}"
+    sleeping = sum(int(n) for n in _SLEEP.findall(body))
+    return execs * exec_bound + curls * _lib_seconds("SMOKE_HTTP_TIMEOUT_S") + sleeping
+
+
 def _waiting_steps():
     for path in _smoke_workflows():
         for job in yaml.safe_load(path.read_text("utf-8"))["jobs"].values():
             for step in job.get("steps", []):
-                if re.search(r"^\s*sleep ", step.get("run", ""), re.MULTILINE):
+                if _SLEEP.search(step.get("run", "")):
                     yield f"{path.name}: {step['name']}", step
 
 
 def test_every_wait_loop_has_its_own_deadline_inside_a_step_timeout():
-    """The loop must end and say why before the step is killed, however slow each probe is."""
+    """The loop must end and say why before the step is killed: deadline + one worst attempt < the step bound."""
     steps = dict(_waiting_steps())
     assert len(steps) >= 5, sorted(steps)
     for name, step in steps.items():
         run = step["run"]
         deadlines = [int(n) for n in re.findall(r"deadline=\$\(\(SECONDS \+ (\d+)\)\)", run)]
-        bounded_loops = re.findall(r"^\s*while [^\n]*\[ \$SECONDS -lt \$deadline \]", run, re.MULTILINE)
-        sleeps = re.findall(r"^\s*sleep ", run, re.MULTILINE)
-        assert len(bounded_loops) == len(sleeps) == len(deadlines), name
+        bodies = [m.group("body") for m in _DEADLINE_LOOP.finditer(run)]
+        assert len(bodies) == len(deadlines) == len(_SLEEP.findall(run)), name
+        assert all(_SLEEP.search(body) for body in bodies), name
+        assert not re.search(r"^\s*(?:for|until)\s", "\n".join(bodies), re.MULTILINE), name
         assert not re.search(r"^\s*for [^\n]*\bseq\b", run, re.MULTILINE), name
-        assert max(deadlines) < step.get("timeout-minutes", 0) * 60, name
+        for deadline, body in zip(deadlines, bodies):
+            assert deadline + _worst_attempt_s(body) < step.get("timeout-minutes", 0) * 60, name
 
 
-def _read_only_check(tmp_path, docker, touch_says=None):
+def _read_only_check(tmp_path, docker, touch_says=None, edit=lambda section: section):
     """Run the hardened step's read-only check against a fake `docker` (and `touch`) on PATH."""
     path = repo_root() / ".github" / "workflows" / "hardened-smoke-test.yml"
     steps = yaml.safe_load(path.read_text("utf-8"))["jobs"]
@@ -124,11 +150,15 @@ def _read_only_check(tmp_path, docker, touch_says=None):
     section = run[run.index('echo "=== Verify read-only root') : run.index('echo "=== Verify PID limit')]
     fakes = {"docker": docker}
     if touch_says is not None:
-        fakes["touch"] = f'echo "touch: {touch_says}" >&2; exit 1' if touch_says else "exit 0"
+        # English only under LC_ALL=C, as the real touch: the check matches the English text of EROFS
+        refuse = f'[ "$LC_ALL" = C ] && echo "touch: {touch_says}" >&2 || echo "touch: translated" >&2; exit 1'
+        fakes["touch"] = refuse if touch_says else "exit 0"
     for name, body in fakes.items():
         (tmp_path / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
         (tmp_path / name).chmod(0o755)
-    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", SMOKE_EXEC_TIMEOUT_S="1")
+    # a non-C locale outside, so only the script's own LC_ALL=C can make touch speak English
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", SMOKE_EXEC_TIMEOUT_S="1", LC_ALL="C.UTF-8")
+    section = edit(section)
     return subprocess.run(  # nosec B603 B607
         ["bash", "-c", f"set -euo pipefail\n{section}"],
         env=env,
@@ -147,6 +177,19 @@ _EXEC_HERE = 'shift 2; exec "$@"'
 def test_the_read_only_check_passes_on_erofs(tmp_path):
     run = _read_only_check(tmp_path, _EXEC_HERE, "cannot touch '/readonly-test': Read-only file system")
     assert run.returncode == 0 and "OK backend root filesystem is read-only" in run.stdout
+
+
+def test_the_read_only_check_needs_lc_all_c_on_the_touch_in_the_container(tmp_path):
+    erofs = "cannot touch '/readonly-test': Read-only file system"
+    seen = []
+
+    def drop_locale(section):
+        seen.append(section.count("LC_ALL=C touch /readonly-test"))
+        return section.replace("LC_ALL=C touch", "touch")
+
+    run = _read_only_check(tmp_path, _EXEC_HERE, erofs, edit=drop_locale)
+    assert seen == [1], "the exec'd script sets LC_ALL=C for its touch"
+    assert run.returncode != 0 and "translated" in run.stdout, run.stdout
 
 
 @pytest.mark.parametrize(
