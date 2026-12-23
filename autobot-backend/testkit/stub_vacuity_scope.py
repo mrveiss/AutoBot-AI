@@ -326,7 +326,8 @@ class Scopes:
     # --- displacement ---------------------------------------------------------------------------------
 
     def displaced(self, sites: list[int], import_line: int) -> bool:
-        """Under every class or caller that reaches the import, has a pop at one of *sites* run before it?"""
+        """Under every host `_hosts` finds for the import, has a pop at one of *sites* run before it? Inside a class
+        the hosts are classes only, so a caller from outside the class is not consulted (#23683)."""
         hosts = self._hosts(import_line, frozenset()) or [()]
         return all(any(self._ran_before(site, import_line, host) for site in sites) for host in hosts)
 
