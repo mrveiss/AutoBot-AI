@@ -9,6 +9,9 @@ remove the others: a renamed function, a removed call, a deleted file or a delet
 and the collection grew on every such change. This module is that removal. It touches only the records of ONE
 registry source (``graph_where``), never its provenance record, and never the legacy unscoped rows -- those are
 owned by ``code_graph_unscoped_cleanup`` behind an approval.
+
+The code graph is a rebuildable projection of the repository files (``code_index`` in ``store_authority``), so
+pruning it needs no #17038 approval.
 """
 
 import asyncio
@@ -18,11 +21,15 @@ from typing import Any
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_codebase_index import DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE
+from autobot_shared.store_authority import system_of_record
 from services.knowledge.code_graph_records import WriteFenced, call_collection, edge_id
 from services.knowledge.code_graph_scope import graph_where
 from utils.chroma_paging import gather_pages
 
 logger = get_logger(__name__)
+
+#: Fails at import if the declaration that makes these deletes approval-free is gone.
+SYSTEM_OF_RECORD = system_of_record("code_index")
 
 #: Ids per ``delete`` call; the one SQLite-safe limit, shared with ``chromadb_storage._delete_source_documents``.
 DELETE_BATCH_SIZE = DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE
