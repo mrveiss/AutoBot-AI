@@ -25,7 +25,8 @@ failure as an outage, which refuses keys).
 
 A retry of an unreachable vault requested from a thread that runs an event loop (a request path)
 never waits: it runs on a background thread and the caller is refused until it succeeds, so an
-outage cannot stall the loop for HYDRATION_TIMEOUT_S.
+outage cannot stall the loop for HYDRATION_TIMEOUT_S. Registration is the exception
+(:func:`settle_before_registration`): it happens once, so a refusal there would outlive the outage.
 """
 
 from __future__ import annotations
@@ -63,6 +64,23 @@ def hydrate_this_process() -> list[str]:
     if vault._vault_state == vault.VAULT_UNREACHABLE and _on_event_loop():
         _retry_off_loop(vault)
         return []
+    return _hydrate_when_due(vault)
+
+
+def settle_before_registration() -> None:
+    """Wait for a due retry of an unreachable vault, even on an event loop (#23464).
+
+    A provider or adapter skipped at registration stays missing until restart, so these
+    one-time callers accept the bounded wait that request paths must not.
+    """
+    from services import provider_key_vault as vault
+
+    if vault._vault_state == vault.VAULT_UNREACHABLE:
+        _hydrate_when_due(vault)
+
+
+def _hydrate_when_due(vault) -> list[str]:
+    """One serialised hydration on the calling thread when one is due, then schedule the next."""
     with _lock:
         if not _due(vault):
             return []
