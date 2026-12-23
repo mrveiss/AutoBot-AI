@@ -157,14 +157,22 @@ function closeEditor(): void {
   fileContent.value = ''
 }
 
-onMounted(async () => {
+// With no directory loaded yet there is nothing to reload: ask for the roots again.
+async function refresh(): Promise<void> {
+  if (currentPath.value) {
+    await loadDirectory(currentPath.value)
+    return
+  }
+  error.value = null
   try {
     const [start] = await listFileRoots()
     await loadDirectory(start)
   } catch (e) {
     error.value = e instanceof Error ? e.message : t('tools.admin.fileBrowserTool.rootsFailed')
   }
-})
+}
+
+onMounted(refresh)
 </script>
 
 <template>
@@ -205,7 +213,7 @@ onMounted(async () => {
 
           <!-- Refresh -->
           <button
-            @click="loadDirectory(currentPath)"
+            @click="refresh"
             :disabled="loading"
             class="p-2 text-autobot-text-secondary hover:text-autobot-text-primary hover:bg-autobot-bg-active rounded-lg transition-colors"
             :title="$t('tools.admin.fileBrowserTool.refresh')"

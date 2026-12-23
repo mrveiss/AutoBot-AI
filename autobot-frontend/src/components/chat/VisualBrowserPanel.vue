@@ -85,6 +85,12 @@ async function checkStatus(): Promise<void> {
   }
 }
 
+// Clicks are scaled to the worker's viewport, and every worker response reports it.
+function applyViewport(response: Record<string, unknown>): void {
+  if (response.viewportWidth) viewportWidth.value = response.viewportWidth as number
+  if (response.viewportHeight) viewportHeight.value = response.viewportHeight as number
+}
+
 async function navigate(): Promise<void> {
   if (!url.value.trim()) return
   loading.value = true
@@ -103,8 +109,7 @@ async function navigate(): Promise<void> {
     pageTitle.value = (nav.title as string) || null
     isConnected.value = true
     if (nav.screenshot) screenshot.value = nav.screenshot as string
-    if (nav.viewportWidth) viewportWidth.value = nav.viewportWidth as number
-    if (nav.viewportHeight) viewportHeight.value = nav.viewportHeight as number
+    applyViewport(nav)
   } catch (e: unknown) {
     error.value = extractApiErrorMessage(e, t('chat.visualBrowser.navigationFailed'))
     logger.error('Navigation failed:', e)
@@ -119,62 +124,35 @@ async function captureScreenshot(): Promise<void> {
       session_id: props.sessionId || undefined
     })
     screenshot.value = (data.screenshot as string) || null
+    applyViewport(data)
   } catch (e) {
     logger.warn('Screenshot failed:', e)
   }
 }
 
-async function goBack(): Promise<void> {
+// Back, forward and reload differ only in the endpoint and the failure message.
+async function navStep(step: 'back' | 'forward' | 'reload', failure: string): Promise<void> {
   if (!isConnected.value) return
   loading.value = true
   error.value = null
   try {
-    const nav = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/back`, {
+    const nav = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/${step}`, {
       session_id: props.sessionId || undefined
     })
     if (nav.url) { currentUrl.value = nav.url as string; url.value = nav.url as string }
     if (nav.title) pageTitle.value = nav.title as string
     if (nav.screenshot) screenshot.value = nav.screenshot as string
+    applyViewport(nav)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : t('chat.visualBrowser.backFailed')
+    error.value = e instanceof Error ? e.message : failure
   } finally {
     loading.value = false
   }
 }
 
-async function goForward(): Promise<void> {
-  if (!isConnected.value) return
-  loading.value = true
-  error.value = null
-  try {
-    const nav = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/forward`, {
-      session_id: props.sessionId || undefined
-    })
-    if (nav.url) { currentUrl.value = nav.url as string; url.value = nav.url as string }
-    if (nav.title) pageTitle.value = nav.title as string
-    if (nav.screenshot) screenshot.value = nav.screenshot as string
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : t('chat.visualBrowser.forwardFailed')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function reload(): Promise<void> {
-  if (!isConnected.value) return
-  loading.value = true
-  error.value = null
-  try {
-    const nav = await ApiClient.post<Record<string, unknown>>(`${getApiBase()}/playwright/reload`, {
-      session_id: props.sessionId || undefined
-    })
-    if (nav.screenshot) screenshot.value = nav.screenshot as string
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : t('chat.visualBrowser.reloadFailed')
-  } finally {
-    loading.value = false
-  }
-}
+const goBack = () => navStep('back', t('chat.visualBrowser.backFailed'))
+const goForward = () => navStep('forward', t('chat.visualBrowser.forwardFailed'))
+const reload = () => navStep('reload', t('chat.visualBrowser.reloadFailed'))
 
 async function handleInteract(payload: { action: string; params: Record<string, unknown> }): Promise<void> {
   if (!isConnected.value || loading.value) return
@@ -188,6 +166,7 @@ async function handleInteract(payload: { action: string; params: Record<string, 
     if (result.screenshot) screenshot.value = result.screenshot as string
     if (result.url) { currentUrl.value = result.url as string; url.value = result.url as string }
     if (result.title) pageTitle.value = result.title as string
+    applyViewport(result)
   } catch (e) {
     logger.warn('Interaction failed:', e)
   } finally {

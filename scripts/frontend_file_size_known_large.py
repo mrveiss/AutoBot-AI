@@ -50,7 +50,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-frontend/src/components/chat/ChatInterface.vue": 1456,
     "autobot-frontend/src/components/chat/DocumentationSearchSidebar.vue": 766,
     "autobot-frontend/src/components/chat/VisionAnalysisModal.vue": 610,  # #18225: 693 -> 610
-    "autobot-frontend/src/components/chat/VisualBrowserPanel.vue": 628,
+    "autobot-frontend/src/components/chat/VisualBrowserPanel.vue": 607,
     "autobot-frontend/src/components/desktop/DesktopInterface.vue": 891,
     "autobot-frontend/src/components/desktop/PopoutChromiumBrowser.vue": 1229,
     "autobot-frontend/src/components/examples/ThemingPatternExample.vue": 603,

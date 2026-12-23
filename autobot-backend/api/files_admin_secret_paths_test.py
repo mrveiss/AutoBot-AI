@@ -98,3 +98,18 @@ def test_a_root_with_a_secret_looking_name_still_serves_its_files(client, tmp_pa
     monkeypatch.setattr(files_admin_paths, "_admin_roots", lambda: [str(allowed)])
     target = _write(allowed, "notes.txt")
     assert client.get("/files/read", params={"path": str(target)}).status_code == 200
+    assert _listed(client, allowed) == ["notes.txt"]
+
+
+@pytest.mark.parametrize("route", ["/files", "/files/read", "/files/raw"])
+def test_the_system_config_directory_is_refused_even_when_a_root_reaches_it(client, root, monkeypatch, route):
+    """A logs directory configured inside it must not open it (#23641)."""
+    config_dir = root / "system-config"
+    config_dir.mkdir()
+    target = _write(config_dir, "settings.txt")
+    monkeypatch.setattr(files_admin_paths, "_SYSTEM_CONFIG_DIR", config_dir)
+    monkeypatch.setattr(files_admin_paths, "_admin_roots", lambda: [str(root), str(config_dir)])
+    path = config_dir if route == "/files" else target
+
+    assert client.get(route, params={"path": str(path)}).status_code == 400
+    assert "system-config" not in _listed(client, root)

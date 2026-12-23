@@ -13,6 +13,8 @@ import { MockWebSocket } from '../../../test/mocks/websocket-mock'
 import SSHTerminal from '../SSHTerminal.vue'
 import { URL_RESTART_DELAY_MS } from '@/composables/useWebSocket'
 
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+
 vi.mock('@xterm/xterm', () => ({
   Terminal: vi.fn(function (this: Record<string, unknown>) {
     this.loadAddon = vi.fn()

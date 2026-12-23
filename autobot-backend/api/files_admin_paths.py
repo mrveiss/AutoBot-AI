@@ -23,6 +23,9 @@ from autobot_shared.ssot_config import config
 
 logger = get_logger(__name__)
 
+#: The system config directory: its env files hold secrets, so it is refused even when a browse root reaches it.
+_SYSTEM_CONFIG_DIR = Path("/etc/autobot")
+
 
 def _admin_roots() -> list[str]:
     """Browse roots of the SLM admin file browser: the install base and the logs directory (#22149).
@@ -37,11 +40,14 @@ def _is_secret_path(requested: Path, resolved: Path) -> bool:
     """Whether the name asked for, or anything the path resolves to below a root, names a secret.
 
     A link with an innocent name to a secret file is a secret, and so is a secret name linking elsewhere.
-    Only the parts below a root are judged, so a root's own location never hides the whole root.
+    Only the parts below a root are judged, so a root's own name never hides the root itself.
+    The system config directory is secret wherever the roots point.
     """
-    names = [requested.name, resolved.name]
-    for root in _admin_roots():
-        base = Path(os.path.realpath(root))
+    if resolved.is_relative_to(os.path.realpath(_SYSTEM_CONFIG_DIR)):
+        return True
+    bases = [Path(os.path.realpath(root)) for root in _admin_roots()]
+    names = [] if resolved in bases and requested.name == resolved.name else [requested.name, resolved.name]
+    for base in bases:
         if resolved.is_relative_to(base):
             names.extend(resolved.relative_to(base).parts)
     return any(is_secret_file_name(name) for name in names if name)

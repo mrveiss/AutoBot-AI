@@ -42,4 +42,14 @@ describe('FileBrowserTool start directory', () => {
     expect(api.listFiles).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('roots down')
   })
+
+  it('asks for the roots again on Refresh after they failed to load', async () => {
+    roots.listFileRoots.mockRejectedValueOnce(new Error('roots down')).mockResolvedValue(['/served/base'])
+    const wrapper = mount(FileBrowserTool, { global: { plugins: [i18n] } })
+    await flushPromises()
+    await wrapper.get(`button[title="${en.tools.admin.fileBrowserTool.refresh}"]`).trigger('click')
+    await flushPromises()
+    expect(api.listFiles).toHaveBeenCalledWith('/served/base')
+    expect(wrapper.text()).not.toContain('roots down')
+  })
 })
