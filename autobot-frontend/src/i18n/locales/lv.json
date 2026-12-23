@@ -4842,10 +4842,28 @@
         "error": "Cēloni skatiet servera žurnālos."
       },
       "failedTurns": "{count} runas posmus neizdevās transkribēt.",
-      "noiseTurns": "{count} posmi atmesti, jo tajos bija tikai troksnis."
+      "noiseTurns": "{count} posmi atmesti, jo tajos bija tikai troksnis.",
+      "smallerModel": "Izmantots mazākais modelis {model}, jo konfigurēto nevarēja izmantot."
     },
     "expectedSpeakers": "Paredzamais runātāju skaits (neobligāti)",
-    "overlap": "Runā vienlaikus"
+    "overlap": "Runā vienlaikus",
+    "rerun": {
+      "action": "Palaist vēlreiz",
+      "title": "Apstrādāt šo ierakstu vēlreiz",
+      "language": "Valodas kods (neobligāti)",
+      "confirmCorrections": "Šajā transkriptā ir labojumi vai piezīmes. Jaunā apstrāde tos saglabā kā iepriekšējo versiju. Turpināt?",
+      "confirm": "Apstiprināt un palaist",
+      "busy": "Šis ieraksts jau tiek apstrādāts.",
+      "failed": "Ierakstu neizdevās palaist vēlreiz.",
+      "queueUnavailable": "Uzdevumu rinda nav pieejama. Palaidiet ierakstu vēlāk.",
+      "lastRunFailed": "Pēdējā apstrāde neizdevās. Zemāk redzams iepriekšējais transkripts."
+    },
+    "versions": {
+      "title": "Iepriekšējās versijas",
+      "item": "Versija {version}",
+      "current": "Pašlaik redzama",
+      "restore": "Rādīt šo versiju"
+    }
   },
   "systemStatus": {
     "summary": {

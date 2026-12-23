@@ -6022,10 +6022,28 @@
         "error": "Consulte los registros del servidor para conocer la causa."
       },
       "failedTurns": "No se pudieron transcribir {count} intervenciones.",
-      "noiseTurns": "Se descartaron {count} intervenciones por ser solo ruido."
+      "noiseTurns": "Se descartaron {count} intervenciones por ser solo ruido.",
+      "smallerModel": "Se usó el modelo más pequeño {model} porque no se pudo usar el configurado."
     },
     "expectedSpeakers": "Número esperado de hablantes (opcional)",
-    "overlap": "Habla superpuesta"
+    "overlap": "Habla superpuesta",
+    "rerun": {
+      "action": "Ejecutar de nuevo",
+      "title": "Volver a procesar esta grabación",
+      "language": "Código de idioma (opcional)",
+      "confirmCorrections": "Esta transcripción tiene correcciones o notas. La nueva ejecución las conserva como versión anterior. ¿Continuar?",
+      "confirm": "Confirmar y ejecutar",
+      "busy": "Esta grabación ya se está procesando.",
+      "failed": "No se pudo volver a ejecutar la grabación.",
+      "queueUnavailable": "La cola de tareas no está disponible. Vuelva a ejecutar la grabación más tarde.",
+      "lastRunFailed": "La última ejecución falló. Abajo se muestra la transcripción anterior."
+    },
+    "versions": {
+      "title": "Versiones anteriores",
+      "item": "Versión {version}",
+      "current": "Visible ahora",
+      "restore": "Mostrar esta versión"
+    }
   },
   "systemStatus": {
     "summary": {

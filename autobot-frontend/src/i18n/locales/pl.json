@@ -4825,10 +4825,28 @@
         "error": "Przyczynę sprawdź w dziennikach serwera."
       },
       "failedTurns": "Nie udało się przepisać {count} wypowiedzi.",
-      "noiseTurns": "Pominięto {count} wypowiedzi zawierających tylko szum."
+      "noiseTurns": "Pominięto {count} wypowiedzi zawierających tylko szum.",
+      "smallerModel": "Użyto mniejszego modelu {model}, ponieważ skonfigurowanego nie można było użyć."
     },
     "expectedSpeakers": "Oczekiwana liczba mówców (opcjonalnie)",
-    "overlap": "Nakładająca się mowa"
+    "overlap": "Nakładająca się mowa",
+    "rerun": {
+      "action": "Uruchom ponownie",
+      "title": "Przetwórz to nagranie ponownie",
+      "language": "Kod języka (opcjonalnie)",
+      "confirmCorrections": "Ta transkrypcja zawiera poprawki lub notatki. Nowe przetwarzanie zachowa je jako wcześniejszą wersję. Kontynuować?",
+      "confirm": "Potwierdź i uruchom",
+      "busy": "To nagranie jest już przetwarzane.",
+      "failed": "Nie udało się ponownie uruchomić nagrania.",
+      "queueUnavailable": "Kolejka zadań jest niedostępna. Uruchom nagranie ponownie później.",
+      "lastRunFailed": "Ostatnie przetwarzanie nie powiodło się. Poniżej wcześniejsza transkrypcja."
+    },
+    "versions": {
+      "title": "Wcześniejsze wersje",
+      "item": "Wersja {version}",
+      "current": "Obecnie widoczna",
+      "restore": "Pokaż tę wersję"
+    }
   },
   "systemStatus": {
     "summary": {

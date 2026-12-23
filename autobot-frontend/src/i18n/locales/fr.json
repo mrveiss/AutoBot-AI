@@ -5515,10 +5515,27 @@
         "error": "Consultez les journaux du serveur pour connaître la cause."
       },
       "failedTurns": "{count} prises de parole n’ont pas pu être transcrites.",
-      "noiseTurns": "{count} prises de parole ont été écartées car ce n’était que du bruit."
+      "noiseTurns": "{count} prises de parole ont été écartées car ce n’était que du bruit.",
+      "smallerModel": "Le modèle plus petit {model} a été utilisé car le modèle configuré ne pouvait pas l’être."
     },
     "expectedSpeakers": "Nombre de locuteurs attendu (facultatif)",
-    "overlap": "Paroles superposées"
+    "overlap": "Paroles superposées",
+    "rerun": {
+      "action": "Relancer",
+      "title": "Retraiter cet enregistrement",
+      "language": "Code de langue (facultatif)",
+      "confirmCorrections": "Cette transcription contient des corrections ou des notes. La nouvelle exécution les conserve dans une version antérieure. Continuer ?",
+      "confirm": "Confirmer et relancer",
+      "busy": "Cet enregistrement est déjà en cours de traitement.",
+      "failed": "Impossible de relancer l’enregistrement.",
+      "queueUnavailable": "La file de tâches est indisponible. Relancez l’enregistrement plus tard.",
+      "lastRunFailed": "La dernière exécution a échoué. La transcription précédente est affichée ci-dessous."
+    },
+    "versions": {
+      "title": "Versions antérieures",
+      "current": "Affichée",
+      "restore": "Afficher cette version"
+    }
   },
   "systemStatus": {
     "summary": {

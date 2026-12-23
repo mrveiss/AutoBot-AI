@@ -5215,10 +5215,28 @@
         "error": "Consulte os registos do servidor para saber a causa."
       },
       "failedTurns": "Não foi possível transcrever {count} intervenções.",
-      "noiseTurns": "{count} intervenções foram descartadas por serem apenas ruído."
+      "noiseTurns": "{count} intervenções foram descartadas por serem apenas ruído.",
+      "smallerModel": "Foi usado o modelo menor {model} porque o configurado não pôde ser usado."
     },
     "expectedSpeakers": "Número esperado de falantes (opcional)",
-    "overlap": "Fala sobreposta"
+    "overlap": "Fala sobreposta",
+    "rerun": {
+      "action": "Executar novamente",
+      "title": "Processar novamente esta gravação",
+      "language": "Código do idioma (opcional)",
+      "confirmCorrections": "Esta transcrição tem correções ou notas. A nova execução mantém-nas numa versão anterior. Continuar?",
+      "confirm": "Confirmar e executar",
+      "busy": "Esta gravação já está a ser processada.",
+      "failed": "Não foi possível executar novamente a gravação.",
+      "queueUnavailable": "A fila de tarefas está indisponível. Execute a gravação novamente mais tarde.",
+      "lastRunFailed": "A última execução falhou. A transcrição anterior é apresentada abaixo."
+    },
+    "versions": {
+      "title": "Versões anteriores",
+      "item": "Versão {version}",
+      "current": "Apresentada agora",
+      "restore": "Mostrar esta versão"
+    }
   },
   "systemStatus": {
     "summary": {

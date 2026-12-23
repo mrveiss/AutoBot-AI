@@ -11399,10 +11399,28 @@
         "error": "See the server logs for the cause."
       },
       "failedTurns": "{count} speaker turns could not be transcribed.",
-      "noiseTurns": "{count} turns were dropped as noise only."
+      "noiseTurns": "{count} turns were dropped as noise only.",
+      "smallerModel": "The smaller model {model} was used because the configured one could not be."
     },
     "expectedSpeakers": "Expected number of speakers (optional)",
-    "overlap": "Overlapping speech"
+    "overlap": "Overlapping speech",
+    "rerun": {
+      "action": "Run again",
+      "title": "Run this recording again",
+      "language": "Language code (optional)",
+      "confirmCorrections": "This transcript has corrections or notes. The new run keeps them as an earlier version. Continue?",
+      "confirm": "Confirm and run",
+      "busy": "This recording is already being processed.",
+      "failed": "The recording could not be run again.",
+      "queueUnavailable": "The task queue is unavailable. Run the recording again later.",
+      "lastRunFailed": "The last run failed. The earlier transcript is shown below."
+    },
+    "versions": {
+      "title": "Earlier versions",
+      "item": "Version {version}",
+      "current": "Shown now",
+      "restore": "Show this version"
+    }
   },
   "systemStatus": {
     "summary": {

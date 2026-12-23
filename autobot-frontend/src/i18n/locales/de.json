@@ -6013,10 +6013,27 @@
         "error": "Die Ursache steht in den Serverprotokollen."
       },
       "failedTurns": "{count} Redebeiträge konnten nicht transkribiert werden.",
-      "noiseTurns": "{count} Beiträge wurden als reines Geräusch verworfen."
+      "noiseTurns": "{count} Beiträge wurden als reines Geräusch verworfen.",
+      "smallerModel": "Das kleinere Modell {model} wurde verwendet, weil das konfigurierte nicht nutzbar war."
     },
     "expectedSpeakers": "Erwartete Anzahl Sprecher (optional)",
-    "overlap": "Überlappende Sprache"
+    "overlap": "Überlappende Sprache",
+    "rerun": {
+      "action": "Erneut ausführen",
+      "title": "Diese Aufnahme erneut verarbeiten",
+      "language": "Sprachcode (optional)",
+      "confirmCorrections": "Dieses Transkript enthält Korrekturen oder Notizen. Der neue Lauf behält sie als frühere Version. Fortfahren?",
+      "confirm": "Bestätigen und ausführen",
+      "busy": "Diese Aufnahme wird bereits verarbeitet.",
+      "failed": "Die Aufnahme konnte nicht erneut gestartet werden.",
+      "queueUnavailable": "Die Aufgabenwarteschlange ist nicht verfügbar. Führen Sie die Aufnahme später erneut aus.",
+      "lastRunFailed": "Der letzte Lauf ist fehlgeschlagen. Unten steht das frühere Transkript."
+    },
+    "versions": {
+      "title": "Frühere Versionen",
+      "current": "Aktuell angezeigt",
+      "restore": "Diese Version anzeigen"
+    }
   },
   "systemStatus": {
     "summary": {
