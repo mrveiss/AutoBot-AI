@@ -137,6 +137,42 @@ describe('code-intelligence source scoping (#23164)', () => {
     expect(apiPost).not.toHaveBeenCalled()
   })
 
+  it('is busy for the whole run and ignores a second call', async () => {
+    const release: Array<() => void> = []
+    mockedFetch.mockImplementation(
+      () => new Promise((resolve) => release.push(() => resolve(new Response('{"status":"success"}', { status: 200 })))),
+    )
+    const analysis = useCodeIntelAnalysis(setup(scoped).deps)
+
+    const run = analysis.runCodeIntelligenceAnalysis()
+    await vi.waitFor(() => expect(release).toHaveLength(3))
+    expect(analysis.codeIntelLoading.value).toBe(true)
+    await analysis.runCodeIntelligenceAnalysis()
+    expect(mockedFetch).toHaveBeenCalledTimes(3)
+    expect(analysis.codeIntelLoading.value).toBe(true)
+
+    release.forEach((answer) => answer())
+    await run
+    expect(analysis.codeIntelLoading.value).toBe(false)
+  })
+
+  it.each([
+    ['one', ['security'], 'analytics.codebase.notify.codeIntelPartial', 'warning'],
+    ['every', ['security', 'performance', 'redis'], 'analytics.codebase.notify.codeIntelFailed', 'error'],
+  ])('when %s findings load fails the run does not claim completion', async (_label, failing, key, level) => {
+    mockedFetch.mockImplementation(async (url) => {
+      const failed = failing.some((kind) => String(url).includes(`/${kind}/analyze`))
+      return new Response('{"status":"success"}', { status: failed ? 500 : 200 })
+    })
+    const context = setup(scoped)
+    const analysis = useCodeIntelAnalysis(context.deps)
+
+    await analysis.runCodeIntelligenceAnalysis()
+
+    expect(context.notify.mock.calls).toEqual([[key, level]])
+    expect(analysis.codeIntelLoading.value).toBe(false)
+  })
+
   it('the health score refresh sends the source, and skips the request without one', async () => {
     apiGet.mockResolvedValue({ health_score: 90 })
     await useCodeIntelligence({ withSourceId: unscoped }).getHealthScore()

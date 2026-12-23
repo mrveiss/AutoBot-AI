@@ -31,6 +31,7 @@ async def test_cached_security_score_starts_no_scan():
     # control + scoping: the read answered, and it read this source's prefix
     read.assert_awaited_once_with(f"sec_task:source_id:{SOURCE}:")
     assert body["status"] == "success" and body["from_cache"] is True
+    assert body["source_id"] == SOURCE
     assert body["completed_at"] == "2026-11-06T10:00:00+00:00"
     delay.assert_not_called()
     store.assert_not_called()
@@ -63,7 +64,7 @@ async def test_the_explicit_start_route_does_reach_the_scan_entry_point():
     ):
         body = await mod.start_security_analysis(source_id=SOURCE, admin_check=True)
 
-    delay.assert_called_once_with("/srv/atlas")
+    delay.assert_called_once_with("/srv/atlas", SOURCE)
     assert body["status"] == "pending"
 
 

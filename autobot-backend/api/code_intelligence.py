@@ -1318,7 +1318,7 @@ async def get_security_score(
                 },
             )
 
-        queued = run_security_analysis.delay(root)
+        queued = run_security_analysis.delay(root, source_id)
         await store_latest_task_id(prefix, queued.id)  # #17758: same key as the read
         logger.info("Security score not cached; queued analysis task %s for source %s", queued.id, source_id)
         return JSONResponse(
@@ -1933,6 +1933,7 @@ async def get_cached_security_score(
             "from_cache": True,
             "completed_at": cached.get("completed_at"),
             **cached["result"],
+            "source_id": source_id,
         }
     return {"status": "no_data"}
 
@@ -1953,7 +1954,7 @@ async def start_security_analysis(
     directory is resolved from that same id (#17767, #23164).
     """
     root = str(await resolve_scan_root(source_id))
-    result = run_security_analysis.delay(root)
+    result = run_security_analysis.delay(root, source_id)
     await store_latest_task_id(source_scoped_prefix(_REDIS_PREFIX, source_id), result.id)
     return {"task_id": result.id, "status": "pending"}
 

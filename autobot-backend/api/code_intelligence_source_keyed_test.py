@@ -193,7 +193,7 @@ def test_the_security_score_scans_and_caches_under_the_resolved_source(method, r
         response = _call(_client(), method, route, {"source_id": "src-a", "path": "/somewhere/else"})
 
     assert response.status_code == 200, response.text
-    delay.assert_called_once_with(str(tmp_path))
+    delay.assert_called_once_with(str(tmp_path), "src-a")
     store.assert_awaited_once_with("sec_task:source_id:src-a:", "task-1")
 
 

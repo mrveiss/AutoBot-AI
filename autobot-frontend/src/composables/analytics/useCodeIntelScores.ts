@@ -220,18 +220,21 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
     await redisHealthEndpoint.load()
   }
 
-  // --- Detailed findings loaders ---
+  // --- Detailed findings loaders; each answers whether the load succeeded ---
 
   const loadSecurityFindings = async () => {
     await securityFindingsEndpoint.load()
+    return !securityFindingsEndpoint.error.value
   }
 
   const loadPerformanceFindings = async () => {
     await performanceFindingsEndpoint.load()
+    return !performanceFindingsEndpoint.error.value
   }
 
   const loadRedisOptimizations = async () => {
     await redisOptimizationsEndpoint.load()
+    return !redisOptimizationsEndpoint.error.value
   }
 
   // --- Toggle functions ---

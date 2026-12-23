@@ -44425,6 +44425,8 @@ export interface components {
         CachedSecurityScoreResponse: {
             /** Status */
             status: string;
+            /** Source Id */
+            source_id?: string | null;
             /** From Cache */
             from_cache?: boolean | null;
             /** Completed At */

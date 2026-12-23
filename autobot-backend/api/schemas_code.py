@@ -1721,6 +1721,7 @@ class ClearStuckResponse(BaseModel):
 
 class CachedSecurityScoreResponse(BaseModel):
     status: str
+    source_id: str | None = None
     from_cache: bool | None = None
     completed_at: str | None = None
     security_score: float | None = None

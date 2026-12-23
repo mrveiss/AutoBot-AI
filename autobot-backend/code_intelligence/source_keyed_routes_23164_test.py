@@ -92,3 +92,18 @@ def test_each_source_reports_its_own_id_and_only_its_own_file(route, key, schema
         assert body[key], "the real scanner found nothing, so the file set proves nothing"
         assert {Path(found["file_path"]).name for found in body[key]} == {filename}
         assert set(body[key][0]) == set(schema.model_fields)
+
+
+def test_the_security_score_task_names_the_source_and_not_the_server_path(tmp_path):
+    from tasks import analytics_tasks
+
+    (tmp_path / "one.py").write_text(_SOURCE_FILE, encoding="utf-8")
+    with (
+        patch.object(analytics_tasks, "_progress"),
+        patch("code_intelligence.security.SecurityAnalyzer", SecurityAnalyzer),
+    ):
+        result = analytics_tasks.run_security_analysis.run(str(tmp_path), "src-a")["result"]
+
+    assert result["source_id"] == "src-a"
+    assert "path" not in result
+    assert result["files_analyzed"] == 1
