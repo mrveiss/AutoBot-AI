@@ -16,6 +16,7 @@ import { getApiBase } from '@/config/ssot-config'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
 import { canOpenMic, openMicStream } from '@/composables/micCapture'
+import { playRemoteStream, releaseRemoteAudio } from '@/composables/realtimeRemoteAudio'
 
 const logger = createLogger('useRealtimeVoice')
 
@@ -51,24 +52,32 @@ let _dataChannel: RTCDataChannel | null = null
 let _localStream: MediaStream | null = null
 // Issue #7421: session_id from backend header — used to finalise telemetry on disconnect
 let _sessionId: string | null = null
+// Bumped by every connect() and teardown: an attempt that no longer matches is stale (#23697)
+let _attempt = 0
 // In-flight tool calls keyed by call_id — aborted on disconnect
 const _pendingToolCalls = new Map<string, AbortController>()
 
 // ─── Helpers ─────────────────────────────────────────────
 
+// Issue #7421: notify backend to finalise telemetry
+function _endSession(sessionId: string, reason: string): void {
+  void fetchWithAuth(`${getApiBase()}/voice/realtime/session/${sessionId}/end`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  }).catch((e) => logger.debug('telemetry end call failed:', e))
+}
+
 function _cleanup(reason = 'normal'): void {
+  _attempt++
+  releaseRemoteAudio()
   _pendingToolCalls.forEach((ctrl) => ctrl.abort())
   _pendingToolCalls.clear()
 
-  // Issue #7421: notify backend to finalise telemetry
   if (_sessionId) {
     const sid = _sessionId
     _sessionId = null
-    void fetchWithAuth(`${getApiBase()}/voice/realtime/session/${sid}/end`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason }),
-    }).catch((e) => logger.debug('telemetry end call failed:', e))
+    _endSession(sid, reason)
   }
 
   if (_dataChannel) {
@@ -225,7 +234,8 @@ function _handleDataChannelMessage(raw: string): void {
           }
         }).response?.usage
         if (usage) {
-          void fetchWithAuth(`${getApiBase()}/voice/realtime/session/${_sessionId}/response_done`, {
+          const sid = _sessionId
+          void fetchWithAuth(`${getApiBase()}/voice/realtime/session/${sid}/response_done`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -236,7 +246,8 @@ function _handleDataChannelMessage(raw: string): void {
           }).then(async (res) => {
             if (res.ok) {
               const data = await res.json() as { status?: string; reason?: string; message?: string }
-              if (data.status === 'cap_breach') {
+              // A late answer about an earlier call must not end the current one.
+              if (data.status === 'cap_breach' && sid === _sessionId) {
                 // Backend has ended the session — surface reason to user
                 disconnectReason.value = data.message ?? 'Session limit reached'
                 _cleanup(data.reason ?? 'cap_breach')
@@ -271,22 +282,32 @@ function _micFailedText(): string {
 }
 
 // Offer and answer through the backend proxy: form fields out, the provider's SDP text back.
-async function _negotiate(peer: RTCPeerConnection): Promise<void> {
+// `stale` is asked after every await; a stale attempt neither posts nor touches the current call.
+async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promise<void> {
   const offer = await peer.createOffer()
+  if (stale()) return
   await peer.setLocalDescription(offer)
+  if (stale()) return
 
   const form = new FormData()
   form.append('sdp', offer.sdp ?? '')
   form.append('session', '{}') // required by the route; the server decides the session configuration
   const res = await fetchWithAuth(`${getApiBase()}/voice/realtime/session`, { method: 'POST', body: form })
+  const sessionId = res.headers.get('X-Realtime-Session-Id')
+  if (stale()) {
+    if (sessionId) _endSession(sessionId, 'normal') // the server opened it for a call that is gone
+    return
+  }
   if (!res.ok) {
     throw new Error(`SDP proxy returned ${res.status}`)
   }
 
   // Issue #7421: capture session_id for telemetry
-  _sessionId = res.headers.get('X-Realtime-Session-Id')
-  await peer.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp: await res.text() }))
-  logger.debug('WebRTC Realtime connection established session_id=%s', _sessionId)
+  _sessionId = sessionId
+  const sdp = await res.text()
+  if (stale()) return
+  await peer.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp }))
+  logger.debug('WebRTC Realtime connection established session_id=%s', sessionId)
 }
 
 // ─── Main composable ─────────────────────────────────────
@@ -307,18 +328,27 @@ export function useRealtimeVoice() {
 
     connectionState.value = 'connecting'
     errorMessage.value = ''
-    let peer: RTCPeerConnection | null = null
+    const attempt = ++_attempt
+    const stale = (): boolean => attempt !== _attempt
 
     try {
       // Step 1: mic
       if (!canOpenMic()) {
         throw new Error('Microphone unavailable: HTTPS with a trusted cert is required.')
       }
-      _localStream = await openMicStream()
+      const stream = await openMicStream()
+      if (stale()) {
+        stream.getTracks().forEach((t) => t.stop())
+        return
+      }
+      _localStream = stream
 
       // Step 2: peer + data channel
       _peerConnection = new RTCPeerConnection()
-      peer = _peerConnection
+      const peer = _peerConnection
+      peer.ontrack = (ev) => {
+        if (!stale()) playRemoteStream(ev.streams[0] ?? new MediaStream([ev.track]))
+      }
 
       _localStream.getTracks().forEach((track) => {
         _peerConnection!.addTrack(track, _localStream!)
@@ -347,9 +377,9 @@ export function useRealtimeVoice() {
       }
 
       // Step 3: SDP exchange
-      await _negotiate(peer)
+      await _negotiate(peer, stale)
     } catch (e) {
-      if (peer !== _peerConnection) return // disconnected while connecting; nothing to report
+      if (stale()) return // torn down or replaced while connecting; nothing to report
       const err = e instanceof Error ? e : new Error(String(e))
       logger.error('Realtime connect failed:', err)
       errorMessage.value = _localStream ? _connectionFailedText() : _micFailedText()

@@ -81,6 +81,37 @@ vi.stubGlobal('navigator', {
 })
 vi.stubGlobal('window', { isSecureContext: true })
 
+const mockPlay = vi.fn()
+const players: AudioMock[] = []
+class AudioMock {
+  autoplay = false
+  srcObject: unknown = null
+  play = mockPlay
+  pause = vi.fn()
+  constructor() { players.push(this) }
+}
+vi.stubGlobal('Audio', AudioMock)
+
+const remoteStream = { id: 'remote' }
+function receiveRemoteTrack(): void {
+  const { ontrack } = mockPC as unknown as { ontrack: (ev: unknown) => void }
+  ontrack({ streams: [remoteStream], track: {} })
+}
+
+// A getUserMedia answer the test gives later, as a permission prompt does.
+function holdMicPrompt() {
+  const track = { stop: vi.fn() }
+  let allow: () => void = () => {}
+  ;(navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>).mockReturnValueOnce(
+    new Promise((resolve) => { allow = () => resolve({ getTracks: () => [track] }) }),
+  )
+  return { track, allow: () => allow() }
+}
+
+function postsTo(suffix: string): number {
+  return mockFetchWithAuth.mock.calls.filter(([url]) => String(url).endsWith(suffix)).length
+}
+
 // ─── Helpers ─────────────────────────────────────────────
 
 function makeJsonResponse(body: unknown, ok = true): Response {
@@ -144,6 +175,8 @@ describe('useRealtimeVoice', () => {
     mockTrack.stop.mockClear()
     mockShowToast.mockClear()
     mockFetchWithAuth.mockClear()
+    mockPlay.mockReset().mockResolvedValue(undefined)
+    players.length = 0
     ;(navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>)
       .mockClear()
       .mockResolvedValue(mockStream)
@@ -232,6 +265,114 @@ describe('useRealtimeVoice', () => {
     const callsBefore = mockPC.createOffer.mock.calls.length
     await rtv.connect()
     expect(mockPC.createOffer.mock.calls.length).toBe(callsBefore)
+  })
+
+  // ── Remote audio and stale attempts (#23697) ─────────
+
+  it('plays the remote track', async () => {
+    await rtv.connect()
+    receiveRemoteTrack()
+
+    expect(players).toHaveLength(1)
+    expect(players[0].srcObject).toBe(remoteStream)
+    expect(mockPlay).toHaveBeenCalledOnce()
+  })
+
+  it('reports blocked playback and retries on the next gesture', async () => {
+    mockPlay.mockRejectedValueOnce(new DOMException('blocked', 'NotAllowedError'))
+    await rtv.connect()
+    receiveRemoteTrack()
+    await new Promise((r) => setTimeout(r, 20))
+
+    expect(mockShowToast).toHaveBeenCalledWith('voice.tapToEnableAudio', 'info')
+    document.dispatchEvent(new Event('pointerdown'))
+    expect(mockPlay).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    ['disconnect', () => rtv.disconnect()],
+    ['a failed ICE connection', () => {
+      mockPC.connectionState = 'failed'
+      mockPC.onconnectionstatechange?.()
+      mockPC.connectionState = 'connected'
+    }],
+  ])('releases the remote audio on %s', async (_label, end) => {
+    await rtv.connect()
+    receiveRemoteTrack()
+
+    end()
+
+    expect(players[0].pause).toHaveBeenCalledOnce()
+    expect(players[0].srcObject).toBeNull()
+  })
+
+  it('posts nothing and stops the mic when disconnected during the permission prompt', async () => {
+    const prompt = holdMicPrompt()
+    const connecting = rtv.connect()
+    rtv.disconnect()
+
+    prompt.allow()
+    await connecting
+
+    expect(prompt.track.stop).toHaveBeenCalledOnce()
+    expect(mockPC.createDataChannel).not.toHaveBeenCalled()
+    expect(postsTo('/voice/realtime/session')).toBe(0)
+    expect(rtv.connectionState.value).toBe('disconnected')
+  })
+
+  it('leaves a newer call alone when an abandoned prompt is answered', async () => {
+    const prompt = holdMicPrompt()
+    const abandoned = rtv.connect()
+    rtv.disconnect()
+    await rtv.connect()
+
+    prompt.allow()
+    await abandoned
+
+    expect(prompt.track.stop).toHaveBeenCalledOnce()
+    expect(mockTrack.stop).not.toHaveBeenCalled()
+    expect(mockPC.close).not.toHaveBeenCalled()
+    expect(postsTo('/voice/realtime/session')).toBe(1)
+  })
+
+  it('ends the server session and applies no answer when disconnected during the handshake', async () => {
+    let answer: () => void = () => {}
+    mockFetchWithAuth.mockImplementation(async (url: string) => {
+      if (!url.endsWith('/voice/realtime/session')) return makeJsonResponse({})
+      return new Promise<Response>((resolve) => { answer = () => resolve(sdpResponse('sess-late')) })
+    })
+    const connecting = rtv.connect()
+    await new Promise((r) => setTimeout(r, 20))
+    rtv.disconnect()
+
+    answer()
+    await connecting
+
+    expect(postsTo('/voice/realtime/session/sess-late/end')).toBe(1)
+    expect(mockPC.setRemoteDescription).not.toHaveBeenCalled()
+  })
+
+  it('ignores a cap breach reported late for an earlier call', async () => {
+    let breach: () => void = () => {}
+    let sessions = 0
+    mockFetchWithAuth.mockImplementation(async (url: string) => {
+      if (url.endsWith('/response_done')) {
+        return new Promise<Response>((resolve) => {
+          breach = () => resolve(makeJsonResponse({ status: 'cap_breach', message: 'limit' }))
+        })
+      }
+      return url.endsWith('/voice/realtime/session') ? sdpResponse(`sess-${++sessions}`) : makeJsonResponse({})
+    })
+    await rtv.connect()
+    mockDC.onmessage?.({ data: JSON.stringify({ type: 'response.done', response: { usage: {} } }) })
+    rtv.disconnect()
+    await rtv.connect()
+    mockPC.close.mockClear()
+
+    breach()
+    await new Promise((r) => setTimeout(r, 20))
+
+    expect(mockPC.close).not.toHaveBeenCalled()
   })
 
   // ── Tool registration ────────────────────────────────
