@@ -60,6 +60,22 @@ def test_authenticate_ws_admin_dev_bypass_when_disabled():
         assert asyncio.run(authenticate_ws_admin(_ws())) is True
 
 
+@pytest.mark.parametrize("raw", ["", "  ", "1", "true", "on", "ture", "disabled"])
+def test_authenticate_ws_admin_requires_auth_unless_explicitly_off(raw):
+    """#17855: a blank value, ``on``/``true`` or a typo used to skip admin auth altogether."""
+    with (
+        patch.dict("os.environ", {"AUTOBOT_REQUIRE_WS_AUTH": raw}),
+        patch("auth_middleware.resolve_human_user", new=AsyncMock(return_value=None)),
+    ):
+        assert asyncio.run(authenticate_ws_admin(_ws())) is False
+
+
+@pytest.mark.parametrize("raw", ["0", "false", "no", " OFF "])
+def test_authenticate_ws_admin_allows_only_the_explicit_off_values(raw):
+    with patch.dict("os.environ", {"AUTOBOT_REQUIRE_WS_AUTH": raw}):
+        assert asyncio.run(authenticate_ws_admin(_ws())) is True
+
+
 def test_authenticate_ws_admin_fail_closed_on_error():
     """Any exception in the auth path denies (never leaks an open socket)."""
     with (

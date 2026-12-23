@@ -188,6 +188,8 @@ _CONSUMERS: tuple[tuple[str, str | None, frozenset[str], frozenset[str]], ...] =
     ("autobot-backend/background_vectorization.py", "_vectorize_single_fact", frozenset({"estimate_nonzero"}), frozenset()),
     ("autobot-backend/services/execution/docker_backend.py", None, frozenset({"env_flag", "env_int"}), frozenset()),
     ("autobot-backend/security/content_firewall.py", None, frozenset({"env_flag"}), frozenset()),
+    ("autobot-backend/api/ws_security.py", "authenticate_ws_admin", frozenset({"env_flag"}), frozenset(_ENV_READS)),
+    ("autobot-backend/agent_loop/guard_profile.py", "resolve_guard_config_overrides", frozenset({"env_flag"}), frozenset({"truthy"})),
 )  # fmt: skip
 
 
