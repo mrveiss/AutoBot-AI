@@ -55,11 +55,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # root, which is not on the path when this script runs standalone (#18094, #18289). Both go
 # on the path the way the other operator entry points in this tree do (#14129); #17918 merged
 # the two separate root bootstraps that each defined _REPO_ROOT into this one.
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-# Root first, then the backend, so the backend ends up ahead of the root on sys.path (each inserts at 0).
-for _root in (_REPO_ROOT, _REPO_ROOT / "autobot-backend"):  # `autobot_shared` (#18289), and the backend
-    if str(_root) not in sys.path:
-        sys.path.insert(0, str(_root))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
+from repo_root_bootstrap import REPO_ROOT as _REPO_ROOT  # noqa: E402
+
+repo_root_bootstrap.add_backend_to_path(ahead_of_root=True)
 
 # Setup logger
 logging.basicConfig(level=logging.INFO)

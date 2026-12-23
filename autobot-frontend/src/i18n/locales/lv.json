@@ -1688,7 +1688,6 @@
       "create": "Izveidot",
       "entityTypesLegend": "Entītīju tipi",
       "entity": {
-        "ariaLabel": "Entītījas informācija: {name}",
         "closeAriaLabel": "Aizvērt entītījas informāciju",
         "confidence": "Ticamība",
         "description": "Apraksts",

@@ -3,6 +3,7 @@
 // Author: mrveiss
 
 <script setup lang="ts">
+import { MONITORING_POLL_INTERVAL_MS, usageLevel } from '@/constants/monitoring'
 import { BaseAlert, PollingPausedAlert, createLogger, formatUptime } from '@autobot/ui'
 
 const logger = createLogger('AdminMonitoringView')
@@ -26,7 +27,12 @@ const { t } = useI18n()
 const loading = ref(false)
 const error = ref<string | null>(null)
 const autoRefresh = ref(true)
-const refreshInterval = 30
+const refreshInterval = MONITORING_POLL_INTERVAL_MS / 1000
+
+const USAGE_TEXT_CLASS = { critical: 'text-autobot-error', warn: 'text-autobot-warning', ok: 'text-autobot-success' } as const
+const USAGE_DOT_CLASS = { critical: 'bg-autobot-dot-bad', warn: 'bg-autobot-dot-warn', ok: 'bg-autobot-dot-ok' } as const
+const usageTextClass = (value: number): string => USAGE_TEXT_CLASS[usageLevel(value)]
+const usageDotClass = (value: number): string => USAGE_DOT_CLASS[usageLevel(value)]
 
 interface ErrorStat {
   level: string
@@ -262,8 +268,7 @@ onMounted(() => restartRefresh())
           <span class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.admin.adminMonitoringView.cPUUsage') }}</span>
           <span :class="[
             'text-lg font-bold',
-            (systemHealth?.cpu_percent ?? 0) > 80 ? 'text-autobot-error' :
-            (systemHealth?.cpu_percent ?? 0) > 60 ? 'text-autobot-warning' : 'text-autobot-success'
+            usageTextClass(systemHealth?.cpu_percent ?? 0)
           ]">
             {{ systemHealth?.cpu_percent?.toFixed(1) ?? '0' }}%
           </span>
@@ -272,8 +277,7 @@ onMounted(() => restartRefresh())
           <div
             class="h-2 rounded-full transition-all"
             :class="[
-              (systemHealth?.cpu_percent ?? 0) > 80 ? 'bg-autobot-dot-bad' :
-              (systemHealth?.cpu_percent ?? 0) > 60 ? 'bg-autobot-dot-warn' : 'bg-autobot-dot-ok'
+              usageDotClass(systemHealth?.cpu_percent ?? 0)
             ]"
             :style="{ width: `${systemHealth?.cpu_percent ?? 0}%` }"
           ></div>
@@ -285,8 +289,7 @@ onMounted(() => restartRefresh())
           <span class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.admin.adminMonitoringView.memoryUsage') }}</span>
           <span :class="[
             'text-lg font-bold',
-            (systemHealth?.memory_percent ?? 0) > 80 ? 'text-autobot-error' :
-            (systemHealth?.memory_percent ?? 0) > 60 ? 'text-autobot-warning' : 'text-autobot-success'
+            usageTextClass(systemHealth?.memory_percent ?? 0)
           ]">
             {{ systemHealth?.memory_percent?.toFixed(1) ?? '0' }}%
           </span>
@@ -295,8 +298,7 @@ onMounted(() => restartRefresh())
           <div
             class="h-2 rounded-full transition-all"
             :class="[
-              (systemHealth?.memory_percent ?? 0) > 80 ? 'bg-autobot-dot-bad' :
-              (systemHealth?.memory_percent ?? 0) > 60 ? 'bg-autobot-dot-warn' : 'bg-autobot-dot-ok'
+              usageDotClass(systemHealth?.memory_percent ?? 0)
             ]"
             :style="{ width: `${systemHealth?.memory_percent ?? 0}%` }"
           ></div>
@@ -308,8 +310,7 @@ onMounted(() => restartRefresh())
           <span class="text-sm text-autobot-text-tertiary">{{ $t('monitoring.admin.adminMonitoringView.diskUsage') }}</span>
           <span :class="[
             'text-lg font-bold',
-            (systemHealth?.disk_percent ?? 0) > 90 ? 'text-autobot-error' :
-            (systemHealth?.disk_percent ?? 0) > 70 ? 'text-autobot-warning' : 'text-autobot-success'
+            usageTextClass(systemHealth?.disk_percent ?? 0)
           ]">
             {{ systemHealth?.disk_percent?.toFixed(1) ?? '0' }}%
           </span>
@@ -318,8 +319,7 @@ onMounted(() => restartRefresh())
           <div
             class="h-2 rounded-full transition-all"
             :class="[
-              (systemHealth?.disk_percent ?? 0) > 90 ? 'bg-autobot-dot-bad' :
-              (systemHealth?.disk_percent ?? 0) > 70 ? 'bg-autobot-dot-warn' : 'bg-autobot-dot-ok'
+              usageDotClass(systemHealth?.disk_percent ?? 0)
             ]"
             :style="{ width: `${systemHealth?.disk_percent ?? 0}%` }"
           ></div>
