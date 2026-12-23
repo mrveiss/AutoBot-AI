@@ -11,7 +11,6 @@ import RecordingNotices from '@/components/transcriber/RecordingNotices.vue'
 import TranscriptVersions from '@/components/transcriber/TranscriptVersions.vue'
 import SpeakersPanel from '@/components/transcriber/SpeakersPanel.vue'
 import SpeakerSuggestions from '@/components/transcriber/SpeakerSuggestions.vue'
-import { useSegmentFilter } from '@/composables/transcriber/useSegmentFilter'
 import { useI18n } from 'vue-i18n'
 import {
   useTranscriberApi,
@@ -40,7 +39,17 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 
 const player = ref<InstanceType<typeof WaveformPlayer> | InstanceType<typeof VideoPlayer> | null>(null)
-const { query, speakerId: speakerFilter, filtered } = useSegmentFilter(segments)
+// Search text and speaker filter over the transcript (#23667).
+const query = ref('')
+const speakerFilter = ref<number | null>(null)
+const filtered = computed(() => {
+  const needle = query.value.trim().toLocaleLowerCase()
+  return segments.value.filter(
+    (segment) =>
+      (speakerFilter.value === null || segment.speaker_id === speakerFilter.value) &&
+      (!needle || segment.text.toLocaleLowerCase().includes(needle)),
+  )
+})
 const segmentOrder = computed(() => segments.value.map((s) => s.id))
 const correctionError = ref(false)
 const showAi = ref(false)

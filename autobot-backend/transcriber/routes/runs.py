@@ -9,12 +9,36 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from autobot_shared.env_registry import env
+from autobot_shared.logging_manager import get_logger
 from transcriber.database import Database
 from transcriber.deps import authenticate, caller_can_access, get_transcriber_db_from_request
-from transcriber.models import RecordingOut, RerunRequest, TranscriptVersionOut
-from transcriber.queueing import enqueue_transcription
+from transcriber.models import RecordingOut, RecordingStatus, RerunRequest, TranscriptVersionOut
 
+logger = get_logger(__name__)
 router = APIRouter(tags=["transcriber-runs"], dependencies=[Depends(authenticate)])
+
+
+QUEUE_FAILURE_STAGE = "QueueUnavailable"
+
+
+async def enqueue_transcription(db: Database, recording_id: int) -> bool:
+    """True when the task was queued; False leaves the recording in error, ready to run again."""
+    try:
+        from tasks.transcriber_tasks import transcribe_recording
+
+        transcribe_recording.delay(recording_id)
+    except Exception as exc:
+        logger.warning("Could not queue recording_id=%s: %s", recording_id, type(exc).__name__)
+        await db.update_recording_status(
+            recording_id,
+            RecordingStatus.ERROR.value,
+            failure_stage=QUEUE_FAILURE_STAGE,
+            failure_reason="The task queue is unavailable; run the recording again once it is back.",
+        )
+        return False
+    logger.info("Transcription task enqueued for recording_id=%s", recording_id)
+    await db.update_recording_fields(recording_id, run_requested_at=time.time())
+    return True
 
 
 async def _owned_recording(recording_id: int, request: Request, db: Database) -> dict:

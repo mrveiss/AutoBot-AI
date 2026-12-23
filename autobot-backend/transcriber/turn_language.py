@@ -19,7 +19,7 @@ from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio.pipeline import LanguageGuess, get_whisper_pipeline, language_ranking_path, transcription_score
 from media.audio.recorded_model import recorded_pipeline
-from transcriber.audio_slices import turn_slice
+from transcriber.turns import turn_slice
 from voice_processing.providers import AUTO_LANGUAGE
 
 logger = get_logger(__name__)

@@ -9,14 +9,33 @@ from dataclasses import dataclass, field
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
-from transcriber.audio_slices import turn_slice
 from transcriber.draft import Draft, DraftSegment
 from transcriber.separation import SeparationResult
-from transcriber.turns import is_overlapping, join_turns, overlap_regions
+from transcriber.turns import is_overlapping, join_turns, overlap_regions, turn_slice
 from voice_processing import hallucination_filter
 from voice_processing.providers import ExternalSession, TranscriptionUnavailableError, TranscriptSegment
 
 logger = get_logger(__name__)
+
+
+class RecordingRoute:
+    """Every turn follows one language: the one the user named for this run (#23663)."""
+
+    def __init__(self, routing: str, language: str | None) -> None:
+        self.recording_route = routing
+        self._language = language
+
+    async def prepare(self, turns: list) -> None:
+        return None
+
+    async def transcribe(self, registry, path: str, turn, session):
+        return await registry.transcribe_with_fallback(path, self.recording_route, session)
+
+    def language_of(self, turn) -> str | None:
+        return self._language
+
+    def speaker_languages(self) -> dict[str, str | None]:
+        return {}
 
 
 @dataclass

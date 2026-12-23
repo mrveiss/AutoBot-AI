@@ -39,7 +39,7 @@ from security.upload_filename_policy import require_safe_upload
 from transcriber.database import Database
 from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_transcriber_db_from_request
 from transcriber.models import MAX_EXPECTED_SPEAKERS, RecordingOut, RecordingStatus
-from transcriber.queueing import enqueue_transcription
+from transcriber.routes.runs import enqueue_transcription
 from transcriber.upload_security import MAX_FILE_SIZE
 
 logger = get_logger(__name__)
