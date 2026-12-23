@@ -413,3 +413,24 @@ def test_deleting_a_fallback_file_is_still_too_broad_in_the_precheck(tmp_path, m
     out = tmp_path / "sel.json"
     assert tt.main(["select", "--base", "main", "--head", "feat", "--out", str(out)]) == 0
     assert "pytest.ini" in json.loads(out.read_text(encoding="utf-8"))["too_broad"]["full"]["reason"]
+
+
+def test_an_over_cap_precheck_part_falls_back_to_the_direct_rule(tmp_path, monkeypatch) -> None:
+    make_repo(tmp_path)
+    (tmp_path / "leaf.py").write_text("X = 1\n", encoding="utf-8")
+    (tmp_path / "middle.py").write_text("import leaf\n", encoding="utf-8")
+    (tmp_path / "leaf_test.py").write_text("import leaf\n", encoding="utf-8")
+    (tmp_path / "middle_test.py").write_text("import middle\n", encoding="utf-8")
+    isolated_git(tmp_path, "add", "-A")
+    isolated_git(tmp_path, "commit", "-q", "-m", "seed")
+    isolated_git(tmp_path, "checkout", "-q", "-b", "feat")
+    (tmp_path / "leaf.py").write_text("X = 2\n", encoding="utf-8")
+    isolated_git(tmp_path, "commit", "-q", "-am", "edit")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(tt.ENV_MAX_TESTS, "1")  # the transitive selection is 2 files, the direct one 1
+    out = tmp_path / "sel.json"
+    assert tt.main(["select", "--base", "main", "--head", "feat", "--out", str(out)]) == 0
+    selection = json.loads(out.read_text(encoding="utf-8"))
+    assert selection["python"] == ["leaf_test.py"]
+    assert selection["too_broad"] == {"backend": {"count": 2, "cap": 1, "direct": 1}}
+    assert tt.precheck_verdict(selection, [], []) == "too-broad"

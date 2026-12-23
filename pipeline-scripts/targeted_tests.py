@@ -34,8 +34,8 @@ Selection (stdlib only, so a bare interpreter can run it):
 Subcommands: ``select`` (changed files -> selection JSON) and ``verdict`` (selection + run outputs -> the
 ``pr-precheck-result`` JSON, verdict ``pass`` | ``fail`` | ``conflict`` | ``nothing-to-check`` | ``too-broad``).
 An empty selection is ``nothing-to-check`` and one over a pytest session's cap (``PR_PRECHECK_MAX_TESTS``,
-``PR_PRECHECK_MAX_SLM_TESTS``) is ``too-broad`` (that part does not run): both
-said loudly, neither a pass.
+``PR_PRECHECK_MAX_SLM_TESTS``) is ``too-broad`` (that part runs only the direct rule's files, if within the cap):
+both said loudly, neither a pass.
 """
 
 from __future__ import annotations
@@ -89,10 +89,10 @@ GUARD_TESTS = (
     ("*_test.py", "repo_tests/preboard_guard_lane_21359_test.py"),
 )
 #: The most test files each pytest session may name (env-backed, #23083): the backend session and the SLM session have
-#: budgets of their own. Over its cap that part is NOT run and the verdict is ``too-broad`` (a hub module, such as
-#: a config or auth helper, selects hundreds of tests, which no pre-check bounded to minutes can run). The frontend
-#: selection is independent and still runs. Read at ``select`` time by ``env_cap``, so a malformed value is a loud
-#: ``select`` failure naming the variable, not a traceback at import.
+#: budgets of their own. Over its cap that part runs only the direct rule's files and the verdict is
+#: ``too-broad`` (a hub module, such as a config or auth helper, selects hundreds of tests, which no pre-check bounded
+#: to minutes can run). The frontend selection is independent and still runs. Read at ``select`` time by ``env_cap``,
+#: so a malformed value is a loud ``select`` failure naming the variable, not a traceback at import.
 ENV_MAX_TESTS, DEFAULT_MAX_TESTS = "PR_PRECHECK_MAX_TESTS", 150
 ENV_MAX_SLM_TESTS, DEFAULT_MAX_SLM_TESTS = "PR_PRECHECK_MAX_SLM_TESTS", 40
 #: Guards that run on every stack, whatever the selection; a stack selection never lists them.
@@ -361,7 +361,10 @@ def _labelled(items: Optional[Iterable[str]]) -> Dict[str, str]:
 
 
 def _precheck_selection(changed: Sequence[str], present: Sequence[str], cap: int, slm_cap: int) -> Dict[str, object]:
-    """The pre-check's selection: python through ``stack_selection``, frontend from the files still present."""
+    """The pre-check's selection: python through ``stack_selection``, frontend from the files still present.
+
+    A part over its cap runs the direct rule's files instead (none when those are over it too); it stays too-broad.
+    """
     ini = Path("pytest.ini")
     roots = pythonpath_roots(ini.read_text(encoding="utf-8")) if ini.is_file() else ["."]
     roots += [SLM_BACKEND_DIR] * (SLM_BACKEND_DIR not in roots)  # the SLM session's root; not on pytest.ini's path
@@ -369,6 +372,11 @@ def _precheck_selection(changed: Sequence[str], present: Sequence[str], cap: int
     paths, reason = stack_selection(changed, tests, load_sources(), roots, keep_guards=True)
     exists = lambda p: Path(p).is_file()  # noqa: E731
     selection = select_tests(present, exists, str(Path.cwd()), tests, roots, cap, slm_cap, paths or [])
+    narrow = select_tests(changed, exists, "", tests, roots, cap, slm_cap)
+    direct = split_python(narrow["python"])  # type: ignore[arg-type]
+    for kind, part in selection.get("too_broad", {}).items():  # type: ignore[attr-defined]
+        selection["python"] += direct[kind]  # type: ignore[operator]  # over cap: the direct rule, so some python runs
+        part["direct"] = len(direct[kind])
     if paths is None:  # FULL: the pre-check cannot run the suite, so it is too broad, not a pass
         over: Dict[str, object] = dict(selection.get("too_broad", {}))  # type: ignore[call-overload]
         selection["too_broad"] = {FULL_SENTINEL.lower(): {"reason": reason}, **over}
@@ -392,7 +400,7 @@ def cmd_select(args: argparse.Namespace) -> int:
     sys.stdout.write(f"{len(changed)} changed file(s); selected {len(python)} python test file(s)\n")
     sys.stdout.write(f"frontend packages: {sorted(selection['frontend'])}\n")  # type: ignore[call-overload]
     if selection.get("too_broad"):
-        sys.stdout.write(f"TOO BROAD: {selection['too_broad']}; those parts do not run. NOT a pass: PR unchecked.\n")
+        sys.stdout.write(f"TOO BROAD: {selection['too_broad']}; only direct-rule files run there. NOT a pass: PR unchecked.\n")
     elif is_empty(selection):
         sys.stdout.write("NOTHING TO CHECK: no changed file selects a test. This is NOT a pass: the PR is unchecked.\n")
     return 0
