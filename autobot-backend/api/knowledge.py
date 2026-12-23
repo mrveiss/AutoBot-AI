@@ -47,7 +47,7 @@ from fastapi import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.knowledge_audio import AudioIngestRequest, audio_ingest_message, form_whisper_model
+from api.knowledge_audio import AudioIngestRequest, audio_ingest_message, fetch_transcript, form_whisper_model
 from api.knowledge_chunked_upload import router as chunked_upload_router
 from api.knowledge_docs_filter import _filter_docs, _paginate_docs, _sort_docs
 from api.knowledge_office_upload import OFFICE_EXTENSIONS, extract_office_upload, verified_upload_extension
@@ -1322,7 +1322,7 @@ async def _ingest_audio_source(
         raise HTTPException(status_code=400, detail="Could not locate audio source")
 
     source_info = sources[0]
-    content_result = await connector.fetch_content(source_info.source_id)
+    content_result = await fetch_transcript(connector, source_info.source_id)
     if content_result is None or not content_result.content.strip():
         raise HTTPException(status_code=422, detail="Transcription produced no content")
 

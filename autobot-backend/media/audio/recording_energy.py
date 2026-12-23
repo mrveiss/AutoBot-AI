@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Decode a recording to the STT format and measure whether it holds any speech energy (#23678).
+"""Decode a recording to the STT format and measure how loud each short window of it is (#23678).
 
 Knowledge ingest keeps an acoustic silence check on recordings of any realistic length.
 ``decode.decode_audio_bytes_async`` loads a whole upload into memory and refuses long audio, so this goes
@@ -20,9 +20,9 @@ import numpy as np
 from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.env_registry import env
 from media.audio.decode import sniff_suffix
-from media.audio.ffmpeg_service import ALLOWED_EXTENSIONS, get_ffmpeg_service
+from media.audio.ffmpeg_service import ALLOWED_EXTENSIONS, EXTENSION_TO_FORMAT, get_ffmpeg_service
 
-#: Level blocks read at once; a whole number of peak windows, so blocking does not move a window boundary.
+#: Level blocks read at once; a whole number of windows, so blocking does not move a window boundary.
 _WINDOWS_PER_BLOCK = 100
 
 
@@ -32,49 +32,74 @@ class UnmeasurableAudioError(RuntimeError):
 
 @dataclass(frozen=True)
 class AudioEnergy:
-    """Loudest short-window RMS of a recording, and its length."""
+    """RMS of each consecutive window of a recording, the window length, and the recording length."""
 
-    peak_rms: float
+    levels: np.ndarray
+    window_seconds: float
     seconds: float
 
+    @property
+    def peak_rms(self) -> float:
+        return float(self.levels.max()) if self.levels.size else 0.0
 
-def _with_known_suffix(path: str, work_dir: str) -> str:
-    """*path*, or a copy named for its container when the extension is missing or unknown."""
-    if os.path.splitext(path)[1].lower() in ALLOWED_EXTENSIONS and not os.path.islink(path):
-        return path
+
+def _content_suffix(path: str) -> str | None:
+    """Suffix of the container the bytes of *path* are, or None when they are not recognised."""
     with open(path, "rb") as fh:
-        suffix = sniff_suffix(fh.read(16))
-    copy = os.path.join(work_dir, f"source{suffix}")
+        head = fh.read(16)
+    try:
+        return sniff_suffix(head)
+    except ValueError:
+        return None
+
+
+def _with_matching_suffix(path: str, work_dir: str) -> str:
+    """*path*, or a copy named for its content: the content beats a wrong or missing extension."""
+    suffix = os.path.splitext(path)[1].lower()
+    known = suffix in ALLOWED_EXTENSIONS
+    found = _content_suffix(path)
+    if found is None and not known:
+        raise ValueError("Unrecognised audio container")
+    # One demuxer covers several names (mp4/m4a/mov, webm/mkv), so those keep the caller's own.
+    agrees = found is None or (known and _family(suffix) == _family(found))
+    if agrees and not os.path.islink(path):
+        return path
+    copy = os.path.join(work_dir, f"source{suffix if agrees else found}")
     shutil.copyfile(path, copy)
     return copy
 
 
+def _family(suffix: str) -> str:
+    name = EXTENSION_TO_FORMAT.get(suffix, suffix)
+    return {"m4a": "mp4", "mov": "mp4", "matroska": "webm"}.get(name, name)
+
+
 def _measure_wav(wav_path: str, max_seconds: float) -> AudioEnergy:
-    """Peak window RMS of a mono 16-bit WAV, read in bounded blocks. BLOCKING."""
-    from voice_processing.hallucination_filter import PEAK_WINDOW_MS, peak_window_rms
+    """Window RMS levels of a mono 16-bit WAV, read in bounded blocks. BLOCKING."""
+    from voice_processing.hallucination_filter import PEAK_WINDOW_MS, window_rms
 
     with wave.open(wav_path, "rb") as wav:
         rate = wav.getframerate()
         seconds = wav.getnframes() / rate
         if seconds > max_seconds:
             raise UnmeasurableAudioError(f"Recording is longer than the {max_seconds:.0f}s limit")
-        block = int(rate * PEAK_WINDOW_MS / 1000) * _WINDOWS_PER_BLOCK
-        peak = 0.0
-        while frames := wav.readframes(block):
+        window = int(rate * PEAK_WINDOW_MS / 1000)
+        levels = [np.zeros(0)]
+        while frames := wav.readframes(window * _WINDOWS_PER_BLOCK):
             samples = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
-            peak = max(peak, peak_window_rms(samples, rate))
-    return AudioEnergy(peak_rms=peak, seconds=seconds)
+            levels.append(window_rms(samples, rate))
+    return AudioEnergy(levels=np.concatenate(levels), window_seconds=window / rate, seconds=seconds)
 
 
 async def decode_and_measure(path: str, work_dir: str) -> tuple[str, AudioEnergy]:
-    """Decode *path* into a 16 kHz mono WAV inside *work_dir*; returns that path and its energy.
+    """Decode *path* into a 16 kHz mono WAV inside *work_dir*; returns that path and its levels.
 
     Raises :class:`UnmeasurableAudioError`: a caller must then not use any transcript of the recording.
     """
     max_seconds = float(env("AUTOBOT_KB_AUDIO_MAX_SECONDS"))
     wav_path = os.path.join(work_dir, "decoded.wav")
     try:
-        source = await asyncio.to_thread(_with_known_suffix, path, work_dir)
+        source = await asyncio.to_thread(_with_matching_suffix, path, work_dir)
         await get_ffmpeg_service().extract_audio(
             source, wav_path, sample_rate=STT_SAMPLE_RATE, max_duration=max_seconds + 1.0
         )

@@ -4,12 +4,14 @@
 # Author: mrveiss
 """Capture one phrase from this host's microphone; recognition is not done here (#23678).
 
-``speech_recognition`` is used for its phrase detection only. Without it (or PyAudio), ``sounddevice`` records a
-fixed window. Both BLOCK: call through ``asyncio.to_thread``.
+``speech_recognition`` is used for its phrase detection only. Without it (or PyAudio), ``sounddevice`` waits for
+sound and records a fixed window. Both BLOCK: call through ``asyncio.to_thread``.
 """
 
 import io
 import wave
+
+import numpy as np
 
 from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.logging_manager import get_logger
@@ -51,17 +53,29 @@ def _pcm_to_wav(pcm: bytes) -> bytes:
     return buffer.getvalue()
 
 
-def _capture_window(seconds: float) -> bytes:
-    """A fixed *seconds*-long recording through ``sounddevice``; silence counts as a timeout."""
+def _wait_for_onset(stream, timeout: float | None) -> np.ndarray:
+    """The first block loud enough to be speech; :class:`MicrophoneTimeoutError` after *timeout* seconds."""
+    from voice_processing.hallucination_filter import PEAK_WINDOW_MS, SILENCE_RMS_THRESHOLD, peak_window_rms
+
+    block = int(STT_SAMPLE_RATE * PEAK_WINDOW_MS / 1000)
+    waited = 0
+    while True:
+        data, _overflowed = stream.read(block)
+        if peak_window_rms(data[:, 0] / 32768.0, STT_SAMPLE_RATE) >= SILENCE_RMS_THRESHOLD:
+            return data
+        waited += block
+        if timeout is not None and waited >= timeout * STT_SAMPLE_RATE:
+            raise MicrophoneTimeoutError("No speech detected within timeout")
+
+
+def _capture_window(timeout: float | None, seconds: float) -> bytes:
+    """Wait up to *timeout* for sound, then record *seconds* of it through ``sounddevice``."""
     import sounddevice as sd
 
-    from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD, peak_window_rms
-
-    samples = sd.rec(int(seconds * STT_SAMPLE_RATE), samplerate=STT_SAMPLE_RATE, channels=1, dtype="int16")
-    sd.wait()
-    if peak_window_rms(samples[:, 0] / 32768.0, STT_SAMPLE_RATE) < SILENCE_RMS_THRESHOLD:
-        raise MicrophoneTimeoutError("No speech detected within timeout")
-    return _pcm_to_wav(samples.tobytes())
+    with sd.InputStream(samplerate=STT_SAMPLE_RATE, channels=1, dtype="int16") as stream:
+        first = _wait_for_onset(stream, timeout)
+        rest, _overflowed = stream.read(max(1, int(seconds * STT_SAMPLE_RATE) - len(first)))
+    return _pcm_to_wav(np.concatenate([first, rest]).tobytes())
 
 
 def capture_phrase_wav(timeout: float | None = 5, phrase_time_limit: float | None = 5) -> bytes:
@@ -73,7 +87,7 @@ def capture_phrase_wav(timeout: float | None = 5, phrase_time_limit: float | Non
             return _capture_phrase(sr, timeout, phrase_time_limit)
         except (ImportError, AttributeError) as exc:  # AttributeError: PyAudio is missing
             logger.info("Phrase capture unavailable (%s); recording a fixed window", exc)
-        return _capture_window(phrase_time_limit or _DEFAULT_WINDOW_SECONDS)
+        return _capture_window(timeout, phrase_time_limit or _DEFAULT_WINDOW_SECONDS)
     except MicrophoneTimeoutError:
         raise
     except Exception as exc:

@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Both audio ingest routes check ``whisper_model`` against the shared sizes (#18014, #23209, #23678)."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -11,9 +12,11 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from api.knowledge import upload_audio_file
-from api.knowledge_audio import audio_ingest_message
+from api.knowledge_audio import audio_ingest_message, fetch_transcript
 from api.schemas_knowledge_audio import AudioIngestRequest
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_SIZE
+from knowledge.connectors.audio_connector import TranscriptionUnavailableError
+from media.audio.recording_energy import UnmeasurableAudioError
 
 _URL = "https://media.example.com/talk.mp3"
 _UNKNOWN = "../models/evil.pt"
@@ -45,3 +48,20 @@ def test_the_message_names_the_model_that_transcribed():
         f"Audio transcribed with Whisper {SPEECH_TO_TEXT_SIZE}, and indexed (3 words)"
     )
     assert "requested size large is not available" in audio_ingest_message("large", 3)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "status"),
+    [
+        (UnmeasurableAudioError("/srv/internal/path"), 422),
+        (TranscriptionUnavailableError("/srv/internal/path"), 503),
+        (asyncio.TimeoutError("/srv/internal/path"), 504),
+    ],
+)
+async def test_each_transcription_failure_has_its_own_status_and_no_internal_text(failure, status):
+    connector = MagicMock(fetch_content=AsyncMock(side_effect=failure))
+    with pytest.raises(HTTPException) as refused:
+        await fetch_transcript(connector, "id")
+    assert refused.value.status_code == status
+    assert "internal" not in refused.value.detail

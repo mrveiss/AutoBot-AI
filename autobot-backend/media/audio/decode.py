@@ -44,8 +44,14 @@ _MAGIC = (
     (b"fLaC", 0, ".flac"),
     (b"ID3", 0, ".mp3"),
     (b"\xff\xfb", 0, ".mp3"),
+    (b"\xff\xfa", 0, ".mp3"),
+    (b"\xff\xf3", 0, ".mp3"),
+    (b"\xff\xf2", 0, ".mp3"),
     (b"ftyp", 4, ".m4a"),
 )
+
+#: RIFF form type at offset 8 -> suffix.
+_RIFF_FORMS = {b"WAVE": ".wav", b"AVI ": ".avi"}
 
 #: ffmpeg writes ``pcm_s16le``: 2 bytes per sample.
 _DECODED_SAMPLE_BYTES = 2
@@ -126,6 +132,8 @@ def _check_output_bounds(out_path: str, target_rate: int, max_seconds: float) ->
 
 def sniff_suffix(data: bytes) -> str:
     """Temp-file suffix for the container *data* appears to be; ``ValueError`` if unknown."""
+    if data[:4] == b"RIFF" and data[8:12] in _RIFF_FORMS:
+        return _RIFF_FORMS[data[8:12]]
     for magic, offset, suffix in _MAGIC:
         if data[offset : offset + len(magic)] == magic:
             return suffix

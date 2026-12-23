@@ -63,3 +63,63 @@ register_env_var(
         component="voice",
     )
 )
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_AUDIO_CHUNK_SECONDS",
+        type=float,
+        default=30.0,
+        description=(
+            "Longest piece of a recording knowledge ingest transcribes in one inference; the speech model is "
+            "free for other callers between pieces (media/audio/chunked_transcription.py, #23678)."
+        ),
+        component="voice",
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_AUDIO_CUT_SEARCH_SECONDS",
+        type=float,
+        default=5.0,
+        description=(
+            "How far back from a piece boundary knowledge ingest looks for the quietest point to cut at, so "
+            "words are not split (media/audio/chunked_transcription.py, #23678)."
+        ),
+        component="voice",
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_AUDIO_MIN_DYNAMIC_RATIO",
+        type=float,
+        default=1.5,
+        description=(
+            "A piece whose loudest window is under this multiple of its quiet windows is treated as steady "
+            "noise, not speech, and is not transcribed; 0 turns the check off (#23678)."
+        ),
+        component="voice",
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_AUDIO_LOCK_WAIT_SECONDS",
+        type=float,
+        default=900.0,
+        description=(
+            "Longest one piece waits for the shared speech model before knowledge ingest gives up; this "
+            "wait does not count towards the time allowed for the piece itself (#23678)."
+        ),
+        component="voice",
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_OFFLINE_SPEECH_WAIT_SECONDS",
+        type=float,
+        default=60.0,
+        description=(
+            "Longest a caller waits for the offline speech engine while another call holds it, so a hung "
+            "driver cannot pile up worker threads (services/offline_speech.py, #23678)."
+        ),
+        component="voice",
+    )
+)

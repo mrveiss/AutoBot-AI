@@ -6,9 +6,10 @@
 
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 
-from media.audio.microphone import MicrophoneUnavailableError, capture_phrase_wav
+from media.audio.microphone import MicrophoneTimeoutError, MicrophoneUnavailableError, capture_phrase_wav
 from services.offline_speech import OfflineSpeechEngine, OfflineSpeechUnavailable
 from voice_processing.providers import ProviderUnavailable
 from voice_processing.providers.vosk_provider import VoskProvider
@@ -50,3 +51,24 @@ def test_capture_without_any_library_is_an_unavailable_microphone():
     with patch.dict("sys.modules", {"speech_recognition": None, "sounddevice": None}):
         with pytest.raises(MicrophoneUnavailableError):
             capture_phrase_wav()
+
+
+def test_a_status_read_does_not_wait_for_speech_and_a_hung_engine_refuses_later_calls(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_OFFLINE_SPEECH_WAIT_SECONDS", "0.1")
+    engine = OfflineSpeechEngine()
+    engine._engine = MagicMock()
+    with engine._lock:  # a call that never returns
+        assert engine.available
+        with pytest.raises(OfflineSpeechUnavailable):
+            engine.speak("hello")
+
+
+def test_the_sounddevice_path_honours_the_timeout():
+    stream = MagicMock()
+    stream.read.side_effect = lambda frames: (np.zeros((frames, 1), dtype="int16"), False)
+    sounddevice = MagicMock()
+    sounddevice.InputStream.return_value.__enter__.return_value = stream
+    with patch.dict("sys.modules", {"speech_recognition": None, "sounddevice": sounddevice}):
+        with pytest.raises(MicrophoneTimeoutError):
+            capture_phrase_wav(timeout=0.5)
+    assert stream.read.call_count == 5

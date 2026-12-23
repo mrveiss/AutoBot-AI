@@ -146,3 +146,11 @@ def test_the_generic_provider_is_external_and_the_sphinx_provider_is_not():
     assert not SphinxProvider.is_external
     assert not SpeechRecognitionEngine().use_google
     assert GenericProvider().engine.use_google and not SphinxProvider().engine.use_google
+
+
+@pytest.mark.parametrize(("configured", "warned"), [("google", True), ("vosk", False), ("", False)])
+def test_a_configured_google_preference_is_reported_as_having_no_effect(tmp_path, caplog, configured, warned):
+    config = tmp_path / "config.yaml"
+    config.write_text(f'voice_interface:\n  preferred_stt: "{configured}"\n', encoding="utf-8")
+    VoiceInterface(str(config))
+    assert ("no longer has an effect" in caplog.text) is warned

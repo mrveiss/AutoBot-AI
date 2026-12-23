@@ -123,10 +123,10 @@ async def test_real_speech_text_on_audible_audio_passes(tmp_path, language):
 async def test_audio_that_cannot_be_measured_fails_and_is_never_transcribed(tmp_path):
     broken = tmp_path / "broken.wav"
     broken.write_bytes(b"not audio")  # noqa: async_blocking_io
-    with patch("media.audio.pipeline.transcribe_file", AsyncMock(return_value=_PHANTOM)) as transcribe:
+    with _pipeline_says(_PHANTOM) as transcribe:
         with pytest.raises(UnmeasurableAudioError):
             await _connector()._run_transcription(str(broken))
-    transcribe.assert_not_awaited()
+    transcribe.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -137,13 +137,13 @@ async def test_a_recording_over_the_length_limit_is_refused(tmp_path, monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("configured", "seconds", "expected"), [(120.0, 2.0, 120.0), (1.0, 3.0, 3.0)])
-async def test_a_long_recording_gets_at_least_its_own_duration(tmp_path, configured, seconds, expected):
+@pytest.mark.parametrize(("configured", "expected"), [(120.0, 120.0), (1.0, 30.0)])
+async def test_each_piece_gets_at_least_its_own_duration(tmp_path, configured, expected):
     transcribe = AsyncMock(return_value=_TEXT)
     connector = _connector(npu_timeout=configured)
-    with patch("media.audio.pipeline.transcribe_file", transcribe):
-        await connector._run_transcription(_wav(tmp_path / "v.wav", 0.5, seconds=seconds))
-    assert transcribe.await_args.kwargs == {"language": "en", "timeout": expected}
+    with patch("media.audio.chunked_transcription.transcribe_in_pieces", transcribe):
+        await connector._run_transcription(_wav(tmp_path / "v.wav", 0.5))
+    assert transcribe.await_args.kwargs["piece_timeout"] == expected
 
 
 @pytest.mark.asyncio

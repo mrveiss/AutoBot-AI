@@ -24,8 +24,8 @@ Configuration keys (all under ConnectorConfig.config):
   whisper_model (str):        Accepted for compatibility and validated against the known sizes; the pinned
                               pipeline's size is what transcribes, whatever is requested.
   language (str|None):        ISO-639-1 hint, e.g. "en".  None = auto-detect.
-  npu_timeout (float):        Least seconds to wait for transcription (key name kept
-                              for existing configs); a longer recording gets its own duration. Default 120.
+  npu_timeout (float):        Least seconds allowed for transcribing one piece of a recording (key
+                              name kept for existing configs). Default 120.
 """
 
 import hashlib
@@ -35,6 +35,7 @@ import tempfile
 from datetime import datetime, timezone
 from typing import List
 
+from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import SecurityConstants
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_SIZE, whisper_size
@@ -83,23 +84,29 @@ class TranscriptionUnavailableError(RuntimeError):
 
 
 async def _transcribe_with_pipeline(audio_path: str, language: str | None, timeout: float) -> str:
-    """Transcribe on this node with the one pinned pipeline, behind an acoustic silence check.
+    """Transcribe on this node with the one pinned pipeline, piece by piece, behind an acoustic silence check.
 
     The pipeline returns text only (no ``no_speech_prob``), so the energy of the recording is measured first.
     A recording that cannot be measured raises ``UnmeasurableAudioError``: unchecked text is never ingested.
-    *timeout* is the least time allowed; a longer recording gets at least its own duration.
+    *timeout* is the least time allowed for one piece, not counting the wait for the model.
     """
     # Imported here, not at module level: the registry loads this module for every connector-type listing, and the
     # media.audio and voice_processing package __init__s pull the decode and speech stacks (#17138).
-    from media.audio.pipeline import transcribe_file
+    from media.audio.chunked_transcription import transcribe_in_pieces
     from media.audio.recording_energy import decode_and_measure
 
     with tempfile.TemporaryDirectory() as work_dir:
         wav_path, energy = await decode_and_measure(audio_path, work_dir)
-        text = await transcribe_file(wav_path, language=language or "", timeout=max(timeout, energy.seconds))
+        text = await transcribe_in_pieces(
+            wav_path,
+            energy,
+            language=language or "",
+            piece_timeout=max(timeout, float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS"))),
+            keep=lambda piece, rms: _reject_hallucinated_transcript(piece, language, rms),
+        )
     if text is None:
         raise TranscriptionUnavailableError("The speech recognition model could not be loaded; see the backend log")
-    return _reject_hallucinated_transcript(text, language, energy.peak_rms)
+    return text
 
 
 def _reject_hallucinated_transcript(text: str, language: str | None, rms: float) -> str:
@@ -192,7 +199,7 @@ class AudioConnector(AbstractConnector):
         sources (list[str]):   File paths or URLs to process.
         whisper_model (str):   Validated, but the pinned size is used.
         language (str|None):   Language hint. None = auto-detect.
-        npu_timeout (float):   Least seconds to wait for the pipeline. Default 120.
+        npu_timeout (float):   Least seconds allowed for one piece. Default 120.
     """
 
     connector_type = "audio"

@@ -42,7 +42,12 @@ class VoiceInterface:
         self.coqui_model = self.voice_config.get("coqui_model", config.coqui_model)
         self.continuous_listening = self.voice_config.get("continuous_listening", False)
         self.push_to_talk_key = self.voice_config.get("push_to_talk_key", None)
-        self.preferred_stt = self.voice_config.get("preferred_stt", "google")
+        self.preferred_stt = self.voice_config.get("preferred_stt", "")
+        if self.preferred_stt == "google":
+            logger.warning(
+                "voice_interface.preferred_stt: google no longer has an effect: server microphone audio is not "
+                "sent to Google. A cloud provider is used only when it is selected in the speech provider settings."
+            )
         self.preferred_tts = self.voice_config.get("preferred_tts", "pyttsx3")
         self.stt_language = self.voice_config.get("stt_language", "en").split("-")[0].lower()
         self._vosk = None
