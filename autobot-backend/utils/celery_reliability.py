@@ -29,6 +29,7 @@ from typing import Any, Callable, Dict
 from celery import Task
 
 from autobot_shared.redis_client import get_async_redis_client, get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.retry_mechanism import RETRYABLE_EXCEPTIONS
 from autobot_shared.ssot_config import config
 from autobot_shared.status_enums import TaskStatus
@@ -181,7 +182,7 @@ async def get_dead_letter_status(limit: int = 20) -> Dict[str, Any]:
     raw_entries = await redis.lrange(DEAD_LETTER_KEY, 0, max(limit, 1) - 1)
     recent = []
     for raw in raw_entries:
-        text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        text = decode_redis_value(raw)
         try:
             recent.append(json.loads(text))
         except json.JSONDecodeError:

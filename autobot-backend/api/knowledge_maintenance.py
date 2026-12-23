@@ -41,6 +41,7 @@ from api.schemas_knowledge import (
 from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.fact_stream import scan_fact_keys
@@ -97,8 +98,7 @@ def _process_fact_metadata(metadata_str, fact_key, created_at) -> dict | None:
         Dict with fact info if valid, None if invalid
     """
     # Decode key if it's bytes
-    if isinstance(fact_key, bytes):
-        fact_key = fact_key.decode("utf-8")
+    fact_key = decode_redis_value(fact_key)
 
     if not metadata_str:
         return None
@@ -685,11 +685,6 @@ async def scan_host_changes(
 # ===== ORPHANED FACTS MANAGEMENT =====
 
 
-def _decode_key(key) -> str:
-    """Decode Redis key from bytes if needed."""
-    return key.decode("utf-8") if isinstance(key, bytes) else key
-
-
 def _check_orphaned_fact(key: str, metadata_str) -> tuple:
     """
     Check if a fact is orphaned (source file doesn't exist).
@@ -700,7 +695,7 @@ def _check_orphaned_fact(key: str, metadata_str) -> tuple:
     if not metadata_str:
         return False, False, None
 
-    metadata = parse_fact_metadata(_decode_key(key), metadata_str, strict=True)  # #18220
+    metadata = parse_fact_metadata(decode_redis_value(key), metadata_str, strict=True)  # #18220
     if metadata is None:
         return False, False, None
 
@@ -742,7 +737,7 @@ def _process_orphan_batch(keys: list, results: list) -> tuple:
     orphaned_facts = []
 
     for key, metadata_str in zip(keys, results):
-        key = _decode_key(key)
+        key = decode_redis_value(key)
         is_file_based, is_orphan, orphan_info = _check_orphaned_fact(key, metadata_str)
 
         if is_file_based:
@@ -918,12 +913,12 @@ def _parse_fact_metadata(fact_data: dict, fact_key) -> dict | None:
     if not metadata_str:
         return None
 
-    return parse_fact_metadata(_decode_key(fact_key), metadata_str, strict=True)  # #18220
+    return parse_fact_metadata(decode_redis_value(fact_key), metadata_str, strict=True)  # #18220
 
 
 def _build_orphan_fact_info(key, fact_data: dict, metadata: dict, source_session_id: str) -> dict:
     """Build orphan fact information dictionary."""
-    fact_key = key.decode("utf-8") if isinstance(key, bytes) else key
+    fact_key = decode_redis_value(key)
     fact_id = fact_key.replace("fact:", "")
 
     content = fact_data.get(b"content") or fact_data.get("content", b"")

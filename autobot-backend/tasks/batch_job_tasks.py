@@ -46,6 +46,7 @@ from datetime import datetime, timezone
 from api.schemas_workflows import BatchJob, BatchJobStatus, BatchLogEntry
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from celery_app import celery_app
 from services.batch_job_store import (
     NOT_CANCELLED_STATUSES,
@@ -196,10 +197,6 @@ def run_batch_job(self, job_id: str) -> dict:
 # =============================================================================
 
 
-def _decode(value) -> str:
-    return value.decode("utf-8") if isinstance(value, bytes) else value
-
-
 def _blocking_status(redis_client, schedule_id: str, job_id: str):
     """The running/cancelled status that blocks dispatching *job_id* (logged), else None (#18751)."""
     try:
@@ -254,7 +251,7 @@ def dispatch_due_batch_schedules() -> dict:
     dispatched = skipped_disabled = skipped_running = skipped_cancelled = not_due = 0
 
     for raw_id in schedule_ids:
-        schedule_id = _decode(raw_id)
+        schedule_id = decode_redis_value(raw_id)
         schedule_key = get_schedule_key(schedule_id)
         schedule_data = redis_client.get(schedule_key)
         if not schedule_data:
