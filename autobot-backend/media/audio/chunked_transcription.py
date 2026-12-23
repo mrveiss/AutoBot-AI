@@ -6,12 +6,13 @@
 
 One inference over an hour of audio holds the shared Whisper lock (live voice waits behind it), takes memory
 in proportion to the length, and lets one click vouch for an hour of silence. So the decoded WAV is cut at
-quiet points into bounded pieces; each is checked for speech energy, transcribed and filtered on its own, and
-the lock is released in between.
+quiet points into bounded pieces; each is checked against the silence floor, transcribed and filtered on its own,
+and the lock is released in between. Stretches that yield no text are reported, never dropped silently.
 """
 
 import asyncio
 import threading
+from dataclasses import dataclass
 from typing import Any, Callable
 
 import numpy as np
@@ -25,11 +26,8 @@ from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD
 
 logger = get_logger(__name__)
 
-#: Fewest windows (about two seconds) over which "steady" can be told apart from one spoken word.
-_MIN_WINDOWS_FOR_STEADINESS = 20
-
-#: Percentile of a piece's window levels that stands for its background.
-_BACKGROUND_PERCENTILE = 10
+#: A final piece shorter than this joins the one before it (never more than half a piece).
+_MIN_TAIL_SECONDS = 2.0
 
 #: ``(text, peak_rms) -> text to keep``.
 Keep = Callable[[str, float], str]
@@ -37,6 +35,24 @@ Keep = Callable[[str, float], str]
 
 class _Abandoned(Exception):
     """The caller stopped waiting before this piece reached the model."""
+
+
+@dataclass(frozen=True)
+class PieceTranscript:
+    """The text of a recording, and the ``(start, end)`` seconds in which no speech was found."""
+
+    text: str
+    no_speech: tuple[tuple[float, float], ...] = ()
+
+    def no_speech_text(self) -> str:
+        """``"12:30 to 13:00, ..."``, or ``""`` when every stretch yielded text."""
+        return ", ".join(f"{_clock(start)} to {_clock(end)}" for start, end in self.no_speech)
+
+
+def _clock(seconds: float) -> str:
+    hours, rest = divmod(int(seconds), 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
 def plan_pieces(energy: AudioEnergy) -> list[tuple[int, int]]:
@@ -52,17 +68,27 @@ def plan_pieces(energy: AudioEnergy) -> list[tuple[int, int]]:
         first = cut
     if total > first:
         pieces.append((first, total))
+    return _merge_short_tail(pieces, min(round(_MIN_TAIL_SECONDS / energy.window_seconds), size // 2))
+
+
+def _merge_short_tail(pieces: list[tuple[int, int]], shortest: int) -> list[tuple[int, int]]:
+    """*pieces*, with a final one under *shortest* windows joined to its predecessor."""
+    if len(pieces) > 1 and pieces[-1][1] - pieces[-1][0] < shortest:
+        return pieces[:-2] + [(pieces[-2][0], pieces[-1][1])]
     return pieces
 
 
 def holds_speech(levels: np.ndarray) -> bool:
-    """False for silence, and for a level flat enough to be steady noise rather than speech."""
-    if not levels.size or levels.max() < SILENCE_RMS_THRESHOLD:
-        return False
-    ratio = float(env("AUTOBOT_KB_AUDIO_MIN_DYNAMIC_RATIO"))
-    if ratio <= 0 or levels.size < _MIN_WINDOWS_FOR_STEADINESS:
-        return True
-    return bool(levels.max() >= ratio * np.percentile(levels, _BACKGROUND_PERCENTILE))
+    """False only below the silence floor: anything louder goes to the model and the hallucination filter."""
+    return bool(levels.size) and bool(levels.max() >= SILENCE_RMS_THRESHOLD)
+
+
+def _add_gap(gaps: list[tuple[float, float]], span: tuple[float, float]) -> None:
+    """Record *span* as holding no speech, joined to the previous stretch when they touch."""
+    if gaps and gaps[-1][1] == span[0]:
+        gaps[-1] = (gaps[-1][0], span[1])
+    else:
+        gaps.append(span)
 
 
 def _run_piece(
@@ -115,23 +141,46 @@ async def _bounded_piece(
         raise
 
 
+_loading: asyncio.Task | None = None
+
+
+async def _load_model() -> Any | None:
+    """The pinned pipeline, or None when it cannot load within the configured limit.
+
+    Loading (a first download included) holds the pipeline's load lock, never the inference lock. A stalled load
+    is shared by later callers instead of each one parking another thread on it.
+    """
+    global _loading  # noqa: PLW0603
+    if _loading is None or _loading.done() or _loading.get_loop() is not asyncio.get_running_loop():
+        _loading = asyncio.ensure_future(asyncio.to_thread(pipeline.get_whisper_pipeline))
+        _loading.add_done_callback(lambda done: done.cancelled() or done.exception())
+    try:
+        return await asyncio.wait_for(asyncio.shield(_loading), float(env("AUTOBOT_KB_AUDIO_MODEL_LOAD_SECONDS")))
+    except asyncio.TimeoutError:
+        logger.warning("The speech model did not load in time")
+        return None
+
+
 async def transcribe_in_pieces(
     wav_path: str, energy: AudioEnergy, *, language: str, piece_timeout: float, keep: Keep
-) -> str | None:
+) -> PieceTranscript | None:
     """The transcript of *wav_path*, piece by piece; None when the model cannot load.
 
     Raises ``asyncio.TimeoutError`` when a piece overruns; no later piece is started then, or after a cancel.
     """
-    pipe = await asyncio.to_thread(pipeline.get_whisper_pipeline)
+    pipe = await _load_model()
     if pipe is None:
         return None
-    texts = []
+    texts, gaps = [], []
     for first, last in plan_pieces(energy):
         span = (first * energy.window_seconds, last * energy.window_seconds)
-        if not holds_speech(energy.levels[first:last]):
-            logger.info("No speech-level energy between %.1fs and %.1fs; not transcribed", *span)
-            continue
-        text, rms = await _bounded_piece(pipe, wav_path, span, language, piece_timeout)
-        if text := keep(text.strip(), rms):
+        text = ""
+        if holds_speech(energy.levels[first:last]):
+            heard, rms = await _bounded_piece(pipe, wav_path, span, language, piece_timeout)
+            text = keep(heard.strip(), rms)
+        if text:
             texts.append(text)
-    return " ".join(texts)
+        else:
+            logger.info("No speech found between %.1fs and %.1fs", *span)
+            _add_gap(gaps, span)
+    return PieceTranscript(" ".join(texts), tuple(gaps))

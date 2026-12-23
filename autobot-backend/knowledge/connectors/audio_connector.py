@@ -33,7 +33,7 @@ import os
 import re
 import tempfile
 from datetime import datetime, timezone
-from typing import List
+from typing import TYPE_CHECKING, List
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
@@ -48,6 +48,9 @@ from knowledge.connectors.models import (
     SourceInfo,
 )
 from knowledge.connectors.registry import ConnectorRegistry
+
+if TYPE_CHECKING:
+    from media.audio.chunked_transcription import PieceTranscript
 
 logger = get_logger(__name__)
 
@@ -83,7 +86,7 @@ class TranscriptionUnavailableError(RuntimeError):
     """The pinned pipeline could not transcribe; nothing is ingested."""
 
 
-async def _transcribe_with_pipeline(audio_path: str, language: str | None, timeout: float) -> str:
+async def _transcribe_with_pipeline(audio_path: str, language: str | None, timeout: float) -> "PieceTranscript":
     """Transcribe on this node with the one pinned pipeline, piece by piece, behind an acoustic silence check.
 
     The pipeline returns text only (no ``no_speech_prob``), so the energy of the recording is measured first.
@@ -97,16 +100,16 @@ async def _transcribe_with_pipeline(audio_path: str, language: str | None, timeo
 
     with tempfile.TemporaryDirectory() as work_dir:
         wav_path, energy = await decode_and_measure(audio_path, work_dir)
-        text = await transcribe_in_pieces(
+        transcript = await transcribe_in_pieces(
             wav_path,
             energy,
             language=language or "",
             piece_timeout=max(timeout, float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS"))),
             keep=lambda piece, rms: _reject_hallucinated_transcript(piece, language, rms),
         )
-    if text is None:
+    if transcript is None:
         raise TranscriptionUnavailableError("The speech recognition model could not be loaded; see the backend log")
-    return text
+    return transcript
 
 
 def _reject_hallucinated_transcript(text: str, language: str | None, rms: float) -> str:
@@ -305,9 +308,11 @@ class AudioConnector(AbstractConnector):
             transcript = await self._run_transcription(audio_path)
 
         metadata = _build_metadata(source, extra_meta)
+        if transcript.no_speech:
+            metadata["no_speech"] = transcript.no_speech_text()
         return ContentResult(
             source_id=source_id,
-            content=transcript,
+            content=transcript.text,
             content_type="text/plain",
             metadata=metadata,
         )
@@ -322,8 +327,8 @@ class AudioConnector(AbstractConnector):
             extra_meta = {}
         return audio_path, extra_meta
 
-    async def _run_transcription(self, audio_path: str) -> str:
-        """Transcribe with the pinned pipeline; ``""`` means the silence check rejected the text.
+    async def _run_transcription(self, audio_path: str) -> "PieceTranscript":
+        """Transcribe with the pinned pipeline; empty text means the silence check found no speech.
 
         ``whisper_model`` is still accepted (validated at construction) but selects no other engine: every
         recording is transcribed with the pinned size.
@@ -334,8 +339,7 @@ class AudioConnector(AbstractConnector):
                 self._whisper_model,
                 SPEECH_TO_TEXT_SIZE,
             )
-        transcript = await _transcribe_with_pipeline(audio_path, self._language, self._npu_timeout)
-        return transcript.strip()
+        return await _transcribe_with_pipeline(audio_path, self._language, self._npu_timeout)
 
 
 # ---------------------------------------------------------------------------

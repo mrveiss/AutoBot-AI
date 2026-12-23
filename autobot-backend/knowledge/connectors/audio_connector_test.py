@@ -40,6 +40,7 @@ from knowledge.connectors.audio_connector import (
 )
 from knowledge.connectors.models import ConnectorConfig
 from knowledge.pipeline.config import get_audio_pipeline_config
+from media.audio.chunked_transcription import PieceTranscript
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -209,13 +210,14 @@ async def test_fetch_content_uses_the_canonical_pipeline():
         connector = AudioConnector(_make_config(sources=[tmp_path]))
         source_id = _source_id_for(tmp_path)
 
-        pipeline = AsyncMock(return_value="pipeline transcript text")
+        pipeline = AsyncMock(return_value=PieceTranscript("pipeline transcript text", ((750.0, 780.0),)))
         with patch("knowledge.connectors.audio_connector._transcribe_with_pipeline", new=pipeline):
             result = await connector.fetch_content(source_id)
 
         pipeline.assert_awaited_once_with(tmp_path, "en", connector._npu_timeout)
         assert result is not None
         assert result.content == "pipeline transcript text"
+        assert result.metadata["no_speech"] == "12:30 to 13:00"
         assert result.metadata["type"] == "audio_transcript"
     finally:
         os.unlink(tmp_path)

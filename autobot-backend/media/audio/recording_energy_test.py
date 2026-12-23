@@ -38,7 +38,10 @@ def test_a_riff_file_that_is_neither_audio_nor_video_is_refused():
         ("talk.mp3", b"RIFF\x00\x00\x00\x00WAVE", ".wav"),
         ("talk.mp4", b"\x00\x00\x00\x20ftypisom", ".mp4"),
         ("talk.mkv", b"\x1a\x45\xdf\xa3", ".mkv"),
-        ("talk.aac", b"\xff\xf1\x50\x80", ".aac"),
+        ("talk.mp3", b"\xff\xf1\x50\x80", ".mp3"),
+        ("talk.flac", b"ID3\x03\x00\x00\x00\x00\x00\x02xxfLaC", ".flac"),
+        ("talk.flac", b"ID3\x03\x00\x00\x00\x00\x00\x02xx\xff\xfb\x90\x00", ".mp3"),
+        ("talk.flac", b"ID3\x03\x00\x00\x00\x00\x00\x02xx\x00\x00", ".flac"),
     ],
 )
 def test_content_beats_a_wrong_extension_and_keeps_a_right_one(tmp_path, name, head, expected):

@@ -54,15 +54,20 @@ def _pcm_to_wav(pcm: bytes) -> bytes:
 
 
 def _wait_for_onset(stream, timeout: float | None) -> np.ndarray:
-    """The first block loud enough to be speech; :class:`MicrophoneTimeoutError` after *timeout* seconds."""
+    """The first block loud enough to be speech, with the block before it, so the onset is not clipped.
+
+    Raises :class:`MicrophoneTimeoutError` after *timeout* seconds without one.
+    """
     from voice_processing.hallucination_filter import PEAK_WINDOW_MS, SILENCE_RMS_THRESHOLD, peak_window_rms
 
     block = int(STT_SAMPLE_RATE * PEAK_WINDOW_MS / 1000)
     waited = 0
+    previous = np.zeros((0, 1), dtype="int16")
     while True:
         data, _overflowed = stream.read(block)
         if peak_window_rms(data[:, 0] / 32768.0, STT_SAMPLE_RATE) >= SILENCE_RMS_THRESHOLD:
-            return data
+            return np.concatenate([previous, data])
+        previous = data
         waited += block
         if timeout is not None and waited >= timeout * STT_SAMPLE_RATE:
             raise MicrophoneTimeoutError("No speech detected within timeout")

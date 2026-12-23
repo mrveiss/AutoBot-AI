@@ -47,7 +47,7 @@ from fastapi import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.knowledge_audio import AudioIngestRequest, audio_ingest_message, fetch_transcript, form_whisper_model
+from api.knowledge_audio import AudioIngestRequest, audio_ingest_result, fetch_transcript, form_whisper_model
 from api.knowledge_chunked_upload import router as chunked_upload_router
 from api.knowledge_docs_filter import _filter_docs, _paginate_docs, _sort_docs
 from api.knowledge_office_upload import OFFICE_EXTENSIONS, extract_office_upload, verified_upload_extension
@@ -1345,7 +1345,7 @@ async def _ingest_audio_source(
         document_id=fact_id,
         title=effective_title,
         word_count=word_count,
-        message=audio_ingest_message(whisper_model, word_count),
+        **audio_ingest_result(whisper_model, word_count, content_result.metadata),
     )
 
 

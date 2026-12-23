@@ -55,10 +55,32 @@ def test_pieces_are_cut_at_the_quietest_window_and_cover_everything():
     assert pieces[-1][1] == 30 and all(last - first <= 10 for first, last in pieces)
 
 
-def test_silence_and_steady_noise_are_not_speech():
+def test_a_short_tail_joins_the_piece_before_it():
+    assert plan_pieces(AudioEnergy(np.full(25, 0.5), _WINDOW, 2.5)) == [(0, 7), (7, 14), (14, 25)]
+
+
+def test_only_audio_below_the_floor_is_left_out():
     assert not holds_speech(np.zeros(300))
-    assert not holds_speech(np.full(300, 0.02))
-    assert holds_speech(np.array([0.02, 0.2] * 150))
+    assert holds_speech(np.full(300, 0.02))
+
+
+@pytest.mark.asyncio
+async def test_stretches_without_speech_are_reported_and_joined(tmp_path):
+    levels = [0.5] * 8 + [0.0] * 30 + [0.5] * 8
+    answer = await _transcribe(_recording(tmp_path / "a.wav", levels), lambda inputs, **_k: {"text": "words"})
+    assert len(answer.no_speech) == 1
+    assert answer.no_speech_text().startswith("0:0") and " to 0:0" in answer.no_speech_text()
+
+
+@pytest.mark.asyncio
+async def test_a_model_that_does_not_load_in_time_is_unavailable(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOBOT_KB_AUDIO_MODEL_LOAD_SECONDS", "0.2")
+    release = threading.Event()
+    path, energy = _recording(tmp_path / "a.wav", [0.5] * 5)
+    with patch("media.audio.pipeline.get_whisper_pipeline", side_effect=lambda: release.wait(5)):
+        answer = await transcribe_in_pieces(path, energy, language="en", piece_timeout=1.0, keep=lambda t, r: t)
+        assert answer is None and not pipeline._whisper_inference_lock.locked()
+        release.set()
 
 
 @pytest.mark.asyncio
@@ -71,7 +93,7 @@ async def test_a_click_in_silence_sends_only_its_own_piece_to_the_model(tmp_path
 
     levels = [0.0] * 60
     levels[25] = 0.5
-    assert await _transcribe(_recording(tmp_path / "a.wav", levels), model) == "click"
+    assert (await _transcribe(_recording(tmp_path / "a.wav", levels), model)).text == "click"
     assert len(heard) == 1
 
 
@@ -83,7 +105,7 @@ async def test_each_piece_is_filtered_with_its_own_level(tmp_path):
         lambda inputs, **_kwargs: {"text": "words"},
         keep=lambda text, rms: seen.append(round(rms, 1)) or "",
     )
-    assert answer == "" and seen[0] == 0.5 and seen[-1] == 0.1
+    assert answer.text == "" and seen[0] == 0.5 and seen[-1] == 0.1
 
 
 @pytest.mark.asyncio
@@ -97,7 +119,7 @@ async def test_waiting_for_the_model_does_not_count_against_the_piece(tmp_path):
         )
     finally:
         timer.join()
-    assert answer == "late"
+    assert answer.text == "late"
 
 
 @pytest.mark.asyncio

@@ -31,6 +31,15 @@ def audio_ingest_message(requested: str, word_count: int) -> str:
     return f"Audio transcribed with {used}, and indexed ({word_count} words)"
 
 
+def audio_ingest_result(requested: str, word_count: int, metadata: dict) -> dict:
+    """The response fields that describe the transcription: the message, and any stretch without speech."""
+    message = audio_ingest_message(requested, word_count)
+    gaps = metadata.get("no_speech")
+    if gaps:
+        message += f". No speech found from {gaps}"
+    return {"message": message, "no_speech": gaps}
+
+
 async def fetch_transcript(connector, source_id: str):
     """``connector.fetch_content``, with each way of failing answered by its status and a fixed message."""
     # Imported here: these packages pull the decode and speech stacks (#17138).
@@ -50,4 +59,10 @@ async def fetch_transcript(connector, source_id: str):
         raise HTTPException(status_code=504, detail="Transcription timed out") from exc
 
 
-__all__ = ["AudioIngestRequest", "audio_ingest_message", "fetch_transcript", "form_whisper_model"]
+__all__ = [
+    "AudioIngestRequest",
+    "audio_ingest_message",
+    "audio_ingest_result",
+    "fetch_transcript",
+    "form_whisper_model",
+]

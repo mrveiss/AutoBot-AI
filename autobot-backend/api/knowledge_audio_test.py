@@ -12,10 +12,11 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from api.knowledge import upload_audio_file
-from api.knowledge_audio import audio_ingest_message, fetch_transcript
+from api.knowledge_audio import audio_ingest_message, audio_ingest_result, fetch_transcript
 from api.schemas_knowledge_audio import AudioIngestRequest
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_SIZE
 from knowledge.connectors.audio_connector import TranscriptionUnavailableError
+from knowledge.schemas import AudioIngestResponse
 from media.audio.recording_energy import UnmeasurableAudioError
 
 _URL = "https://media.example.com/talk.mp3"
@@ -65,3 +66,10 @@ async def test_each_transcription_failure_has_its_own_status_and_no_internal_tex
         await fetch_transcript(connector, "id")
     assert refused.value.status_code == status
     assert "internal" not in refused.value.detail
+
+
+def test_stretches_without_speech_reach_the_response_without_changing_the_published_schema():
+    fields = audio_ingest_result(SPEECH_TO_TEXT_SIZE, 3, {"no_speech": "12:30 to 13:00"})
+    assert fields["message"].endswith("No speech found from 12:30 to 13:00")
+    assert AudioIngestResponse(**fields).model_dump()["no_speech"] == "12:30 to 13:00"
+    assert "no_speech" not in AudioIngestResponse.model_json_schema()["properties"]

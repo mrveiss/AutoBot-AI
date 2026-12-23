@@ -72,3 +72,14 @@ def test_the_sounddevice_path_honours_the_timeout():
         with pytest.raises(MicrophoneTimeoutError):
             capture_phrase_wav(timeout=0.5)
     assert stream.read.call_count == 5
+
+
+def test_the_block_before_the_first_sound_is_kept():
+    blocks = iter([np.full((1600, 1), 1, dtype="int16"), np.full((1600, 1), 9000, dtype="int16")])
+    stream = MagicMock()
+    stream.read.side_effect = lambda frames: (next(blocks, np.zeros((frames, 1), dtype="int16")), False)
+    sounddevice = MagicMock()
+    sounddevice.InputStream.return_value.__enter__.return_value = stream
+    with patch.dict("sys.modules", {"speech_recognition": None, "sounddevice": sounddevice}):
+        wav = capture_phrase_wav(timeout=1, phrase_time_limit=1)
+    assert np.frombuffer(wav[44:], dtype="<i2")[[0, 1600]].tolist() == [1, 9000]

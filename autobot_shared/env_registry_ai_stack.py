@@ -89,12 +89,12 @@ register_env_var(
 )
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_KB_AUDIO_MIN_DYNAMIC_RATIO",
+        name="AUTOBOT_KB_AUDIO_MODEL_LOAD_SECONDS",
         type=float,
-        default=1.5,
+        default=900.0,
         description=(
-            "A piece whose loudest window is under this multiple of its quiet windows is treated as steady "
-            "noise, not speech, and is not transcribed; 0 turns the check off (#23678)."
+            "Longest knowledge ingest waits for the speech model to load, a first download included, before "
+            "answering that speech recognition is unavailable (media/audio/chunked_transcription.py, #23678)."
         ),
         component="voice",
     )

@@ -19,6 +19,7 @@ import pytest
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_SIZE
 from knowledge.connectors.audio_connector import AudioConnector, TranscriptionUnavailableError
 from knowledge.connectors.models import ConnectorConfig
+from media.audio.chunked_transcription import PieceTranscript
 from media.audio.pipeline import WhisperTranscription
 from media.audio.recording_energy import UnmeasurableAudioError
 from services.npu_client import NPUClient
@@ -76,7 +77,7 @@ def _pipeline_loaded():
 async def test_connector_transcribes_through_the_pipeline_with_no_http_request(tmp_path):
     request = AsyncMock(side_effect=AssertionError("HTTP request issued"))
     with patch.object(aiohttp.ClientSession, "_request", request), _pipeline_loaded(), _pipeline_says(_TEXT):
-        assert await _connector()._run_transcription(_wav(tmp_path / "v.wav", 0.5)) == _TEXT
+        assert (await _connector()._run_transcription(_wav(tmp_path / "v.wav", 0.5))).text == _TEXT
     request.assert_not_awaited()
 
 
@@ -109,14 +110,14 @@ async def test_an_unavailable_pipeline_fails_the_ingest(tmp_path):
 @pytest.mark.parametrize("language", ["en", None])
 async def test_a_stock_phrase_on_silent_audio_is_rejected_before_ingestion(tmp_path, language):
     with _pipeline_loaded(), _pipeline_says(_PHANTOM):
-        assert await _connector(language)._run_transcription(_wav(tmp_path / "s.wav", 0.0)) == ""
+        assert (await _connector(language)._run_transcription(_wav(tmp_path / "s.wav", 0.0))).text == ""
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("language", ["en", None])
 async def test_real_speech_text_on_audible_audio_passes(tmp_path, language):
     with _pipeline_loaded(), _pipeline_says(_TEXT):
-        assert await _connector(language)._run_transcription(_wav(tmp_path / "v.wav", 0.5)) == _TEXT
+        assert (await _connector(language)._run_transcription(_wav(tmp_path / "v.wav", 0.5))).text == _TEXT
 
 
 @pytest.mark.asyncio
@@ -139,7 +140,7 @@ async def test_a_recording_over_the_length_limit_is_refused(tmp_path, monkeypatc
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("configured", "expected"), [(120.0, 120.0), (1.0, 30.0)])
 async def test_each_piece_gets_at_least_its_own_duration(tmp_path, configured, expected):
-    transcribe = AsyncMock(return_value=_TEXT)
+    transcribe = AsyncMock(return_value=PieceTranscript(_TEXT))
     connector = _connector(npu_timeout=configured)
     with patch("media.audio.chunked_transcription.transcribe_in_pieces", transcribe):
         await connector._run_transcription(_wav(tmp_path / "v.wav", 0.5))
@@ -150,7 +151,7 @@ async def test_each_piece_gets_at_least_its_own_duration(tmp_path, configured, e
 async def test_a_requested_size_other_than_the_pinned_one_still_uses_the_pipeline(tmp_path, caplog):
     with _pipeline_loaded(), _pipeline_says(_TEXT):
         connector = _connector(whisper_model="small")
-        assert await connector._run_transcription(_wav(tmp_path / "v.wav", 0.5)) == _TEXT
+        assert (await connector._run_transcription(_wav(tmp_path / "v.wav", 0.5))).text == _TEXT
     assert "pinned" in caplog.text
 
 

@@ -43,21 +43,43 @@ class AudioEnergy:
         return float(self.levels.max()) if self.levels.size else 0.0
 
 
-def _content_suffix(path: str) -> str | None:
-    """Suffix of the container the bytes of *path* are, or None when they are not recognised."""
-    with open(path, "rb") as fh:
-        head = fh.read(16)
+#: Containers that are commonly prefixed with an ID3v2 tag.
+_ID3_CARRIERS = frozenset({".mp3", ".flac"})
+
+
+def _id3_length(head: bytes) -> int:
+    """Bytes the ID3v2 tag at the start of *head* occupies: header, synchsafe size, optional footer."""
+    size = 0
+    for byte in head[6:10]:
+        size = (size << 7) | (byte & 0x7F)
+    return 10 + size + (10 if head[5] & 0x10 else 0)
+
+
+def _sniffed(head: bytes) -> str | None:
     try:
         return sniff_suffix(head)
     except ValueError:
         return None
 
 
+def _content_suffix(path: str, suffix: str) -> str | None:
+    """Suffix of the container the bytes of *path* are, or None to leave *suffix* to decide."""
+    with open(path, "rb") as fh:
+        head = fh.read(16)
+        if head[:3] != b"ID3" or len(head) < 10:
+            return _sniffed(head)
+        fh.seek(_id3_length(head))
+        inner = _sniffed(fh.read(16))
+    if inner:
+        return inner
+    return None if suffix in _ID3_CARRIERS else ".mp3"
+
+
 def _with_matching_suffix(path: str, work_dir: str) -> str:
     """*path*, or a copy named for its content: the content beats a wrong or missing extension."""
     suffix = os.path.splitext(path)[1].lower()
     known = suffix in ALLOWED_EXTENSIONS
-    found = _content_suffix(path)
+    found = _content_suffix(path, suffix)
     if found is None and not known:
         raise ValueError("Unrecognised audio container")
     # One demuxer covers several names (mp4/m4a/mov, webm/mkv), so those keep the caller's own.

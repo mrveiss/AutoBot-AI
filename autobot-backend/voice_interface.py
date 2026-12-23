@@ -107,6 +107,17 @@ class VoiceInterface:
         segments = await self._vosk.transcribe(audio_path, self.stt_language)
         return " ".join(segment.text for segment in segments).strip()
 
+    async def _transcribe_with_sphinx(self, audio_path: str) -> str:
+        """Local Sphinx, the offline half of the generic engine; English only."""
+        from voice_processing.providers import ProviderUnavailable
+        from voice_processing.providers.sphinx_provider import SphinxProvider
+
+        provider = SphinxProvider()
+        if self.stt_language != "en" or not provider.is_available():
+            raise ProviderUnavailable("Local Sphinx needs pocketsphinx and English")
+        segments = await provider.transcribe(audio_path, self.stt_language)
+        return " ".join(segment.text for segment in segments).strip()
+
     async def _recognize(self, wav: bytes, backends: list) -> Dict[str, Any]:
         """Run *backends* over the captured phrase; the first that runs decides."""
         with tempfile.TemporaryDirectory() as work_dir:
@@ -142,11 +153,12 @@ class VoiceInterface:
 
     def _get_stt_backend_priority(self) -> list:
         """(name, transcribe) pairs, the preferred one first."""
-        backends = [("registry", self._transcribe_with_registry), ("vosk", self._transcribe_with_vosk)]
-        return backends[::-1] if self.preferred_stt == "vosk" else backends
+        local = [("vosk", self._transcribe_with_vosk), ("sphinx", self._transcribe_with_sphinx)]
+        registry = [("registry", self._transcribe_with_registry)]
+        return local[:1] + registry + local[1:] if self.preferred_stt == "vosk" else registry + local
 
     async def listen_with_fallback(self, timeout: int | None = 5, phrase_time_limit: int | None = 5) -> Dict[str, Any]:
-        """Like :meth:`listen_and_convert_to_text`, with the local Vosk model as a further backend."""
+        """Like :meth:`listen_and_convert_to_text`, with the local Vosk and Sphinx engines as further backends."""
         captured = await self._capture(timeout, phrase_time_limit)
         if isinstance(captured, dict):
             return captured
