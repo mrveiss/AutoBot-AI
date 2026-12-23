@@ -20,8 +20,9 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Sequence
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge.category_keys import FACTS_KEY, QUARANTINED_KEY
-from knowledge.category_quarantine import as_text, remove_from_category
+from knowledge.category_quarantine import remove_from_category
 
 logger = get_logger(__name__)
 
@@ -44,7 +45,7 @@ async def _category_ids(redis: Any) -> list[str]:
     found: set[str] = set()
     for template in (FACTS_KEY, QUARANTINED_KEY):
         async for key in redis.scan_iter(match=template.format("*"), count=200):
-            found.add(as_text(key).split(":", 2)[2])
+            found.add(decode_redis_value(key).split(":", 2)[2])
     return sorted(found)
 
 
@@ -53,7 +54,7 @@ async def _member_batches(redis: Any, category_id: str) -> AsyncIterator[list[st
     for template in (FACTS_KEY, QUARANTINED_KEY):
         batch: list[str] = []
         async for member in redis.sscan_iter(template.format(category_id), count=SWEEP_BATCH_SIZE):
-            batch.append(as_text(member))
+            batch.append(decode_redis_value(member))
             if len(batch) >= SWEEP_BATCH_SIZE:
                 yield batch
                 batch = []

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -59,6 +60,8 @@ def _select(changed: list[str], ordinal: int | None = None):
         "pytest.ini",
         "pyproject.toml",
         "libs/x/pyproject.toml",
+        "setup.cfg",
+        "tox.ini",
         ".github/workflows/ci.yml",
         ".github/actions/setup-python-suite/action.yml",
         "pipeline-scripts/targeted_scope.py",
@@ -377,3 +380,57 @@ def test_an_empty_changed_list_runs_the_full_suite() -> None:
     paths, reason = _select([])
     assert paths is None
     assert reason.startswith("selector returned nothing")
+
+
+@pytest.mark.parametrize("change", ["delete", "rename"])
+def test_the_precheck_select_reaches_the_importers_of_a_removed_module(change, tmp_path, monkeypatch) -> None:
+    make_repo(tmp_path)
+    (tmp_path / "old_mod.py").write_text("X = 1\n", encoding="utf-8")
+    (tmp_path / "uses_test.py").write_text("import old_mod\n", encoding="utf-8")
+    isolated_git(tmp_path, "add", "-A")
+    isolated_git(tmp_path, "commit", "-q", "-m", "seed")
+    isolated_git(tmp_path, "checkout", "-q", "-b", "feat")
+    if change == "delete":
+        isolated_git(tmp_path, "rm", "-q", "old_mod.py")
+    else:
+        isolated_git(tmp_path, "mv", "old_mod.py", "new_mod.py")
+    isolated_git(tmp_path, "commit", "-q", "-m", change)
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "sel.json"
+    assert tt.main(["select", "--base", "main", "--head", "feat", "--out", str(out)]) == 0
+    assert "uses_test.py" in json.loads(out.read_text(encoding="utf-8"))["python"]
+
+
+def test_deleting_a_fallback_file_is_still_too_broad_in_the_precheck(tmp_path, monkeypatch) -> None:
+    make_repo(tmp_path)
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    isolated_git(tmp_path, "add", "-A")
+    isolated_git(tmp_path, "commit", "-q", "-m", "seed")
+    isolated_git(tmp_path, "checkout", "-q", "-b", "feat")
+    isolated_git(tmp_path, "rm", "-q", "pytest.ini")
+    isolated_git(tmp_path, "commit", "-q", "-m", "drop ini")
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "sel.json"
+    assert tt.main(["select", "--base", "main", "--head", "feat", "--out", str(out)]) == 0
+    assert "pytest.ini" in json.loads(out.read_text(encoding="utf-8"))["too_broad"]["full"]["reason"]
+
+
+def test_an_over_cap_precheck_part_falls_back_to_the_direct_rule(tmp_path, monkeypatch) -> None:
+    make_repo(tmp_path)
+    (tmp_path / "leaf.py").write_text("X = 1\n", encoding="utf-8")
+    (tmp_path / "middle.py").write_text("import leaf\n", encoding="utf-8")
+    (tmp_path / "leaf_test.py").write_text("import leaf\n", encoding="utf-8")
+    (tmp_path / "middle_test.py").write_text("import middle\n", encoding="utf-8")
+    isolated_git(tmp_path, "add", "-A")
+    isolated_git(tmp_path, "commit", "-q", "-m", "seed")
+    isolated_git(tmp_path, "checkout", "-q", "-b", "feat")
+    (tmp_path / "leaf.py").write_text("X = 2\n", encoding="utf-8")
+    isolated_git(tmp_path, "commit", "-q", "-am", "edit")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(tt.ENV_MAX_TESTS, "1")  # the transitive selection is 2 files, the direct one 1
+    out = tmp_path / "sel.json"
+    assert tt.main(["select", "--base", "main", "--head", "feat", "--out", str(out)]) == 0
+    selection = json.loads(out.read_text(encoding="utf-8"))
+    assert selection["python"] == ["leaf_test.py"]
+    assert selection["too_broad"] == {"backend": {"count": 2, "cap": 1, "direct": 1}}
+    assert tt.precheck_verdict(selection, [], []) == "too-broad"

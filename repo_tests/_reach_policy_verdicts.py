@@ -25,6 +25,13 @@ _A_TO_M: dict[str, tuple[str, str, str]] = {
         "whole class, so there is no larger file class to take a share of, and every PR adds Python files, "
         "which an exact floor would fail.",
     ),
+    "decode-redis-value-one-home": (
+        ABSOLUTE,
+        "SUBSET_DRIFTS",
+        "Every tracked .py file but the guard itself (#22825), swept for an inline copy of the Redis decode; "
+        "that is the whole class, so there is no larger file class to take a share of, and every PR adds "
+        "Python files, which an exact floor would fail.",
+    ),
     "edge-configs-proxying-api-20046": (
         ABSOLUTE,
         "SUBSET_DRIFTS",
