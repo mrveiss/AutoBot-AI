@@ -21,7 +21,7 @@ A comprehension or ``for`` over a tainted iterable taints its target (``for r in
 the carrier, not the loop body's calls.
 
 Limits, by design: no inter-module data flow, no ``ex.submit(X)`` callbacks, a helper's taint is per parameter,
-and only asserts inside a function are scanned (module- and class-scope asserts are not).
+and only asserts inside a function are scanned (module- and class-scope asserts are not). More are listed in #23683.
 A configuration that applies to a test exempts it wherever it stands: order and ``with`` extent are not judged.
 A unittest base is known by a name ending ``TestCase``; an outer class fixture counts for a nested class overriding it.
 
