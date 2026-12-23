@@ -5234,7 +5234,8 @@
       "title": "Versões anteriores",
       "item": "Versão {version}",
       "current": "Apresentada agora",
-      "restore": "Mostrar esta versão"
+      "restore": "Mostrar esta versão",
+      "failed": "Não foi possível carregar ou restaurar as transcrições anteriores."
     },
     "correct": {
       "speaker": "Falante deste segmento",
@@ -5242,7 +5243,9 @@
       "splitHere": "Dividir no cursor",
       "placeCursor": "Coloque o cursor onde começa a segunda parte",
       "join": "Unir ao seguinte",
-      "failed": "Não foi possível aplicar a correção."
+      "failed": "Não foi possível aplicar a correção.",
+      "invalidPosition": "Coloque o cursor entre duas palavras, com texto de ambos os lados.",
+      "cancel": "Cancelar"
     },
     "filter": {
       "search": "Pesquisar na transcrição",
@@ -5266,7 +5269,8 @@
       "title": "Nomes sugeridos",
       "offer": "{speaker} pode ser {name}.",
       "shared": "A mesma pessoa também é sugerida para {speakers}.",
-      "confirm": "Confirmar"
+      "confirm": "Confirmar",
+      "failed": "Não foi possível carregar ou aplicar as sugestões de oradores."
     },
     "ai": {
       "title": "Análise com IA",
@@ -5284,7 +5288,29 @@
       "outdated": "A transcrição mudou desde este resultado.",
       "exportDocx": "Exportar para Word",
       "exportPdf": "Exportar para PDF",
-      "exportWithTranscript": "Word com a transcrição"
+      "exportWithTranscript": "Word com a transcrição",
+      "saved": "Resultados guardados",
+      "failed": "A análise falhou. Tente novamente.",
+      "failedWithReason": "A análise falhou: {reason}",
+      "exportFailed": "A exportação falhou. Tente novamente."
+    },
+    "player": {
+      "refused": "A reprodução foi recusada. Inicie sessão novamente ou recarregue a página."
+    },
+    "upload": {
+      "failed": "O carregamento falhou. Tente novamente."
+    },
+    "asr": {
+      "heading": "Fornecedor de voz para texto",
+      "help": "Escolha o fornecedor na nuvem que transcreve as gravações. Só podem ser selecionados fornecedores com uma chave API configurada no servidor. Escolher um fornecedor na nuvem significa que o áudio lhe é enviado para processamento.",
+      "loading": "A carregar fornecedores…",
+      "empty": "Não há fornecedores de voz para texto disponíveis. Configure uma chave API de um fornecedor no servidor para ativar a transcrição na nuvem.",
+      "activeProvider": "Fornecedor ativo",
+      "selectPlaceholder": "Selecione um fornecedor…",
+      "optionNotConfigured": "{name} — não configurado",
+      "saving": "A guardar…",
+      "notConfigured": "não configurado",
+      "notConfiguredHelp": "Os fornecedores marcados «não configurado» precisam de uma chave API no servidor antes de poderem ser selecionados."
     }
   },
   "systemStatus": {

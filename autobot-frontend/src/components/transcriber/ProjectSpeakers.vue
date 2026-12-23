@@ -6,7 +6,7 @@ import { useI18n } from 'vue-i18n'
 import { useTranscriberApi, type ProjectSpeaker } from '@/composables/transcriber/useTranscriberApi'
 import { createLogger } from '@/utils/debugUtils'
 
-const props = defineProps<{ projectId: number }>()
+const props = defineProps<{ projectId: number; revision?: number }>()
 const { t } = useI18n()
 const api = useTranscriberApi()
 const logger = createLogger('ProjectSpeakers')
@@ -42,7 +42,7 @@ function rename(person: ProjectSpeaker, event: Event) {
   if (name && name !== person.name) attempt(() => api.renameProjectSpeaker(person.id, name))
 }
 
-watch(() => props.projectId, load)
+watch(() => [props.projectId, props.revision], load)
 onMounted(load)
 </script>
 

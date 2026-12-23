@@ -1,7 +1,7 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2025 mrveiss -->
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AiAnalysisPanel from '@/components/transcriber/AiAnalysisPanel.vue'
 import WaveformPlayer from '@/components/transcriber/WaveformPlayer.vue'
@@ -18,6 +18,7 @@ import {
   type Segment,
   type Speaker,
 } from '@/composables/transcriber/useTranscriberApi'
+import { useMediaPlayback } from '@/composables/transcriber/useMediaPlayback'
 import { useTranscriberStore } from '@/stores/transcriber/useTranscriberStore'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -79,7 +80,26 @@ const isInProgress = computed(
 )
 const isFailed = computed(() => status.value === 'error')
 const isComplete = computed(() => status.value === 'complete')
-const audioUrl = computed(() => api.audioChunksUrl(recordingId.value))
+const { mediaUrl, refused: playbackRefused, renew } = useMediaPlayback(recordingId)
+
+// One retry per failure: renew the ticket, then load again. A second failure shows the message.
+let retriedAt = 0
+async function onPlayerFailed() {
+  if (Date.now() - retriedAt < 30000) {
+    playbackRefused.value = true
+    return
+  }
+  retriedAt = Date.now()
+  if (await renew()) {
+    await nextTick()
+    player.value?.reload()
+  }
+}
+
+// A filter on a speaker that is gone would hide every row (#23667).
+watch(speakers, (list) => {
+  if (!list.some((s) => s.id === speakerFilter.value)) speakerFilter.value = null
+})
 
 async function load() {
   loading.value = true
@@ -141,18 +161,21 @@ onMounted(load)
       <p v-if="isFailed" class="transcript-error" role="alert">{{ t('transcriber.rerun.lastRunFailed') }}</p>
       <TranscriptVersions :recording-id="recordingId" @restored="load" />
       <RecordingNotices v-if="recording" :recording="recording" />
+      <p v-if="playbackRefused" class="transcript-error" role="alert">{{ t('transcriber.player.refused') }}</p>
       <VideoPlayer
-        v-if="recording?.has_video"
+        v-if="mediaUrl && recording?.has_video"
         ref="player"
         class="transcript-player"
-        :video-url="audioUrl"
+        :video-url="mediaUrl"
+        @failed="onPlayerFailed"
         @seek="onPlaybackProgress"
       />
       <WaveformPlayer
-        v-else
+        v-else-if="mediaUrl"
         ref="player"
         class="transcript-player"
-        :audio-url="audioUrl"
+        :audio-url="mediaUrl"
+        @failed="onPlayerFailed"
         :peaks="waveformPeaks"
         @seek="onPlaybackProgress"
       />
@@ -166,6 +189,7 @@ onMounted(load)
         v-if="speakers.length"
         :recording-id="recordingId"
         :speakers="speakers"
+        :segments="segments"
         @changed="refresh"
         @seek="onSegmentSeek"
       />

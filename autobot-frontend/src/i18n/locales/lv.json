@@ -4861,7 +4861,8 @@
       "title": "Iepriekšējās versijas",
       "item": "Versija {version}",
       "current": "Pašlaik redzama",
-      "restore": "Rādīt šo versiju"
+      "restore": "Rādīt šo versiju",
+      "failed": "Iepriekšējos atšifrējumus neizdevās ielādēt vai atjaunot."
     },
     "correct": {
       "speaker": "Šī segmenta runātājs",
@@ -4869,7 +4870,9 @@
       "splitHere": "Sadalīt pie kursora",
       "placeCursor": "Novietojiet kursoru, kur sākas otrā daļa",
       "join": "Apvienot ar nākamo",
-      "failed": "Labojumu neizdevās piemērot."
+      "failed": "Labojumu neizdevās piemērot.",
+      "invalidPosition": "Novietojiet kursoru starp diviem vārdiem tā, lai abās pusēs būtu teksts.",
+      "cancel": "Atcelt"
     },
     "filter": {
       "search": "Meklēt transkriptā",
@@ -4893,7 +4896,8 @@
       "title": "Ieteiktie vārdi",
       "offer": "{speaker} varētu būt {name}.",
       "shared": "Šī pati persona piedāvāta arī: {speakers}.",
-      "confirm": "Apstiprināt"
+      "confirm": "Apstiprināt",
+      "failed": "Runātāju ieteikumus neizdevās ielādēt vai piemērot."
     },
     "ai": {
       "title": "MI analīze",
@@ -4911,7 +4915,29 @@
       "outdated": "Atšifrējums ir mainīts pēc šī rezultāta izveides.",
       "exportDocx": "Eksportēt Word formātā",
       "exportPdf": "Eksportēt PDF formātā",
-      "exportWithTranscript": "Word ar atšifrējumu"
+      "exportWithTranscript": "Word ar atšifrējumu",
+      "saved": "Saglabātie rezultāti",
+      "failed": "Analīze neizdevās. Mēģiniet vēlreiz.",
+      "failedWithReason": "Analīze neizdevās: {reason}",
+      "exportFailed": "Eksportēšana neizdevās. Mēģiniet vēlreiz."
+    },
+    "player": {
+      "refused": "Atskaņošana tika atteikta. Piesakieties vēlreiz vai pārlādējiet lapu."
+    },
+    "upload": {
+      "failed": "Augšupielāde neizdevās. Mēģiniet vēlreiz."
+    },
+    "asr": {
+      "heading": "Runas pārvēršanas tekstā nodrošinātājs",
+      "help": "Izvēlieties, kurš mākoņa nodrošinātājs atšifrē ierakstus. Izvēlēties var tikai tos, kuriem serverī ir iestatīta API atslēga. Izvēloties mākoņa nodrošinātāju, audio tiek nosūtīts tam apstrādei.",
+      "loading": "Ielādē nodrošinātājus…",
+      "empty": "Nav pieejams neviens runas pārvēršanas tekstā nodrošinātājs. Lai iespējotu atšifrēšanu mākonī, iestatiet serverī nodrošinātāja API atslēgu.",
+      "activeProvider": "Aktīvais nodrošinātājs",
+      "selectPlaceholder": "Izvēlieties nodrošinātāju…",
+      "optionNotConfigured": "{name} — nav iestatīts",
+      "saving": "Saglabā…",
+      "notConfigured": "nav iestatīts",
+      "notConfiguredHelp": "Nodrošinātājiem ar atzīmi «nav iestatīts» vispirms serverī jāiestata API atslēga."
     }
   },
   "systemStatus": {

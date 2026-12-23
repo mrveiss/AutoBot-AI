@@ -257,6 +257,17 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_MEDIA_TICKET_SECONDS",
+        type=int,
+        default=300,
+        description=("How long one playback ticket lasts; the player renews it halfway (#23668)."),
+        component="voice",
+        range=(30, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TRANSCRIBER_MEDIA_RANGE_MAX_BYTES",
         type=int,
         default=4194304,

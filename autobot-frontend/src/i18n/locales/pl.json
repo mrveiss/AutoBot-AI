@@ -4844,7 +4844,8 @@
       "title": "Wcześniejsze wersje",
       "item": "Wersja {version}",
       "current": "Obecnie widoczna",
-      "restore": "Pokaż tę wersję"
+      "restore": "Pokaż tę wersję",
+      "failed": "Nie udało się wczytać ani przywrócić wcześniejszych transkrypcji."
     },
     "correct": {
       "speaker": "Mówca tego segmentu",
@@ -4852,7 +4853,9 @@
       "splitHere": "Podziel w miejscu kursora",
       "placeCursor": "Ustaw kursor na początku drugiej części",
       "join": "Połącz z następnym",
-      "failed": "Nie udało się zastosować poprawki."
+      "failed": "Nie udało się zastosować poprawki.",
+      "invalidPosition": "Umieść kursor między dwoma wyrazami, tak aby po obu stronach był tekst.",
+      "cancel": "Anuluj"
     },
     "filter": {
       "search": "Szukaj w transkrypcji",
@@ -4876,7 +4879,8 @@
       "title": "Proponowane nazwiska",
       "offer": "{speaker} to być może {name}.",
       "shared": "Ta sama osoba jest proponowana także dla: {speakers}.",
-      "confirm": "Potwierdź"
+      "confirm": "Potwierdź",
+      "failed": "Nie udało się wczytać ani zastosować sugestii mówców."
     },
     "ai": {
       "title": "Analiza AI",
@@ -4894,7 +4898,29 @@
       "outdated": "Transkrypcja zmieniła się od czasu tego wyniku.",
       "exportDocx": "Eksportuj do Word",
       "exportPdf": "Eksportuj do PDF",
-      "exportWithTranscript": "Word z transkrypcją"
+      "exportWithTranscript": "Word z transkrypcją",
+      "saved": "Zapisane wyniki",
+      "failed": "Analiza nie powiodła się. Spróbuj ponownie.",
+      "failedWithReason": "Analiza nie powiodła się: {reason}",
+      "exportFailed": "Eksport nie powiódł się. Spróbuj ponownie."
+    },
+    "player": {
+      "refused": "Odmówiono odtwarzania. Zaloguj się ponownie lub odśwież stronę."
+    },
+    "upload": {
+      "failed": "Przesyłanie nie powiodło się. Spróbuj ponownie."
+    },
+    "asr": {
+      "heading": "Dostawca zamiany mowy na tekst",
+      "help": "Wybierz dostawcę w chmurze, który transkrybuje nagrania. Można wybrać tylko dostawców z kluczem API skonfigurowanym na serwerze. Wybór dostawcy w chmurze oznacza, że dźwięk jest do niego wysyłany w celu przetworzenia.",
+      "loading": "Wczytywanie dostawców…",
+      "empty": "Brak dostępnych dostawców zamiany mowy na tekst. Skonfiguruj na serwerze klucz API dostawcy, aby włączyć transkrypcję w chmurze.",
+      "activeProvider": "Aktywny dostawca",
+      "selectPlaceholder": "Wybierz dostawcę…",
+      "optionNotConfigured": "{name} — nieskonfigurowany",
+      "saving": "Zapisywanie…",
+      "notConfigured": "nieskonfigurowany",
+      "notConfiguredHelp": "Dostawcy oznaczeni jako „nieskonfigurowany” wymagają klucza API na serwerze, zanim będzie można ich wybrać."
     }
   },
   "systemStatus": {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
+import { httpErrorFrom } from '@autobot/ui'
 import { useApiClient } from '@/plugins/api'
 import { getBackendUrl } from '@/config/ssot-config'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
@@ -239,9 +240,14 @@ export function useTranscriberApi() {
       api.get<SpeakerSuggestion[]>(`${base}/recordings/${recordingId}/speaker-suggestions`),
 
     // Audio playback (#9466)
-    // Absolute URL streamed directly by the <audio>/wavesurfer element via HTTP Range.
-    audioChunksUrl: (recordingId: number) =>
-      `${getBackendUrl()}${base}/recordings/${recordingId}/audio/chunks`,
+    // A media element sends no Authorization header: it plays mediaUrl with the ticket cookie (#23668).
+    mediaUrl: (recordingId: number) => `${getBackendUrl()}${base}/recordings/${recordingId}/media`,
+    issueMediaTicket: async (recordingId: number): Promise<{ expires_in: number }> => {
+      const url = `${getBackendUrl()}${base}/recordings/${recordingId}/media-ticket`
+      const resp = await fetchWithAuth(url, { method: 'POST', credentials: 'include' })
+      if (!resp.ok) throw await httpErrorFrom(resp)
+      return resp.json()
+    },
     getWaveform: (recordingId: number) =>
       api.get<WaveformResponse>(`${base}/recordings/${recordingId}/audio/waveform`),
 

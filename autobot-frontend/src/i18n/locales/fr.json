@@ -5533,7 +5533,8 @@
     "versions": {
       "title": "Versions antérieures",
       "current": "Affichée",
-      "restore": "Afficher cette version"
+      "restore": "Afficher cette version",
+      "failed": "Impossible de charger ou de restaurer les transcriptions précédentes."
     },
     "correct": {
       "speaker": "Locuteur de ce segment",
@@ -5541,7 +5542,9 @@
       "splitHere": "Scinder au curseur",
       "placeCursor": "Placez le curseur au début de la seconde partie",
       "join": "Fusionner avec le suivant",
-      "failed": "La correction n’a pas pu être appliquée."
+      "failed": "La correction n’a pas pu être appliquée.",
+      "invalidPosition": "Placez le curseur entre deux mots, avec du texte des deux côtés.",
+      "cancel": "Annuler"
     },
     "filter": {
       "search": "Rechercher dans la transcription",
@@ -5565,7 +5568,8 @@
       "title": "Noms proposés",
       "offer": "{speaker} est peut-être {name}.",
       "shared": "La même personne est aussi proposée pour {speakers}.",
-      "confirm": "Confirmer"
+      "confirm": "Confirmer",
+      "failed": "Impossible de charger ou d'appliquer les suggestions d'intervenants."
     },
     "ai": {
       "title": "Analyse IA",
@@ -5583,7 +5587,29 @@
       "outdated": "La transcription a changé depuis ce résultat.",
       "exportDocx": "Exporter en Word",
       "exportPdf": "Exporter en PDF",
-      "exportWithTranscript": "Word avec la transcription"
+      "exportWithTranscript": "Word avec la transcription",
+      "saved": "Résultats enregistrés",
+      "failed": "L'analyse a échoué. Veuillez réessayer.",
+      "failedWithReason": "L'analyse a échoué : {reason}",
+      "exportFailed": "L'exportation a échoué. Veuillez réessayer."
+    },
+    "player": {
+      "refused": "La lecture a été refusée. Reconnectez-vous ou rechargez la page."
+    },
+    "upload": {
+      "failed": "Le téléversement a échoué. Veuillez réessayer."
+    },
+    "asr": {
+      "heading": "Fournisseur de reconnaissance vocale",
+      "help": "Choisissez le fournisseur cloud qui transcrit les enregistrements. Seuls les fournisseurs dont une clé API est configurée sur le serveur sont sélectionnables. Choisir un fournisseur cloud implique que l'audio lui est envoyé pour traitement.",
+      "loading": "Chargement des fournisseurs…",
+      "empty": "Aucun fournisseur de reconnaissance vocale disponible. Configurez une clé API de fournisseur sur le serveur pour activer la transcription cloud.",
+      "activeProvider": "Fournisseur actif",
+      "selectPlaceholder": "Sélectionnez un fournisseur…",
+      "optionNotConfigured": "{name} — non configuré",
+      "saving": "Enregistrement…",
+      "notConfigured": "non configuré",
+      "notConfiguredHelp": "Les fournisseurs marqués « non configuré » nécessitent une clé API sur le serveur avant de pouvoir être sélectionnés."
     }
   },
   "systemStatus": {

@@ -17,6 +17,7 @@ const file = ref<File | null>(null)
 const uploading = ref(false)
 const dragover = ref(false)
 const expectedSpeakers = ref<number | ''>('')
+const failed = ref(false)
 
 const ACCEPT = '.wav,.mp3,.mp4,.m4a,.ogg,.flac,.webm'
 
@@ -29,6 +30,7 @@ function onDrop(e: DragEvent) {
 async function upload() {
   if (!file.value) return
   uploading.value = true
+  failed.value = false
   try {
     const rec = await api.uploadRecording(
       props.projectId,
@@ -36,9 +38,11 @@ async function upload() {
       expectedSpeakers.value || null,
     )
     emit('uploaded', rec)
+    expectedSpeakers.value = ''
     emit('close')
   } catch (err) {
     logger.error('Upload failed', err)
+    failed.value = true
   } finally {
     uploading.value = false
     file.value = null
@@ -77,6 +81,8 @@ async function upload() {
       {{ t('transcriber.expectedSpeakers') }}
       <input v-model.number="expectedSpeakers" type="number" min="1" max="50" class="speaker-count-input" />
     </label>
+
+    <p v-if="failed" role="alert">{{ t('transcriber.upload.failed') }}</p>
 
     <template #actions>
       <button class="btn btn-primary" @click="upload" :disabled="!file || uploading">

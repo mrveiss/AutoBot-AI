@@ -14,7 +14,8 @@ import TranscriptView from '@/views/transcriber/TranscriptView.vue'
 const getRecording = vi.fn()
 const getTranscript = vi.fn()
 const getWaveform = vi.fn()
-const audioChunksUrl = vi.fn()
+const mediaUrl = vi.fn()
+const issueMediaTicket = vi.fn()
 
 // mockReset:true wipes factories — re-apply implementations in beforeEach.
 vi.mock('@/composables/transcriber/useTranscriberApi', () => ({
@@ -22,7 +23,8 @@ vi.mock('@/composables/transcriber/useTranscriberApi', () => ({
     getRecording,
     getTranscript,
     getWaveform,
-    audioChunksUrl,
+    mediaUrl,
+    issueMediaTicket,
     updateSegment: vi.fn(),
     updateSpeaker: vi.fn(),
   }),
@@ -81,7 +83,8 @@ describe('TranscriptView.vue', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     // Re-apply mock implementations (mockReset wipes them).
-    audioChunksUrl.mockReturnValue('http://backend/api/transcriber/recordings/7/audio/chunks')
+    mediaUrl.mockReturnValue('http://backend/api/transcriber/recordings/7/media')
+    issueMediaTicket.mockResolvedValue({ expires_in: 300 })
     getWaveform.mockResolvedValue({ recording_id: 7, duration: 10, peaks: [0.1, 0.5, 0.9], width: 800, segments: [] })
     getTranscript.mockResolvedValue({ recording: completeRecording(), speakers: SPEAKERS, segments: SEGMENTS })
     getRecording.mockResolvedValue(completeRecording())
@@ -101,12 +104,12 @@ describe('TranscriptView.vue', () => {
     expect(table.props('speakers')).toHaveLength(2)
   })
 
-  it('passes the streamed audio chunks URL to WaveformPlayer', async () => {
+  it('gets a playback ticket before handing the media URL to WaveformPlayer', async () => {
     const wrapper = mountView()
     await flushPromises()
-    expect(audioChunksUrl).toHaveBeenCalledWith(7)
+    expect(issueMediaTicket).toHaveBeenCalledWith(7)
     expect(wrapper.findComponent(WaveformPlayerStub).props('audioUrl')).toBe(
-      'http://backend/api/transcriber/recordings/7/audio/chunks'
+      'http://backend/api/transcriber/recordings/7/media'
     )
   })
 

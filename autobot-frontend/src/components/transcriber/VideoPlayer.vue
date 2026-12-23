@@ -5,7 +5,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 defineProps<{ videoUrl: string }>()
-const emit = defineEmits<{ (e: 'seek', seconds: number): void }>()
+const emit = defineEmits<{ (e: 'seek', seconds: number): void; (e: 'failed'): void }>()
 const { t } = useI18n()
 const video = ref<HTMLVideoElement | null>(null)
 
@@ -13,7 +13,16 @@ function seekTo(seconds: number) {
   if (video.value) video.value.currentTime = seconds
 }
 
-defineExpose({ seekTo })
+// After a refused request: load again and go back to where playback was.
+function reload() {
+  const element = video.value
+  if (!element) return
+  const position = element.currentTime
+  element.load()
+  element.currentTime = position
+}
+
+defineExpose({ seekTo, reload })
 </script>
 
 <template>
@@ -25,6 +34,7 @@ defineExpose({ seekTo })
     preload="metadata"
     playsinline
     :src="videoUrl"
+    @error="emit('failed')"
     :aria-label="t('transcriber.video')"
     @timeupdate="emit('seek', video?.currentTime ?? 0)"
   />

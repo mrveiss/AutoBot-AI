@@ -41,6 +41,8 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 const uploadOpen = ref(false)
 const rerunTarget = ref<Recording | null>(null)
+// Bumped when a recording settles: a finished run can add project speakers (#23669).
+const settledRuns = ref(0)
 const { t } = useI18n()
 
 async function loadRecordings() {
@@ -81,6 +83,7 @@ async function onProcessingSettled(recordingId: number) {
     const fresh = await api.getRecording(recordingId)
     const idx = recordings.value.findIndex((r) => r.id === recordingId)
     if (idx !== -1) recordings.value[idx] = fresh
+    if (!isInProgress(fresh)) settledRuns.value += 1
   } catch (err) {
     logger.warn('Failed to refresh recording after processing', err)
   }
@@ -228,8 +231,8 @@ onMounted(load)
           >
             View transcript
           </button>
+          <!-- A processing run can be stale; the API refuses a live one (#23666). -->
           <button
-            v-if="recording.status !== 'processing'"
             type="button"
             class="btn btn-sm rerun-button"
             @click="rerunTarget = recording"
@@ -248,7 +251,7 @@ onMounted(load)
       </li>
     </ul>
 
-    <ProjectSpeakers v-if="project" :project-id="projectId" />
+    <ProjectSpeakers v-if="project" :project-id="projectId" :revision="settledRuns" />
 
     <RerunDialog :recording="rerunTarget" @close="rerunTarget = null" @queued="onQueued" />
 

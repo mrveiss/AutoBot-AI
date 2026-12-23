@@ -13,21 +13,25 @@ const { t } = useI18n()
 const api = useTranscriberApi()
 const logger = createLogger('TranscriptVersions')
 const versions = ref<TranscriptVersion[]>([])
+const failed = ref(false)
 
 async function load() {
   try {
     versions.value = (await api.listVersions(props.recordingId)) ?? []
   } catch (err) {
+    failed.value = true
     logger.warn('Failed to list transcript versions', err)
   }
 }
 
 async function restore(version: number) {
+  failed.value = false
   try {
     await api.restoreVersion(props.recordingId, version)
     emit('restored')
     await load()
   } catch (err) {
+    failed.value = true
     logger.error('Failed to restore a transcript version', err)
   }
 }
@@ -36,6 +40,7 @@ onMounted(load)
 </script>
 
 <template>
+  <p v-if="failed" role="alert">{{ t('transcriber.versions.failed') }}</p>
   <details v-if="versions.length > 1" class="transcript-versions">
     <summary>{{ t('transcriber.versions.title') }}</summary>
     <ul>

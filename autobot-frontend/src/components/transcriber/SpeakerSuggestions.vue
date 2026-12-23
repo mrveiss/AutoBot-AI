@@ -1,22 +1,24 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2026 mrveiss -->
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useTranscriberApi, type Speaker, type SpeakerSuggestion } from '@/composables/transcriber/useTranscriberApi'
+import { useTranscriberApi, type Segment, type Speaker, type SpeakerSuggestion } from '@/composables/transcriber/useTranscriberApi'
 import { createLogger } from '@/utils/debugUtils'
 
-const props = defineProps<{ recordingId: number; speakers: Speaker[] }>()
+const props = defineProps<{ recordingId: number; speakers: Speaker[]; segments?: Segment[] }>()
 const emit = defineEmits<{ (e: 'changed'): void; (e: 'seek', seconds: number): void }>()
 const { t } = useI18n()
 const api = useTranscriberApi()
 const logger = createLogger('SpeakerSuggestions')
 const suggestions = ref<SpeakerSuggestion[]>([])
+const failed = ref(false)
 
 async function load() {
   try {
     suggestions.value = (await api.speakerSuggestions(props.recordingId)) ?? []
   } catch (err) {
+    failed.value = true
     logger.warn('Failed to load speaker suggestions', err)
   }
 }
@@ -26,19 +28,30 @@ function label(speakerId: number) {
 }
 
 async function confirm(suggestion: SpeakerSuggestion) {
+  failed.value = false
   try {
     await api.linkSpeaker(suggestion.speaker_id, suggestion.project_speaker_id, true)
     emit('changed')
   } catch (err) {
+    failed.value = true
     logger.error('Failed to apply a speaker suggestion', err)
   }
   await load()
 }
 
+// A new name, a moved row or a corrected line changes what can be suggested.
+watch(
+  () => [
+    props.speakers.map((s) => `${s.id}:${s.display_name}`).join(),
+    (props.segments ?? []).map((s) => `${s.speaker_id}:${s.text}`).join(),
+  ].join('|'),
+  load,
+)
 onMounted(load)
 </script>
 
 <template>
+  <p v-if="failed" role="alert">{{ t('transcriber.suggestions.failed') }}</p>
   <section v-if="suggestions.length" class="speaker-suggestions">
     <h2>{{ t('transcriber.suggestions.title') }}</h2>
     <ul>

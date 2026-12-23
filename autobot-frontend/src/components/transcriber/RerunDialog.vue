@@ -3,7 +3,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BaseModal } from '@autobot/ui'
+import { BaseModal, isHttpError } from '@autobot/ui'
 import { useTranscriberApi, type Recording } from '@/composables/transcriber/useTranscriberApi'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -30,12 +30,6 @@ watch(
   },
 )
 
-function refusalCode(err: unknown): string {
-  const body = err as { response?: { data?: { detail?: { code?: string } } }; detail?: { code?: string } }
-  const code = body?.response?.data?.detail?.code ?? body?.detail?.code
-  return code ?? (String(err).includes('confirm_corrections') ? 'confirm_corrections' : '')
-}
-
 async function run() {
   if (!props.recording) return
   busy.value = true
@@ -49,7 +43,7 @@ async function run() {
     emit('queued', queued)
     emit('close')
   } catch (err) {
-    const code = refusalCode(err)
+    const code = isHttpError(err) ? err.code : null
     needsConfirm.value = code === 'confirm_corrections'
     if (!needsConfirm.value) {
       logger.error('Failed to run the recording again', err)

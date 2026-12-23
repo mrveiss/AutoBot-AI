@@ -5,19 +5,20 @@ import { ref, onMounted, watch } from 'vue'
 import { useWaveform } from '@/composables/transcriber/useWaveform'
 
 const props = defineProps<{ audioUrl: string; peaks?: number[] }>()
-const emit = defineEmits<{ (e: 'seek', seconds: number): void }>()
+const emit = defineEmits<{ (e: 'seek', seconds: number): void; (e: 'failed'): void }>()
 
 const container = ref<HTMLElement | null>(null)
 const { currentTime, duration, isPlaying, init, seekTo, togglePlay } = useWaveform(container)
 
-onMounted(() => init(props.audioUrl, props.peaks))
-watch(() => props.audioUrl, (url) => init(url, props.peaks))
+const load = (url: string) => init(url, props.peaks).catch(() => emit('failed'))
+onMounted(() => load(props.audioUrl))
+watch(() => props.audioUrl, load)
 
 // Emit progress so the parent view can sync the active segment in SegmentTable.
 watch(currentTime, (t) => emit('seek', t))
 
 // Exposed so the parent view can seek the player when a segment is clicked.
-defineExpose({ seekTo })
+defineExpose({ seekTo, reload: () => load(props.audioUrl) })
 
 function fmt(s: number) {
   const m = Math.floor(s / 60), sec = Math.floor(s % 60)

@@ -11419,7 +11419,8 @@
       "title": "Earlier versions",
       "item": "Version {version}",
       "current": "Shown now",
-      "restore": "Show this version"
+      "restore": "Show this version",
+      "failed": "The earlier transcripts could not be loaded or restored."
     },
     "correct": {
       "speaker": "Speaker of this segment",
@@ -11427,7 +11428,9 @@
       "splitHere": "Split at cursor",
       "placeCursor": "Place the cursor where the second part begins",
       "join": "Join with next",
-      "failed": "The correction could not be applied."
+      "failed": "The correction could not be applied.",
+      "invalidPosition": "Place the cursor between two words, with text on both sides.",
+      "cancel": "Cancel"
     },
     "filter": {
       "search": "Search the transcript",
@@ -11451,7 +11454,8 @@
       "title": "Suggested names",
       "offer": "{speaker} may be {name}.",
       "shared": "The same person is also offered for {speakers}.",
-      "confirm": "Confirm"
+      "confirm": "Confirm",
+      "failed": "The speaker suggestions could not be loaded or applied."
     },
     "ai": {
       "title": "AI analysis",
@@ -11469,7 +11473,17 @@
       "outdated": "The transcript changed since this was written.",
       "exportDocx": "Export as Word",
       "exportPdf": "Export as PDF",
-      "exportWithTranscript": "Word with transcript"
+      "exportWithTranscript": "Word with transcript",
+      "saved": "Saved results",
+      "failed": "The analysis failed. Please try again.",
+      "failedWithReason": "The analysis failed: {reason}",
+      "exportFailed": "The export failed. Please try again."
+    },
+    "player": {
+      "refused": "Playback was refused. Sign in again or reload the page."
+    },
+    "upload": {
+      "failed": "The upload failed. Please try again."
     }
   },
   "systemStatus": {

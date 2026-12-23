@@ -3,7 +3,7 @@
 <script setup lang="ts">
 import type { Segment, Speaker } from '@/composables/transcriber/useTranscriberApi'
 import { useTranscriberApi } from '@/composables/transcriber/useTranscriberApi'
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SegmentActions from '@/components/transcriber/SegmentActions.vue'
 import { useInlineEdit } from '@/composables/useInlineEdit'
@@ -26,15 +26,31 @@ const emit = defineEmits<{
 const splittingId = ref<number | null>(null)
 const splitBox = ref<HTMLTextAreaElement[]>([])
 
+const invalidSplit = ref(false)
+
+function cancelSplit() {
+  splittingId.value = null
+  invalidSplit.value = false
+}
+
 // Split is two steps: place the cursor in the text, then confirm at that point.
-function onSplit(seg: Segment) {
+async function onSplit(seg: Segment) {
   if (splittingId.value !== seg.id) {
     splittingId.value = seg.id
+    invalidSplit.value = false
+    await nextTick()
+    splitBox.value[0]?.focus()
     return
   }
   const position = splitBox.value[0]?.selectionStart ?? 0
-  splittingId.value = null
-  if (position > 0) emit('split', seg.id, position)
+  // Both halves need text, or there is nothing to split.
+  if (!seg.text.slice(0, position).trim() || !seg.text.slice(position).trim()) {
+    invalidSplit.value = true
+    splitBox.value[0]?.focus()
+    return
+  }
+  cancelSplit()
+  emit('split', seg.id, position)
 }
 
 function nextId(seg: Segment): number | null {
@@ -101,7 +117,7 @@ function isActive(seg: Segment) {
           readonly
           :value="seg.text"
           :aria-label="t('transcriber.correct.placeCursor')"
-          @keydown.escape="splittingId = null"
+          @keydown.escape="cancelSplit"
         />
         <textarea
           v-else-if="editingId === seg.id"
@@ -131,6 +147,12 @@ function isActive(seg: Segment) {
           </template>
           <template v-else>{{ seg.text }}</template>
         </span>
+        <template v-if="splittingId === seg.id">
+          <p v-if="invalidSplit" class="segment-split-error" role="alert">{{ t('transcriber.correct.invalidPosition') }}</p>
+          <button type="button" class="btn btn-sm segment-split-cancel" @click="cancelSplit">
+            {{ t('transcriber.correct.cancel') }}
+          </button>
+        </template>
         <SegmentActions
           :segment="seg"
           :speakers="speakers"

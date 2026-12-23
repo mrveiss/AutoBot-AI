@@ -324,6 +324,11 @@ async def audio_chunks(recording_id: int, request: Request, db: Database = Depen
     if not rec or not caller_can_access(rec, request):
         raise HTTPException(404, "Recording not found")
 
+    return stream_recording(rec, request)
+
+
+def stream_recording(rec: dict, request: Request) -> Response:
+    """The recording's file, whole or the asked range, after the same path checks for every caller."""
     audio_path = _resolve_audio_path(rec["filepath"], _upload_dir(request))
     file_size = audio_path.stat().st_size
     content_type, _ = mimetypes.guess_type(str(audio_path))
@@ -332,7 +337,6 @@ async def audio_chunks(recording_id: int, request: Request, db: Database = Depen
     range_header = request.headers.get("Range")
     if not range_header:
         return _whole_file(audio_path, file_size, content_type)
-
     return _handle_range_request(audio_path, range_header, file_size, content_type)
 
 
