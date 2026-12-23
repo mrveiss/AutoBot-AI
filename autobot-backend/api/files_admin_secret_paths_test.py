@@ -163,3 +163,18 @@ def test_the_system_config_directory_comes_from_the_ssot_config(monkeypatch):
     assert PathConfig().system_config_dir == "/etc/autobot"
     monkeypatch.setenv("AUTOBOT_SYSTEM_CONFIG_DIR", "/srv/autobot-config")
     assert PathConfig().system_config_dir == "/srv/autobot-config"
+
+
+def test_an_ordinary_path_costs_no_resolve_per_ancestor(root, monkeypatch):
+    """A deep path must not cost the event loop one resolve for each of its parts (#23641)."""
+    calls = []
+    real = files_admin_paths.os.path.realpath
+    monkeypatch.setattr(files_admin_paths.os.path, "realpath", lambda p: calls.append(p) or real(p))
+
+    def resolves(depth):
+        calls.clear()
+        path = root.joinpath(*["a"] * depth)
+        assert not files_admin_paths._is_secret_path(path, path)
+        return len(calls)
+
+    assert resolves(50) == resolves(1)

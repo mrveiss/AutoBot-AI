@@ -34,16 +34,18 @@ def _admin_roots() -> list[str]:
     return [str(config.path.base_dir), str(resolve_logs_dir(config.path.logs_dir))]
 
 
-def _requested_names(requested: Path, bases: list[Path]) -> list[str]:
-    """The names in the path as asked for that sit below a root, a linked directory under its link's name.
+def _requests_secret(requested: Path, bases: list[Path]) -> bool:
+    """Whether the path as asked for has a secret name below a root, a linked directory under its link's name.
 
     A name sits below a root when the directory holding it resolves into one, however the root was spelled.
+    The name is judged first, so only a secret name costs a resolve: an ordinary path costs none, however deep.
     """
-    return [
-        part.name
+    return any(
+        is_secret_file_name(part.name)
+        and any(Path(os.path.realpath(part.parent)).is_relative_to(base) for base in bases)
         for part in (requested, *requested.parents)
-        if any(Path(os.path.realpath(part.parent)).is_relative_to(base) for base in bases)
-    ]
+        if part.name
+    )
 
 
 def _is_secret_path(requested: Path, resolved: Path) -> bool:
@@ -58,11 +60,10 @@ def _is_secret_path(requested: Path, resolved: Path) -> bool:
         return True
     bases = [Path(os.path.realpath(root)) for root in _admin_roots()]
     names = [] if resolved in bases and requested.name == resolved.name else [requested.name, resolved.name]
-    names.extend(_requested_names(requested, bases))
     for base in bases:
         if resolved.is_relative_to(base):
             names.extend(resolved.relative_to(base).parts)
-    return any(is_secret_file_name(name) for name in names if name)
+    return any(is_secret_file_name(name) for name in names if name) or _requests_secret(requested, bases)
 
 
 def _validate_admin_path(path: str) -> Path:
