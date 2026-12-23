@@ -13,12 +13,22 @@ import VisualBrowserPanel from '../VisualBrowserPanel.vue'
 vi.mock('@/utils/ApiClient', () => ({
   default: {
     get: async () => ({ status: 'connected' }),
-    post: async () => ({ url: 'https://page.example/', title: 'Page' })
+    post: async (path: string) => ({
+      url: path.endsWith('/interact') ? 'https://clicked.example/' : 'https://page.example/',
+      title: 'Page',
+      screenshot: 'shot'
+    })
   }
 }))
 
-// Neither child matters to the address bar; mocking them keeps their UI-library imports out of this test.
-vi.mock('@/components/browser/InteractiveScreenshot.vue', () => ({ default: { template: '<div />' } }))
+// Mocking the children keeps their UI-library imports out of this test. The screenshot mock emits
+// what a click on the page emits, so the panel's own interaction handler runs.
+vi.mock('@/components/browser/InteractiveScreenshot.vue', () => ({
+  default: {
+    emits: ['interact'],
+    template: `<button class="page-click" @click="$emit('interact', { action: 'click', params: {} })" />`
+  }
+}))
 vi.mock('@/components/vision/GUIAutomationControls.vue', () => ({ default: { template: '<div />' } }))
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
@@ -39,8 +49,13 @@ async function render() {
     await input.setValue(typed)
     await input.trigger('blur')
   }
+  const clickPage = async () => {
+    await wrapper.get('button.page-click').trigger('click')
+    await flushPromises()
+  }
   return {
     input,
+    clickPage,
     walkAwayFrom,
     reload: () => press(en.chat.visualBrowser.reload),
     back: () => press(en.chat.visualBrowser.back)
@@ -66,6 +81,14 @@ describe('VisualBrowserPanel address bar', () => {
     await walkAwayFrom('abc')
     await back()
     expect(input.element.value).toBe('https://page.example/')
+  })
+
+  it('shows where a click on the page went over an edit the user walked away from', async () => {
+    const { input, walkAwayFrom, reload, clickPage } = await render()
+    await reload() // the page is only clickable once there is a screenshot
+    await walkAwayFrom('abc')
+    await clickPage()
+    expect(input.element.value).toBe('https://clicked.example/')
   })
 
   it('leaves a focused field alone', async () => {
