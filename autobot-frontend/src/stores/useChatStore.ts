@@ -143,7 +143,7 @@ export const useChatStore = defineStore('chat', () => {
   )
 
   // Actions
-  function createNewSession(title?: string, sessionId?: string, originSurface?: string): string {
+  function createNewSession(title?: string, sessionId?: string, originSurface?: string, superseded = false): string {
     // MVA-164: Accept optional client-minted UUID; generate only if not provided
     const finalSessionId = sessionId || generateChatId()
     const newSession: ChatSession = {
@@ -156,11 +156,11 @@ export const useChatStore = defineStore('chat', () => {
     }
 
     // #23167: the page moved on while the backend created it. Remember it under the surface that asked and leave
-    // the open chat of the page now shown alone (the watcher would write it into the destination's slot).
-    if (originSurface !== undefined && originSurface !== currentSurfaceKey()) {
+    // the open chat alone. #23189: `superseded` (a later visit to this surface took over) lists it, never saves it.
+    if (superseded || (originSurface !== undefined && originSurface !== currentSurfaceKey())) {
       newSession.isActive = false
       sessions.value.unshift(newSession)
-      writeSurfaceSession(originSurface, finalSessionId)
+      if (originSurface !== undefined && !superseded) writeSurfaceSession(originSurface, finalSessionId)
       return finalSessionId
     }
 

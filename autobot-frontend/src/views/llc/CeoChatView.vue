@@ -27,6 +27,7 @@ import { useRoute } from 'vue-router'
 import ChatInterface from '@/components/chat/ChatInterface.vue'
 import { useChatStore } from '@/stores/useChatStore'
 import { useChatController } from '@/models/controllers'
+import { beginCompanyVisit } from '@/models/controllers/createdSession'
 import { companySessionKey, PERSONAL_SESSION_KEY, readSurfaceSession, readSurfaceSessionOrUnknown } from '@/stores/chatSurfaceSession'
 import type { ChatSession } from '@/stores/useChatStore'
 import { chatRepository } from '@/models/repositories'
@@ -76,6 +77,9 @@ async function enterScope(id: string) {
   if (!id) return
   const mine = ++generation
   const isCurrent = () => mine === generation
+  // A create is superseded only by a newer visit to ITS company (#23189), never by leaving: a one-way departure
+  // keeps the late chat as that company's saved one (#23167).
+  const isNewestVisit = beginCompanyVisit(id)
   chatStore.setActiveChatContext({ company_id: id })
   scoped = true
   try {
@@ -87,8 +91,9 @@ async function enterScope(id: string) {
     // #12685: stamp first-class tenancy scoping (company_id/session_kind) on the session, not just the display
     // title — the backend filters GET /api/chat/sessions on these fields so this company's CEO chat does not
     // leak into the operator's general chat list or another company's. The store keeps a late result with the
-    // surface that asked (createNewSession's origin surface), so no guard is needed after this await.
-    await controller.createNewSession(ceoTitle(id), { company_id: id, session_kind: 'agent' })
+    // surface that asked (createNewSession's origin surface); a later visit to this same company supersedes
+    // the create (#23189): it is then listed but neither opened nor saved. Leaving alone does not.
+    await controller.createNewSession(ceoTitle(id), { company_id: id, session_kind: 'agent' }, isNewestVisit)
   } catch (err) {
     logger.error('Failed to open company CEO session', err)
   }
