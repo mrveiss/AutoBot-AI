@@ -288,7 +288,8 @@ def _drop_call_only_fences(text: str, mark: str) -> str:
 
 def visible_answer(text: str) -> str:
     """The part of a no-tool-call reply a user can read: no markup, no reasoning block, no call (#23296)."""
-    spoken = _THINK_BLOCK_RE.sub("", TOOL_CALL_PATTERN.sub(TOOL_CALL_MARK, clean_reply_text(text)))
+    # Calls are marked before cleaning, which drops a failed one and with it the end of a block left open before it.
+    spoken = _THINK_BLOCK_RE.sub("", clean_reply_text(mark_tool_calls(text, TOOL_CALL_MARK)))
     # A block left open with no call after it stays: the answer may follow it, and storage keeps the text (#23296).
     return split_reasoning_blocks(_drop_empty_fences(spoken))[1].replace(TOOL_CALL_MARK, "").strip()
 

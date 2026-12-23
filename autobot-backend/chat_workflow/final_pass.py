@@ -46,9 +46,14 @@ def settle_final_reply(
     return kept, _without_tool_calls(llm_response or "")
 
 
-def _with_fallback(kept: List[Dict[str, Any]], reply: str, iteration: int) -> List[Dict[str, Any]]:
-    """*kept*, plus the one ``NO_ANSWER_FALLBACK`` when the pass holds no answer (#23296); this pass owns it."""
-    if reply and not lacks_answer(reply, iteration):
+def _with_fallback(
+    kept: List[Dict[str, Any]], reply: str, llm_response: str | None, iteration: int
+) -> List[Dict[str, Any]]:
+    """*kept*, plus the one ``NO_ANSWER_FALLBACK`` when the pass holds no answer (#23296); this pass owns it.
+
+    Decided on the raw *llm_response*: the call stripped from *reply* is what closes a block left open before it.
+    """
+    if reply and not lacks_answer(llm_response or "", iteration):
         return kept
     metadata = {"parse_fallback": True, "iteration": iteration}
     fallback = {"type": "response", "content": NO_ANSWER_FALLBACK, "metadata": metadata}
@@ -93,7 +98,7 @@ async def run_final_pass(state, config) -> dict:
     iteration = state.get("iteration_count", 0) + 1
     before, messages, llm_response, (step, started) = await _run_held(state, config, iteration)
     kept, reply = settle_final_reply(messages[before:], llm_response)
-    kept = _with_fallback(kept, reply, iteration)
+    kept = _with_fallback(kept, reply, llm_response, iteration)
     messages = [*messages[:before], *kept]
     for message in kept:
         if stream_cb and not is_stream_marker(message):  # #23204: the id marker is stored, never streamed

@@ -264,6 +264,8 @@ def test_a_fence_emptied_by_removing_its_call_is_no_answer():  # #23626 review
 
 THOUGHT_ONLY = "[THOUGHT] ask first[/THOUGHT]"
 BROKEN_CALL = '<TOOL_CALL name="web_search" params=\'{"query": \'>look it up'
+#: Matches the call grammar, but its params do not decode, so cleaning removes it.
+UNDECODABLE_CALL = '<TOOL_CALL name="web_search" params=\'{"query": }\'>search</TOOL_CALL>'
 
 
 def _manager_replying(text: str) -> ChatWorkflowManager:
@@ -327,7 +329,11 @@ async def test_legacy_loop_yields_one_fallback(text, spent):  # #23296
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("text", ["", THOUGHT_ONLY], ids=["empty", "thought-only"])
+@pytest.mark.parametrize(
+    "text",
+    ["", THOUGHT_ONLY, f"[THOUGHT] search once more\n{CALL}", f"[THOUGHT] search once more\n{UNDECODABLE_CALL}"],
+    ids=["empty", "thought-only", "open-thought-call", "open-thought-undecodable-call"],
+)
 async def test_final_pass_stores_and_streams_one_fallback(text):  # #23296
     streamed: list = []
     held = AsyncMock(return_value=(0, [], text, ("step", 0.0)))
