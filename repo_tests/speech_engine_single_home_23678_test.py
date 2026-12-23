@@ -101,15 +101,25 @@ def _speech_class_names(node: ast.AST, modules: set[str]) -> list[str]:
     return []
 
 
-def _pipeline_aliases(tree: ast.AST) -> set[str]:
-    """Every name *tree* imports transformers' ``pipeline`` as."""
-    return {
-        alias.asname
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "transformers"
-        for alias in node.names
-        if alias.name == "pipeline" and alias.asname
-    }
+def _is_pipeline_value(value: ast.AST | None, modules: set[str]) -> bool:
+    """``<transformers>.pipeline`` or ``LazyAttr("transformers", "pipeline")``."""
+    if isinstance(value, ast.Attribute):
+        return value.attr == "pipeline" and _root_name(value) in modules
+    if isinstance(value, ast.Call) and getattr(value.func, "id", "") == "LazyAttr":
+        return [getattr(arg, "value", None) for arg in value.args] == ["transformers", "pipeline"]
+    return False
+
+
+def _pipeline_aliases(tree: ast.AST, modules: set[str]) -> set[str]:
+    """Every name *tree* gives transformers' ``pipeline``, by import or by assignment."""
+    aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "transformers":
+            aliases.update(alias.asname for alias in node.names if alias.name == "pipeline" and alias.asname)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and _is_pipeline_value(node.value, modules):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            aliases.update(getattr(target, "attr", getattr(target, "id", "")) for target in targets)
+    return aliases - {""}
 
 
 def _builds_speech_pipeline(node: ast.AST, aliases: set[str]) -> bool:
@@ -124,7 +134,8 @@ def _builds_speech_pipeline(node: ast.AST, aliases: set[str]) -> bool:
 
 
 def _loads_engine(tree: ast.AST) -> bool:
-    modules, aliases = _transformers_names(tree), _pipeline_aliases(tree)
+    modules = _transformers_names(tree)
+    aliases = _pipeline_aliases(tree, modules)
     for node in ast.walk(tree):
         if _ENGINE_PACKAGES.intersection(_imported_roots(node)) or _builds_speech_pipeline(node, aliases):
             return True
@@ -192,6 +203,8 @@ def test_every_owner_still_loads_its_engine() -> None:
         "hf_pipeline('automatic-speech-recognition', model=m)",
         "transformers.pipeline('text-to-speech')",
         "from transformers import pipeline as p\np('text-to-speech', model=m)",
+        "asr = LazyAttr('transformers', 'pipeline')\nasr('automatic-speech-recognition', model=m)",
+        "import transformers as tf\nbuild = tf.pipeline\nbuild('text-to-speech', model=m)",
     ],
 )
 def test_the_detector_sees_each_way_of_loading_an_engine(source: str) -> None:

@@ -27,6 +27,9 @@ from voice_processing.types import SpeechQuality
 
 logger = get_logger(__name__)
 
+#: The language a voice command is heard in when the caller names none; the status probe asks about it (#23678).
+DEFAULT_COMMAND_LANGUAGE = "en"
+
 
 class SpeechRecognitionEngine:
     """Speech recognition and transcription engine"""
@@ -187,7 +190,9 @@ class SpeechRecognitionEngine:
             "silence_artifact_discarded": True,
         }
 
-    async def transcribe_audio(self, audio_input: AudioInput, language: str = "en") -> SpeechRecognitionResult:
+    async def transcribe_audio(
+        self, audio_input: AudioInput, language: str = DEFAULT_COMMAND_LANGUAGE
+    ) -> SpeechRecognitionResult:
         """Transcribe audio to text using speech recognition.
 
         Args:

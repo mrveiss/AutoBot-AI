@@ -382,7 +382,7 @@ class VoiceProcessingSystem:
     def get_system_status(self) -> Dict[str, Any]:
         """Get voice processing system status"""
         return {
-            "speech_recognition_available": self.speech_recognition.available_locally(),
+            "speech_recognition_available": self.speech_recognition.can_transcribe_commands(),
             "tts_available": self.tts_engine.available,
             "command_history_count": len(self.voice_command_history),
             "supported_commands": [cmd.value for cmd in VoiceCommand],

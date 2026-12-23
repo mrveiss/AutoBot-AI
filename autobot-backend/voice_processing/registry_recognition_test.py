@@ -12,6 +12,7 @@ import pytest
 
 from voice_processing.models import AudioInput
 from voice_processing.providers import ProviderTranscription, SpeechProviderRegistry, TranscriptSegment
+from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
 from voice_processing.registry_recognition import RegistryRecognitionEngine, write_wav
 from voice_processing.system import VoiceProcessingSystem
 from voice_processing.types import SpeechQuality
@@ -58,17 +59,38 @@ def test_without_the_speech_library_the_registry_text_is_still_filtered_and_repo
     assert engine.has_recognition and result.metadata["engine"] == "speech_provider_registry"
 
 
-@pytest.mark.parametrize("local_can_run", [True, False])
-def test_the_status_reports_what_the_local_providers_say_and_never_asks_an_external_one(local_can_run):
-    local = MagicMock(is_external=False)
-    local.is_available.return_value = local_can_run
-    cloud = MagicMock(is_external=True)
-    registry = SpeechProviderRegistry()
-    registry.register("en", cloud, priority=20)
-    registry.register("en", local, priority=5)
+def _status_with(registry) -> bool:
     with patch("voice_processing.system.MemoryManager"):
         system = VoiceProcessingSystem()
     with patch("voice_processing.providers.get_speech_provider_registry", return_value=registry):
-        status = system.get_system_status()
-    assert status["speech_recognition_available"] is local_can_run
+        return system.get_system_status()["speech_recognition_available"]
+
+
+def _local(can_run: bool):
+    return MagicMock(is_external=False, **{"is_available.return_value": can_run})
+
+
+@pytest.mark.parametrize("local_can_run", [True, False])
+def test_the_status_reports_what_the_local_providers_say_and_never_asks_an_external_one(local_can_run):
+    external = MagicMock(is_external=True)
+    registry = SpeechProviderRegistry()
+    registry.register("en", external, priority=20)
+    registry.register("en", _local(local_can_run), priority=5)
+    assert _status_with(registry) is local_can_run
+    external.is_available.assert_not_called()
+
+
+def test_a_local_provider_of_another_language_does_not_count():
+    registry = SpeechProviderRegistry()
+    registry.register("lv", _local(True))
+    assert _status_with(registry) is False
+
+
+@pytest.mark.parametrize("selected, expected", [("deepgram", True), ("assemblyai", False), (None, False)])
+def test_only_the_selected_cloud_provider_counts_and_it_is_not_asked(monkeypatch, selected, expected):
+    monkeypatch.setattr("voice_processing.providers.selection.get_active_asr_provider_id", lambda: selected)
+    cloud = MagicMock(spec=DeepgramProvider, is_external=True)
+    registry = SpeechProviderRegistry()
+    registry.register("en", cloud)
+    assert _status_with(registry) is expected
     cloud.is_available.assert_not_called()

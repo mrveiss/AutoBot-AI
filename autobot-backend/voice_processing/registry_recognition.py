@@ -17,7 +17,7 @@ from typing import Any, Dict
 import numpy as np
 
 from voice_processing.models import AudioInput
-from voice_processing.speech_recognition import SpeechRecognitionEngine
+from voice_processing.speech_recognition import DEFAULT_COMMAND_LANGUAGE, SpeechRecognitionEngine
 
 
 def write_wav(audio_input: AudioInput, path: str) -> None:
@@ -51,23 +51,25 @@ class RegistryRecognitionEngine(SpeechRecognitionEngine):
         """Always (not the placeholder): the registry does not depend on this engine's own recognizer."""
         return True
 
-    def available_locally(self) -> bool:
-        """Whether a registered local provider says it can run.
+    def can_transcribe_commands(self) -> bool:
+        """Whether a provider of the command language can run: a local one that says so, or the selected cloud one.
 
-        External providers are never asked: a cloud one reads the vault, which blocks, and this is called on
-        the event loop. Providers are registered at startup, so before that the answer is False.
+        Called on the event loop, so no external provider is asked: ``is_available`` reads the vault there. A
+        cloud provider is registered only when it was configured at startup, so the selected one is taken as
+        usable. The answer covers what is registered: startup registers the providers, and this never does.
         """
         # Imported here for the same cycle as in _perform_speech_recognition.
         from voice_processing.providers import get_speech_provider_registry
+        from voice_processing.providers.selection import _PROVIDER_MAP, get_active_asr_provider_id
 
-        registry = get_speech_provider_registry()
-        local = {
-            id(provider): provider
-            for language in registry.languages()
-            for provider in registry.get_all_providers(language)
-            if not provider.is_external
-        }
-        return any(provider.is_available() for provider in local.values())
+        selected = _PROVIDER_MAP.get(get_active_asr_provider_id())
+        for provider in get_speech_provider_registry().get_all_providers(DEFAULT_COMMAND_LANGUAGE):
+            if not provider.is_external:
+                if provider.is_available():
+                    return True
+            elif selected is not None and isinstance(provider, selected):
+                return True
+        return False
 
     async def _perform_speech_recognition(self, audio_input: AudioInput, language: str = "en") -> Dict[str, Any]:
         """The registry's answer for *language*; raises when no provider can run."""
