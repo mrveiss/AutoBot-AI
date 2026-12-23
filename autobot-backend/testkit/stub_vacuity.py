@@ -40,6 +40,7 @@ Table = dict[str, dict[str, Any]]
 
 _PATCH_LAST = frozenset({"patch", "setattr", "delattr", "setitem"})
 _PATCH_SUFFIXES = ("patch.object", "patch.multiple", "patch.dict")
+_TARGET_KEYWORDS = frozenset({"target", "name", "in_dict", "dic"})
 _MUTATORS = frozenset({"append", "add", "extend", "update", "put", "put_nowait", "insert", "appendleft", "setdefault"})
 _FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _SELF_NAMES = frozenset({"self", "cls"})
@@ -148,9 +149,22 @@ def _is_patch_call(call: ast.Call) -> bool:
     return name.rsplit(".", 1)[-1] in _PATCH_LAST or name.endswith(_PATCH_SUFFIXES)
 
 
+def _patch_targets(call: ast.Call) -> list[ast.AST]:
+    """The arguments naming what is replaced; a replacement VALUE that merely reads a mock exempts nothing."""
+    targets = [k.value for k in call.keywords if k.arg in _TARGET_KEYWORDS]
+    targets += call.args[:1]
+    if len(call.args) > 1:
+        first, second = call.args[0], call.args[1]
+        if isinstance(second, ast.Dict):  # ``patch.dict("sys.modules", {name: fake})``: the keys are the targets
+            targets += [k for k in second.keys if k is not None]
+        elif not (isinstance(first, ast.Constant) and isinstance(first.value, str)):  # ``(obj, "attr", value)``
+            targets.append(second)
+    return targets
+
+
 def _patched_keys(call: ast.Call, info: _FileInfo, keys: set[Key]) -> set[Key]:
     out: set[Key] = set()
-    for arg in [*call.args, *(kw.value for kw in call.keywords)]:
+    for arg in _patch_targets(call):
         out |= info.keys(dotted(arg))
         for sub in ast.walk(arg):
             if isinstance(sub, ast.Constant) and isinstance(sub.value, str):

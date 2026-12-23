@@ -169,6 +169,18 @@ def test_fire_reading_a_mocks_return_value_is_not_configuring_it(fake_table) -> 
     assert _hits(head + "    Registry.configure_mock(x=1)\n    assert Registry().x\n", fake_table) == []
 
 
+def test_fire_a_mock_read_as_a_replacement_value_is_still_flagged(fake_table) -> None:
+    head = "from stubpkg.reg import Registry\n\ndef test_x(monkeypatch, other):\n"
+    tail = "\n    assert Registry().ok\n"
+    for call in (
+        "monkeypatch.setattr(other, 'value', Registry.return_value)",
+        "monkeypatch.setattr('other.value', Registry.return_value)",
+    ):
+        assert [h[1:] for h in _hits(head + "    " + call + tail, fake_table)] == [("stubpkg.reg", "Registry")], call
+    swapped = head + "    with patch.dict('sys.modules', {'stubpkg.reg': other}):\n        pass" + tail
+    assert _hits(swapped, fake_table) == []
+
+
 def test_fire_stub_present_only_under_a_directory_conftest(fake_table, monkeypatch, tmp_path: Path) -> None:
     """The root table is empty here: only the file's own scope knows the stand-in."""
     path = tmp_path / "scoped_test.py"
