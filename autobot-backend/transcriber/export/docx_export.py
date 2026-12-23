@@ -28,9 +28,12 @@ def build_docx(
     include_timestamps: bool,
     include_notes: bool,
     include_speaker_names: bool,
+    summary: str | None = None,
 ) -> bytes:
     doc = Document()
     doc.add_heading(title, level=1)
+    for line in (summary or "").splitlines():
+        doc.add_paragraph(line)
     speaker_index: dict[str, int] = {}
     for seg in segments:
         speaker = seg.get("speaker_name", "Unknown")

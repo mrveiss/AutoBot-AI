@@ -6075,6 +6075,24 @@
       "offer": "{speaker} podría ser {name}.",
       "shared": "La misma persona también se sugiere para {speakers}.",
       "confirm": "Confirmar"
+    },
+    "ai": {
+      "title": "Análisis con IA",
+      "close": "Cerrar",
+      "summarize": "Resumir",
+      "keyFacts": "Datos clave",
+      "protocol": "Acta",
+      "language": "Idioma del resultado",
+      "meetingLanguage": "Idioma de la reunión",
+      "question": "Pregunta propia",
+      "ask": "Preguntar",
+      "empty": "Elija una acción para analizar la transcripción.",
+      "progress": "Parte {done} de {total}",
+      "missing": "Sin cubrir: {ranges}",
+      "outdated": "La transcripción cambió después de este resultado.",
+      "exportDocx": "Exportar a Word",
+      "exportPdf": "Exportar a PDF",
+      "exportWithTranscript": "Word con la transcripción"
     }
   },
   "systemStatus": {

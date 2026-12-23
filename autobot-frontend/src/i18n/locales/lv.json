@@ -4895,6 +4895,24 @@
       "offer": "{speaker} varētu būt {name}.",
       "shared": "Šī pati persona piedāvāta arī: {speakers}.",
       "confirm": "Apstiprināt"
+    },
+    "ai": {
+      "title": "MI analīze",
+      "close": "Aizvērt",
+      "summarize": "Kopsavilkums",
+      "keyFacts": "Galvenie fakti",
+      "protocol": "Protokols",
+      "language": "Rezultāta valoda",
+      "meetingLanguage": "Sapulces valoda",
+      "question": "Savs jautājums",
+      "ask": "Jautāt",
+      "empty": "Izvēlieties darbību, lai analizētu atšifrējumu.",
+      "progress": "Daļa {done} no {total}",
+      "missing": "Nav iekļauts: {ranges}",
+      "outdated": "Atšifrējums ir mainīts pēc šī rezultāta izveides.",
+      "exportDocx": "Eksportēt Word formātā",
+      "exportPdf": "Eksportēt PDF formātā",
+      "exportWithTranscript": "Word ar atšifrējumu"
     }
   },
   "systemStatus": {

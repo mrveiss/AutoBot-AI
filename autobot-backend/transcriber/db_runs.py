@@ -9,6 +9,8 @@ finished, so a failed run changes nothing a user can see and no earlier transcri
 Every state change is one conditional UPDATE, so two requests or two workers cannot both win.
 """
 
+import json
+
 import aiosqlite
 
 CURRENT_VERSION = "(SELECT transcript_version FROM recordings WHERE id=?)"
@@ -144,3 +146,26 @@ class RunStore:
             cur = await self._db().execute(sql, (recording_id, recording_id))
             counts[name] = (await cur.fetchone())[0]
         return counts
+
+
+class AnalysisStore:
+    """Mixin of :class:`transcriber.database.Database`."""
+
+    def _db(self) -> aiosqlite.Connection:
+        raise NotImplementedError
+
+    async def save_analysis(
+        self, recording_id: int, action: str, language: str | None, content: str, missing: list, fingerprint: str
+    ) -> None:
+        await self._db().execute(
+            """INSERT OR REPLACE INTO transcript_analyses
+               (recording_id, action, language, content, missing, fingerprint) VALUES (?,?,?,?,?,?)""",
+            (recording_id, action, language, content, json.dumps(missing), fingerprint),
+        )
+        await self._db().commit()
+
+    async def list_analyses(self, recording_id: int) -> list[dict]:
+        cur = await self._db().execute(
+            "SELECT * FROM transcript_analyses WHERE recording_id=? ORDER BY action", (recording_id,)
+        )
+        return [{**dict(r), "missing": json.loads(r["missing"] or "[]")} for r in await cur.fetchall()]

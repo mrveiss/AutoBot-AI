@@ -6065,6 +6065,24 @@
       "offer": "{speaker} könnte {name} sein.",
       "shared": "Dieselbe Person wird auch für {speakers} vorgeschlagen.",
       "confirm": "Bestätigen"
+    },
+    "ai": {
+      "title": "KI-Analyse",
+      "close": "Schließen",
+      "summarize": "Zusammenfassen",
+      "keyFacts": "Kernfakten",
+      "protocol": "Protokoll",
+      "language": "Sprache des Ergebnisses",
+      "meetingLanguage": "Sprache der Besprechung",
+      "question": "Eigene Frage",
+      "ask": "Fragen",
+      "empty": "Wählen Sie oben eine Aktion, um das Transkript zu analysieren.",
+      "progress": "Teil {done} von {total}",
+      "missing": "Nicht erfasst: {ranges}",
+      "outdated": "Das Transkript wurde seit diesem Ergebnis geändert.",
+      "exportDocx": "Als Word exportieren",
+      "exportPdf": "Als PDF exportieren",
+      "exportWithTranscript": "Word mit Transkript"
     }
   },
   "systemStatus": {

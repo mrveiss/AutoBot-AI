@@ -12,7 +12,7 @@ import aiosqlite
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.sqlite_connection import apply_sqlite_pragmas_async
 from transcriber.db_people import PeopleStore
-from transcriber.db_runs import RunStore
+from transcriber.db_runs import AnalysisStore, RunStore
 from transcriber.db_schema import MIGRATIONS
 from transcriber.db_segments import SegmentStore
 from transcriber.db_speakers import SpeakerStore
@@ -36,7 +36,7 @@ _RECORDING_ROWS = (
 )
 
 
-class Database(RunStore, PeopleStore, SpeakerStore, SegmentStore):
+class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore):
     def __init__(self, path: str) -> None:
         self._path = path
         self._conn: aiosqlite.Connection | None = None

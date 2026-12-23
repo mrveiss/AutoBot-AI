@@ -15,6 +15,8 @@ export type AiAnalysisAction = 'summarize' | 'key_facts' | 'protocol' | 'custom'
 export interface AskOptions {
   action: AiAnalysisAction
   customQuestion?: string
+  /** ISO 639 code; the meeting's main language when omitted. */
+  language?: string
 }
 
 /**
@@ -30,9 +32,13 @@ export function useAiAnalysis(recordingId: MaybeRefOrGetter<number>) {
   const streaming = ref(false)
   const content = ref('')
   const activeAction = ref<AiAnalysisAction | ''>('')
+  const progress = ref<{ done: number; total: number } | null>(null)
+  const missing = ref<[number, number][]>([])
 
   async function ask(options: AskOptions) {
-    const { action, customQuestion } = options
+    const { action, customQuestion, language } = options
+    progress.value = null
+    missing.value = []
     activeAction.value = action
     streaming.value = true
     content.value = ''
@@ -45,7 +51,8 @@ export function useAiAnalysis(recordingId: MaybeRefOrGetter<number>) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action,
-          custom_question: action === 'custom' ? customQuestion : null
+          custom_question: action === 'custom' ? customQuestion : null,
+          ...(language ? { language } : {})
         }),
       })
 
@@ -61,6 +68,8 @@ export function useAiAnalysis(recordingId: MaybeRefOrGetter<number>) {
         if (data === '[DONE]') return false
         try {
           const parsed = JSON.parse(data)
+          if (parsed.progress) progress.value = parsed.progress
+          if (parsed.missing) missing.value = parsed.missing
           if (parsed.content) {
             content.value += parsed.content
           }
@@ -84,6 +93,8 @@ export function useAiAnalysis(recordingId: MaybeRefOrGetter<number>) {
     streaming,
     content,
     activeAction,
+    progress,
+    missing,
     ask,
   }
 }

@@ -2076,6 +2076,24 @@
       "offer": "ייתכן ש-{speaker} הוא {name}.",
       "shared": "אותו אדם מוצע גם עבור {speakers}.",
       "confirm": "אישור"
+    },
+    "ai": {
+      "title": "ניתוח בינה מלאכותית",
+      "close": "סגירה",
+      "summarize": "סיכום",
+      "keyFacts": "עובדות עיקריות",
+      "protocol": "פרוטוקול",
+      "language": "שפת התוצאה",
+      "meetingLanguage": "שפת הפגישה",
+      "question": "שאלה חופשית",
+      "ask": "שאל",
+      "empty": "בחרו פעולה לניתוח התמלול.",
+      "progress": "חלק {done} מתוך {total}",
+      "missing": "לא נכלל: {ranges}",
+      "outdated": "התמלול השתנה מאז שנכתבה התוצאה.",
+      "exportDocx": "ייצוא ל-Word",
+      "exportPdf": "ייצוא ל-PDF",
+      "exportWithTranscript": "Word עם התמלול"
     }
   },
   "systemStatus": {

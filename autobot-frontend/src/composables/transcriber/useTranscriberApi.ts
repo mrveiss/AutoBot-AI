@@ -101,6 +101,16 @@ export interface SpeakerSuggestion {
   turns: { segment_id: number; start_time: number; text: string; next_segment_id: number; next_start_time: number }[]
 }
 
+export interface StoredAnalysis {
+  action: 'summarize' | 'key_facts' | 'protocol'
+  language: string | null
+  content: string
+  /** Time ranges, in seconds, that the analysis could not read. */
+  missing: [number, number][]
+  outdated: boolean
+  created_at: string
+}
+
 export interface Word {
   word: string
   start: number
@@ -243,6 +253,7 @@ export function useTranscriberApi() {
       }),
 
     // AI
+    getAnalyses: (recordingId: number) => api.get<StoredAnalysis[]>(`${base}/recordings/${recordingId}/ai/results`),
     // The route is POST (AiAskRequest body), so EventSource (GET-only) cannot call it.
     // Returns the raw streaming Response; fetchWithAuth carries no request timeout so the
     // long-lived stream is not aborted. The live SSE parser is useAiAnalysis.

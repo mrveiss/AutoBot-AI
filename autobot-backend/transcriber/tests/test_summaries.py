@@ -1,0 +1,142 @@
+# Copyright 2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# autobot-backend/transcriber/tests/test_summaries.py
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Long transcripts are analysed whole, and the result is stored, dated and exported (#23676)."""
+
+import io
+import json
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+import pytest_asyncio
+from docx import Document
+from fastapi import HTTPException
+
+from transcriber.ai.context import main_language
+from transcriber.database import Database
+from transcriber.models import AiAskRequest, TranscriberExportRequest
+from transcriber.routes import ai
+from transcriber.routes.export import export_recording
+
+_DECISION = "we decided to replace the pump"
+
+
+@pytest_asyncio.fixture
+async def db(tmp_path):
+    store = Database(str(tmp_path / "t.db"))
+    await store.connect()
+    yield store
+    await store.close()
+
+
+async def _recording(db, lines: int = 120) -> int:
+    pid = await db.create_project("P", "", "u1")
+    rid = await db.create_recording(pid, "a.wav", "/tmp/a.wav", "u1")
+    speaker = await db.create_speaker(rid, "A", "Speaker A", "lv")
+    for index in range(lines):
+        text = _DECISION if index == lines - 1 else f"point {index} " + "x" * 40
+        await db.create_segment(rid, speaker, float(index), index + 0.5, text)
+    return rid
+
+
+def _model(monkeypatch, fail_on: str | None = None) -> list[tuple[str, str]]:
+    calls: list[tuple[str, str]] = []
+
+    async def stream(messages, **_kwargs):
+        system, user = messages[0]["content"], messages[1]["content"]
+        calls.append((system, user))
+        if fail_on and fail_on in user and "one part of a longer one" in system:
+            raise RuntimeError("model unavailable")
+        yield "decision: pump" if _DECISION in user else "nothing decided"
+
+    monkeypatch.setattr(ai, "get_llm_service", lambda: MagicMock(stream=stream))
+    monkeypatch.setenv("AUTOBOT_TRANSCRIPT_PART_CHARS", "2000")
+    return calls
+
+
+def _as(user: str):
+    return SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id=user, is_admin=False)))
+
+
+async def _ask(db, rid: int, language: str | None = None) -> list[dict]:
+    response = await ai.ai_ask(rid, AiAskRequest(action="summarize", language=language), _as("u1"), db)
+    body = "".join([chunk async for chunk in response.body_iterator])
+    lines = [line[6:] for line in body.splitlines() if line.startswith("data: ")]
+    return [json.loads(line) for line in lines if line != "[DONE]"]
+
+
+@pytest.mark.asyncio
+async def test_every_part_of_a_long_transcript_reaches_the_model(db, monkeypatch):
+    calls = _model(monkeypatch)
+    rid = await _recording(db)
+
+    await _ask(db, rid)
+
+    parts = [user for system, user in calls if "one part of a longer one" in system]
+    assert len(parts) > 2
+    sent = "\n".join(parts)
+    assert all(f"point {index} " in sent for index in range(119))
+    assert _DECISION in parts[-1]
+    assert "decision: pump" in (await db.list_analyses(rid))[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_part_names_the_missing_time_range(db, monkeypatch):
+    _model(monkeypatch, fail_on="point 0 ")
+    rid = await _recording(db)
+
+    events = await _ask(db, rid)
+
+    missing = next(e["missing"] for e in events if "missing" in e)
+    assert len(missing) == 1 and missing[0][0] == 0.0 and missing[0][1] > 0
+    assert (await db.list_analyses(rid))[0]["missing"] == missing
+
+
+@pytest.mark.asyncio
+async def test_the_answer_is_in_the_meetings_language_unless_another_is_chosen(db, monkeypatch):
+    calls = _model(monkeypatch)
+    rid = await _recording(db, lines=2)
+
+    await _ask(db, rid)
+    await _ask(db, rid, language="de")
+
+    assert "code 'lv'" in calls[0][0] and "code 'de'" in calls[1][0]
+    assert "[Name, HH:MM:SS]" in calls[0][0]
+    assert main_language([]) is None
+
+
+@pytest.mark.asyncio
+async def test_a_stored_result_is_marked_outdated_after_an_edit(db, monkeypatch):
+    _model(monkeypatch)
+    rid = await _recording(db, lines=2)
+    await _ask(db, rid)
+    assert (await ai.ai_results(rid, _as("u1"), db))[0]["outdated"] is False
+
+    segment = (await db.list_segments(rid))[0]
+    await db.update_segment_text(segment["id"], "corrected")
+
+    assert (await ai.ai_results(rid, _as("u1"), db))[0]["outdated"] is True
+    with pytest.raises(HTTPException) as refused:
+        await ai.ai_results(rid, _as("u2"), db)
+    assert refused.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_stored_summary_is_exported_on_its_own_or_with_the_transcript(db, monkeypatch):
+    _model(monkeypatch)
+    rid = await _recording(db, lines=2)
+    await _ask(db, rid)
+
+    async def text(**options) -> str:
+        body = TranscriberExportRequest(format="docx", summary="summarize", **options)
+        response = await export_recording(rid, body, _as("u1"), db)
+        return "\n".join(p.text for p in Document(io.BytesIO(response.body)).paragraphs)
+
+    alone = await text(include_transcript=False)
+    together = await text()
+
+    assert "decision: pump" in alone and _DECISION not in alone
+    assert "decision: pump" in together and _DECISION in together

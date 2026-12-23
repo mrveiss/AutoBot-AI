@@ -5567,6 +5567,24 @@
       "offer": "{speaker} est peut-être {name}.",
       "shared": "La même personne est aussi proposée pour {speakers}.",
       "confirm": "Confirmer"
+    },
+    "ai": {
+      "title": "Analyse IA",
+      "close": "Fermer",
+      "summarize": "Résumer",
+      "keyFacts": "Faits clés",
+      "protocol": "Compte rendu",
+      "language": "Langue du résultat",
+      "meetingLanguage": "Langue de la réunion",
+      "question": "Question libre",
+      "ask": "Demander",
+      "empty": "Choisissez une action pour analyser la transcription.",
+      "progress": "Partie {done} sur {total}",
+      "missing": "Non couvert : {ranges}",
+      "outdated": "La transcription a changé depuis ce résultat.",
+      "exportDocx": "Exporter en Word",
+      "exportPdf": "Exporter en PDF",
+      "exportWithTranscript": "Word avec la transcription"
     }
   },
   "systemStatus": {

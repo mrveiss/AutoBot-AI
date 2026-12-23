@@ -7444,6 +7444,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/transcriber/recordings/{recording_id}/ai/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ai_results_api_transcriber_recordings__recording_id__ai_results_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/transcriber/segments/{segment_id}/speaker": {
         parameters: {
             query?: never;
@@ -40059,6 +40075,8 @@ export interface components {
             action: "summarize" | "key_facts" | "protocol" | "custom";
             /** Custom Question */
             custom_question?: string | null;
+            /** Language */
+            language?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -78316,6 +78334,13 @@ export interface components {
              * @default true
              */
             include_speaker_names: boolean;
+            /** Summary */
+            summary?: ("summarize" | "key_facts" | "protocol") | null;
+            /**
+             * Include Transcript
+             * @default true
+             */
+            include_transcript: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -96970,6 +96995,35 @@ export interface operations {
                 "application/json": components["schemas"]["AiAskRequest"];
             };
         };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ai_results_api_transcriber_recordings__recording_id__ai_results_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             200: {
                 headers: {

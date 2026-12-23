@@ -2076,6 +2076,24 @@
       "offer": "{speaker} شاید {name} ہو۔",
       "shared": "یہی شخص {speakers} کے لیے بھی تجویز ہے۔",
       "confirm": "تصدیق کریں"
+    },
+    "ai": {
+      "title": "اے آئی تجزیہ",
+      "close": "بند کریں",
+      "summarize": "خلاصہ",
+      "keyFacts": "اہم نکات",
+      "protocol": "کارروائی",
+      "language": "نتیجے کی زبان",
+      "meetingLanguage": "میٹنگ کی زبان",
+      "question": "اپنا سوال",
+      "ask": "پوچھیں",
+      "empty": "ٹرانسکرپٹ کے تجزیے کے لیے اوپر کوئی عمل منتخب کریں۔",
+      "progress": "حصہ {done} از {total}",
+      "missing": "شامل نہیں: {ranges}",
+      "outdated": "یہ نتیجہ لکھے جانے کے بعد ٹرانسکرپٹ بدل گیا ہے۔",
+      "exportDocx": "Word میں برآمد",
+      "exportPdf": "PDF میں برآمد",
+      "exportWithTranscript": "Word مع ٹرانسکرپٹ"
     }
   },
   "systemStatus": {

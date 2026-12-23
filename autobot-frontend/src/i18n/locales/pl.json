@@ -4878,6 +4878,24 @@
       "offer": "{speaker} to być może {name}.",
       "shared": "Ta sama osoba jest proponowana także dla: {speakers}.",
       "confirm": "Potwierdź"
+    },
+    "ai": {
+      "title": "Analiza AI",
+      "close": "Zamknij",
+      "summarize": "Streść",
+      "keyFacts": "Kluczowe fakty",
+      "protocol": "Protokół",
+      "language": "Język wyniku",
+      "meetingLanguage": "Język spotkania",
+      "question": "Własne pytanie",
+      "ask": "Zapytaj",
+      "empty": "Wybierz działanie, aby przeanalizować transkrypcję.",
+      "progress": "Część {done} z {total}",
+      "missing": "Nie uwzględniono: {ranges}",
+      "outdated": "Transkrypcja zmieniła się od czasu tego wyniku.",
+      "exportDocx": "Eksportuj do Word",
+      "exportPdf": "Eksportuj do PDF",
+      "exportWithTranscript": "Word z transkrypcją"
     }
   },
   "systemStatus": {

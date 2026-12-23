@@ -2829,6 +2829,24 @@
       "offer": "قد يكون {speaker} هو {name}.",
       "shared": "اقتُرح الشخص نفسه أيضًا لـ {speakers}.",
       "confirm": "تأكيد"
+    },
+    "ai": {
+      "title": "تحليل بالذكاء الاصطناعي",
+      "close": "إغلاق",
+      "summarize": "تلخيص",
+      "keyFacts": "الحقائق الأساسية",
+      "protocol": "محضر الاجتماع",
+      "language": "لغة النتيجة",
+      "meetingLanguage": "لغة الاجتماع",
+      "question": "سؤال مخصص",
+      "ask": "اسأل",
+      "empty": "اختر إجراءً لتحليل النص.",
+      "progress": "الجزء {done} من {total}",
+      "missing": "لم تتم تغطية: {ranges}",
+      "outdated": "تغيّر النص بعد كتابة هذه النتيجة.",
+      "exportDocx": "تصدير Word",
+      "exportPdf": "تصدير PDF",
+      "exportWithTranscript": "تصدير Word مع النص"
     }
   },
   "systemStatus": {

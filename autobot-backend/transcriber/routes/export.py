@@ -28,6 +28,18 @@ _MIME = {
 _EXT = {"docx": "docx", "pdf": "pdf", "srt": "srt", "vtt": "vtt"}
 
 
+async def _stored_summary(db: Database, recording_id: int, body: TranscriberExportRequest) -> str | None:
+    """The stored analysis the export asked for; subtitle formats carry the transcript only."""
+    if body.format in ("srt", "vtt") and (body.summary or not body.include_transcript):
+        raise HTTPException(400, "A summary can be exported as DOCX or PDF")
+    if not body.summary:
+        return None
+    for row in await db.list_analyses(recording_id):
+        if row["action"] == body.summary:
+            return row["content"]
+    raise HTTPException(404, "No stored summary for this recording")
+
+
 @router.post("/recordings/{recording_id}/export")
 async def export_recording(
     recording_id: int,
@@ -38,9 +50,10 @@ async def export_recording(
     rec = await db.get_recording(recording_id)
     if not rec or not caller_can_access(rec, request):
         raise HTTPException(404, "Recording not found")
-    segments = await build_segment_list(recording_id, db)
-    title = rec["filename"]
     fmt = body.format
+    summary = await _stored_summary(db, recording_id, body)
+    segments = await build_segment_list(recording_id, db) if body.include_transcript else []
+    title = rec["filename"]
 
     if fmt == "srt":
         from transcriber.export.srt_export import segments_to_srt
@@ -59,6 +72,7 @@ async def export_recording(
             include_timestamps=body.include_timestamps,
             include_notes=body.include_notes,
             include_speaker_names=body.include_speaker_names,
+            summary=summary,
         )
     elif fmt == "pdf":
         from transcriber.export.pdf_export import build_pdf
@@ -69,6 +83,7 @@ async def export_recording(
             include_timestamps=body.include_timestamps,
             include_notes=body.include_notes,
             include_speaker_names=body.include_speaker_names,
+            summary=summary,
         )
     else:
         raise HTTPException(400, f"Unknown format: {fmt}")

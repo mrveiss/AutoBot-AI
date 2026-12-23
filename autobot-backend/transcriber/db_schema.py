@@ -150,3 +150,20 @@ ALTER TABLE speakers ADD COLUMN project_speaker_id INTEGER REFERENCES project_sp
     )
 )
 MIGRATIONS.append((8, "ALTER TABLE recordings ADD COLUMN has_video INTEGER NOT NULL DEFAULT 0;"))
+MIGRATIONS.append(
+    (
+        9,
+        """
+CREATE TABLE IF NOT EXISTS transcript_analyses (
+    recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    action TEXT NOT NULL,
+    language TEXT,
+    content TEXT NOT NULL,
+    missing TEXT,
+    fingerprint TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (recording_id, action)
+);
+""",
+    )
+)

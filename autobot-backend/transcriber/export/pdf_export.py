@@ -22,6 +22,7 @@ def build_pdf(
     include_timestamps: bool,
     include_notes: bool,
     include_speaker_names: bool,
+    summary: str | None = None,
 ) -> bytes:
     from weasyprint import HTML
 
@@ -48,16 +49,19 @@ def build_pdf(
             notes_html = f'<ul class="notes">{items}</ul>'
         rows.append(f'<p>{spk}{ts}{html_lib.escape(seg["text"])}{notes_html}</p>')
 
+    summary_html = f'<div class="summary">{html_lib.escape(summary)}</div>' if summary else ""
     html = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8">
 <style>
   body {{font-family: sans-serif; font-size: 11pt; margin: 2cm;}}
   h1 {{font-size: 16pt;}}
   .speaker {{font-weight: bold;}}
+  .summary {{white-space: pre-wrap; margin-bottom: 1.5em;}}
   .ts {{font-style: italic; color: #666; font-size: 9pt;}}
   .notes {{color: #555; font-size: 9pt; margin: 2px 0 6px 1em;}}
 </style></head>
 <body><h1>{html_lib.escape(title)}</h1>
+{summary_html}
 {"".join(rows)}
 </body></html>"""
     return HTML(string=html).write_pdf()

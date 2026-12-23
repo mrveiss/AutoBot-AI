@@ -11452,6 +11452,24 @@
       "offer": "{speaker} may be {name}.",
       "shared": "The same person is also offered for {speakers}.",
       "confirm": "Confirm"
+    },
+    "ai": {
+      "title": "AI analysis",
+      "close": "Close",
+      "summarize": "Summarize",
+      "keyFacts": "Key facts",
+      "protocol": "Minutes",
+      "language": "Result language",
+      "meetingLanguage": "Meeting language",
+      "question": "Custom question",
+      "ask": "Ask",
+      "empty": "Choose an action above to analyze the transcript.",
+      "progress": "Part {done} of {total}",
+      "missing": "Not covered: {ranges}",
+      "outdated": "The transcript changed since this was written.",
+      "exportDocx": "Export as Word",
+      "exportPdf": "Export as PDF",
+      "exportWithTranscript": "Word with transcript"
     }
   },
   "systemStatus": {

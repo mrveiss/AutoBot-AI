@@ -287,3 +287,17 @@ register_env_var(
         range=(1, 100),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIPT_PART_CHARS",
+        type=int,
+        default=30000,
+        description=(
+            "Characters of transcript sent to the model in one call. A longer transcript is analysed in parts "
+            "of this size and the results are then combined (#23676)."
+        ),
+        component="voice",
+        range=(2000, 1_000_000),
+    )
+)

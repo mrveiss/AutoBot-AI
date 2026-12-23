@@ -3,6 +3,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
+import AiAnalysisPanel from '@/components/transcriber/AiAnalysisPanel.vue'
 import WaveformPlayer from '@/components/transcriber/WaveformPlayer.vue'
 import VideoPlayer from '@/components/transcriber/VideoPlayer.vue'
 import SegmentTable from '@/components/transcriber/SegmentTable.vue'
@@ -42,6 +43,7 @@ const player = ref<InstanceType<typeof WaveformPlayer> | InstanceType<typeof Vid
 const { query, speakerId: speakerFilter, filtered } = useSegmentFilter(segments)
 const segmentOrder = computed(() => segments.value.map((s) => s.id))
 const correctionError = ref(false)
+const showAi = ref(false)
 
 // Re-read the transcript in place: a full load would remount the player.
 async function refresh() {
@@ -156,6 +158,18 @@ onMounted(load)
         :recording-id="recordingId"
         :speakers="speakers"
         @changed="refresh"
+        @seek="onSegmentSeek"
+      />
+      <button v-if="segments.length && !showAi" type="button" class="btn btn-sm" @click="showAi = true">
+        {{ t('transcriber.ai.title') }}
+      </button>
+      <AiAnalysisPanel
+        v-if="showAi"
+        :recording-id="recordingId"
+        :filename="recording?.filename ?? ''"
+        :segments="segments"
+        :open="showAi"
+        @close="showAi = false"
         @seek="onSegmentSeek"
       />
       <div v-if="segments.length" class="transcript-filters">

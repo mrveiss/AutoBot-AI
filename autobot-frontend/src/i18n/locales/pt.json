@@ -5268,6 +5268,24 @@
       "offer": "{speaker} pode ser {name}.",
       "shared": "A mesma pessoa também é sugerida para {speakers}.",
       "confirm": "Confirmar"
+    },
+    "ai": {
+      "title": "Análise com IA",
+      "close": "Fechar",
+      "summarize": "Resumir",
+      "keyFacts": "Factos principais",
+      "protocol": "Ata",
+      "language": "Idioma do resultado",
+      "meetingLanguage": "Idioma da reunião",
+      "question": "Pergunta própria",
+      "ask": "Perguntar",
+      "empty": "Escolha uma ação para analisar a transcrição.",
+      "progress": "Parte {done} de {total}",
+      "missing": "Não abrangido: {ranges}",
+      "outdated": "A transcrição mudou desde este resultado.",
+      "exportDocx": "Exportar para Word",
+      "exportPdf": "Exportar para PDF",
+      "exportWithTranscript": "Word com a transcrição"
     }
   },
   "systemStatus": {

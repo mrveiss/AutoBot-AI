@@ -208,11 +208,16 @@ class TranscriberExportRequest(BaseModel):
     include_timestamps: bool = True
     include_notes: bool = True
     include_speaker_names: bool = True
+    #: A stored analysis to put into a DOCX or PDF, with the transcript or on its own (#23676).
+    summary: Literal["summarize", "key_facts", "protocol"] | None = None
+    include_transcript: bool = True
 
 
 class AiAskRequest(BaseModel):
     action: Literal["summarize", "key_facts", "protocol", "custom"]
     custom_question: str | None = None
+    #: Answer language; the meeting's main language when not given.
+    language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}$")
 
 
 class KbPushRequest(BaseModel):

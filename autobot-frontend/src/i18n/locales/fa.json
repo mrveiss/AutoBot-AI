@@ -2077,6 +2077,24 @@
       "offer": "{speaker} ممکن است {name} باشد.",
       "shared": "همین فرد برای {speakers} نیز پیشنهاد شده است.",
       "confirm": "تأیید"
+    },
+    "ai": {
+      "title": "تحلیل هوش مصنوعی",
+      "close": "بستن",
+      "summarize": "خلاصه کردن",
+      "keyFacts": "نکات کلیدی",
+      "protocol": "صورتجلسه",
+      "language": "زبان نتیجه",
+      "meetingLanguage": "زبان جلسه",
+      "question": "پرسش دلخواه",
+      "ask": "بپرس",
+      "empty": "برای تحلیل متن یک عمل را انتخاب کنید.",
+      "progress": "بخش {done} از {total}",
+      "missing": "پوشش داده نشد: {ranges}",
+      "outdated": "متن پس از نوشتن این نتیجه تغییر کرده است.",
+      "exportDocx": "خروجی Word",
+      "exportPdf": "خروجی PDF",
+      "exportWithTranscript": "Word همراه متن"
     }
   },
   "systemStatus": {
