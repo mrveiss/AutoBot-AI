@@ -50,6 +50,9 @@ _COPY_MARK_RE = re.compile(
     r"(?:~|\.~\d+~|[._-](?:bak|backup|old|orig|save|tmp)|[._-]\d[^._~]{0,%d}|\.(?:gz|bz2|xz|zst)|\.sw[a-p])\Z"
     % _NAME_MAX
 )
+#: Every number stamp of a run but the last. The parts of one dotted or dashed number (an OID, a long version, a date
+#: and time) are one mark, so they do not use up the bound below. Linear: a match takes its whole run at once.
+_STAMP_RUN_RE = re.compile(r"(?:[._-]\d+)+(?=[._-]\d)")
 #: The most copy marks taken off one name: a real copy carries a few (``.netrc.bak.gz~`` has three), and the bound
 #: keeps a long command argument from costing one full judgement per mark. A name with more is judged a secret.
 _MAX_COPY_MARKS = 8
@@ -60,10 +63,10 @@ def is_secret_file_name(name: str) -> bool:
 
     The name is judged, then judged again each time a copy mark is taken off (``.netrc.bak~``, ``.netrc.bak``,
     ``.netrc``), so a copy of a secret file, a backup or an editor's working file, is a secret too. A name with marks
-    still on it past the bound counts as secret: it was not judged to the end. A run of ``~`` is one mark, so a long
-    argument such as ``a~~~...`` stays ordinary.
+    still on it past the bound counts as secret: it was not judged to the end. A run of ``~`` is one mark, and so is
+    a run of number stamps, so ``a~~~...`` or the OID ``1.3.6.1.4.1.311.21.8.1`` stays ordinary.
     """
-    lowered = re.sub(r"~{2,}", "~", name.lower())
+    lowered = _STAMP_RUN_RE.sub("", re.sub(r"~{2,}", "~", name.lower()))
     for _ in range(_MAX_COPY_MARKS + 1):
         if _has_secret_shape(lowered):
             return True

@@ -129,6 +129,21 @@ def test_the_copy_marks_taken_off_one_name_are_bounded_23641():
     assert is_secret_file_name(".netrc" + "~" * (_MAX_COPY_MARKS + 1))
     assert is_secret_file_name(".env" + "~" * (_MAX_COPY_MARKS + 1))
     assert not is_secret_file_name("a" + "~" * 10_000)
+    assert is_secret_file_name("notes.txt" + ".bak" * (_MAX_COPY_MARKS + 1))
+    assert is_secret_file_name("notes" + ".1.bak" * _MAX_COPY_MARKS)
+
+
+@pytest.mark.parametrize(
+    "name", ["1.3.6.1.4.1.311.21.8.1", "10.4.2.1.0.0.0.0.0.0.0.5", "app-1_2.3.4.5.6.7.8.9.10.11", "notes.txt.1.2.3"]
+)
+def test_the_parts_of_one_number_are_one_copy_mark_23674(name: str) -> None:
+    assert not is_secret_file_name(name)
+
+
+@pytest.mark.parametrize("original", [".netrc", "server.pem", "server.key", "id_rsa", "shadow", "api-token.txt"])
+@pytest.mark.parametrize("stamp", ["-2026-12-23", ".1.2.3.4.5.6.7.8.9.10.11", ".2026.12.23.10.11.12.1.2.3.bak~"])
+def test_a_stamped_copy_of_a_secret_stays_secret_23674(original: str, stamp: str) -> None:
+    assert is_secret_file_name(original + stamp)
 
 
 _CLIENT_CONFIGS = [".my.cnf", ".s3cfg", ".boto", ".dockercfg", ".terraformrc"]
@@ -169,3 +184,4 @@ def test_a_100k_word_stem_is_judged_in_linear_time_23675(monkeypatch: pytest.Mon
 def test_a_long_run_of_number_stamps_is_judged_23675() -> None:
     """The copy mark for a stamp is bounded, so a name of stamps that never reaches its end stays cheap."""
     assert not is_secret_file_name("a" + "-1" * 100_000 + ".md")
+    assert not is_secret_file_name("a" + "-1x" * 100_000 + ".md")  # stamps that do not collapse into one run
