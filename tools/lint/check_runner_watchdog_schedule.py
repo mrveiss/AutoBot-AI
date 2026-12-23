@@ -39,9 +39,10 @@ true for the host-side schedule to even be installable:
   ``matrix['a']['b']``), and a runner input (a ``with:`` value, or an input's
   ``default`` or ``options``, named ``runner`` or ``*_runner``). Not read: a
   label without that prefix in those three places, a scalar label a script
-  computes, a matrix reference by a numeric or computed index or a ``*``
-  filter, and a label that reaches ``runs-on`` through a repository variable
-  or a matrix an expression builds.
+  computes, and a label that reaches ``runs-on`` through a repository variable
+  or a matrix an expression builds. A ``runs-on`` that reads ``matrix`` by a
+  numeric or computed index or a ``*`` filter cannot be resolved, so the audit
+  fails and names the job.
 - No inventory entry's ``verified`` date has gone stale past
   ``max_verified_age_days`` — the SSOT is only trustworthy if someone keeps
   re-confirming it against ``gh api repos/:owner/:repo/actions/runners``, and
@@ -123,6 +124,10 @@ _QUOTED_CUSTOM_RE = re.compile(rf"""["']({re.escape(CUSTOM_LABEL_PREFIX)}[A-Za-z
 _MATRIX_KEY = r"[A-Za-z_][A-Za-z0-9_-]*"
 _MATRIX_KEY_RE = re.compile(_MATRIX_KEY)
 _MATRIX_REF_RE = re.compile(rf"\bmatrix((?:\.{_MATRIX_KEY}|\[\s*'{_MATRIX_KEY}'\s*\])+)")
+
+#: ``matrix`` still followed by an index or property once every ``_MATRIX_REF_RE`` reference is collapsed to
+#: ``matrix``: a numeric or computed index, or a ``*`` filter, which the label scan cannot resolve.
+_UNREAD_MATRIX_RE = re.compile(r"(?<![.\w-])matrix\s*[\[.]")
 
 #: An input that carries a runner: ``runner``, or a name ending ``_runner`` or ``-runner``.
 _RUNNER_INPUT_RE = re.compile(r"^(?:.*[_-])?runner$", re.IGNORECASE)
@@ -344,16 +349,25 @@ def _runs_on_labels(runs_on: object) -> set[str]:
     return literal | _custom_labels(values)
 
 
+def _strings(node: object) -> list[str]:
+    """Every string value under a ``runs-on``, unescaped, whether it is a scalar, a list or a mapping."""
+    if isinstance(node, str):
+        return [node]
+    items = node.values() if isinstance(node, dict) else node if isinstance(node, list) else ()
+    return [text for item in items for text in _strings(item)]
+
+
 def _matrix_values(node: object, path: list[str]) -> list[object]:
     """Values at ``path`` under a matrix node; a list on the way is read item by item, and a mapping at the end
-    of the path is a ``runs-on`` object, read by its ``labels``."""
+    of the path is a ``runs-on`` object, read by its ``labels``. A string met before the end of the path is an
+    expression that builds the rest, so it is returned for its quoted labels."""
     if isinstance(node, list):
         return [value for item in node for value in _matrix_values(item, path)]
     if not path:
         return [node.get("labels") if isinstance(node, dict) else node]
     if isinstance(node, dict) and path[0] in node:
         return _matrix_values(node[path[0]], path[1:])
-    return []
+    return [node] if isinstance(node, str) else []
 
 
 def _matrix_labels(job: dict) -> set[str]:
@@ -366,7 +380,8 @@ def _matrix_labels(job: dict) -> set[str]:
         return set()
     include = matrix.get("include")
     rows = [matrix, *(row for row in include if isinstance(row, dict))] if isinstance(include, list) else [matrix]
-    paths = [_MATRIX_KEY_RE.findall(ref) for ref in _MATRIX_REF_RE.findall(str(job.get("runs-on")))]
+    refs = [ref for text in _strings(job.get("runs-on")) for ref in _MATRIX_REF_RE.findall(text)]
+    paths = [_MATRIX_KEY_RE.findall(ref) for ref in refs]
     return _custom_labels([value for row in rows for path in paths for value in _matrix_values(row, path)])
 
 
@@ -391,19 +406,37 @@ def routed_labels(github_dir: pathlib.Path = GITHUB_DIR) -> dict[str, list[str]]
     return routed
 
 
+def _unread_matrix_routes(github_dir: pathlib.Path) -> list[str]:
+    """One problem per workflow job whose ``runs-on`` reads ``matrix`` in a form the label scan cannot resolve."""
+    problems: list[str] = []
+    for path in sorted(github_dir.glob("workflows/*.y*ml")):
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        jobs = data.get("jobs") if isinstance(data, dict) else None
+        for job_id, job in jobs.items() if isinstance(jobs, dict) else ():
+            texts = _strings(job.get("runs-on")) if isinstance(job, dict) else []
+            if any(_UNREAD_MATRIX_RE.search(_MATRIX_REF_RE.sub("matrix", text)) for text in texts):
+                problems.append(
+                    f"{_rel(path)}: job '{job_id}' reads matrix in runs-on by a numeric or computed index or a "
+                    "'*' filter, so its labels cannot be checked: use matrix.<key> or matrix['<key>'] (#23650)."
+                )
+    return problems
+
+
 def audit_routes(
     inventory_path: pathlib.Path = INVENTORY_PATH, github_dir: pathlib.Path = GITHUB_DIR
 ) -> tuple[int, list[str]]:
-    """Returns (distinct labels routed to, problems) for labels no inventory runner declares (#23650)."""
+    """Returns (distinct labels routed to, problems) for labels no inventory runner declares, and for matrix
+    references the scan cannot resolve (#23650)."""
     try:
         runners = load_inventory(inventory_path).get("runners") or []
         routed = routed_labels(github_dir)
+        unread = _unread_matrix_routes(github_dir)
     except (OSError, ValueError, yaml.YAMLError) as exc:
         return 0, [f"could not check routed runner labels: {exc}"]
     if not routed:
-        return 0, [f"no self-hosted route found under {_rel(github_dir)}: the label check asserted nothing."]
+        return 0, [*unread, f"no self-hosted route found under {_rel(github_dir)}: the label check asserted nothing."]
     declared = {str(label).lower() for r in runners if isinstance(r, dict) for label in (r.get("labels") or [])}
-    return len(routed), [
+    return len(routed), unread + [
         f"label '{label}' is routed to by {', '.join(files)} but no runner in {_rel(inventory_path)} "
         "declares it: register the runner and list it, or remove the route (#23650)."
         for label, files in sorted(routed.items())

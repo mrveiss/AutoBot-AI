@@ -228,6 +228,9 @@ def test_the_real_routes_name_only_declared_labels():
         "strategy: {matrix: {include: [{target: {runner: autobot-gone}}]}}\n    runs-on: ${{ matrix.target.runner }}",
         "strategy: {matrix: {target: [{runner: autobot-gone}]}}\n    runs-on: ${{ matrix['target']['runner'] }}",
         "strategy: {matrix: {target: [{labels: [autobot-gone]}]}}\n    runs-on: ${{ matrix.target }}",
+        # A key that an expression builds, met before the end of the reference.
+        """strategy: {matrix: {target: ["${{ fromJSON(github.x && '{\\"runner\\":\\"autobot-gone\\"}' || '{}') }}"]}}
+    runs-on: ${{ matrix.target.runner }}""",
         """uses: ./.github/workflows/w.yml\n    with: {runner: '"autobot-gone"'}""",
         "steps: [{uses: ./.github/actions/a, with: {gate_runner: autobot-gone}}]",
     ],
@@ -238,6 +241,18 @@ def test_a_route_to_an_undeclared_label_goes_red(tmp_path, job):
     _, problems = checker.audit_routes(inventory, tmp_path)
 
     assert len(problems) == 1 and "'autobot-gone'" in problems[0]
+
+
+@pytest.mark.parametrize(
+    "reference", ["matrix.target[0].runner", "matrix[format('{0}', 'target')].runner", "matrix.target.*.runner"]
+)
+def test_a_matrix_reference_the_scan_cannot_resolve_goes_red_naming_the_job(tmp_path, reference):
+    job = f"strategy: {{matrix: {{target: [[{{runner: autobot-gone}}]]}}}}\n    runs-on: ${{{{ {reference} }}}}"
+    inventory = _github_tree(tmp_path, f"jobs:\n  j:\n    {job}\n")
+
+    _, problems = checker.audit_routes(inventory, tmp_path)
+
+    assert "w.yml: job 'j'" in problems[0]
 
 
 def test_a_runner_input_default_or_option_naming_an_undeclared_label_goes_red(tmp_path):
