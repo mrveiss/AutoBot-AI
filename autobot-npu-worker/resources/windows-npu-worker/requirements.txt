@@ -42,7 +42,8 @@ openvino  # version from constraints/shared.txt
 # rather than an open floor.
 # 5.25.0 fixes CVE-2026-145808 (owner decision 2026-12-23, #23619). It is statically
 # checked only and NOT yet vetted on the Windows NPU host; the host re-vet is owed in
-# #19908. .github/dependabot.yml ignores transformers above this pin, and
+# #19908. .github/dependabot.yml ignores version updates of transformers above this pin;
+# a security update may still propose one, and
 # repo_tests/windows_npu_worker_transformers_bound_test.py fails on any other exact version.
 # Call sites: AutoTokenizer/AutoModel.from_pretrained and save_pretrained in
 # app/model_conversion.py, AutoTokenizer.from_pretrained in app/model_manager.py.
