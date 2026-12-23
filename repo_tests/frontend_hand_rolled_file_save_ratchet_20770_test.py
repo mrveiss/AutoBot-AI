@@ -16,8 +16,7 @@ script-built save, and is not counted. Where a form carries a receiver, the rece
 non-anchor receiver are not saves, and the shorthand `Object.assign(a, { download })` counts like
 the `download: name` spelling does.
 
-**What the pin holds.** The saves in files that open PRs #21122, #21126, #21132 and #21087 still
-touch; each moves to the kit when its PR lands. The pin goes down as each does, and ends at 0.
+**What the pin holds.** Nothing: the last four saves (knowledge health export, audit export, cost events export) moved to the kit, so the pin is 0 and any new hand-rolled save fails.
 
 **One number, not a per-file table**, as in `frontend_local_date_formatter_ratchet_19905_test.py`. The
 pin is down-only against the base (#19283). The reach floor guards the scan itself, since a moved
@@ -65,7 +64,7 @@ _ANCHOR_SOURCE = re.compile(
     re.I,
 )
 
-PIN = 4
+PIN = 0
 
 
 def _is_anchor(receiver: str | None, bindings: dict[str, str] | None = None) -> bool:

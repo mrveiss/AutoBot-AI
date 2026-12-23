@@ -16,15 +16,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { LedgerSectionState as KitLedgerSectionState, type LedgerSection, type LedgerStateLabels } from '@autobot/ui'
+import { LedgerSectionState as KitLedgerSectionState, buildLedgerStateLabels, type LedgerSection, type LedgerStateLabels } from '@autobot/ui'
 
 defineProps<{ section: LedgerSection<unknown>; empty: string }>()
 const { t } = useI18n()
 
-const labels = computed<LedgerStateLabels>(() => ({
-  loading: t('llc.ledger.state.loading'),
-  unavailableTitle: t('llc.ledger.state.unavailableTitle'),
-  unavailableBody: (source: string) => t('llc.ledger.state.unavailableBody', { source }),
-  errorTitle: t('llc.ledger.state.errorTitle'),
-}))
+const labels = computed<LedgerStateLabels>(() => buildLedgerStateLabels(t, 'llc.ledger'))
 </script>

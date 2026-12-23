@@ -9,6 +9,7 @@
  * Displays active alerts, performance warnings, and optimization recommendations.
  */
 
+import { MONITORING_POLL_INTERVAL_MS } from '@/constants/monitoring'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { PollingPausedAlert, createLogger, createDateFormatter, createRecencyFormatter } from '@autobot/ui'
@@ -37,7 +38,7 @@ const activeTab = ref<'alerts' | 'recommendations'>('alerts')
 const severityFilter = ref<string>('all')
 const acknowledgedAlerts = ref<Set<number>>(new Set())
 
-const REFRESH_INTERVAL_MS = 30000
+const REFRESH_INTERVAL_MS = MONITORING_POLL_INTERVAL_MS
 
 // Severity levels
 const severityLevels = ['all', 'critical', 'high', 'warning', 'info']
