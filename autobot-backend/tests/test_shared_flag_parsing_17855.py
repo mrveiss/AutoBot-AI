@@ -6,6 +6,10 @@
 
 from __future__ import annotations
 
+import importlib.util
+import sys
+from pathlib import Path
+
 import pytest
 
 from api.openai_compat import _estimate_tokens
@@ -38,3 +42,23 @@ def test_a_default_off_flag_is_off_when_unset(monkeypatch, name, read):
 def test_the_token_estimate_counts_cjk_text_and_keeps_empty_at_zero():
     assert _estimate_tokens("") == 0
     assert _estimate_tokens("\u6f22" * 40) == 10
+
+
+@pytest.mark.parametrize("text", ["Yes", "a", "   "])
+def test_short_non_empty_text_is_never_counted_as_free(text):
+    assert _estimate_tokens(text) == 1
+
+
+@pytest.mark.parametrize(("raw", "expected"), [(None, False), ("", False), ("ture", False), ("on", True), ("0", False)])
+def test_the_firewall_blocks_unless_escalation_is_switched_on(monkeypatch, raw, expected):
+    if raw is None:
+        monkeypatch.delenv("AUTOBOT_FIREWALL_ESCALATE", raising=False)
+    else:
+        monkeypatch.setenv("AUTOBOT_FIREWALL_ESCALATE", raw)
+    # A private copy: reloading the real module would replace classes other tests hold.
+    path = Path(__file__).resolve().parents[1] / "security" / "content_firewall.py"
+    spec = importlib.util.spec_from_file_location("_content_firewall_17855", path)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)
+    spec.loader.exec_module(module)
+    assert module._ESCALATE_INSTEAD_OF_BLOCK is expected

@@ -183,7 +183,11 @@ _CONSUMERS: tuple[tuple[str, str | None, frozenset[str], frozenset[str]], ...] =
     ("autobot-backend/services/knowledge/doc_indexer.py", "_auto_reindex_on_dim_mismatch", frozenset({"env_flag"}), frozenset(_ENV_READS)),
     ("autobot-backend/services/llc_secrets_read.py", "llc_envelope_read_enabled", frozenset({"env_flag"}), frozenset(_ENV_READS)),
     ("autobot-slm-backend/api/config.py", "_cast_config_value", frozenset({"truthy"}), frozenset({"lower"})),
-    ("autobot-backend/api/openai_compat.py", "_estimate_tokens", frozenset({"estimate_fast"}), frozenset({"split"})),
+    ("autobot-backend/api/openai_compat.py", "_estimate_tokens", frozenset({"estimate_nonzero"}), frozenset({"split"})),
+    ("autobot-backend/api/analytics_llm_patterns.py", "analyze_prompt", frozenset({"estimate_nonzero"}), frozenset()),
+    ("autobot-backend/background_vectorization.py", "_vectorize_single_fact", frozenset({"estimate_nonzero"}), frozenset()),
+    ("autobot-backend/services/execution/docker_backend.py", None, frozenset({"env_flag", "env_int"}), frozenset()),
+    ("autobot-backend/security/content_firewall.py", None, frozenset({"env_flag"}), frozenset()),
 )  # fmt: skip
 
 

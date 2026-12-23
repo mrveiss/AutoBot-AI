@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.prompt_rules import frame_untrusted_text
 from autobot_shared.singleton_factory import lazy_singleton
@@ -51,7 +52,9 @@ _BLOCK_THRESHOLD: InjectionRisk = InjectionRisk[os.environ.get("AUTOBOT_FIREWALL
 
 # When True, HIGH/CRITICAL risk triggers an APPROVAL_REQUIRED event instead of
 # raising; the caller receives a FirewallVerdict with escalated=True.
-_ESCALATE_INSTEAD_OF_BLOCK: bool = os.environ.get("AUTOBOT_FIREWALL_ESCALATE", "false").lower() == "true"
+# Off unless explicitly switched on: a blank value or a typo keeps blocking.
+_ESCALATE_ENV = "AUTOBOT_FIREWALL_ESCALATE"
+_ESCALATE_INSTEAD_OF_BLOCK: bool = env_flag(_ESCALATE_ENV)
 
 # Risk order (mirrors PromptInjectionDetector._RISK_ORDER)
 _RISK_ORDER: dict[InjectionRisk, int] = {

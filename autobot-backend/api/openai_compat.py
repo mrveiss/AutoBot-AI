@@ -41,7 +41,7 @@ from api.schemas_code import (
 from auth_middleware import get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.token_count import estimate_fast
+from autobot_shared.token_count import estimate_nonzero
 from llm_shared import get_provider_registry
 from llm_shared.model_fallback_coordinator import get_fallback_coordinator
 from llm_shared.models import LLMRequest
@@ -247,12 +247,12 @@ def _make_completion_id() -> str:
 
 
 def _estimate_tokens(text: str) -> int:
-    """Character-based token estimate (chars/4, rounded down; empty text is 0).
+    """Character-based token estimate (chars/4, rounded down, at least 1; empty text is 0).
 
     Used for streaming usage when the provider does not return native token
     counts per chunk.
     """
-    return estimate_fast(text)
+    return estimate_nonzero(text)
 
 
 def _delta_chunk_sse(
