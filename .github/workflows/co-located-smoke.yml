@@ -203,11 +203,14 @@ jobs:
         run: docker compose --env-file docker/.env.docker up -d
 
       - name: Wait for services to be healthy
-        timeout-minutes: 20  # #23391: the loop has no deadline of its own
+        timeout-minutes: 20  # #23391: above the loop's 900s deadline, so the loop fails by name first
         run: |
           echo "Waiting for frontend, backend, and SLM..."
           . .github/smoke/lib.sh  # #23036
-          for attempt in $(seq 1 90); do
+          attempt=0
+          deadline=$((SECONDS + 900))
+          while [ $attempt -lt 90 ] && [ $SECONDS -lt $deadline ]; do
+            attempt=$((attempt + 1))
             frontend_ok=false; backend_ok=false; slm_ok=false
             fe_ok http://localhost && frontend_ok=true
             fe_ok http://localhost/api/system/health && backend_ok=true

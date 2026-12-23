@@ -126,14 +126,15 @@ jobs:
         run: docker compose --env-file docker/.env.docker up -d
 
       - name: Wait for services to be healthy
-        timeout-minutes: 20  # #23391: the loop has no deadline of its own
+        timeout-minutes: 20  # #23391: above the loop's 900s deadline, so the loop fails by name first
         run: |
           echo "Waiting for hardened services to become healthy..."
           . .github/smoke/lib.sh  # #23036
           max_attempts=90
           attempt=0
+          deadline=$((SECONDS + 900))
 
-          while [ $attempt -lt $max_attempts ]; do
+          while [ $attempt -lt $max_attempts ] && [ $SECONDS -lt $deadline ]; do
             attempt=$((attempt + 1))
             echo "Attempt $attempt/$max_attempts: Checking service health..."
 
@@ -192,17 +193,20 @@ jobs:
           echo ""
           echo "=== Verify read-only root filesystem on backend ==="
           . .github/smoke/lib.sh  # #23391; also provides fe for the health checks below
+          # Passes only on positive evidence: the shell in the container says `touch` met EROFS. An exec that fails
+          # (no container, restarting, hung) or any other refusal proves nothing about the filesystem.
           rc=0
-          bounded "docker exec autobot-backend: touch /readonly-test" \
-            docker exec autobot-backend sh -c "touch /readonly-test 2>/dev/null" || rc=$?
-          if [ "$rc" = 0 ]; then
-            echo "FAIL: backend root filesystem is writable (read_only not enforced)"
+          verdict="$(bounded "docker exec autobot-backend: touch /readonly-test" \
+            docker exec autobot-backend sh -c 'if out=$(LC_ALL=C touch /readonly-test 2>&1); then echo writable
+              else case "$out" in *"Read-only file system"*) echo erofs ;; *) echo "$out" ;; esac; fi')" || rc=$?
+          if [ "$rc" != 0 ]; then
+            echo "FAIL: the read-only probe did not run in autobot-backend (exit $rc)"
             exit 1
-          elif [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
-            exit 1  # a hung exec is not evidence of a read-only filesystem
-          else
-            echo "OK backend root filesystem is read-only"
+          elif [ "$verdict" != erofs ]; then
+            echo "FAIL: backend root filesystem is not proven read-only (read_only not enforced?): ${verdict}"
+            exit 1
           fi
+          echo "OK backend root filesystem is read-only"
 
           echo ""
           echo "=== Verify PID limit is set on backend ==="
@@ -223,6 +227,7 @@ jobs:
           fe wget -S -O /dev/null http://localhost/slm/api/health 2>&1 | head -20 || true
 
       - name: SLM web GUI comes up alone (#18585)
+        timeout-minutes: 20  # #23391: above the loop's 600s deadline, plus stopping and starting the stack
         # The documented SLM-GUI-first path: the full stack is stopped, then only
         # autobot-slm-gui and its dependencies start. Proves the SLM-only nginx
         # config starts with no main backend, and prints the measured memory of
@@ -238,19 +243,22 @@ jobs:
           compose down
           compose up -d --no-build autobot-slm-gui
 
-          for attempt in $(seq 1 60); do
+          gui_ok=false
+          deadline=$((SECONDS + 600))
+          while [ $SECONDS -lt $deadline ]; do
             if curl -s -f --max-time "$SMOKE_HTTP_TIMEOUT_S" http://localhost:8080/slm/ > /dev/null 2>&1 \
                && curl -s -f --max-time "$SMOKE_HTTP_TIMEOUT_S" http://localhost:8080/slm/api/health > /dev/null 2>&1; then
               echo "OK SLM GUI and SLM API respond with the SLM GUI started alone"
+              gui_ok=true
               break
-            fi
-            if [ "$attempt" -eq 60 ]; then
-              echo "FAIL: SLM-only stack not healthy within 600s"
-              compose logs
-              exit 1
             fi
             sleep 10
           done
+          if ! $gui_ok; then
+            echo "FAIL: SLM-only stack not healthy within 600s"
+            compose logs
+            exit 1
+          fi
 
           running=$(compose ps --services --status running | sort | tr '\n' ' ')
           echo "Running services: ${running}"

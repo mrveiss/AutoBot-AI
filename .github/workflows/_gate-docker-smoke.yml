@@ -137,6 +137,7 @@ jobs:
           exit 1
 
       - name: The management network uses the picked range, and fleet node IPs match it (#16833)
+        timeout-minutes: 10  # #23391: above the node wait's deadline and its bounded psql calls
         # #16833 AC1: the picked AUTOBOT_DOCKER_MGMT_PREFIX is the subnet Docker actually
         # created. AC2 (#9761 regression): every node the SLM registered reports an address
         # in that range, and each compose service's registered IP is the address Docker gave
@@ -192,7 +193,8 @@ jobs:
           # created yet, connection refused) or an incomplete set is a retry, not a step failure under
           # `set -e`. User and database come from the container, where compose set them.
           rows="" why="the SLM registered no fleet nodes"
-          for _ in $(seq 1 12); do
+          deadline=$((SECONDS + 60))
+          while [ $SECONDS -lt $deadline ]; do
             rows="$(SMOKE_WHAT="psql SELECT nodes" compose_exec autobot-slm-postgres \
               sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -F " " -c "SELECT node_id, ip_address FROM nodes ORDER BY node_id"' \
               2>/dev/null)" || rows=""
