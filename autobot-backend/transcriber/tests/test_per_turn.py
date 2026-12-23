@@ -16,9 +16,11 @@ from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
 
 from media.audio.diarization_service import SpeakerSegment
+from transcriber.ai.context import build_context
 from transcriber.database import Database
 from transcriber.deps import authenticate, get_transcriber_db_from_request
 from transcriber.export.segments import build_segment_list
+from transcriber.knowledge.kb_push import build_segment_documents
 from transcriber.per_turn import draft_per_turn
 from transcriber.routes.transcripts import router
 from transcriber.separation import SeparationResult
@@ -173,3 +175,20 @@ async def test_the_transcript_route_returns_every_segment_past_200(db):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(f"/api/transcriber/recordings/{rid}/transcript")
     assert len(response.json()["segments"]) == 320
+
+
+@pytest.mark.asyncio
+async def test_ai_analysis_and_knowledge_base_read_every_stored_segment(db):
+    pid = await db.create_project("P", "", "u1")
+    rid = await db.create_recording(pid, "a.wav", "/tmp/a.wav", "u1")
+    speaker = await db.create_speaker(rid, "A", "A", None)
+    for index in range(320):
+        await db.create_segment(rid, speaker, float(index), index + 0.5, f"line {index}", 1.0)
+
+    segments = await build_segment_list(rid, db)
+    context = build_context(segments, max_chars=100_000)
+    documents = build_segment_documents(rid, "a.wav", segments, "u1")
+
+    assert len(context.splitlines()) == 320 and "line 319" in context
+    assert len(documents) == 320
+    assert (documents[-1]["metadata"]["start_time"], documents[-1]["metadata"]["end_time"]) == (319.0, 319.5)

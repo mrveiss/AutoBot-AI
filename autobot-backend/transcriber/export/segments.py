@@ -22,6 +22,9 @@ async def build_segment_list(recording_id: int, db: Database) -> list[dict]:
         result.append(
             {
                 **seg,
+                # AI analysis and the knowledge-base push read these two names.
+                "start": seg["start_time"],
+                "end": seg["end_time"],
                 "speaker_name": spk.get("display_name", "Unknown"),
                 "notes": notes_by_seg.get(seg["id"], []),
             }
