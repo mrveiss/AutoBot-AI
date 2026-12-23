@@ -8,6 +8,7 @@
  * Issue #896 - SLM Metrics Dashboard
  */
 
+import { MONITORING_POLL_INTERVAL_MS } from '@/constants/monitoring'
 import { formatFleetTime } from '@/composables/useTimezone'
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -34,7 +35,7 @@ const {
 const { t } = useI18n()
 
 const showNPUMetrics = ref(false)
-const REFRESH_INTERVAL_MS = 30000
+const REFRESH_INTERVAL_MS = MONITORING_POLL_INTERVAL_MS
 
 async function loadMetrics() {
   const loaded = await refreshMetrics()

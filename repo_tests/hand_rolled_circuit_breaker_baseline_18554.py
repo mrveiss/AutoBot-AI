@@ -57,15 +57,6 @@ ALLOWLIST: dict[str, str] = {
     + "redis_management/config.py::PoolConfig::CLASS": (
         "KEEP-EXCEPTION B4: carries the per-db Redis breaker threshold and timeout"
     ),
-    # Hand-rolled copies awaiting migration or absorption.
-    _P
-    + "services/slack_approval_integration.py::SlackApprovalManager::CLASS": (
-        "MIGRATE B8: genuine hand-rolled Redis-call breaker; moves onto CircuitBreaker.call_async in a later slice"
-    ),
-    _P
-    + "error_handler.py::CircuitBreakerDecorator::CLASS": (
-        "ABSORB B2: zero-caller duplicate of the shared breaker, retired under #14426"
-    ),
     # Configures or defines the canonical breaker; not a second implementation.
     _P
     + "orchestration/workflow_executor.py::LegacyWorkflowExecutor::CLASS": (
@@ -76,4 +67,4 @@ ALLOWLIST: dict[str, str] = {
 }
 
 #: The ceiling. Lower it with the list; raising it needs the guard's contrast pair re-read.
-FROZEN_TOTAL = 14  # load_balancer CircuitBreakerState migrated to CircuitState (#19730)
+FROZEN_TOTAL = 12  # SlackApprovalManager on the shared breaker, CircuitBreakerDecorator absorbed (#18554)

@@ -43,6 +43,9 @@ def proposals(monkeypatch):
 
     stub = types.SimpleNamespace(plan_kb_wipe=plan_kb_wipe, CHANNEL_OPERATOR="operator")
     monkeypatch.setitem(sys.modules, "services.kb_wipe_action", stub)
+    # reset_knowledge_base.py does ``import kb_wipe_cli``: without this it gets a second, unpatched copy of the
+    # module (this file loads its own under ``kb_wipe_cli_under_test``) and files the real proposal.
+    monkeypatch.setitem(sys.modules, "kb_wipe_cli", kb_wipe_cli)
 
     async def propose(plan):
         raised.append(plan)

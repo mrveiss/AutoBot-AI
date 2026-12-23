@@ -44,6 +44,8 @@ import logging
 import sys
 from datetime import datetime, timezone
 
+from autobot_shared.redis_utils import decode_redis_value
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -63,7 +65,7 @@ async def _migrate_one_user(redis, user_id: str, legacy_key: str, dry_run: bool,
     the name the legacy key was (or, in a dry run, would be) renamed to.
     """
     raw_ids = await redis.smembers(legacy_key)
-    fact_ids = [fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in (raw_ids or [])]
+    fact_ids = [decode_redis_value(fid) for fid in (raw_ids or [])]
 
     migrated = 0
     visibility_fixed = 0
@@ -74,7 +76,7 @@ async def _migrate_one_user(redis, user_id: str, legacy_key: str, dry_run: bool,
             logger.warning("Legacy share references missing fact %s (user %s) -- skipping", fact_id, user_id)
             continue
 
-        raw_str = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        raw_str = decode_redis_value(raw)
         metadata = json.loads(raw_str) if isinstance(raw_str, str) else raw_str
 
         shared_with = set(metadata.get("shared_with", []))
@@ -110,7 +112,7 @@ async def migrate(dry_run: bool = True) -> dict:
 
     legacy_keys = []
     async for key in redis.scan_iter(match=f"{_LEGACY_PREFIX}*"):
-        key = key.decode("utf-8") if isinstance(key, bytes) else key
+        key = decode_redis_value(key)
         if _BACKUP_MARKER in key:
             continue  # an already-migrated backup key, not a live legacy set (#16709)
         legacy_keys.append(key)

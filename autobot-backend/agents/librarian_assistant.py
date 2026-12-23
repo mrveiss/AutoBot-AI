@@ -18,6 +18,7 @@ from typing import Any, Callable, Dict, List
 from urllib.parse import urlparse
 
 from agents.librarian_assistant_documents import build_document_content, build_document_metadata
+from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.url_safety import host_matches
@@ -305,6 +306,8 @@ class LibrarianAssistant:
         try:
             prompt = self._build_assessment_prompt(content_data)
             llm_response = await self.llm.chat([{"role": "user", "content": prompt}])
+            if response_failed(llm_response, what="librarian content-quality assessment"):
+                return self._build_fallback_assessment(content_data, "Content quality assessment failed")
             return self._parse_assessment_response(llm_response.content, content_data)
         except Exception as e:
             logger.error("Error assessing content quality: %s", e)
@@ -574,6 +577,8 @@ class LibrarianAssistant:
             )
 
             llm_response = await self.llm.chat([{"role": "user", "content": prompt}])
+            if response_failed(llm_response, what="librarian research summary"):
+                return "Research completed but summary generation failed"
             return llm_response.content
 
         except Exception as e:

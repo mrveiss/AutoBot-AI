@@ -52,6 +52,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 from constants.error_constants import ERR_CONNECTOR_NOT_FOUND
 from knowledge.connectors.credential_store import get_credential_store
@@ -192,8 +193,7 @@ async def _load_connector(connector_id: str) -> ConnectorConfig | None:
 
 def _deserialize_connector(raw: Any) -> ConnectorConfig:
     """Parse raw Redis bytes/str into a ConnectorConfig (Issue #1254: extracted)."""
-    if isinstance(raw, bytes):
-        raw = raw.decode("utf-8")
+    raw = decode_redis_value(raw)
     data = json.loads(raw)
     raw_mc = data.get("max_concurrency")
     return ConnectorConfig(
@@ -234,13 +234,13 @@ async def _list_connector_ids() -> List[str]:
     async_scan = hasattr(redis, "scan_iter") and inspect.iscoroutinefunction(getattr(redis, "scan_iter", None))
     if async_scan:
         async for key in redis.scan_iter(match=pattern):
-            key_str = key.decode("utf-8") if isinstance(key, bytes) else key
+            key_str = decode_redis_value(key)
             if _is_config_key(key_str):
                 ids.append(key_str[len(_REDIS_KEY_PREFIX) :])
     else:
         keys = await asyncio.to_thread(lambda: list(redis.scan_iter(match=pattern)))
         for key in keys:
-            key_str = key.decode("utf-8") if isinstance(key, bytes) else key
+            key_str = decode_redis_value(key)
             if _is_config_key(key_str):
                 ids.append(key_str[len(_REDIS_KEY_PREFIX) :])
 
@@ -543,8 +543,7 @@ async def get_scheduler_leader():
     raw = await redis.get(_LEADER_KEY)
     if raw is None:
         return {"leader": None}
-    leader = raw.decode("utf-8") if isinstance(raw, bytes) else raw
-    return {"leader": leader}
+    return {"leader": decode_redis_value(raw)}
 
 
 @router.get("/knowledge_base/connectors/health", response_model=ConnectorsHealthResponse)
@@ -739,8 +738,7 @@ async def get_sync_history(connector_id: str, limit: int = 20):
     history = []
     for raw in raw_list:
         try:
-            if isinstance(raw, bytes):
-                raw = raw.decode("utf-8")
+            raw = decode_redis_value(raw)
             history.append(json.loads(raw))
         except Exception as exc:
             logger.warning("Skipping malformed history entry: %s", exc)

@@ -45,7 +45,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
-from autobot_shared.redis_utils import decode_redis_value as _decode_redis_value
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_365_DAYS
 from autobot_shared.time_utils import parse_utc_iso
 
@@ -85,11 +85,11 @@ def _get_snapshot_data(redis_client, keys: list) -> dict | None:
     """
     if not keys:
         return None
-    key = _decode_redis_value(keys[0])
+    key = decode_redis_value(keys[0])
     json_data = redis_client.get(key)
     if not json_data:
         return None
-    return json.loads(_decode_redis_value(json_data))
+    return json.loads(decode_redis_value(json_data))
 
 
 def _get_pattern_snapshots(redis_client, pattern_keys: list) -> list:
@@ -100,7 +100,7 @@ def _get_pattern_snapshots(redis_client, pattern_keys: list) -> list:
     # Filter out timeline keys first
     valid_keys = []
     for key in pattern_keys:
-        key = _decode_redis_value(key)
+        key = decode_redis_value(key)
         if ":timeline" not in key:
             valid_keys.append(key)
 
@@ -116,7 +116,7 @@ def _get_pattern_snapshots(redis_client, pattern_keys: list) -> list:
     snapshots = []
     for snapshot_json in results:
         if snapshot_json:
-            snapshot_json = _decode_redis_value(snapshot_json)
+            snapshot_json = decode_redis_value(snapshot_json)
             snapshots.append(json.loads(snapshot_json))
     return snapshots
 
@@ -136,7 +136,7 @@ def _extract_pattern_types_from_prefix(all_keys: list, patterns_prefix: str) -> 
     """
     pattern_types = set()
     for key in all_keys:
-        key = _decode_redis_value(key)
+        key = decode_redis_value(key)
         parts = key.replace(patterns_prefix, "").split(":")
         if len(parts) >= 1 and parts[0] != "timeline":
             pattern_types.add(parts[0])
@@ -171,7 +171,7 @@ def _fetch_timeline_snapshots(
         return []
 
     # Decode all keys first
-    decoded_keys = [key.decode("utf-8") if isinstance(key, bytes) else key for key in snapshot_keys]
+    decoded_keys = [decode_redis_value(key) for key in snapshot_keys]
 
     # Issue #480: Use pipeline to batch all GET operations
     pipe = redis_client.pipeline()
@@ -182,8 +182,7 @@ def _fetch_timeline_snapshots(
     results = []
     for snapshot_json in snapshot_data:
         if snapshot_json:
-            if isinstance(snapshot_json, bytes):
-                snapshot_json = snapshot_json.decode("utf-8")
+            snapshot_json = decode_redis_value(snapshot_json)
             results.append(json.loads(snapshot_json))
     return results
 
@@ -467,7 +466,7 @@ def _fetch_trend_snapshots_sync(
         return []
 
     # Decode all keys first
-    decoded_keys = [key.decode("utf-8") if isinstance(key, bytes) else key for key in keys]
+    decoded_keys = [decode_redis_value(key) for key in keys]
 
     # Issue #480: Use pipeline to batch all GET operations
     pipe = redis_client.pipeline()
@@ -478,8 +477,7 @@ def _fetch_trend_snapshots_sync(
     results = []
     for snapshot_json in snapshot_data:
         if snapshot_json:
-            if isinstance(snapshot_json, bytes):
-                snapshot_json = snapshot_json.decode("utf-8")
+            snapshot_json = decode_redis_value(snapshot_json)
             results.append(json.loads(snapshot_json))
     return results
 
@@ -693,7 +691,7 @@ def _fetch_export_data_sync(redis_client, start_ts: float, end_ts: float, evolut
         return []
 
     # Decode all keys first
-    decoded_keys = [key.decode("utf-8") if isinstance(key, bytes) else key for key in snapshot_keys]
+    decoded_keys = [decode_redis_value(key) for key in snapshot_keys]
 
     # Issue #480: Use pipeline to batch all GET operations
     pipe = redis_client.pipeline()
@@ -704,7 +702,7 @@ def _fetch_export_data_sync(redis_client, start_ts: float, end_ts: float, evolut
     results = []
     for snapshot_json in snapshot_data:
         if snapshot_json:
-            snapshot_json = snapshot_json.decode("utf-8") if isinstance(snapshot_json, bytes) else snapshot_json
+            snapshot_json = decode_redis_value(snapshot_json)
             results.append(json.loads(snapshot_json))
     return results
 
