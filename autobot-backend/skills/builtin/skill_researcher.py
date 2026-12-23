@@ -15,6 +15,7 @@ import json
 import re
 from typing import Any, Dict, List
 
+from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.logging_manager import get_logger
 from skills.base_skill import BaseSkill, SkillManifest
 
@@ -140,6 +141,8 @@ class SkillResearcherSkill(BaseSkill):
         for label, prompt in _build_queries(capability):
             try:
                 response = await llm.chat([{"role": "user", "content": prompt}])
+                if response_failed(response, what=f"skill research query '{label}'"):
+                    continue
                 sources.append({"angle": label, "content": response.content.strip()})
             except Exception as exc:
                 self.logger.warning("Research query '%s' failed: %s", label, exc)
@@ -153,6 +156,8 @@ class SkillResearcherSkill(BaseSkill):
         llm = get_llm_service()
         try:
             response = await llm.chat([{"role": "user", "content": prompt}])
+            if response_failed(response, what="skill research synthesis"):
+                return _empty_findings()
             return _parse_synthesis(response.content)
         except Exception as exc:
             self.logger.warning("Synthesis failed: %s", exc)
