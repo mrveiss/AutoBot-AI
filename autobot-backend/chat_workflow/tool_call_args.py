@@ -293,6 +293,17 @@ def visible_answer(text: str) -> str:
     return split_reasoning_blocks(_drop_empty_fences(spoken))[1].replace(TOOL_CALL_MARK, "").strip()
 
 
+def lacks_answer(text: str, iteration: int) -> bool:
+    """True when the turn's last reply holds no answer: an unparsed TOOL_CALL (#21843), only reasoning or nothing
+    (#23296).
+
+    Cleaning removes the call and the reasoning, so without a fallback the turn would end with no reply a user can
+    read; the graph path substitutes the same ``NO_ANSWER_FALLBACK`` (``graph_parse_feedback``). A deferred
+    plan-first reply is exempt on both paths (#716).
+    """
+    return not is_deferred_plan(text, iteration) and not visible_answer(text)
+
+
 def _drop_empty_fences(text: str) -> str:
     """*text* without the fences holding nothing but blanks and call marks: an empty code box is no answer."""
 
