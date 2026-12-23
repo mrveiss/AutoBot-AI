@@ -44,20 +44,23 @@ class _Store:
     def __init__(self) -> None:
         self.records: dict[str, tuple[str | None, dict]] = {}
         self.refuse_upsert: set[str] = set()
+        self.vectors: dict[str, list[float]] = {}
+        self.implicit_embeds = 0  # updates ChromaDB would have embedded itself: documents and no embeddings
 
     def count(self) -> int:
         return len(self.records)
 
     def upsert(self, ids, embeddings, documents, metadatas) -> None:
-        for rid, doc, meta in zip(ids, documents, metadatas):
+        for rid, vector, doc, meta in zip(ids, embeddings, documents, metadatas):
             if rid in self.refuse_upsert:
                 raise RuntimeError(f"upsert of {rid} refused")
-            self.records[rid] = (doc, meta)
+            self.records[rid], self.vectors[rid] = (doc, meta), vector
 
-    def update(self, ids, metadatas, documents=None) -> None:
-        for rid, meta in zip(ids, metadatas):
+    def update(self, ids, metadatas, documents=None, embeddings=None) -> None:
+        self.implicit_embeds += documents is not None and embeddings is None
+        for index, (rid, meta) in enumerate(zip(ids, metadatas)):
             if rid in self.records:
-                self.records[rid] = (self.records[rid][0], meta)
+                self.records[rid] = (documents[index] if documents else self.records[rid][0], meta)
 
     def delete(self, ids) -> None:
         for rid in ids:
@@ -69,7 +72,14 @@ class _Store:
         hits = [(rid, v) for rid, v in self.records.items() if (ids is None or rid in ids) and _matches(v[1], where)]
         if limit is not None:
             hits = hits[offset : offset + limit]
-        return {"ids": [r for r, _ in hits], "documents": [v[0] for _, v in hits], "metadatas": [v[1] for _, v in hits]}
+        found = {
+            "ids": [r for r, _ in hits],
+            "documents": [v[0] for _, v in hits],
+            "metadatas": [v[1] for _, v in hits],
+        }
+        if "embeddings" in (include or []):
+            found["embeddings"] = [self.vectors[rid] for rid, _ in hits]
+        return found
 
     def ids_of(self, source_id: str) -> set[str]:
         return {rid for rid, (_, meta) in self.records.items() if meta.get("source_id") == source_id}
@@ -400,6 +410,13 @@ async def test_a_call_into_a_pruned_function_is_left_unresolved(tmp_path, change
     assert store.records[edge][1]["target_id"] == ""
     assert store.records[edge][1]["resolved"] is False
     assert indexer._cache_key("a.py") not in indexer._hash_cache, "the caller is resolved again next run"
+    embeds = indexer._embed_model.get_text_embedding.call_count
+
+    await indexer.index_directory(str(root))
+
+    assert indexer._embed_model.get_text_embedding.call_count == embeds
+    assert store.implicit_embeds == 0
+    assert indexer._cache_key("a.py") in indexer._hash_cache
 
 
 async def test_a_shape_preserving_refresh_also_prunes_older_stale_records(tmp_path) -> None:
@@ -414,6 +431,7 @@ async def test_a_shape_preserving_refresh_also_prunes_older_stale_records(tmp_pa
     await indexer.index_file(str(root / "a.py"), str(root))
 
     assert indexer._embed_model.get_text_embedding.call_count == embeds, "the refresh path was taken"
+    assert store.implicit_embeds == 0, "the moved node's document goes with its stored embedding"
     assert f"{SOURCE}:a.old" not in store.records
 
 
@@ -466,9 +484,13 @@ async def test_a_same_file_caller_of_a_moved_function_finds_it_on_the_next_run(t
 
     await asyncio.to_thread(_write, root, {"a.py": "def run():\n    helper()\n", "z.py": "def helper():\n    pass\n"})
     await indexer.index_directory(str(root))
+    embeds = indexer._embed_model.get_text_embedding.call_count
     await indexer.index_directory(str(root))
 
+    assert indexer._embed_model.get_text_embedding.call_count == embeds, "relinking an unchanged file embeds nothing"
+    assert store.implicit_embeds == 0
     assert store.records[edge][1]["target_id"] == f"{SOURCE}:z.helper"
+    assert store.records[edge][1]["resolved"] is True
 
 
 async def test_a_deleted_files_ids_do_not_resolve_a_later_single_file_index(tmp_path) -> None:
@@ -496,8 +518,11 @@ async def test_an_ambiguous_call_resolves_once_only_one_candidate_is_left(tmp_pa
 
     await asyncio.to_thread((root / "c.py").unlink)
     await indexer.index_directory(str(root))
+    embeds = indexer._embed_model.get_text_embedding.call_count
     await indexer.index_directory(str(root))
 
+    assert indexer._embed_model.get_text_embedding.call_count == embeds, "relinking an unchanged file embeds nothing"
+    assert store.implicit_embeds == 0
     assert store.records[edge][1]["target_id"] == f"{SOURCE}:b.helper"
 
 

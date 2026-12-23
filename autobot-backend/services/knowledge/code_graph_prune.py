@@ -110,15 +110,16 @@ class GraphPruner:
     """Prunes one source's stale graph records through the indexer's own fenced read and write."""
 
     def __init__(
-        self, read: Read, write: Write, collection: Any, source_id: str, forget: Callable[[str], None] = lambda _p: None
+        self,
+        read: Read,
+        write: Write,
+        collection: Any,
+        source_id: str,
+        forget: Callable[[str], None] = lambda _p: None,  # a file whose records are removed: index it from scratch
+        relink: Callable[[str], None] = lambda _p: None,  # a caller to resolve again, its embeddings kept
     ) -> None:
-        self._read, self._write, self._collection, self._source_id, self._forget = (
-            read,
-            write,
-            collection,
-            source_id,
-            forget,
-        )
+        self._read, self._write, self._collection, self._source_id = read, write, collection, source_id
+        self._forget, self._relink = forget, relink
 
     async def keep_stored_provenance(self, record_id: str, document: str, metadata: dict) -> bool:
         """True when the stored provenance record already has *document* and needs no embedding (#23514)."""
@@ -136,8 +137,8 @@ class GraphPruner:
         return callers
 
     async def _unlink_callers(self, node_ids: list[str], going: set[str]) -> set[str]:
-        """Mark the calls into *node_ids* unresolved and forget each caller's hash, so it is resolved again."""
-        callers = await self._forget_ambiguous_callers(node_ids, going)
+        """Mark the calls into *node_ids* unresolved and queue each caller to be resolved again."""
+        callers = await self._relink_ambiguous_callers(node_ids, going)
         for start in range(0, len(node_ids), DELETE_BATCH_SIZE):
             targets = {"target_id": {"$in": node_ids[start : start + DELETE_BATCH_SIZE]}}
             found = await _stored_records(self._read, self._source_id, targets)
@@ -146,15 +147,15 @@ class GraphPruner:
                 continue
             paths = {meta["source_path"] for _, meta in edges}
             for rel_path in paths:
-                self._forget(rel_path)
+                self._relink(rel_path)
             callers |= paths
             await self._mark_unresolved(edges)
         return callers
 
-    async def _forget_ambiguous_callers(self, node_ids: list[str], going: set[str]) -> set[str]:
-        """Forget the files whose ambiguous calls name a removed node: fewer candidates may now resolve them.
+    async def _relink_ambiguous_callers(self, node_ids: list[str], going: set[str]) -> set[str]:
+        """Queue the files whose ambiguous calls name a removed node: fewer candidates may now resolve them.
 
-        An ambiguous edge has no ``target_id``, so it is found by name. Its metadata stays until the re-index.
+        An ambiguous edge has no ``target_id``, so it is found by name. Its metadata stays until that run.
         """
         names = sorted({rid.rsplit(".", 1)[-1] for rid in node_ids})
         paths: set[str] = set()
@@ -163,7 +164,7 @@ class GraphPruner:
             found = await _stored_records(self._read, self._source_id, named, {"origin": {"$eq": "ambiguous"}})
             paths |= {meta["source_path"] for rid, meta in found if rid not in going}
         for rel_path in paths:
-            self._forget(rel_path)
+            self._relink(rel_path)
         return paths
 
     async def _mark_unresolved(self, edges: Stored) -> None:
@@ -177,7 +178,7 @@ class GraphPruner:
         """Remove *rel_path*'s stored records that its new extraction no longer produces.
 
         Stale node ids leave *known_ids*, also when the delete failed part-way: no later call may resolve to them.
-        True when a call of this same file pointed at one, so the file must not be hash-skipped.
+        True when a call of this same file pointed at one, so the file's calls must be resolved again.
 
         A failed prune is recorded on *result*, which makes the indexer forget the file's hash so the next run
         retries it; it never fails the file's own indexing.

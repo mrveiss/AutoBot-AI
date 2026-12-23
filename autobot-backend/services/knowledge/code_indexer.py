@@ -55,6 +55,7 @@ from services.knowledge.code_graph_records import (
     call_collection,
     edge_id,
 )
+from services.knowledge.code_graph_refresh import refresh_write_args
 from services.knowledge.code_graph_scope import NODE_NAMESPACE_SEP, graph_where, scoped_module_path
 from services.knowledge.code_index_cache import CACHE_VERSION_KEY as _CACHE_VERSION_KEY  # noqa: F401  (re-exported)
 from services.knowledge.code_index_cache import load_hash_cache, save_hash_cache
@@ -444,7 +445,9 @@ class CodeIndexer:
         # Node ids known to the collection plus everything indexed so far this run; lazily seeded (#13469) so
         # cross-file/cross-run call resolution does not require reprocessing every source file on every run.
         self._known_ids: set[str] | None = None
-        self._pruner = GraphPruner(self._read, self._write, collection, self._source_id, self._forget_file)  # #23514
+        self._pruner = GraphPruner(  # #23514
+            self._read, self._write, collection, self._source_id, self._forget_file, self._forget_hash
+        )
         # #22985: during index_directory, file -> (caller id, edge, first resolution) of its unresolved calls
         self._late_edges: dict[str, list[tuple[str, dict, ResolvedCall]]] | None = None
         self._failed_node_ids: set[str] = set()  # this run's nodes whose store failed: their callers retry
@@ -489,10 +492,12 @@ class CodeIndexer:
             await self._index_extraction(rel_path, extracted, result)
         clean = not (result.failed or result.errors)  # both write paths prune; a failed write keeps them (#23514)
         relink = clean and await self._pruner.prune_file(rel_path, extracted, result, self._known_ids)
-        if relink or result.failed or result.errors:
+        if result.failed or result.errors:
             self._forget_file(rel_path)  # a file with a failed write is not indexed: the next run retries it (#22435)
         else:
             self._update_hash_cache(file_path, rel_path, extracted.get("shape"))
+            if relink:
+                self._forget_hash(rel_path)
         return result
 
     async def _extract_file(
@@ -599,15 +604,14 @@ class CodeIndexer:
         e_ids, e_docs, e_meta = self._edge_refresh_batch(resolved_by_source, rel_path)
         ids = n_ids + e_ids
 
-        if not await self._all_records_exist(ids):
-            # ChromaDB's update() silently drops unknown ids, so patching a
-            # record an earlier run failed to write would report success while
-            # the record stayed missing — permanently, since the content hash is
-            # cached either way. A full index re-upserts instead.
+        write_args = await refresh_write_args(self._read, ids, n_docs + e_docs)
+        if write_args is None:
+            # Patching a record an earlier run failed to write would report success
+            # while it stayed missing. A full index re-upserts instead.
             logger.info("%s: records missing from the collection, re-indexing instead of refreshing", rel_path)
             return False
 
-        await self._apply_refresh(rel_path, extracted, result, ids, n_docs + e_docs, n_meta + e_meta, len(nodes))
+        await self._apply_refresh(rel_path, extracted, result, ids, n_meta + e_meta, write_args, len(nodes))
         self._record_refresh(rel_path, resolved_by_source, result, len(nodes))
         return True
 
@@ -629,13 +633,13 @@ class CodeIndexer:
         extracted: dict,
         result: CodeIndexResult,
         ids: list,
-        documents: list,
         metadatas: list,
+        write_args: dict,
         node_count: int,
     ) -> None:
         """Write the refreshed records; on failure clear the stored fingerprint."""
         try:
-            await self._write(self._collection.update, ids=ids, documents=documents, metadatas=metadatas)
+            await self._write(self._collection.update, ids=ids, metadatas=metadatas, **write_args)
             result.success += node_count
         except WriteFenced:
             raise
@@ -646,25 +650,15 @@ class CodeIndexer:
             extracted["shape"] = None
             result.failed += node_count
 
-    async def _all_records_exist(self, ids: list[str]) -> bool:
-        """Whether every id is already in the collection.
-
-        A lookup failure answers False — re-indexing costs embeddings, while
-        wrongly assuming presence loses the records for good.
-        """
-        if not ids:
-            return True
-        try:
-            found = await self._read(ids=ids, include=[])
-        except Exception as exc:
-            logger.warning("record presence check failed, re-indexing: %s", exc)
-            return False
-        return set(found.get("ids") or []) >= set(ids)
-
     def _forget_file(self, rel_path: str) -> None:
         """Drop the stored hash and fingerprint of *rel_path*, so a hash skip cannot hide a failed write."""
         key = self._cache_key(rel_path)
         if (self._hash_cache.pop(key, None), self._hash_cache.pop(_SIGNATURE_KEY_PREFIX + key, None)) != (None, None):
+            self._save_cache()
+
+    def _forget_hash(self, rel_path: str) -> None:
+        """Drop only the hash of *rel_path*: the next run re-resolves its calls and keeps its embeddings (#23514)."""
+        if self._hash_cache.pop(self._cache_key(rel_path), None) is not None:
             self._save_cache()
 
     def _update_hash_cache(self, file_path: str, rel_path: str, shape: str | None = None) -> None:
