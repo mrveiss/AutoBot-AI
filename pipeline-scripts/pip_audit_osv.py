@@ -7,6 +7,9 @@ pip-audit's JSON writes a skipped dependency as ``{"name", "skip_reason"}`` with
 (``pip_audit/_format/json.py``), so the version a skip stands for has to come from the audited
 interpreter. The workflow writes that evidence as ``{name: version}``; a skip whose version
 cannot be established is never cleared. Plain dict-level helpers, so the gate keeps its size.
+
+The repo root must already be importable: the gate puts it on ``sys.path`` before importing this
+module, and the workflow runs the collector with ``PYTHONPATH=.``.
 """
 
 import dataclasses
@@ -15,9 +18,7 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from autobot_shared.report_error import ReportError  # noqa: E402
+from autobot_shared.report_error import ReportError
 
 
 def normalise(name: str) -> str:

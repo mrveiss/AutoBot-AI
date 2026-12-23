@@ -26,5 +26,5 @@ def test_gate_receives_the_osv_report():
 
 def test_installed_versions_are_written_by_the_project_interpreter_and_passed_to_the_gate():
     step = _step()
-    assert '"$PROJECT_PYTHON" pipeline-scripts/pip_audit_osv.py python-installed-versions.json' in step
+    assert 'PYTHONPATH=. "$PROJECT_PYTHON" pipeline-scripts/pip_audit_osv.py python-installed-versions.json' in step
     assert "--installed-versions python-installed-versions.json" in step
