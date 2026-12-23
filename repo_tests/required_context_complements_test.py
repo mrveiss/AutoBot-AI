@@ -287,7 +287,8 @@ def test_ci_is_dispatched_with_its_pins_and_keeps_merge_group():
         "head_sha",
         "ours",
         "pr_number",
-        "stack_ordinal",  # a stack's number, not a tier: it picks no check set by itself (#23551)
+        # a stack counter; it only schedules the every-Nth full-suite safety net, never which checks run (#23551)
+        "stack_ordinal",
     ], "no pre-flight tier input (owner rule 2026-12-09)"
     assert "push" not in on, "CI runs only on the landing stack: no push trigger on ci.yml"
     # #22843: the pins stay required, except `pr_number` (a stack run has no pull request number).

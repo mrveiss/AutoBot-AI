@@ -30,6 +30,7 @@ from pydantic import BaseModel
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import client_getdel, client_setex, get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.constant_time import secure_compare
 from autobot_shared.ssot_config import config
 from knowledge.connectors import oauth_flow
@@ -169,7 +170,7 @@ async def oauth_callback(
     raw = await client_getdel(redis, _state_key(state))
     if raw is None:
         return _clear_cookie(_result_page(error="invalid_or_expired_state"))
-    payload = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+    payload = json.loads(decode_redis_value(raw))
 
     if error:
         return _clear_cookie(_result_page(error=error, provider=payload.get("provider")))
