@@ -444,6 +444,7 @@ async def test_callers_of_a_pruned_function_are_rewritten_in_batches(monkeypatch
     _stale_node(store)
     for name in ("x", "y", "z"):
         meta = {"record_type": "edge", "source_id": SOURCE, "source_path": "c.py", "target_id": f"{SOURCE}:a.old"}
+        meta["caller_id"] = f"{SOURCE}:c.{name}"
         store.records[f"edge::{name}"] = (None, meta)
     monkeypatch.setattr(code_graph_prune, "DELETE_BATCH_SIZE", 2)
     sizes: list[int] = []
@@ -498,3 +499,15 @@ async def test_an_ambiguous_call_resolves_once_only_one_candidate_is_left(tmp_pa
     await indexer.index_directory(str(root))
 
     assert store.records[edge][1]["target_id"] == f"{SOURCE}:b.helper"
+
+
+async def test_a_legacy_edge_whose_caller_id_matches_the_source_is_never_deleted() -> None:
+    store = _Store()
+    legacy = {"record_type": "edge", "source_id": SOURCE, "source_path": "a.py"}  # source_id = caller node id
+    store.records["legacy-edge"] = (None, legacy)
+    _stale_node(store)
+
+    await _pruner(store).prune_file("a.py", {"nodes": [], "edges": []}, SimpleNamespace(errors=[]))
+    await delete_source_graph(store, SOURCE)
+
+    assert set(store.records) == {"legacy-edge"}

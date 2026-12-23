@@ -23,7 +23,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_codebase_index import DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE
 from autobot_shared.store_authority import system_of_record
 from services.knowledge.code_graph_records import WriteFenced, call_collection, edge_id
-from services.knowledge.code_graph_scope import graph_where
+from services.knowledge.code_graph_scope import graph_where, is_scoped_record
 from utils.chroma_paging import gather_pages
 
 logger = get_logger(__name__)
@@ -51,10 +51,13 @@ def produced_ids(extracted: dict) -> set[str]:
 
 
 async def _stored_records(read: Read, source_id: str, *clauses: dict) -> list[tuple[str, dict]]:
-    """``(id, metadata)`` of the source's node and edge records matching *clauses*; provenance is never listed."""
+    """``(id, metadata)`` of the source's node and edge records matching *clauses*; provenance is never listed.
+
+    A legacy edge keeps its caller's node id under ``source_id``, so the ``where`` alone could select it.
+    """
     found = await gather_pages(read, where=graph_where(source_id, *clauses), include=["metadatas"])
     pairs = zip(found.get("ids") or [], found.get("metadatas") or [])
-    return [(rid, meta) for rid, meta in pairs if meta and meta.get("record_type") in _PRUNABLE_KINDS]
+    return [(rid, meta) for rid, meta in pairs if is_scoped_record(meta) and meta.get("record_type") in _PRUNABLE_KINDS]
 
 
 async def _delete_records(write: Write, delete: Callable[..., Any], stale: list[tuple[str, dict]]) -> dict[str, int]:
@@ -227,8 +230,9 @@ async def delete_source_graph(collection: Any, source_id: str, write: Callable[.
     def read(**kwargs: Any) -> Awaitable[Any]:
         return call_collection(collection.get, **kwargs)
 
-    found = await gather_pages(read, where=graph_where(source_id), include=[])
-    ids = list(found.get("ids") or [])
+    found = await gather_pages(read, where=graph_where(source_id), include=["metadatas"])
+    pairs = zip(found.get("ids") or [], found.get("metadatas") or [])
+    ids = [rid for rid, meta in pairs if is_scoped_record(meta)]  # a legacy edge can match the where
     for start in range(0, len(ids), DELETE_BATCH_SIZE):
         batch = ids[start : start + DELETE_BATCH_SIZE]
         try:

@@ -101,7 +101,8 @@ class _GraphStore:
     def get(self, where=None, include=None, limit=None, offset=0) -> dict:
         wanted = where["source_id"]["$eq"]
         ids = [rid for rid, sid in self.records.items() if sid == wanted]
-        return {"ids": ids[offset : offset + limit] if limit else ids[offset:]}
+        ids = ids[offset : offset + limit] if limit else ids[offset:]
+        return {"ids": ids, "metadatas": [{"record_type": "node", "source_id": self.records[rid]} for rid in ids]}
 
     def delete(self, ids) -> None:
         for rid in ids:
