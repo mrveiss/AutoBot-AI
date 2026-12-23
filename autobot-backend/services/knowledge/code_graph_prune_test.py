@@ -29,7 +29,13 @@ def _matches(meta: dict, where: dict | None) -> bool:
         return True
     if "$and" in where:
         return all(_matches(meta, clause) for clause in where["$and"])
-    return all(meta.get(key) == (val["$eq"] if isinstance(val, dict) else val) for key, val in where.items())
+    return all(_field_matches(meta.get(key), val) for key, val in where.items())
+
+
+def _field_matches(value: object, wanted: object) -> bool:
+    if isinstance(wanted, dict):
+        return value in wanted["$in"] if "$in" in wanted else value == wanted["$eq"]
+    return value == wanted
 
 
 class _Store:
@@ -347,3 +353,148 @@ async def test_a_deleted_file_restored_with_identical_bytes_is_indexed_again(tmp
     await indexer.index_directory(str(root))
 
     assert f"{SOURCE}:a.keep" in store.records, "the stale hash must not skip the restored file"
+
+
+async def test_a_partly_failed_delete_still_reindexes_the_restored_file(tmp_path, monkeypatch) -> None:
+    store = _Store()
+    body = "def one():\n    pass\n\n\ndef two():\n    pass\n"
+    root = await _tree(tmp_path, {"a.py": body, "b.py": "def other():\n    pass\n"})
+    indexer = _indexer(store, tmp_path)
+    await indexer.index_directory(str(root))
+    monkeypatch.setattr(code_graph_prune, "DELETE_BATCH_SIZE", 1)
+    real_delete, calls = store.delete, []
+
+    def second_batch_fails(ids) -> None:
+        calls.append(ids)
+        if len(calls) > 1:
+            raise RuntimeError("store down")
+        real_delete(ids)
+
+    store.delete = second_batch_fails
+    await asyncio.to_thread((root / "a.py").unlink)
+    await indexer.index_directory(str(root))
+    store.delete = real_delete
+    await asyncio.to_thread(_write, root, {"a.py": body})
+    await indexer.index_directory(str(root))
+
+    assert {f"{SOURCE}:a.one", f"{SOURCE}:a.two"} <= set(store.records)
+
+
+@pytest.mark.parametrize("change", ["delete", "rename"])
+async def test_a_call_into_a_pruned_function_is_left_unresolved(tmp_path, change) -> None:
+    store = _Store()
+    files = {"a.py": "def run():\n    helper()\n", "b.py": "def helper():\n    pass\n"}
+    root = await _tree(tmp_path, files)
+    indexer = _indexer(store, tmp_path)
+    await indexer.index_directory(str(root))
+    edge = f"edge::{SOURCE}:a.run::helper"
+    assert store.records[edge][1]["target_id"] == f"{SOURCE}:b.helper"
+
+    if change == "delete":
+        await asyncio.to_thread((root / "b.py").unlink)
+        await _tree(tmp_path, {"c.py": "def unrelated():\n    pass\n"})
+    else:
+        await asyncio.to_thread(_write, root, {"b.py": "def renamed():\n    pass\n"})
+    await indexer.index_directory(str(root))
+
+    assert store.records[edge][1]["target_id"] == ""
+    assert store.records[edge][1]["resolved"] is False
+    assert indexer._cache_key("a.py") not in indexer._hash_cache, "the caller is resolved again next run"
+
+
+async def test_a_shape_preserving_refresh_also_prunes_older_stale_records(tmp_path) -> None:
+    store = _Store()
+    root = await _tree(tmp_path, {"a.py": "def keep():\n    pass\n"})
+    indexer = _indexer(store, tmp_path)
+    await indexer.index_directory(str(root))
+    _stale_node(store)  # left behind before pruning existed
+    embeds = indexer._embed_model.get_text_embedding.call_count
+    await asyncio.to_thread(_write, root, {"a.py": "\ndef keep():\n    pass\n"})
+
+    await indexer.index_file(str(root / "a.py"), str(root))
+
+    assert indexer._embed_model.get_text_embedding.call_count == embeds, "the refresh path was taken"
+    assert f"{SOURCE}:a.old" not in store.records
+
+
+async def test_a_partly_failed_file_prune_leaves_no_removed_id_to_resolve_against(tmp_path, monkeypatch) -> None:
+    store = _Store()
+    root = await _tree(tmp_path, {"b.py": "def one():\n    pass\n\n\ndef two():\n    pass\n"})
+    indexer = _indexer(store, tmp_path)
+    await indexer.index_directory(str(root))
+    monkeypatch.setattr(code_graph_prune, "DELETE_BATCH_SIZE", 1)
+    real_delete, calls = store.delete, []
+
+    def second_batch_fails(ids) -> None:
+        calls.append(ids)
+        if len(calls) > 1:
+            raise RuntimeError("store down")
+        real_delete(ids)
+
+    store.delete = second_batch_fails
+    await asyncio.to_thread(_write, root, {"b.py": "def three():\n    pass\n"})
+    result = await indexer.index_file(str(root / "b.py"), str(root))
+
+    assert result.errors
+    assert not {f"{SOURCE}:b.one", f"{SOURCE}:b.two"} & indexer._known_ids
+
+
+async def test_callers_of_a_pruned_function_are_rewritten_in_batches(monkeypatch) -> None:
+    store = _Store()
+    _stale_node(store)
+    for name in ("x", "y", "z"):
+        meta = {"record_type": "edge", "source_id": SOURCE, "source_path": "c.py", "target_id": f"{SOURCE}:a.old"}
+        store.records[f"edge::{name}"] = (None, meta)
+    monkeypatch.setattr(code_graph_prune, "DELETE_BATCH_SIZE", 2)
+    sizes: list[int] = []
+    real_update = store.update
+    store.update = lambda ids, metadatas: (sizes.append(len(ids)), real_update(ids, metadatas))
+
+    await _pruner(store).prune_file("a.py", {"nodes": [], "edges": []}, SimpleNamespace(errors=[]))
+
+    assert sizes == [2, 1]
+    assert [store.records[f"edge::{n}"][1]["target_id"] for n in ("x", "y", "z")] == ["", "", ""]
+
+
+async def test_a_same_file_caller_of_a_moved_function_finds_it_on_the_next_run(tmp_path) -> None:
+    store = _Store()
+    root = await _tree(tmp_path, {"a.py": "def run():\n    helper()\n\n\ndef helper():\n    pass\n"})
+    indexer = _indexer(store, tmp_path)
+    await indexer.index_directory(str(root))
+    edge = f"edge::{SOURCE}:a.run::helper"
+
+    await asyncio.to_thread(_write, root, {"a.py": "def run():\n    helper()\n", "z.py": "def helper():\n    pass\n"})
+    await indexer.index_directory(str(root))
+    await indexer.index_directory(str(root))
+
+    assert store.records[edge][1]["target_id"] == f"{SOURCE}:z.helper"
+
+
+async def test_a_deleted_files_ids_do_not_resolve_a_later_single_file_index(tmp_path) -> None:
+    store = _Store()
+    root = await _tree(tmp_path, {"a.py": "def keep():\n    pass\n", "b.py": "def helper():\n    pass\n"})
+    indexer = _indexer(store, tmp_path)
+    await indexer.index_directory(str(root))
+    await asyncio.to_thread((root / "b.py").unlink)
+    await indexer.index_directory(str(root))
+
+    await asyncio.to_thread(_write, root, {"a.py": "def keep():\n    helper()\n"})
+    await indexer.index_file(str(root / "a.py"), str(root))
+
+    assert store.records[f"edge::{SOURCE}:a.keep::helper"][1]["target_id"] == ""
+
+
+async def test_an_ambiguous_call_resolves_once_only_one_candidate_is_left(tmp_path) -> None:
+    store = _Store()
+    body = "def helper():\n    pass\n"
+    root = await _tree(tmp_path, {"a.py": "def run():\n    helper()\n", "b.py": body, "c.py": body})
+    indexer = _indexer(store, tmp_path)
+    await indexer.index_directory(str(root))
+    edge = f"edge::{SOURCE}:a.run::helper"
+    assert store.records[edge][1]["origin"] == "ambiguous"
+
+    await asyncio.to_thread((root / "c.py").unlink)
+    await indexer.index_directory(str(root))
+    await indexer.index_directory(str(root))
+
+    assert store.records[edge][1]["target_id"] == f"{SOURCE}:b.helper"

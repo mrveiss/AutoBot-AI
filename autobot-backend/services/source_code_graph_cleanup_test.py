@@ -137,3 +137,24 @@ async def test_a_failed_registry_lookup_fails_closed(graph, audit, source_gone) 
         await action.execute_source_code_graph_cleanup(_approval("src-a"), session)
 
     assert len(graph.owner) == 6
+
+
+async def test_a_delete_that_stops_part_way_is_recorded_as_partial(graph, audit, monkeypatch) -> None:
+    monkeypatch.setattr("services.knowledge.code_graph_prune.DELETE_BATCH_SIZE", 1)
+    real_delete, calls = graph.delete, []
+
+    def second_batch_fails(ids) -> None:
+        calls.append(ids)
+        if len(calls) > 1:
+            raise RuntimeError("store down")
+        real_delete(ids)
+
+    graph.delete = second_batch_fails
+    session = MagicMock(commit=AsyncMock())
+
+    with pytest.raises(RuntimeError, match="did not complete"):
+        await action.execute_source_code_graph_cleanup(_approval("src-a"), session)
+
+    body = session.add.call_args.args[0].body
+    assert "PARTIALLY done" in body and "(1 record(s))" in body
+    assert audit.await_args.kwargs["result"] == "failed"

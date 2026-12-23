@@ -36,6 +36,8 @@ DELETE_BATCH_SIZE = DEFAULT_CODEBASE_INDEX_DELETE_BATCH_SIZE
 _PRUNABLE_KINDS = ("node", "edge")
 #: Provenance metadata that changes on every run without the graph changing.
 _VOLATILE_PROVENANCE_KEYS = ("indexed_at",)
+#: A call whose target node was pruned: what ``resolve_call`` records when nothing matches.
+_UNRESOLVED = {"target_id": "", "resolved": False, "origin": "inferred", "candidate_count": 0}
 
 Read = Callable[..., Awaitable[Any]]
 Write = Callable[..., Awaitable[None]]
@@ -93,22 +95,74 @@ class GraphPruner:
             self._read, self._write, self._collection.update, record_id, document, metadata
         )
 
-    async def _remove(self, stale: list[tuple[str, dict]], what: str) -> None:
-        if stale:
-            _log_prune(self._source_id, what, await _delete_records(self._write, self._collection.delete, stale))
+    async def _remove(self, stale: list[tuple[str, dict]], what: str) -> set[str]:
+        """Delete *stale*, first unlinking the calls into its nodes; returns the files whose calls were unlinked."""
+        if not stale:
+            return set()
+        nodes = {rid for rid, meta in stale if meta["record_type"] == "node"}
+        callers = await self._unlink_callers(sorted(nodes), {rid for rid, _ in stale})
+        _log_prune(self._source_id, what, await _delete_records(self._write, self._collection.delete, stale))
+        return callers
 
-    async def prune_file(self, rel_path: str, extracted: dict, result: Any) -> None:
+    async def _unlink_callers(self, node_ids: list[str], going: set[str]) -> set[str]:
+        """Mark the calls into *node_ids* unresolved and forget each caller's hash, so it is resolved again."""
+        callers = await self._forget_ambiguous_callers(node_ids, going)
+        for start in range(0, len(node_ids), DELETE_BATCH_SIZE):
+            targets = {"target_id": {"$in": node_ids[start : start + DELETE_BATCH_SIZE]}}
+            found = await _stored_records(self._read, self._source_id, targets)
+            edges = [(rid, meta) for rid, meta in found if rid not in going]
+            if not edges:
+                continue
+            paths = {meta["source_path"] for _, meta in edges}
+            for rel_path in paths:
+                self._forget(rel_path)
+            callers |= paths
+            await self._mark_unresolved(edges)
+        return callers
+
+    async def _forget_ambiguous_callers(self, node_ids: list[str], going: set[str]) -> set[str]:
+        """Forget the files whose ambiguous calls name a removed node: fewer candidates may now resolve them.
+
+        An ambiguous edge has no ``target_id``, so it is found by name. Its metadata stays until the re-index.
+        """
+        names = sorted({rid.rsplit(".", 1)[-1] for rid in node_ids})
+        paths: set[str] = set()
+        for start in range(0, len(names), DELETE_BATCH_SIZE):
+            named = {"target_name": {"$in": names[start : start + DELETE_BATCH_SIZE]}}
+            found = await _stored_records(self._read, self._source_id, named, {"origin": {"$eq": "ambiguous"}})
+            paths |= {meta["source_path"] for rid, meta in found if rid not in going}
+        for rel_path in paths:
+            self._forget(rel_path)
+        return paths
+
+    async def _mark_unresolved(self, edges: Stored) -> None:
+        """Rewrite *edges* in batches: a much-called function has more callers than one write may carry."""
+        for start in range(0, len(edges), DELETE_BATCH_SIZE):
+            batch = edges[start : start + DELETE_BATCH_SIZE]
+            metadatas = [{**meta, **_UNRESOLVED} for _, meta in batch]
+            await self._write(self._collection.update, ids=[rid for rid, _ in batch], metadatas=metadatas)
+
+    async def prune_file(self, rel_path: str, extracted: dict, result: Any, known_ids: set | None = None) -> bool:
         """Remove *rel_path*'s stored records that its new extraction no longer produces.
+
+        Stale node ids leave *known_ids*, also when the delete failed part-way: no later call may resolve to them.
+        True when a call of this same file pointed at one, so the file must not be hash-skipped.
 
         A failed prune is recorded on *result*, which makes the indexer forget the file's hash so the next run
         retries it; it never fails the file's own indexing.
         """
-        keep = produced_ids(extracted)
+        keep, gone = produced_ids(extracted), set()
 
         async def pick(stored: Stored) -> Stored:
-            return [(rid, meta) for rid, meta in stored if rid not in keep]
+            stale = [(rid, meta) for rid, meta in stored if rid not in keep]
+            gone.update(rid for rid, meta in stale if meta["record_type"] == "node")
+            return stale
 
-        await self._guarded(result, rel_path, {"source_path": {"$eq": rel_path}}, pick, f"file {rel_path}")
+        where = {"source_path": {"$eq": rel_path}}
+        callers = await self._guarded(result, rel_path, where, pick, f"file {rel_path}")
+        if known_ids is not None:
+            known_ids -= gone
+        return rel_path in callers
 
     async def prune_missing_files(self, root_dir: str, live_paths: set[str], result: Any) -> None:
         """Remove the records of files that are no longer in the tree.
@@ -116,36 +170,33 @@ class GraphPruner:
         The walk that built *live_paths* skips a directory it cannot read, so a path missing from it is only a
         candidate: a record goes only when its file is also absent on disk. An empty walk prunes nothing: an
         unreadable or missing checkout looks the same as a source with no code, and wiping the graph on that
-        evidence is not recoverable without a full re-embed. The paths whose records went are passed to the
-        ``forget`` the indexer gave this pruner, so restoring identical bytes re-indexes instead of hash-skipping.
+        evidence is not recoverable without a full re-embed. Each missing path is passed to the indexer's
+        ``forget`` BEFORE its records are deleted, so even a partly failed delete cannot hash-skip a restored file.
         """
         if not live_paths:
             logger.warning("code graph prune: source %s has no indexable files, keeping its records", self._source_id)
             return
-        removed: set[str] = set()
 
         async def pick(stored: Stored) -> Stored:
             candidates = {m.get("source_path") for _, m in stored if m.get("source_path") not in live_paths}
             missing = await asyncio.to_thread(_missing_on_disk, Path(root_dir), {c for c in candidates if c})
-            removed.update(missing)
+            for rel_path in missing:
+                self._forget(rel_path)
             return [(rid, meta) for rid, meta in stored if meta.get("source_path") in missing]
 
-        if await self._guarded(result, "the source", None, pick, "deleted files"):
-            for rel_path in removed:
-                self._forget(rel_path)
+        await self._guarded(result, "the source", None, pick, "deleted files")
 
-    async def _guarded(self, result: Any, label: str, where: dict | None, pick: Callable, what: str) -> bool:
-        """True when the prune completed."""
+    async def _guarded(self, result: Any, label: str, where: dict | None, pick: Callable, what: str) -> set[str]:
+        """Prune what *pick* selects; a failure other than a lost claim is recorded on *result*."""
         try:
             stored = await _stored_records(self._read, self._source_id, *((where,) if where else ()))
-            await self._remove(await pick(stored), what)
-            return True
+            return await self._remove(await pick(stored), what)
         except WriteFenced:
             raise
         except Exception as exc:
             logger.warning("code graph prune of %s in source %s failed: %s", label, self._source_id, exc)
             result.errors.append(f"{label}: stale graph records not pruned: {exc}")
-            return False
+            return set()
 
 
 def _missing_on_disk(root: Path, rel_paths: set[str]) -> set[str]:
@@ -155,6 +206,14 @@ def _missing_on_disk(root: Path, rel_paths: set[str]) -> set[str]:
 
 async def _direct(call: Callable[[], Awaitable[Any]]) -> Any:
     return await call()
+
+
+class PartialGraphDelete(RuntimeError):
+    """A source-graph delete stopped after *removed* records had already gone."""
+
+    def __init__(self, removed: int, cause: Exception) -> None:
+        super().__init__(f"stopped after {removed} record(s): {cause}")
+        self.removed = removed
 
 
 async def delete_source_graph(collection: Any, source_id: str, write: Callable[..., Awaitable[Any]] = _direct) -> int:
@@ -172,7 +231,12 @@ async def delete_source_graph(collection: Any, source_id: str, write: Callable[.
     ids = list(found.get("ids") or [])
     for start in range(0, len(ids), DELETE_BATCH_SIZE):
         batch = ids[start : start + DELETE_BATCH_SIZE]
-        await write(lambda: call_collection(collection.delete, ids=batch))
+        try:
+            await write(lambda: call_collection(collection.delete, ids=batch))
+        except Exception as exc:
+            if not start:
+                raise
+            raise PartialGraphDelete(start, exc) from exc
     logger.info("code graph prune: deleted %d record(s) of deleted source %s", len(ids), source_id)
     return len(ids)
 

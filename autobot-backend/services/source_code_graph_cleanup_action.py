@@ -67,6 +67,7 @@ async def execute_source_code_graph_cleanup(approval: "Approval", session: "Asyn
     except Exception as exc:
         logger.error("Approved code-graph cleanup of source %s failed: %s", source_id, exc)
         reason = f"the delete did not complete ({type(exc).__name__})"
+        removed = getattr(exc, "removed", 0)  # PartialGraphDelete: some records are already gone
     await record_cleanup_outcome(
         approval,
         session,
@@ -75,6 +76,7 @@ async def execute_source_code_graph_cleanup(approval: "Approval", session: "Asyn
         resource=f"code_graph:{source_id}",
         summary=f"Code-graph cleanup of a deleted source ({removed} record(s))",
         reason=reason,
+        partial=bool(reason and removed),
     )
     if reason:
         raise RuntimeError(reason)

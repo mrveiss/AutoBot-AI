@@ -490,9 +490,9 @@ class CodeIndexer:
         refreshed = extracted.get("shape_unchanged") and await self._refresh_line_ranges(rel_path, extracted, result)
         if not refreshed:
             await self._index_extraction(rel_path, extracted, result)
-            if not (result.failed or result.errors):  # a failed write keeps the old records (#23514)
-                await self._pruner.prune_file(rel_path, extracted, result)
-        if result.failed or result.errors:
+        clean = not (result.failed or result.errors)  # both write paths prune; a failed write keeps them (#23514)
+        relink = clean and await self._pruner.prune_file(rel_path, extracted, result, self._known_ids)
+        if relink or result.failed or result.errors:
             self._forget_file(rel_path)  # a file with a failed write is not indexed: the next run retries it (#22435)
         else:
             self._update_hash_cache(file_path, rel_path, extracted.get("shape"))
@@ -723,8 +723,7 @@ class CodeIndexer:
         same cache file, preventing last-write-wins cache corruption (#4895).
         """
         async with _get_cache_lock(str(self._cache_file)):
-            # Reload cache and known node ids inside the lock so this batch
-            # starts from the freshest snapshot of both (#4895, #13469).
+            # Reload cache and node ids inside the lock: this batch starts from a fresh snapshot (#4895, #13469).
             self._hash_cache = self._load_cache()
             self._known_ids = await self._seed_known_ids_from_collection()
 
@@ -733,6 +732,7 @@ class CodeIndexer:
             self._record_unsupported(aggregate, unsupported)
             await self._index_paths(paths, root_dir, force, aggregate)
             await self._pruner.prune_missing_files(root_dir, {str(p.relative_to(root_dir)) for p in paths}, aggregate)
+            self._known_ids = None  # a pruned id must not resolve a later call: seeded again on next use (#23514)
             aggregate.files_with_extractor = len(paths)
             aggregate.files_total = len(paths) + len(unsupported)
             await self._write_provenance(root_dir, aggregate)
