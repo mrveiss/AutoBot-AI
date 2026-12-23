@@ -68,7 +68,7 @@ from autobot_shared.ssot_role_mirrors import (  # #19319: SSOT defaults an Ansib
     SERVICE_AUTH_RATE_LIMIT_WINDOW_DEFAULT,
     SERVICE_AUTH_TIMESTAMP_WINDOW_DEFAULT,
 )
-from autobot_shared.ssot_system_paths import PathSplitSettings
+from autobot_shared.ssot_ssh import SSHIdentitySettings
 from autobot_shared.ssot_tls import TLSConfig, TLSMode
 
 _Env = Annotated[str, BeforeValidator(_profile.env_field), Field(validation_alias=AliasChoices(*_profile.ENV_NAMES))]
@@ -1217,7 +1217,7 @@ class DatabasePoolConfig(RedactedSettings):
     )
 
 
-class PathConfig(RedactedSettings, PathSplitSettings):
+class PathConfig(RedactedSettings, SSHIdentitySettings):
     """File-system path configuration.
 
     Provides a single source of truth for well-known AutoBot directories so

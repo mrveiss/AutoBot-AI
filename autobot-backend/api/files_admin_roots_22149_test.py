@@ -4,18 +4,45 @@
 # Author: mrveiss
 """The SLM admin file browser roots come from SSOT, not an account home directory (#22149)."""
 
-import pytest
-from fastapi import HTTPException
+from pathlib import Path
 
-from api import files
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+
+from api import files, files_admin_raw
 from autobot_shared.ssot_config import config
 
+_SYSTEM_CONFIG_DIR = Path("/etc/autobot")
+_SYSTEM_CONFIG_PATHS = (
+    _SYSTEM_CONFIG_DIR,
+    _SYSTEM_CONFIG_DIR / "slm-secrets.env",
+    _SYSTEM_CONFIG_DIR / "service-keys" / "main-backend.env",
+)
 
-def test_roots_are_the_install_base_then_logs_then_system_config():
+
+def test_no_root_contains_the_system_config_directory():
+    for root in files._admin_roots():
+        assert not _SYSTEM_CONFIG_DIR.is_relative_to(root)
+        assert not Path(root).is_relative_to(_SYSTEM_CONFIG_DIR)
+
+
+@pytest.mark.parametrize("path", _SYSTEM_CONFIG_PATHS)
+@pytest.mark.parametrize("route", ["/files", "/files/read", "/files/raw"])
+def test_system_config_paths_are_refused(route, path):
+    app = FastAPI()
+    app.include_router(files.router, prefix="/files")
+    app.include_router(files_admin_raw.router, prefix="/files")
+    app.dependency_overrides[files.check_admin_permission] = lambda: True
+    app.dependency_overrides[files_admin_raw.check_admin_permission] = lambda: True
+    response = TestClient(app, raise_server_exceptions=False).get(route, params={"path": str(path)})
+    assert response.status_code == 400
+
+
+def test_roots_are_the_install_base_then_the_logs_directory():
     roots = files._admin_roots()
     assert roots[0] == str(config.path.base_dir)
-    assert roots[2] == config.path.system_config_dir
-    assert len(roots) == 3
+    assert len(roots) == 2
 
 
 @pytest.mark.asyncio
