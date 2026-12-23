@@ -57,7 +57,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/analytics_cost.py": 616,
     "autobot-backend/api/analytics_dfa.py": 1219,
     "autobot-backend/api/analytics_embedding_patterns.py": 603,
-    "autobot-backend/api/analytics_evolution.py": 1193,
+    "autobot-backend/api/analytics_evolution.py": 1191,
     "autobot-backend/api/analytics_export.py": 656,
     "autobot-backend/api/analytics_llm_patterns.py": 934,
     "autobot-backend/api/analytics_log_patterns.py": 1039,
@@ -93,12 +93,12 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/git_mcp.py": 1336,
     "autobot-backend/api/http_client_mcp.py": 910,
     "autobot-backend/api/ide_integration.py": 923,
-    "autobot-backend/api/knowledge.py": 3197,
+    "autobot-backend/api/knowledge.py": 3192,
     "autobot-backend/api/knowledge_api_integration_test.py": 623,
     "autobot-backend/api/knowledge_categories.py": 656,
     "autobot-backend/api/knowledge_collections.py": 608,
-    "autobot-backend/api/knowledge_connectors.py": 900,
-    "autobot-backend/api/knowledge_maintenance.py": 1957,
+    "autobot-backend/api/knowledge_connectors.py": 898,
+    "autobot-backend/api/knowledge_maintenance.py": 1952,
     "autobot-backend/api/knowledge_mcp.py": 1390,
     "autobot-backend/api/knowledge_population.py": 1128,
     "autobot-backend/api/knowledge_search.py": 808,  # #16665: analytics endpoints moved out
@@ -138,14 +138,14 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/websockets.py": 1117,  # #16457: accepts routed through websocket_subprotocol.accept_websocket
     "autobot-backend/api/workflow.py": 912,
     "autobot-backend/auth_middleware.py": 1044,  # #16457: bearer parsing moved to websocket_subprotocol.py; #19061
-    "autobot-backend/autobot_memory_graph/property_graph.py": 629,
+    "autobot-backend/autobot_memory_graph/property_graph.py": 628,
     "autobot-backend/autobot_memory_graph/semantic_search.py": 700,
     "autobot-backend/benchmarks/benchmark_belief_state.py": 725,
     "autobot-backend/chat_history/context_overflow.py": 679,
     "autobot-backend/chat_history/session.py": 758,
     "autobot-backend/chat_workflow/graph.py": 1285,  # #19715; #21023
     "autobot-backend/chat_workflow/llm_handler.py": 1139,  # #20852: model reaches the refresh
-    "autobot-backend/chat_workflow/manager.py": 3675,  # #17273: turn_control; #19753: reasoning_kwargs
+    "autobot-backend/chat_workflow/manager.py": 3670,  # #17273: turn_control; #19753: reasoning_kwargs
     "autobot-backend/chat_workflow/tool_handler.py": 3438,  # #11542 dispatch merge + #14068 mirror + #19950
     "autobot-backend/chat_workflow/wired_hooks_test.py": 653,
     "autobot-backend/chat_workflow/workflow_plan_approval_test.py": 624,
@@ -191,10 +191,10 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/conversation_file_manager_init_test.py": 729,
     "autobot-backend/desktop_streaming_manager.py": 1408,
     "autobot-backend/enterprise_feature_manager.py": 955,
-    "autobot-backend/events/stream_manager.py": 618,
+    "autobot-backend/events/stream_manager.py": 614,
     "autobot-backend/events/types.py": 885,
     "autobot-backend/hardware_acceleration.py": 609,
-    "autobot-backend/initialization/lifespan.py": 2296,
+    "autobot-backend/initialization/lifespan.py": 2282,
     "autobot-backend/initialization/router_registry/feature_routers.py": 758,
     "autobot-backend/integrations/cloud_integration.py": 616,
     "autobot-backend/integrations/communication_integration.py": 605,
@@ -208,21 +208,21 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/judges/multi_agent_arbitrator.py": 611,
     "autobot-backend/judges/security_risk_judge.py": 842,
     "autobot-backend/knowledge/adapters/okf_adapter.py": 770,
-    "autobot-backend/knowledge/base.py": 663,
-    "autobot-backend/knowledge/bulk.py": 1891,
-    "autobot-backend/knowledge/categories.py": 862,
-    "autobot-backend/knowledge/collections.py": 646,
+    "autobot-backend/knowledge/base.py": 661,
+    "autobot-backend/knowledge/bulk.py": 1889,
+    "autobot-backend/knowledge/categories.py": 858,
+    "autobot-backend/knowledge/collections.py": 644,
     "autobot-backend/knowledge/connectors/base.py": 654,
     "autobot-backend/knowledge/connectors/credential_store.py": 745,  # #16444: rotate() validates the merged bundle
     "autobot-backend/knowledge/connectors/gdrive.py": 660,
     "autobot-backend/knowledge/connectors/gitlab.py": 836,
     "autobot-backend/knowledge/connectors/tests/test_credential_store.py": 1021,
-    "autobot-backend/knowledge/facts.py": 1622,
-    "autobot-backend/knowledge/ownership.py": 757,
+    "autobot-backend/knowledge/facts.py": 1614,
+    "autobot-backend/knowledge/ownership.py": 751,
     "autobot-backend/knowledge/pipeline/cognifiers/cognifiers_test.py": 806,
     "autobot-backend/knowledge/rag_benchmarks.py": 1605,
     "autobot-backend/knowledge/search.py": 1040,
-    "autobot-backend/knowledge/search_components/retrieval_learner.py": 734,
+    "autobot-backend/knowledge/search_components/retrieval_learner.py": 724,
     "autobot-backend/knowledge/search_quality.py": 925,
     "autobot-backend/knowledge/search_quality_test.py": 667,
     "autobot-backend/knowledge/stats.py": 985,
@@ -327,7 +327,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/services/knowledge/test_doc_indexer.py": 1462,
     "autobot-backend/services/knowledge/test_kb_synthesizer.py": 802,
     "autobot-backend/services/llm_cost_tracker.py": 1166,  # #16230: MODEL_PRICING table removed
-    "autobot-backend/services/llm_service.py": 996,  # #16845: usage recording and budget gate moved out
+    "autobot-backend/services/llm_service.py": 993,  # #16845: usage recording and budget gate moved out
     "autobot-backend/services/load_balancer.py": 677,
     "autobot-backend/services/nl_database_service.py": 771,
     "autobot-backend/services/npu_worker_manager.py": 1419,
@@ -415,12 +415,12 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/performance.py": 894,
     "autobot-slm-backend/api/roles.py": 680,
     "autobot-slm-backend/api/security.py": 962,
-    "autobot-slm-backend/api/services.py": 1012,
+    "autobot-slm-backend/api/services.py": 1011,
     "autobot-slm-backend/api/setup_wizard.py": 1325,
     "autobot-slm-backend/api/stateful.py": 683,
     "autobot-slm-backend/api/tls.py": 992,
     "autobot-slm-backend/api/updates.py": 1107,
-    "autobot-slm-backend/main.py": 725,  # #22946: startup reconcile -> services/startup_reconcile.py (was 772, #19368)
+    "autobot-slm-backend/main.py": 723,  # #22946: startup reconcile -> services/startup_reconcile.py (was 772, #19368)
     "autobot-slm-backend/models/database.py": 1137,
     "autobot-slm-backend/models/schemas.py": 2108,
     "autobot-slm-backend/monitoring/business_intelligence_dashboard.py": 1159,
@@ -463,7 +463,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot_shared/redis_client.py": 674,
     "autobot_shared/redis_management/connection_manager.py": 1288,
     "autobot_shared/security/ssrf_guard_test.py": 633,
-    "autobot_shared/ssot_config.py": 3155,  # splits: #19319, #15501, #19934, #18057
+    "autobot_shared/ssot_config.py": 3154,  # splits: #19319, #15501, #19934, #18057
     "autobot_shared/ssot_config_test.py": 747,
     "autobot_shared/ssot_constants.py": 855,
     "autobot_shared/user_management/team_service.py": 659,
