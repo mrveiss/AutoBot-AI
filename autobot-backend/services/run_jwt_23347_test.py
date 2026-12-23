@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""#23347: a user-bound run JWT reaches the MCP bridge routes only, and never authorises as an admin."""
+"""#23347: a user-bound run JWT reaches the listed bridge routes only, and never authorises as an admin."""
 
 import ast
 from pathlib import Path
@@ -16,12 +16,14 @@ from starlette.requests import Request
 
 from api.prometheus_mcp import PROMETHEUS_MCP_TOOL_DEFINITIONS
 from api.redis_mcp.tools import get_all_tools
+from autobot_shared.auth.jwt_core import JWTDecodeError
 from services.run_jwt import (
     RUN_JWT_BRIDGE_ROUTES,
     mint_run_jwt,
     refresh_run_jwt,
     run_jwt_path_allowed,
     run_jwt_principal,
+    validate_unbound_run_jwt,
 )
 from tests.conftest import load_real_auth_middleware
 
@@ -30,9 +32,26 @@ BOUND = {"run_id": "r1", "user_id": "u1", "user_role": "user", "scope": ["task:r
 UNBOUND = {"run_id": "r1", "scope": ["task:read"]}
 
 
-@pytest.mark.parametrize("path", [*RUN_JWT_BRIDGE_ROUTES, "/api/runs/r1/refresh", "/api/mcp/tools"])
-def test_a_user_bound_token_is_allowed_on_every_listed_bridge_route_and_on_run_paths(path):
+_PREFIX_ROUTES = [
+    "/api/runs/r1/jwt/refresh",
+    "/api/mcp/tools",
+    "/api/mcp/tool",
+    "/api/mcp/bridges/redis/disable",
+    "/api/mcp/cache/invalidate",
+    "/api/mcp/external_servers",
+    "/api/mcp/external_servers/s1",
+]
+
+
+@pytest.mark.parametrize("path", RUN_JWT_BRIDGE_ROUTES)
+def test_a_user_bound_token_is_allowed_on_every_listed_bridge_route(path):
     assert run_jwt_path_allowed(run_jwt_principal(BOUND), path)
+
+
+@pytest.mark.parametrize("path", _PREFIX_ROUTES)
+def test_the_run_and_mcp_prefixes_admit_an_unbound_token_and_refuse_a_user_bound_one(path):
+    assert run_jwt_path_allowed(run_jwt_principal(UNBOUND), path)
+    assert not run_jwt_path_allowed(run_jwt_principal(BOUND), path)
 
 
 @pytest.mark.parametrize("path", ["/api/redis/mcp/redis_get", "/api/manual/mcp/lookup_man_page"])
@@ -41,7 +60,7 @@ def test_a_non_user_bound_token_is_refused_on_a_bridge_path(path):
 
 
 @pytest.mark.parametrize("path", ["/api/admin/users", "/api/secrets/list", "/api/users/me", "/api/chat/send"])
-def test_a_user_bound_token_is_refused_on_a_non_bridge_non_run_path(path):
+def test_a_user_bound_token_is_refused_on_a_non_bridge_path(path):
     assert not run_jwt_path_allowed(run_jwt_principal(BOUND), path)
 
 
@@ -161,10 +180,8 @@ async def test_a_user_bound_run_jwt_claiming_admin_is_refused_by_the_admin_gate(
     assert refused.value.status_code == 401
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("user", [{"user_id": "u1", "user_role": "user"}, {}])
-async def test_a_refreshed_token_keeps_its_user_binding_and_gains_none(monkeypatch, user):
-    """A refresh revokes the old token, so a replacement without the user claims would get 403 on the bridges."""
+async def _refresh(monkeypatch, user):
+    """Refresh a token carrying *user* claims, past signature and denylist checks."""
     monkeypatch.setenv("RUN_JWT_SECRET", SECRET)
     claims = {"jti": "old", "run_id": "r1", "scope": ["task:read"], **user}
     redis = MagicMock(set=AsyncMock(return_value=True))
@@ -173,6 +190,29 @@ async def test_a_refreshed_token_keeps_its_user_binding_and_gains_none(monkeypat
         patch("services.run_jwt.validate_run_jwt", AsyncMock(return_value=claims)),
         patch("services.run_jwt.get_async_redis_client", AsyncMock(return_value=redis)),
     ):
-        token = await refresh_run_jwt("presented-token", "r1")
+        return await refresh_run_jwt("presented-token", "r1")
+
+
+@pytest.mark.asyncio
+async def test_refreshing_an_unbound_token_gains_no_user_binding(monkeypatch):
+    token = await _refresh(monkeypatch, {})
     fresh = jwt.decode(token, SECRET, algorithms=["HS256"], options={"verify_aud": False})
-    assert {k: fresh[k] for k in ("user_id", "user_role") if k in fresh} == user
+    assert not {"user_id", "user_role"} & set(fresh)
+
+
+@pytest.mark.asyncio
+async def test_a_user_bound_token_cannot_be_refreshed(monkeypatch):
+    """The refresh route is under ``/api/runs/``, which is not on the named list."""
+    with pytest.raises(JWTDecodeError):
+        await _refresh(monkeypatch, {"user_id": "u1", "user_role": "user"})
+
+
+@pytest.mark.asyncio
+async def test_the_mcp_server_route_refuses_a_user_bound_token(monkeypatch):
+    """``POST /api/mcp/tool`` takes a run JWT in ``params``, outside ``get_current_user``."""
+    monkeypatch.setenv("RUN_JWT_SECRET", SECRET)
+    with patch("services.run_jwt._ttl", return_value=300):
+        token = mint_run_jwt("r1", "t1", "agent-1", "tenant-1", ["task:read"], user_id="u1", user_role="user")
+    with patch("services.run_jwt._is_denied", AsyncMock(return_value=False)):
+        with pytest.raises(JWTDecodeError):
+            await validate_unbound_run_jwt(token)

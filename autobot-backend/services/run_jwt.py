@@ -116,9 +116,9 @@ _FALLBACK_SCOPES: list[str] = ["task:read"]
 
 _USER_CLAIM = "user_id"
 _USER_ROLE_CLAIM = "user_role"
-#: Where a run JWT is accepted by ``get_current_user`` (SEC-2 #6473).
+#: Where an UNBOUND run JWT is accepted by ``get_current_user`` (SEC-2 #6473). Never a user-bound one.
 _RUN_JWT_ROUTE_PREFIXES = ("/api/runs/", "/api/mcp/")
-#: The bridge routes a user-bound run JWT (the dispatcher's, #23347) also reaches, named per router and tool: the
+#: The only routes a user-bound run JWT (the dispatcher's, #23347) reaches, named per router and tool: the
 #: ``/api/<router>/mcp/<tool>`` routes ``MCPDispatcher`` posts to. A route that is not named here is refused.
 _BRIDGE_TOOLS: tuple[tuple[str, str], ...] = (
     (
@@ -162,11 +162,6 @@ RUN_JWT_BRIDGE_ROUTES: tuple[str, ...] = tuple(
 )
 
 
-def _user_claims(claims: Dict[str, Any]) -> Dict[str, Any]:
-    """The bound user of *claims* as ``mint_run_jwt`` arguments, so a refresh stays bound; empty if unbound."""
-    return {key: claims[key] for key in (_USER_CLAIM, _USER_ROLE_CLAIM) if claims.get(key)}
-
-
 def run_jwt_principal(claims: Dict[str, Any]) -> Dict[str, Any]:
     """The principal a validated run JWT authenticates as (SEC-2 #6473; user-bound form #23347).
 
@@ -189,10 +184,10 @@ def run_jwt_principal(claims: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def run_jwt_path_allowed(principal: Dict[str, Any], path: str) -> bool:
-    """Whether a run JWT principal may use *path*: the run/MCP prefixes, or a listed bridge route if user-bound."""
-    if path.startswith(_RUN_JWT_ROUTE_PREFIXES):
-        return True
-    return bool(principal.get("user_bound")) and path in RUN_JWT_BRIDGE_ROUTES
+    """Whether a run JWT principal may use *path*: a listed bridge route if user-bound, else the run/MCP prefixes."""
+    if principal.get("user_bound"):
+        return path in RUN_JWT_BRIDGE_ROUTES
+    return path.startswith(_RUN_JWT_ROUTE_PREFIXES)
 
 
 def get_run_jwt_scopes(agent_type: str, task_type: str | None = None) -> list[str]:
@@ -507,6 +502,18 @@ def revoke_run_jwt(token: str, agent_id: str | None = None) -> None:
     _emit_revoke_audit(claims, agent_id, remaining)
 
 
+async def validate_unbound_run_jwt(token: str) -> Dict[str, object]:
+    """``validate_run_jwt`` for the acceptors outside ``get_current_user``, none of which is a listed bridge route.
+
+    Raises:
+        JWTDecodeError: also when the token is user-bound (#23347).
+    """
+    claims = await validate_run_jwt(token)
+    if claims.get(_USER_CLAIM):
+        raise JWTDecodeError("run_jwt: a user-bound token is accepted only on the named bridge routes")
+    return claims
+
+
 async def refresh_run_jwt(token: str, run_id: str) -> str:
     """Refresh a run-scoped JWT, returning a new token with the same scope.
 
@@ -528,11 +535,11 @@ async def refresh_run_jwt(token: str, run_id: str) -> str:
     Raises:
         JWTExpiredError: The presented token has already expired.
         JWTDecodeError: The token is invalid, revoked, or its ``run_id``
-            claim does not match *run_id*, or Redis is unavailable.
+            claim does not match *run_id*, is user-bound, or Redis is unavailable.
         JWTRefreshConflictError: A concurrent refresh already claimed this
             token; caller should use the token from the winning request.
     """
-    claims = await validate_run_jwt(token)
+    claims = await validate_unbound_run_jwt(token)
 
     if str(claims.get("run_id", "")) != run_id:
         raise JWTDecodeError(f"run_jwt: run_id mismatch — token has {claims.get('run_id')!r}, expected {run_id!r}")
@@ -547,7 +554,7 @@ async def refresh_run_jwt(token: str, run_id: str) -> str:
 
     # Mint first so the agent retains a valid token even if the denylist
     # write fails (MVA-170 regression prevention).
-    new_token = mint_run_jwt(run_id, task_id, agent_id, tenant_id, scope, **_user_claims(claims))
+    new_token = mint_run_jwt(run_id, task_id, agent_id, tenant_id, scope)
 
     # Atomic SET NX: only the first concurrent caller claims the revocation.
     # The loser receives JWTRefreshConflictError and must reuse the winner's
