@@ -26,19 +26,15 @@ import aiohttp
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # `autobot_shared` lives at the repository root, which is not on the path when this
 # script is run standalone (#18094; same bootstrap as deployment_rollback.py).
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
 # #14518: the first-party imports below carried a stale ``backend.`` package
 # prefix -- no ``backend`` package exists -- and autobot-backend was never on
 # sys.path, so this script raised ModuleNotFoundError on its own import block
 # before doing any work. Add the directory the way the other operator entry
 # points in this tree do (#14129).
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):  # the backend, and `autobot_shared` (#18289)
-    if str(_root) not in sys.path:
-        sys.path.insert(0, str(_root))
+
+repo_root_bootstrap.add_backend_to_path()
 
 # Setup logging
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
