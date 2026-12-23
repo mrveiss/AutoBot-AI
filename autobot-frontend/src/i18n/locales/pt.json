@@ -5236,6 +5236,20 @@
       "item": "Versão {version}",
       "current": "Apresentada agora",
       "restore": "Mostrar esta versão"
+    },
+    "correct": {
+      "speaker": "Falante deste segmento",
+      "split": "Dividir",
+      "splitHere": "Dividir no cursor",
+      "placeCursor": "Coloque o cursor onde começa a segunda parte",
+      "join": "Unir ao seguinte",
+      "failed": "Não foi possível aplicar a correção."
+    },
+    "filter": {
+      "search": "Pesquisar na transcrição",
+      "speaker": "Filtrar por falante",
+      "allSpeakers": "Todos os falantes",
+      "noMatch": "Nenhum segmento corresponde."
     }
   },
   "systemStatus": {

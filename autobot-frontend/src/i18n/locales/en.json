@@ -11420,6 +11420,20 @@
       "item": "Version {version}",
       "current": "Shown now",
       "restore": "Show this version"
+    },
+    "correct": {
+      "speaker": "Speaker of this segment",
+      "split": "Split",
+      "splitHere": "Split at cursor",
+      "placeCursor": "Place the cursor where the second part begins",
+      "join": "Join with next",
+      "failed": "The correction could not be applied."
+    },
+    "filter": {
+      "search": "Search the transcript",
+      "speaker": "Filter by speaker",
+      "allSpeakers": "All speakers",
+      "noMatch": "No segments match."
     }
   },
   "systemStatus": {

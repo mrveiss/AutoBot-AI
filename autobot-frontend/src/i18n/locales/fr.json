@@ -5535,6 +5535,20 @@
       "title": "Versions antérieures",
       "current": "Affichée",
       "restore": "Afficher cette version"
+    },
+    "correct": {
+      "speaker": "Locuteur de ce segment",
+      "split": "Scinder",
+      "splitHere": "Scinder au curseur",
+      "placeCursor": "Placez le curseur au début de la seconde partie",
+      "join": "Fusionner avec le suivant",
+      "failed": "La correction n’a pas pu être appliquée."
+    },
+    "filter": {
+      "search": "Rechercher dans la transcription",
+      "speaker": "Filtrer par locuteur",
+      "allSpeakers": "Tous les locuteurs",
+      "noMatch": "Aucun segment ne correspond."
     }
   },
   "systemStatus": {

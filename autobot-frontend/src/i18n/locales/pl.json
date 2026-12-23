@@ -4846,6 +4846,20 @@
       "item": "Wersja {version}",
       "current": "Obecnie widoczna",
       "restore": "Pokaż tę wersję"
+    },
+    "correct": {
+      "speaker": "Mówca tego segmentu",
+      "split": "Podziel",
+      "splitHere": "Podziel w miejscu kursora",
+      "placeCursor": "Ustaw kursor na początku drugiej części",
+      "join": "Połącz z następnym",
+      "failed": "Nie udało się zastosować poprawki."
+    },
+    "filter": {
+      "search": "Szukaj w transkrypcji",
+      "speaker": "Filtruj według mówcy",
+      "allSpeakers": "Wszyscy mówcy",
+      "noMatch": "Brak pasujących segmentów."
     }
   },
   "systemStatus": {

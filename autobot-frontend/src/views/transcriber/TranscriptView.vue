@@ -7,6 +7,7 @@ import WaveformPlayer from '@/components/transcriber/WaveformPlayer.vue'
 import SegmentTable from '@/components/transcriber/SegmentTable.vue'
 import RecordingNotices from '@/components/transcriber/RecordingNotices.vue'
 import TranscriptVersions from '@/components/transcriber/TranscriptVersions.vue'
+import { useSegmentFilter } from '@/composables/transcriber/useSegmentFilter'
 import { useI18n } from 'vue-i18n'
 import {
   useTranscriberApi,
@@ -35,6 +36,28 @@ const loading = ref(true)
 const error = ref<string | null>(null)
 
 const player = ref<InstanceType<typeof WaveformPlayer> | null>(null)
+const { query, speakerId: speakerFilter, filtered } = useSegmentFilter(segments)
+const segmentOrder = computed(() => segments.value.map((s) => s.id))
+const correctionError = ref(false)
+
+// Re-read the transcript in place: a full load would remount the player.
+async function refresh() {
+  const transcript = await api.getTranscript(recordingId.value)
+  store.setTranscript(transcript)
+  segments.value = transcript.segments
+  speakers.value = transcript.speakers
+}
+
+async function correct(change: () => Promise<unknown>) {
+  correctionError.value = false
+  try {
+    await change()
+    await refresh()
+  } catch (err) {
+    logger.error('Failed to correct the transcript', err)
+    correctionError.value = true
+  }
+}
 
 const status = computed(() => recording.value?.status ?? null)
 const isInProgress = computed(
@@ -111,13 +134,26 @@ onMounted(load)
         :peaks="waveformPeaks"
         @seek="onPlaybackProgress"
       />
+      <div v-if="segments.length" class="transcript-filters">
+        <input v-model="query" type="search" :aria-label="t('transcriber.filter.search')" :placeholder="t('transcriber.filter.search')" />
+        <select v-model="speakerFilter" :aria-label="t('transcriber.filter.speaker')">
+          <option :value="null">{{ t('transcriber.filter.allSpeakers') }}</option>
+          <option v-for="speaker in speakers" :key="speaker.id" :value="speaker.id">{{ speaker.display_name }}</option>
+        </select>
+      </div>
+      <p v-if="correctionError" class="transcript-error" role="alert">{{ t('transcriber.correct.failed') }}</p>
       <SegmentTable
-        v-if="segments.length"
-        :segments="segments"
+        v-if="filtered.length"
+        :segments="filtered"
+        :order="segmentOrder"
         :speakers="speakers"
         :current-time="currentTime"
         @seek="onSegmentSeek"
+        @reassign="(id, speaker) => correct(() => api.setSegmentSpeaker(id, speaker))"
+        @split="(id, position) => correct(() => api.splitSegment(id, position))"
+        @join="(first, second) => correct(() => api.joinSegments(first, second))"
       />
+      <div v-else-if="segments.length" class="transcript-state">{{ t('transcriber.filter.noMatch') }}</div>
       <div v-else class="transcript-state">No transcript segments were produced for this recording.</div>
     </template>
   </div>
@@ -129,6 +165,12 @@ onMounted(load)
   flex-direction: column;
   gap: 1rem;
   padding: 1rem;
+}
+
+.transcript-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
 .transcript-player {

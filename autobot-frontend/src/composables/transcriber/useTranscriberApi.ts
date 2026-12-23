@@ -183,6 +183,12 @@ export function useTranscriberApi() {
       api.patch<Segment>(`${base}/segments/${segmentId}`, { text }),
     updateSpeaker: (speakerId: number, displayName: string) =>
       api.patch<Speaker>(`${base}/speakers/${speakerId}`, { display_name: displayName }),
+    setSegmentSpeaker: (segmentId: number, speakerId: number) =>
+      api.patch<Segment>(`${base}/segments/${segmentId}/speaker`, { speaker_id: speakerId }),
+    splitSegment: (segmentId: number, position: number) =>
+      api.post<Segment[]>(`${base}/segments/${segmentId}/split`, { position }),
+    joinSegments: (firstId: number, secondId: number) =>
+      api.post<Segment>(`${base}/segments/join`, { segment_ids: [firstId, secondId] }),
     createNote: (segmentId: number, content: string) =>
       api.post(`${base}/segments/${segmentId}/notes`, { content }),
     deleteNote: (noteId: number) => api.delete(`${base}/notes/${noteId}`),

@@ -4863,6 +4863,20 @@
       "item": "Versija {version}",
       "current": "Pašlaik redzama",
       "restore": "Rādīt šo versiju"
+    },
+    "correct": {
+      "speaker": "Šī segmenta runātājs",
+      "split": "Sadalīt",
+      "splitHere": "Sadalīt pie kursora",
+      "placeCursor": "Novietojiet kursoru, kur sākas otrā daļa",
+      "join": "Apvienot ar nākamo",
+      "failed": "Labojumu neizdevās piemērot."
+    },
+    "filter": {
+      "search": "Meklēt transkriptā",
+      "speaker": "Filtrēt pēc runātāja",
+      "allSpeakers": "Visi runātāji",
+      "noMatch": "Neviens segments neatbilst."
     }
   },
   "systemStatus": {

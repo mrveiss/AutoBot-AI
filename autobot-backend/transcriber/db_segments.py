@@ -11,6 +11,11 @@ import aiosqlite
 from transcriber.db_runs import CURRENT_VERSION
 
 
+def _values(fields: dict) -> tuple:
+    words = json.dumps(fields["words"]) if fields.get("words") else None
+    return fields["start_time"], fields["end_time"], fields["text"], fields["original_text"], words
+
+
 def _segment(row: aiosqlite.Row) -> dict:
     """A segment row with its stored word times decoded; absent stays ``None``."""
     segment = dict(row)
@@ -75,6 +80,36 @@ class SegmentStore:
         await self._db().commit()
         if cur.rowcount == 0:
             raise KeyError(f"no segment with id={segment_id}")
+
+    async def set_segment_speaker(self, segment_id: int, speaker_id: int) -> None:
+        await self._db().execute("UPDATE segments SET speaker_id=?, is_edited=1 WHERE id=?", (speaker_id, segment_id))
+        await self._db().commit()
+
+    async def apply_split(self, segment_id: int, first: dict, second: dict) -> int:
+        """Shorten *segment_id* to *first* (its notes stay) and add *second* after it."""
+        cur = await self._db().execute(
+            "INSERT INTO segments (recording_id, speaker_id, start_time, end_time, text, original_text, "
+            "is_edited, is_overlap, words, version) SELECT recording_id, speaker_id, ?, ?, ?, ?, 1, is_overlap, "
+            "?, version FROM segments WHERE id=?",
+            (*_values(second), segment_id),
+        )
+        await self._db().execute(
+            "UPDATE segments SET start_time=?, end_time=?, text=?, original_text=?, words=?, is_edited=1 WHERE id=?",
+            (*_values(first), segment_id),
+        )
+        await self._db().commit()
+        return cur.lastrowid
+
+    async def apply_join(self, keep_id: int, merged_id: int, joined: dict) -> None:
+        """Write *joined* over *keep_id*, move the other segment's notes to it, then drop the merged row."""
+        await self._db().execute(
+            "UPDATE segments SET start_time=?, end_time=?, text=?, original_text=?, words=?, is_overlap=?, "
+            "is_edited=1 WHERE id=?",
+            (*_values(joined), int(joined["is_overlap"]), keep_id),
+        )
+        await self._db().execute("UPDATE notes SET segment_id=? WHERE segment_id=?", (keep_id, merged_id))
+        await self._db().execute("DELETE FROM segments WHERE id=?", (merged_id,))
+        await self._db().commit()
 
     # ── Notes ─────────────────────────────────────────────────────────────────
 

@@ -6033,6 +6033,20 @@
       "title": "Frühere Versionen",
       "current": "Aktuell angezeigt",
       "restore": "Diese Version anzeigen"
+    },
+    "correct": {
+      "speaker": "Sprecher dieses Segments",
+      "split": "Teilen",
+      "splitHere": "An der Cursorposition teilen",
+      "placeCursor": "Setzen Sie den Cursor an den Beginn des zweiten Teils",
+      "join": "Mit nächstem verbinden",
+      "failed": "Die Korrektur konnte nicht angewendet werden."
+    },
+    "filter": {
+      "search": "Transkript durchsuchen",
+      "speaker": "Nach Sprecher filtern",
+      "allSpeakers": "Alle Sprecher",
+      "noMatch": "Keine passenden Segmente."
     }
   },
   "systemStatus": {

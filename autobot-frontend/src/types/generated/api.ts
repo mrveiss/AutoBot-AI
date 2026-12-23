@@ -7444,6 +7444,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/transcriber/segments/{segment_id}/speaker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["reassign_segment_api_transcriber_segments__segment_id__speaker_patch"];
+        trace?: never;
+    };
+    "/api/transcriber/segments/{segment_id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["split_api_transcriber_segments__segment_id__split_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/segments/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["join_api_transcriber_segments_join_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/transcriber/recordings/{recording_id}/export": {
         parameters: {
             query?: never;
@@ -73243,6 +73291,13 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** SegmentJoin */
+        SegmentJoin: {
+            /** Segment Ids */
+            segment_ids: number[];
+        } & {
+            [key: string]: unknown;
+        };
         /** SegmentOut */
         SegmentOut: {
             /** Id */
@@ -73265,6 +73320,20 @@ export interface components {
             is_overlap: boolean;
             /** Words */
             words?: components["schemas"]["WordOut"][] | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SegmentSpeaker */
+        SegmentSpeaker: {
+            /** Speaker Id */
+            speaker_id: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SegmentSplit */
+        SegmentSplit: {
+            /** Position */
+            position: number;
         } & {
             [key: string]: unknown;
         };
@@ -96766,6 +96835,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reassign_segment_api_transcriber_segments__segment_id__speaker_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                segment_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SegmentSpeaker"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentOut"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    split_api_transcriber_segments__segment_id__split_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                segment_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SegmentSplit"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentOut"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    join_api_transcriber_segments_join_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SegmentJoin"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentOut"];
                 };
             };
             422: {

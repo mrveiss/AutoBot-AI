@@ -130,6 +130,18 @@ class SegmentUpdate(BaseModel):
     text: str = Field(min_length=0, max_length=5000)
 
 
+class SegmentSpeaker(BaseModel):
+    speaker_id: int = Field(gt=0)
+
+
+class SegmentSplit(BaseModel):
+    position: int = Field(gt=0, description="Character position in the segment's text to split before")
+
+
+class SegmentJoin(BaseModel):
+    segment_ids: list[int] = Field(min_length=2, max_length=2)
+
+
 class NoteCreate(BaseModel):
     content: str = Field(min_length=1, max_length=2000)
 

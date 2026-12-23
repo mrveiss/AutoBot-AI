@@ -6043,6 +6043,20 @@
       "item": "Versión {version}",
       "current": "Visible ahora",
       "restore": "Mostrar esta versión"
+    },
+    "correct": {
+      "speaker": "Hablante de este segmento",
+      "split": "Dividir",
+      "splitHere": "Dividir en el cursor",
+      "placeCursor": "Coloque el cursor donde empieza la segunda parte",
+      "join": "Unir con el siguiente",
+      "failed": "No se pudo aplicar la corrección."
+    },
+    "filter": {
+      "search": "Buscar en la transcripción",
+      "speaker": "Filtrar por hablante",
+      "allSpeakers": "Todos los hablantes",
+      "noMatch": "Ningún segmento coincide."
     }
   },
   "systemStatus": {

@@ -3,12 +3,44 @@
 <script setup lang="ts">
 import type { Segment, Speaker } from '@/composables/transcriber/useTranscriberApi'
 import { useTranscriberApi } from '@/composables/transcriber/useTranscriberApi'
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import SegmentActions from '@/components/transcriber/SegmentActions.vue'
 import { useInlineEdit } from '@/composables/useInlineEdit'
 import { useTranscriberStore } from '@/stores/transcriber/useTranscriberStore'
 
-const props = defineProps<{ segments: Segment[]; speakers: Speaker[]; currentTime?: number }>()
-const emit = defineEmits<{ (e: 'seek', seconds: number): void }>()
+const props = defineProps<{
+  segments: Segment[]
+  speakers: Speaker[]
+  currentTime?: number
+  /** Ids in transcript order: joining is offered only between true neighbours, not filtered ones. */
+  order?: number[]
+}>()
+const emit = defineEmits<{
+  (e: 'seek', seconds: number): void
+  (e: 'reassign', segmentId: number, speakerId: number): void
+  (e: 'split', segmentId: number, position: number): void
+  (e: 'join', firstId: number, secondId: number): void
+}>()
+
+const splittingId = ref<number | null>(null)
+const splitBox = ref<HTMLTextAreaElement[]>([])
+
+// Split is two steps: place the cursor in the text, then confirm at that point.
+function onSplit(seg: Segment) {
+  if (splittingId.value !== seg.id) {
+    splittingId.value = seg.id
+    return
+  }
+  const position = splitBox.value[0]?.selectionStart ?? 0
+  splittingId.value = null
+  if (position > 0) emit('split', seg.id, position)
+}
+
+function nextId(seg: Segment): number | null {
+  const order = props.order ?? props.segments.map((s) => s.id)
+  return order[order.indexOf(seg.id) + 1] ?? null
+}
 
 const { t } = useI18n()
 const api = useTranscriberApi()
@@ -51,7 +83,17 @@ function isActive(seg: Segment) {
       <div class="segment-text-cell">
         <span v-if="seg.is_overlap" class="segment-overlap">{{ t('transcriber.overlap') }}</span>
         <textarea
-          v-if="editingId === seg.id"
+          v-if="splittingId === seg.id"
+          ref="splitBox"
+          class="segment-split-input"
+          rows="2"
+          readonly
+          :value="seg.text"
+          :aria-label="t('transcriber.correct.placeCursor')"
+          @keydown.escape="splittingId = null"
+        />
+        <textarea
+          v-else-if="editingId === seg.id"
           v-model="editText"
           class="segment-edit-input"
           rows="2"
@@ -66,6 +108,15 @@ function isActive(seg: Segment) {
           @dblclick="startEdit(seg)"
           :title="'Double-click to edit'"
         >{{ seg.text }}</span>
+        <SegmentActions
+          :segment="seg"
+          :speakers="speakers"
+          :can-join="nextId(seg) !== null"
+          :splitting="splittingId === seg.id"
+          @reassign="(speakerId) => emit('reassign', seg.id, speakerId)"
+          @split="onSplit(seg)"
+          @join="emit('join', seg.id, nextId(seg)!)"
+        />
       </div>
     </div>
   </div>
