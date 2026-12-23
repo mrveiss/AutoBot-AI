@@ -298,8 +298,8 @@ def lacks_answer(text: str, iteration: int) -> bool:
     (#23296).
 
     Cleaning removes the call and the reasoning, so without a fallback the turn would end with no reply a user can
-    read; the graph path substitutes the same ``NO_ANSWER_FALLBACK`` (``graph_parse_feedback``). A deferred
-    plan-first reply is exempt on both paths (#716).
+    read. The manager and graph (``graph_parse_feedback``) paths both decide by this rule and substitute the same
+    ``NO_ANSWER_FALLBACK``. A deferred plan-first reply is exempt (#716).
     """
     return not is_deferred_plan(text, iteration) and not visible_answer(text)
 

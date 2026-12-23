@@ -16,7 +16,7 @@ from typing import Any, Dict, Mapping
 
 import chat_workflow.limits as limits
 from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
-from chat_workflow.tool_call_args import clean_reply_text, is_deferred_plan, parse_failure_step, visible_answer
+from chat_workflow.tool_call_args import clean_reply_text, is_deferred_plan, lacks_answer, parse_failure_step
 
 #: ``ChatState`` keys this module owns; reset at the start of a turn.
 INITIAL_PARSE_STATE: Dict[str, Any] = {"parse_retries": 0, "parse_retry_pending": False}
@@ -51,7 +51,7 @@ def apply_parse_feedback(
     settled = settled or not answered
     step = None if settled else parse_failure_step(response, iteration)
     if step is None:
-        if not settled and not visible_answer(response):
+        if not settled and lacks_answer(response, iteration):
             return _fallback(state, update, stream_cb)  # #23296: no answer to show, whatever the evaluator says
         return {**update, "parse_retry_pending": False}
     retries = state.get("parse_retries", 0)
