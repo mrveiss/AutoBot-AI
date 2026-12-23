@@ -64,21 +64,10 @@ _UPPER = re.compile(rb"[A-Z]")
 #: in an exempt file is a finding, and a fixed or deleted one fails until its
 #: entry shrinks. Entries may only be removed.
 EXEMPT: dict[str, tuple[str, int, str]] = {
-    "autobot-backend/code_intelligence/precommit_analyzer_test.py": (
-        PEM,
-        2,
-        "test fixture: proves the pre-commit analyzer blocks a private-key header;"
-        " the key body is truncated to a few characters",
-    ),
     "autobot-frontend/src/components/security/SecretsManager.vue": (
         PEM,
         2,
         "input placeholder showing the expected SSH-key format; the body is '...'",
-    ),
-    "docs/design/CHAT_INFRASTRUCTURE_ACCESS_DESIGN.md": (
-        PEM,
-        1,
-        "design-doc example payload; the body is '...'",
     ),
 }
 

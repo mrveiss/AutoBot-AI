@@ -178,5 +178,7 @@ UNSCOPED = frozenset(
         "probe-singleton-peek-only-23426",
         # #23426: the items are collection .get call sites ("path:line"), not paths, so no prefix describes them.
         "chroma-get-bounded-23426",
+        # #23632: every tracked file, since a key-shaped literal can be written in any file of any component.
+        "no-keyshaped-literals",
     }
 )

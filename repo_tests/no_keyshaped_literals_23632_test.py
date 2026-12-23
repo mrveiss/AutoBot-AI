@@ -4,51 +4,24 @@
 # Author: mrveiss
 """No tracked file holds a key-shaped literal (#23632).
 
-Credentials live in the secrets manager, so the tree holds no value a secret scanner would report,
-example and test keys included. Build one at run time with ``autobot_shared.fake_credentials``.
-
-There is no allow-list, and no baseline: any hit fails. The report names file, line and shape, never
-the value.
-
-What this cannot see, so a clean run is read correctly: files that are not UTF-8 text are skipped; a
-shape not listed in ``SHAPES`` passes; so does a body shorter than its pattern asks (``sk-test123``),
-and an AWS secret key that is neither assigned to a name saying so nor the documentation example.
+The detector and its stated blind spots are in ``pipeline-scripts/keyshaped_literals.py``; CI's
+ungated ``secret-detection`` job runs it too, so a docs-only change cannot skip it.
 """
 
 from __future__ import annotations
 
-import re
+import time
 from pathlib import Path
 
 import pytest
+import yaml
+from keyshaped_literals import SHAPES, findings, scan
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
 from autobot_shared import fake_credentials as fake
+from autobot_shared.secret_redaction import _JWT_RE
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
-
-#: A value is its provider prefix plus its body; a prefix alone, or a run-time concatenation, is not one.
-SHAPES: dict[str, re.Pattern[str]] = {
-    name: re.compile(pattern)
-    for name, pattern in {
-        "aws-access-key-id": r"(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])",
-        "aws-secret-access-key": r"(?i:aws_?secret_?(?:access_?)?key)[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])",
-        "aws-example-secret-key": "wJalr" + "XUtnFEMI|[A-Za-z0-9/+]{20,}EXAMPLE" + "KEY",
-        "sk-api-key": r"(?<![A-Za-z0-9])sk-(?:[A-Za-z0-9]{20,}|(?:ant|proj|or|svcacct)-[A-Za-z0-9_-]{16,})",
-        "stripe-key": r"(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}",
-        "github-token": r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}",
-        "gitlab-token": r"glpat-[0-9A-Za-z_-]{20,}",
-        "slack-token": r"xox[abposr]-[0-9A-Za-z-]{10,}",
-        "slack-webhook": r"hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]+",
-        "google-api-key": r"AIza[0-9A-Za-z_-]{30,}",
-        "huggingface-token": r"(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30,}",
-        "npm-token": r"(?<![A-Za-z0-9])npm_[A-Za-z0-9]{36}",
-        "sendgrid-key": r"SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}",
-        "telegram-bot-token": r"(?<![0-9])[0-9]{8,10}:AA[A-Za-z0-9_-]{33}",
-        "jwt": r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}",
-        "pem-private-key": r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----",
-    }.items()
-}
 
 
 def _tracked(root: Path) -> list[str]:
@@ -66,31 +39,30 @@ REACH = declare(
 )
 
 
-def findings(text: str) -> list[tuple[int, str]]:
-    """``(line, shape)`` for every key-shaped literal in *text*."""
-    return sorted(
-        (text.count("\n", 0, match.start()) + 1, name)
-        for name, pattern in SHAPES.items()
-        for match in pattern.finditer(text)
-    )
-
-
-def _scan(root: Path) -> tuple[int, list[str]]:
-    read, hits = 0, []
-    for rel in REACH.examined(root):
-        try:
-            text = (root / rel).read_text(encoding="utf-8")
-        except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError):
-            continue  # binary asset, a path deleted in the working tree, or a submodule link
-        read += 1
-        hits += [f"{rel}:{line} {shape}" for line, shape in findings(text)]
-    return read, hits
-
-
 def test_no_tracked_file_holds_a_key_shaped_literal() -> None:
-    read, hits = _scan(repo_root())
-    assert read > len(REACH.examined(repo_root())) * 0.9, f"only {read} files were readable as text"
+    paths = REACH.examined(repo_root())
+    read, hits = scan(repo_root(), paths)
+    assert read > len(paths) * 0.9, f"only {read} files were readable as text"
     assert not hits, "key-shaped literal(s); build them with autobot_shared.fake_credentials:\n" + "\n".join(hits)
+
+
+def test_the_jwt_shape_is_the_products_own() -> None:
+    assert SHAPES["jwt"].pattern == _JWT_RE.pattern
+
+
+@pytest.mark.parametrize("unit", ["A1b+/", "a1b2-", "eyJ0 ", "-----BEGIN "])
+def test_a_long_line_is_scanned_quickly(unit: str) -> None:
+    line = (unit * (100_000 // len(unit) + 1))[:100_000]
+    started = time.perf_counter()
+    findings(line)
+    assert time.perf_counter() - started < 1.0
+
+
+def test_the_secret_detection_job_runs_the_detector() -> None:
+    workflow = (repo_root() / ".github/workflows/_gate-security.yml").read_text(encoding="utf-8")
+    job = yaml.safe_load(workflow)["jobs"]["secret-detection"]
+    runs = "\n".join(step.get("run", "") for step in job["steps"])
+    assert "git ls-files -z | python3 pipeline-scripts/keyshaped_literals.py" in runs
 
 
 def _positive_controls() -> dict[str, str]:

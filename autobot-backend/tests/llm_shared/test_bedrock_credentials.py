@@ -17,11 +17,11 @@ Tests cover:
 - Security warnings for long-lived credentials
 """
 
-from autobot_shared.fake_credentials import aws_access_key_id, aws_secret_access_key
 import logging
 
 import pytest
 
+from autobot_shared.fake_credentials import aws_access_key_id, aws_secret_access_key
 from llm_shared.providers.bedrock_credentials import validate_credential_pair
 
 _ACCESS_KEY = aws_access_key_id()
@@ -59,7 +59,7 @@ class TestBedrockCredentialValidation:
             aws_access_key_id(body=_ACCESS_KEY[4:].lower()),  # lowercase after the prefix
             aws_access_key_id("akia"),  # lowercase AKIA
             aws_access_key_id("asia"),  # lowercase ASIA
-            aws_access_key_id("AKIA-")[:-2],  # special character
+            aws_access_key_id(body="IOSFODNN7EXAMPL!"),  # special character
             12345,  # not a string: reachable through a vault row's json.loads
         ],
     )

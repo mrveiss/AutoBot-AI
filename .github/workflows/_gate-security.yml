@@ -500,6 +500,15 @@ jobs:
         set -euo pipefail
         git ls-files -z | python3 pipeline-scripts/tracked_key_material.py
 
+    # #23632: no key-shaped literal in any tracked file. Here because this job is ungated, so a
+    # change that skips the python suite (docs, JSON, YAML) is scanned too.
+    - name: Key-shaped literals in any tracked file
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        git ls-files -z | python3 pipeline-scripts/keyshaped_literals.py
+
     - name: detect-secrets over every tracked file, against the audited baseline
       # `!cancelled()` so a key-material finding above cannot hide this
       # scanner's result (#13543).

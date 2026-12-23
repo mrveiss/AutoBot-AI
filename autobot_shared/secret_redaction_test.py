@@ -18,9 +18,16 @@ well-known, publicly-documented placeholder shape for a real one.
 
 from __future__ import annotations
 
-from autobot_shared.fake_credentials import github_token, openai_api_key, pem_marker, slack_bot_token
 import pytest
 
+from autobot_shared.fake_credentials import (
+    aws_access_key_id,
+    github_token,
+    jwt_token,
+    openai_api_key,
+    pem_marker,
+    slack_bot_token,
+)
 from autobot_shared.secret_redaction import (
     REDACTED_PLACEHOLDER,
     ContentMatch,
@@ -30,15 +37,9 @@ from autobot_shared.secret_redaction import (
 
 _OPENAI_SHAPED = openai_api_key()
 _GITHUB_SHAPED = github_token(body="abcdefghij1234567890ABCDEFGHIJ1234")
-_AWS_SHAPED = "".join(["AK", "IA", "IOSF", "ODNN7", "EXAMPLE"])
+_AWS_SHAPED = aws_access_key_id()
 _SLACK_SHAPED = slack_bot_token("123456789012-abcdefghijklmnop")
-_JWT_SHAPED = ".".join(
-    [
-        "eyJhbGciOiJIUzI1NiJ9",
-        "eyJzdWIiOiIxMjM0NTY3ODkwIn0",
-        "dGhpc2lzYXNpZ25hdHVyZQ",
-    ]
-)
+_JWT_SHAPED = jwt_token()
 
 # #16688: a JWT whose PAYLOAD does not begin ``eyJ``. A payload only starts
 # ``eyJ`` when its JSON begins exactly ``{"``; a serializer that emits a space

@@ -13,9 +13,9 @@ Tests verify:
 5. Built-in extensions (logging, secret masking)
 """
 
-from autobot_shared.fake_credentials import aws_access_key_id, openai_api_key
 import pytest
 
+from autobot_shared.fake_credentials import aws_access_key_id, openai_api_key
 from middleware.base import Extension, HookContext
 from middleware.builtin import LoggingExtension, SecretMaskingExtension
 from middleware.hooks import HookPoint, get_hook_metadata
@@ -691,8 +691,7 @@ class TestSecretMaskingExtension:
     def test_mask_aws_key(self):
         """Should mask AWS access keys."""
         ext = SecretMaskingExtension()
-        text = f"AWS_ACCESS_KEY_ID={aws_access_key_id()}"
-        masked = ext.mask_secrets(text)
+        masked = ext.mask_secrets(f"AWS_ACCESS_KEY_ID={aws_access_key_id()}")
 
         assert "****" in masked
 
