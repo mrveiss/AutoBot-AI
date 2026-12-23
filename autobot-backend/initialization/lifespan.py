@@ -2102,6 +2102,7 @@ def _report_shutdown_outcome(report: "_ShutdownReport") -> None:
 
 async def _stop_request_and_scheduled_work(app: FastAPI, report: _ShutdownReport) -> None:
     """Shutdown stage 1: stop what serves requests or runs on a schedule (#16250)."""
+    await shutdown_steps.drain_source_delete_cleanups(report)  # first: it writes to stores stopped below
     await shutdown_steps.stop_state_services(app, report)
     await shutdown_steps.stop_connector_and_skill_schedulers(app, report)
     await shutdown_steps.stop_vector_store_workers(app, report)

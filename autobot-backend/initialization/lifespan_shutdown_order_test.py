@@ -22,6 +22,7 @@ from initialization import lifespan_shutdown
 _ORDER = [
     "cancel_background_init_task",
     "shutdown_code_analysis_pool",
+    "drain_source_delete_cleanups",
     "stop_state_services",
     "stop_connector_and_skill_schedulers",
     "stop_vector_store_workers",

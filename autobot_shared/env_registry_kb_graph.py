@@ -313,3 +313,14 @@ register_env_var(
         component="backend",
     )
 )
+
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS",
+        type=float,
+        default=25.0,
+        description="Seconds shutdown waits for the cleanup of deleted code sources that is still running.",
+        component="backend",
+    )
+)

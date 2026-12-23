@@ -8,6 +8,7 @@ import pytest
 
 from api.codebase_analytics import source_paths, source_service, source_storage
 from api.codebase_analytics.source_models import CodeSource, SourceStatus, SourceType
+from autobot_shared.async_compat import fire_and_forget
 
 
 @pytest.mark.asyncio
@@ -225,3 +226,35 @@ class TestDeletingASourceDeletesItsCodeGraph:
         release.set()
 
         await asyncio.wait_for(done.wait(), timeout=1)
+
+
+class TestShutdownDrainsSourceCleanups:
+    """A restart mid-purge must not drop the cleanup, and must not hang on it (#23514)."""
+
+    @staticmethod
+    def _cleanup(coro):
+        return fire_and_forget(coro, name="source-delete-cleanup-src-9")
+
+    @pytest.mark.asyncio
+    async def test_it_waits_for_a_running_cleanup(self):
+        done = []
+
+        async def work():
+            await asyncio.sleep(0.01)
+            done.append(True)
+
+        self._cleanup(work())
+        await source_service.drain_source_cleanups()
+
+        assert done == [True]
+
+    @pytest.mark.asyncio
+    async def test_the_wait_is_bounded_and_names_what_is_left(self, monkeypatch):
+        monkeypatch.setattr(source_service, "SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS", 0.01)
+        task = self._cleanup(asyncio.sleep(30))
+
+        with pytest.raises(TimeoutError, match="source-delete-cleanup-src-9"):
+            await source_service.drain_source_cleanups()
+
+        assert not task.done()
+        task.cancel()
