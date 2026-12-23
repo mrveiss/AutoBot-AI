@@ -108,6 +108,33 @@ def test_a_link_to_or_named_as_a_secret_is_refused(client, root, link, destinati
     assert link not in _listed(client, root)
 
 
+def _link_directory(root, link):
+    _write(root, "ordinary/config")
+    (root / link).symlink_to(root / "ordinary", target_is_directory=True)
+
+
+@pytest.mark.parametrize("asked", [".kube/config", "%2Ekube/config"])
+@pytest.mark.parametrize("route", ["/files/read", "/files/raw"])
+def test_a_file_under_a_linked_secret_directory_is_refused(client, root, route, asked):
+    """``.kube/config`` is a credential file by its directory, also when ``.kube`` is a link (#23641)."""
+    _link_directory(root, ".kube")
+    assert client.get(route, params={"path": f"{root}/{asked}"}).status_code == 400
+
+
+def test_a_linked_secret_directory_is_not_listed(client, root):
+    _link_directory(root, ".kube")
+    assert _listed(client, root) == ["ordinary"]
+    assert client.get("/files", params={"path": str(root / ".kube")}).status_code == 400
+
+
+def test_an_ordinary_linked_directory_is_still_served(client, root):
+    _link_directory(root, "current")
+    for route in ("/files/read", "/files/raw"):
+        assert client.get(route, params={"path": str(root / "current" / "config")}).status_code == 200
+    assert _listed(client, root / "current") == ["config"]
+    assert _listed(client, root) == ["current", "ordinary"]
+
+
 def test_a_root_with_a_secret_looking_name_still_serves_its_files(client, tmp_path, monkeypatch):
     allowed = tmp_path / "secrets"
     allowed.mkdir()

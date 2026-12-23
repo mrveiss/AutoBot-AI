@@ -19,6 +19,7 @@ from autobot_shared.log_dir import resolve_logs_dir
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_file_names import is_secret_file_name
 from autobot_shared.security.path_http import PATH_REFUSED_DETAIL, PATH_REFUSED_STATUS, require_contained_path
+from autobot_shared.security.path_validator import canonicalize_path
 from autobot_shared.ssot_config import config
 
 logger = get_logger(__name__)
@@ -33,10 +34,23 @@ def _admin_roots() -> list[str]:
     return [str(config.path.base_dir), str(resolve_logs_dir(config.path.logs_dir))]
 
 
-def _is_secret_path(requested: Path, resolved: Path) -> bool:
-    """Whether the name asked for, or anything the path resolves to below a root, names a secret.
+def _requested_names(requested: Path, bases: list[Path]) -> list[str]:
+    """The names in the path as asked for that sit below a root, a linked directory under its link's name.
 
-    A link with an innocent name to a secret file is a secret, and so is a secret name linking elsewhere.
+    A name sits below a root when the directory holding it resolves into one, however the root was spelled.
+    """
+    return [
+        part.name
+        for part in (requested, *requested.parents)
+        if any(Path(os.path.realpath(part.parent)).is_relative_to(base) for base in bases)
+    ]
+
+
+def _is_secret_path(requested: Path, resolved: Path) -> bool:
+    """Whether a name below a root, in the path as asked for or as it resolves, names a secret.
+
+    A link with an innocent name to a secret file is a secret, and so is a secret name linking elsewhere,
+    a directory name included: ``.kube/config`` stays a secret when ``.kube`` is a link.
     Only the parts below a root are judged, so a root's own name never hides the root itself.
     The system config directory (its env files hold secrets) is refused even when a browse root reaches it.
     """
@@ -44,6 +58,7 @@ def _is_secret_path(requested: Path, resolved: Path) -> bool:
         return True
     bases = [Path(os.path.realpath(root)) for root in _admin_roots()]
     names = [] if resolved in bases and requested.name == resolved.name else [requested.name, resolved.name]
+    names.extend(_requested_names(requested, bases))
     for base in bases:
         if resolved.is_relative_to(base):
             names.extend(resolved.relative_to(base).parts)
@@ -54,7 +69,7 @@ def _validate_admin_path(path: str) -> Path:
     """Resolve *path*; refuse it when it leaves the roots or names secret material."""
     # #13579: one refusal for every reason, so the caller never learns which boundary it hit.
     resolved = require_contained_path(path, allowed_roots=_admin_roots())
-    if _is_secret_path(Path(path), resolved):
+    if _is_secret_path(Path(canonicalize_path(path)), resolved):
         logger.warning("admin file browser refused a secret path: %r", path)
         raise HTTPException(status_code=PATH_REFUSED_STATUS, detail=PATH_REFUSED_DETAIL)
     return resolved
