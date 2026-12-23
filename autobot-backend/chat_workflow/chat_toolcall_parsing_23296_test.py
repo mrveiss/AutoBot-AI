@@ -478,3 +478,9 @@ async def test_final_pass_leaves_no_empty_box_or_blank_code_line(text, expected)
 
 def test_cleaning_a_failed_call_out_of_a_box_leaves_no_empty_box():  # #23174
     assert clean_reply_text(f"Run:\n```\n{UNDECODABLE_CALL}\n```") == "Run:"
+
+
+@pytest.mark.parametrize("removed", ["</TOOL_CALL>", UNDECODABLE_CALL], ids=["stray-closer", "failed-call"])
+def test_removed_markup_glued_to_a_closer_does_not_stop_a_later_unwrap(removed):  # #23174
+    text = f"```bash\nls\n{removed}```\n[ANSWER]Done[/ANSWER]"
+    assert clean_reply_text(text) == "```bash\nls\n```\nDone"

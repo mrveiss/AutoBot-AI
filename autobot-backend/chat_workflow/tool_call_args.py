@@ -237,7 +237,9 @@ def clean_reply_text(text: str) -> str:
 
     normalized = normalize_tool_call_brackets(text or "")  # `[TOOL_CALL ...]` must meet the same parse check
     kept = TOOL_CALL_PATTERN.sub(_drop_if_failed, normalized)
-    cleaned = _unwrap_outside_calls(strip_unparsed_tool_tags(_drop_unmatched_fragments(kept)))
+    # A mark glued to a fence closer would keep the fence open while unwrapping, so it leaves the line first.
+    marked = marks_off_fence_lines(_drop_unmatched_fragments(kept), _REMOVED_MARK)
+    cleaned = _unwrap_outside_calls(strip_unparsed_tool_tags(marked))
     return drop_marks(cleaned, _REMOVED_MARK)
 
 
