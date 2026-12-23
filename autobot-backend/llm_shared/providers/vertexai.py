@@ -126,7 +126,8 @@ class VertexAIProvider(BaseProvider):
     def _sync_credentials(self) -> None:
         """Rebuild credentials when the vaulted JSON changed; call with ``self._lock`` held (#23464).
 
-        The vault is read on every call so a rotation applies. The credentials and the value they came from
+        The key is resolved on every call, so a rotation handled by this worker applies at once; other
+        workers keep their hydrated value until restart (#22628). The credentials and the value they came from
         are published together, so no reader sees one without the other. A value that cannot be built into
         credentials publishes None (not configured): a failed rotation never keeps serving the old key.
         ``VaultKeyUnavailableError`` propagates on purpose: callers run this via ``to_thread`` and surface it.

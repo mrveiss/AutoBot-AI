@@ -50,6 +50,20 @@ def test_key_alone_with_the_default_url_registers_nothing(registered, monkeypatc
     assert got == []
 
 
+def test_a_vault_outage_at_import_registers_a_dormant_observer_that_recovers(registered, monkeypatch):
+    import services.provider_key_vault as vault_mod
+
+    reg, got = registered
+    _vault(monkeypatch, "")
+    monkeypatch.setattr(vault_mod, "_unreadable_keys", {"LANGSMITH_API_KEY"})
+    with patch.object(reg, "destination_allowed", return_value=True):
+        reg.register_tracing_observers()
+    assert [type(o).__name__ for o in got] == ["LangSmithObserver"]
+    assert got[0]._client is None  # no credential while the vault cannot answer
+    vault_mod.refresh_hydrated_key("LANGSMITH_API_KEY", KEY)
+    assert got[0]._refresh_client()
+
+
 def test_an_allowed_host_registers_the_observer(registered, monkeypatch):
     reg, got = registered
     monkeypatch.setenv("LANGFUSE_HOST", LF_HOST)

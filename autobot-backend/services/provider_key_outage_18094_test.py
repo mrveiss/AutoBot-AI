@@ -278,6 +278,30 @@ async def test_hydrate_this_process_is_safe_inside_a_running_loop(monkeypatch) -
     assert pkv._vault_state == pkv.VAULT_UNREACHABLE
 
 
+@pytest.mark.asyncio
+async def test_a_retry_on_the_event_loop_refuses_at_once_and_recovers_off_the_loop(monkeypatch) -> None:
+    """A request path must not wait out HYDRATION_TIMEOUT_S for an unreachable vault."""
+    import threading
+
+    release = threading.Event()
+
+    def _slow_run(vault):
+        release.wait(5)
+        vault._vault_state = vault.VAULT_REACHABLE
+        return []
+
+    monkeypatch.setattr(init, "hydrate_this_process", _REAL_HYDRATE)
+    monkeypatch.setattr(init, "_run_bounded", _slow_run)
+    monkeypatch.setattr(init, "_retry_thread", None)
+    monkeypatch.setattr(pkv, "_vault_state", pkv.VAULT_UNREACHABLE)
+    with pytest.raises(pkv.VaultKeyUnavailableError, match="could not be reached"):
+        pkv.resolve_provider_key(_NAME, _ENV_VALUE)
+    assert pkv._vault_state == pkv.VAULT_UNREACHABLE  # returned while the retry is still running
+    release.set()
+    init._retry_thread.join(5)
+    assert pkv.resolve_provider_key(_NAME, _ENV_VALUE) == _ENV_VALUE  # reachable, no row: env fallback
+
+
 def test_the_celery_worker_hydrates_on_process_init() -> None:
     """``celery_app`` is stubbed under test (conftest, #7766), so the hook is checked in the source."""
     import ast

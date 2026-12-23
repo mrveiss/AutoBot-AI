@@ -162,6 +162,11 @@ RUN_JWT_BRIDGE_ROUTES: tuple[str, ...] = tuple(
 )
 
 
+def _user_claims(claims: Dict[str, Any]) -> Dict[str, Any]:
+    """The bound user of *claims* as ``mint_run_jwt`` arguments, so a refresh stays bound; empty if unbound."""
+    return {key: claims[key] for key in (_USER_CLAIM, _USER_ROLE_CLAIM) if claims.get(key)}
+
+
 def run_jwt_principal(claims: Dict[str, Any]) -> Dict[str, Any]:
     """The principal a validated run JWT authenticates as (SEC-2 #6473; user-bound form #23347).
 
@@ -542,7 +547,7 @@ async def refresh_run_jwt(token: str, run_id: str) -> str:
 
     # Mint first so the agent retains a valid token even if the denylist
     # write fails (MVA-170 regression prevention).
-    new_token = mint_run_jwt(run_id, task_id, agent_id, tenant_id, scope)
+    new_token = mint_run_jwt(run_id, task_id, agent_id, tenant_id, scope, **_user_claims(claims))
 
     # Atomic SET NX: only the first concurrent caller claims the revocation.
     # The loser receives JWTRefreshConflictError and must reuse the winner's

@@ -36,6 +36,11 @@ class LangFuseTracingConfig(RedactedReprMixin, BaseSettings):
     def enabled(self) -> bool:
         return bool(self.host and self.public_key and self.secret_key)
 
+    @property
+    def registrable(self) -> bool:
+        """Whether an observer is registered at import: its settings come from the env and do not change."""
+        return self.enabled
+
 
 class LangSmithTracingConfig(RedactedReprMixin, BaseSettings):
     api_url: str = "https://api.smith.langchain.com"
@@ -45,7 +50,10 @@ class LangSmithTracingConfig(RedactedReprMixin, BaseSettings):
 
     @property
     def api_key(self) -> str:
-        """The vaulted key, resolved on every read so a rotation applies (#23412); the env is never read."""
+        """The vaulted key, resolved on every read (#23412); the env is never read.
+
+        A rotation is seen by the worker that handled it; other workers see it after a restart (#22628).
+        """
         try:
             return resolve_provider_key(_LANGSMITH_KEY_NAME, "")
         except VaultKeyUnavailableError:
@@ -57,3 +65,14 @@ class LangSmithTracingConfig(RedactedReprMixin, BaseSettings):
     @property
     def enabled(self) -> bool:
         return bool(self.api_key)
+
+    @property
+    def registrable(self) -> bool:
+        """Enabled, or the vault could not answer: then a dormant observer picks the key up later (#23412).
+
+        Registration runs only at import, so skipping it during an outage would disable tracing until restart.
+        """
+        try:
+            return bool(resolve_provider_key(_LANGSMITH_KEY_NAME, ""))
+        except VaultKeyUnavailableError:
+            return True

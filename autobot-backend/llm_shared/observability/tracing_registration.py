@@ -30,7 +30,7 @@ logger = get_logger(__name__)
 def _register_one(service: str, config_cls, observer_cls, url_attr: str) -> None:
     try:
         cfg = config_cls()
-        if cfg.enabled and destination_allowed(service, getattr(cfg, url_attr)):
+        if cfg.registrable and destination_allowed(service, getattr(cfg, url_attr)):
             register(observer_cls(cfg))
             if service == "langfuse":
                 logger.warning(

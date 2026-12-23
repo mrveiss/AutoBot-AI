@@ -85,6 +85,11 @@ def test_a_missing_or_malformed_grant_is_not_a_grant(bad):
     assert not grant_is_valid(bad, "redis_delete", ARGS, user_id="a1", session_id=SESSION)
 
 
+def test_an_expiry_too_long_to_convert_is_refused_not_raised():
+    token = f"{'9' * 5000}.jti.mac"
+    assert not grant_is_valid(token, "redis_delete", ARGS, "a1", SESSION)
+
+
 def test_a_grant_for_another_call_tool_user_or_session_is_refused():
     token = _grant()
     assert not grant_is_valid(token, "redis_delete", {"key": "autobot:agent:other"}, user_id="a1", session_id=SESSION)
@@ -221,6 +226,7 @@ async def _bridge_call(person_approved, bridge="redis_mcp"):
     with (
         patch("services.mcp_dispatch.get_http_client", return_value=_post_capturing(captured)),
         patch("services.mcp_isolated_runtime.get_isolated_registry", return_value=isolated),
+        patch.object(MCPDispatcher, "_mint_bridge_jwt", return_value="stub-jwt"),
     ):
         await MCPDispatcher()._call_bridge(
             "redis_delete",
@@ -234,6 +240,13 @@ async def _bridge_call(person_approved, bridge="redis_mcp"):
     return captured
 
 
+def _assert_no_grant_sent(sent) -> None:
+    """The caller's run JWT stays on the request; only the grant headers must be absent."""
+    headers = sent.get("headers", {})
+    assert headers["Authorization"] == "Bearer stub-jwt"
+    assert GRANT_HEADER not in headers and GRANT_SESSION_HEADER not in headers
+
+
 @pytest.mark.asyncio
 async def test_the_dispatcher_stamps_the_grant_for_a_person_approved_call():
     sent = await _bridge_call(True)
@@ -243,12 +256,12 @@ async def test_the_dispatcher_stamps_the_grant_for_a_person_approved_call():
 
 @pytest.mark.asyncio
 async def test_the_dispatcher_stamps_nothing_for_a_call_nobody_approved():
-    assert "headers" not in await _bridge_call(False)
+    _assert_no_grant_sent(await _bridge_call(False))
 
 
 @pytest.mark.asyncio
 async def test_the_dispatcher_sends_no_grant_to_a_bridge_that_does_not_redeem_it():
-    assert "headers" not in await _bridge_call(True, bridge="filesystem_mcp")
+    _assert_no_grant_sent(await _bridge_call(True, bridge="filesystem_mcp"))
 
 
 # -- only the seam's marker, over the dict the person was shown, becomes a grant --------------------------------

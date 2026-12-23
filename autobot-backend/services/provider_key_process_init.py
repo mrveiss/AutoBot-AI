@@ -22,6 +22,10 @@ event loop on its own thread:
 safe to call from sync code or from inside a running loop, and it never leaves connections
 bound to a loop that is about to close. It never raises (``hydrate_at_startup`` classifies a
 failure as an outage, which refuses keys).
+
+A retry of an unreachable vault requested from a thread that runs an event loop (a request path)
+never waits: it runs on a background thread and the caller is refused until it succeeds, so an
+outage cannot stall the loop for HYDRATION_TIMEOUT_S.
 """
 
 from __future__ import annotations
@@ -45,21 +49,43 @@ _MAX_BACKOFF_FACTOR = 20
 
 _next_retry_at = 0.0
 _backoff_s = float(REHYDRATE_BACKOFF_S)
+_retry_thread: threading.Thread | None = None
 
 
 def hydrate_this_process() -> list[str]:
     """Hydrate when this process has not, or when an unreachable vault is due a retry; else no-op.
 
-    Concurrent callers serialise on the lock and the later ones see the settled state.
+    Concurrent callers serialise on the lock and the later ones see the settled state. On an
+    event loop's thread a retry is only started, never waited for (see the module docstring).
     """
     from services import provider_key_vault as vault
 
+    if vault._vault_state == vault.VAULT_UNREACHABLE and _on_event_loop():
+        _retry_off_loop(vault)
+        return []
     with _lock:
         if not _due(vault):
             return []
         hydrated = _run_bounded(vault)
         _schedule_retry(vault)
         return hydrated
+
+
+def _on_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def _retry_off_loop(vault) -> None:
+    """Start a due retry on its own thread, at most one at a time; returns at once."""
+    global _retry_thread
+    if not _due(vault) or (_retry_thread is not None and _retry_thread.is_alive()):
+        return
+    _retry_thread = threading.Thread(target=hydrate_this_process, name="provider-key-retry", daemon=True)
+    _retry_thread.start()
 
 
 def _due(vault) -> bool:

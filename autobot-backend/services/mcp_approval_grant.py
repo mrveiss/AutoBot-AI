@@ -107,10 +107,11 @@ def _checked_mac(
     parts = token.split(".") if isinstance(token, str) else []
     if len(parts) != 3 or not (parts[0].isascii() and parts[0].isdigit()):
         return None
-    if int(parts[0]) < (time.time() if now is None else now):
-        return None
     try:
-        expected = _mac(tool_name, arguments, int(parts[0]), parts[1], user_id or "", session_id or "")
+        expires = int(parts[0])  # raises past the interpreter's integer digit limit
+        if expires < (time.time() if now is None else now):
+            return None
+        expected = _mac(tool_name, arguments, expires, parts[1], user_id or "", session_id or "")
     except (TypeError, ValueError):
         return None
     return parts[2] if secure_compare(parts[2], expected) else None

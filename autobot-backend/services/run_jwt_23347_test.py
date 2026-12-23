@@ -7,7 +7,7 @@
 import ast
 from pathlib import Path
 from types import MethodType, SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import jwt
 import pytest
@@ -16,7 +16,13 @@ from starlette.requests import Request
 
 from api.prometheus_mcp import PROMETHEUS_MCP_TOOL_DEFINITIONS
 from api.redis_mcp.tools import get_all_tools
-from services.run_jwt import RUN_JWT_BRIDGE_ROUTES, mint_run_jwt, run_jwt_path_allowed, run_jwt_principal
+from services.run_jwt import (
+    RUN_JWT_BRIDGE_ROUTES,
+    mint_run_jwt,
+    refresh_run_jwt,
+    run_jwt_path_allowed,
+    run_jwt_principal,
+)
 from tests.conftest import load_real_auth_middleware
 
 SECRET = "unit-test-run-jwt-signing-secret-0123456789"  # pragma: allowlist secret
@@ -153,3 +159,20 @@ async def test_a_user_bound_run_jwt_claiming_admin_is_refused_by_the_admin_gate(
     with pytest.raises(HTTPException) as refused:
         await real.check_admin_permission(_request(token))
     assert refused.value.status_code == 401
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("user", [{"user_id": "u1", "user_role": "user"}, {}])
+async def test_a_refreshed_token_keeps_its_user_binding_and_gains_none(monkeypatch, user):
+    """A refresh revokes the old token, so a replacement without the user claims would get 403 on the bridges."""
+    monkeypatch.setenv("RUN_JWT_SECRET", SECRET)
+    claims = {"jti": "old", "run_id": "r1", "scope": ["task:read"], **user}
+    redis = MagicMock(set=AsyncMock(return_value=True))
+    with (
+        patch("services.run_jwt._ttl", return_value=300),
+        patch("services.run_jwt.validate_run_jwt", AsyncMock(return_value=claims)),
+        patch("services.run_jwt.get_async_redis_client", AsyncMock(return_value=redis)),
+    ):
+        token = await refresh_run_jwt("presented-token", "r1")
+    fresh = jwt.decode(token, SECRET, algorithms=["HS256"], options={"verify_aud": False})
+    assert {k: fresh[k] for k in ("user_id", "user_role") if k in fresh} == user
