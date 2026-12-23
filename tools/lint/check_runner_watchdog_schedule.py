@@ -121,13 +121,14 @@ CUSTOM_LABEL_PREFIX = "autobot-"
 _QUOTED_CUSTOM_RE = re.compile(rf"""["']({re.escape(CUSTOM_LABEL_PREFIX)}[A-Za-z0-9_.-]+)["']""")
 
 #: A matrix key, and a ``matrix`` reference in a ``runs-on``: one or more ``.key`` or ``['key']`` segments.
+#: GitHub expressions read context and property names case-insensitively, so both reference patterns do too.
 _MATRIX_KEY = r"[A-Za-z_][A-Za-z0-9_-]*"
 _MATRIX_KEY_RE = re.compile(_MATRIX_KEY)
-_MATRIX_REF_RE = re.compile(rf"\bmatrix((?:\.{_MATRIX_KEY}|\[\s*'{_MATRIX_KEY}'\s*\])+)")
+_MATRIX_REF_RE = re.compile(rf"\bmatrix((?:\.{_MATRIX_KEY}|\[\s*'{_MATRIX_KEY}'\s*\])+)", re.IGNORECASE)
 
 #: ``matrix`` still followed by an index or property once every ``_MATRIX_REF_RE`` reference is collapsed to
 #: ``matrix``: a numeric or computed index, or a ``*`` filter, which the label scan cannot resolve.
-_UNREAD_MATRIX_RE = re.compile(r"(?<![.\w-])matrix\s*[\[.]")
+_UNREAD_MATRIX_RE = re.compile(r"(?<![.\w-])matrix\s*[\[.]", re.IGNORECASE)
 
 #: An input that carries a runner: ``runner``, or a name ending ``_runner`` or ``-runner``.
 _RUNNER_INPUT_RE = re.compile(r"^(?:.*[_-])?runner$", re.IGNORECASE)
@@ -360,13 +361,14 @@ def _strings(node: object) -> list[str]:
 def _matrix_values(node: object, path: list[str]) -> list[object]:
     """Values at ``path`` under a matrix node; a list on the way is read item by item, and a mapping at the end
     of the path is a ``runs-on`` object, read by its ``labels``. A string met before the end of the path is an
-    expression that builds the rest, so it is returned for its quoted labels."""
+    expression that builds the rest, so it is returned for its quoted labels. Keys match case-insensitively."""
     if isinstance(node, list):
         return [value for item in node for value in _matrix_values(item, path)]
     if not path:
         return [node.get("labels") if isinstance(node, dict) else node]
-    if isinstance(node, dict) and path[0] in node:
-        return _matrix_values(node[path[0]], path[1:])
+    if isinstance(node, dict):
+        hits = [value for key, value in node.items() if str(key).lower() == path[0].lower()]
+        return [found for hit in hits for found in _matrix_values(hit, path[1:])]
     return [node] if isinstance(node, str) else []
 
 

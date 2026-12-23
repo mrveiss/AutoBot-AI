@@ -228,6 +228,9 @@ def test_the_real_routes_name_only_declared_labels():
         "strategy: {matrix: {include: [{target: {runner: autobot-gone}}]}}\n    runs-on: ${{ matrix.target.runner }}",
         "strategy: {matrix: {target: [{runner: autobot-gone}]}}\n    runs-on: ${{ matrix['target']['runner'] }}",
         "strategy: {matrix: {target: [{labels: [autobot-gone]}]}}\n    runs-on: ${{ matrix.target }}",
+        # GitHub reads context and property names case-insensitively.
+        "strategy: {matrix: {target: [{runner: autobot-gone}]}}\n    runs-on: ${{ matrix.Target.runner }}",
+        "strategy: {matrix: {Target: [{runner: autobot-gone}]}}\n    runs-on: ${{ Matrix['target'].Runner }}",
         # A key that an expression builds, met before the end of the reference.
         """strategy: {matrix: {target: ["${{ fromJSON(github.x && '{\\"runner\\":\\"autobot-gone\\"}' || '{}') }}"]}}
     runs-on: ${{ matrix.target.runner }}""",
