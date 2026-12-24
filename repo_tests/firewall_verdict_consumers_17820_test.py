@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 import pytest
-from repo_tests._firewall_verdict_application import assignments, call_name, dotted, kept
+from repo_tests._firewall_verdict_application import assignments, call_name, chain_name, file_imports, kept
 from repo_tests._paths import repo_root
 
 from autobot_shared.testfile_names import is_test_filename
@@ -80,13 +80,13 @@ def _returns_verdict(node: ast.AST, handles: set[str], producers: set[str], meth
     node = node.value if isinstance(node, ast.Await) else node
     if not isinstance(node, ast.Call):
         return False
-    if call_name(node) in producers or dotted(node.func) in methods:
+    if call_name(node) in producers or chain_name(node.func) in methods:
         return True
     if not (isinstance(node.func, ast.Attribute) and node.func.attr == "inspect"):
         return False
     receiver = node.func.value
-    by_source = any(k.arg == "source" and dotted(k.value).startswith("ContentSource.") for k in node.keywords)
-    return by_source or call_name(receiver) in _CONSTRUCTORS or dotted(receiver) in handles
+    by_source = any(k.arg == "source" and chain_name(k.value).startswith("ContentSource.") for k in node.keywords)
+    return by_source or call_name(receiver) in _CONSTRUCTORS or chain_name(receiver) in handles
 
 
 def _covered(nodes: list[ast.AST]) -> set[int]:
@@ -99,7 +99,7 @@ def _covered(nodes: list[ast.AST]) -> set[int]:
             is_not = isinstance(value, ast.UnaryOp) and isinstance(value.op, ast.Not)
             if is_not == negated:
                 operand = value.operand if is_not else value
-                terms[dotted(operand)] = operand
+                terms[chain_name(operand)] = operand
         covered |= {
             id(term)
             for name, term in terms.items()
@@ -143,7 +143,7 @@ def scan(source: str, producers: set[str]) -> tuple[set[str], set[tuple[str, int
         for node in nodes:
             if not (isinstance(node, ast.Attribute) and node.attr == "blocked"):
                 continue
-            if dotted(node.value) in verdicts or is_call(node.value):
+            if chain_name(node.value) in verdicts or is_call(node.value):
                 consumers.add(scope)
                 if id(node) not in covered:
                     violations.add((scope, node.lineno))
@@ -152,8 +152,13 @@ def scan(source: str, producers: set[str]) -> tuple[set[str], set[tuple[str, int
 
 def scan_application(source: str, producers: set[str]) -> set[tuple[str, int, str]]:
     """``(scope, line, why)`` for each way a scope can let the original through after QUARANTINE (#23706)."""
-    scopes = _scopes(parse_cache.parse(source), producers)
-    return {(scope, *found) for scope, nodes, verdicts, is_call in scopes for found in kept(nodes, verdicts, is_call)}
+    tree = parse_cache.parse(source)
+    modules = file_imports(tree)
+    return {
+        (scope, *found)
+        for scope, nodes, verdicts, is_call in _scopes(tree, producers)
+        for found in kept(nodes, verdicts, is_call, modules)
+    }
 
 
 @functools.lru_cache(maxsize=1)
@@ -301,6 +306,8 @@ _GUARDED = f"{_CALL}    if v.blocked or v.escalated:\n        return ''\n"
         ("    log(apply_verdict(v, t))\n    return f'{t}'\n", "hands out the original"),
         ("    log(apply_verdict(v, t))\n    return wrap(t)\n", "hands out the original"),
         ("    log(apply_verdict(v, t))\n    u = t\n    return u\n", "hands out the original"),
+        ("    log(apply_verdict(v, t))\n    u = wrap(t)\n    return u\n", "hands out the original"),
+        ("    if await llm.chat(t):\n        return ''\n    return apply_verdict(v, t)\n", "hands out the original"),
         ("    log(apply_verdict(v, t['a']))\n    return t\n", "hands out the original"),
         ("    await llm.chat(t)\n    return apply_verdict(v, t)\n", "hands out the original"),
         ("    if v.action != FirewallAction.PASS:\n        return {'x': t}\n    return t\n", "never applies v"),
@@ -349,7 +356,10 @@ def test_a_caller_that_can_keep_the_original_fails(body: str, reason: str) -> No
         "    u = t if v.action is FirewallAction.PASS else None\n    return u, apply_verdict(v, t)\n",
         "    if v.action != FirewallAction.PASS:\n        t = apply_verdict(v, t)\n    return t\n",
         "    if v.action is not FirewallAction.PASS:\n        t = apply_verdict(v, t)\n    return t\n",
-        "    if v.action == FirewallAction.PASS:\n        log(len(t))\n    else:\n        t = apply_verdict(v, t)\n    return t\n",
+        (
+            "    if v.action == FirewallAction.PASS:\n        log(len(t))\n"
+            "    else:\n        t = apply_verdict(v, t)\n    return t\n"
+        ),
         "    if flag:\n        t = apply_verdict(v, t)\n    else:\n        t = apply_verdict(v, t)\n    return t\n",
         "    if flag:\n        t = apply_verdict(v, t)\n    else:\n        return ''\n    return t\n",
         "    if flag:\n        t = apply_verdict(v, t)\n        return t\n    return ''\n",
@@ -359,14 +369,82 @@ def test_a_caller_that_applies_the_verdict_passes(body: str) -> None:
     assert scan_application(_GUARDED + body, set()) == set()
 
 
-@pytest.mark.parametrize("inspected", ['t.get("content")', 't.get("content", "")', 't.decode("utf-8")'])
-def test_the_receiver_of_a_method_call_is_the_original(inspected: str) -> None:
+@pytest.mark.parametrize(
+    "inspected",
+    [
+        't.get("content")',
+        't.get("content", "")',
+        't.decode("utf-8")',
+        "t.get(field)",
+        "t.render(fmt)",
+        "t.get(key, default)",
+        '", ".join(c.text for c in t)',
+        "[c.text for c in t]",
+        "{c.key: c.text for c in t}",
+        "join(x for c in t for x in c)",
+    ],
+)
+def test_what_the_inspected_value_is_made_from_is_the_original(inspected: str) -> None:
     source = (
-        f"async def f(t):\n    v = await get_content_firewall().inspect({inspected})\n"
+        f"async def f(t, field, fmt, key, default):\n    v = await get_content_firewall().inspect({inspected})\n"
         "    if v.blocked or v.escalated:\n        return ''\n"
         f"    log(apply_verdict(v, {inspected}))\n    return t\n"
     )
     assert "hands out the original" in {why for _, _, why in scan_application(source, set())}
+
+
+@pytest.mark.parametrize("inspected", ["json.dumps(t)", "self.render(t)", "os.path.basename(t)"])
+def test_an_imported_name_or_self_is_not_the_original(inspected: str) -> None:
+    source = (
+        "import json\nimport os\nasync def f(self, t):\n"
+        f"    v = await get_content_firewall().inspect({inspected})\n"
+        "    if v.blocked or v.escalated:\n        return ''\n"
+        f"    safe = apply_verdict(v, {inspected})\n    log(json, self, os)\n    return safe\n"
+    )
+    assert scan_application(source, set()) == set()
+
+
+@pytest.mark.parametrize("returned", ["t.markdown", "t"])
+def test_rebinding_the_inspected_attribute_applies_the_verdict(returned: str) -> None:
+    source = (
+        "async def f(t):\n    v = await get_content_firewall().inspect(t.markdown)\n"
+        "    if v.blocked or v.escalated:\n        return ''\n"
+        f"    t.markdown = apply_verdict(v, t.markdown)\n    return {returned}\n"
+    )
+    assert scan_application(source, set()) == set()
+
+
+_GATE = (
+    "async def f(self, url):\n{built}    v = await get_content_firewall().inspect(t)\n"
+    "    if v.blocked or v.escalated:\n        return ''\n"
+    "    if v.action != FirewallAction.PASS:\n        return {returned}\n    return t\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("built", "returned"),
+    [
+        ("    resp = await fetch(url)\n    t = resp.text\n", "{'url': url, 'error': 'withheld'}"),
+        ("    resp = await self.client.get(url)\n    t = clean(resp.text)\n", "{'url': url, 'by': self.name}"),
+    ],
+)
+def test_a_gate_may_return_what_the_content_was_not_built_from(built: str, returned: str) -> None:
+    assert scan_application(_GATE.format(built=built, returned=returned), set()) == set()
+
+
+@pytest.mark.parametrize(
+    ("built", "returned"),
+    [
+        ("    raw = load()\n    t = clean(raw)\n", "raw"),
+        ("    resp = await fetch(url)\n    t = resp.text\n", "resp"),
+        ("    t = result.markdown or ''\n", "result"),
+        ("    raw = await fetch(url)\n    parts = [p for p in raw]\n    t = ''.join(parts)\n", "raw"),
+        ("    resp = await fetch(url)\n    t = resp.text.strip()\n", "resp.text"),
+    ],
+)
+def test_a_gate_returning_what_the_content_was_built_from_fails(built: str, returned: str) -> None:
+    found = scan_application(_GATE.format(built=built, returned=returned), set())
+    assert "never applies v" in {why for _, _, why in found}
 
 
 def test_no_caller_keeps_the_original_after_quarantine() -> None:
