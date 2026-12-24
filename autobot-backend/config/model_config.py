@@ -8,6 +8,7 @@ LLM and model configuration management.
 """
 
 import logging  # stdlib: avoids deadlock — config is on the logging-manager init path (GH#7765 pattern)
+from copy import deepcopy
 from typing import Any, Dict, Tuple
 
 from autobot_shared.generated_file_output import exclusive_file_lock
@@ -179,13 +180,12 @@ class ModelConfigMixin:
 
     def get_llm_config(self) -> Dict[str, Any]:
         """Get LLM configuration with correct model reading"""
-        # Get the full backend.llm configuration
-        backend_llm = self.get_nested("backend.llm", {})
+        # A copy: filling in defaults below must not become a change the next save writes (#23725)
+        backend_llm = deepcopy(self.get_nested("backend.llm", {}))
 
         # Ensure we have proper structure
         if not backend_llm:
             backend_llm = self._create_default_llm_structure()
-            self.set_nested("backend.llm", backend_llm)
 
         # CRITICAL: Always use the selected model from config, not hardcoded values
         selected_model = self.get_selected_model()
