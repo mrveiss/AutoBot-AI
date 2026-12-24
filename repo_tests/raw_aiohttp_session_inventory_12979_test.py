@@ -211,6 +211,13 @@ def test_the_detector_finds_a_known_construction() -> None:
     assert sites, "detector found no construction in the pooled client itself — every count below is meaningless"
 
 
+def test_every_exempt_owner_still_constructs_a_session() -> None:
+    """An exemption that matches nothing is dead configuration that reads as authoritative (#15656)."""
+    root = repo_root()
+    inert = [path for path in sorted(EXEMPT) if not client_session_sites((root / path).read_text(encoding="utf-8"))]
+    assert not inert, f"exempt owners that construct no session, so the entry must follow the call or go: {inert}"
+
+
 def test_the_walk_reaches_the_tree_it_claims_to_scan() -> None:
     """The scope must be a real population, or the inventory check passes vacuously."""
     paths = scoped_paths()

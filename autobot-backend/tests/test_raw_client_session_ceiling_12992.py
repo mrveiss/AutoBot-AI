@@ -2,6 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Guard: raw ``aiohttp.ClientSession(...)`` constructions must not grow (#12992).
 
+**Scope: ``autobot-backend/`` only, with no exemptions (#15656).** ``autobot_shared/``
+and every other tree belong to
+``repo_tests/raw_aiohttp_session_inventory_12979_test.py``, which records each site there
+and exempts the two sanctioned owners (the pooled client and the SSRF guard). This file
+used to carry its own exemption for ``autobot_shared/http_client_manager.py``, a path the
+walk never reached. ``test_the_walk_is_the_backend_tree_and_nothing_else`` holds the
+boundary from this side.
+
 Issue #12979 is converting per-request ``aiohttp.ClientSession(...)`` sites in
 ``autobot-backend/`` over to the shared pooled client
 (``autobot_shared.http_client.get_http_client()``). That sweep is not
@@ -188,14 +196,6 @@ EXCLUDED_DIR_NAMES = {"__pycache__", "tests", "test", ".pytest_cache", "node_mod
 #: Substring marking archived/vendored copies that are not live code.
 EXCLUDED_DIR_SUBSTRING = "archive"
 
-#: Files exempt from the ceiling. ``autobot_shared/http_client_manager.py`` is
-#: the pooled client itself — constructing the shared session is precisely its
-#: job. Matched on the trailing path so a vendored/synced copy is exempt too.
-#: #15641 moved the construction there out of ``http_client.py``, which now
-#: holds only the process-wide singleton and constructs no session at all; the
-#: exemption follows the ``ClientSession(...)`` call, not the module name.
-EXEMPT_SUFFIXES = (pathlib.Path("autobot_shared") / "http_client_manager.py",)
-
 
 def _directory_parts(path: pathlib.Path) -> tuple[str, ...]:
     """Directory components of *path* **below** ``BACKEND_ROOT`` (#14484).
@@ -224,11 +224,6 @@ def _is_excluded(path: pathlib.Path) -> bool:
     return is_test_filename(path.name, include_js=False)
 
 
-def _is_exempt(path: pathlib.Path) -> bool:
-    """True when *path* is allowed to construct a raw session."""
-    return any(path.as_posix().endswith(suffix.as_posix()) for suffix in EXEMPT_SUFFIXES)
-
-
 def _count_constructions(source: str) -> int:
     """Count ``ClientSession(...)`` call expressions in *source*.
 
@@ -252,7 +247,7 @@ def _count_constructions(source: str) -> int:
 
 def walk_backend_sources() -> list[pathlib.Path]:
     """Return every live ``autobot-backend/`` Python file subject to the ceiling."""
-    return [path for path in sorted(BACKEND_ROOT.rglob("*.py")) if not _is_excluded(path) and not _is_exempt(path)]
+    return [path for path in sorted(BACKEND_ROOT.rglob("*.py")) if not _is_excluded(path)]
 
 
 def raw_client_session_sites() -> dict[str, int]:
@@ -293,6 +288,22 @@ def test_walker_scans_a_nonempty_tree():
     pass while checking nothing.
     """
     _assert_population()
+
+
+def test_the_walk_is_the_backend_tree_and_nothing_else():
+    """The docstring's scope, checked: the backend tree, and no copy of ``autobot_shared/`` (#15656).
+
+    A synced or vendored copy appearing under the backend would bring the pooled client's own
+    construction into this count. That needs a decision here, not a silent exemption.
+    """
+    assert BACKEND_ROOT.name == "autobot-backend"
+    copies = [path for path in walk_backend_sources() if "autobot_shared" in _directory_parts(path)]
+    assert not copies, f"autobot_shared/ is out of this guard's scope but the walk reached a copy: {copies[:5]}"
+    sibling = BACKEND_ROOT.parent / "repo_tests" / "raw_aiohttp_session_inventory_12979_test.py"
+    assert 'SIBLING_TREE = "autobot-backend/"' in sibling.read_text(encoding="utf-8"), (
+        "the inventory guard no longer covers everything outside autobot-backend/, "
+        "so autobot_shared/ may be read by neither guard"
+    )
 
 
 def test_raw_client_sessions_do_not_exceed_ceiling():
