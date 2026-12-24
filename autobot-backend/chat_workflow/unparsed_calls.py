@@ -12,8 +12,10 @@ opens nor closes a span.
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from typing import Iterator
 
+from chat_workflow.thought_markers import fence_boundaries
 from chat_workflow.tool_call_grammar import (
     TOOL_CALL_ATTEMPT_OPENING_RE,
     TOOL_CALL_COMPLETE_RE,
@@ -22,14 +24,21 @@ from chat_workflow.tool_call_grammar import (
 )
 
 #: An opening tag read attribute by attribute, so a ``>`` or ``/>`` inside a quoted value does not end it. A value
-#: ends at the first quote followed by a blank, ``/`` or ``>``: an apostrophe inside it does not.
+#: ends at the first quote followed by a blank, ``/`` or ``>``: an apostrophe inside it does not. Every attribute
+#: needs a value, so words of a value cut short by an apostrophe are not read as attributes.
 _WHOLE_TAG_RE = re.compile(
     r"<\s*tool_?\s*call\b"
     r"(?:\s+[\w-]+(?:\s*=\s*(?:\"(?:[^\"]|\"(?![\s/>]))*\"(?=[\s/>])|'(?:[^']|'(?![\s/>]))*'(?=[\s/>])"
-    r"|[^\s\"'>]+))?)*"
+    r"|[^\s\"'>]+)))*"
     r"\s*/?>",
     re.IGNORECASE,
 )
+
+
+#: A quoted value still ending after a ``>``, so that ``>`` was inside it: a params blob's ``}'>``, or a quote
+#: and ``>`` ahead of any element.
+_BLOB_END_RE = re.compile(r"\}\s*[\"']\s*/?>")
+_QUOTE_END_RE = re.compile(r"(?:[^<]|<(?![A-Za-z/]))*?[\"']\s*/?>")
 
 
 def _tag_end(text: str, opening: re.Match) -> int:
@@ -43,33 +52,52 @@ def _is_mention(text: str, start: int, end: int) -> bool:
     return start > 0 and text[start - 1] == "`" and text[end : end + 1] == "`"
 
 
-def _closer(text: str, start: int, stop: int) -> re.Match | None:
-    """The first closer between *start* and *stop* that is not a mention."""
+def _closers(text: str, start: int, stop: int) -> Iterator[re.Match]:
+    """Each closer between *start* and *stop* that is not a mention."""
     for closer in TOOL_CALL_COMPLETE_RE.finditer(text, start, stop):
         if not _is_mention(text, closer.start(), closer.end()):
-            return closer
-    return None
+            yield closer
 
 
-def unparsed_call_spans(text: str) -> Iterator[tuple[int, int, bool]]:
+def _code_region(bounds: list[int], pos: int) -> int:
+    """Which fenced block *pos* is in, by ``fence_boundaries``; 0 for any position outside all of them."""
+    index = bisect_right(bounds, pos)
+    return index if index % 2 else 0
+
+
+def _self_closes(text: str, start: int, end: int, stop: int) -> bool:
+    """True when the tag from *start* to *end* closes itself.
+
+    A tag whose attributes cannot be read ends at its first ``>``, which closes it only if no quoted value goes on.
+    """
+    if not text.endswith("/>", 0, end):
+        return False
+    if _WHOLE_TAG_RE.match(text, start):
+        return True
+    return not (_BLOB_END_RE.search(text, end, stop) or _QUOTE_END_RE.match(text, end, stop))
+
+
+def unparsed_call_spans(text: str, fence: str | None = None) -> Iterator[tuple[int, int, bool]]:
     """``(start, end, closed)`` of each unparsed call in *text*, which holds no parsed one.
 
     A closed span runs from the opening tag through its own closer, or is a self-closing tag. An unclosed one runs
-    to the next opening, or to the end: a later call's closer is never taken for it.
+    to the next opening, or to the end: a later call's closer is never taken for it, nor is one in another code
+    block than the opening's. *fence* is a fence already open where *text* starts.
     """
-    pos = 0
+    pos, bounds = 0, fence_boundaries(text, fence)
     while opening := (
         TOOL_CALL_ATTEMPT_OPENING_RE.search(text, pos) or TOOL_CALL_TRUNCATED_OPENING_RE.search(text, pos)
     ):
         start, pos = opening.start(), _tag_end(text, opening)
         if _is_mention(text, start, pos):
             continue
-        if _WHOLE_TAG_RE.match(text, start) and text[:pos].endswith("/>"):
-            yield start, pos, True
-            continue
         following = TOOL_CALL_ATTEMPT_OPENING_RE.search(text, pos)
         stop = following.start() if following else len(text)
-        closer = _closer(text, pos, stop)
+        if _self_closes(text, start, pos, stop):
+            yield start, pos, True
+            continue
+        home = _code_region(bounds, start)
+        closer = next((c for c in _closers(text, pos, stop) if _code_region(bounds, c.start()) == home), None)
         pos = closer.end() if closer else stop
         yield start, pos, closer is not None
 
@@ -78,7 +106,7 @@ def _closes_bare_tag(text: str, start: int, end: int) -> bool:
     """True for a bare tag, not a mention, with a closer before the next opening."""
     following = TOOL_CALL_OPENING_RE.search(text, end)
     stop = following.start() if following else len(text)
-    return not _is_mention(text, start, end) and _closer(text, end, stop) is not None
+    return not _is_mention(text, start, end) and next(_closers(text, end, stop), None) is not None
 
 
 def _mark_call_openings(text: str, mark: str) -> str:
@@ -92,13 +120,14 @@ def _mark_call_openings(text: str, mark: str) -> str:
     return "".join([*out, text[pos:]])
 
 
-def mark_unparsed_calls(text: str, mark: str) -> str:
+def mark_unparsed_calls(text: str, mark: str, fence: str | None = None) -> str:
     """*text*, which holds no parsed call, with its unparsed calls and stray call tags replaced by *mark*.
 
     A closed call goes whole. An unclosed one loses only its tags: what follows it may be prose, never deleted.
+    *fence* is a fence already open where *text* starts.
     """
     out, pos = [], 0
-    for start, end, closed in unparsed_call_spans(text):
+    for start, end, closed in unparsed_call_spans(text, fence):
         if closed:
             out += [text[pos:start], mark]
             pos = end

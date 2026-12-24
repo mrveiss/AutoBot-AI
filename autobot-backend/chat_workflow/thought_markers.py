@@ -51,7 +51,7 @@ delta stream relies on.
 from __future__ import annotations
 
 import re
-from typing import Callable, Dict, FrozenSet, List, Optional, Tuple
+from typing import Callable, Dict, FrozenSet, Iterator, List, Optional, Tuple
 
 #: Segment types whose content is reasoning rather than answer.
 BLOCK_CONTENT_TYPES: FrozenSet[str] = frozenset({"thought", "planning"})
@@ -189,6 +189,28 @@ def scan_code_regions(text: str, fence: Optional[str] = None, streaming: bool = 
 def mask_code_regions(text: str, streaming: bool = False) -> str:
     """*text* with markdown code regions blanked, same length (see ``scan_code_regions`` for the rules)."""
     return scan_code_regions(text, streaming=streaming)[0]
+
+
+def masked_lines(text: str, pos: int = 0) -> Iterator[Tuple[int, int, str]]:
+    """``(start, end, masked)`` of each line of *text* from *pos*, read as if no fence is open there."""
+    fence: Optional[str] = None
+    for match in _LINE_RE.finditer(text, pos):
+        masked, fence = scan_code_regions(match.group(), fence)
+        yield match.start(), match.end(), masked
+
+
+def fence_boundaries(text: str, fence: Optional[str] = None) -> List[int]:
+    """Each position where *text* goes into or out of a fenced block, in order; inside one after an odd count.
+
+    *fence* is a fence already open where *text* starts.
+    """
+    bounds = [] if fence is None else [0]
+    for match in _LINE_RE.finditer(text):
+        after = scan_code_regions(match.group(), fence)[1]
+        if (fence is None) != (after is None):
+            bounds.append(match.start() if fence is None else match.end())
+        fence = after
+    return bounds
 
 
 def marks_off_fence_lines(text: str, mark: str) -> str:

@@ -87,6 +87,40 @@ def test_a_real_self_closing_call_still_ends_at_its_tag():
     assert reply_prose_text(reply) == visible_answer(reply) == "Done."
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        "<TOOL_CALL tool='x' params='{\"q\": \"the users' files\"}' />",
+        '<TOOL_CALL tool="x" params={"a": 1} />',
+    ],
+    ids=["apostrophe-then-space", "unquoted"],
+)
+def test_a_self_closing_call_with_unreadable_attributes_ends_at_its_tag(call):
+    reply = f"{call} The answer is 4."
+    assert reply_prose_text(reply) == visible_answer(reply) == "The answer is 4."
+
+
+def test_a_slash_bracket_inside_an_unreadable_value_does_not_close_the_tag():
+    reply = "<TOOL_CALL tool='x' params='{\"q\": \"the users' a/>b\"}'>x"
+    assert visible_answer(reply) == "" and lacks_answer(reply, 2)
+
+
+def test_a_closer_in_a_later_fence_takes_no_prose_with_it():
+    reply = 'Start:\n```\n<TOOL_CALL name="x">\n```\nThen write args.\nEnd:\n```\n</TOOL_CALL>\n```'
+    stored = reply_prose_text(reply)
+    assert "Then write args." in stored and "End:" in stored and "TOOL_CALL" not in stored
+    assert visible_answer(reply) == "Start:"
+
+
+def test_a_call_whose_body_holds_a_whole_fence_is_still_removed_whole():
+    reply = 'Before.\n<TOOL_CALL name="x">\n```\nls\n```\n</TOOL_CALL>\nAfter.'
+    assert reply_prose_text(reply) == visible_answer(reply) == "Before.\n\nAfter."
+
+
+def test_a_fence_left_open_in_one_think_block_does_not_hide_the_next():
+    assert visible_answer("<think>\n```\nls\n</think>\n<think>hmm</think>") == ""
+
+
 @pytest.mark.parametrize("mention", ["`<TOOL_CALL>`", "<TOOL_CALL>"], ids=["quoted", "bare"])
 def test_a_bare_mention_stays_beside_another_calls_closer(mention):
     text = f"I use the {mention} tag."

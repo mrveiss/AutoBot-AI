@@ -28,7 +28,7 @@ from chat_workflow.thought_markers import (
     drop_call_only_spans,
     drop_mark_lines_in_fences,
     marks_off_fence_lines,
-    mask_code_regions,
+    masked_lines,
     replace_fenced_blocks,
     scan_code_regions,
     split_reasoning_blocks,
@@ -269,12 +269,13 @@ def _unwrap_outside_calls(text: str) -> str:
 
 def _drop_unmatched_fragments(text: str) -> str:
     """*text* without the unparsed calls and tag fragments outside every complete call (kept calls untouched)."""
-    out, pos = [], 0
+    out, pos, fence = [], 0, None
     for match in TOOL_CALL_PATTERN.finditer(text):
-        out.append(mark_unparsed_calls(text[pos : match.start()], _REMOVED_MARK))
+        out.append(mark_unparsed_calls(text[pos : match.start()], _REMOVED_MARK, fence))
         out.append(match.group(0))
+        fence = scan_code_regions(text[pos : match.end()], fence)[1]  # a kept call may sit inside a fence
         pos = match.end()
-    tail = mark_unparsed_calls(text[pos:], _REMOVED_MARK)
+    tail = mark_unparsed_calls(text[pos:], _REMOVED_MARK, fence)
     out.append(TOOL_CALL_TRUNCATED_OPENING_RE.sub(_REMOVED_MARK, tail))  # a tag cut off before `>` (#21843)
     return "".join(out)
 
@@ -286,17 +287,22 @@ def _drop_think_blocks(text: str) -> str:
     """*text* without each ``<think>...</think>`` block, in one pass over its tags.
 
     A block runs from an opener to the first closer after it; an opener never closed stays in the text. An opener in
-    a code region is an example, not a block.
+    a code region is an example, not a block. Code is read afresh after each removed block, so a fence left open
+    inside one does not hide the next.
     """
-    masked = mask_code_regions(text)
     out, pos, start = [], 0, None
+    lines, line = masked_lines(text), (0, 0, "")
     for tag in _THINK_TAG_RE.finditer(text):
         if not tag.group(1):
-            if start is None and masked[tag.start()] == "<":
-                start = tag.start()
+            if start is None:
+                while line[1] <= tag.start():
+                    line = next(lines)
+                if line[2][tag.start() - line[0]] == "<":
+                    start = tag.start()
         elif start is not None:
             out.append(text[pos:start])
             pos, start = tag.end(), None
+            lines, line = masked_lines(text, pos), (pos, pos, "")
     out.append(text[pos:])
     return "".join(out)
 
