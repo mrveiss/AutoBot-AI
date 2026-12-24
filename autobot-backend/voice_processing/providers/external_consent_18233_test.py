@@ -10,12 +10,16 @@ The saved choice is read at every send, never from a process cache.
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 import voice_processing.providers as providers
+from autobot_shared.http_client import get_http_client
+from voice_processing import speech_recognition
+from voice_processing.models import AudioInput
 from voice_processing.providers import (
     SpeechProvider,
     SpeechProviderRegistry,
@@ -200,28 +204,36 @@ async def _transcribe_through_the_registry(provider, choice, language, tmp_path)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("during", ["the key read", "opening the session"])
 @pytest.mark.parametrize(
-    "cls, choice, language, send",
-    [
-        (DeepgramProvider, "deepgram", "en", "_call_api"),
-        (AssemblyAIProvider, "assemblyai", "en", "_upload"),
-        (TildeProvider, "tilde", "lv", "_call_tilde_api"),
-    ],
+    "cls, choice, language",
+    [(DeepgramProvider, "deepgram", "en"), (AssemblyAIProvider, "assemblyai", "en"), (TildeProvider, "tilde", "lv")],
 )
-async def test_a_choice_withdrawn_while_the_key_is_read_stops_the_send(
-    saved, monkeypatch, tmp_path, cls, choice, language, send
+async def test_a_choice_withdrawn_before_the_request_leaves_stops_the_send(
+    saved, monkeypatch, tmp_path, cls, choice, language, during
 ):
     provider = cls()  # before the key read below is replaced: Tilde reads its key when built
     saved(choice)
     key = ("stored-key", "") if cls is TildeProvider else "stored-key"
+    session = MagicMock(request=AsyncMock())
+
+    def read_key(_self):
+        if during == "the key read":
+            saved("none")
+        return key
+
+    async def open_session():
+        if during == "opening the session":
+            saved("none")
+        return session
+
     monkeypatch.setattr(cls, "is_available", lambda self: True)
-    monkeypatch.setattr(cls, "_resolve_key", lambda self: saved("none") or key)
-    sent = AsyncMock()
-    monkeypatch.setattr(cls, send, sent)
+    monkeypatch.setattr(cls, "_resolve_key", read_key)
+    monkeypatch.setattr(get_http_client(), "get_session", open_session)
 
     await _transcribe_through_the_registry(provider, choice, language, tmp_path)
 
-    sent.assert_not_awaited()
+    session.request.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -251,19 +263,25 @@ async def test_a_choice_withdrawn_during_google_waits_stops_the_send(saved, monk
 
 
 @pytest.mark.asyncio
-async def test_a_choice_withdrawn_while_the_audio_loads_stops_the_generic_send(saved, monkeypatch, tmp_path):
+async def test_a_choice_withdrawn_during_the_generic_egress_check_stops_the_send(saved, monkeypatch, tmp_path):
     saved("generic")
     provider = GenericProvider()
-    engine = MagicMock(transcribe_audio=AsyncMock())
+    recognizer = MagicMock()
 
-    async def load(_path):
+    @asynccontextmanager
+    async def tracked(*_args, **_kwargs):
+        yield MagicMock()
+
+    async def egress(_url):
         saved("none")
-        return SimpleNamespace(metadata={})
 
-    monkeypatch.setattr(provider, "is_available", lambda: True)
-    monkeypatch.setattr(provider, "engine", engine)
-    monkeypatch.setattr(provider, "_load_audio_input", load)
+    monkeypatch.setattr(speech_recognition, "get_task_tracker", lambda: SimpleNamespace(track_task=tracked))
+    monkeypatch.setattr(speech_recognition, "assert_egress_policy", egress)
+    monkeypatch.setattr(provider.engine, "recognizer", recognizer)
+    monkeypatch.setattr(provider.engine, "_convert_to_audio_data", lambda _audio: b"")
+    loaded = AudioInput("a1", b"\x00\x00", 16000, 1.0, "wav", 1, 0.0, {})
+    monkeypatch.setattr(provider, "_load_audio_input", AsyncMock(return_value=loaded))
 
     await _transcribe_through_the_registry(provider, "generic", "en", tmp_path)
 
-    engine.transcribe_audio.assert_not_awaited()
+    recognizer.recognize_google.assert_not_called()

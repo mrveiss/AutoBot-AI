@@ -20,8 +20,9 @@ import asyncio
 import logging
 import threading
 import time
-from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Dict
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
+from typing import Any, AsyncIterator, Callable, Dict, Iterator
 
 import aiohttp
 from aiohttp import ClientSession, ClientTimeout, TCPConnector
@@ -61,6 +62,30 @@ def _with_trace_headers(headers) -> CIMultiDict:
         if name.lower() not in present:
             merged[name] = value
     return merged
+
+
+#: Asked right before a request that carries a body leaves; it raises to stop the send.
+_SEND_CHECK: ContextVar[Callable[[], None] | None] = ContextVar("http_send_check", default=None)
+
+
+@contextmanager
+def checked_before_send(check: Callable[[], None]) -> Iterator[None]:
+    """Within the block, ``check()`` runs after the client's own waits, just before each body is sent (#18233).
+
+    It runs off the event loop, so it may block. Connection setup inside aiohttp still follows it.
+    """
+    token = _SEND_CHECK.set(check)
+    try:
+        yield
+    finally:
+        _SEND_CHECK.reset(token)
+
+
+async def _send(session: ClientSession, method: str, url: str, kwargs: Dict[str, Any]) -> aiohttp.ClientResponse:
+    check = _SEND_CHECK.get()
+    if check is not None and (kwargs.get("data") is not None or kwargs.get("json") is not None):
+        await asyncio.to_thread(check)
+    return await session.request(method, url, **kwargs)
 
 
 class HTTPClientManager:
@@ -326,7 +351,7 @@ class HTTPClientManager:
         # Issue #697: Inject W3C trace context into outgoing headers
         try:
             kwargs["headers"] = _with_trace_headers(kwargs.pop("headers", None))
-            response = await session.request(method, url, **kwargs)
+            response = await _send(session, method, url, kwargs)
             return response
         except Exception as e:
             # Also decrement active on error since we're not returning response

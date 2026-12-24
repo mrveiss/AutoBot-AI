@@ -5,6 +5,7 @@
 """A write to settings.json changes only what was set, and nothing else in the file is lost (#18233)."""
 
 import asyncio
+import errno
 import json
 import stat
 import threading
@@ -15,7 +16,7 @@ import pytest
 
 from config.manager import ConfigManager
 from config.settings_merge import merge_into_settings_file
-from services.config_manager_writer import merge_nested_and_save
+from services.config_manager_writer import merge_nested_and_save, set_nested_and_save
 from voice_processing.providers import selection
 
 _DUMMY = "dummy-value-from-the-environment"
@@ -152,7 +153,7 @@ def test_a_save_that_fails_leaves_nothing_for_a_later_save_to_write(tmp_path, mo
     monkeypatch.setattr("config.config_manager", manager, raising=False)
     with patch("config.sync_ops.save_changes", side_effect=OSError("disk full")), pytest.raises(OSError):
         selection.set_active_asr_provider("google")
-    assert manager.get_nested("transcriber.asr_provider") == "none"
+    assert manager.get_nested_loaded("transcriber.asr_provider") == "none"
 
     _write(tmp_path, {"transcriber": {"asr_provider": "deepgram"}})  # another process chose since
     manager.set_nested("ui.theme", "b")
@@ -193,3 +194,33 @@ def test_a_new_settings_file_is_owner_only_and_an_existing_one_keeps_its_mode(tm
     settings_file.chmod(0o640)
     write(tmp_path)
     assert _mode(settings_file) == 0o640
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda manager: merge_nested_and_save(manager, "developer", {"enabled": True}),
+        lambda manager: set_nested_and_save(manager, "developer.enabled", True),
+    ],
+)
+def test_a_writer_whose_save_fails_leaves_nothing_for_a_later_save(tmp_path, write):
+    manager = _manager(tmp_path, {"developer": {"enabled": False}})
+    with patch("config.sync_ops.save_changes", side_effect=OSError("disk full")), pytest.raises(OSError):
+        write(manager)
+    assert manager.get_nested_loaded("developer") == {"enabled": False}
+
+    manager.set_nested("ui.theme", "b")
+    manager.save_settings()
+
+    assert _saved(tmp_path) == {"developer": {"enabled": False}, "ui": {"theme": "b"}}
+
+
+def test_a_first_write_that_fails_leaves_no_file_and_the_next_one_works(tmp_path):
+    settings_file = tmp_path / "settings.json"
+    with patch("os.fdopen", side_effect=OSError(errno.ENOSPC, "disk full")), pytest.raises(OSError):
+        merge_into_settings_file(settings_file, {"ui": {"theme": "a"}})
+    assert not settings_file.exists()
+
+    merge_into_settings_file(settings_file, {"ui": {"theme": "b"}})
+
+    assert _saved(tmp_path) == {"ui": {"theme": "b"}}

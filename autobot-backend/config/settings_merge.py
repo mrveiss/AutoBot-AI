@@ -12,20 +12,17 @@ were set or changed.
 
 import json
 import logging  # stdlib: config is on the logging-manager init path (GH#7765)
-import os
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, Optional, Set, Tuple
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
+from autobot_shared.secret_file import write_private_file
 from config.loader import deep_merge
 
 logger = logging.getLogger(__name__)
 
 _MISSING = object()
-
-#: Mode of a settings file created here: it can hold values only its owner may read.
-_NEW_SETTINGS_MODE = 0o600
 
 
 def read_saved_settings(path: Path) -> Optional[Dict[str, Any]]:
@@ -50,12 +47,9 @@ def _persisted(path: Path) -> Dict[str, Any]:
 
 
 def _write_settings(path: Path, data: Dict[str, Any]) -> None:
-    """Replace the settings file: a new one is owner-only, an existing one keeps its mode."""
-    if not path.exists():
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _NEW_SETTINGS_MODE)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            handle.write("{}")  # valid on its own, should the write below fail
-    write_atomically(path, json.dumps(data, indent=2, ensure_ascii=False))
+    """Replace the settings file atomically: a new one is owner-only, an existing one keeps its mode."""
+    write = write_atomically if path.exists() else write_private_file
+    write(path, json.dumps(data, indent=2, ensure_ascii=False))
 
 
 def apply_changes(

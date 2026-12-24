@@ -9,12 +9,15 @@ speech or audio pipeline, is a second engine unless it is listed here. Sources a
 
 What it cannot see: an engine loaded through a name computed at run time, an engine package this list does
 not name, a speech model loaded through ``AutoModel``/``AutoProcessor`` by id, and code outside ``autobot-backend`` and ``autobot_shared`` (the TTS and NPU workers are engines).
+
+Also: the audio connector imports no third-party package the backend install does not declare (#19863).
 """
 
 from __future__ import annotations
 
 import ast
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -238,3 +241,35 @@ def test_the_detector_sees_each_way_of_loading_an_engine(source: str) -> None:
 )
 def test_contrast_a_mention_is_not_a_load(source: str) -> None:
     assert not _loads_engine(ast.parse(source))
+
+
+_ROOT = repo_root()
+_CONNECTOR = _ROOT / "autobot-backend" / "knowledge" / "connectors" / "audio_connector.py"
+_REQUIREMENTS = _ROOT / "autobot-backend" / "requirements.txt"
+_FIRST_PARTY = frozenset({"autobot_shared", "knowledge", "media", "voice_processing"})
+_DISTRIBUTIONS = {"yt_dlp": "yt-dlp"}
+
+
+def _third_party_imports(source: str) -> set[str]:
+    roots = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            roots.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            roots.add((node.module or "").split(".")[0])
+    return roots - _FIRST_PARTY - set(sys.stdlib_module_names)
+
+
+def _declared() -> set[str]:
+    lines = _REQUIREMENTS.read_text(encoding="utf-8").splitlines()
+    return {m.group(0).lower() for line in lines if (m := re.match(r"[A-Za-z0-9][A-Za-z0-9_.-]*", line.strip()))}
+
+
+def test_every_third_party_import_of_the_connector_is_declared() -> None:
+    imports = _third_party_imports(_CONNECTOR.read_text(encoding="utf-8"))
+    assert imports, "the scan found no third-party import at all"
+    assert sorted(name for name in imports if _DISTRIBUTIONS.get(name, name).lower() not in _declared()) == []
+
+
+def test_contrast_an_undeclared_import_is_reported() -> None:
+    assert _third_party_imports("def f():\n    import whisper") - _declared() == {"whisper"}

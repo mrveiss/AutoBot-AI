@@ -23,13 +23,7 @@ import aiohttp
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
-from voice_processing.providers import (
-    ProviderFailed,
-    ProviderUnavailable,
-    SpeechProvider,
-    TranscriptSegment,
-    confirm_still_chosen,
-)
+from voice_processing.providers import ProviderFailed, ProviderUnavailable, SpeechProvider, TranscriptSegment
 
 logger = get_logger(__name__)
 
@@ -97,7 +91,6 @@ class CloudSpeechProvider(SpeechProvider):
             raise ProviderUnavailable(f"{self.provider_name}: not configured")
         if not os.path.exists(audio_path):
             raise ProviderFailed(f"{self.provider_name}: audio file not found")
-        await asyncio.to_thread(confirm_still_chosen, self.provider_name)  # resolving the key took time
         return key
 
     @abstractmethod

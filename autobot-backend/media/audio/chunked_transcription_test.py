@@ -2,20 +2,35 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Long recordings are transcribed piece by piece (#23678). A fake model runs behind the real Whisper lock."""
+"""Long recordings are transcribed piece by piece (#23678). A fake model runs behind the real Whisper lock.
+
+Also here, for the same recordings: container detection and measuring, and playback on the host's own device.
+"""
 
 import asyncio
+import importlib.util
+import sys
 import threading
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import numpy as np
 import pytest
 
-from media.audio import pipeline
+from media.audio import pipeline, playback
 from media.audio.chunked_transcription import holds_speech, plan_pieces, transcribe_in_pieces
-from media.audio.recording_energy import AudioEnergy
+from media.audio.decode import sniff_suffix
+from media.audio.ffmpeg_service import FFmpegTimeoutError
+from media.audio.playback import play_audio
+from media.audio.recording_energy import (
+    AudioEnergy,
+    UnmeasurableAudioError,
+    _measure_wav,
+    _with_matching_suffix,
+    decode_and_measure,
+)
 
 _RATE = 16000
 _WINDOW = 0.1
@@ -156,3 +171,123 @@ async def test_a_piece_abandoned_while_queued_never_reaches_the_model(tmp_path, 
             await _transcribe(_recording(tmp_path / "a.wav", [0.5] * 5), lambda inputs, **_k: heard.append(inputs))
     await asyncio.sleep(0.2)
     assert heard == []
+
+
+@pytest.mark.parametrize(
+    ("head", "suffix"),
+    [
+        (b"RIFF\x00\x00\x00\x00WAVEfmt ", ".wav"),
+        (b"RIFF\x00\x00\x00\x00AVI LIST", ".avi"),
+        (b"\xff\xf3\x90\x00", ".mp3"),
+        (b"\xff\xf2\x90\x00", ".mp3"),
+        (b"\xff\xfa\x90\x00", ".mp3"),
+    ],
+)
+def test_the_signature_is_recognised(head, suffix):
+    assert sniff_suffix(head) == suffix
+
+
+def test_a_riff_file_that_is_neither_audio_nor_video_is_refused():
+    with pytest.raises(ValueError):
+        sniff_suffix(b"RIFF\x00\x00\x00\x00WEBPVP8 ")
+
+
+@pytest.mark.parametrize(
+    ("name", "head", "expected"),
+    [
+        ("talk.wav", b"ID3\x03", ".mp3"),
+        ("talk.mp3", b"RIFF\x00\x00\x00\x00WAVE", ".wav"),
+        ("talk.mp4", b"\x00\x00\x00\x20ftypisom", ".mp4"),
+        ("talk.mkv", b"\x1a\x45\xdf\xa3", ".mkv"),
+        ("talk.mp3", b"\xff\xf1\x50\x80", ".mp3"),
+        ("talk.flac", b"ID3\x03\x00\x00\x00\x00\x00\x02xxfLaC", ".flac"),
+        ("talk.flac", b"ID3\x03\x00\x00\x00\x00\x00\x02xx\xff\xfb\x90\x00", ".mp3"),
+        ("talk.flac", b"ID3\x03\x00\x00\x00\x00\x00\x02xx\x00\x00", ".flac"),
+    ],
+)
+def test_content_beats_a_wrong_extension_and_keeps_a_right_one(tmp_path, name, head, expected):
+    source = tmp_path / name
+    source.write_bytes(head)
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    assert Path(_with_matching_suffix(str(source), str(work_dir))).suffix == expected
+
+
+def test_a_window_setting_of_zero_measures_single_samples(tmp_path):
+    path = str(tmp_path / "a.wav")
+    with wave.open(path, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+        out.writeframes(b"\x00\x40" * 160)
+    with patch("voice_processing.hallucination_filter.PEAK_WINDOW_MS", 0):
+        energy = _measure_wav(path, 10.0)
+    assert energy.window_seconds == 1 / 16000 and len(energy.levels) == 160
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        (FFmpegTimeoutError("FFmpeg extraction timed out after 300s"), TimeoutError),
+        (RuntimeError("FFmpeg extraction failed: bad data"), UnmeasurableAudioError),
+    ],
+)
+async def test_a_decode_that_runs_out_of_time_is_not_blamed_on_the_recording(tmp_path, failure, expected):
+    source = tmp_path / "a.wav"
+    await asyncio.to_thread(source.write_bytes, b"RIFF\x00\x00\x00\x00WAVEfmt ")
+    with patch("media.audio.recording_energy.get_ffmpeg_service") as service:
+        service.return_value.extract_audio = AsyncMock(side_effect=failure)
+        with pytest.raises(expected) as caught:
+            await decode_and_measure(str(source), str(tmp_path))
+    if expected is UnmeasurableAudioError:  # the message is stored and served: no paths or ffmpeg output
+        assert str(caught.value) == "Could not decode the recording to check it for silence"
+
+
+def test_a_second_playback_waits_for_the_first_to_finish():
+    """The shared stream stops the running audio on a new ``play``, so ``play`` must never come before ``wait``."""
+    calls: list[str] = []
+    first_waits, second_called = threading.Event(), threading.Event()
+
+    def wait() -> None:
+        first_waits.set()
+        second_called.wait(0.3)  # time for the other call to interrupt, when nothing stops it
+        calls.append("finished")
+
+    device = MagicMock()
+    device.play.side_effect = lambda *_: (calls.append("play"), len(calls) > 1 and second_called.set())
+    device.wait.side_effect = wait
+    reader = MagicMock(**{"read.return_value": ([0.0], 16000)})
+    with patch.dict(sys.modules, {"sounddevice": device, "soundfile": reader}), ThreadPoolExecutor(2) as pool:
+        first = pool.submit(play_audio, b"a")
+        assert first_waits.wait(5)
+        second = pool.submit(play_audio, b"b")
+        assert first.result(5) and second.result(5)
+    assert calls == ["play", "finished", "play", "finished"]
+
+
+def test_a_playback_that_cannot_get_the_device_reports_busy_and_plays_nothing(monkeypatch):
+    monkeypatch.setattr(playback, "_PLAYBACK_WAIT_SECONDS", 0.01)
+    device = MagicMock()
+    reader = MagicMock(**{"read.return_value": ([0.0], 16000)})
+    with patch.dict(sys.modules, {"sounddevice": device, "soundfile": reader}), playback._playing:
+        assert play_audio(b"a") is None
+    device.play.assert_not_called()
+
+
+def test_a_failed_playback_frees_the_device():
+    device = MagicMock()
+    device.play.side_effect = RuntimeError("no device")
+    reader = MagicMock(**{"read.return_value": ([0.0], 16000)})
+    with patch.dict(sys.modules, {"sounddevice": device, "soundfile": reader}):
+        assert play_audio(b"a") is False
+    assert not playback._playing.locked()
+
+
+@pytest.mark.parametrize("raw", ["inf", "nan", "-1", "0"])
+def test_a_wait_setting_that_is_not_a_positive_finite_number_means_the_default(monkeypatch, raw):
+    monkeypatch.setenv("AUTOBOT_PLAYBACK_WAIT_SECONDS", raw)
+    spec = importlib.util.spec_from_file_location("playback_read_again", playback.__file__)
+    read_again = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(read_again)
+    assert read_again._PLAYBACK_WAIT_SECONDS == 60.0

@@ -21,7 +21,6 @@ from voice_processing.providers import (
     ProviderUnavailable,
     SpeechProvider,
     TranscriptSegment,
-    confirm_still_chosen,
     failures_as_provider_failed,
 )
 
@@ -97,7 +96,6 @@ class TildeProvider(SpeechProvider):
         with failures_as_provider_failed(self.provider_name):
             with open(audio_path, "rb") as f:
                 audio_data = f.read()
-            await asyncio.to_thread(confirm_still_chosen, self.provider_name)
             segments = await self._call_tilde_api(audio_data, audio_path, api_key)
         logger.info("Tilde transcription completed: %d segments", len(segments))
         return segments

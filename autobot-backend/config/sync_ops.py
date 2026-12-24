@@ -152,11 +152,12 @@ class SyncOperationsMixin:
         later save of something else cannot write what failed here.
         """
         with exclusive_file_lock(self.settings_file), self._get_sync_lock():
-            before, noted = deepcopy(self._config), set(getattr(self, "_set_paths", set()))
+            before = deepcopy((self._config, getattr(self, "_set_paths", set()), getattr(self, "_loaded", {})))
             try:
                 yield
             except BaseException:
-                self._config, self._set_paths = before, noted
+                self._config, self._set_paths, self._loaded = before
+                self._sync_cache_timestamp = None  # read the file again, whatever the block reloaded
                 raise
 
     def save_settings(self) -> None:

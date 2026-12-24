@@ -22,7 +22,7 @@ from memory import TaskPriority  # canonical enum (#10626)
 from task_execution_tracker import get_task_tracker
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 from voice_processing.models import AudioInput, SpeechRecognitionResult
-from voice_processing.providers import ProviderUnavailable
+from voice_processing.providers import ProviderUnavailable, confirm_still_chosen
 from voice_processing.types import SpeechQuality
 
 logger = get_logger(__name__)
@@ -354,6 +354,7 @@ class SpeechRecognitionEngine:
         except EgressBlockedError as exc:
             logger.warning("Google recognition refused by the egress policy: %s", exc)
             return self._try_sphinx_recognition(audio_data, required=True)
+        await asyncio.to_thread(confirm_still_chosen, "Generic")  # after every wait, right before the send
         return self._try_google_recognition(audio_data, language) or self._try_sphinx_recognition(audio_data)
 
     async def _perform_speech_recognition(self, audio_input: AudioInput, language: str = "en") -> Dict[str, Any]:

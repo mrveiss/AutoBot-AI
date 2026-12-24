@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Callable, Dict, Iterator, List, Optional
 
+from autobot_shared.http_client_manager import checked_before_send
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError
 
@@ -167,10 +168,11 @@ _SENDING: ContextVar[Optional[Callable[[], bool]]] = ContextVar("speech_send_che
 
 @contextmanager
 def _sending_to(provider: "SpeechProvider", withdrawn) -> Iterator[None]:
-    """Within the block, :func:`confirm_still_chosen` asks ``withdrawn(provider)``."""
+    """Within the block, :func:`confirm_still_chosen` asks ``withdrawn(provider)``, the shared HTTP client too."""
     token = _SENDING.set(None if withdrawn is None else partial(withdrawn, provider))
     try:
-        yield
+        with checked_before_send(partial(confirm_still_chosen, provider.provider_name)):
+            yield
     finally:
         _SENDING.reset(token)
 
