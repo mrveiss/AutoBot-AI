@@ -142,7 +142,7 @@ async def _mark_needs_reauth(session: Any, provider_name: str, subject: str) -> 
 
 
 def _refresher(session: Any, auth: OAuthAuth, provider_name: str, subject: str):
-    """The (read_fresh, refresh) pair :func:`single_flight_refresh` runs for one subject."""
+    """The (read_fresh, refresh, on_revoked) calls :func:`single_flight_refresh` runs for one subject."""
 
     async def read_fresh() -> str | None:
         data = await _read(session, provider_name, subject)
@@ -156,7 +156,10 @@ def _refresher(session: Any, auth: OAuthAuth, provider_name: str, subject: str):
         await session.commit()  # visible to other workers before the lease is released
         return token
 
-    return read_fresh, refresh
+    async def on_revoked() -> None:
+        await _mark_needs_reauth(session, provider_name, subject)
+
+    return read_fresh, refresh, on_revoked
 
 
 async def _token_for_subject(session: Any, provider_name: str, source: str, subject: str) -> str | None:
@@ -182,10 +185,8 @@ async def _token_for_subject(session: Any, provider_name: str, source: str, subj
         return None
     except TokenRevokedError:
         logger.warning("%s %s sign-in was revoked by the provider; it needs a new sign-in", provider_name, source)
-        await _mark_needs_reauth(session, provider_name, subject)
     except ProviderAuthError as exc:
         logger.warning("%s %s sign-in token unusable (%s); trying the next source", provider_name, source, exc)
-    mark_unusable(provider_name, subject)
     return None
 
 

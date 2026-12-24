@@ -9,9 +9,12 @@
 - A failed refresh is backed off (no re-POST while cached) and falls through to the next source.
 - ``invalid_grant`` flags the stored token as needing a new sign-in.
 - The refresh runs the public-egress check before any POST.
+- A cancelled caller waits for the rotated pair to be saved, or the failure to be recorded (#23778).
+- Callers queued behind a failed refresh do not send the token again (#23778).
 """
 
 import asyncio
+import contextlib
 import time
 from unittest.mock import AsyncMock, MagicMock
 
@@ -179,3 +182,119 @@ async def test_refresh_runs_the_public_egress_check(world, monkeypatch):
     )
     assert await creds.first_usable_token(_session(), "openai", "u-1", "") == "system-at"
     posts.assert_not_awaited()
+
+
+async def _turns() -> None:
+    """Give the loop enough turns to deliver a cancel or to park queued callers."""
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+
+def _gated_post(monkeypatch, *, error=None):
+    """A token endpoint that answers only once ``release`` is set."""
+    posted, release, tokens = asyncio.Event(), asyncio.Event(), []
+
+    async def _post(token_url, client_id, client_secret, refresh_token, *, connector=None, provider=None):
+        tokens.append(refresh_token)
+        posted.set()
+        await release.wait()
+        if error is not None:
+            raise error
+        return {"access_token": "fresh-at", "refresh_token": "rt-2", "expires_in": 3600}
+
+    monkeypatch.setattr("knowledge.connectors.oauth_flow.refresh_access_token", _post)
+    return posted, release, tokens
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancels", [1, 2])
+async def test_a_cancel_between_the_post_and_the_commit_still_saves_the_pair(world, cancels):
+    vault, posts = world
+    at_commit, release, committed = asyncio.Event(), asyncio.Event(), []
+
+    async def _commit():
+        at_commit.set()
+        await release.wait()
+        committed.append(True)
+
+    session = _session()
+    session.commit = _commit
+    task = asyncio.create_task(creds.first_usable_token(session, "openai", "u-1", ""))
+    await asyncio.wait_for(at_commit.wait(), 5)
+    posts.assert_awaited_once()
+    for _ in range(cancels):
+        task.cancel()
+        await _turns()
+    assert not task.done(), "the caller left before the new pair was committed"
+    refresh_mod._release.assert_not_awaited()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert committed == [True]
+    assert vault.tokens[_USER]["refresh_token"] == "rt-2"
+    refresh_mod._release.assert_awaited_once()
+    assert not refresh_mod._local_locks[("openai", _USER)].locked()
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_caller_whose_refresh_fails_still_records_the_failure(world, monkeypatch):
+    posted, release, _ = _gated_post(monkeypatch, error=TokenEndpointError(503, {"error": "temporarily_unavailable"}))
+    task = asyncio.create_task(creds.first_usable_token(_session(), "openai", "u-1", ""))
+    await asyncio.wait_for(posted.wait(), 5)
+    task.cancel()
+    await _turns()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert refresh_mod.is_backed_off("openai", _USER)
+    refresh_mod._release.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_queued_callers_do_not_resend_a_failed_token_or_extend_the_backoff(world, monkeypatch):
+    posted, release, tokens = _gated_post(monkeypatch, error=TokenEndpointError(503, {"error": "unavailable"}))
+    marks = MagicMock(side_effect=refresh_mod.mark_unusable)
+    monkeypatch.setattr(refresh_mod, "mark_unusable", marks)
+    monkeypatch.setattr(creds, "mark_unusable", marks)
+    callers = [asyncio.create_task(creds.first_usable_token(_session(), "openai", "u-1", "")) for _ in range(8)]
+    await asyncio.wait_for(posted.wait(), 5)
+    await _turns()  # the other seven are now queued on the lock, past their first backoff check
+    release.set()
+    assert await asyncio.gather(*callers) == ["system-at"] * 8
+    assert tokens == ["rt-1"]
+    marks.assert_called_once_with("openai", _USER)
+
+
+@pytest.mark.asyncio
+async def test_invalid_grant_is_stored_before_the_lease_is_released(world, monkeypatch):
+    vault, _ = world
+    monkeypatch.setattr(
+        "knowledge.connectors.oauth_flow.refresh_access_token",
+        AsyncMock(side_effect=TokenEndpointError(400, {"error": "invalid_grant"})),
+    )
+    flagged_at_release = []
+
+    async def _release(_lease):
+        flagged_at_release.append(vault.tokens[_USER].get("needs_reauth"))
+
+    monkeypatch.setattr(refresh_mod, "_release", _release)
+    assert await creds.first_usable_token(_session(), "openai", "u-1", "") == "system-at"
+    assert flagged_at_release == [True]
+
+
+@pytest.mark.asyncio
+async def test_a_post_that_times_out_is_backed_off(world, monkeypatch):
+    monkeypatch.setattr("knowledge.connectors.oauth_flow.refresh_access_token", AsyncMock(side_effect=TimeoutError))
+    with contextlib.suppress(TimeoutError):  # what the first caller gets is not the subject here
+        await creds.first_usable_token(_session(), "openai", "u-1", "")
+    assert refresh_mod.is_backed_off("openai", _USER)
+
+
+@pytest.mark.asyncio
+async def test_waiting_too_long_for_another_worker_is_not_backed_off(world, monkeypatch):
+    monkeypatch.setattr(refresh_mod, "_lease", lambda provider, subject: _Lease(False))
+    monkeypatch.setattr(refresh_mod, "_lease_is_held", AsyncMock(return_value=True))
+    monkeypatch.setattr("knowledge.connectors.credential_store._refresh_poll_s", lambda: 0.01)
+    monkeypatch.setattr("knowledge.connectors.credential_store._refresh_wait_s", lambda: 0.05)
+    assert await creds.first_usable_token(_session(), "openai", "u-1", "") == "system-at"
+    assert not refresh_mod.is_backed_off("openai", _USER)
