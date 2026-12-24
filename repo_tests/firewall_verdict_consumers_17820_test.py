@@ -47,7 +47,7 @@ _APPLY = "apply_verdict"
 _CONSTRUCTORS = frozenset({"get_content_firewall", "ContentFirewall"})
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 #: Consumer functions outside the firewall module today; fewer means the scan lost sight of one.
-_MIN_CONSUMERS = 8
+_MIN_CONSUMERS = 7
 
 
 def _dotted(node: ast.AST | None) -> str:

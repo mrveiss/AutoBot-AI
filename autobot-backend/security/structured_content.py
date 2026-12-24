@@ -15,7 +15,8 @@ read or rebuilt through ``str()``/``repr()``.
 from __future__ import annotations
 
 import dataclasses
-from collections import deque
+import re
+from collections import UserString, deque
 from collections.abc import Mapping, Sequence, Set, ValuesView
 from datetime import date, time, timedelta
 from decimal import Decimal
@@ -36,6 +37,9 @@ _UNCHANGED = (bool, int, float, complex, type(None), date, time, timedelta, Deci
 # Top-level entries through which consumers tell a failed result from a good one.
 _SIGNAL_KEYS = ("success", "ok", "isError", "status", "return_code", "exit_code", "error")
 _FAILED_STATUSES = ("error", "failed", "failure")
+_SUCCESS_STATUSES = ("success", "ok")
+# Escapes a ``repr``-built ``str()`` writes in place of the character itself.
+_ESCAPE = re.compile(r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|([nrt]))")
 
 
 class Unrebuildable(Exception):
@@ -45,10 +49,12 @@ class Unrebuildable(Exception):
 def render_text(value: Any) -> str:
     """What the detector reads: every string, key and scalar, then each run of MCP text parts as one text.
 
-    Newlines become spaces, so a ``.*`` pattern also matches a command continued over several lines.
+    Text holding newlines is read twice: as it is, so ``$`` matches each line end, and with the newlines as
+    spaces, so ``.*`` also matches a command continued over several lines.
     """
     leaves, runs = _read(value)
-    return _FIELD_BREAK.join(leaves + runs).replace("\n", " ")
+    text = _FIELD_BREAK.join(leaves + runs)
+    return text if "\n" not in text else text + "\n" + text.replace("\n", " ")
 
 
 def plain_text(value: Any) -> str:
@@ -77,15 +83,34 @@ def _children(value: Any) -> Optional[list]:
     return None if dumped is None else [dumped]
 
 
+def _part_text(child: Any) -> Optional[str]:
+    """The text of an MCP text part, embedded resource or resource content, else None."""
+    if not isinstance(child, Mapping):
+        return None
+    if child.get("type") == "resource" and isinstance(child.get("resource"), Mapping):
+        text = child["resource"].get("text")
+    elif child.get("type") == "text" or "uri" in child:
+        text = child.get("text")
+    else:
+        return None
+    return text if isinstance(text, str) else None
+
+
+def _unescaped(text: str) -> str:
+    """*text* with its backslash escapes decoded, so none of them hides a character from the detector."""
+
+    def decode(match: re.Match) -> str:
+        if match[4]:
+            return {"n": "\n", "r": "\r", "t": "\t"}[match[4]]
+        code = int(match[1] or match[2] or match[3], 16)
+        return chr(code) if code <= 0x10FFFF else match[0]
+
+    return _ESCAPE.sub(decode, text)
+
+
 def _text_run(children: list) -> str:
     """The MCP text parts among *children* as the running text a model reads, when there are several."""
-    parts = [
-        child["text"]
-        for child in children
-        if isinstance(child, Mapping)
-        and isinstance(child.get("text"), str)
-        and (child.get("type") == "text" or "uri" in child)  # tool content part, or resource content
-    ]
+    parts = [text for text in map(_part_text, children) if text is not None]
     return " ".join(parts) if len(parts) > 1 else ""
 
 
@@ -97,12 +122,13 @@ def _read(value: Any) -> Tuple[List[str], List[str]]:
     stack = [value]
     while stack:
         item = stack.pop()
-        if isinstance(item, str):
-            leaves.append(item)
+        if isinstance(item, (str, UserString)):  # a UserString iterates into UserStrings without end
+            leaves.append(str(item))
         elif isinstance(item, (bytes, bytearray, memoryview)):
             leaves.append(bytes(item).decode("utf-8", errors="replace"))
         elif (children := _children(item)) is None:
-            leaves.append(str(item))
+            shown = str(item)
+            leaves.extend(dict.fromkeys((shown, _unescaped(shown))))  # once when nothing was escaped
         elif id(item) not in seen:  # a cycle or a shared container is read once
             seen[id(item)] = (item, children)
             if run := _text_run(children):
@@ -117,6 +143,7 @@ def clean_structure(value: Any, clean: Callable[[str], str], depth: int = 0) -> 
     A pydantic model or dataclass comes back as its cleaned field dict, any mapping as a dict. Raises
     :class:`Unrebuildable` for anything it cannot rebuild faithfully: an object of another type, nesting
     past the limit (cycles included), bytes that are not text, or keys that clean to the same key.
+    A string the sanitiser changes also loses its leading and trailing whitespace.
     """
     if isinstance(value, str):
         return _clean_leaf(value, clean)
@@ -165,11 +192,11 @@ def _signals(value: Mapping, text: str) -> dict:
     kept: dict = {}
     for key in (k for k in _SIGNAL_KEYS if k in value):
         signal = value[key]
-        if signal is None or isinstance(signal, (bool, int, float)):
+        if signal is None or isinstance(signal, (bool, int, float)) or (key == "error" and not signal):
             kept[key] = signal
         elif key == "error":
             kept[key] = text
-        elif key == "status" and signal in _FAILED_STATUSES:
+        elif key == "status" and signal in _FAILED_STATUSES + _SUCCESS_STATUSES:
             kept[key] = signal
     return kept
 
@@ -194,6 +221,8 @@ def replace_structure(value: Any, text: str, *, withheld: bool) -> Any:
     if withheld:
         shaped["error"] = text
         shaped.update({key: False for key in ("success", "ok") if key in shaped})
+        if shaped.get("status") in _SUCCESS_STATUSES:
+            shaped["status"] = "error"
         if isinstance(shaped.get("content"), list):
             shaped["isError"] = True
     return shaped

@@ -101,6 +101,10 @@ class ContentSource(str, Enum):
     UNKNOWN = "unknown"
 
 
+class ContentWithheld(Exception):
+    """Content was withheld from the caller: running the same tool again would repeat its side effects."""
+
+
 # ---------------------------------------------------------------------------
 # Verdict
 # ---------------------------------------------------------------------------
@@ -410,8 +414,10 @@ def _quarantined_structure(verdict: FirewallVerdict, result: Any) -> Any:
         if not firewall.is_flagged(render_text(cleaned)):
             return cleaned
     text = firewall.sanitize(plain_text(result))
+    if firewall.is_flagged(render_text(text)):  # the view the structure was rated in, not the lines alone
+        return replace_structure(result, _WITHHELD_QUARANTINE, withheld=True)
     replaced = firewall._verdict_quarantine(text, verdict.risk, verdict.source, verdict.detected_patterns)
-    return replace_structure(result, replaced.content, withheld=replaced.content == _WITHHELD_QUARANTINE)
+    return replace_structure(result, replaced.content, withheld=False)
 
 
 async def inspect_rag_context(content: str, *, context_label: str = "") -> FirewallVerdict:
