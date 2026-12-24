@@ -10,13 +10,14 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from chat_workflow import browser_tool_handler as handler
 from chat_workflow.browser_error_report import build_browser_error_report, format_browser_error_text
 
 _PLANTED = (
     "page.textContent: Timeout 30000ms exceeded waiting for locator('#missing')\n"
     'Traceback (most recent call last):\n  File "/opt/internal/app/browser.py", line 9, in run\n'
-    "connect ECONNREFUSED 10.1.2.3:9222 api_key=sk-secret-value-1234567890"
+    "connect ECONNREFUSED 10.1.2.3:9222 api_key=" + openai_api_key(body="secret-value-1234567890")
 )
 
 
