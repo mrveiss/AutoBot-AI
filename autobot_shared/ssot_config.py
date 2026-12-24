@@ -52,7 +52,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from autobot_shared import deployment_profile as _profile  # #19315/#19316: environment/mode/debug home
 from autobot_shared import postgres_identity as _pg
 from autobot_shared.env_utils import env_int_clamped
-from autobot_shared.log_dir import LOGS_DIR_DEFAULT, resolve_logs_dir
+from autobot_shared.log_dir import DEFAULT_LOG_LEVEL, LOGS_DIR_DEFAULT, resolve_logs_dir
 from autobot_shared.paths import install_base_dir, project_root
 from autobot_shared.secret_redaction import RedactedReprMixin
 from autobot_shared.ssot_chat_graph_settings import ChatGraphSettings
@@ -1853,7 +1853,7 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     jenkins_url: str = Field(default="", alias="JENKINS_URL")
     keras_backend: str = Field(default="", alias="KERAS_BACKEND")
     layer_inference_model: str = Field(default="", alias="LAYER_INFERENCE_MODEL")
-    log_level: str = Field(default="INFO", alias="LOG_LEVEL")  # #13264 batch 3
+    log_level: str = Field(default=DEFAULT_LOG_LEVEL, alias="LOG_LEVEL")  # #13264 batch 3
     master_key: str = Field(default="", alias="MASTER_KEY")
     mcp_isolation_mode: str = Field(default="inprocess", alias="MCP_ISOLATION_MODE")
     mcp_registry_cache_enabled: bool = Field(default=True, alias="MCP_REGISTRY_CACHE_ENABLED")
@@ -1876,7 +1876,7 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     # Restoring the "1" default is #13263's call and is left to that issue.
     mcp_run_jwt_enforce: str = Field(default="", alias="MCP_RUN_JWT_ENFORCE")
     mcp_worker_cpu_seconds: int = Field(default=0, alias="MCP_WORKER_CPU_SECONDS")
-    mcp_worker_log_level: str = Field(default="INFO", alias="MCP_WORKER_LOG_LEVEL")
+    mcp_worker_log_level: str = Field(default=DEFAULT_LOG_LEVEL, alias="MCP_WORKER_LOG_LEVEL")
     mcp_worker_mem_mb: int = Field(default=0, alias="MCP_WORKER_MEM_MB")
     mcp_worker_nofile: str = Field(default="", alias="MCP_WORKER_NOFILE")
     mistral_api_base_url: str = Field(default="", alias="MISTRAL_API_BASE_URL")
@@ -2273,7 +2273,7 @@ class AutoBotConfig(RedactedSettings):
     deployment_mode: str = Field(default=_profile.DEPLOYMENT_MODE_DEFAULT, alias="AUTOBOT_DEPLOYMENT_MODE")
     environment: _Env = _profile.ENVIRONMENT_DEFAULT  # #19315: one normalisation, deployment_profile.env_field
     debug: bool = Field(default=_profile.DEBUG_DEFAULT, alias="AUTOBOT_DEBUG")
-    log_level: str = Field(default="INFO", alias="AUTOBOT_LOG_LEVEL")
+    log_level: str = Field(default=DEFAULT_LOG_LEVEL, alias="AUTOBOT_LOG_LEVEL")
     frontend_served_by: str = Field(default="", alias="AUTOBOT_FRONTEND_SERVED_BY")  # #19326: vite|nginx, no default
 
     # GH#8995: Data-hygiene TTL settings (retention OFF by default — 0 means disabled)

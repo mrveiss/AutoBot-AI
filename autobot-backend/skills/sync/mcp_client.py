@@ -24,6 +24,7 @@ from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import redact_provider_error
+from autobot_shared.ssot_config import config
 from security.content_firewall import ContentSource, get_content_firewall
 from services.mcp_isolation_config import BridgePolicy
 from skills.sync.mcp_transport import MCPTransport, create_transport
@@ -120,7 +121,7 @@ class MCPClient:
     def __init__(
         self,
         server_uri: str,
-        timeout: float = 30.0,
+        timeout: float = config.timeout.mcp_call,
         guard_egress: bool | None = None,
         extra_headers: dict[str, str] | None = None,
         resource_policy: BridgePolicy | None = None,

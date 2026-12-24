@@ -22,7 +22,7 @@ import yaml
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc, utc_timestamp
 from constants.path_constants import PATH
-from constants.threshold_constants import TimingConstants
+from constants.threshold_constants import RetryConfig, TimingConstants
 from events.bus import PersistStrategy, publish_event
 from models.npu_models import (
     LoadBalancingConfig,
@@ -1351,7 +1351,7 @@ class NPUWorkerManager(AsyncInitializable):
         self,
         queue_name: str = "autobot_tasks",
         check_interval: int = 30,
-        max_retries: int = 3,
+        max_retries: int = RetryConfig.DEFAULT_RETRIES,
     ) -> None:
         """Periodically detect dead workers and re-queue their tasks (#1769).
 

@@ -41,6 +41,7 @@ from autobot_shared.http_refusal import http_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.singleton_factory import lazy_singleton
+from autobot_shared.ssot_constants import QueryDefaults
 from autobot_shared.user_management.models.user import resolve_display_name
 from llc.deps import SESSION_DEP, assert_company_access, log_unexpected, service_dep
 from models.agent_org import AgentOrgNode
@@ -411,11 +412,9 @@ async def list_work_items(
     type: Optional[WorkItemType] = Query(None),
     status: Optional[WorkItemStatus] = Query(None),
     assignee: Optional[str] = Query(None),
-    # #14192: distinct from `assignee` (which maps to assignee_agent_id only,
-    # see below) rather than overloading one param for two different id
-    # spaces — a human org-chart node's `node_id` is a user id, never an
-    # agent id, so a caller building this URL must be able to say which
-    # keyspace it belongs to.
+    # #14192: distinct from `assignee` (which maps to assignee_agent_id only, see below) rather than overloading one
+    # param for two different id spaces — a human org-chart node's `node_id` is a user id, never an agent id, so a
+    # caller building this URL must be able to say which keyspace it belongs to.
     assignee_user_id: Optional[str] = Query(None),
     reviewer: Optional[str] = Query(None),
     sprint_id: Optional[str] = Query(None),
@@ -985,7 +984,7 @@ async def list_work_products(
 async def list_work_item_activity(
     work_item_id: str,
     page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=200),
+    page_size: int = Query(QueryDefaults.DEFAULT_PAGE_SIZE, ge=1, le=200),
     session: AsyncSession = SESSION_DEP,
     _current_user: dict = Depends(get_current_user),
     ctx: TenantContext = Depends(require_org_context),

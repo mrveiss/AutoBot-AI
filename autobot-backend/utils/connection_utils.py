@@ -364,7 +364,7 @@ class ConnectionTester:
                     "message": "No embedding configuration found",
                 }
 
-            provider = embedding_config.get("provider", "ollama")
+            provider = embedding_config.get("provider", _ssot_config.llm.llamaindex_embedding_provider)
             provider_config = embedding_config.get("providers", {}).get(provider, {})
             current_model = provider_config.get("selected_model")
 

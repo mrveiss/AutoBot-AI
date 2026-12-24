@@ -29,6 +29,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_embeddings_url
 from autobot_shared.ssot_config import DEFAULT_EMBEDDING_MODEL
+from autobot_shared.ssot_config import config as _ssot_config
 from config import config_manager
 from services.config_manager_writer import set_nested_and_save
 from services.config_service import ConfigService
@@ -72,7 +73,7 @@ async def get_embedding_settings(
             }
         # #19377: the model actually in use is the resolver's, never this file's copy, which
         # no embedding call reads -- reporting the file's value showed a model that was not used.
-        provider = embedding_config.get("provider", "ollama")
+        provider = embedding_config.get("provider", _ssot_config.llm.llamaindex_embedding_provider)
         embedding_config.setdefault("providers", {}).setdefault(provider, {})["selected_model"] = (
             await asyncio.to_thread(active_embedding_model)
         )  # may read Redis; off the event loop
@@ -223,7 +224,7 @@ async def get_embedding_status(
     """
     try:
         embedding_config = config_manager.get_nested("backend.llm.unified.embedding", {})
-        current_provider = embedding_config.get("provider", "ollama")
+        current_provider = embedding_config.get("provider", _ssot_config.llm.llamaindex_embedding_provider)
 
         provider_config = embedding_config.get("providers", {}).get(current_provider, {})
         # #19377: the model in use, not the file's copy; it may read Redis, so off the event loop

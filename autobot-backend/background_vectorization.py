@@ -21,6 +21,7 @@ from autobot_shared.embedding_model import active_embedding_model
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.missing_dep import MissingDep as _MissingDep
+from autobot_shared.ssot_config import config
 from constants.threshold_constants import TimingConstants
 from knowledge.vector_membership import vectorized_ids
 
@@ -93,7 +94,7 @@ class BackgroundVectorizer:
             request = EmbeddingUsageRequest(
                 operation_type="batch_vectorization",
                 model=self.embedding_model,
-                provider="ollama",
+                provider=config.llm.llamaindex_embedding_provider,
                 token_count=token_count,
                 document_count=document_count,
                 batch_size=batch_size,

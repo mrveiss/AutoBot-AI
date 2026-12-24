@@ -37,6 +37,7 @@ from redis.exceptions import ConnectionError, ResponseError
 
 import autobot_shared.redis_management.endpoint as _endpoint
 from autobot_shared.redis_management.config import (
+    SOCKET_TIMEOUT_S,
     PoolConfig,
     RedisConfigLoader,
     RedisDbConfig,
@@ -372,8 +373,8 @@ class RedisConnectionManager(PoolParamsMixin):
             port=self._config["port"],
             password=self._config.get("password"),
             username=self._config.get("username"),
-            socket_timeout=timeout_config.get("socket_timeout", 5.0),
-            socket_connect_timeout=timeout_config.get("socket_connect_timeout", 5.0),
+            socket_timeout=timeout_config.get("socket_timeout", SOCKET_TIMEOUT_S),
+            socket_connect_timeout=timeout_config.get("socket_connect_timeout", SOCKET_TIMEOUT_S),
             retry_on_timeout=timeout_config.get("retry_on_timeout", True),
             max_retries=timeout_config.get("max_retries", RetryConfig.DEFAULT_RETRIES),
             socket_keepalive_options=(self._tcp_keepalive_options if hasattr(self, "_tcp_keepalive_options") else None),

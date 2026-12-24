@@ -23,9 +23,8 @@ from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.logging_manager import get_logger
 
 # #7127: running this file directly cannot work — top-level project imports
-# below need sys.path entries that an inline `__main__` block cannot install
-# in time. Guard before the project imports so users get a useful pointer
-# instead of a cryptic ModuleNotFoundError.
+# below need sys.path entries that an inline `__main__` block cannot install in time. Guard before the project imports
+# so users get a useful pointer instead of a cryptic ModuleNotFoundError.
 if __name__ == "__main__":
     import sys as _sys
 
@@ -38,6 +37,7 @@ if __name__ == "__main__":
     raise SystemExit(2)
 
 from autobot_shared.ssot_config import config as _ssot_config
+from autobot_shared.ssot_constants import LLMDefaults
 from autobot_shared.subprocess_reap import kill_and_reap
 from intelligence.stream_queue import cancel_and_reap, drain_until, start_pump
 from utils.command_validator import CommandValidator
@@ -485,8 +485,8 @@ class StreamingCommandExecutor:
 
             _resp = await self.llm_interface.chat(
                 [{"role": "user", "content": prompt}],
-                temperature=0.7,
-                max_tokens=50,
+                temperature=LLMDefaults.DEFAULT_TEMPERATURE,
+                max_tokens=LLMDefaults.SHORT_MAX_TOKENS,
             )
             if response_failed(_resp, what="progress commentary"):
                 return
@@ -524,8 +524,8 @@ class StreamingCommandExecutor:
 
             _resp = await self.llm_interface.chat(
                 [{"role": "user", "content": prompt}],
-                temperature=0.7,
-                max_tokens=75,
+                temperature=LLMDefaults.DEFAULT_TEMPERATURE,
+                max_tokens=LLMDefaults.COMMAND_MAX_TOKENS,
             )
             if response_failed(_resp, what="completion commentary"):
                 return

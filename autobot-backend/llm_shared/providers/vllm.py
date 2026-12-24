@@ -16,6 +16,7 @@ import time
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import LLMDefaults
 from llm_shared.models import VLLM_UNSET_TOP_P, vllm_top_p
 from llm_shared.torch_loader import LazyAttr, modules_available
 
@@ -160,8 +161,8 @@ class VLLMProvider:
     def _create_sampling_params(self, **kwargs) -> SamplingParams:
         """Create vLLM sampling parameters."""
         return SamplingParams(
-            temperature=kwargs.get("temperature", 0.7),
-            max_tokens=kwargs.get("max_tokens", 512),
+            temperature=kwargs.get("temperature", LLMDefaults.DEFAULT_TEMPERATURE),
+            max_tokens=kwargs.get("max_tokens", LLMDefaults.CHAT_MAX_TOKENS),
             top_p=vllm_top_p(kwargs.get("top_p", VLLM_UNSET_TOP_P)),
             top_k=kwargs.get("top_k", -1),
             frequency_penalty=kwargs.get("frequency_penalty", 0.0),

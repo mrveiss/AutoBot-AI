@@ -575,7 +575,7 @@ class ClaudeAPIBatchManager:
                     content=req["content"],
                     priority=req.get("priority", RequestPriority.NORMAL),
                     context_type=req.get("context_type", "general"),
-                    timeout=req.get("timeout", 30.0),
+                    timeout=req.get("timeout", _ssot_config.timeout.llm),
                     metadata=req.get("metadata", {}),
                 )
                 for req in requests
@@ -588,7 +588,7 @@ class ClaudeAPIBatchManager:
                 content=req["content"],
                 priority=req.get("priority", RequestPriority.NORMAL),
                 context_type=req.get("context_type", "general"),
-                timeout=req.get("timeout", 30.0),
+                timeout=req.get("timeout", _ssot_config.timeout.llm),
                 metadata=req.get("metadata", {}),
             )
             results.append(result)
@@ -633,7 +633,7 @@ async def batch_claude_request(
     content: str,
     priority: RequestPriority = RequestPriority.NORMAL,
     context_type: str = "general",
-    timeout: float = 30.0,
+    timeout: float = _ssot_config.timeout.llm,
     manager: ClaudeAPIBatchManager = None,
 ) -> str:
     """Submit a single Claude API request with batching."""

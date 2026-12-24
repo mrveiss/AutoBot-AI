@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Redis connection defaults (previously from constants.redis_constants.REDIS_CONFIG)
 # ---------------------------------------------------------------------------
-_SOCKET_TIMEOUT = 5
+SOCKET_TIMEOUT_S = 5.0
 _MAX_CONNECTIONS_POOL = 20
 _MIN_CONNECTIONS_POOL = 2
 _HEALTH_CHECK_INTERVAL = 30
@@ -64,8 +64,8 @@ class RedisDbConfig:
     username: str | None = None
     decode_responses: bool = True
     max_connections: int = _MAX_CONNECTIONS_POOL
-    socket_timeout: float = float(_SOCKET_TIMEOUT)
-    socket_connect_timeout: float = float(_SOCKET_TIMEOUT)
+    socket_timeout: float = SOCKET_TIMEOUT_S
+    socket_connect_timeout: float = SOCKET_TIMEOUT_S
     socket_keepalive: bool = True
     socket_keepalive_options: Dict[int, int] | None = None
     health_check_interval: int = _HEALTH_CHECK_INTERVAL
@@ -166,10 +166,10 @@ class RedisConfigLoader:
             username=endpoint.get("username"),
             decode_responses=db_config.get("decode_responses", True),
             max_connections=db_config.get("max_connections", 100),
-            socket_timeout=db_config.get("socket_timeout", 5.0),
-            socket_connect_timeout=db_config.get("socket_connect_timeout", 5.0),
+            socket_timeout=db_config.get("socket_timeout", SOCKET_TIMEOUT_S),
+            socket_connect_timeout=db_config.get("socket_connect_timeout", SOCKET_TIMEOUT_S),
             socket_keepalive=db_config.get("socket_keepalive", True),
-            health_check_interval=db_config.get("health_check_interval", 30),
+            health_check_interval=db_config.get("health_check_interval", _HEALTH_CHECK_INTERVAL),
             retry_on_timeout=db_config.get("retry_on_timeout", True),
             max_retries=db_config.get("max_retries", RetryConfig.DEFAULT_RETRIES),
             description=db_config.get("description", ""),
@@ -236,8 +236,8 @@ class RedisConfigLoader:
         except (ImportError, AttributeError):
             # Fallback to default configuration
             return {
-                "socket_timeout": 5.0,
-                "socket_connect_timeout": 5.0,
+                "socket_timeout": SOCKET_TIMEOUT_S,
+                "socket_connect_timeout": SOCKET_TIMEOUT_S,
                 "retry_on_timeout": True,
                 "max_retries": RetryConfig.DEFAULT_RETRIES,
             }
@@ -248,8 +248,8 @@ class RedisConfigLoader:
 _POOL_CONFIG_FIELD_DEFAULTS: Dict[str, Any] = {
     "max_connections": _MAX_CONNECTIONS_POOL,
     "min_connections": _MIN_CONNECTIONS_POOL,
-    "socket_timeout": float(_SOCKET_TIMEOUT),
-    "socket_connect_timeout": float(_SOCKET_TIMEOUT),
+    "socket_timeout": SOCKET_TIMEOUT_S,
+    "socket_connect_timeout": SOCKET_TIMEOUT_S,
     "retry_on_timeout": _RETRY_ON_TIMEOUT,
     "max_retries": RetryConfig.DEFAULT_RETRIES,
     "backoff_factor": RetryConfig.BACKOFF_BASE,
@@ -273,8 +273,8 @@ class PoolConfig:
 
     max_connections: int = _MAX_CONNECTIONS_POOL
     min_connections: int = _MIN_CONNECTIONS_POOL
-    socket_timeout: float = float(_SOCKET_TIMEOUT)
-    socket_connect_timeout: float = float(_SOCKET_TIMEOUT)
+    socket_timeout: float = SOCKET_TIMEOUT_S
+    socket_connect_timeout: float = SOCKET_TIMEOUT_S
     retry_on_timeout: bool = _RETRY_ON_TIMEOUT
     max_retries: int = RetryConfig.DEFAULT_RETRIES
     backoff_factor: float = RetryConfig.BACKOFF_BASE

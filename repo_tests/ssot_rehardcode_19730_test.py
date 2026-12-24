@@ -8,11 +8,13 @@ The scan groups every assignment, and every pydantic ``Field(default=...)``, by
 (normalised name, literal value) across the Python trees. A group with a member in an
 SSOT file and a member anywhere else is a re-hardcode: changing the SSOT value would
 leave the copy behind. Each copy imports the SSOT symbol instead, or is renamed when it
-is a different concept that only shares the name.
+is a different concept that only shares the name. A literal passed as a call argument, set
+as a parameter default (bare or inside ``Query(...)`` and its kind), or given as the fallback
+of ``.get("name", literal)`` is a copy in the same way.
 
-``PENDING`` holds the copies not fixed yet, each with the reason it waits. It only
-shrinks. ``DISTINCT`` holds public names (API fields, enum members) that are a
-different concept, where a rename would change a wire contract.
+``DISTINCT`` and ``DISTINCT_ARGUMENTS`` hold the matches that are a different concept: a public
+name (an API field, an enum member) whose rename would change a wire contract, or an argument
+whose name belongs to the function it is passed to. Neither holds a copy that waits to be fixed.
 """
 
 from __future__ import annotations
@@ -30,26 +32,19 @@ from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOT = repo_root()
 _ROOTS = ("autobot-backend", "autobot_shared", "autobot-slm-backend")
-SSOT = frozenset({"autobot_shared/ssot_config.py", "autobot_shared/ssot_constants.py"})
+SSOT = frozenset(
+    {
+        "autobot_shared/ssot_config.py",
+        "autobot_shared/ssot_constants.py",
+        "autobot_shared/ssot_llm_sampling.py",
+        "autobot_shared/log_dir.py",
+    }
+)
 _TEST_PATH = re.compile(r"(^|/)(tests?|testing|fixtures)/|_test\.py$|(^|/)test_[^/]*\.py$")
-
-PENDING: dict[str, tuple[int, str]] = {
-    "autobot-backend/api/schemas_knowledge.py::page_size=50": (1, "QueryDefaults; fixed once #23687 lands"),
-    "autobot-backend/api/schemas_knowledge.py::quality_threshold=0.7": (1, "AgentThresholds; fixed once #23687 lands"),
-    "autobot-backend/api/schemas_knowledge.py::top_k=10": (2, "QueryDefaults; fixed once #23687 lands"),
-    "autobot_shared/logging_manager.py::_DEFAULT_LOG_LEVEL='INFO'": (
-        1,
-        "logging cannot import config; ssot_config's log_level defaults read this one once #23630 and #23703 land",
-    ),
-}
 
 DISTINCT: dict[str, tuple[int, str]] = {
     "autobot-backend/llc/models/enums.py::CLOSED='closed'": (1, "a sprint status, not a circuit-breaker state"),
     "autobot-backend/llc/models/enums.py::PLAN='plan'": (1, "a work product type, not a permission mode"),
-    "autobot-backend/agents/base_agent_types.py::timeout=30.0": (
-        1,
-        "AgentRequest's deadline, not a circuit-breaker call timeout",
-    ),
     "autobot-backend/config/settings.py::cache_ttl=300": (
         1,
         "config-file cache TTL (CONFIG_CACHE_TTL), not the LLM cache TTL",
@@ -83,10 +78,48 @@ DISTINCT: dict[str, tuple[int, str]] = {
         1,
         "topic text similarity; the SSOT match is ComputerVisionThresholds.SIMILARITY_THRESHOLD",
     ),
-    "autobot-backend/services/workflow_automation/safety_limits.py::_DEFAULT_MAX_CONCURRENT=3": (
+    "autobot-backend/services/workflow_automation/safety_limits.py::DEFAULT_MAX_CONCURRENT=3": (
         1,
         "a per-execution quota (ConcurrentWorkflowLimiter), not the scheduler's run slots (WorkflowConfig)",
     ),
+}
+
+_VENDOR = "names the vendor this code talks to, not the configured default provider"
+_COMMAND = "one command's limit; the subprocess settings are 5, 30, 300 and 600 s, none of this length"
+_DATABASE = "a database connection's limit, not an HTTP, Ollama or breaker one; TimeoutConfig has no such setting"
+DISTINCT_ARGUMENTS: dict[str, tuple[int, str]] = {
+    "autobot-backend/agents/classification_agent.py::timeout=10.0": (1, "how long a prompt waits for a typed line"),
+    "autobot-backend/agents/graph_entity_extractor.py::similarity_threshold=0.7": (1, "fact grouping, not vision"),
+    "autobot-backend/agents/knowledge_retrieval_agent.py::similarity_threshold=0.7": (1, "fact lookup, not vision"),
+    "autobot-backend/agents/man_page_knowledge_integrator.py::timeout=10.0": (1, _COMMAND),
+    "autobot-backend/agents/web_researcher.py::timeout=120": (1, "how long a CAPTCHA solver may take, not an LLM call"),
+    "autobot-backend/api/analytics.py::timeout=10.0": (1, "how often an idle analytics socket wakes, not a call limit"),
+    "autobot-backend/api/llm.py::provider='ollama'": (1, "the vendor of a local model, not the configured provider"),
+    "autobot-backend/chat_history/message_schema.py::default='default'": (1, "a message type, not a permission mode"),
+    "autobot-backend/integrations/database_integration.py::timeout=10.0": (3, _DATABASE),
+    "autobot-backend/integrations/database_integration.py::timeout=30.0": (1, _DATABASE),
+    "autobot-backend/knowledge/connectors/jira.py::page_size=50": (1, "issues per Jira API request, not a list page"),
+    "autobot-backend/knowledge/retrieval_gate.py::default='default'": (1, "a run label, not a permission mode"),
+    "autobot-backend/llm_shared/providers/ollama.py::provider='ollama'": (2, _VENDOR),
+    "autobot-backend/llm_shared/providers/ollama_response.py::provider='ollama'": (1, _VENDOR),
+    "autobot-backend/rlm/rag_refiner.py::quality_threshold=0.6": (1, "query refinement, not a workflow step's score"),
+    "autobot-backend/services/ai_stack_client.py::provider='ollama'": (1, _VENDOR),
+    "autobot-backend/services/npu_client.py::timeout=120.0": (1, "an audio transcription's limit, not an LLM call's"),
+    "autobot-backend/services/npu_worker_manager.py::check_interval=30": (1, "dead-worker polling, not cache pressure"),
+    "autobot-backend/utils/async_stream_processor.py::provider='ollama'": (3, "picks a stream parser, not a provider"),
+    "autobot-backend/utils/request_batcher.py::similarity_threshold=0.7": (1, "request grouping, not vision"),
+    "autobot-backend/voice_interface.py::timeout=10.0": (1, "how long the microphone waits for speech"),
+    "autobot-slm-backend/api/code_sync.py::timeout=10.0": (1, _COMMAND),
+    "autobot-slm-backend/api/code_sync.py::timeout=120.0": (5, _COMMAND),
+    "autobot-slm-backend/api/llm_config.py::provider='ollama'": (3, _VENDOR),
+    "autobot-slm-backend/services/agent_seeder.py::llm_provider='ollama'": (1, _VENDOR),
+    "autobot-slm-backend/services/replication.py::timeout=120": (1, _COMMAND),
+    "autobot-slm-backend/services/service_orchestrator.py::default_host='127.0.0.1'": (
+        1,
+        "the SLM checking itself on loopback, not the Ollama host",
+    ),
+    "autobot-slm-backend/services/sync_orchestrator.py::timeout=120": (2, _COMMAND),
+    "autobot_shared/circuit_breaker.py::failure_threshold=3": (1, "a demo decorator, not the LLM breaker"),
 }
 
 
@@ -125,6 +158,60 @@ def bindings(source: str) -> list[tuple[str, object]]:
         if literal is not None:
             out.append((name, literal))
     return out
+
+
+def _is_field(call: ast.Call) -> bool:
+    return getattr(call.func, "id", getattr(call.func, "attr", "")) == "Field"
+
+
+_REQUEST_DEFAULTS = frozenset({"Query", "Body", "Form", "Path", "Header"})
+
+
+def _parameter_default(default: ast.AST | None) -> ast.AST | None:
+    """The value a parameter falls back to, reading through ``Query(10)`` and ``Query(default=10)``."""
+    if isinstance(default, ast.Call) and getattr(default.func, "id", "") in _REQUEST_DEFAULTS:
+        first = default.args[0] if default.args else None
+        return next((k.value for k in default.keywords if k.arg == "default"), first)
+    return default
+
+
+def _fallback(call: ast.Call) -> list[tuple[str, ast.AST | None]]:
+    """``[(name, literal)]`` for ``x.get("name", literal)`` and ``x.pop("name", literal)``, else ``[]``."""
+    if getattr(call.func, "attr", "") not in {"get", "pop"} or len(call.args) != 2:
+        return []
+    name = call.args[0].value if isinstance(call.args[0], ast.Constant) else None
+    return [(name, call.args[1])] if isinstance(name, str) else []
+
+
+def arguments(source: str) -> list[tuple[str, object]]:
+    """``(name, literal)`` for every literal call keyword, parameter default and ``.get`` fallback in *source*.
+
+    ``Field(...)`` is left to :func:`bindings`, which names the value after the field.
+    """
+    pairs: list[tuple[str, ast.AST | None]] = []
+    for node in ast.walk(parse_cache.parse(source)):
+        if isinstance(node, ast.Call) and not _is_field(node):
+            pairs += [(k.arg, k.value) for k in node.keywords if k.arg] + _fallback(node)
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            args = node.args
+            positional = [*args.posonlyargs, *args.args]
+            defaults = [*zip(reversed(positional), reversed(args.defaults)), *zip(args.kwonlyargs, args.kw_defaults)]
+            pairs += [(a.arg, _parameter_default(d)) for a, d in defaults]
+    # Only a bare literal: ``x=Field(default=3)`` as an argument is not one.
+    literals = [(name, _literal(value)) for name, value in pairs if isinstance(value, ast.Constant)]
+    return [(name, value) for name, value in literals if value is not None]
+
+
+def argument_copies(sources: dict[str, str]) -> Counter[str]:
+    """``path::name=value`` -> occurrences, for every argument that repeats a value an SSOT file defines."""
+    defined = {(normalise(n), repr(v)) for rel in SSOT & sources.keys() for n, v in bindings(sources[rel])}
+    return Counter(
+        f"{rel}::{name}={value!r}"
+        for rel, source in sources.items()
+        if rel not in SSOT
+        for name, value in arguments(source)
+        if (normalise(name), repr(value)) in defined
+    )
 
 
 def occurrences(sources: dict[str, str]) -> Counter[str]:
@@ -183,12 +270,40 @@ def _live_sources() -> dict[str, str]:
 def test_no_ssot_value_is_rehardcoded_on_the_live_tree() -> None:
     sources = _live_sources()
     found, every = rehardcodes(sources), occurrences(sources)
-    recorded = {key: count for key, (count, _why) in (PENDING | DISTINCT).items()}
+    recorded = {key: count for key, (count, _why) in DISTINCT.items()}
     new = sorted(f"{k} x{n}" for k, n in found.items() if n > recorded.get(k, 0))
     # Stale when the binding itself is gone or converted -- not when the SSOT value moved (#19730 review).
     stale = sorted(f"{k} x{n}, now {every[k]}" for k, n in recorded.items() if every[k] < n)
     assert not new, "import the SSOT symbol, or rename a different concept:\n" + "\n".join(new)
     assert not stale, "fixed or gone -- delete the record entry:\n" + "\n".join(stale)
+
+
+def test_no_argument_repeats_an_ssot_value_on_the_live_tree() -> None:
+    found = argument_copies(_live_sources())
+    recorded = {key: count for key, (count, _why) in DISTINCT_ARGUMENTS.items()}
+    new = sorted(f"{k} x{n}" for k, n in found.items() if n > recorded.get(k, 0))
+    stale = sorted(f"{k} x{n}, now {found[k]}" for k, n in recorded.items() if found[k] < n)
+    assert not new, "read the SSOT symbol, or record why it is a different concept:\n" + "\n".join(new)
+    assert not stale, "fixed or gone -- lower or delete the record entry:\n" + "\n".join(stale)
+
+
+def test_a_planted_argument_copy_is_caught() -> None:
+    sources = {
+        "autobot_shared/ssot_llm_sampling.py": "DEFAULT_TEMPERATURE = 0.7\n",
+        "autobot_shared/ssot_constants.py": "class Q:\n    DEFAULT_TOP_K: int = 10\n",
+        "autobot-backend/call.py": "chat(prompt, temperature=0.7)\nchat(prompt, temperature=0.2)\n",
+        "autobot-backend/param.py": "def f(q, top_k: int = 10): ...\nasync def g(q, *, limit, top_k=10): ...\n",
+        "autobot-backend/route.py": "def f(top_k: int = Query(10, ge=1)): ...\ndef g(top_k=Query(default=10)): ...\n",
+        "autobot-backend/get.py": "k = args.get('top_k', 10)\nn = args.get('other', 10)\nm = args.get(name, 10)\n",
+        "autobot-backend/field.py": "class M(BaseModel):\n    size: int = Field(default=5, top_k=10)\n",
+        "autobot-backend/ok.py": "def f(top_k=QueryDefaults.DEFAULT_TOP_K, other=10): ...\n",
+    }
+    assert argument_copies(sources) == {
+        "autobot-backend/call.py::temperature=0.7": 1,
+        "autobot-backend/param.py::top_k=10": 2,
+        "autobot-backend/route.py::top_k=10": 2,
+        "autobot-backend/get.py::top_k=10": 1,
+    }
 
 
 def test_a_planted_copy_of_an_ssot_value_is_caught() -> None:
@@ -232,4 +347,4 @@ def test_a_value_no_ssot_file_defines_is_not_a_rehardcode() -> None:
 
 
 def test_every_record_entry_says_why() -> None:
-    assert all(n >= 1 and why.strip() for n, why in (*PENDING.values(), *DISTINCT.values()))
+    assert all(n >= 1 and why.strip() for n, why in (*DISTINCT.values(), *DISTINCT_ARGUMENTS.values()))

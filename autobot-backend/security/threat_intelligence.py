@@ -135,7 +135,7 @@ class VirusTotalClient:
         self,
         api_key: str | None = None,
         rate_limit: int = 4,
-        timeout: float = 10.0,
+        timeout: float = config.timeout.http,
     ):
         """
         Initialize VirusTotal client.
@@ -299,7 +299,7 @@ class URLVoidClient:
         self,
         api_key: str | None = None,
         rate_limit: int = 10,
-        timeout: float = 10.0,
+        timeout: float = config.timeout.http,
     ):
         """
         Initialize the domain-reputation client.
@@ -431,8 +431,8 @@ class ThreatIntelligenceService:
         virustotal_api_key: str | None = None,
         urlvoid_api_key: str | None = None,
         cache_ttl: int = THREAT_INTEL_CACHE_TTL,
-        virustotal_rate_limit: int = 4,
-        urlvoid_rate_limit: int = 10,
+        virustotal_rate_limit: int = config.misc.virustotal_rate_limit,
+        urlvoid_rate_limit: int = config.misc.urlvoid_rate_limit,
     ):
         """
         Initialize threat intelligence service.
@@ -446,16 +446,13 @@ class ThreatIntelligenceService:
         """
         self._cache = ThreatIntelligenceCache(default_ttl=cache_ttl)
 
-        vt_rate = int(config.virustotal_rate_limit)
-        uv_rate = int(config.urlvoid_rate_limit)
-
         self._virustotal = VirusTotalClient(
             api_key=virustotal_api_key,
-            rate_limit=vt_rate,
+            rate_limit=virustotal_rate_limit,
         )
         self._urlvoid = URLVoidClient(
             api_key=urlvoid_api_key,
-            rate_limit=uv_rate,
+            rate_limit=urlvoid_rate_limit,
         )
 
         logger.info(
