@@ -13,7 +13,11 @@ import { MockWebSocket } from '../../../test/mocks/websocket-mock'
 import SSHTerminal from '../SSHTerminal.vue'
 import { URL_RESTART_DELAY_MS } from '@/composables/useWebSocket'
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+// Partial mock: websocket-mock imports test-utils, which builds its i18n with the real createI18n at import time.
+vi.mock('vue-i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-i18n')>()),
+  useI18n: () => ({ t: (key: string) => key }),
+}))
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: vi.fn(function (this: Record<string, unknown>) {
