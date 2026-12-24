@@ -13,7 +13,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.sqlite_connection import apply_sqlite_pragmas_async
 from transcriber.db_people import PeopleStore, SpeakerStore
 from transcriber.db_runs import AnalysisStore, RunStore
-from transcriber.db_schema import MIGRATIONS, apply_migration, write_transaction
+from transcriber.db_schema import MIGRATIONS, apply_schema_step, write_transaction
 from transcriber.db_segments import SegmentStore
 from transcriber.store_startup import hold_store_shared
 from transcriber.upload_security import transcriber_data_dir, transcriber_db_path
@@ -83,7 +83,7 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
         row = await cur.fetchone()
         current: int = row[0]
         for version, sql in MIGRATIONS:
-            if version > current and await apply_migration(self._path, version, sql):
+            if version > current and await apply_schema_step(self._path, version, sql):
                 logger.info("Transcriber DB: applied migration %d", version)
 
     async def close(self) -> None:
@@ -151,7 +151,7 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
         return cur.lastrowid
 
     async def get_recording(self, recording_id: int) -> dict | None:
-        cur = await self._db().execute(f"{_RECORDING_ROWS} WHERE id=?", (recording_id,))  # nosec B608 - constant
+        cur = await self._db().execute(f"{_RECORDING_ROWS} WHERE id=?", (recording_id,))  # nosec B608  # constant
         row = await cur.fetchone()
         return dict(row) if row else None
 
@@ -214,7 +214,7 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
         if unknown or not fields:
             raise ValueError(f"not writable recording fields: {sorted(unknown)}")
         assignments = ", ".join(f"{name}=?" for name in fields)
-        sql = f"UPDATE recordings SET {assignments} WHERE id=?"  # nosec B608 - names are allow-listed above
+        sql = f"UPDATE recordings SET {assignments} WHERE id=?"  # nosec B608  # names are allow-listed above
         cur = await self._db().execute(sql, (*fields.values(), recording_id))
         await self._db().commit()
         if cur.rowcount == 0:

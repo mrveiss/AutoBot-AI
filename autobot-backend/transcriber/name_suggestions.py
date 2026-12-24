@@ -33,7 +33,7 @@ def rules_for(language: str | None) -> dict:
     return rules.get((language or "").split("-")[0].lower(), rules["default"])
 
 
-def stem(word: str, rules: dict) -> str:
+def word_stem(word: str, rules: dict) -> str:
     """*word* lowercased, its longest listed ending removed, then letters folded."""
     lowered = word.lower()
     for ending in sorted(rules["endings"], key=len, reverse=True):
@@ -44,7 +44,7 @@ def stem(word: str, rules: dict) -> str:
 
 
 def _same(heard: str, listed: str, rules: dict) -> bool:
-    ratio = difflib.SequenceMatcher(None, stem(heard, rules), stem(listed, rules)).ratio()
+    ratio = difflib.SequenceMatcher(None, word_stem(heard, rules), word_stem(listed, rules)).ratio()
     return ratio >= rules["min_similarity"]
 
 

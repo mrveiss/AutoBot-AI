@@ -40,6 +40,7 @@ from transcriber.turns import speaker_of
 from voice_processing.language_detection import detect_audio_language
 from voice_processing.providers import (
     AUTO_LANGUAGE,
+    ExternalSession,
     TranscriptionUnavailableError,
     TranscriptSegment,
     get_speech_provider_registry,
@@ -215,30 +216,31 @@ class TranscriberOrchestrator:
         return False
 
     async def _build_draft(self, recording: dict, wav_path: str, routing: str, language: str | None) -> Draft:
-        """Per speaker turn when separation ran; the whole file otherwise, or when configured (#23662)."""
+        """Per speaker turn when separation ran; the whole file otherwise, or when configured (#23662).
+
+        A provider that names speakers gets the whole file first. When its result comes back without them,
+        the turns are transcribed one by one, and *session* keeps a second third party out.
+        """
         expected = recording.get("expected_speakers")
+        session, whole = ExternalSession(), None
         if await self._provider_separates(routing):
-            return await self._whole_file_draft(wav_path, routing, expected, None)
+            whole = await self.provider_registry.transcribe_with_fallback(wav_path, routing, session)
+            if provider_diarizes(whole.provider, whole.segments):
+                return draft_from_provider(whole.provider, whole.segments)
         separation = await self._diarize(wav_path, expected)
         if env("AUTOBOT_TRANSCRIBER_SEGMENTATION") != "whole_file" and separation.turns:
             route = self._turn_route(recording, wav_path, routing, language)
-            return await draft_per_turn(self.provider_registry, wav_path, separation, route)
-        return await self._whole_file_draft(wav_path, routing, expected, separation)
+            return await draft_per_turn(self.provider_registry, wav_path, separation, route, session)
+        whole = whole or await self.provider_registry.transcribe_with_fallback(wav_path, routing)
+        if provider_diarizes(whole.provider, whole.segments):
+            return draft_from_provider(whole.provider, whole.segments)
+        return draft_from_whole_file(whole.provider, whole.segments, separation)
 
     def _turn_route(self, recording: dict, wav_path: str, routing: str, language: str | None):
         """A language the user asked for holds for every turn; otherwise each turn is heard (#23663)."""
         if recording.get("requested_language"):
             return RecordingRoute(routing, language)
         return TurnLanguageRoute(wav_path, routing, language)
-
-    async def _whole_file_draft(
-        self, wav_path: str, routing: str, expected: int | None, separation: SeparationResult | None
-    ) -> Draft:
-        transcribed = await self.provider_registry.transcribe_with_fallback(wav_path, routing)
-        if provider_diarizes(transcribed.provider, transcribed.segments):
-            return draft_from_provider(transcribed.provider, transcribed.segments)
-        separation = separation or await self._diarize(wav_path, expected)
-        return draft_from_whole_file(transcribed.provider, transcribed.segments, separation)
 
 
 def _run_metadata(draft: Draft, models: list) -> dict:

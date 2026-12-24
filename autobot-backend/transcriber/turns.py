@@ -2,19 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Speaker turns: join neighbours, find overlap, split a segment at speaker changes, cut a turn's audio (#23662)."""
+"""Speaker turns: join neighbours, find overlap, split a segment at speaker changes (#23662)."""
 
-import contextlib
-import tempfile
-import wave
 from dataclasses import replace
-from pathlib import Path
-from typing import Iterator
-
-import numpy as np
 
 from media.audio.diarization_service import SpeakerSegment
-from voice_processing.hallucination_filter import peak_window_rms
 from voice_processing.providers import TranscriptSegment
 
 
@@ -88,29 +80,3 @@ def split_at_speaker_changes(
 def _from_words(segment: TranscriptSegment, words: list[dict]) -> TranscriptSegment:
     text = " ".join(word["word"].strip() for word in words)
     return replace(segment, text=text, start_time=words[0]["start"], end_time=words[-1]["end"], words=words)
-
-
-def _read_frames(wav_path: str, start: float, end: float) -> tuple[object, bytes]:
-    with wave.open(wav_path, "rb") as source:
-        params = source.getparams()
-        first = min(int(start * params.framerate), params.nframes)
-        source.setpos(first)
-        frames = source.readframes(max(0, int(end * params.framerate) - first))
-    return params, frames
-
-
-@contextlib.contextmanager
-def turn_slice(wav_path: str, start: float, end: float) -> Iterator[tuple[str, float]]:
-    """``(path, peak_rms)`` of the audio between *start* and *end*, as a temporary WAV removed on exit."""
-    params, frames = _read_frames(wav_path, start, end)
-    samples = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
-    rms = peak_window_rms(samples, params.framerate)
-    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
-        path = handle.name
-    try:
-        with wave.open(path, "wb") as out:
-            out.setparams(params)
-            out.writeframes(frames)
-        yield path, rms
-    finally:
-        Path(path).unlink(missing_ok=True)

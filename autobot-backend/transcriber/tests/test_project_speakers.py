@@ -136,3 +136,12 @@ async def test_no_voice_profile_or_embedding_is_stored(ctx):
     cursor = await ctx.db._db().execute("PRAGMA table_info(project_speakers)")
     columns = {row["name"] for row in await cursor.fetchall()}
     assert columns == {"id", "project_id", "name", "is_placeholder", "created_at"}
+
+
+@pytest.mark.asyncio
+async def test_unlinking_an_unlinked_speaker_keeps_the_typed_name(ctx):
+    _, speaker = await _recording(ctx.db, ctx.pid)
+    await ctx.db.name_speaker(speaker, "Anna")
+    assert (await _link(ctx, speaker, None)).status_code == 200
+    assert (await ctx.client.put(f"/api/transcriber/speakers/{speaker}/link", json={})).status_code == 422
+    assert (await ctx.db.get_speaker(speaker))["display_name"] == "Anna"

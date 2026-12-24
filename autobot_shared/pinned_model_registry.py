@@ -152,6 +152,7 @@ _REGISTRY: dict[str, PinnedModel] = {
     # covers them. The 3.1 definition above cannot be fully pinned on 4.x: its constructor also loads a
     # PLDA from this repo with no revision. The repo is gated, so the raw LFS pointers answer 401; the
     # revision and digests are the Hub API's own (``/api/models/<repo>?blobs=true``), copied verbatim.
+    # ``config.yaml`` has the revision pin only: it is not an LFS file, so the API gives no sha256 (#23776).
     "pyannote/speaker-diarization-community-1": PinnedModel(
         repo_id="pyannote/speaker-diarization-community-1",
         revision="3533c8cf8e369892e6b79ff1bf80f7b0286a54ee",  # pragma: allowlist secret

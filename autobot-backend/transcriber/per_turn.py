@@ -10,8 +10,9 @@ from dataclasses import dataclass, field
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio.pipeline import whisper_engine_hung
+from media.audio.wav_slices import turn_slice
 from transcriber.draft import Draft, DraftSegment, SeparationResult
-from transcriber.turns import is_overlapping, join_turns, overlap_regions, turn_slice
+from transcriber.turns import is_overlapping, join_turns, overlap_regions
 from voice_processing import hallucination_filter
 from voice_processing.providers import ExternalSession, TranscriptionUnavailableError, TranscriptSegment
 
@@ -108,11 +109,16 @@ def readable_turns(separation: SeparationResult) -> list:
     )
 
 
-async def draft_per_turn(registry, wav_path: str, separation: SeparationResult, route) -> Draft:
-    """Transcribe every turn of *separation* using the language *route* gives it."""
+async def draft_per_turn(
+    registry, wav_path: str, separation: SeparationResult, route, session: ExternalSession | None = None
+) -> Draft:
+    """Transcribe every turn of *separation* using the language *route* gives it.
+
+    *session* carries the external provider this recording has already reached, if any.
+    """
     turns = await asyncio.to_thread(readable_turns, separation)
     await route.prepare(turns)
-    session, tally = ExternalSession(), _Tally()
+    session, tally = session or ExternalSession(), _Tally()
     for turn in turns:
         await _transcribe_turn(registry, wav_path, turn, route, session, tally)
     if tally.failed and not tally.heard:

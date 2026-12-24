@@ -42,22 +42,23 @@ _PUBLISH_SQL = """UPDATE recordings SET status='complete', transcript_version=?,
     speaker_count=?, process_seconds=?, engine_used=?, separation_status=?, separation_reason=?,
     failed_turns=COALESCE(?, 0), noise_turns=COALESCE(?, 0), speech_model=?, speech_model_revision=?,
     speech_model_note=?, failure_stage=NULL, failure_reason=NULL WHERE id=? AND run_id=?"""
-_RESTORE_SQL = """UPDATE recordings SET transcript_version=?, status='complete', failure_stage=NULL,
-    failure_reason=NULL,
+_RESTORE_SQL = """UPDATE recordings SET transcript_version=?, status='complete', run_id=run_id+1,
+    failure_stage=NULL, failure_reason=NULL,
     speaker_count=(SELECT COUNT(*) FROM speakers WHERE recording_id=? AND version=?),
     (engine_used, language_detected, separation_status, separation_reason, failed_turns, noise_turns,
      speech_model, speech_model_revision, speech_model_note) =
     (SELECT engine_used, language_detected, separation_status, separation_reason, failed_turns, noise_turns,
      speech_model, speech_model_revision, speech_model_note FROM transcript_versions
      WHERE recording_id=? AND version=?)
-    WHERE id=? AND status IN ('complete','error') AND EXISTS
+    WHERE id=? AND (status IN ('complete','error')
+        OR (status='processing' AND (heartbeat_at IS NULL OR heartbeat_at<?))) AND EXISTS
     (SELECT 1 FROM transcript_versions WHERE recording_id=? AND version=?)"""
 
 
 _RESERVE_VERSION_SQL = (
-    "UPDATE recordings SET reserved_version = 1 + MAX(reserved_version, COALESCE((SELECT MAX(version) FROM "
-    "(SELECT version FROM segments WHERE recording_id=? UNION ALL SELECT version FROM speakers WHERE "
-    "recording_id=?)), 0)) WHERE id=?"
+    "UPDATE recordings SET reserved_version = 1 + MAX(reserved_version, transcript_version, "
+    "COALESCE((SELECT MAX(version) FROM (SELECT version FROM segments WHERE recording_id=? "
+    "UNION ALL SELECT version FROM speakers WHERE recording_id=?)), 0)) WHERE id=?"
 )
 
 
@@ -100,7 +101,7 @@ class RunStore:
         if await self._change(f"{taken_back} status='complete' {queued} AND {shown}", (recording_id,)):  # nosec B608
             return True
         return await self._change(
-            f"{taken_back} status='error', failure_stage='Cancelled', "  # nosec B608 - constants only
+            f"{taken_back} status='error', failure_stage='Cancelled', "  # nosec B608  # constants only
             f"failure_reason='The queued run was cancelled.' {queued}",
             (recording_id,),
         )
@@ -121,7 +122,7 @@ class RunStore:
         await self._change("UPDATE recordings SET heartbeat_at=? WHERE id=? AND run_id=?", (now, recording_id, run_id))
 
     async def next_version(self, recording_id: int) -> int:
-        """Reserve a version number no row of this recording uses and no other run has been given."""
+        """Reserve a version number that is not the shown one, has no rows and no other run was given."""
         async with self._write() as conn:
             await conn.execute(_RESERVE_VERSION_SQL, (recording_id, recording_id, recording_id))
             cur = await conn.execute("SELECT reserved_version FROM recordings WHERE id=?", (recording_id,))
@@ -166,10 +167,14 @@ class RunStore:
         )
         return [dict(r) for r in await cur.fetchall()]
 
-    async def restore_version(self, recording_id: int, version: int) -> bool:
-        """Show an earlier version again; False if unknown or a run is under way."""
+    async def restore_version(self, recording_id: int, version: int, *, now: float, stale_after: float) -> bool:
+        """Show an earlier version again; False if unknown or a run is under way.
+
+        An abandoned run does not block it, and the new run id keeps its late worker from publishing.
+        """
         pair = (recording_id, version)
-        return await self._change(_RESTORE_SQL, (version, *pair, *pair, recording_id, *pair))
+        params = (version, *pair, *pair, recording_id, now - stale_after, *pair)
+        return await self._change(_RESTORE_SQL, params)
 
     async def corrections(self, recording_id: int) -> dict[str, int]:
         """What the user has added to the current transcript by hand."""

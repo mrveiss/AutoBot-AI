@@ -101,7 +101,8 @@ async def restore_version(
 ):
     await _owned_recording(recording_id, request, db)
     await db.keep_current_version(recording_id)
-    if not await db.restore_version(recording_id, version):
+    stale_after = env("AUTOBOT_TRANSCRIBER_STALE_AFTER_SECONDS")
+    if not await db.restore_version(recording_id, version, now=time.time(), stale_after=stale_after):
         if not any(v["version"] == version for v in await db.list_versions(recording_id)):
             raise HTTPException(404, "Version not found")
         raise _busy()

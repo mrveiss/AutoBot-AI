@@ -42,7 +42,7 @@ async def kb_push(
     rec = await db.get_recording(recording_id)
     if not rec or not caller_can_access(rec, request):
         raise HTTPException(404, "Recording not found")
-    if rec["status"] != "complete":
+    if not rec["has_transcript"]:  # a failed later run leaves the earlier transcript shown
         raise HTTPException(400, "Recording not yet transcribed")
     caller = caller_id_of(request)
     segments = await build_segment_list(recording_id, db)

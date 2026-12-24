@@ -71,7 +71,9 @@ async def test_reassign_refuses_a_speaker_of_another_recording(ctx):
 @pytest.mark.asyncio
 async def test_split_uses_word_times_and_keeps_notes_and_engine_text(ctx):
     await ctx.db.create_note(ctx.segments[0], ctx.rid, "keep me")
-    response = await ctx.client.post(_seg(ctx.segments[0], "split"), json={"position": 4})
+    response = await ctx.client.post(
+        _seg(ctx.segments[0], "split"), json={"position": 4, "expected_text": "one two three"}
+    )
     first, second = response.json()
     assert (first["text"], first["end_time"], second["text"], second["start_time"]) == ("one", 0.8, "two three", 1.0)
     assert (first["original_text"], second["original_text"]) == ("one", "two three")
@@ -99,7 +101,7 @@ async def test_join_keeps_notes_and_refuses_non_neighbours(ctx):
 @pytest.mark.asyncio
 async def test_exports_show_the_corrections(ctx):
     await ctx.client.patch(_seg(ctx.segments[0], "speaker"), json={"speaker_id": ctx.ben})
-    await ctx.client.post(_seg(ctx.segments[0], "split"), json={"position": 4})
+    await ctx.client.post(_seg(ctx.segments[0], "split"), json={"position": 4, "expected_text": "one two three"})
     srt = segments_to_srt(await build_segment_list(ctx.rid, ctx.db), include_speaker=True)
     assert "Ben: one" in srt and "Ben: two three" in srt and "Ada" not in srt
 
@@ -110,7 +112,7 @@ async def test_every_correction_route_refuses_another_user(ctx):
     first, second, _ = ctx.segments
     calls = [
         ctx.client.patch(_seg(first, "speaker"), json={"speaker_id": ctx.ben}),
-        ctx.client.post(_seg(first, "split"), json={"position": 4}),
+        ctx.client.post(_seg(first, "split"), json={"position": 4, "expected_text": "one two three"}),
         ctx.client.post("/api/transcriber/segments/join", json={"segment_ids": [first, second]}),
     ]
     assert [(await call).status_code for call in calls] == [403, 403, 403]
@@ -130,7 +132,7 @@ async def test_two_splits_of_one_row_apply_once(ctx):
 @pytest.mark.asyncio
 async def test_a_join_made_from_text_that_has_since_changed_is_refused(ctx):
     keep, merged = [await ctx.db.get_segment(i) for i in ctx.segments[1:]]
-    await ctx.db.update_segment_text(merged["id"], "typed meanwhile")
+    await ctx.db.update_segment_text(merged["id"], "typed meanwhile", expected_text=merged["text"])
     with pytest.raises(StaleTranscript):
         await ctx.db.apply_join(keep, merged, {**keep, "text": "four five", "original_text": "four five"})
     assert [s["text"] for s in await ctx.db.list_segments(ctx.rid)][1:] == ["four", "typed meanwhile"]
@@ -165,7 +167,7 @@ async def test_a_recording_waiting_long_in_the_queue_cannot_be_corrected(ctx):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("text", "spoken"), [("one too three", ["one", "too", "three"]), ("one two", None)])
 async def test_word_times_follow_an_edited_text_or_are_dropped(ctx, text, spoken):
-    await ctx.db.update_segment_text(ctx.segments[0], text)
+    await ctx.db.update_segment_text(ctx.segments[0], text, expected_text="one two three")
     words = (await ctx.db.get_segment(ctx.segments[0]))["words"]
     assert (words and [w["word"] for w in words]) == spoken
     assert words is None or [w["start"] for w in words] == [w["start"] for w in WORDS]
@@ -179,3 +181,12 @@ async def test_a_run_whose_heartbeat_stopped_does_not_block_corrections(ctx):
     accepted = await ctx.client.patch(_seg(ctx.segments[0], "speaker"), json={"speaker_id": ctx.ben})
 
     assert accepted.status_code == 200, accepted.text
+
+
+@pytest.mark.asyncio
+async def test_a_split_counted_in_text_that_has_changed_writes_nothing(ctx):
+    before = await ctx.db.list_segments(ctx.rid)
+    body = {"position": 4, "expected_text": "one two"}
+    refused = await ctx.client.post(_seg(ctx.segments[0], "split"), json=body)
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "changed"
+    assert await ctx.db.list_segments(ctx.rid) == before

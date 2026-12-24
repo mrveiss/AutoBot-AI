@@ -122,7 +122,7 @@ async def test_a_stored_result_is_marked_outdated_after_an_edit(db, monkeypatch)
     assert (await ai.ai_results(rid, _as("u1"), db))[0]["outdated"] is False
 
     segment = (await db.list_segments(rid))[0]
-    await db.update_segment_text(segment["id"], "corrected")
+    await db.update_segment_text(segment["id"], "corrected", expected_text=segment["text"])
 
     assert (await ai.ai_results(rid, _as("u1"), db))[0]["outdated"] is True
     with pytest.raises(HTTPException) as refused:
@@ -189,7 +189,8 @@ async def test_an_export_says_when_the_summary_is_outdated(db, monkeypatch):
     _model(monkeypatch)
     rid = await _recording(db, lines=2)
     await _ask(db, rid)
-    await db.update_segment_text((await db.list_segments(rid))[0]["id"], "corrected")
+    segment = (await db.list_segments(rid))[0]
+    await db.update_segment_text(segment["id"], "corrected", expected_text=segment["text"])
 
     body = TranscriberExportRequest(format="docx", summary="summarize", include_transcript=False)
     response = await export_recording(rid, body, _as("u1"), db)

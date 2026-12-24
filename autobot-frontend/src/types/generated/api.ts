@@ -73512,6 +73512,8 @@ export interface components {
         SegmentSplit: {
             /** Position */
             position: number;
+            /** Expected Text */
+            expected_text: string;
         } & {
             [key: string]: unknown;
         };
@@ -73519,6 +73521,8 @@ export interface components {
         SegmentUpdate: {
             /** Text */
             text: string;
+            /** Expected Text */
+            expected_text: string;
         } & {
             [key: string]: unknown;
         };
@@ -75081,7 +75085,7 @@ export interface components {
         /** SpeakerLink */
         SpeakerLink: {
             /** Project Speaker Id */
-            project_speaker_id?: number | null;
+            project_speaker_id: number | null;
             /**
              * From Suggestion
              * @default false

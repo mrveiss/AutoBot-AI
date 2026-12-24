@@ -25,7 +25,7 @@ from media.audio.pipeline import (
     transcription_score,
 )
 from media.audio.recorded_model import recorded_pipeline
-from transcriber.turns import turn_slice
+from media.audio.wav_slices import turn_slice
 from voice_processing.providers import AUTO_LANGUAGE
 
 logger = get_logger(__name__)
@@ -74,11 +74,11 @@ def _hear_turn(ear, wav_path: str, turn) -> TurnLanguage | None:
     return TurnLanguage(best, False)
 
 
-def speaker_majorities(turns: list, heard: dict[int, TurnLanguage]) -> dict[str, str]:
-    """Each speaker's language by speaking time, over their own decided turns."""
+def speaker_majorities(turns: list, heard: dict[int, TurnLanguage], decided: bool = True) -> dict[str, str]:
+    """Each speaker's language by speaking time, over their own decided (or doubtful) turns."""
     seconds: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for index, language in heard.items():
-        if language.decided and language.code:
+        if language.decided is decided and language.code:
             turn = turns[index]
             seconds[turn.speaker_label][language.code] += turn.end_time - turn.start_time
     return {label: max(totals, key=totals.get) for label, totals in seconds.items()}
@@ -93,11 +93,15 @@ def plan_languages(ear, wav_path: str, turns: list, recording_language: str | No
             language = _hear_turn(ear, wav_path, turn)
             if language is not None:
                 heard[index] = language
-    speakers = speaker_majorities(turns, heard)
+    sure = speaker_majorities(turns, heard)
+    doubtful = speaker_majorities(turns, heard, decided=False)
+    speakers = {**doubtful, **sure}
     plan = []
     for index, turn in enumerate(turns):
-        inherited = speakers.get(turn.speaker_label) or recording_language
-        plan.append(heard.get(index) or TurnLanguage(inherited, inherited is not None))
+        label = turn.speaker_label
+        inherited = speakers.get(label) or recording_language
+        is_decided = inherited is not None and (label in sure or label not in doubtful)
+        plan.append(heard.get(index) or TurnLanguage(inherited, is_decided))
     logger.info("Turn languages: %d turns planned in %.1fs", len(turns), time.monotonic() - started)
     return plan, speakers
 

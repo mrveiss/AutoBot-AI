@@ -139,7 +139,7 @@ class ProjectSpeakerRename(BaseModel):
 
 
 class SpeakerLink(BaseModel):
-    project_speaker_id: int | None = Field(default=None, gt=0)
+    project_speaker_id: int | None = Field(gt=0)  # required: null unlinks
     from_suggestion: bool = False  # refused if the user has already named this speaker (#23672)
 
 
@@ -175,6 +175,7 @@ class SegmentOut(BaseModel):
 
 class SegmentUpdate(BaseModel):
     text: str = Field(min_length=0, max_length=5000)
+    expected_text: str  # the text the edit was made from; a different stored text is refused
 
 
 class SegmentSpeaker(BaseModel):
@@ -183,6 +184,7 @@ class SegmentSpeaker(BaseModel):
 
 class SegmentSplit(BaseModel):
     position: int = Field(gt=0, description="Character position in the segment's text to split before")
+    expected_text: str  # the text the position was counted in
 
 
 class SegmentJoin(BaseModel):

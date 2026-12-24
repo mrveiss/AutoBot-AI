@@ -86,7 +86,10 @@ async def update_segment(
         raise HTTPException(404, "Segment not found")
     await _require_recording_owner(segment["recording_id"], request, db)
     await _require_editable(segment["recording_id"], db, segment)
-    await db.update_segment_text(segment_id, body.text)
+    try:
+        await db.update_segment_text(segment_id, body.text, expected_text=body.expected_text)
+    except StaleTranscript as e:
+        raise HTTPException(409, {"code": "changed", "message": str(e)})
     updated = await db.get_segment(segment_id)
     return SegmentOut(**updated)
 

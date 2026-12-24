@@ -351,15 +351,21 @@ class SpeechProviderRegistry:
         raise TranscriptionUnavailableError(language, reasons or ["no local speech engine for this language"], hint)
 
     async def transcribe_local(self, audio_path: str, language: str) -> ProviderTranscription:
-        """Transcribe on this host only: audio of undecided language never leaves it (#23663)."""
+        """Transcribe on this host only: audio of undecided language never leaves it (#23663).
+
+        The local engines of *language* go first (#18233), then those that take undecided audio.
+        """
         reasons: List[str] = []
-        for provider in await asyncio.to_thread(self.get_all_providers, AUTO_LANGUAGE):
-            if provider.is_external:
-                continue
+        for provider in await asyncio.to_thread(self._local_chain, language):
             status, segments = await self._attempt(provider, audio_path, language, reasons)
             if status == _RAN:
                 return ProviderTranscription(provider, segments)
         raise TranscriptionUnavailableError(language, reasons or ["no local speech provider"])
+
+    def _local_chain(self, language: str) -> List[SpeechProvider]:
+        """BLOCKING: each chain reads the saved provider choice."""
+        chain = self.get_all_providers(language) + self.get_all_providers(AUTO_LANGUAGE)
+        return [p for p in dict.fromkeys(chain) if not p.is_external]
 
     @staticmethod
     async def _attempt(
