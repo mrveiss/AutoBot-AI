@@ -74,8 +74,11 @@ async def test_a_failure_at_chunk_k_keeps_the_chunks_already_folded(env):
     assert entry.folded == 4 and 1000.0 <= entry.failed_at < 1060.0  # two chunks kept, stamped at failure
     assert entry.guard == rs.prefix_guard(env.durable[:4])
     env.stub = StubSummarizer()
+    # The stamp carries the call's elapsed time, so it is not a whole number: (failed_at + backoff) - failed_at
+    # can round just below the backoff and skip this refresh (about 1 run in 4). One second past the window cannot.
+    past_backoff = entry.failed_at + rs.ROLLING_SUMMARY_FAILURE_BACKOFF_SECONDS + 1.0
     with patch.object(rs, "ROLLING_SUMMARY_CHUNK_TURNS", 2):
-        await rs.refresh_summary(SID, "m", env.stub, now=entry.failed_at + rs.ROLLING_SUMMARY_FAILURE_BACKOFF_SECONDS)
+        await rs.refresh_summary(SID, "m", env.stub, now=past_backoff)
     assert env.stub.calls[0]["prior"] != "" and env.stub.calls[0]["turns"] == 6  # continued, not restarted
 
 
