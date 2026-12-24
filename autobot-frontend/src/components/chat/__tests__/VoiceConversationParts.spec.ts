@@ -11,9 +11,7 @@ vi.mock('vue-i18n', async (importOriginal) => ({
 }))
 
 const providers = vi.hoisted(() => ({ body: { selected: '', providers: [] as unknown[] } }))
-vi.mock('@/utils/fetchWithAuth', () => ({
-  fetchWithAuth: async () => ({ ok: true, json: async () => providers.body }),
-}))
+vi.mock('@/utils/ApiClient', () => ({ default: { call: async () => providers.body } }))
 
 import VoiceStateRing from '../VoiceStateRing.vue'
 import VoiceMicButton from '../VoiceMicButton.vue'

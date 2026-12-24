@@ -6,22 +6,14 @@
  * nobody chose one, or when the chosen one cannot take a WebRTC call: the mode is then unavailable.
  */
 import { ref, type Ref } from 'vue'
-import { getApiBase } from '@/config/ssot-config'
-import { fetchWithAuth } from '@/utils/fetchWithAuth'
+import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('useRealtimeProvider')
 
-interface ProvidersResponse {
-  selected: string
-  providers: { id: string; name: string; configured: boolean; transport: string }[]
-}
-
 async function fetchProviderName(): Promise<string | null> {
   try {
-    const res = await fetchWithAuth(`${getApiBase()}/voice/realtime/providers`, { method: 'GET' })
-    if (!res.ok) return null
-    const { selected, providers } = (await res.json()) as ProvidersResponse
+    const { selected, providers } = await apiClient.call('get', '/api/voice/realtime/providers')
     const chosen = providers.find((p) => p.id === selected)
     return chosen?.configured && chosen.transport === 'webrtc' ? chosen.name : null
   } catch (e) {
