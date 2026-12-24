@@ -292,7 +292,7 @@ def _input_seconds(inputs: Any) -> float | None:
     """Seconds of audio in what the pipeline is handed, for its budget: a path or decoded samples."""
     if isinstance(inputs, str):
         seconds = _wav_seconds(inputs)
-        return _container_seconds_at_most(inputs) if seconds is None else seconds
+        return seconds or _container_seconds_at_most(inputs)  # a header that states no data is not believed
     if isinstance(inputs, dict):
         return len(inputs["raw"]) / inputs["sampling_rate"]
     return None
