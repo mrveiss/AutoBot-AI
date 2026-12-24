@@ -94,33 +94,13 @@ import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { createDateFormatter } from '@/utils/formatHelpers'
+import type { components } from '@/types/generated/api'
 
 const { t } = useI18n()
 const logger = createLogger('DesktopContextPanel')
 
-interface DesktopContext {
-  system: {
-    cpu_load_1min?: string
-    cpu_load_5min?: string
-    cpu_load_15min?: string
-    memory_used_mb?: string
-    memory_total_mb?: string
-    memory_percent?: string
-    uptime?: string
-  }
-  desktop: {
-    resolution?: string
-    active_window?: string
-    window_count?: string
-  }
-  processes?: Array<{
-    pid: string
-    cpu: string
-    mem: string
-    command: string
-  }>
-  timestamp: string
-}
+/** The route's own reply type (#22142): a hand-written copy disagreed with it and failed the type check. */
+type DesktopContext = components['schemas']['VncDesktopContextResponse']
 
 const props = defineProps<{ hostId: string }>()
 
@@ -133,9 +113,9 @@ const { start: startContextPolling } = usePollingJob<DesktopContext | null>(
     loading.value = true
     error.value = null
     try {
-      const data = (await apiClient.call('get', '/api/vnc/desktop/context', {
+      const data: DesktopContext = await apiClient.call('get', '/api/vnc/desktop/context', {
         query: { host_id: props.hostId }
-      })) as DesktopContext
+      })
       context.value = data
       return data
     } catch (err: unknown) {
