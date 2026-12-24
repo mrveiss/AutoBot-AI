@@ -69,13 +69,26 @@ def _record_inode_before(monkeypatch, tmp_path) -> dict[str, int]:
     return seen
 
 
+def _report_owner(monkeypatch, path: Path, uid: int, gid: int) -> None:
+    """Make *path* alone report this owner, so it differs from every file the test process creates."""
+    real_stat = Path.stat
+
+    def stat(self, **kwargs):
+        result = real_stat(self, **kwargs)
+        return os.stat_result((*result[:4], uid, gid, *result[6:10])) if self == path else result
+
+    monkeypatch.setattr(Path, "stat", stat)
+
+
 def test_the_encryption_migration_replaces_the_file_and_keeps_its_owner_and_mode(tmp_path, monkeypatch):
+    owner = (os.getuid() + 1, os.getgid() + 2)
+    _report_owner(monkeypatch, tmp_path / "s1_chat.json", *owner)
     before = _record_inode_before(monkeypatch, tmp_path)
     done, stats, chat = _migrate_one(tmp_path, monkeypatch, "ciphertext")
     assert chat.stat().st_ino != before["inode"], "replaced, not written in place"
     ((target, uid, gid),) = [call.args for call in os.chown.call_args_list]
     assert Path(target) != chat, "the owner is set on the new file before it takes the chat's place"
-    assert (uid, gid) == (tmp_path.stat().st_uid, chat.stat().st_gid)
+    assert (uid, gid) == owner, "the original's owner, not the new file's"
     assert (done, stats["migrated"], chat.read_text(encoding="utf-8")) == (True, 1, "ciphertext")
     assert chat.stat().st_mode & 0o777 == 0o640
     assert [p.name for p in tmp_path.iterdir()] == ["s1_chat.json"]
@@ -96,8 +109,9 @@ def test_a_chat_whose_owner_cannot_be_kept_is_left_unchanged(tmp_path, monkeypat
     assert [p.name for p in tmp_path.iterdir()] == ["s1_chat.json"], "no temp file is left behind"
 
 
-@pytest.mark.parametrize("options", [[], ["--dry-run"]])
-def test_the_migration_stops_before_any_file_when_encryption_is_disabled(monkeypatch, options):
+@pytest.mark.parametrize(("options", "code"), [([], 1), (["--dry-run"], 1), (["--force"], 2)])
+def test_the_migration_stops_before_any_file_when_encryption_is_disabled(monkeypatch, options, code):
+    """``--force`` used to run it anyway; argparse now rejects the option with code 2."""
     script = _load("utilities/migrate_encryption.py")
     migrator = MagicMock()
     monkeypatch.setattr(script, "is_encryption_enabled", lambda: False)
@@ -105,7 +119,7 @@ def test_the_migration_stops_before_any_file_when_encryption_is_disabled(monkeyp
     monkeypatch.setattr(sys, "argv", ["migrate_encryption.py", *options])
     with pytest.raises(SystemExit) as stopped:
         script.main()
-    assert stopped.value.code == 1
+    assert stopped.value.code == code
     migrator.assert_not_called()
 
 
