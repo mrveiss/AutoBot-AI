@@ -160,11 +160,14 @@ class RegistryRedis:
 
     @classmethod
     def _can_read_in_background(cls) -> bool:
-        """Whether another thread may read Redis now.
+        """Whether another thread may read Redis now: with the client there is, or by dialling one.
 
-        Not during the failed-connect backoff, and not while the client module is still importing:
-        that thread would wait on the import while holding the connect lock.
+        No dial during the failed-connect backoff, which a failed async connect arms too, and none
+        while the client module is still importing: the thread would wait on the import while holding
+        the connect lock.
         """
+        if cls._redis_client is not None:
+            return True
         if time.monotonic() < cls._redis_retry_after:
             return False
-        return cls._redis_client is not None or hasattr(sys.modules.get(_CLIENT_MODULE), "get_redis_client")
+        return hasattr(sys.modules.get(_CLIENT_MODULE), "get_redis_client")

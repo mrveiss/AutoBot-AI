@@ -39,7 +39,7 @@ import os
 import threading
 import time
 import uuid
-from typing import Any, Dict
+from typing import Any, Dict, Iterable
 
 from autobot_shared.env_utils import env_float_clamped
 from config.background_refresher import BackgroundRefresher
@@ -62,7 +62,8 @@ EPOCH_CHECK_SECONDS = env_float_clamped("AUTOBOT_CONFIG_REGISTRY_EPOCH_CHECK_SEC
 # autobot_shared.membership_epoch.new_epoch_token. Missing until the first clear.
 EPOCH_KEY = "_registry.epoch"
 
-# Read once at startup besides registry_defaults: routers built from these keep what they first read.
+# The server start waits for these: a router built from them is kept for the life of the process
+# (llm_shared/tiered_routing/registry.py, services/llm_service.py).
 _ROUTING_KEYS = ("llm.tiered_routing", "backend.llm.routing_strategy")
 
 
@@ -132,7 +133,7 @@ class ConfigRegistry(RegistryRedis):
             if (hit or redis_missed) and cls._epoch_check_due():
                 if on_loop:
                     cls._request_read(EPOCH_KEY)
-                elif cls._compare_epoch(cls._fetch_epoch()):
+                elif cls._compare_epoch(cls._fetch_answer(EPOCH_KEY)):
                     hit, cached, redis_missed = cls._lookup_cache(key)
             if hit:
                 return cached
@@ -182,34 +183,44 @@ class ConfigRegistry(RegistryRedis):
 
     @classmethod
     def _epoch_check_due(cls) -> bool:
-        """True once per ``EPOCH_CHECK_SECONDS`` while cached values are served (#22488)."""
+        """True once per ``EPOCH_CHECK_SECONDS`` while cached values are served (#22488).
+
+        The clock runs from the first answer cached, so that one is not served longer unchecked either.
+        """
         with cls._lock:
             now = _now()
             if cls._epoch_checked_at is None:
                 cls._epoch_checked_at = now
-                return False
             if now - cls._epoch_checked_at < EPOCH_CHECK_SECONDS:
                 return False
             cls._epoch_checked_at = now
             return True
 
     @classmethod
-    def _fetch_epoch(cls) -> "str | None | object":
-        """The shared epoch through the sync client; no client is a failure, not a missing epoch."""
-        fetched = cls._fetch_from_redis(EPOCH_KEY)
+    def _fetch_answer(cls, key: str) -> "str | None | object":
+        """``_fetch_from_redis`` where no client is a failure too, not an answer that nothing is held."""
+        fetched = cls._fetch_from_redis(key)
         return FETCH_FAILED if fetched is None and cls._redis_client is None else fetched
 
     @classmethod
     def _compare_epoch(cls, epoch: Any) -> bool:
-        """Expire the cached values and return True when *epoch* is not the one they belong to.
+        """End the use of the cached values and return True when *epoch* is not the one they belong to.
 
-        An epoch that could not be read changes nothing: the values stay until their TTL.
+        An epoch that could not be read changes nothing: the values stay until their TTL. Whoever
+        notices the change handles all of them. In a started server the background thread reads each
+        again, so the event loop goes from the old values to the new ones and not through the
+        defaults; anywhere else, and when that thread cannot read, they are dropped.
         """
         with cls._lock:
             if epoch is FETCH_FAILED or epoch == cls._seen_epoch:
                 return False
             cls._expire_values()
             cls._seen_epoch = epoch
+            if cls._serving and cls._can_read_in_background():
+                for key in cls._cache:
+                    cls._refresher.request(key)
+            else:
+                cls._cache.clear()
             return True
 
     @classmethod
@@ -233,38 +244,47 @@ class ConfigRegistry(RegistryRedis):
 
     @classmethod
     def _read_in_background(cls, key: str) -> None:
-        """What the background thread does with one requested key.
-
-        A changed epoch re-reads every known key, so the event loop goes from the old values to the
-        new ones and never through the defaults.
-        """
-        if key != EPOCH_KEY:
+        """What the background thread does with one requested key."""
+        if key == EPOCH_KEY:
+            cls._compare_epoch(cls._fetch_answer(EPOCH_KEY))
+        else:
             cls._fetch_and_absorb(key)
-        elif cls._compare_epoch(cls._fetch_epoch()):
-            with cls._lock:
-                known = list(cls._cache)
-            for known_key in known:
-                cls._refresher.request(known_key)
+
+    @classmethod
+    def _read_from_redis(cls, keys: Iterable[str]) -> bool:
+        """Cache Redis' answer for each of *keys*; stop and return False at the first it cannot give.
+
+        Going on would wait for one socket timeout per key, also at a shutdown meanwhile.
+        """
+        for key in keys:
+            generation = cls._generation
+            fetched = cls._fetch_answer(key)
+            if fetched is FETCH_FAILED:
+                logger.warning("Redis does not answer: config is served from env and defaults until it does")
+                return False
+            cls._absorb_fetch(key, fetched, cls._store_miss, generation)
+        return True
 
     @classmethod
     async def start_serving(cls) -> None:
         """Read every known key once, then stop waiting for Redis on event loops (#18998).
 
         Called when the server is about to take requests. Until then nothing waits behind the loop,
-        and a module or router that keeps the first value it reads must get Redis' answer. A Redis
-        too slow to finish within ``REDIS_ACQUIRE_TIMEOUT_SECONDS`` does not hold the start up: the
-        worker thread goes on reading while the server starts.
+        and a module or router that keeps the first value it reads must get Redis' answer.
+
+        The routing keys are always waited for: until Redis answered or failed, and if it failed a
+        router keeps the defaults, as it did before. The other keys get
+        ``REDIS_ACQUIRE_TIMEOUT_SECONDS``; after that the server starts while the worker thread
+        goes on reading, and a key it has not reached yet is answered from env or the defaults.
         """
         from config.registry_defaults import REGISTRY_DEFAULTS
 
-        def read_known_keys() -> None:
-            for key in (*_ROUTING_KEYS, *REGISTRY_DEFAULTS):
-                cls.get(key)
-
-        try:
-            await asyncio.wait_for(asyncio.to_thread(read_known_keys), REDIS_ACQUIRE_TIMEOUT_SECONDS)
-        except TimeoutError:
-            logger.warning("Redis is slow: the server starts before every config key was read from it")
+        if await asyncio.to_thread(cls._read_from_redis, _ROUTING_KEYS):
+            try:
+                rest = asyncio.to_thread(cls._read_from_redis, tuple(REGISTRY_DEFAULTS))
+                await asyncio.wait_for(rest, REDIS_ACQUIRE_TIMEOUT_SECONDS)
+            except TimeoutError:
+                logger.warning("Redis is slow: the server starts before every default config key was read from it")
         cls._serving = True
 
     @classmethod
@@ -354,6 +374,7 @@ class ConfigRegistry(RegistryRedis):
             cls._cache.pop(key, None)
             cls._cache_timestamps.pop(key, None)
             cls._miss_timestamps[key] = _now()
+            cls._start_epoch_clock()
 
     @classmethod
     def _is_cache_valid(cls, key: str) -> bool:
@@ -372,6 +393,13 @@ class ConfigRegistry(RegistryRedis):
             cls._cache[key] = value
             cls._cache_timestamps[key] = _now()
             cls._miss_timestamps.pop(key, None)
+            cls._start_epoch_clock()
+
+    @classmethod
+    def _start_epoch_clock(cls) -> None:
+        """Count the epoch check interval from the first answer cached. Hold ``_lock``."""
+        if cls._epoch_checked_at is None:
+            cls._epoch_checked_at = _now()
 
     @classmethod
     def clear_cache(cls) -> None:
@@ -413,9 +441,9 @@ class ConfigRegistry(RegistryRedis):
             logger.warning("Config cache clear did not reach the other processes: %s", e)
             cls.clear_cache()
             return False
-        cls._compare_epoch(epoch)
         with cls._lock:
             known = list(cls._cache)
+        cls._compare_epoch(epoch)
         for key in known:
             await cls.aget(key)
         return True

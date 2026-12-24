@@ -12,6 +12,7 @@ import asyncio
 import importlib.util
 import os
 import threading
+import time
 from unittest.mock import patch
 
 import pytest
@@ -125,7 +126,6 @@ def test_aget_observes_the_clear_too(world):
     backing, clock, here, there = world
     _put(backing, "a.key", "old")
     assert asyncio.run(_aget(there, "a.key")) == "old"
-    asyncio.run(_aget(there, "a.key"))
     _put(backing, "a.key", "new")
     asyncio.run(here.ConfigRegistry.invalidate_all_processes())
     _past_the_check(clock, there)
@@ -144,7 +144,6 @@ def test_a_clear_redis_did_not_take_is_reported_and_still_clears_this_process(wo
 def test_an_unreadable_epoch_keeps_the_cached_values(world):
     backing, clock, _here, there = world
     _put(backing, "a.key", "v")
-    there.ConfigRegistry.get("a.key")
     there.ConfigRegistry.get("a.key")
     backing.down = True
     _past_the_check(clock, there)
@@ -191,13 +190,39 @@ def test_the_loop_goes_from_the_old_value_to_the_new_one_after_a_clear(world):
     backing, clock, here, there = world
     _put(backing, "a.key", "old")
     there.ConfigRegistry.get("a.key")
-    there.ConfigRegistry.get("a.key")
     _put(backing, "a.key", "new")
     asyncio.run(here.ConfigRegistry.invalidate_all_processes())
     _past_the_check(clock, there)
     assert _get_on_loop(there, "a.key") == "old", "the read that notices the clear does not wait for Redis"
     assert there.ConfigRegistry._refresher.wait_idle(_WAIT)
     assert _get_on_loop(there, "a.key") == "new"
+
+
+@pytest.mark.parametrize("detector", ["aget", "a get off the loop"])
+def test_a_clear_noticed_through_one_key_ends_the_use_of_every_other(world, detector):
+    backing, clock, here, there = world
+    for key in ("x.key", "y.key"):
+        _put(backing, key, "old")
+        there.ConfigRegistry.get(key)
+        _put(backing, key, "new")
+    asyncio.run(here.ConfigRegistry.invalidate_all_processes())
+    _past_the_check(clock, there)
+    there.ConfigRegistry._serving = True
+
+    noticed = asyncio.run(_aget(there, "y.key")) if detector == "aget" else there.ConfigRegistry.get("y.key")
+    assert noticed == "new"
+    assert there.ConfigRegistry._refresher.wait_idle(_WAIT)
+    assert _get_on_loop(there, "x.key") == "new"
+
+
+def test_a_failed_async_connect_does_not_turn_loop_reads_into_defaults(world):
+    """The backoff is about dialling; the sync client this process has still works."""
+    backing, clock, here, _there = world
+    _put(backing, "a.key", "from-redis")
+    here.ConfigRegistry.get("a.key")
+    clock.t += here.CACHE_TTL_SECONDS + 1
+    here.ConfigRegistry._redis_retry_after = time.monotonic() + 60
+    assert _get_on_loop(here, "a.key") == "from-redis"
 
 
 def test_the_clearing_process_has_the_new_value_at_once(world):
@@ -230,6 +255,8 @@ def test_a_redis_that_hangs_does_not_hold_the_start_up(world, monkeypatch):
     release, returned = threading.Event(), threading.Event()
 
     def hang(key):
+        if key.removeprefix(registry_module.REDIS_CONFIG_PREFIX) in here._ROUTING_KEYS:
+            return "{}"
         release.wait(_WAIT)
         returned.set()
         release.set()  # a regression then fails after one wait, not after one per key
@@ -244,6 +271,33 @@ def test_a_redis_that_hangs_does_not_hold_the_start_up(world, monkeypatch):
         return started_while_hanging
 
     assert asyncio.run(start()) is True
+    assert here.ConfigRegistry._serving is True
+
+
+def test_the_start_waits_for_the_routing_keys_whatever_the_limit(world, monkeypatch):
+    """A router is built once from them, so a server started without them would keep the defaults."""
+    backing, _clock, here, _there = world
+    monkeypatch.setattr(here, "REDIS_ACQUIRE_TIMEOUT_SECONDS", 0.01)
+
+    def slow(key):
+        time.sleep(0.05)
+        return "from-redis"
+
+    monkeypatch.setattr(backing, "get", slow)
+
+    async def start():
+        await here.ConfigRegistry.start_serving()
+        return [here.ConfigRegistry.get(key) for key in here._ROUTING_KEYS]
+
+    monkeypatch.setattr("config.registry_defaults.REGISTRY_DEFAULTS", {})
+    assert asyncio.run(start()) == ["from-redis", "from-redis"]
+
+
+def test_the_startup_read_stops_at_the_first_failure(world):
+    backing, _clock, here, _there = world
+    backing.down = True
+    asyncio.run(here.ConfigRegistry.start_serving())
+    assert len(backing.threads) == 1, "each further key would cost one more socket timeout"
     assert here.ConfigRegistry._serving is True
 
 
