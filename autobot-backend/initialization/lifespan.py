@@ -1353,10 +1353,11 @@ async def _init_llm_adapters() -> None:
             OpenAIAdapter,
         )
         from llm_shared.adapters.registry import get_adapter_registry
+        from services.provider_key_process_init import hydrate_this_process
         from services.provider_key_vault import registration_refusal, resolve_provider_key
 
+        await asyncio.to_thread(hydrate_this_process)  # settle the vault off the loop: skips below are permanent
         registry = get_adapter_registry()
-
         # Ollama — always registered (local provider, no key required)
         try:
             ollama_url = _cfg.ollama_url  # equivalent to get_ollama_url(); avoids a second ssot_config import (#15276)
@@ -1366,7 +1367,6 @@ async def _init_llm_adapters() -> None:
             registry.register(ollama)
         except Exception as exc:
             logger.debug("Ollama adapter registration skipped: %s", exc)
-
         # OpenAI, Anthropic, Groq — registered when the key resolves (vault first; env fallback, #15276);
         # a vault refusal skips that adapter with the reason logged, never the others (#18094).
         for name, field, adapter_cls in (

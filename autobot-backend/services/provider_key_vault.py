@@ -146,6 +146,11 @@ def _without_names(text: str) -> str:
     return text
 
 
+def vault_has_been_read() -> bool:
+    """Whether this process has tried to read the vault; asking never starts a read."""
+    return _vault_state != VAULT_NOT_HYDRATED
+
+
 def resolve_provider_key(env_var: str, config_value: str) -> str:
     """The one resolution order for vault-resolved credentials (#18094, owner decision 2026-10-12).
 
@@ -157,20 +162,10 @@ def resolve_provider_key(env_var: str, config_value: str) -> str:
     integrations, image generation) goes through here, so the order has exactly
     one definition.
     """
-    vaulted = _hydrated_keys.get(env_var, "")
+    state, vaulted = _read_vault(env_var)
     if vaulted:
         return vaulted
-    if _vault_state in (VAULT_NOT_HYDRATED, VAULT_UNREACHABLE):
-        # A process that has not read the vault (CLI, script, MCP server, a worker before its
-        # init hook) reads it now -- listing needs no root key -- and an unreachable vault is
-        # retried with backoff, rather than serving env for a key it may hold.
-        from services.provider_key_process_init import hydrate_this_process
-
-        hydrate_this_process()
-        vaulted = _hydrated_keys.get(env_var, "")
-        if vaulted:
-            return vaulted
-    if _vault_state == VAULT_UNREACHABLE:
+    if state == VAULT_UNREACHABLE:
         logger.error("provider-key-vault: vault unreachable: refusing the environment fallback")
         raise VaultKeyUnavailableError(env_var, _UNREACHABLE)
     if env_var in _unreadable_keys:
@@ -179,6 +174,26 @@ def resolve_provider_key(env_var: str, config_value: str) -> str:
     if config_value:
         _log_env_fallback(env_var)
     return config_value
+
+
+def _read_vault(env_var: str) -> tuple[str, str]:
+    """``(vault state, cached value)``, hydrating first when this process has not or the vault was unreachable.
+
+    The state is read before the cache: a background retry publishing between the two reads
+    cannot then pair a stale miss with ``reachable`` and serve env for a held name.
+    """
+    state = _vault_state
+    vaulted = _hydrated_keys.get(env_var, "")
+    if not vaulted and state in (VAULT_NOT_HYDRATED, VAULT_UNREACHABLE):
+        # A process that has not read the vault (CLI, script, MCP server, a worker before its
+        # init hook) reads it now -- listing needs no root key -- and an unreachable vault is
+        # retried with backoff, rather than serving env for a key it may hold.
+        from services.provider_key_process_init import hydrate_this_process
+
+        hydrate_this_process()
+        state = _vault_state
+        vaulted = _hydrated_keys.get(env_var, "")
+    return state, vaulted
 
 
 def _log_env_fallback(name: str) -> None:
@@ -196,7 +211,8 @@ def _log_env_fallback(name: str) -> None:
 def registration_refusal(component: str) -> Iterator[None]:
     """Contain a refusal at a registration site: *component* is skipped and the reason logged at ERROR.
 
-    One refused credential must not abort registering its siblings or crash startup.
+    One refused credential must not abort registering its siblings or crash startup. The skip
+    lasts as long as the registry (#23694); on an event loop an unreachable vault is never waited for.
     """
     try:
         yield

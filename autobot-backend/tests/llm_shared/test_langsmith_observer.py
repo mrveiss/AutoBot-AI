@@ -43,6 +43,15 @@ class FakeResponse:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _vaulted_langsmith_key(monkeypatch):
+    """The observer resolves its key from the vault (#23412): hold a fake one for the tests that build it."""
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setattr(vault_mod, "_vault_state", vault_mod.VAULT_REACHABLE, raising=False)
+    monkeypatch.setitem(vault_mod._hydrated_keys, "LANGSMITH_API_KEY", "fake-vault-value")
+
+
 @pytest.fixture()
 def mock_langsmith_module():
     """Patch the langsmith module so tests work without the real package."""
@@ -58,7 +67,7 @@ def mock_langsmith_module():
 def config():
     from llm_shared.observability.tracing_config import LangSmithTracingConfig
 
-    return LangSmithTracingConfig(api_url="http://ls", api_key="key-123", project="test-project")
+    return LangSmithTracingConfig(api_url="http://ls", project="test-project")
 
 
 @pytest.fixture()

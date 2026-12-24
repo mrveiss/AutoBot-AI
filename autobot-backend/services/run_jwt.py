@@ -58,7 +58,7 @@ import os
 import time
 import uuid
 from datetime import timedelta
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from autobot_shared.auth.jwt_core import (
     JWTDecodeError,
@@ -72,6 +72,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_write import run_redis_write
 from autobot_shared.ssot_config import config
 from services.audit.audit import AuditAction, audit_record  # GH#8290 Phase 2
+from services.run_jwt_bridge_routes import RUN_JWT_BRIDGE_ROUTES
 
 
 class JWTRefreshConflictError(Exception):
@@ -112,6 +113,41 @@ _AGENT_TYPE_SCOPES: dict[str, list[str]] = {
     "worker": ["task:read", "task:write"],
 }
 _FALLBACK_SCOPES: list[str] = ["task:read"]
+
+
+_USER_CLAIM = "user_id"
+_USER_ROLE_CLAIM = "user_role"
+#: Where an UNBOUND run JWT is accepted by ``get_current_user`` (SEC-2 #6473). Never a user-bound one.
+_RUN_JWT_ROUTE_PREFIXES = ("/api/runs/", "/api/mcp/")
+#: A user-bound run JWT reaches only ``RUN_JWT_BRIDGE_ROUTES`` (#23347), named in ``run_jwt_bridge_routes``.
+
+
+def run_jwt_principal(claims: Dict[str, Any]) -> Dict[str, Any]:
+    """The principal a validated run JWT authenticates as (SEC-2 #6473; user-bound form #23347).
+
+    A token minted with a verified chat user acts AS that user (``user_id`` and ``role`` from its claims, least
+    privilege ``user`` when the role is blank); any other run JWT keeps the synthetic ``run_jwt`` role.
+    """
+    run_id = str(claims.get("run_id", ""))
+    principal: Dict[str, Any] = {
+        "username": f"run:{run_id}",
+        "role": "run_jwt",
+        "run_id": run_id,
+        "agent_id": str(claims.get("agent_id", "")),
+        "scope": list(claims.get("scope", [])),
+        "auth_method": "run_jwt",
+    }
+    if claims.get(_USER_CLAIM):
+        role = str(claims.get(_USER_ROLE_CLAIM) or "user")
+        principal.update({"user_id": str(claims[_USER_CLAIM]), "role": role, "user_bound": True})
+    return principal
+
+
+def run_jwt_path_allowed(principal: Dict[str, Any], path: str) -> bool:
+    """Whether a run JWT principal may use *path*: a listed bridge route if user-bound, else the run/MCP prefixes."""
+    if principal.get("user_bound"):
+        return path in RUN_JWT_BRIDGE_ROUTES
+    return path.startswith(_RUN_JWT_ROUTE_PREFIXES)
 
 
 def get_run_jwt_scopes(agent_type: str, task_type: str | None = None) -> list[str]:
@@ -181,6 +217,8 @@ def mint_run_jwt(
     agent_id: str,
     tenant_id: str,
     scope: List[str],
+    user_id: str | None = None,
+    user_role: str | None = None,
 ) -> str:
     """Mint a short-lived run-scoped JWT.
 
@@ -190,6 +228,9 @@ def mint_run_jwt(
         agent_id: Agent performing the run.
         tenant_id: Tenant/company identifier for multi-tenancy.
         scope: List of ``VALID_SCOPES`` strings the run requires.
+        user_id: The VERIFIED chat user an in-process MCP bridge call acts for (#23347). Only the dispatcher sets
+            it, from the server-verified context, never from tool arguments; ``run_jwt_principal`` reads it back.
+        user_role: That user's role, carried with ``user_id`` so the bridge authorises as the user would be.
 
     Returns:
         Signed JWT string.
@@ -213,6 +254,8 @@ def mint_run_jwt(
         "tenant_id": tenant_id,
         "scope": scope,
     }
+    if user_id:
+        payload.update({_USER_CLAIM: str(user_id), _USER_ROLE_CLAIM: str(user_role or "")})
     token = encode_jwt(payload, secret=_secret(), expires_delta=timedelta(seconds=ttl))
 
     audit_record(
@@ -419,6 +462,18 @@ def revoke_run_jwt(token: str, agent_id: str | None = None) -> None:
     _emit_revoke_audit(claims, agent_id, remaining)
 
 
+async def validate_unbound_run_jwt(token: str) -> Dict[str, object]:
+    """``validate_run_jwt`` for acceptors outside ``get_current_user`` (refresh, ``/api/mcp/tool``, stdio worker).
+
+    Raises:
+        JWTDecodeError: also when the token is user-bound (#23347).
+    """
+    claims = await validate_run_jwt(token)
+    if claims.get(_USER_CLAIM):
+        raise JWTDecodeError("run_jwt: a user-bound token is accepted only on the named bridge routes")
+    return claims
+
+
 async def refresh_run_jwt(token: str, run_id: str) -> str:
     """Refresh a run-scoped JWT, returning a new token with the same scope.
 
@@ -440,11 +495,11 @@ async def refresh_run_jwt(token: str, run_id: str) -> str:
     Raises:
         JWTExpiredError: The presented token has already expired.
         JWTDecodeError: The token is invalid, revoked, or its ``run_id``
-            claim does not match *run_id*, or Redis is unavailable.
+            claim does not match *run_id*, is user-bound, or Redis is unavailable.
         JWTRefreshConflictError: A concurrent refresh already claimed this
             token; caller should use the token from the winning request.
     """
-    claims = await validate_run_jwt(token)
+    claims = await validate_unbound_run_jwt(token)
 
     if str(claims.get("run_id", "")) != run_id:
         raise JWTDecodeError(f"run_jwt: run_id mismatch — token has {claims.get('run_id')!r}, expected {run_id!r}")

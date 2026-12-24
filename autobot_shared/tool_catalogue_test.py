@@ -162,7 +162,11 @@ _ADDED_18294 = {
 }  # fmt: skip
 #: #21920: the desktop actuation tools (api/vnc_mcp.py), mutating tools the approval plane did not name.
 _ADDED_21920 = {"desktop_mouse_click", "desktop_keyboard_type", "desktop_special_key"}
-_EXPECTED_SENSITIVE = _ORIG_SENSITIVE | _ADDED_18294 | _ADDED_21920
+#: #23347: every mutating Redis MCP bridge tool (api/redis_mcp/rbac.py), previously in no approval category.
+_ADDED_23347 = {
+    "redis_delete", "redis_set", "redis_hset", "redis_lpush", "redis_rpush", "redis_xadd", "redis_vector_create_index",
+}  # fmt: skip
+_EXPECTED_SENSITIVE = _ORIG_SENSITIVE | _ADDED_18294 | _ADDED_21920 | _ADDED_23347
 
 _ORIG_APPROVAL = {
     "pushing commits": {"git_push", "git_commit", "git_merge", "git_rebase", "git_force_push"},
@@ -356,3 +360,40 @@ class TestEverySensitiveToolIsReachableThroughACategory:
                 f"{tool!r} is gated only by {gating}, which is outside the controlled vocabulary -- "
                 f"a category absent from the enum matches no tools at the seam and silently disables the gate"
             )
+
+
+class TestRedisDeleteIsGatedByName:
+    """#23347: the Redis bridge's destructive tool is in an approval category, not held only as an unknown tool."""
+
+    def test_redis_delete_resolves_to_writing_data(self):
+        from autobot_shared.tool_catalogue import approval_category_for
+
+        assert approval_category_for("redis_delete", ["writing data"]) == "writing data"
+        # contrast: a category that does not cover data writes does not gate it
+        assert approval_category_for("redis_delete", ["pushing commits", "destructive operations"]) is None
+
+    def test_redis_delete_is_a_destructive_write(self):
+        from autobot_shared.tool_catalogue import ToolEffect, tool_effect
+
+        effect = tool_effect("redis_delete")
+        assert ToolEffect.WRITE in effect and ToolEffect.DESTRUCTIVE in effect
+        # contrast: a set is a write but not destructive
+        assert ToolEffect.DESTRUCTIVE not in tool_effect("set_redis_value")
+
+    def test_every_mutating_redis_bridge_tool_is_gated_by_a_category(self):
+        """The bridge's own write matrix and the catalogue cannot drift apart (#23347)."""
+        import importlib.util
+        import pathlib
+
+        from autobot_shared.tool_catalogue import approval_category_for
+
+        rbac_path = pathlib.Path(__file__).resolve().parent.parent / "autobot-backend" / "api" / "redis_mcp" / "rbac.py"
+        spec = importlib.util.spec_from_file_location("redis_mcp_rbac_for_catalogue_test", rbac_path)
+        rbac = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rbac)
+        ToolAccess = rbac.ToolAccess
+        writes = {ToolAccess.SCOPED_WRITE, ToolAccess.FULL_WRITE, ToolAccess.APPROVAL_REQUIRED}
+        mutating = {name for name, levels in rbac.TOOL_ACCESS_MATRIX.items() if writes & set(levels)}
+        assert mutating >= {"redis_set", "redis_delete", "redis_xadd"}  # the enumeration is not empty
+        for tool in mutating:
+            assert approval_category_for(tool, ["writing data"]) == "writing data", tool

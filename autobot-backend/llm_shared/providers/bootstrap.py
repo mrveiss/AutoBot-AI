@@ -263,7 +263,6 @@ def _register_cloud_providers(registry: "ProviderRegistry", fallback: List[str])
                 settings={
                     "project": vertex_project,
                     "location": config.vertex_ai_location,
-                    "service_account_json": config.vertex_ai_service_account_json,
                     "default_model": hosted_default_model("vertexai"),
                 }
             )
