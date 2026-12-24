@@ -25,6 +25,20 @@ from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_IMPORT_HERMETICITY_WORKERS",
+        type=int,
+        default=3,
+        description=(
+            "Probe interpreters the import-hermeticity sweep runs at once (#23614, "
+            "repo_tests/_import_hermeticity_scope.py). Kept low: a probe that outlasts its "
+            "timeout under contention is recorded as a failure. Values below 1 mean 1."
+        ),
+        component="testing",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LIVE_PROBE_TIMEOUT_SECONDS",
         type=float,
         default=1.0,

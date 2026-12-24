@@ -299,3 +299,31 @@ register_env_var(
         range=(1, 10000),
     )
 )
+
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SOURCE_GRAPH_PURGE_TIMEOUT_SECONDS",
+        type=float,
+        default=20.0,
+        description=(
+            "Seconds the code-graph purge of a deleted code source may take before it is abandoned and the "
+            "removal is proposed for approval instead."
+        ),
+        component="backend",
+    )
+)
+
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS",
+        type=float,
+        default=5.0,
+        description=(
+            "Seconds shutdown waits for the cleanup of deleted code sources that is still running. It runs after "
+            "uvicorn's graceful wait and shares what the unit's stop timeout leaves with every other shutdown step."
+        ),
+        component="backend",
+    )
+)

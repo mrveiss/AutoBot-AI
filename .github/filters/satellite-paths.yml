@@ -28,6 +28,7 @@ actionlint:
   - 'repo_tests/comment_line_number_citations_test.py'  # #20825
   - 'repo_tests/python_version_declaration_drift_test.py'  # #20825
   - 'repo_tests/workflow_rc_capture_test.py'  # #20825
+  - 'repo_tests/ci_smoke_exec_timeout_23391_test.py'  # #23391: run by actionlint.yml
   - 'repo_tests/ci_smoke_http_timeout_23391_test.py'  # #23391: run by actionlint.yml
   - 'repo_tests/bot_commit_installs_pre_commit_23424_test.py'  # #23424: run by actionlint.yml
   - 'repo_tests/colocated_ws_probe_23479_test.py'  # #23479: run by actionlint.yml, with the probe's docker files

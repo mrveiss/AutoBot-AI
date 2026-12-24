@@ -18,12 +18,9 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
-
 from autobot_shared.logging_manager import get_logger
-from models.approval import ApprovalStatus
 from services.chat_company_assignment_action import ACTION, register_chat_company_assignment_action
+from services.kb_cleanup_proposals import create_proposal_or_none, proposed_values
 
 logger = get_logger(__name__)
 
@@ -33,58 +30,27 @@ TITLE_PREFIX = "Assign legacy Company OS chat to its company: "
 # Registered at import, so the handler is in place before any approve() can reach a proposal raised here.
 register_chat_company_assignment_action()
 
-#: Proposal states that keep a chat from being proposed again.
-_BLOCKING = (ApprovalStatus.PENDING.value, ApprovalStatus.REJECTED.value, ApprovalStatus.REVISION_REQUESTED.value)
-
-
-async def _already_proposed(db) -> set[str]:
-    """Chat ids with a proposal that must not be repeated. Plain columns only, any SQL dialect."""
-    from models.approval import Approval, ApprovalType
-
-    query = select(Approval.context).where(
-        Approval.approval_type == ApprovalType.DESTRUCTIVE_ACTION.value,
-        Approval.requested_by_agent == REQUESTED_BY,
-        Approval.status.in_(_BLOCKING),
-    )
-    contexts = (await db.execute(query)).scalars().all()
-    return {str(c["session_id"]) for c in contexts if c and c.get("action") == ACTION and c.get("session_id")}
-
-
-def _title(chat_name: str) -> str:
-    """The proposal title bounded to ``Approval.title``'s length; the full chat name stays in the description."""
-    from models.approval import Approval
-
-    limit = Approval.__table__.c.title.type.length
-    title = f"{TITLE_PREFIX}{chat_name}"
-    return title if len(title) <= limit else title[: limit - 1] + "…"
-
 
 async def _propose_one(db, service, candidate):
     """Create the proposal, or ``None`` when another run's pending one won the unique index."""
-    from models.approval import ApprovalType
-
-    try:
-        return await service.create_approval(
-            title=_title(candidate.name),
-            approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
-            description=(
-                f'The chat "{candidate.name}" is named for company {candidate.company_id} and carries no company. '
-                "Approving writes that company onto the chat; rejecting leaves it Unassigned."
-            ),
-            requested_by_agent=REQUESTED_BY,
-            context={"action": ACTION, "session_id": candidate.session_id, "company_id": candidate.company_id},
-        )
-    except IntegrityError:
-        await db.rollback()
-        logger.info("Company proposal for chat %s already pending (raised concurrently)", candidate.session_id)
-        return None
+    return await create_proposal_or_none(
+        db,
+        service,
+        requested_by=REQUESTED_BY,
+        title=f"{TITLE_PREFIX}{candidate.name}",
+        description=(
+            f'The chat "{candidate.name}" is named for company {candidate.company_id} and carries no company. '
+            "Approving writes that company onto the chat; rejecting leaves it Unassigned."
+        ),
+        context={"action": ACTION, "session_id": candidate.session_id, "company_id": candidate.company_id},
+    )
 
 
 async def propose_assignments_for(db, candidates: list) -> list[str]:
     """One PENDING proposal per candidate with no pending or denied proposal; returns the new approval ids."""
     from services.approval_gate_service import ApprovalGateService
 
-    seen = await _already_proposed(db)
+    seen = await proposed_values(db, REQUESTED_BY, ACTION, "session_id")
     service = ApprovalGateService(db)
     created = []
     for candidate in candidates:
