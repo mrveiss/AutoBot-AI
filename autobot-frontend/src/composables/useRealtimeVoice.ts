@@ -55,8 +55,8 @@ let _localStream: MediaStream | null = null
 let _sessionId: string | null = null
 // Bumped by every connect() and teardown: an attempt that no longer matches is stale (#23697)
 let _attempt = 0
-// Responses whose tool call had unreadable arguments: answered once their final status is known
-const _awaitingResponseDone = new Set<string>()
+// Per response with tool calls: how many still owe their output, and its final status once known
+const _toolTurns = new Map<string, { open: number; status?: string }>()
 // In-flight tool calls keyed by call_id — aborted on disconnect
 const _pendingToolCalls = new Map<string, AbortController>()
 
@@ -76,7 +76,7 @@ function _cleanup(reason = 'normal'): void {
   releaseRemoteAudio()
   _pendingToolCalls.forEach((ctrl) => ctrl.abort())
   _pendingToolCalls.clear()
-  _awaitingResponseDone.clear()
+  _toolTurns.clear()
 
   if (_sessionId) {
     const sid = _sessionId
@@ -161,32 +161,50 @@ function _sendToolOutput(callId: string, output: unknown): void {
   })
 }
 
-// Ask the model to generate a response after tool output, a failed one included
-function _continueResponse(): void {
-  _sendDataChannelEvent({ type: 'response.create' })
+// A response's tool calls are answered by one `response.create`: after its `response.done`,
+// after all their outputs, and never when it was cancelled. A cancelled response delivers
+// its arguments too (cut short, empty or whole), and only `response.done` says so.
+function _openToolCall(responseId?: string): void {
+  if (!responseId) return
+  const turn = _toolTurns.get(responseId) ?? { open: 0 }
+  turn.open++
+  _toolTurns.set(responseId, turn)
 }
 
-// An interrupted response also delivers its arguments, cut short, and only its
-// `response.done` says it was cancelled: then nothing more may be asked of the model.
-function _answerUnreadableCall(call: OaiToolCall): void {
-  _sendToolOutput(call.call_id, { error: 'The tool arguments were not valid JSON' })
-  if (call.response_id) _awaitingResponseDone.add(call.response_id)
-  else _continueResponse()
+function _continueIfSettled(responseId: string): void {
+  const turn = _toolTurns.get(responseId)
+  if (!turn || turn.open > 0 || turn.status === undefined) return
+  _toolTurns.delete(responseId)
+  if (turn.status !== 'cancelled') _sendDataChannelEvent({ type: 'response.create' })
 }
 
-function _finishUnreadableCall(response?: { id?: string; status?: string }): void {
-  if (!response?.id || !_awaitingResponseDone.delete(response.id)) return
-  if (response.status !== 'cancelled') _continueResponse()
+function _answerToolCall(call: OaiToolCall, output: unknown): void {
+  _sendToolOutput(call.call_id, output)
+  if (!call.response_id) {
+    _sendDataChannelEvent({ type: 'response.create' })
+    return
+  }
+  const turn = _toolTurns.get(call.response_id)
+  if (turn) turn.open--
+  _continueIfSettled(call.response_id)
+}
+
+function _finishToolTurn(response?: { id?: string; status?: string }): void {
+  const turn = response?.id ? _toolTurns.get(response.id) : undefined
+  if (!response?.id || !turn) return
+  turn.status = response.status ?? 'completed'
+  _continueIfSettled(response.id)
 }
 
 async function _dispatchToolCall(call: OaiToolCall): Promise<void> {
+  _openToolCall(call.response_id)
   let args: Record<string, unknown>
   try {
     // The model sends a JSON string; the route takes an object.
     args = JSON.parse(call.arguments || '{}') as Record<string, unknown>
   } catch {
     logger.warn('Tool call %s has unreadable arguments', call.call_id)
-    _answerUnreadableCall(call)
+    _answerToolCall(call, { error: 'The tool arguments were not valid JSON' })
     return
   }
   const ctrl = new AbortController()
@@ -208,19 +226,16 @@ async function _dispatchToolCall(call: OaiToolCall): Promise<void> {
 
     if (!res.ok) {
       logger.warn('Tool call %s failed: %s', call.call_id, res.status)
-      _sendToolOutput(call.call_id, { error: `Backend returned ${res.status}` })
-      _continueResponse()
+      _answerToolCall(call, { error: `Backend returned ${res.status}` })
       return
     }
 
-    _sendToolOutput(call.call_id, await res.json() as unknown)
-    _continueResponse()
+    _answerToolCall(call, await res.json() as unknown)
     logger.debug('Tool call %s dispatched and result sent', call.call_id)
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') return
     logger.error('Tool call dispatch error:', e)
-    _sendToolOutput(call.call_id, { error: 'The tool call could not be made' })
-    _continueResponse()
+    _answerToolCall(call, { error: 'The tool call could not be made' })
   } finally {
     _pendingToolCalls.delete(call.call_id)
   }
@@ -255,7 +270,7 @@ function _handleDataChannelMessage(raw: string): void {
     }
     // Issue #7421: forward response.done usage to backend telemetry
     case 'response.done': {
-      _finishUnreadableCall((event as { response?: { id?: string; status?: string } }).response)
+      _finishToolTurn((event as { response?: { id?: string; status?: string } }).response)
       if (_sessionId) {
         const usage = (event as {
           response?: {

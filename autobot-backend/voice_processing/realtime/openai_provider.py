@@ -49,7 +49,7 @@ def _provider_error_text(body: bytes) -> str:
 
 
 class OpenAIRealtimeProvider(RealtimeVoiceProvider):
-    """OpenAI Realtime WebRTC provider (default realtime voice provider)."""
+    """OpenAI Realtime WebRTC provider (used only when chosen)."""
 
     provider_id = "openai"
 

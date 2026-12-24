@@ -8,10 +8,9 @@ Cost + duration telemetry wired in (GH#7421).
 
 Accepts a WebRTC SDP offer (or websocket handshake blob) from the browser and
 dispatches it to the *selected* realtime voice provider via the provider
-registry (#9025). The default provider is OpenAI Realtime, so behaviour is
-unchanged unless AUTOBOT_VOICE_REALTIME_PROVIDER (or a per-conversation
-override) selects another provider. Upstream credentials never reach the
-browser.
+registry (#9025). There is no default provider: AUTOBOT_VOICE_REALTIME_PROVIDER
+or an administrator's override has to choose one (#17736). Upstream credentials
+never reach the browser.
 """
 
 from __future__ import annotations
@@ -115,6 +114,15 @@ async def _start_telemetry(session_id: str, user_id: str | None) -> None:
         logger.warning("voice_realtime telemetry start failed: %s", exc)
 
 
+async def _select_provider() -> Any:
+    """The chosen provider; without a usable one, 503 before any audio or SDP leaves (#17736)."""
+    try:
+        return await asyncio.to_thread(get_active_realtime_provider)  # #23409: is_configured reads the vault
+    except RealtimeProviderError as exc:
+        logger.warning("Realtime voice refused: %s", exc)
+        raise HTTPException(status_code=503, detail={"success": False, "message": _NEGOTIATION_FAILURES[503]})
+
+
 async def _negotiate(provider: Any, offer: str, session_config: str, session_id: str) -> Any:
     """The provider's answer to the offer; a provider failure becomes its HTTP error."""
     try:
@@ -150,7 +158,7 @@ async def create_realtime_session(
     (not configured) or 502 (upstream failure).
     """
     session_id = str(uuid.uuid4())
-    provider = await asyncio.to_thread(get_active_realtime_provider)  # #23409: is_configured reads the vault
+    provider = await _select_provider()
 
     negotiation = await _negotiate(provider, sdp, session, session_id)
     await _start_telemetry(session_id, voice_bundle_user_id(current_user))

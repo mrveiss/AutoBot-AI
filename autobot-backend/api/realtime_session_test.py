@@ -58,6 +58,12 @@ def client() -> TestClient:
     return TestClient(_make_app(), raise_server_exceptions=False)
 
 
+@pytest.fixture(autouse=True)
+def _operator_chose_openai(monkeypatch):
+    """There is no default provider (#17736): these tests run as a deployment that chose OpenAI."""
+    monkeypatch.setattr("voice_processing.realtime.registry._config_selected", lambda: "openai")
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -319,7 +325,7 @@ class TestProviderDispatch:
 class TestProvidersEndpoint:
     """#9025 — GET/PATCH /providers list + select (never leaks credentials)."""
 
-    def test_list_providers_default_openai(self, client: TestClient):
+    def test_list_providers_reports_the_configured_choice(self, client: TestClient):
         resp = client.get("/api/voice/realtime/providers")
         assert resp.status_code == 200
         body = resp.json()
@@ -333,7 +339,7 @@ class TestProvidersEndpoint:
         resp = client.patch("/api/voice/realtime/providers", json={"provider": "gemini"})
         assert resp.status_code == 200
         assert resp.json()["selected"] == "gemini"
-        # clear back to default
+        # clear back to the configured choice
         resp = client.patch("/api/voice/realtime/providers", json={"provider": None})
         assert resp.status_code == 200
         assert resp.json()["selected"] == "openai"
