@@ -15,7 +15,11 @@ const api = vi.hoisted(() => ({
 
 const roots = vi.hoisted(() => ({ listFileRoots: vi.fn() }))
 
-vi.mock('@/composables/useAutobotApi', () => ({ useAutobotApi: () => api }))
+// adminFileDownload builds its backend client when it is imported, so the mock serves that factory too.
+vi.mock('@/composables/useAutobotApi', () => ({
+  useAutobotApi: () => api,
+  createAutobotBackendClient: () => ({ rawRequest: vi.fn() }),
+}))
 vi.mock('@/composables/useAdminFileRoots', () => ({ useAdminFileRoots: () => roots }))
 
 const i18n = createI18n({ legacy: true, locale: 'en', fallbackLocale: 'en', messages: { en } })

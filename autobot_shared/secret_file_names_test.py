@@ -104,6 +104,7 @@ def test_public_certificates_and_names_near_a_key_format_are_not_23641(name):
         "key.pem.1234.2026-12-23@10:11:12~", ".env~", ".env_backup", "prod.env~", ".netrc.bak", ".kube.old",
         "shadow.save", "shadow-", "gshadow-", "key.json.bak", "credentials2.json.tmp", ".netrc.gz", "shadow.bak.gz",
         "#server.pem#", "#.env#", ".id_rsa.swp", ".netrc.swo", ".env.swp",
+        "#.my.cnf.1#", "#.netrc-20261223#",
     ],
 )  # fmt: skip
 def test_a_copy_of_a_secret_is_a_secret_23641(name):
@@ -115,7 +116,7 @@ def test_a_copy_of_a_secret_is_a_secret_23641(name):
     "name",
     [
         "notes.txt.bak", "README.md~", "app.log.1", "server.crt.bak", "ca.cer.old", "key.md.orig", "shadow.css.bak",
-        "python3.11", "~", "logs.tar.gz", "#notes.md#", ".notes.md.swp", ".bashrc",
+        "python3.11", "~", "logs.tar.gz", "#notes.md#", ".notes.md.swp", ".bashrc", "#notes.md.1#",
     ],
 )  # fmt: skip
 def test_a_copy_of_an_ordinary_file_is_not_a_secret_23641(name):

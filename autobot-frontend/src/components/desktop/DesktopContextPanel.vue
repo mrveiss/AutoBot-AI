@@ -47,9 +47,9 @@
             <span class="info-label">{{ $t('desktop.contextPanel.resolution') }}</span>
             <span class="info-value">{{ context.desktop.resolution || $t('desktop.contextPanel.na') }}</span>
           </div>
-          <div class="info-item">
+          <div v-if="context.desktop.active_window" class="info-item">
             <span class="info-label">{{ $t('desktop.contextPanel.activeWindow') }}</span>
-            <span class="info-value text-truncate">{{ context.desktop.active_window || $t('desktop.contextPanel.none') }}</span>
+            <span class="info-value text-truncate">{{ context.desktop.active_window }}</span>
           </div>
           <div v-if="context.desktop.window_count" class="info-item">
             <span class="info-label">{{ $t('desktop.contextPanel.windows') }}</span>
