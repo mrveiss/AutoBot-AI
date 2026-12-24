@@ -14,12 +14,15 @@ tests ``apply_verdict``'s second argument or a name it was built from.
 It does not see: an original returned although the applied value is also used (``log(apply_verdict(v, t))``
 then ``return t``); what the second argument is; a call made conditional by anything but ``isinstance``
 (a flag, ``type(t) is str``, ``match``, a predicate helper); an early return on a copy or part taken from the
-argument (``u = t``, then testing ``u``), or on a name the argument got through ``for`` or ``with``; an early
+argument (``u = t``, then testing ``u``), or on a name the argument got through ``for``, ``with`` or ``+=``; an early
 ``continue`` or ``break``; or a ``!= PASS`` body that itself returns the original.
 
 It can fail a correct caller: a ``!= PASS`` body ending in ``continue`` or ``break`` does not count as
 withholding (code after the loop can still return the original), and a name read only earlier in a loop, or
-through ``global``/``nonlocal``, counts as unread.
+through ``global``/``nonlocal``, counts as unread. It also fails a ``!= PASS`` body whose last statement is an ``if``,
+``try`` or ``with`` that returns on every path; an ``apply_verdict`` in an arm of an unrelated ``isinstance``
+test; and an early return on the type of anything the argument was computed from, such as ``url`` or ``self.x``
+after ``t = await self.run(url)``.
 
 An escalated verdict has ``blocked=False``, so a caller testing ``blocked`` alone carries on with content
 the firewall withheld. Scanned: tracked Python under ``autobot-backend``, ``autobot-slm-backend`` and
@@ -254,18 +257,12 @@ def _type_gated(nodes: list[ast.AST], argument: set[str]) -> set[int]:
     return gated
 
 
-def _value_itself(node: ast.expr) -> Iterator[ast.expr]:
-    """*node* and whatever hands its value on unchanged; a call consuming a value is not the value."""
+def _value_itself(node: ast.AST) -> Iterator[ast.AST]:
+    """*node* and whatever it is made of without a call; a call consuming a value is not the value."""
     yield node
-    parts: list[ast.expr] = []
-    if isinstance(node, ast.Await):
-        parts = [node.value]
-    elif isinstance(node, ast.IfExp):
-        parts = [node.body, node.orelse]
-    elif isinstance(node, (ast.BoolOp, ast.Tuple, ast.List)):
-        parts = node.values if isinstance(node, ast.BoolOp) else node.elts
-    for part in parts:
-        yield from _value_itself(part)
+    if not isinstance(node, ast.Call):
+        for part in ast.iter_child_nodes(node):
+            yield from _value_itself(part)
 
 
 def _unread(nodes: list[ast.AST]) -> set[int]:
@@ -284,7 +281,8 @@ def _unread(nodes: list[ast.AST]) -> set[int]:
 
 def _gated_calls(nodes: list[ast.AST], calls: list[ast.Call]) -> Iterator[ast.Call]:
     for call in calls:
-        argument = _built_from(nodes, call.args[1]) if len(call.args) > 1 else set()
+        results = [*call.args[1:2], *(k.value for k in call.keywords if k.arg == "result")]
+        argument = _built_from(nodes, results[0]) if results else set()
         if id(call) in _type_gated(nodes, argument):
             yield call
 
@@ -436,6 +434,12 @@ _GUARDED = f"{_CALL}    if v.blocked or v.escalated:\n        return ''\n"
         (
             "    for x in t:\n        if v.action != FirewallAction.PASS:\n            break\n    return t\n",
             "never applies v",
+        ),
+        ("    x = {'r': [apply_verdict(v, t)]}\n    return t\n", "discards the applied value"),
+        ("    x = f'{apply_verdict(v, t)}'\n    return t\n", "discards the applied value"),
+        (
+            "    if not isinstance(t, str):\n        return t\n    return apply_verdict(v, result=t)\n",
+            "applies only for some types",
         ),
     ],
 )
