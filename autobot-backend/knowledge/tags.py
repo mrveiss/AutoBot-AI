@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     import aioredis
     import redis
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge.fact_delete import FACT_NOT_FOUND
 from knowledge.tag_style import TagStyleMixin
 
@@ -287,7 +288,7 @@ class TagsMixin(TagStyleMixin):
     async def _get_fact_ids_for_tag_key(self, tag_key: str) -> List[str]:
         """Get fact IDs from a tag key (Issue #398: extracted)."""
         fact_ids = await asyncio.to_thread(self.redis_client.smembers, tag_key)
-        return [fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in fact_ids]
+        return [decode_redis_value(fid) for fid in fact_ids]
 
     async def _update_fact_tag_rename(self, fact_id: str, old_tag: str, new_tag: str) -> bool:
         """Update a single fact's tags for rename (Issue #398: extracted)."""
@@ -447,8 +448,7 @@ class TagsMixin(TagStyleMixin):
                 existing_tags.append(tag)
                 fact_ids = await asyncio.to_thread(self.redis_client.smembers, tag_key)
                 for fid in fact_ids:
-                    fid_str = fid.decode("utf-8") if isinstance(fid, bytes) else fid
-                    all_fact_ids.add(fid_str)
+                    all_fact_ids.add(decode_redis_value(fid))
 
         return all_fact_ids, existing_tags
 
@@ -545,7 +545,7 @@ class TagsMixin(TagStyleMixin):
         """Get paginated fact IDs for a tag (Issue #398: extracted)."""
         total_count = await asyncio.to_thread(self.redis_client.scard, tag_key)
         all_fact_ids = await asyncio.to_thread(self.redis_client.smembers, tag_key)
-        fact_ids = [fid.decode("utf-8") if isinstance(fid, bytes) else fid for fid in all_fact_ids]
+        fact_ids = [decode_redis_value(fid) for fid in all_fact_ids]
         fact_ids.sort()
         return fact_ids[offset : offset + limit], total_count
 

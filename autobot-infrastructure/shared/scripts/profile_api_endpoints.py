@@ -10,9 +10,7 @@ Tests the actual API endpoints for response time analysis
 
 import asyncio
 import logging
-import sys
 import time
-from pathlib import Path
 
 import requests
 
@@ -20,9 +18,7 @@ logger = logging.getLogger(__name__)
 
 # Runs from any directory with no PYTHONPATH: put the repository root on the path for
 # `autobot_shared` (#18289).
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
 from autobot_shared.network_constants import ServiceURLs  # noqa: E402
 

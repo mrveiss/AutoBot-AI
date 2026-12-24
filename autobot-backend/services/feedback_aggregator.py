@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from constants.ttl_constants import TTL_30_DAYS
 from constants.user_scope_constants import GLOBAL_USER, LEGACY_GLOBAL_USER_SPELLINGS
@@ -116,10 +117,7 @@ class PreferenceSignal:
     def from_redis_mapping(cls, mapping: Dict) -> "PreferenceSignal":
         """Deserialise from a Redis HGETALL response (bytes or str)."""
 
-        def _dec(v):
-            return v.decode("utf-8") if isinstance(v, bytes) else v
-
-        m = {_dec(k): _dec(v) for k, v in mapping.items()}
+        m = {decode_redis_value(k): decode_redis_value(v) for k, v in mapping.items()}
         return cls(
             org_id=m.get("org_id", GLOBAL_ORG),
             user_id=m.get("user_id", GLOBAL_USER),

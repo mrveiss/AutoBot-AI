@@ -12,6 +12,7 @@ import asyncio
 from typing import Any, Dict
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -109,8 +110,8 @@ class TagStyleMixin:
             # Decode bytes if needed
             style = {}
             for key, value in style_data.items():
-                key_str = key.decode("utf-8") if isinstance(key, bytes) else key
-                value_str = value.decode("utf-8") if isinstance(value, bytes) else value
+                key_str = decode_redis_value(key)
+                value_str = decode_redis_value(value)
                 style[key_str] = value_str
 
             # If no style exists, assign default color based on tag hash

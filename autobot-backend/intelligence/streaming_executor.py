@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, AsyncGenerator, Dict, List
 
+from autobot_shared.llm_response_failure import response_failed
 from autobot_shared.logging_manager import get_logger
 
 # #7127: running this file directly cannot work — top-level project imports
@@ -469,7 +470,6 @@ class StreamingCommandExecutor:
             if not recent_output.strip():
                 return
 
-            # Create context-aware prompt
             prompt = (
                 "Analyze this command output and provide a brief, helpful "
                 "comment about the progress:\n\n"
@@ -483,16 +483,15 @@ class StreamingCommandExecutor:
                 "SKIP to avoid spam."
             )
 
-            # Get LLM commentary
-            # Note: generate_response() did not exist; replaced with chat() (Phase 2D #3185)
             _resp = await self.llm_interface.chat(
                 [{"role": "user", "content": prompt}],
                 temperature=0.7,
                 max_tokens=50,
             )
+            if response_failed(_resp, what="progress commentary"):
+                return
             response = _resp.content
 
-            # Skip if LLM suggests it
             if response.strip().upper() == "SKIP":
                 return
 
@@ -523,12 +522,13 @@ class StreamingCommandExecutor:
                 "Use emojis when appropriate."
             )
 
-            # Note: generate_response() did not exist; replaced with chat() (Phase 2D #3185)
             _resp = await self.llm_interface.chat(
                 [{"role": "user", "content": prompt}],
                 temperature=0.7,
                 max_tokens=75,
             )
+            if response_failed(_resp, what="completion commentary"):
+                return
             response = _resp.content
 
             yield ExecChunk(

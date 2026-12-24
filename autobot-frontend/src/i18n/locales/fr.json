@@ -2093,7 +2093,6 @@
       "create": "Créer",
       "entityTypesLegend": "Types d'entités",
       "entity": {
-        "ariaLabel": "Détails de l'entité : {name}",
         "closeAriaLabel": "Fermer les détails de l'entité",
         "confidence": "Confiance",
         "noDescription": "Aucune description disponible",
@@ -3739,7 +3738,9 @@
       "vncCompanionName": "{name} (identifiants VNC)",
       "vncCompanionDescription": "Identifiants VNC pour {host}",
       "vncCompanionNoHostId": "L'hôte a été enregistré mais son identifiant n'a pas été renvoyé ; les identifiants VNC n'ont donc pas été enregistrés.",
-      "vncRetry": "L'hôte a été enregistré, mais pas son mot de passe VNC. Enregistrez à nouveau pour réessayer ; l'hôte ne sera pas créé deux fois."
+      "vncRetry": "L'hôte a été enregistré, mais pas son mot de passe VNC. Enregistrez à nouveau pour réessayer ; l'hôte ne sera pas créé deux fois.",
+      "passwordPlaceholder": "Saisissez le mot de passe",
+      "secretValuePlaceholder": "Saisissez la valeur secrète"
     }
   },
   "vision": {
