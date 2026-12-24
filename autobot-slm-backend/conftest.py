@@ -30,7 +30,8 @@ from pathlib import Path
 
 from testkit.module_stubs import StubSet  # noqa: E402
 
-#: Every ``sys.modules`` key this file writes at import goes through it, so the session end takes them back out.
+#: Every ``sys.modules`` key this file writes at import goes through it, so the session end takes them back out,
+#: except ``_slm_stub_lifetime`` and ``_slm_conftest_stubs``, which ``_load_sibling`` registers outside it.
 _STUBS = StubSet()
 
 
@@ -57,13 +58,14 @@ def _load_sibling(name: str, path: Path):
     return mod
 
 
-#: Every stub THIS file puts in ``sys.modules`` goes in through ``_LIFETIME.install`` so the manager can take it
-#: back out (#16069). Loaded by path: this directory is not on ``sys.path`` when pytest configures.
+#: The stubs ``testkit/slm_conftest_stubs.py`` installs go in through ``_LIFETIME.install`` (apart from the direct
+#: writes its docstring names) so the manager can take them back out (#16069). This file's own writes are the ones
+#: the comment above ``_STUBS`` describes. Loaded by path: this directory is not on ``sys.path`` at configure time.
 _lt_mod = _load_sibling("_slm_stub_lifetime", _SLM_ROOT / "_slm_stub_lifetime.py")
 _LIFETIME = _lt_mod.StubLifetime(_SLM_ROOT)
 
 #: The stub machinery (the ``_stub`` helper and every stub list) lives in ``testkit/slm_conftest_stubs.py`` (#23141,
-#: split out for the 600-line cap); loaded the same way, and every stub still goes through ``_LIFETIME``.
+#: split out for the 600-line cap); loaded the same way, and is handed ``_LIFETIME`` (see the comment above it).
 _stubs_mod = _load_sibling("_slm_conftest_stubs", _SLM_ROOT / "testkit" / "slm_conftest_stubs.py")
 _stubs_mod.install_stubs_before_real_load(_LIFETIME, Path(__file__).parent, _SLM_ROOT)
 

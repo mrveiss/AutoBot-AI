@@ -9,7 +9,9 @@ Issue #2511: Role-based permission filtering for Redis MCP tools.
 
 Roles:
 - user: Read all + write autobot:agent:* namespace only, no client_list/slowlog
-- admin: Full access, destructive ops (delete) require approval
+- admin: Full access
+
+Every delete, by any role, needs a person's approval (#23347): see ``requires_grant``.
 """
 
 from enum import Enum
@@ -73,6 +75,16 @@ def get_tool_access(tool_name: str, is_admin: bool) -> ToolAccess:
         return ToolAccess.BLOCKED
     user_access, admin_access = entry
     return admin_access if is_admin else user_access
+
+
+# Deletes need the person-approved grant for EVERY caller (owner decision 2026-12-23, #23347; no agent deletes
+# data on its own, #17038). Access level and namespace limits still apply on top.
+GRANT_REQUIRED_TOOLS = frozenset({"redis_delete"})
+
+
+def requires_grant(tool_name: str, access: ToolAccess) -> bool:
+    """Whether the bridge runs this call only with the server-stamped grant for it."""
+    return tool_name in GRANT_REQUIRED_TOOLS or access == ToolAccess.APPROVAL_REQUIRED
 
 
 def check_tool_permission(tool_name: str, is_admin: bool) -> tuple[bool, str | None]:

@@ -31,7 +31,7 @@ from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url, ollama_tags_url
 from autobot_shared.ssot_config import get_ollama_url
-from llm_shared.models import LLMRequest, LLMResponse
+from llm_shared.models import THINK_OFF_IF_CAPABLE, LLMRequest, LLMResponse
 from llm_shared.structured_output import StructuredOutputMode
 from llm_shared.types import ProviderType
 
@@ -143,7 +143,8 @@ class OllamaProvider(BaseProvider):
 
             delegate = self._ensure_delegate()
             delegate.ollama_host = self._resolve_base_url()
-            response = await delegate.chat_completion(dataclasses.replace(request, model_name=self._model_for(request)))
+            routed = dataclasses.replace(request, model_name=self._model_for(request))
+            response = await delegate.chat_completion(await self._gate_think(routed))
             if response.error:
                 self._total_errors += 1
             else:
@@ -169,6 +170,20 @@ class OllamaProvider(BaseProvider):
                 request_id=request.request_id,
                 error=str(exc),
             )
+
+    async def _gate_think(self, request: LLMRequest) -> LLMRequest:
+        """*request* with thinking off when it asked for that and THIS model and endpoint support thinking (#23532).
+
+        Decided here because only the provider knows both. The caller's request is not changed: a fallback hop
+        decides again for its own model.
+        """
+        if not request.metadata.get(THINK_OFF_IF_CAPABLE):
+            return request
+        from chat_workflow.reasoning_kwargs import ollama_think_kwargs  # noqa: PLC0415
+
+        endpoint = ollama_generate_url(self._resolve_base_url())
+        think = await ollama_think_kwargs(request.model_name, endpoint, False)
+        return dataclasses.replace(request, metadata={**request.metadata, **think})
 
     async def _chat_completion_templated(self, request: LLMRequest, chat_template: str) -> LLMResponse:
         """Render ``chat_template`` and POST to /api/generate directly (#4525)."""

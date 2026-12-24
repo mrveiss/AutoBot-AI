@@ -25,6 +25,20 @@ from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_IMPORT_HERMETICITY_WORKERS",
+        type=int,
+        default=3,
+        description=(
+            "Probe interpreters the import-hermeticity sweep runs at once (#23614, "
+            "repo_tests/_import_hermeticity_scope.py). Kept low: a probe that outlasts its "
+            "timeout under contention is recorded as a failure. Values below 1 mean 1."
+        ),
+        component="testing",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_LIVE_PROBE_TIMEOUT_SECONDS",
         type=float,
         default=1.0,
@@ -477,6 +491,20 @@ register_env_var(
             "guard would otherwise sweep that other checkout and pass without reading this one."
         ),
         component="testing",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_STUB_TABLE_TIMEOUT",
+        type=int,
+        default=600,
+        description=(
+            "Seconds the stub-vacuity guard waits for its fresh interpreter to import conftest and dump the "
+            "stand-in module table (testkit/stub_table.py, #23531). Raise it on a slow CI host."
+        ),
+        component="testing",
+        range=(10, 3600),
     )
 )
 
