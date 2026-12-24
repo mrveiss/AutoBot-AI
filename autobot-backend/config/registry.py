@@ -251,17 +251,23 @@ class ConfigRegistry(RegistryRedis):
             cls._fetch_and_absorb(key)
 
     @classmethod
-    def _read_from_redis(cls, keys: Iterable[str]) -> bool:
-        """Cache Redis' answer for each of *keys*; stop and return False at the first it cannot give.
+    def _read_from_redis(cls, keys: Iterable[str], stop: threading.Event) -> bool:
+        """Cache Redis' answer for each of *keys*; False when a read failed or *stop* was set before the end.
 
-        Going on would wait for one socket timeout per key, also at a shutdown meanwhile.
+        Going on after a failure would wait for one socket timeout per key. *stop* is for a Redis that
+        answers slowly: a shutdown waits for this thread.
         """
         for key in keys:
+            if stop.is_set():
+                return False
             generation = cls._generation
             fetched = cls._fetch_answer(key)
             if fetched is FETCH_FAILED:
-                logger.warning("Redis does not answer: config is served from env and defaults until it does")
+                logger.warning("Startup config read stopped: Redis gave no usable answer for %s", key)
                 return False
+            if key == EPOCH_KEY:
+                cls._compare_epoch(fetched)
+                continue
             cls._absorb_fetch(key, fetched, cls._store_miss, generation)
         return True
 
@@ -272,19 +278,23 @@ class ConfigRegistry(RegistryRedis):
         Called when the server is about to take requests. Until then nothing waits behind the loop,
         and a module or router that keeps the first value it reads must get Redis' answer.
 
-        The routing keys are always waited for: until Redis answered or failed, and if it failed a
-        router keeps the defaults, as it did before. The other keys get
-        ``REDIS_ACQUIRE_TIMEOUT_SECONDS``; after that the server starts while the worker thread
-        goes on reading, and a key it has not reached yet is answered from env or the defaults.
+        The epoch and the routing keys are always waited for: until Redis answered or failed, which the
+        Redis client's own timeouts and retries bound, not a limit here. If it failed a router keeps
+        the defaults, as it did before. The epoch comes first, so an old clear is not taken for a new
+        one that ends the use of these values. The other keys get ``REDIS_ACQUIRE_TIMEOUT_SECONDS``;
+        one not read by then is read on first use, which gets env or the defaults.
         """
         from config.registry_defaults import REGISTRY_DEFAULTS
 
-        if await asyncio.to_thread(cls._read_from_redis, _ROUTING_KEYS):
-            try:
-                rest = asyncio.to_thread(cls._read_from_redis, tuple(REGISTRY_DEFAULTS))
+        stop = threading.Event()
+        try:
+            if await asyncio.to_thread(cls._read_from_redis, (EPOCH_KEY, *_ROUTING_KEYS), stop):
+                rest = asyncio.to_thread(cls._read_from_redis, tuple(REGISTRY_DEFAULTS), stop)
                 await asyncio.wait_for(rest, REDIS_ACQUIRE_TIMEOUT_SECONDS)
-            except TimeoutError:
-                logger.warning("Redis is slow: the server starts before every default config key was read from it")
+        except TimeoutError:
+            logger.warning("Redis is slow: the server starts before every default config key was read from it")
+        finally:
+            stop.set()
         cls._serving = True
 
     @classmethod

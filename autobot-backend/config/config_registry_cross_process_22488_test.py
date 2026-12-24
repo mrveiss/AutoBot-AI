@@ -255,7 +255,7 @@ def test_a_redis_that_hangs_does_not_hold_the_start_up(world, monkeypatch):
     release, returned = threading.Event(), threading.Event()
 
     def hang(key):
-        if key.removeprefix(registry_module.REDIS_CONFIG_PREFIX) in here._ROUTING_KEYS:
+        if key.removeprefix(registry_module.REDIS_CONFIG_PREFIX) in (here.EPOCH_KEY, *here._ROUTING_KEYS):
             return "{}"
         release.wait(_WAIT)
         returned.set()
@@ -299,6 +299,35 @@ def test_the_startup_read_stops_at_the_first_failure(world):
     asyncio.run(here.ConfigRegistry.start_serving())
     assert len(backing.threads) == 1, "each further key would cost one more socket timeout"
     assert here.ConfigRegistry._serving is True
+
+
+def test_the_startup_read_ends_with_its_limit_when_redis_is_slow_but_answers(world, monkeypatch):
+    """A shutdown waits for the worker thread, so it must not go on through every key."""
+    from config.registry_defaults import REGISTRY_DEFAULTS
+
+    backing, _clock, here, _there = world
+    read = []
+
+    def slow(key):
+        read.append(key)
+        time.sleep(0.05)
+
+    monkeypatch.setattr(here, "REDIS_ACQUIRE_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(backing, "get", slow)
+    asyncio.run(here.ConfigRegistry.start_serving())  # returns when the worker thread has ended
+    assert len(read) < len(REGISTRY_DEFAULTS)
+
+
+def test_a_clear_from_before_the_start_does_not_end_the_use_of_the_startup_values(world):
+    backing, clock, here, _there = world
+    backing.store[_EPOCH] = "an-earlier-clear"
+    _put(backing, "llm.tiered_routing", "{}")
+    asyncio.run(here.ConfigRegistry.start_serving())
+    _past_the_check(clock, here)
+    reads = len(backing.threads)
+    assert _get_on_loop(here, "llm.tiered_routing") == "{}"
+    assert here.ConfigRegistry._refresher.wait_idle(_WAIT)
+    assert len(backing.threads) == reads + 1, "only the epoch is read again"
 
 
 def test_a_forked_child_does_not_inherit_a_held_lock(world):
