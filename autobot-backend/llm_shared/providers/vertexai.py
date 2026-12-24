@@ -278,8 +278,8 @@ class VertexAIProvider(BaseProvider):
     async def _gemini_chat_completion(self, request: LLMRequest) -> LLMResponse:
         """Non-streaming Gemini completion via vertexai SDK."""
         model_name = request.model_name or self._get_setting("default_model", _DEFAULT_MODEL)
-        start = time.time()
         sdk = self._gemini_sdk()  # outside the try: a missing SDK raises
+        start = time.time()
         try:
             model, contents, gen_config = await self._prepare_gemini_call(sdk, request, model_name)
             response = await model.generate_content_async(
