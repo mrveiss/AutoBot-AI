@@ -145,14 +145,17 @@ SELF_CLOSING = {
     "2-brace": '<TOOL_CALL tool="x" params={"a": 1} />',
     "2-brace-no-blank": '<TOOL_CALL tool="x" params={"a": 1}/>',
     "2-no-params": "<TOOL_CALL tool='the users' files' />",
+    "2-escaped-quotes": r"""<TOOL_CALL name=\"search\" params=\"{}\" />""",
+    "2-attr-after-params": '<TOOL_CALL params=\'{"q": "the users\' files"}\' name="search" />',
 }
 NOT_SELF_CLOSING = {
     "3-element": '<TOOL_CALL name="execute_command" params=\'{"command":"echo <br/> >> index.html',
     "3-other-quote": '<TOOL_CALL name="execute_command" params=\'{"command":"echo <a href="x"/> >> index.html',
     "3-brace-in-quoted": '<TOOL_CALL name="execute_command" params=\'{"command":"echo ${HOME}/> index.html',
     "3-unquoted": '<TOOL_CALL name="execute_command" params={"command":"echo <a href="x"/> >> index.html',
-    "4-closes-later": "<TOOL_CALL tool='x' params='{\"q\": \"the users' a/>b\"}'>x",
+    "4-closes-later": "<TOOL_CALL tool='x' params='{\"q\": \"the users' a'/>b\"}'>x",
     "4-closes-later-after-quote": "<TOOL_CALL tool='x' params='{\"h\": \"the users' <a b='1'/> link\"}'>x",
+    "4-closes-later-escaped": r"""<TOOL_CALL tool=\"x\" params=\"{"h": "<a b=\"1\"/> <br> link"}\">x""",
     "5-readable": "<TOOL_CALL tool='x' params='{}'> The answer is 4.",
     "5-unreadable": "<TOOL_CALL tool='x' params='{\"q\": \"the users' files\"}'> The answer is 4.",
 }

@@ -37,10 +37,12 @@ _WHOLE_TAG_RE = re.compile(
 
 #: A quoted value still ending after a ``>``, so that ``>`` was inside it: a params blob's ``}'>``, or a quote
 #: and ``>`` ahead of any element.
-_BLOB_END_RE = re.compile(r"\}\s*[\"']\s*/?>")
+_BLOB_END_RE = re.compile(r"\}\s*\\?[\"']\s*/?>")
 _QUOTE_END_RE = re.compile(r"(?:[^<]|<(?![A-Za-z/]))*?[\"']\s*/?>")
-#: The quote that opens ``params``; empty when the value is unquoted.
-_PARAMS_QUOTE_RE = re.compile(r"\sparams\s*=\s*([\"']?)", re.IGNORECASE)
+#: The quote that opens ``params``, with its backslash when escaped; empty when the value is unquoted.
+_PARAMS_QUOTE_RE = re.compile(r"\sparams\s*=\s*(\\?[\"']|)", re.IGNORECASE)
+#: What may stand between a value's end and the ``/>``: whole quoted attributes holding no ``<`` or ``>``.
+_TRAILING_ATTRS = r"(?:\s+[\w-]+\s*=\s*(\\?[\"'])(?:(?!\1)[^<>])*\1)*\s*/>\Z"
 
 
 def _tag_end(text: str, opening: re.Match) -> int:
@@ -69,10 +71,11 @@ def _code_region(bounds: list[int], pos: int) -> int:
 
 def _value_ended(tag: str) -> bool:
     """True when a value visibly ends before the ``/>`` of *tag*: the quote that opened ``params``, or ``}`` when
-    ``params`` is unquoted; any quote or ``}`` when there is no ``params``. Blanks before the ``/>`` are skipped."""
+    ``params`` is unquoted; any quote or ``}`` when there is no ``params``. Only blanks and whole quoted
+    attributes may stand between that end and the ``/>``."""
     params = _PARAMS_QUOTE_RE.search(tag)
-    ends = (params.group(1) or "}") if params else ('"', "'", "}")
-    return tag[:-2].rstrip().endswith(ends)
+    end = re.escape(params.group(1) or "}") if params else r"[\"'}]"
+    return re.search(end + _TRAILING_ATTRS, tag) is not None
 
 
 def _self_closes(text: str, start: int, end: int, stop: int) -> bool:
@@ -90,7 +93,8 @@ def _self_closes(text: str, start: int, end: int, stop: int) -> bool:
     ====  ==========  ========  ====================  ==================  ============
 
     "A value's end" is ``_value_ended``. Cell 3 is a generation cut off inside a value (``echo <br/>``). Known
-    limit: a cut-off value whose own quote stands right before an inner ``/>`` reads as cell 1 or 2.
+    limit: a cut-off value whose own quote stands before an inner ``/>``, with at most whole quoted attributes
+    between them, reads as cell 1 or 2.
     """
     if not text.endswith("/>", 0, end):
         return False
