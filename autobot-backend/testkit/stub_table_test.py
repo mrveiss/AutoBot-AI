@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -49,15 +50,15 @@ def test_the_child_exits_even_when_stderr_cannot_flush(monkeypatch: pytest.Monke
         statuses.append(status)
         raise _Exited
 
-    class BrokenStderr:
-        def flush(self) -> None:
-            raise OSError("broken pipe")
+    def broken_flush() -> None:
+        raise OSError("broken pipe")
 
     monkeypatch.setattr(stub_table.signal, "signal", lambda *args: None)
     monkeypatch.setattr(stub_table.signal, "alarm", lambda seconds: 0)
     monkeypatch.setattr(stub_table, "_describe", lambda scope_conftests: {})
     monkeypatch.setattr(stub_table.os, "_exit", exit_)
-    monkeypatch.setattr(stub_table.sys, "stderr", BrokenStderr())
+    # A namespace, not a class: #18883 reads any test class defining `flush` as a hand-rolled session.
+    monkeypatch.setattr(stub_table.sys, "stderr", SimpleNamespace(flush=broken_flush))
 
     with pytest.raises(_Exited):
         stub_table._describe_and_exit([], tmp_path / "table.json")
