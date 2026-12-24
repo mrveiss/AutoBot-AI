@@ -73,9 +73,11 @@ def whisper_engine_hung() -> bool:
 def inference_budget_seconds(audio_seconds: float | None) -> float:
     """How long one inference over *audio_seconds* of audio may take; None means the length is not known."""
     if audio_seconds is None:
-        return env("AUTOBOT_WHISPER_BUDGET_UNKNOWN_SECONDS")
-    per_second = env("AUTOBOT_WHISPER_BUDGET_PER_AUDIO_SECOND")
-    return env("AUTOBOT_WHISPER_BUDGET_BASE_SECONDS") + per_second * audio_seconds
+        budget = env("AUTOBOT_WHISPER_BUDGET_UNKNOWN_SECONDS")
+    else:
+        per_second = env("AUTOBOT_WHISPER_BUDGET_PER_AUDIO_SECOND")
+        budget = env("AUTOBOT_WHISPER_BUDGET_BASE_SECONDS") + per_second * audio_seconds
+    return min(budget, env("AUTOBOT_WHISPER_BUDGET_MAX_SECONDS"))
 
 
 @contextlib.contextmanager
@@ -287,9 +289,10 @@ SHORT_FORM_SECONDS = 30.0
 
 
 def _input_seconds(inputs: Any) -> float | None:
-    """Seconds of audio in what the pipeline is handed: a path (PCM WAV only) or decoded samples."""
+    """Seconds of audio in what the pipeline is handed, for its budget: a path or decoded samples."""
     if isinstance(inputs, str):
-        return _wav_seconds(inputs)
+        seconds = _wav_seconds(inputs)
+        return _container_seconds_at_most(inputs) if seconds is None else seconds
     if isinstance(inputs, dict):
         return len(inputs["raw"]) / inputs["sampling_rate"]
     return None
@@ -341,8 +344,16 @@ def _wav_seconds(path: str) -> float | None:
     """Duration of the PCM WAV at *path*, or ``None`` when it is not one (a container, or unreadable)."""
     try:
         with wave.open(path, "rb") as wav:
-            return wav_duration_seconds(wav)
+            return wav_duration_seconds(wav, file_bytes=os.path.getsize(path))
     except (wave.Error, EOFError, OSError):
+        return None
+
+
+def _container_seconds_at_most(path: str) -> float | None:
+    """The longest audio a compressed file of this size is taken to hold; a budget only, never a duration."""
+    try:
+        return os.path.getsize(path) * 8 / env("AUTOBOT_WHISPER_CONTAINER_MIN_BITS_PER_SECOND")
+    except OSError:
         return None
 
 
