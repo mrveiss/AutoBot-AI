@@ -247,7 +247,7 @@ every node returns exit code 0.
 | Field      | Type               | Default  | Description                              |
 |------------|--------------------|----------|------------------------------------------|
 | `nodes`    | list of node IDs   | required | Fleet nodes to target                    |
-| `script`   | string             | required | Shell script body                        |
+| `script`   | string             | required | One allowlisted command, run without a shell |
 | `language` | `"bash"` or `"sh"` | `"bash"` | Interpreter                              |
 | `timeout`  | integer (seconds)  | 300      | Per-node execution timeout (1–3600)      |
 
@@ -281,10 +281,10 @@ every node returns exit code 0.
 
 ### Security
 
-Commands are validated before execution by a static denylist of shell
-injection patterns (backtick substitution, `$(...)`, pipe-to-bash, and
-others).  An optional `ALLOWED_COMMANDS_PATTERN` environment variable on
-the SLM host provides an additional regex allowlist.
+The SLM runs one command per node, and no shell interprets it: pipes, `&&`,
+`;`, `$(...)`, `$VAR`, `~` and file name patterns reach the program as plain
+text.  The first word must be on the SLM's executable allowlist, and `cat`,
+`head` and `tail` cannot read restricted paths or secret files.
 
 For a complete runnable example see
 [`docs/examples/parallel_fleet_workflow.py`](../../examples/parallel_fleet_workflow.py).

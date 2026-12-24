@@ -20,7 +20,7 @@ client = httpx.Client(
 )
 
 response = client.post("/api/nodes/node-001/execute", json={
-    "command":  "df -h / && free -m && uptime",
+    "command":  "df -h /",
     "language": "bash",
     "timeout":  30,
 })
@@ -49,7 +49,7 @@ TOKEN   = "your-slm-jwt-token"
 TARGET_NODES = ["node-001", "node-002", "node-003", "node-004"]
 
 # The command to run on every node
-COMMAND = "hostname && uname -r && df -h /"
+COMMAND = "df -h /"
 
 
 async def execute_on_node(
@@ -148,7 +148,7 @@ wf = client.post("/workflows", json={
         "type": "distributed_shell",
         "data": {
             "nodes":    ["node-001", "node-002", "node-003"],
-            "script":   "df -h / && echo OK on $HOSTNAME",
+            "script":   "df -h /",
             "language": "bash",
             "timeout":  30,
         },
@@ -182,7 +182,7 @@ for step_id, step_result in result.get("step_results", {}).items():
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `command` | string | required | Shell script (max 32 KB) |
+| `command` | string | required | One allowlisted command, run without a shell (max 4096 characters) |
 | `language` | string | `bash` | `bash` or `sh` |
 | `timeout` | integer | `300` | Execution timeout in seconds (1–3600) |
 
@@ -201,17 +201,10 @@ for step_id, step_result in result.get("step_results", {}).items():
 
 ## Security constraints
 
-The SLM validates every command against a denylist before execution.  Forbidden patterns:
-
-| Pattern | Reason |
-|---------|--------|
-| Backtick `` ` `` | Command substitution |
-| `$(...)` | Command substitution |
-| `<(...)` / `>(...)` | Process substitution |
-| `; rm ` | Destructive chaining |
-| `\| bash` / `\| sh` | Pipe-to-interpreter |
-
-Use `$HOSTNAME` (environment variable) instead of `$(hostname)` (command substitution).
+The SLM runs one command per request, and no shell interprets it (also over SSH, where every word is quoted).
+Pipes, `&&`, `;`, `$(...)`, `$VAR`, `~` and file name patterns reach the program as plain text.
+The first word must be in `ALLOWED_EXECUTABLES`, and `cat`, `head` and `tail` cannot read restricted paths
+or secret files. See `autobot-slm-backend/api/nodes_execution.py`.
 
 ## Environment variables required
 

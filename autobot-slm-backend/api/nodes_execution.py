@@ -13,6 +13,11 @@ Security model
 - Commands are tokenised with shlex.split() and the first token (the
   executable name) is checked against ALLOWED_EXECUTABLES.  Any command
   whose first token is not in that frozenset is rejected with HTTP 400.
+- An executable given with a path is accepted only from the system program
+  directories (#23785).
+- No shell reads the command on the SLM host.  Over SSH the node's login shell
+  does, so every word is quoted with shlex.join() and reaches the program as
+  written: no operator, expansion or glob takes effect (#23785).
 - This allowlist approach replaces the prior denylist, which was trivially
   bypassed via semicolons, &&, shell-newline chaining, python3 -c, eval,
   and many other vectors (#3421).
@@ -101,6 +106,9 @@ ALLOWED_EXECUTABLES: frozenset[str] = frozenset(
     }
 )
 
+# The only directories an executable may be named from; a bare name uses PATH.
+_SYSTEM_PROGRAM_DIRS: frozenset[str] = frozenset({"/bin", "/usr/bin", "/sbin", "/usr/sbin"})
+
 # Permitted git subcommands (second token after "git").
 # Explicit subcommand is always required — bare "git stash" etc. are rejected.
 _GIT_ALLOWED_SUBCOMMANDS: frozenset[str] = frozenset(
@@ -140,6 +148,11 @@ _FIND_BLOCKED_FLAGS: frozenset[str] = frozenset(
 )
 
 
+def _rejected(reason: str) -> HTTPException:
+    """The HTTP 400 that reports a refused command."""
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Command rejected: {reason}")
+
+
 def _validate_find_args(tokens: list[str]) -> None:
     """Reject ``find`` invocations that carry write or execution flags.
 
@@ -161,13 +174,7 @@ def _validate_find_args(tokens: list[str]) -> None:
     if blocked:
         bad = ", ".join(sorted(blocked))
         logger.warning("Command rejected — find contains destructive/exec flag(s): %s", bad)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Command rejected: find flag(s) {bad} are not permitted "
-                "(only read-only find operations are allowed)"
-            ),
-        )
+        raise _rejected(f"find flag(s) {bad} are not permitted (only read-only find operations are allowed)")
 
 
 # ---------------------------------------------------------------------------
@@ -209,10 +216,7 @@ def _file_operands(args: list[str]) -> list[str]:
 def _refuse_file_read(executable: str, arg: str, reason: str) -> HTTPException:
     """Log a refused file read and build the HTTP 400 that reports it."""
     logger.warning("Command rejected — %r may not read %r: %s", executable, arg, reason)
-    return HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail=f"Command rejected: {executable!r} is not permitted to read {arg!r} — {reason}.",
-    )
+    return _rejected(f"{executable!r} is not permitted to read {arg!r} — {reason}.")
 
 
 def _check_restricted_location(executable: str, path: str) -> None:
@@ -221,10 +225,7 @@ def _check_restricted_location(executable: str, path: str) -> None:
     # because the working directory on the remote host is unpredictable.
     if not os.path.isabs(path):
         logger.warning("Command rejected — %r argument %r is not an absolute path", executable, path)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Command rejected: file-read commands must use absolute paths, got {path!r}",
-        )
+        raise _rejected(f"file-read commands must use absolute paths, got {path!r}")
 
     # Normalise to collapse ../ traversal attempts.  normpath keeps a leading "//",
     # which Linux opens as "/", so it is collapsed before the prefix match.
@@ -274,30 +275,24 @@ def _validate_command(script: str) -> str:
         tokens = shlex.split(script)
     except ValueError as exc:
         logger.warning("Command rejected — shlex parse error: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Command rejected: could not parse command tokens",
-        ) from exc
+        raise _rejected("could not parse command tokens") from exc
 
     if not tokens:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Command rejected: empty command",
-        )
+        raise _rejected("empty command")
 
-    # Extract the bare executable name (strip any leading path components
-    # so that e.g. /bin/ls still matches "ls").
+    # The bare executable name is what the allowlist judges, so /bin/ls matches "ls".
     executable = Path(tokens[0]).name
 
     if executable not in ALLOWED_EXECUTABLES:
         logger.warning("Command rejected — executable %r not in allowlist", executable)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Command rejected: executable {executable!r} is not permitted. "
-                "Contact an administrator to extend the allowlist."
-            ),
+        raise _rejected(
+            f"executable {executable!r} is not permitted. Contact an administrator to extend the allowlist."
         )
+
+    # Compared as written, so "..", "//bin" and "./" match no directory (#23785).
+    if "/" in tokens[0] and os.path.dirname(tokens[0]) not in _SYSTEM_PROGRAM_DIRS:
+        logger.warning("Command rejected — %r is not in a system program directory", tokens[0])
+        raise _rejected(f"executable path {tokens[0]!r} is not in a system program directory")
 
     if executable == "git":
         _validate_git_subcommand(tokens)
@@ -328,27 +323,17 @@ def _validate_git_subcommand(tokens: list[str]) -> None:
         HTTPException: HTTP 400 if any git subcommand rule is violated.
     """
     if len(tokens) < 2:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Command rejected: git requires an explicit subcommand",
-        )
+        raise _rejected("git requires an explicit subcommand")
 
     subcommand = tokens[1]
     if subcommand not in _GIT_ALLOWED_SUBCOMMANDS:
         logger.warning("Command rejected — git subcommand %r not in allowlist", subcommand)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(f"Command rejected: git subcommand {subcommand!r} is not permitted"),
-        )
+        raise _rejected(f"git subcommand {subcommand!r} is not permitted")
 
     if subcommand == "stash":
         if len(tokens) < 3:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "Command rejected: 'git stash' requires an explicit operation "
-                    f"(one of: {', '.join(sorted(_GIT_STASH_ALLOWED_OPS))})"
-                ),
+            raise _rejected(
+                f"'git stash' requires an explicit operation (one of: {', '.join(sorted(_GIT_STASH_ALLOWED_OPS))})"
             )
         stash_op = tokens[2]
         if stash_op not in _GIT_STASH_ALLOWED_OPS:
@@ -356,12 +341,9 @@ def _validate_git_subcommand(tokens: list[str]) -> None:
                 "Command rejected — git stash operation %r not in allowlist",
                 stash_op,
             )
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    f"Command rejected: git stash operation {stash_op!r} is not "
-                    f"permitted (allowed: {', '.join(sorted(_GIT_STASH_ALLOWED_OPS))})"
-                ),
+            raise _rejected(
+                f"git stash operation {stash_op!r} is not permitted "
+                f"(allowed: {', '.join(sorted(_GIT_STASH_ALLOWED_OPS))})"
             )
 
 
@@ -472,8 +454,7 @@ _is_local_ip = is_local_ip
 async def _run_command(tokens: list[str], timeout: int) -> tuple[int, str, str]:
     """Execute a pre-tokenised command locally; return (exit_code, stdout, stderr).
 
-    Uses shell=False (exec list form) — the tokens come from shlex.split() of
-    an allowlist-validated command, so no shell interpretation occurs.
+    No shell is involved: each token from shlex.split() is one argv entry.
     """
     proc = await asyncio.create_subprocess_exec(
         *tokens,
@@ -500,6 +481,9 @@ async def _run_via_ssh(
     timeout: int,
 ) -> tuple[int, str, str]:
     """Execute a pre-tokenised command on *ip* via SSH.
+
+    ssh joins its command words and the node's login shell reads the result, so
+    the tokens are sent as one string quoted by shlex.join (#23785).
 
     Uses known_hosts verification (StrictHostKeyChecking=yes) when a
     per-user or system-wide known_hosts file exists.  Falls back to the
@@ -548,9 +532,7 @@ async def _run_via_ssh(
     if _ssh_key_usable(_SSH_KEY_PATH):
         cmd.extend(["-i", _SSH_KEY_PATH])
     cmd.extend(ssh_destination_args(ssh_user, ip))
-    # Pass the command tokens as individual arguments to avoid any shell
-    # interpretation on the remote side.
-    cmd.extend(tokens)
+    cmd.append(shlex.join(tokens))  # quoted: the node's shell runs exactly these words
 
     proc = await asyncio.create_subprocess_exec(
         *cmd,

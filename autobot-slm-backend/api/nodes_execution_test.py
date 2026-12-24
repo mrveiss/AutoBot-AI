@@ -8,13 +8,10 @@ Tests for Node Remote Execution API security (#3421).
 Security model being tested:
 - _validate_command() tokenises with shlex.split() and checks the first token
   (executable name) against ALLOWED_EXECUTABLES.
-- _run_command() and _run_via_ssh() receive the already-split token list and
-  execute with shell=False — so shell metacharacters in arguments are inert.
-- The defence-in-depth is the combination of allowlist-on-first-token PLUS
-  shell=False token passing.  A command like "ls; bash" is safe because:
-    a) shlex.split produces ["ls", ";", "bash"] — first token "ls" is allowed
-    b) subprocess_exec receives ["ls", ";", "bash"] with shell=False — the OS
-       passes ";", "bash" as literal arguments to ls, bash never executes.
+- _run_command() passes the split tokens as argv, with no shell.
+- _run_via_ssh() sends them as one shlex.join() string, because the node's login
+  shell reads what ssh sends (#23785).  Either way "ls ; bash" runs only ls,
+  with ";" and "bash" as its arguments.
 - Commands whose first token is not in the allowlist are rejected at HTTP 400.
 - Unmatched quotes cause shlex.ValueError → HTTP 400.
 
@@ -357,13 +354,11 @@ class TestShellMetacharactersAreInertWithShellFalse:
     rejected by _validate_command because shlex.split() treats them as normal
     argument characters in POSIX mode.
 
-    The injection is neutralised by shell=False in _run_command/_run_via_ssh:
-    the tokens are passed directly to execve(), so the OS treats ; as a literal
-    argument to the first executable.  bash/rm/etc. never execute.
-
-    These test cases document this deliberate design: validation passes, but
-    the tokens produced by shlex confirm no shell injection can occur at the
-    exec layer.
+    Locally _run_command gives the tokens to execve(), so ; is a literal
+    argument.  Over SSH the node's shell reads the command, and it is inert only
+    because _run_via_ssh quotes every token (#23785).  These cases cover what
+    validation accepts; the argv given to ssh is pinned in
+    nodes_execution_ssh_test.py.
     """
 
     @pytest.mark.parametrize(
@@ -378,17 +373,14 @@ class TestShellMetacharactersAreInertWithShellFalse:
         ],
     )
     def test_metachar_cmds_pass_validation_but_shell_is_false(self, cmd, expected_first_token):
-        """_validate_command returns the executable; shell=False makes the rest inert."""
+        """_validate_command returns the executable; the rest are its arguments."""
         executable = _validate_command(cmd)
         assert executable == expected_first_token
 
-        # Confirm the second-command token is NOT a valid standalone executable
-        # when shell=False is used (it becomes an argument to the first command).
+        # The second command's words are arguments of the first.
         import shlex as _shlex
 
         tokens = _shlex.split(cmd)
-        # With shell=False the OS receives exactly these tokens — semicolons and
-        # subsequent words are passed as arguments, never interpreted as commands.
         assert tokens[0] == expected_first_token
 
 
@@ -645,40 +637,6 @@ class TestRunViaSshKnownHosts:
         assert exc_info.value.status_code == 503
         assert "known_hosts" in exc_info.value.detail
         assert "Ansible" in exc_info.value.detail
-
-    @pytest.mark.asyncio
-    async def test_tokens_passed_as_individual_args_not_shell_string(self, tmp_path):
-        """SSH receives command tokens as individual arguments (shell=False equivalent).
-
-        This verifies that shell injection through SSH arguments is impossible:
-        the tokens are passed to SSH as separate argv entries, so the remote
-        shell never sees a compound string to interpret.
-        """
-        known_hosts = tmp_path / "known_hosts"
-        await asyncio.to_thread(known_hosts.write_text, "10.0.0.1 ssh-rsa AAAA...", encoding="utf-8")
-
-        captured_args: list[str] = []
-
-        async def fake_exec(*args, **kwargs):
-            captured_args.extend(args)
-            proc = MagicMock()
-            proc.communicate = AsyncMock(return_value=(b"ok", b""))
-            proc.returncode = 0
-            proc.kill = MagicMock()
-            return proc
-
-        tokens = ["systemctl", "status", "nginx"]
-        with (
-            patch.object(_mod, "_SSH_KNOWN_HOSTS_PATH", str(known_hosts)),
-            patch.object(_mod, "_SSH_KEY_PATH", "/nonexistent/key"),
-            patch("asyncio.create_subprocess_exec", side_effect=fake_exec),
-        ):
-            await _run_via_ssh("10.0.0.1", "autobot", 22, tokens, 10)
-
-        # The individual tokens must appear as separate items in the argument
-        # list — NOT as a single concatenated string.
-        for token in tokens:
-            assert token in captured_args, f"Token {token!r} not found as individual arg in: {captured_args}"
 
 
 # ---------------------------------------------------------------------------
