@@ -16,7 +16,8 @@ vi.mock('@/config/AppConfig.js', () => ({
 }))
 const apiGet = vi.hoisted(() => vi.fn())
 const apiPost = vi.hoisted(() => vi.fn())
-vi.mock('@/utils/ApiClient', () => ({ default: { get: apiGet, post: apiPost } }))
+const apiCall = vi.hoisted(() => vi.fn())
+vi.mock('@/utils/ApiClient', () => ({ default: { get: apiGet, post: apiPost, call: apiCall } }))
 // The live security score is a polled background task; record what it was started with.
 const startTask = vi.hoisted(() => vi.fn(async () => null))
 vi.mock('@/composables/useTaskLoader', async () => {
@@ -67,6 +68,7 @@ async function loadEverything({ scores, smells }: ReturnType<typeof setup>) {
 describe('code-intelligence source scoping (#23164)', () => {
   beforeEach(() => {
     apiGet.mockReset()
+    apiCall.mockReset()
     apiPost.mockReset()
     startTask.mockClear()
     mockedFetch.mockReset()
@@ -174,12 +176,25 @@ describe('code-intelligence source scoping (#23164)', () => {
   })
 
   it('the health score refresh sends the source, and skips the request without one', async () => {
-    apiGet.mockResolvedValue({ health_score: 90 })
+    apiCall.mockResolvedValue({
+      health_score: 90,
+      files_analyzed: 12,
+      severity_breakdown: { critical: 1, high: 2 },
+      timestamp: '2026-12-24T00:00:00Z',
+    })
     await useCodeIntelligence({ withSourceId: unscoped }).getHealthScore()
-    expect(apiGet).not.toHaveBeenCalled()
+    expect(apiCall).not.toHaveBeenCalled()
 
-    await useCodeIntelligence({ withSourceId: scoped }).getHealthScore()
-    expect(apiGet).toHaveBeenCalledTimes(1)
-    expect(apiGet.mock.calls[0][0]).toMatch(/\/code-intelligence\/health-score\?source_id=atlas$/)
+    const intel = useCodeIntelligence({ withSourceId: scoped })
+    await intel.getHealthScore()
+    expect(apiCall.mock.calls).toEqual([
+      ['get', '/api/code-intelligence/health-score', { query: { source_id: 'atlas' } }],
+    ])
+    // The panel reads these names; the route sends files_analyzed and severity_breakdown.
+    expect(intel.healthScore.value).toMatchObject({
+      health_score: 90,
+      total_files: 12,
+      issues_count: { critical: 1, high: 2, medium: 0, low: 0 },
+    })
   })
 })

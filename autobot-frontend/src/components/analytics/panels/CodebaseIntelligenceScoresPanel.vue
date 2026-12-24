@@ -243,7 +243,7 @@
             <span class="detail-item info">
               <Icon name="file-code" /> {{ healthScore.total_files }} files
             </span>
-            <span class="detail-item info">
+            <span v-if="healthScore.technical_debt_hours !== undefined" class="detail-item info">
               <Icon name="clock" /> {{ healthScore.technical_debt_hours }}h debt
             </span>
           </div>

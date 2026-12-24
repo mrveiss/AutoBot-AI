@@ -115,9 +115,23 @@ export interface CodeHealthScore {
     medium: number
     low: number
   }
-  coverage_percent: number
-  technical_debt_hours: number
+  /** Not served today; shown only when present. */
+  coverage_percent?: number
+  technical_debt_hours?: number
   timestamp: string
+}
+
+/** Wire shape of GET /api/code-intelligence/health-score (bare JSON). */
+type CodeHealthScoreResponse = components['schemas']['CodeIntelHealthScoreResultResponse']
+
+function toCodeHealthScore(raw: CodeHealthScoreResponse): CodeHealthScore {
+  const count = (severity: string): number => Number(raw.severity_breakdown?.[severity] ?? 0)
+  return {
+    health_score: raw.health_score,
+    total_files: raw.files_analyzed,
+    issues_count: { critical: count('critical'), high: count('high'), medium: count('medium'), low: count('low') },
+    timestamp: raw.timestamp,
+  }
 }
 
 export interface AnalysisTrend {
@@ -270,14 +284,16 @@ export function useCodeIntelligence(options: UseCodeIntelligenceOptions = {}) {
 
   async function getHealthScore(): Promise<void> {
     // The route requires source_id (#23164); without one the call could only answer 422.
-    if (!withSourceId || !sourceIdInUrl(withSourceId('/'))) {
+    const sourceId = withSourceId ? sourceIdInUrl(withSourceId('/')) : ''
+    if (!sourceId) {
       logger.debug('Health score skipped: no source selected')
       return
     }
     startLoading()
     try {
-      const data = await ApiClient.get<CodeHealthScore>(withSourceId(`${getApiBase()}/code-intelligence/health-score`))
-      healthScore.value = data
+      const raw = await ApiClient.call('get', '/api/code-intelligence/health-score', { query: { source_id: sourceId } })
+      // The generated type promises a DataResponse envelope this route never sends (#18744); drop the cast when fixed.
+      healthScore.value = toCodeHealthScore(raw as unknown as CodeHealthScoreResponse)
       logger.debug('Health score:', healthScore.value)
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to fetch health score'
