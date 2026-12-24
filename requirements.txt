@@ -7,11 +7,11 @@ tenacity
 # Async SSH for PKI certificate distribution (Issue #166)
 asyncssh
 
-# protobuf — cap and floor, re-derived 2026-08-26 (#15070).
+# protobuf — cap and floor, re-derived 2026-12-24 against PyPI metadata (#15070, #23658).
 #
 # CAP <8.0.0. Both direct requirers admit the whole 7.x line: the pinned
 # opentelemetry-proto==1.45.2 declares `protobuf<8.0,>=5.0`, and the transitive
-# googleapis-common-protos 1.75.1 declares `protobuf<8.0.0,>=6.33.5`. 8.0 is
+# googleapis-common-protos 1.76.0 declares `protobuf<8.0.0,>=6.33.5`. 8.0 is
 # therefore the real incompatibility boundary — nothing here needs <7.0.
 #
 # The note this replaces said the opposite (cap <7.0, "7.35.1 unsatisfiable",
@@ -22,8 +22,11 @@ asyncssh
 # comment, so it spent two months telling readers to revert a cap that had
 # become correct. Recorded here so the next reader does not have to guess.
 #
-# FLOOR >=7.36.1. Walked up by Dependabot (#14951, then #15972); it carries forward the
-# JSON recursion-depth bypass fix that first set a floor at 5.29.6 (#3933).
+# FLOOR: the value in constraints/shared.txt, walked up by Dependabot (#14951, #15972, #17205, #23658).
+# It carries forward the JSON recursion-depth bypass fix that first set a floor at 5.29.6 (#3933) and
+# must stay inside both requirers' ranges above. This note names no floor number, so a bump cannot
+# leave it stale; repo_tests/requirements_pin_parity_test.py asserts the literal, so each bump re-reads
+# those ranges.
 # TensorFlow is not a project dependency — the historical <6.0.0 cap it
 # justified caused pip conflicts and was removed in #3971.
 #
