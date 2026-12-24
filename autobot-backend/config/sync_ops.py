@@ -122,6 +122,21 @@ class SyncOperationsMixin:
         """Remember that this process set *path*, so a save keeps it whatever the file says."""
         self.__dict__.setdefault("_set_paths", set()).add(path)
 
+    def note_submitted(self, path: str, changes: Dict[str, Any]) -> None:
+        """Record every leaf of *changes*, submitted under *path*, as set.
+
+        A submitted value is then written even when it equals a stale cached one; its siblings are not.
+        """
+        with self._get_sync_lock():
+            pending = [(tuple(path.split(".")), changes)]
+            while pending:
+                prefix, values = pending.pop()
+                for key, value in values.items():
+                    if isinstance(value, dict) and value:
+                        pending.append(((*prefix, key), value))
+                    else:
+                        self._note_set((*prefix, key))
+
     def _remember_loaded_state(self) -> None:
         """What this copy holds now: the next save writes only what differs from it, or was set."""
         self._loaded = deepcopy(self._config)
@@ -133,9 +148,16 @@ class SyncOperationsMixin:
 
         Without it a stale-cache reload between the two replaces the config and the set value is lost.
         Both locks are re-entrant on one thread. File lock first, as in :meth:`save_config_to_yaml` (#18482).
+        When the block fails, the values and the record of what was set go back to what they were, so a
+        later save of something else cannot write what failed here.
         """
         with exclusive_file_lock(self.settings_file), self._get_sync_lock():
-            yield
+            before, noted = deepcopy(self._config), set(getattr(self, "_set_paths", set()))
+            try:
+                yield
+            except BaseException:
+                self._config, self._set_paths = before, noted
+                raise
 
     def save_settings(self) -> None:
         """Write what was set or changed here into settings.json (synchronous, thread-safe).

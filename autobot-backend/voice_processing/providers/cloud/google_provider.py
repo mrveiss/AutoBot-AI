@@ -22,7 +22,12 @@ from typing import List, Optional
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
-from voice_processing.providers import ProviderFailed, TranscriptSegment, failures_as_provider_failed
+from voice_processing.providers import (
+    ProviderFailed,
+    TranscriptSegment,
+    confirm_still_chosen,
+    failures_as_provider_failed,
+)
 from voice_processing.providers.cloud.base import CloudSpeechProvider
 
 logger = get_logger(__name__)
@@ -96,12 +101,9 @@ class GoogleSpeechProvider(CloudSpeechProvider):
         """Transcribe audio via Google Cloud STT v2 in a thread pool."""
         key = await self._ready_key(audio_path)
         with failures_as_provider_failed(self.provider_name):
-            import asyncio
-
             await _allow_send()
-            return await asyncio.get_event_loop().run_in_executor(
-                None, self._sync_transcribe, audio_path, language, key
-            )
+            # to_thread, not run_in_executor: the thread needs this call's context for confirm_still_chosen
+            return await asyncio.to_thread(self._sync_transcribe, audio_path, language, key)
 
     def _sync_transcribe(self, audio_path: str, language: Optional[str], key: str) -> List[TranscriptSegment]:
         """Blocking Google STT call (run in thread pool)."""
@@ -122,6 +124,7 @@ class GoogleSpeechProvider(CloudSpeechProvider):
             diarization_config=diarization_config,
             enable_word_time_offsets=True,
         )
+        confirm_still_chosen(self.provider_name)  # after the egress check, the queue and the client build
         response = client.recognize(config=config, audio=audio)
         return self._parse(response, language)
 

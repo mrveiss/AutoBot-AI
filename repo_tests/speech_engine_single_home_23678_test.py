@@ -95,7 +95,8 @@ def _speech_class_names(node: ast.AST, modules: set[str]) -> list[str]:
     if isinstance(node, ast.Attribute) and _root_name(node) in modules:
         return [node.attr]
     if isinstance(node, ast.Call):
-        strings = [arg.value for arg in node.args if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
+        args = [*node.args, *(keyword.value for keyword in node.keywords if keyword.arg in ("module", "attr"))]
+        strings = [arg.value for arg in args if isinstance(arg, ast.Constant) and isinstance(arg.value, str)]
         if "transformers" in strings:
             return strings
     return []
@@ -106,7 +107,9 @@ def _is_pipeline_value(value: ast.AST | None, modules: set[str]) -> bool:
     if isinstance(value, ast.Attribute):
         return value.attr == "pipeline" and _root_name(value) in modules
     if isinstance(value, ast.Call) and getattr(value.func, "id", "") == "LazyAttr":
-        return [getattr(arg, "value", None) for arg in value.args] == ["transformers", "pipeline"]
+        given = dict(zip(("module", "attr"), value.args))
+        given.update({keyword.arg: keyword.value for keyword in value.keywords})
+        return [getattr(given.get(name), "value", None) for name in ("module", "attr")] == ["transformers", "pipeline"]
     return False
 
 
@@ -205,6 +208,9 @@ def test_every_owner_still_loads_its_engine() -> None:
         "from transformers import pipeline as p\np('text-to-speech', model=m)",
         "asr = LazyAttr('transformers', 'pipeline')\nasr('automatic-speech-recognition', model=m)",
         "import transformers as tf\nbuild = tf.pipeline\nbuild('text-to-speech', model=m)",
+        "asr = LazyAttr(module='transformers', attr='pipeline')\nasr(task='automatic-speech-recognition', model=m)",
+        "asr = LazyAttr('transformers', attr='pipeline')\nasr('automatic-speech-recognition', model=m)",
+        "Model = LazyAttr(module='transformers', attr='VitsModel')",
     ],
 )
 def test_the_detector_sees_each_way_of_loading_an_engine(source: str) -> None:
@@ -226,6 +232,8 @@ def test_the_detector_sees_each_way_of_loading_an_engine(source: str) -> None:
         "import transformers as tf\ntf.CLIPModel",
         "import torch as tf\ntf.WhisperForConditionalGeneration",
         "from transformers import AutoModelForSequenceClassification, BertForSequenceClassification",
+        "Model = LazyAttr(module='transformers', attr='CLIPModel')",
+        "build = LazyAttr(module='diffusers', attr='pipeline')\nbuild(task='automatic-speech-recognition')",
     ],
 )
 def test_contrast_a_mention_is_not_a_load(source: str) -> None:

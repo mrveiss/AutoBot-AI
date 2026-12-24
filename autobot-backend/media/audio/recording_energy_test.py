@@ -70,7 +70,7 @@ def test_a_window_setting_of_zero_measures_single_samples(tmp_path):
         out.writeframes(b"\x00\x40" * 160)
     with patch("voice_processing.hallucination_filter.PEAK_WINDOW_MS", 0):
         energy = _measure_wav(path, 10.0)
-    assert energy.window_seconds == 1 / 16000 and len(energy.levels) > 0
+    assert energy.window_seconds == 1 / 16000 and len(energy.levels) == 160
 
 
 @pytest.mark.asyncio

@@ -8,9 +8,10 @@ The registry is built by ``initialize_providers`` from the real provider classes
 The saved choice is read at every send, never from a process cache.
 """
 
+import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -23,8 +24,10 @@ from voice_processing.providers import (
     registry_init,
     selection,
 )
+from voice_processing.providers.cloud import google_provider
 from voice_processing.providers.cloud.assemblyai_provider import AssemblyAIProvider
 from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
+from voice_processing.providers.cloud.google_provider import GoogleSpeechProvider
 from voice_processing.providers.generic_provider import GenericProvider
 from voice_processing.providers.lv.tilde_provider import TildeProvider
 from voice_processing.providers.whisper_provider import WhisperProvider
@@ -181,3 +184,86 @@ def test_a_character_yaml_refuses_does_not_hide_the_choice(saved, character):
     saved.file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
     assert selection.get_active_asr_provider_id() == "google"
+
+
+_SERVICE_ACCOUNT = '{"type": "service_account"}'  # pragma: allowlist secret
+
+
+async def _transcribe_through_the_registry(provider, choice, language, tmp_path):
+    audio = tmp_path / "a.wav"
+    await asyncio.to_thread(audio.write_bytes, b"RIFF")
+    registry = SpeechProviderRegistry()
+    registry.register(language, provider, priority=1)
+    registry.declare_opt_in(provider, lambda: selection.get_active_asr_provider_id() == choice)
+    with pytest.raises(TranscriptionUnavailableError):
+        await registry.transcribe_with_fallback(str(audio), language)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "cls, choice, language, send",
+    [
+        (DeepgramProvider, "deepgram", "en", "_call_api"),
+        (AssemblyAIProvider, "assemblyai", "en", "_upload"),
+        (TildeProvider, "tilde", "lv", "_call_tilde_api"),
+    ],
+)
+async def test_a_choice_withdrawn_while_the_key_is_read_stops_the_send(
+    saved, monkeypatch, tmp_path, cls, choice, language, send
+):
+    provider = cls()  # before the key read below is replaced: Tilde reads its key when built
+    saved(choice)
+    key = ("stored-key", "") if cls is TildeProvider else "stored-key"
+    monkeypatch.setattr(cls, "is_available", lambda self: True)
+    monkeypatch.setattr(cls, "_resolve_key", lambda self: saved("none") or key)
+    sent = AsyncMock()
+    monkeypatch.setattr(cls, send, sent)
+
+    await _transcribe_through_the_registry(provider, choice, language, tmp_path)
+
+    sent.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("during", ["the egress check", "the client build"])
+async def test_a_choice_withdrawn_during_google_waits_stops_the_send(saved, monkeypatch, tmp_path, during):
+    saved("google")
+    client = MagicMock()
+
+    async def egress(_url):
+        if during == "the egress check":
+            saved("none")
+
+    def build(_key):
+        if during == "the client build":
+            saved("none")
+        return client
+
+    monkeypatch.setattr(google_provider, "_google_available", True)
+    monkeypatch.setattr(google_provider, "_google_speech", MagicMock())
+    monkeypatch.setattr(google_provider, "assert_egress_policy", egress)
+    monkeypatch.setattr(GoogleSpeechProvider, "_resolve_key", lambda self: _SERVICE_ACCOUNT)
+    monkeypatch.setattr(GoogleSpeechProvider, "_build_client", staticmethod(build))
+
+    await _transcribe_through_the_registry(GoogleSpeechProvider(), "google", "en", tmp_path)
+
+    client.recognize.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_choice_withdrawn_while_the_audio_loads_stops_the_generic_send(saved, monkeypatch, tmp_path):
+    saved("generic")
+    provider = GenericProvider()
+    engine = MagicMock(transcribe_audio=AsyncMock())
+
+    async def load(_path):
+        saved("none")
+        return SimpleNamespace(metadata={})
+
+    monkeypatch.setattr(provider, "is_available", lambda: True)
+    monkeypatch.setattr(provider, "engine", engine)
+    monkeypatch.setattr(provider, "_load_audio_input", load)
+
+    await _transcribe_through_the_registry(provider, "generic", "en", tmp_path)
+
+    engine.transcribe_audio.assert_not_awaited()

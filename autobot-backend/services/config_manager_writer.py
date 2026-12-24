@@ -26,5 +26,8 @@ def merge_nested_and_save(config_manager, key: str, changes: dict) -> dict:
     merged = config_manager.get_nested(key, {})
     merged.update(changes)
     config_manager.set_nested(key, merged)
+    note = getattr(config_manager, "note_submitted", None)  # a store that keeps no change record has none
+    if note is not None:
+        note(key, changes)
     config_manager.save_settings()
     return merged

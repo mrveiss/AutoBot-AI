@@ -12,6 +12,7 @@ were set or changed.
 
 import json
 import logging  # stdlib: config is on the logging-manager init path (GH#7765)
+import os
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, Optional, Set, Tuple
@@ -22,6 +23,9 @@ from config.loader import deep_merge
 logger = logging.getLogger(__name__)
 
 _MISSING = object()
+
+#: Mode of a settings file created here: it can hold values only its owner may read.
+_NEW_SETTINGS_MODE = 0o600
 
 
 def read_saved_settings(path: Path) -> Optional[Dict[str, Any]]:
@@ -43,6 +47,15 @@ def _persisted(path: Path) -> Dict[str, Any]:
     if saved is None:
         raise ValueError(f"{path.name} cannot be read, so it is left as it is")
     return saved
+
+
+def _write_settings(path: Path, data: Dict[str, Any]) -> None:
+    """Replace the settings file: a new one is owner-only, an existing one keeps its mode."""
+    if not path.exists():
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, _NEW_SETTINGS_MODE)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write("{}")  # valid on its own, should the write below fail
+    write_atomically(path, json.dumps(data, indent=2, ensure_ascii=False))
 
 
 def apply_changes(
@@ -76,11 +89,10 @@ def save_changes(path: Path, loaded: Dict[str, Any], ours: Dict[str, Any], set_p
     saved = _persisted(path)
     changed = {key: value for key, value in ours.items() if key != "prompts"}  # prompts live in prompts/
     apply_changes(saved, {key: value for key, value in loaded.items() if key != "prompts"}, changed, set_paths)
-    write_atomically(path, json.dumps(saved, indent=2, ensure_ascii=False))
+    _write_settings(path, saved)
 
 
 def merge_into_settings_file(path: Path, changes: Dict[str, Any]) -> None:
     """Deep-merge *changes* into the settings file under its lock. BLOCKING."""
     with exclusive_file_lock(path):
-        merged = deep_merge(_persisted(path), changes)
-        write_atomically(path, json.dumps(merged, indent=2, ensure_ascii=False))
+        _write_settings(path, deep_merge(_persisted(path), changes))

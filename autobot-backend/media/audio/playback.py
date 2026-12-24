@@ -8,7 +8,7 @@ import io
 import threading
 from typing import Optional
 
-from autobot_shared.env_registry import env
+from autobot_shared.env_utils import env_registered
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
@@ -17,7 +17,7 @@ logger = get_logger(__name__)
 _playing = threading.Lock()
 
 #: Longest a call waits for the running playback before it reports busy, so a hung device cannot pile up threads.
-_PLAYBACK_WAIT_SECONDS = float(env("AUTOBOT_PLAYBACK_WAIT_SECONDS"))
+_PLAYBACK_WAIT_SECONDS = env_registered("AUTOBOT_PLAYBACK_WAIT_SECONDS", positive_finite=True)
 
 
 def play_audio(audio: bytes) -> Optional[bool]:

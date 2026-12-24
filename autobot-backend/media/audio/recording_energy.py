@@ -112,7 +112,7 @@ def _measure_wav(wav_path: str, max_seconds: float) -> AudioEnergy:
         levels = [np.zeros(0)]
         while frames := wav.readframes(window * _WINDOWS_PER_BLOCK):
             samples = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
-            levels.append(window_rms(samples, rate))
+            levels.append(window_rms(samples, rate, PEAK_WINDOW_MS))
     return AudioEnergy(levels=np.concatenate(levels), window_seconds=window / rate, seconds=seconds)
 
 

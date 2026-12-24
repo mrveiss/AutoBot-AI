@@ -10,6 +10,7 @@ for languages without specialized providers.
 Part of Issue MVA-2185.
 """
 
+import asyncio
 import io
 import os
 import time
@@ -25,6 +26,7 @@ from voice_processing.providers import (
     ProviderUnavailable,
     SpeechProvider,
     TranscriptSegment,
+    confirm_still_chosen,
     failures_as_provider_failed,
 )
 from voice_processing.speech_recognition import SpeechRecognitionEngine
@@ -73,6 +75,7 @@ class GenericProvider(SpeechProvider):
             audio_input = await self._load_audio_input(audio_path)
             if "load_error" in audio_input.metadata:
                 raise ProviderFailed(f"Generic: {audio_input.metadata['load_error']}")
+            await asyncio.to_thread(confirm_still_chosen, self.provider_name)  # loading the audio took time
             lang = language or "en"
             result: SpeechRecognitionResult = await self.engine.transcribe_audio(audio_input, language=lang)
             segments = self._convert_to_segments(result)

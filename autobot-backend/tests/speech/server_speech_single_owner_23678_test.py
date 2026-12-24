@@ -2,19 +2,36 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The server microphone and speakers capture and play; the shared owners do the speech (#23678, #18229)."""
+"""The server microphone and speakers capture and play; the shared owners do the speech (#23678, #18229).
 
+The offline speech engine, Vosk, microphone capture and the voice processing system use those owners too."""
+
+import wave
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import numpy as np
 import pytest
 
 from autobot_shared.http_egress_guard import EgressBlockedError
+from media.audio.microphone import MicrophoneTimeoutError, MicrophoneUnavailableError, capture_phrase_wav
+from services.offline_speech import OfflineSpeechEngine, OfflineSpeechUnavailable
 from services.tts_client import TTSWorkerUnavailable
 from voice_interface import VoiceInterface
-from voice_processing.providers import ProviderTranscription, TranscriptSegment
+from voice_processing.models import AudioInput
+from voice_processing.providers import (
+    ProviderTranscription,
+    ProviderUnavailable,
+    SpeechProviderRegistry,
+    TranscriptSegment,
+)
 from voice_processing.providers.generic_provider import GenericProvider
 from voice_processing.providers.sphinx_provider import SphinxProvider
+from voice_processing.providers.vosk_provider import VoskProvider
+from voice_processing.registry_recognition import RegistryRecognitionEngine, write_wav
 from voice_processing.speech_recognition import SpeechRecognitionEngine
+from voice_processing.system import VoiceProcessingSystem
+from voice_processing.tts_engine import TextToSpeechEngine
+from voice_processing.types import SpeechQuality
 
 _CAPTURE = "media.audio.microphone.capture_phrase_wav"
 _REGISTRY = "voice_processing.providers.get_speech_provider_registry"
@@ -161,3 +178,150 @@ def test_a_configured_google_preference_is_reported_as_having_no_effect(tmp_path
     config.write_text(f'voice_interface:\n  preferred_stt: "{configured}"\n', encoding="utf-8")
     VoiceInterface(str(config))
     assert ("no longer has an effect" in caplog.text) is warned
+
+
+def test_the_offline_engine_applies_rate_and_volume_on_every_call():
+    driver = MagicMock()
+    with patch.dict("sys.modules", {"pyttsx3": MagicMock(init=MagicMock(return_value=driver))}):
+        engine = OfflineSpeechEngine()
+        engine.speak("hi", 120, 0.5)
+    assert [call.args for call in driver.setProperty.call_args_list] == [("rate", 120), ("volume", 0.5)]
+    driver.say.assert_called_once_with("hi")
+
+
+def test_a_host_without_the_offline_engine_says_so():
+    with patch.dict("sys.modules", {"pyttsx3": None}):
+        engine = OfflineSpeechEngine()
+        assert not engine.available
+        with pytest.raises(OfflineSpeechUnavailable):
+            engine.synthesize_wav("hi")
+
+
+def test_the_voice_processing_engine_uses_the_shared_offline_engine():
+    shared = MagicMock()
+    with patch("voice_processing.tts_engine.get_offline_speech_engine", return_value=shared):
+        assert TextToSpeechEngine().tts_engine is shared
+
+
+@pytest.mark.asyncio
+async def test_vosk_without_a_model_is_unavailable_not_silent(tmp_path):
+    provider = VoskProvider(str(tmp_path / "absent"))
+    assert not provider.is_external
+    with pytest.raises(ProviderUnavailable):
+        await provider.transcribe(str(tmp_path / "a.wav"), "en")
+
+
+def test_capture_without_any_library_is_an_unavailable_microphone():
+    with patch.dict("sys.modules", {"speech_recognition": None, "sounddevice": None}):
+        with pytest.raises(MicrophoneUnavailableError):
+            capture_phrase_wav()
+
+
+def test_a_status_read_does_not_wait_for_speech_and_a_hung_engine_refuses_later_calls(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_OFFLINE_SPEECH_WAIT_SECONDS", "0.1")
+    engine = OfflineSpeechEngine()
+    engine._engine = MagicMock()
+    with engine._lock:  # a call that never returns
+        assert engine.available
+        with pytest.raises(OfflineSpeechUnavailable):
+            engine.speak("hello")
+
+
+def test_the_sounddevice_path_honours_the_timeout():
+    stream = MagicMock()
+    stream.read.side_effect = lambda frames: (np.zeros((frames, 1), dtype="int16"), False)
+    sounddevice = MagicMock()
+    sounddevice.InputStream.return_value.__enter__.return_value = stream
+    with patch.dict("sys.modules", {"speech_recognition": None, "sounddevice": sounddevice}):
+        with pytest.raises(MicrophoneTimeoutError):
+            capture_phrase_wav(timeout=0.5)
+    assert stream.read.call_count == 5
+
+
+def test_the_block_before_the_first_sound_is_kept():
+    blocks = iter([np.full((1600, 1), 1, dtype="int16"), np.full((1600, 1), 9000, dtype="int16")])
+    stream = MagicMock()
+    stream.read.side_effect = lambda frames: (next(blocks, np.zeros((frames, 1), dtype="int16")), False)
+    sounddevice = MagicMock()
+    sounddevice.InputStream.return_value.__enter__.return_value = stream
+    with patch.dict("sys.modules", {"speech_recognition": None, "sounddevice": sounddevice}):
+        wav = capture_phrase_wav(timeout=1, phrase_time_limit=1)
+    assert np.frombuffer(wav[44:], dtype="<i2")[[0, 1600]].tolist() == [1, 9000]
+
+
+def _input(data) -> AudioInput:
+    return AudioInput("a1", data, 16000, 1.0, "raw", 1, 0.0, {})
+
+
+@pytest.mark.asyncio
+async def test_the_words_come_from_the_registry_for_the_requested_language():
+    registry = MagicMock()
+    registry.transcribe_with_fallback = AsyncMock(
+        return_value=ProviderTranscription(None, [TranscriptSegment("open the browser", 0.0, 1.0, 0.9)])
+    )
+    engine = RegistryRecognitionEngine()
+    with patch("voice_processing.providers.get_speech_provider_registry", return_value=registry):
+        heard = await engine._perform_speech_recognition(_input(np.full(1600, 0.5, dtype=np.float32)), "de")
+    assert (heard["transcription"], heard["confidence"]) == ("open the browser", 0.9)
+    assert registry.transcribe_with_fallback.await_args.args[1] == "de"
+
+
+def test_the_system_uses_the_registry_engine():
+    with patch("voice_processing.system.MemoryManager"):
+        assert isinstance(VoiceProcessingSystem().speech_recognition, RegistryRecognitionEngine)
+
+
+def test_float_samples_are_written_as_sixteen_bit_pcm(tmp_path):
+    path = str(tmp_path / "a.wav")
+    write_wav(_input(np.full(100, 0.5, dtype=np.float32)), path)
+    with wave.open(path, "rb") as wav:
+        assert (wav.getframerate(), wav.getsampwidth(), wav.getnframes()) == (16000, 2, 100)
+
+
+def test_without_the_speech_library_the_registry_text_is_still_filtered_and_reported():
+    engine = RegistryRecognitionEngine()
+    engine.recognizer = None
+    heard = {"transcription": "Subtitles by the Amara.org community", "confidence": 0.9, "language": "en"}
+    filtered = engine._discard_silence_artifacts(heard, _input(np.full(1600, 0.5, dtype=np.float32)))
+    assert filtered["transcription"] == "" and filtered["silence_artifact_discarded"] is True
+    result = engine._build_recognition_result(
+        _input(b""), {**filtered, "alternatives": []}, [], SpeechQuality.GOOD, 0.0, 0.0
+    )
+    assert engine.has_recognition and result.metadata["engine"] == "speech_provider_registry"
+
+
+def _status_with(registry) -> bool:
+    with patch("voice_processing.system.MemoryManager"):
+        system = VoiceProcessingSystem()
+    with patch("voice_processing.providers.get_speech_provider_registry", return_value=registry):
+        return system.get_system_status()["speech_recognition_available"]
+
+
+def _local(can_run: bool):
+    return MagicMock(is_external=False, **{"is_available.return_value": can_run})
+
+
+@pytest.mark.parametrize("local_can_run", [True, False])
+def test_the_status_reports_what_the_local_providers_say_and_never_asks_an_external_one(local_can_run):
+    external = MagicMock(is_external=True)
+    registry = SpeechProviderRegistry()
+    registry.register("en", external, priority=20)
+    registry.register("en", _local(local_can_run), priority=5)
+    assert _status_with(registry) is local_can_run
+    external.is_available.assert_not_called()
+
+
+def test_a_local_provider_of_another_language_does_not_count():
+    registry = SpeechProviderRegistry()
+    registry.register("lv", _local(True))
+    assert _status_with(registry) is False
+
+
+@pytest.mark.parametrize("chosen, expected", [(True, True), (False, False)])
+def test_only_a_chosen_external_provider_counts_and_it_is_not_asked(chosen, expected):
+    cloud = MagicMock(is_external=True)
+    registry = SpeechProviderRegistry()
+    registry.register("en", cloud)
+    registry.declare_opt_in(cloud, lambda: chosen)
+    assert _status_with(registry) is expected
+    cloud.is_available.assert_not_called()

@@ -4,10 +4,13 @@
 # Author: mrveiss
 """Playback on the host's own device (#23678)."""
 
+import importlib.util
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from media.audio import playback
 from media.audio.playback import play_audio
@@ -51,3 +54,12 @@ def test_a_failed_playback_frees_the_device():
     with patch.dict(sys.modules, {"sounddevice": device, "soundfile": reader}):
         assert play_audio(b"a") is False
     assert not playback._playing.locked()
+
+
+@pytest.mark.parametrize("raw", ["inf", "nan", "-1", "0"])
+def test_a_wait_setting_that_is_not_a_positive_finite_number_means_the_default(monkeypatch, raw):
+    monkeypatch.setenv("AUTOBOT_PLAYBACK_WAIT_SECONDS", raw)
+    spec = importlib.util.spec_from_file_location("playback_read_again", playback.__file__)
+    read_again = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(read_again)
+    assert read_again._PLAYBACK_WAIT_SECONDS == 60.0

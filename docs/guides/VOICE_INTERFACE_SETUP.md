@@ -39,7 +39,9 @@ Audio leaves the AutoBot host only for the selected speech provider. A stored ke
 default nothing falls back to an external service on its own.
 
 To select one, an admin uses the provider selector on the transcriber page (`PATCH /api/transcriber/providers`):
-Deepgram, AssemblyAI, Google Cloud or Tilde (Latvian). The choice applies to all speech recognition, is saved in
+Deepgram, AssemblyAI, Google Cloud or Tilde (Latvian). The choice applies to speech recognition that goes through the
+speech provider registry (the transcriber and the server microphone). `POST /api/voice/transcribe` and knowledge-base
+audio always use the local Whisper model, whatever is selected. The choice is saved in
 the backend settings and survives a restart. `TRANSCRIBER_ASR_PROVIDER` is only the default until a choice is
 saved; it also accepts `generic` (the engine that can use Google's free web recognition). `PATCH` with `{"provider": null}`
 chooses none, which keeps audio on the host; the page has no option for it. A cloud key stored after startup is picked

@@ -6,6 +6,7 @@
 
 import asyncio
 import json
+import stat
 import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -13,6 +14,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from config.manager import ConfigManager
+from config.settings_merge import merge_into_settings_file
+from services.config_manager_writer import merge_nested_and_save
 from voice_processing.providers import selection
 
 _DUMMY = "dummy-value-from-the-environment"
@@ -142,3 +145,51 @@ def test_the_sync_endpoint_keeps_the_saved_choice(tmp_path, monkeypatch):
 
     assert selection.get_active_asr_provider_id() is None
     assert json.loads(settings_file.read_text(encoding="utf-8"))["ui"] == {"theme": "b"}
+
+
+def test_a_save_that_fails_leaves_nothing_for_a_later_save_to_write(tmp_path, monkeypatch):
+    manager = _manager(tmp_path, {"transcriber": {"asr_provider": "none"}})
+    monkeypatch.setattr("config.config_manager", manager, raising=False)
+    with patch("config.sync_ops.save_changes", side_effect=OSError("disk full")), pytest.raises(OSError):
+        selection.set_active_asr_provider("google")
+    assert manager.get_nested("transcriber.asr_provider") == "none"
+
+    _write(tmp_path, {"transcriber": {"asr_provider": "deepgram"}})  # another process chose since
+    manager.set_nested("ui.theme", "b")
+    manager.save_settings()
+
+    assert _saved(tmp_path) == {"transcriber": {"asr_provider": "deepgram"}, "ui": {"theme": "b"}}
+
+
+def test_a_submitted_value_equal_to_the_stale_one_is_written_and_its_siblings_are_not(tmp_path):
+    stale = _manager(tmp_path, {"developer": {"enabled": True, "debug_logging": True, "more": {"a": 1, "b": 1}}})
+    _write(tmp_path, {"developer": {"enabled": False, "debug_logging": False, "more": {"a": 2, "b": 2}}})
+
+    merge_nested_and_save(stale, "developer", {"enabled": True, "more": {"a": 1, "b": 1}})
+
+    assert _saved(tmp_path)["developer"] == {"enabled": True, "debug_logging": False, "more": {"a": 1, "b": 1}}
+
+
+def _mode(path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+def _through_save(tmp_path):
+    manager = ConfigManager(config_dir=str(tmp_path))
+    manager.set_nested("ui.theme", "b")
+    manager.save_settings()
+
+
+def _through_sync(tmp_path):
+    merge_into_settings_file(tmp_path / "settings.json", {"ui": {"theme": "b"}})
+
+
+@pytest.mark.parametrize("write", [_through_save, _through_sync])
+def test_a_new_settings_file_is_owner_only_and_an_existing_one_keeps_its_mode(tmp_path, write):
+    settings_file = tmp_path / "settings.json"
+    write(tmp_path)
+    assert _mode(settings_file) == 0o600
+
+    settings_file.chmod(0o640)
+    write(tmp_path)
+    assert _mode(settings_file) == 0o640

@@ -21,7 +21,9 @@ vi.mock('@/composables/knowledge/useChunkedUpload', () => ({
 }))
 
 const feedback = {
-  begin: vi.fn(), end: vi.fn(), clearError: vi.fn(), showError: vi.fn(), showSuccess: vi.fn(),
+  begin: vi.fn(), end: vi.fn(), clearError: vi.fn(), showError: vi.fn(),
+  // the real one runs its callback when the banner expires: run it at once
+  showSuccess: vi.fn((_message: string, after?: () => void) => after?.()),
   startProgress: vi.fn(), completeProgress: vi.fn(), hideProgress: vi.fn(), progress: { percentage: 0, status: '' },
   isSubmitting: { value: false },
 } as unknown as UploadFeedback
@@ -47,6 +49,15 @@ describe('useKnowledgeUploadFiles and a recording with gaps', () => {
     expect(files.waitingCount.value).toBe(0)
     await files.uploadFiles()
     expect(uploadInChunks).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops an upload without gaps when the success banner expires and keeps one with them', async () => {
+    uploadInChunks.mockReset()
+    uploadInChunks.mockResolvedValueOnce({ result: {} }).mockResolvedValueOnce({ result: { no_speech: '12:30-13:00' } })
+    const files = useKnowledgeUploadFiles(feedback, '.mp3')
+    files.onFileSelect(pick([new File(['x'], 'whole.mp3'), talk()]))
+    await files.uploadFiles()
+    expect(files.selectedFiles.value.map((f) => f.file.name)).toEqual(['talk.mp3'])
   })
 
   it('replaces the kept row when the same file is picked again', async () => {

@@ -148,6 +148,7 @@ async def test_a_stored_google_credential_without_a_choice_makes_no_sdk_call(cho
     monkeypatch.setattr(selection, "_stored", lambda: choice)
     monkeypatch.delenv("TRANSCRIBER_ASR_PROVIDER")
     with patch.object(gmod, "_google_speech") as sdk, pytest.raises(ProviderFailed, match="not the chosen"):
+        sdk.SpeechClient.DEFAULT_ENDPOINT = "speech.googleapis.com"
         await google.transcribe(audio, "en")
     assert sdk.mock_calls == []
 
@@ -158,6 +159,7 @@ async def test_a_chosen_google_provider_the_egress_policy_refuses_makes_no_sdk_c
 
     monkeypatch.setattr(gmod, "assert_egress_policy", AsyncMock(side_effect=RuntimeError("refused")))
     with patch.object(gmod, "_google_speech") as sdk, pytest.raises(ProviderFailed):
+        sdk.SpeechClient.DEFAULT_ENDPOINT = "speech.googleapis.com"  # formatting a mock would count as a call
         await google.transcribe(audio, "en")
     assert sdk.mock_calls == []
 
