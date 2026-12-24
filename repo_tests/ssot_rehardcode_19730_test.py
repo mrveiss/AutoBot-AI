@@ -13,8 +13,9 @@ as a parameter default (bare or inside ``Query(...)`` and its kind), or given as
 of ``.get("name", literal)`` is a copy in the same way.
 
 ``DISTINCT`` and ``DISTINCT_ARGUMENTS`` hold the matches that are a different concept. The names in
-``DISTINCT`` can be renamed, and #19730 stays open until they are. An argument's name belongs to the
-function it is passed to. Neither holds a copy of an SSOT value that waits to be fixed.
+``DISTINCT`` can be renamed, and #19730 stays open until they are. A recorded argument is a call keyword,
+parameter default or fallback whose value means something different from the SSOT setting of the same name.
+Neither holds a copy of an SSOT value that waits to be fixed.
 """
 
 from __future__ import annotations
@@ -224,6 +225,16 @@ def argument_copies(sources: dict[str, str]) -> Counter[str]:
     return copies
 
 
+def argument_ratchet(sources: dict[str, str], recorded: dict[str, int]) -> tuple[list[str], list[str]]:
+    """``(new, stale)``: copies beyond their recorded count, and records whose argument is gone or converted.
+
+    Stale is read from every literal argument, so a record does not go stale when only the SSOT value moved.
+    """
+    found, every = argument_copies(sources), argument_occurrences(sources)
+    new = sorted(f"{k} x{n}" for k, n in found.items() if n > recorded.get(k, 0))
+    return new, sorted(f"{k} x{n}, now {every[k]}" for k, n in recorded.items() if every[k] < n)
+
+
 def occurrences(sources: dict[str, str]) -> Counter[str]:
     """How many times each ``path::name=value`` literal binding occurs, SSOT files excluded."""
     return Counter(
@@ -289,12 +300,8 @@ def test_no_ssot_value_is_rehardcoded_on_the_live_tree() -> None:
 
 
 def test_no_argument_repeats_an_ssot_value_on_the_live_tree() -> None:
-    sources = _live_sources()
-    found, every = argument_copies(sources), argument_occurrences(sources)
     recorded = {key: count for key, (count, _why) in DISTINCT_ARGUMENTS.items()}
-    new = sorted(f"{k} x{n}" for k, n in found.items() if n > recorded.get(k, 0))
-    # Stale when the argument itself is gone or converted -- not when the SSOT value moved, as above.
-    stale = sorted(f"{k} x{n}, now {every[k]}" for k, n in recorded.items() if every[k] < n)
+    new, stale = argument_ratchet(_live_sources(), recorded)
     assert not new, "read the SSOT symbol, or record why it is a different concept:\n" + "\n".join(new)
     assert not stale, "fixed or gone -- lower or delete the record entry:\n" + "\n".join(stale)
 
@@ -359,12 +366,15 @@ def test_a_recorded_copy_stays_recorded_when_the_ssot_value_moves() -> None:
 
 def test_a_recorded_argument_stays_recorded_when_the_ssot_value_moves() -> None:
     """The argument is still there after the SSOT changes 0.6 -> 0.65; only removing it may clear the entry."""
-    sources = {
-        "autobot_shared/ssot_constants.py": "QUALITY_THRESHOLD = 0.65\n",
-        "autobot-backend/s.py": "refine(quality_threshold=0.6)\n",
-    }
-    assert argument_copies(sources) == {}
-    assert argument_occurrences(sources) == {"autobot-backend/s.py::quality_threshold=0.6": 1}
+    key = "autobot-backend/s.py::quality_threshold=0.6"
+    call = {"autobot-backend/s.py": "refine(quality_threshold=0.6)\n"}
+    before = {"autobot_shared/ssot_constants.py": "QUALITY_THRESHOLD = 0.6\n"}
+    after = {"autobot_shared/ssot_constants.py": "QUALITY_THRESHOLD = 0.65\n"}
+    assert argument_ratchet(before | call, {}) == ([f"{key} x1"], [])
+    assert argument_ratchet(before | call, {key: 1}) == ([], [])
+    assert argument_ratchet(after | call, {key: 1}) == ([], []), "only the SSOT value moved"
+    removed = {"autobot-backend/s.py": "refine(quality_threshold=limit)\n"}
+    assert argument_ratchet(after | removed, {key: 1}) == ([], [f"{key} x1, now 0"])
 
 
 def test_a_value_no_ssot_file_defines_is_not_a_rehardcode() -> None:
