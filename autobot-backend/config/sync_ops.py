@@ -16,6 +16,7 @@ from typing import Any, Dict, Iterator
 import yaml
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
+from config.loader import require_loadable
 from config.settings_merge import save_changes
 
 logger = logging.getLogger(__name__)
@@ -189,6 +190,7 @@ class SyncOperationsMixin:
         # File lock before the sync lock: ConfigService takes them in this order too (#18482)
         with exclusive_file_lock(self.base_config_file), self._get_sync_lock():
             try:
+                require_loadable(self.base_config_file)  # memory must not replace a broken file (#23738)
                 # Filter out prompts and legacy fields before saving
                 import copy
 

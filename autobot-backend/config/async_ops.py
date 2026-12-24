@@ -19,6 +19,7 @@ import yaml
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, MatchPolicy, is_credential_entry
+from config.loader import ConfigFileUnloadableError, require_loadable
 from retry_mechanism import RetryPolicy, RetryStrategy, with_retry
 
 logger = logging.getLogger(__name__)
@@ -167,6 +168,8 @@ class AsyncOperationsMixin:
                 text = json.dumps(data, indent=2, ensure_ascii=False)
             # Issue #358 - blocking file work off the event loop
             await asyncio.to_thread(self._replace_file_locked, file_path, text)
+        except ConfigFileUnloadableError:
+            raise  # already logged, and not a serialization failure
         except OSError as e:
             logger.error("Failed to write config file %s: %s", file_path, e)
             raise
@@ -178,6 +181,7 @@ class AsyncOperationsMixin:
     def _replace_file_locked(file_path: Path, text: str) -> None:
         """Replace ``file_path`` with ``text`` so a reader in another process never sees a truncated file."""
         with exclusive_file_lock(file_path):
+            require_loadable(file_path)  # memory must not replace a broken file (#23738)
             write_atomically(file_path, text)
 
     async def load_config_async(self, config_type: str = "main", use_cache: bool = True) -> Dict[str, Any]:

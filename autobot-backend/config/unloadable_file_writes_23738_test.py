@@ -1,0 +1,265 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""No writer replaces settings.json or config.yaml while the file cannot be loaded (#23738).
+
+The save raises an error naming the file, the file stays byte-identical, and the same save works once
+the file is repaired. A missing file is not a failure. The routes answer with that error.
+"""
+
+import asyncio
+import json
+import uuid
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from config.loader import ENV_VAR_MAPPINGS, ConfigFileUnloadableError
+from config.manager import ConfigManager
+from config.settings_merge import merge_into_settings_file
+from initialization.config_file_handlers import register_config_file_handlers
+from services import config_merge, config_service
+
+_Service = config_service.ConfigService
+
+
+def _nested(levels: int) -> dict:
+    value: dict = {"leaf": 1}
+    for _ in range(levels):
+        value = {"k": value}
+    return value
+
+
+_BROKEN_YAML = {"syntax": "ui: [\n", "not-a-mapping": "- ui\n", "too-deep": json.dumps(_nested(12))}
+_BROKEN_JSON = {"syntax": "{not json", "not-a-mapping": "[1]", "too-deep": json.dumps(_nested(12))}
+_REPAIRED = json.dumps({"ui": {"theme": "repaired"}})  # JSON is YAML too
+
+
+def _save_async(config_type):
+    return lambda manager: asyncio.run(manager.save_config_async(config_type, {"ui": {"theme": "new"}}))
+
+
+def _save_settings(manager):
+    manager.set_nested("ui.theme", "new")
+    manager.save_settings()
+
+
+_YAML_WRITERS = {
+    "save_config_to_yaml": lambda manager: manager.save_config_to_yaml(),
+    "update_llm_model": lambda manager: manager.update_llm_model("new"),
+    "save_config_async": _save_async("main"),
+    "save_config_to_file": lambda manager: _Service._save_config_to_file({"ui": {"theme": "new"}}),
+    "save_full_config": lambda manager: _Service.save_full_config({"ui": {"theme": "new"}}),
+    "save_full_config-replace": lambda manager: _Service.save_full_config({"ui": {"theme": "new"}}, merge=False),
+    "update_backend_settings": lambda manager: _Service.update_backend_settings({"timeout": 5}),
+    "update_redis_config": lambda manager: _Service.update_redis_config({"type": "redis"}),
+}
+_JSON_WRITERS = {
+    "save_settings": _save_settings,
+    "sync": lambda manager: merge_into_settings_file(manager.settings_file, {"ui": {"theme": "new"}}),
+    "save_config_async": _save_async("settings"),
+}
+
+
+def _cases(file_name, writers, broken):
+    return [
+        pytest.param(file_name, write, content, id=f"{file_name}-{name}-{kind}")
+        for name, write in writers.items()
+        for kind, content in broken.items()
+    ]
+
+
+_CASES = _cases("config.yaml", _YAML_WRITERS, _BROKEN_YAML) + _cases("settings.json", _JSON_WRITERS, _BROKEN_JSON)
+_WRITERS = [pytest.param("config.yaml", write, id=name) for name, write in _YAML_WRITERS.items()] + [
+    pytest.param("settings.json", write, id=f"settings-{name}") for name, write in _JSON_WRITERS.items()
+]
+
+
+@pytest.fixture
+def manager(tmp_path, monkeypatch):
+    """A config manager over two good files in ``tmp_path``, also the one ``ConfigService`` writes through."""
+    for name in ENV_VAR_MAPPINGS:
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / "config.yaml").write_text(_REPAIRED, encoding="utf-8")
+    (tmp_path / "settings.json").write_text("{}", encoding="utf-8")
+    built = ConfigManager(config_dir=str(tmp_path))
+    built.settings.use_redis_cache = False
+    for module in (config_service, config_merge):  # the consumers' own names (#13083)
+        monkeypatch.setattr(module, "config_manager", built)
+    return built
+
+
+@pytest.mark.parametrize("file_name,write,content", _CASES)
+def test_a_file_that_cannot_be_loaded_is_left_as_it_is(manager, tmp_path, file_name, write, content):
+    """Broken after this process loaded it, so only the file on disk can say so."""
+    target = tmp_path / file_name
+    target.write_text(content, encoding="utf-8")
+    other = tmp_path / ("settings.json" if file_name == "config.yaml" else "config.yaml")
+    other_before = other.read_bytes()
+
+    with pytest.raises(ConfigFileUnloadableError) as refusal:
+        write(manager)
+
+    assert target.read_bytes() == content.encode("utf-8")
+    assert other.read_bytes() == other_before  # nothing half-saved
+    assert file_name in str(refusal.value)
+    assert str(tmp_path) not in str(refusal.value)
+
+
+@pytest.mark.parametrize("file_name,write", _WRITERS)
+def test_saving_works_again_once_the_file_is_repaired(manager, tmp_path, file_name, write):
+    target = tmp_path / file_name
+    target.write_text("{not: [valid", encoding="utf-8")
+    with pytest.raises(ConfigFileUnloadableError):
+        write(manager)
+
+    target.write_text(_REPAIRED, encoding="utf-8")
+    write(manager)
+
+    assert target.read_text(encoding="utf-8") != _REPAIRED
+
+
+@pytest.mark.parametrize("file_name,write", _WRITERS)
+def test_a_missing_file_is_written(manager, tmp_path, file_name, write):
+    (tmp_path / file_name).unlink()
+
+    write(manager)
+
+    assert (tmp_path / file_name).exists()
+
+
+def test_a_load_failure_another_process_repaired_does_not_block_a_save(tmp_path, manager):
+    (tmp_path / "config.yaml").write_text(_BROKEN_YAML["syntax"], encoding="utf-8")
+    manager.reload()  # this process records the failure
+    (tmp_path / "config.yaml").write_text(_REPAIRED, encoding="utf-8")
+
+    manager.save_config_to_yaml()
+
+    assert (tmp_path / "config.yaml").read_text(encoding="utf-8") != _REPAIRED
+
+
+def test_the_response_names_the_file_to_repair(manager, tmp_path):
+    app = FastAPI()
+    register_config_file_handlers(app)
+
+    @app.post("/save")
+    @with_error_handling(category=ErrorCategory.SERVER_ERROR, operation="save", error_code_prefix="TEST")
+    async def save():
+        manager.save_config_to_yaml()
+        return {"status": "success"}
+
+    (tmp_path / "config.yaml").write_text(_BROKEN_YAML["syntax"], encoding="utf-8")
+    response = TestClient(app, raise_server_exceptions=False).post("/save")
+
+    assert response.status_code == 500
+    assert response.json() == {
+        "detail": "config.yaml cannot be loaded, so it was not changed. Repair the file, then save again."
+    }
+
+
+def test_the_application_registers_the_handler():
+    from app_factory import _register_exception_handlers
+
+    app = FastAPI()
+    _register_exception_handlers(app)
+
+    assert ConfigFileUnloadableError in app.exception_handlers
+
+
+# Routes that turn every failure into their own message must let this one through.
+
+
+def _refuse(*_args, **_kwargs):
+    raise ConfigFileUnloadableError(SimpleNamespace(name="config.yaml"))
+
+
+def _redis_route():
+    from api import redis as redis_api
+
+    with patch.object(redis_api.ConfigService, "update_redis_config", _refuse):
+        asyncio.run(redis_api.update_redis_config({}))
+
+
+def _settings_route():
+    from api import settings_config
+
+    settings_config._guarded_save(SimpleNamespace(headers={}), "settings", dict, _refuse, {})
+
+
+def _rollback_route():
+    from api import config_revisions
+
+    with patch.object(config_revisions, "ConfigRevisionService") as service:
+        service.return_value.get_revision = AsyncMock(return_value=None)
+        service.return_value.rollback_to_revision = AsyncMock(side_effect=_refuse)
+        asyncio.run(
+            config_revisions.rollback_to_revision("system", "settings", uuid.uuid4(), current_user={}, session=None)
+        )
+
+
+def _web_research_save_route():
+    from api import web_research_settings as web_api
+
+    with patch.object(web_api, "_persist", _refuse):
+        asyncio.run(web_api.update_research_settings(None, web_api.WebResearchSettingsUpdate(), True))
+
+
+def _web_research_switch_route():
+    from api import web_research_settings as web_api
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(web_researcher=object())))
+    with patch.object(web_api, "_persist", _refuse):
+        asyncio.run(web_api._set_enabled(request, True))
+
+
+def _embeddings_route():
+    from api import embeddings
+
+    with patch.object(embeddings, "set_nested_and_save", _refuse):
+        asyncio.run(embeddings.refresh_embedding_models("ollama", admin_check=True))
+
+
+def _optimization_route():
+    from api import llm_optimization
+
+    with patch.object(llm_optimization, "merge_nested_and_save", _refuse):
+        settings = llm_optimization.InferenceOptimizationSettings()
+        asyncio.run(llm_optimization.update_inference_optimization_settings(settings, admin_check=True))
+
+
+def _password_route():
+    from api import auth
+
+    request = SimpleNamespace(client=None)
+    passwords = SimpleNamespace(current_password="old", new_password="new")
+    with (
+        patch.object(auth, "resolve_human_user", AsyncMock(return_value={"username": "someone"})),
+        patch.object(auth, "_check_password_change_rate_limit", AsyncMock()),
+        patch.object(auth, "_verify_current_password"),
+        patch.object(auth, "get_auth_middleware"),
+        patch.object(auth, "_persist_password_change", _refuse),
+    ):
+        asyncio.run(auth.change_password(request, passwords))
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        _redis_route,
+        _settings_route,
+        _rollback_route,
+        _web_research_save_route,
+        _web_research_switch_route,
+        _embeddings_route,
+        _optimization_route,
+        _password_route,
+    ],
+)
+def test_a_route_does_not_replace_the_refusal_with_its_own_error(call):
+    with pytest.raises(ConfigFileUnloadableError):
+        call()

@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Tuple
 
 import yaml
 
+from autobot_shared.pass_through import PassThroughError
 from config.defaults import get_default_config
 from constants.threshold_constants import StringParsingConstants
 
@@ -148,6 +149,37 @@ def load_json_settings(settings_file: Path) -> Dict[str, Any]:
     _LAYER_FAILURES.pop(str(settings_file), None)
     logger.info("User settings loaded from %s", settings_file)
     return settings
+
+
+class ConfigFileUnloadableError(PassThroughError, ValueError):
+    """A write refused because the file on disk cannot be loaded. The message is safe to show a client."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"{path.name} cannot be loaded, so it was not changed. Repair the file, then save again.")
+
+
+def require_loadable(path: Path) -> Dict[str, Any]:
+    """What the config file *path* holds now, ``{}`` when there is none; every writer calls this first (#23738).
+
+    Reads the file rather than ``_LAYER_FAILURES``: another process may have repaired or broken it since the
+    last load here. BLOCKING; call under the file lock.
+
+    Raises:
+        ConfigFileUnloadableError: the file is there and a load would not apply it
+    """
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = yaml.safe_load(handle) or {} if path.suffix.lower() in YAML_FILE_EXTENSIONS else json.load(handle)
+        if not isinstance(data, dict):
+            raise ValueError(f"the top level is a {type(data).__name__}, not a mapping")
+        _validate_depth(data, MAX_CONFIG_DEPTH, 0)
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        # The type only: a parser's message quotes the offending line, which may hold a secret.
+        logger.error("Not writing %s, it cannot be loaded: %s", path, type(e).__name__)
+        raise ConfigFileUnloadableError(path) from e
+    return data
 
 
 #: Nesting a config layer may have (#3931 DoS guard).

@@ -25,7 +25,7 @@ from api.schemas_knowledge import (
 )
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.embedding_model import active_embedding_model
-from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_embeddings_url
 from autobot_shared.ssot_config import DEFAULT_EMBEDDING_MODEL
@@ -203,6 +203,8 @@ async def refresh_embedding_models(
                 },
             )
 
+    except PassThroughError:
+        raise  # a refused config write says which file (#23738)
     except Exception as e:
         logger.error("Failed to refresh embedding models for %s: %s", provider_name, e)
         raise HTTPException(status_code=500, detail="Failed to refresh embedding models")

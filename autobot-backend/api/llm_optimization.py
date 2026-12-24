@@ -32,7 +32,7 @@ from api.schemas_agent import (
 )
 from api.system_health import register_singleton_probe
 from auth_middleware import check_admin_permission
-from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from config.manager import get_config_manager
 from services.config_manager_writer import merge_nested_and_save
@@ -624,12 +624,11 @@ async def update_inference_optimization_settings(
             "timestamp": time.time(),
         }
 
+    except PassThroughError:
+        raise  # a refused config write says which file (#23738)
     except Exception as e:
         logger.error("Error updating inference optimization settings: %s", e)
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to update inference optimization settings",
-        )
+        raise HTTPException(status_code=500, detail="Failed to update inference optimization settings")
 
 
 @router.get("/inference/metrics", response_model=LLMInferenceMetricsResponse)

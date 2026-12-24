@@ -38,7 +38,7 @@ from auth_revocation import reject_if_revoked_by_password_change, revoked_by_pas
 from autobot_shared.auth.configured_users import is_configured_user, verify_configured_user
 from autobot_shared.auth.jwt_core import JWTDecodeError, _peek_alg, decode_jwt_no_verify_exp
 from autobot_shared.auth.permissions import ROLE_PERMISSIONS, Role, is_admin_role, role_value
-from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.security.password_weakness import check_password_weakness
@@ -435,7 +435,7 @@ async def change_password(request: Request, password_data: ChangePasswordRequest
 
         return ChangePasswordResponse(success=True, message="Password changed successfully")
 
-    except HTTPException:
+    except (HTTPException, PassThroughError):
         raise
     except Exception as e:
         logger.error("Password change error: %s", e)

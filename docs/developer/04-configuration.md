@@ -562,7 +562,7 @@ When upgrading AutoBot versions:
 
 4. **Test configuration:**
    ```bash
-   PYTHONPATH=.:autobot-backend python -c "from config import config_manager; config_manager.to_dict(); print('Config loaded successfully')"
+   PYTHONPATH=.:autobot-backend python -c "import sys; from config import config_manager; config_manager.to_dict(); from config.loader import config_layer_failures; failed = config_layer_failures(); sys.exit(f'Config not applied: {failed}') if failed else print('Config loaded successfully')"
    ```
 
 ---

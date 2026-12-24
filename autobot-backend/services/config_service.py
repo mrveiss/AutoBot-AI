@@ -41,6 +41,7 @@ BACKEND_PORT = _ssot.port.backend if _ssot else NetworkConstants.BACKEND_PORT
 HTTP_PROTOCOL = "http"
 REDIS_HOST_IP = _ssot.vm.redis if _ssot else NetworkConstants.REDIS_VM_IP
 from config import config_manager
+from config.loader import require_loadable
 
 logger = get_logger(__name__)
 
@@ -504,6 +505,7 @@ class ConfigService:
         """Save the config and reload: merged over the file (#19802), or replacing it if ``merge=False`` (rollback)."""
         try:
             with exclusive_file_lock(config_manager.base_config_file):
+                require_loadable(config_manager.base_config_file)  # refuse before the raw reads below (#23738)
                 ConfigService._ensure_current_version(expected_version, ConfigService.get_full_config)
                 # Copy so the caller's dict is untouched; prompts are managed in prompts/, not here
                 filtered_config = {k: v for k, v in config_data.items() if k != "prompts"}
@@ -534,6 +536,7 @@ class ConfigService:
         """Update backend-specific settings in config.yaml (stale ``expected_version`` writes nothing, #18493)"""
         try:
             with exclusive_file_lock(config_manager.base_config_file):
+                require_loadable(config_manager.base_config_file)  # before the version check reloads (#23738)
                 ConfigService._ensure_current_version(expected_version, ConfigService.get_backend_settings)
                 current_config = config_manager.to_dict()
                 current_config["backend"] = backend_settings
@@ -563,4 +566,5 @@ class ConfigService:
         config_file_path = config_manager.base_config_file  # same dynamic path resolution as the config manager
         # Issue #481: thread lock for in-process writers; the sidecar file lock for other processes
         with ConfigService._config_write_lock, exclusive_file_lock(config_file_path):
+            require_loadable(config_file_path)  # memory must not replace a broken file (#23738)
             write_atomically(config_file_path, yaml.dump(filtered_config, default_flow_style=False))
