@@ -50,7 +50,7 @@ from chat_workflow.stream_identity import (
     streamed_prose_usage,
     usage_marker,
 )
-from chat_workflow.tool_call_args import clean_reply_text, parse_failure_step, record_parse_failure
+from chat_workflow.tool_call_args import clean_reply_text, lacks_answer, record_parse_failure
 from chat_workflow.tool_call_grammar import (
     TOOL_CALL_BARE_CLOSE_RE,
     TOOL_CALL_COMPLETE_RE,
@@ -86,7 +86,7 @@ from .prompt_window import chat_request_options, note_prompt_eval
 from .reasoning_kwargs import build_reasoning_api_kwargs
 from .session_handler import SessionHandlerMixin
 from .session_role import resolve_auth_role, stamp_verified_identity
-from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start
+from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start, may_change_segment
 from .tool_handler import ToolHandlerMixin
 from .turn_control import LlmCallTimeout, capped_llm_post, stream_graph_turn, stream_legacy_turn
 from .vision_capability import image_fits_budget, model_name_suggests_vision, resolve_model_supports_vision
@@ -632,9 +632,8 @@ class ChatWorkflowManager(
         Process chunk data and detect content type.
 
         Issue #665: Extracted from _stream_llm_response to reduce function length.
-        Issue #1313: Only run full type detection when chunk contains '[' or ']',
-        which is the only way a tag boundary can occur. This avoids scanning
-        the entire accumulated content on every chunk (O(n²) → amortized O(n)).
+        Issue #1313: Only run full type detection when the chunk may complete a tag
+        (``may_change_segment``), not on every chunk (O(n²) → amortized O(n)).
 
         Returns:
             Tuple of (chunk_text, new_llm_response, new_current_segment, new_type)
@@ -647,8 +646,8 @@ class ChatWorkflowManager(
         new_llm_response = llm_response + chunk_text
         new_current_segment = current_segment + chunk_text
 
-        # Issue #1313: Skip expensive full-content scan when chunk has no tag chars
-        if "[" in chunk_text or "]" in chunk_text:
+        # Issue #1313: Skip expensive full-content scan when the chunk completes no tag
+        if may_change_segment(new_llm_response, chunk_text):
             new_type = self._detect_content_type(new_llm_response, current_message_type)
         else:
             new_type = current_message_type
@@ -2374,8 +2373,6 @@ before summarizing.
                 iteration,
                 len(ctx.execution_history),
             )
-            if fallback := self._parse_exhausted_fallback(ctx, llm_response, iteration):
-                yield fallback
             yield (llm_response, tool_calls, True)
             return
 
@@ -2383,12 +2380,8 @@ before summarizing.
 
     @staticmethod
     def _parse_exhausted_fallback(ctx, llm_response: str, iteration: int) -> WorkflowMessage | None:
-        """The readable fallback when the last permitted iteration left only an unparsed TOOL_CALL (#21843).
-
-        Cleaning removes the call, so without this the turn would store no reply at all; the graph path
-        substitutes the same ``NO_ANSWER_FALLBACK`` (``graph_parse_feedback``).
-        """
-        if clean_reply_text(llm_response) or parse_failure_step(llm_response, iteration) is None:
+        """The readable fallback when the turn's last reply holds no answer (``lacks_answer``), else None."""
+        if not lacks_answer(llm_response, iteration):
             return None
         message = WorkflowMessage(
             type="response", content=NO_ANSWER_FALLBACK, metadata={"parse_fallback": True, "iteration": iteration}
@@ -2529,6 +2522,9 @@ before summarizing.
             else:
                 yield item
 
+        if should_stop and llm_response is not None:  # graph path: apply_parse_feedback owns it (#23296)
+            if fallback := self._parse_exhausted_fallback(ctx, llm_response, iteration):
+                yield fallback
         yield (llm_response, tool_calls, should_stop)
 
     async def _yield_tool_results_and_decide(
