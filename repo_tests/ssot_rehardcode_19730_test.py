@@ -203,16 +203,25 @@ def arguments(source: str) -> list[tuple[str, object]]:
     return [(name, value) for name, value in literals if value is not None]
 
 
-def argument_copies(sources: dict[str, str]) -> Counter[str]:
-    """``path::name=value`` -> occurrences, for every argument that repeats a value an SSOT file defines."""
-    defined = {(normalise(n), repr(v)) for rel in SSOT & sources.keys() for n, v in bindings(sources[rel])}
+def argument_occurrences(sources: dict[str, str]) -> Counter[str]:
+    """How many times each ``path::name=value`` literal argument occurs, SSOT files excluded."""
     return Counter(
         f"{rel}::{name}={value!r}"
         for rel, source in sources.items()
         if rel not in SSOT
         for name, value in arguments(source)
-        if (normalise(name), repr(value)) in defined
     )
+
+
+def argument_copies(sources: dict[str, str]) -> Counter[str]:
+    """``path::name=value`` -> occurrences, for every argument that repeats a value an SSOT file defines."""
+    defined = {(normalise(n), repr(v)) for rel in SSOT & sources.keys() for n, v in bindings(sources[rel])}
+    copies = Counter()
+    for key, count in argument_occurrences(sources).items():
+        name, value = key.split("::", 1)[1].split("=", 1)
+        if (normalise(name), value) in defined:
+            copies[key] = count
+    return copies
 
 
 def occurrences(sources: dict[str, str]) -> Counter[str]:
@@ -280,10 +289,12 @@ def test_no_ssot_value_is_rehardcoded_on_the_live_tree() -> None:
 
 
 def test_no_argument_repeats_an_ssot_value_on_the_live_tree() -> None:
-    found = argument_copies(_live_sources())
+    sources = _live_sources()
+    found, every = argument_copies(sources), argument_occurrences(sources)
     recorded = {key: count for key, (count, _why) in DISTINCT_ARGUMENTS.items()}
     new = sorted(f"{k} x{n}" for k, n in found.items() if n > recorded.get(k, 0))
-    stale = sorted(f"{k} x{n}, now {found[k]}" for k, n in recorded.items() if found[k] < n)
+    # Stale when the argument itself is gone or converted -- not when the SSOT value moved, as above.
+    stale = sorted(f"{k} x{n}, now {every[k]}" for k, n in recorded.items() if every[k] < n)
     assert not new, "read the SSOT symbol, or record why it is a different concept:\n" + "\n".join(new)
     assert not stale, "fixed or gone -- lower or delete the record entry:\n" + "\n".join(stale)
 
@@ -344,6 +355,16 @@ def test_a_recorded_copy_stays_recorded_when_the_ssot_value_moves() -> None:
     }
     assert rehardcodes(sources) == {}
     assert occurrences(sources)["autobot-backend/s.py::quality_threshold=0.7"] == 1
+
+
+def test_a_recorded_argument_stays_recorded_when_the_ssot_value_moves() -> None:
+    """The argument is still there after the SSOT changes 0.6 -> 0.65; only removing it may clear the entry."""
+    sources = {
+        "autobot_shared/ssot_constants.py": "QUALITY_THRESHOLD = 0.65\n",
+        "autobot-backend/s.py": "refine(quality_threshold=0.6)\n",
+    }
+    assert argument_copies(sources) == {}
+    assert argument_occurrences(sources) == {"autobot-backend/s.py::quality_threshold=0.6": 1}
 
 
 def test_a_value_no_ssot_file_defines_is_not_a_rehardcode() -> None:
