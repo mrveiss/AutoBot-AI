@@ -112,6 +112,7 @@ def _inference(audio_seconds: float | None = None) -> Iterator[None]:
         yield
     finally:
         watchdog.cancel()
+        watchdog.join()  # one already firing must not mark the engine after the clear below
         _engine_hung.clear()  # the holder came back: the engine was slow, not hung
         _whisper_inference_lock.release()
 
