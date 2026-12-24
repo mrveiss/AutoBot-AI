@@ -24,7 +24,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-def _process_single_query(kb, query: str, results_found: int) -> int:
+async def _process_single_query(kb, query: str, results_found: int) -> int:
     """
     Process a single documentation search query.
 
@@ -40,7 +40,7 @@ def _process_single_query(kb, query: str, results_found: int) -> int:
     """
     logger.info(f"\n=== Searching for: '{query}' ===")
     try:
-        results = asyncio.run(kb.search(query, top_k=3))
+        results = await kb.search(query, top_k=3)
         logger.info(f"Results: {len(results)}")
 
         if results:
@@ -107,7 +107,7 @@ async def test_documentation_search():
         results_found = 0
 
         for query in documentation_queries:
-            results_found = _process_single_query(kb, query, results_found)
+            results_found = await _process_single_query(kb, query, results_found)
 
         # Get overall stats
         await _log_kb_stats(kb)

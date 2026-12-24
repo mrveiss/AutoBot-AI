@@ -82,7 +82,7 @@ _PKG_ATTRS = ("cfg", "config")  # `cfg` removed #21533; `config`, the SSOT proxy
 _FROM_NAMES = _INSTANCE_NAMES + _PKG_ATTRS
 _PKG_ATTR_USE = re.compile(r"(?<![\w.])config_pkg\.(cfg|config)\b")
 _PKG_PATCH_TARGET = re.compile(r"[\"']config\.(cfg|config)(?:\.\w+)*[\"']")
-_PAREN_IMPORT = re.compile(r"\bfrom\s+\.?config\s+import\s*\(\s*\n([^)]*)\)")
+_PAREN_IMPORT = re.compile(r"\bfrom\s+(\.?)config\s+import\s*\(\s*\n([^)]*)\)")
 _FIRST_WORD = re.compile(r"\s*(\w+)")
 _FROM_IMPORT = re.compile(r"\bfrom config import\s+([^#]*)")
 _ATTR_USE = re.compile(rf"(?<![\w.])(?:config|config_pkg)\.({_INSTANCE_ALT})\b")
@@ -149,10 +149,12 @@ def paren_import_hits(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
         starts.append(starts[-1] + len(ln) + 1)
     found: list[tuple[int, str]] = []
     for block in _PAREN_IMPORT.finditer(text):
-        for part in re.finditer(r"[^,]+", block.group(1)):
+        # `from .config import config` names another package's own module (see the module docstring)
+        names = _FROM_NAMES if not block.group(1) else tuple(n for n in _FROM_NAMES if n != "config")
+        for part in re.finditer(r"[^,]+", block.group(2)):
             word = _FIRST_WORD.match(part.group(0))
-            if word and word.group(1) in _FROM_NAMES:
-                pos = block.start(1) + part.start() + word.start(1)
+            if word and word.group(1) in names:
+                pos = block.start(2) + part.start() + word.start(1)
                 found.append((lines[bisect.bisect_right(starts, pos) - 1][0], word.group(1)))
     return found
 
@@ -382,6 +384,9 @@ def test_a_parenthesised_multi_line_import_is_caught_on_the_markdown_and_unparsa
     assert hits_in("from config import (\n    cfg as c,\n)\nbroken(:\n", "x.py") == [(2, "cfg")]
     assert hits_in("from config import (  # note\n    # why\n    cfg\n)\n", "x.md") == [(3, "cfg")]
     assert hits_in("from config import (\n    config,\n)\n", "x.md") == [(2, "config")]  # #21570
+    assert not hits_in("from .config import (\n    config,\n)\n", "x.md")  # another package's own module
+    assert not hits_in("from .config import (\n    config,\n)\nbroken(:\n", "x.py")
+    assert hits_in("from .config import (\n    cfg,\n)\n", "x.md") == [(2, "cfg")]
     assert not hits_in("from config import (\n    config_manager,\n)\n", "x.md")
 
 
