@@ -31,7 +31,7 @@ Add to your Claude configuration (`~/.claude.json` or project `.claude/settings.
       "args": ["-m", "autobot_knowledge_mcp.server"],
       "cwd": "mcp-tools/knowledge-base-mcp",
       "env": {
-        "AUTOBOT_BACKEND_HOST": "172.16.168.20",
+        "AUTOBOT_BACKEND_HOST": "<backend-host>",
         "AUTOBOT_BACKEND_PORT": "8001"
       }
     }
@@ -43,7 +43,7 @@ Add to your Claude configuration (`~/.claude.json` or project `.claude/settings.
 
 ```bash
 # Set environment variables
-export AUTOBOT_BACKEND_HOST=172.16.168.20
+export AUTOBOT_BACKEND_HOST=<backend-host>
 export AUTOBOT_BACKEND_PORT=8001
 
 # Run the server
@@ -97,7 +97,7 @@ print(f"Documents: {stats.total_documents}")
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `AUTOBOT_BACKEND_HOST` | `172.16.168.20` | AutoBot backend API host |
+| `AUTOBOT_BACKEND_HOST` | `127.0.0.1` | AutoBot backend API host |
 | `AUTOBOT_BACKEND_PORT` | `8001` | AutoBot backend API port |
 | `AUTOBOT_KB_TIMEOUT` | `30` | Request timeout in seconds |
 

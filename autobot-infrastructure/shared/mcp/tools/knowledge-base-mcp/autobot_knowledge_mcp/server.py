@@ -16,7 +16,7 @@ Usage:
     autobot-knowledge-mcp
 
 Configuration (environment variables):
-    AUTOBOT_BACKEND_HOST: Backend API host (default: 10.0.0.1)
+    AUTOBOT_BACKEND_HOST: Backend API host (default: 127.0.0.1)
     AUTOBOT_BACKEND_PORT: Backend API port (default: 8001)
     AUTOBOT_KB_TIMEOUT: Request timeout in seconds (default: 30)
 """
@@ -43,7 +43,7 @@ logging.basicConfig(
 logger = logging.getLogger("autobot-knowledge-mcp")
 
 # Configuration from environment
-BACKEND_HOST = os.getenv("AUTOBOT_BACKEND_HOST", "10.0.0.1")
+BACKEND_HOST = os.getenv("AUTOBOT_BACKEND_HOST", "127.0.0.1")
 BACKEND_PORT = os.getenv("AUTOBOT_BACKEND_PORT", "8001")
 KB_TIMEOUT = int(os.getenv("AUTOBOT_KB_TIMEOUT", "30"))
 BASE_URL = f"http://{BACKEND_HOST}:{BACKEND_PORT}/api/knowledge"
