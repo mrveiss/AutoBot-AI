@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from api.codebase_analytics import source_service, source_storage
+from api.codebase_analytics.source_models import CodeSource, SourceStatus
 from llc.models.code_source_removal import LLCCodeSourceRemoval as Entry
 from llc.services import code_source_removal as svc
 from llc.services import code_source_removal_action as action
@@ -65,6 +67,22 @@ async def test_failed_removal_is_kept_with_its_error_and_retried_then_succeeds()
         counts = await svc.drain_removals(second)
     second.delete.assert_awaited_once_with(entry)
     assert counts["removed"] == 1 and entry.attempts == 2
+
+
+@pytest.mark.asyncio
+async def test_a_source_that_survives_a_failed_index_purge_is_kept_for_retry(monkeypatch):
+    """The real ``delete_source_and_cleanup``: the record stays, so the entry does too."""
+    entry, source = _entry(), CodeSource(name="x")
+    session = _session([entry])
+    monkeypatch.setattr(source_storage, "get_source", AsyncMock(return_value=source))
+    monkeypatch.setattr(source_service, "_purge_source_index", AsyncMock(return_value=False))
+    monkeypatch.setattr(source_service, "save_source", AsyncMock(return_value=True))
+
+    counts = await svc.drain_removals(session)
+
+    session.delete.assert_not_awaited()
+    assert counts["failed"] == 1 and entry.attempts == 1 and "still present" in entry.last_error
+    assert source.status == SourceStatus.CLEANUP_FAILED
 
 
 @pytest.mark.asyncio
