@@ -162,7 +162,7 @@ class RedisConnectionManager(PoolParamsMixin):
 
         Test seam only (#11681 — uniform reset seams across singletons).
         Does NOT close pools on the old instance; call ``close_all()`` first
-        if pools were created.
+        if pools were created. A build already under way is still shared when it finishes (#23742).
         """
         with cls._lock:
             cls._instance = None

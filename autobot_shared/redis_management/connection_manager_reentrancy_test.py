@@ -110,9 +110,12 @@ _WAIT = 10.0
 
 @pytest.fixture
 def fresh_singleton():
+    """Also the registry: a re-entrant build arms its failed-connect backoff."""
     RedisConnectionManager.reset_instance()
+    ConfigRegistry.clear_cache()
     yield
     RedisConnectionManager.reset_instance()
+    ConfigRegistry.clear_cache()
 
 
 def _in_thread(target) -> "tuple[threading.Thread, list]":
@@ -174,6 +177,7 @@ class TestFirstBuildAcrossThreads:
             asker, asker_got = _in_thread(RedisConnectionManager)
             asker.join(_WAIT / 2)
             assert asker_got, "the caller waited for a build that waits for the caller"
+            assert asker_got[0]._initialized, "the other build is still under way"
         slow.join(_WAIT)
         assert took == [True] and slow_got[0] is asker_got[0]
 
