@@ -124,12 +124,18 @@ NODE_BASE_DIR = os.environ.get("AUTOBOT_BASE_DIR", FLEET_INSTALL_ROOT)
 
 
 def optional_media_install(base_dir: str) -> str:
-    """The backend's media libraries, as a command of their own so they never gate an update (#23661)."""
+    """The backend's media libraries, as a command of their own so they never gate an update (#23661).
+
+    ``timeout`` ends pip on the node itself: closing the connection could leave it changing the venv.
+    """
+    from services.post_sync_timeouts import OPTIONAL_POST_SYNC_TIMEOUT_S  # here: this module is also loaded alone
+
     filtered = "/tmp/requirements-filtered-media.txt"
     return (
         f"cd {base_dir}/autobot-backend && "
         f"bash {base_dir}/code_source/scripts/build-filtered-requirements.sh requirements-media.txt "
-        f"{base_dir}/code_source > {filtered} && venv/bin/pip install -r {filtered}"
+        f"{base_dir}/code_source > {filtered} && "
+        f"timeout -k 30 {OPTIONAL_POST_SYNC_TIMEOUT_S} venv/bin/pip install -r {filtered}"
     )
 
 

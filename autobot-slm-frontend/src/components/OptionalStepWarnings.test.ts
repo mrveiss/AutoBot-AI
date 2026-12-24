@@ -4,6 +4,7 @@
 // Author: mrveiss
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 
 import en from '@/locales/en.json'
@@ -36,5 +37,18 @@ describe('OptionalStepWarnings', () => {
     const shown = wrapper.findAll('[data-testid="optional-step-warning"]')
     expect(shown).toHaveLength(1)
     expect(shown[0].text()).toContain('exit 1')
+  })
+
+  it('keeps a warning when a later sync answers without a record, and drops it when one answers with none', async () => {
+    noteSyncActions({ actions: [row('optional', false)] })
+    const wrapper = mount(OptionalStepWarnings, { global: { plugins: [i18n] } })
+
+    noteSyncActions({ success: true })
+    await nextTick()
+    expect(wrapper.findAll('[data-testid="optional-step-warning"]')).toHaveLength(1)
+
+    noteSyncActions({ actions: [] })
+    await nextTick()
+    expect(wrapper.findAll('[data-testid="optional-step-warning"]')).toHaveLength(0)
   })
 })

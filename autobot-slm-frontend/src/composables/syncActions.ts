@@ -22,8 +22,9 @@ export interface SyncResponse {
 
 export const lastSyncActions = ref<SyncAction[]>([])
 
-/** Remember what a sync response recorded, and hand the response on unchanged. */
+/** Remember what a sync response recorded, and hand the response on. One without a record clears nothing. */
 export function noteSyncActions<T extends object>(response: T): T {
-  lastSyncActions.value = (response as { actions?: SyncAction[] }).actions ?? []
+  const { actions } = response as { actions?: SyncAction[] }
+  if (actions) lastSyncActions.value = actions
   return response
 }

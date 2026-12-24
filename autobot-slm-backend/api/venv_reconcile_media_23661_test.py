@@ -5,25 +5,36 @@
 """The optional media libraries are installed on their own step and never fail a component sync (#23661)."""
 
 import asyncio
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 
 from api import venv_reconcile
 
 
-@pytest.mark.asyncio
-async def test_a_failing_media_install_is_reported_and_does_not_fail_the_sync(tmp_path):
+async def _install(tmp_path, monkeypatch, results: list[bool]):
+    await asyncio.to_thread((tmp_path / "requirements.txt").write_text, "fastapi\n", encoding="utf-8")
     await asyncio.to_thread((tmp_path / "requirements-media.txt").write_text, "scipy\n", encoding="utf-8")
-    run = AsyncMock(side_effect=[True, False])
+    paths = {"autobot-backend": (str(tmp_path / "requirements.txt"), "pip")}
+    monkeypatch.setattr("api.code_sync._COMPONENT_PIP_PATHS", paths)
+    run = AsyncMock(side_effect=results)
+    monkeypatch.setattr(venv_reconcile, "_run_pip_install", run)
     steps: list[str] = []
-    with patch.object(venv_reconcile, "_run_pip_install", run):
-        await venv_reconcile._install_optional_media(
-            "autobot-backend", str(tmp_path / "requirements.txt"), "pip", steps
-        )
-        assert run.await_count == 1
-        await venv_reconcile._install_optional_media(
-            "autobot-backend", str(tmp_path / "requirements.txt"), "pip", steps
-        )
-    assert run.await_args.args[1].endswith("requirements-media.txt")
-    assert [s for s in steps if s.startswith("WARNING: optional media")]
+    installed = await venv_reconcile.install_pip_deps_for_component("autobot-backend", steps)
+    manifests = [call.args[1].rsplit("/", 1)[1] for call in run.await_args_list]
+    return installed, manifests, [s for s in steps if s.startswith("WARNING: optional media")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("media_ok", "warnings"), [(True, 0), (False, 1)])
+async def test_the_sync_succeeds_whatever_the_media_install_does(tmp_path, monkeypatch, media_ok, warnings):
+    installed, manifests, warned = await _install(tmp_path, monkeypatch, [True, media_ok])
+    assert installed is True
+    assert manifests == ["requirements.txt", "requirements-media.txt"]
+    assert len(warned) == warnings
+
+
+@pytest.mark.asyncio
+async def test_a_failed_required_install_fails_the_sync_and_skips_the_media_step(tmp_path, monkeypatch):
+    installed, manifests, _ = await _install(tmp_path, monkeypatch, [False])
+    assert installed is False and manifests == ["requirements.txt"]
