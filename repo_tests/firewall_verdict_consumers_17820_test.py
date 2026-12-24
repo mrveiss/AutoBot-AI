@@ -8,12 +8,18 @@ It also turns the verdict into a value through ``apply_verdict``, so that no cal
 QUARANTINE (#23706). A scope holding a verdict is failed when it reads ``.content`` itself; when it neither
 passes the verdict to ``apply_verdict`` nor returns or raises in an ``if`` whose test is, or ``or``-includes,
 ``.action != ...PASS``; when the applied value is discarded or bound to names no later line reads; or when the call
-sits in either arm of an ``isinstance`` test, or after an ``isinstance`` ``if`` whose body returns.
+sits in either arm of an ``isinstance`` test, or follows an ``isinstance`` ``if`` that returns from either arm and
+tests ``apply_verdict``'s second argument or a name it was built from.
 
 It does not see: an original returned although the applied value is also used (``log(apply_verdict(v, t))``
 then ``return t``); what the second argument is; a call made conditional by anything but ``isinstance``
-(a flag, ``type(t) is str``, ``match``, a predicate helper); an early ``continue`` or ``break``; or a
-``!= PASS`` body that itself returns the original.
+(a flag, ``type(t) is str``, ``match``, a predicate helper); an early return on a copy or part taken from the
+argument (``u = t``, then testing ``u``), or on a name the argument got through ``for`` or ``with``; an early
+``continue`` or ``break``; or a ``!= PASS`` body that itself returns the original.
+
+It can fail a correct caller: a ``!= PASS`` body ending in ``continue`` or ``break`` does not count as
+withholding (code after the loop can still return the original), and a name read only earlier in a loop, or
+through ``global``/``nonlocal``, counts as unread.
 
 An escalated verdict has ``blocked=False``, so a caller testing ``blocked`` alone carries on with content
 the firewall withheld. Scanned: tracked Python under ``autobot-backend``, ``autobot-slm-backend`` and
@@ -207,40 +213,87 @@ def _withholds_unpassed(nodes: list[ast.AST], verdict: str) -> bool:
     )
 
 
-def _type_gated(nodes: list[ast.AST]) -> set[int]:
-    """Nodes a structured result may never reach: in an ``isinstance`` arm, or past an early return on one."""
+def _names(node: ast.AST) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
+def _bindings(nodes: list[ast.AST]) -> Iterator[tuple[list[ast.expr], ast.expr, int]]:
+    """``(targets, value, line)`` for every ``=``, annotated ``=`` and ``:=`` in *nodes*."""
+    for node in nodes:
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            yield targets, node.value, node.lineno
+
+
+def _built_from(nodes: list[ast.AST], expr: ast.expr) -> set[str]:
+    """The names in *expr*, and every name those were assigned from."""
+    names = _names(expr)
+    while True:
+        grown = set(names)
+        for targets, value, _ in _bindings(nodes):
+            if any(_names(target) & names for target in targets):
+                grown |= _names(value)
+        if grown == names:
+            return names
+        names = grown
+
+
+def _type_gated(nodes: list[ast.AST], argument: set[str]) -> set[int]:
+    """Nodes a structured result may never reach: in an ``isinstance`` arm, or past a return on *argument*'s type."""
     gated: set[int] = set()
     for node in (n for n in nodes if isinstance(n, (ast.If, ast.IfExp))):
-        if not any(_call_name(n) == "isinstance" for n in ast.walk(node.test)):
+        checks = [n for n in ast.walk(node.test) if isinstance(n, ast.Call) and _call_name(n) == "isinstance"]
+        if not checks:
             continue
         is_statement = isinstance(node, ast.If)
         arms = [*node.body, *node.orelse] if is_statement else [node.body, node.orelse]
         gated |= {id(n) for arm in arms for n in ast.walk(arm)}
-        if is_statement and any(isinstance(n, ast.Return) for arm in node.body for n in ast.walk(arm)):
+        tested = {name for check in checks if check.args for name in _names(check.args[0])}
+        if is_statement and tested & argument and any(isinstance(n, ast.Return) for a in arms for n in ast.walk(a)):
             gated |= {id(n) for n in nodes if getattr(n, "lineno", 0) > node.end_lineno}
     return gated
 
 
+def _value_itself(node: ast.expr) -> Iterator[ast.expr]:
+    """*node* and whatever hands its value on unchanged; a call consuming a value is not the value."""
+    yield node
+    parts: list[ast.expr] = []
+    if isinstance(node, ast.Await):
+        parts = [node.value]
+    elif isinstance(node, ast.IfExp):
+        parts = [node.body, node.orelse]
+    elif isinstance(node, (ast.BoolOp, ast.Tuple, ast.List)):
+        parts = node.values if isinstance(node, ast.BoolOp) else node.elts
+    for part in parts:
+        yield from _value_itself(part)
+
+
 def _unread(nodes: list[ast.AST]) -> set[int]:
-    """Nodes whose value goes nowhere: a bare statement, or bound only to names no later line reads."""
-    lost = {id(n.value) for n in nodes if isinstance(n, ast.Expr)}
+    """Values that go nowhere: a bare statement, or bound only to names no later line reads."""
+    lost = {id(v) for n in nodes if isinstance(n, ast.Expr) for v in _value_itself(n.value)}
     loads = [n for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)]
-    for node in (n for n in nodes if isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and n.value):
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+    for targets, value, line in _bindings(nodes):
         if not all(isinstance(t, (ast.Name, ast.Tuple)) for t in targets):
             continue  # an attribute or item is read elsewhere
-        bound = {n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name)}
-        own = {id(n) for n in ast.walk(node.value)}
-        if not any(n.id in bound and id(n) not in own and n.lineno >= node.lineno for n in loads):
-            lost |= own
+        bound = {name for target in targets for name in _names(target)}
+        own = {id(n) for n in ast.walk(value)}
+        if not any(n.id in bound and id(n) not in own and n.lineno >= line for n in loads):
+            lost |= {id(v) for v in _value_itself(value)}
     return lost
+
+
+def _gated_calls(nodes: list[ast.AST], calls: list[ast.Call]) -> Iterator[ast.Call]:
+    for call in calls:
+        argument = _built_from(nodes, call.args[1]) if len(call.args) > 1 else set()
+        if id(call) in _type_gated(nodes, argument):
+            yield call
 
 
 def scan_application(source: str, producers: set[str]) -> set[tuple[str, int, str]]:
     """``(scope, line, why)`` for each way a scope can let the original through after QUARANTINE (#23706)."""
     found: set[tuple[str, int, str]] = set()
     for scope, nodes, verdicts, is_call in _scopes(parse_cache.parse(source), producers):
-        lost, gated = _unread(nodes), _type_gated(nodes)
+        lost = _unread(nodes)
         for node in nodes:
             if isinstance(node, ast.Attribute) and node.attr == "content":
                 if _dotted(node.value) in verdicts or is_call(node.value):
@@ -250,7 +303,7 @@ def scan_application(source: str, producers: set[str]) -> set[tuple[str, int, st
             if not calls and not _withholds_unpassed(nodes, name):
                 found.add((scope, 0, f"never applies {name}"))
             found |= {(scope, c.lineno, "discards the applied value") for c in calls if id(c) in lost}
-            found |= {(scope, c.lineno, "applies only for some types") for c in calls if id(c) in gated}
+            found |= {(scope, c.lineno, "applies only for some types") for c in _gated_calls(nodes, calls)}
     return found
 
 
@@ -372,6 +425,18 @@ _GUARDED = f"{_CALL}    if v.blocked or v.escalated:\n        return ''\n"
         ),
         ("    if v.action != FirewallAction.PASS:\n        logger.warning('x')\n    return t\n", "never applies v"),
         ("    if v.action != FirewallAction.PASS and t:\n        return ''\n    return t\n", "never applies v"),
+        (
+            "    if isinstance(t, str):\n        log(t)\n    else:\n        return t\n    return apply_verdict(v, t)\n",
+            "applies only for some types",
+        ),
+        (
+            "    u = t.body\n    if not isinstance(t, Page):\n        return t\n    return apply_verdict(v, u)\n",
+            "applies only for some types",
+        ),
+        (
+            "    for x in t:\n        if v.action != FirewallAction.PASS:\n            break\n    return t\n",
+            "never applies v",
+        ),
     ],
 )
 def test_a_caller_that_can_keep_the_original_fails(body: str, reason: str) -> None:
@@ -388,6 +453,8 @@ def test_a_caller_that_can_keep_the_original_fails(body: str, reason: str) -> No
         "    if v.action != FirewallAction.PASS:\n        raise ValueError\n    return t\n",
         "    if isinstance(t, str):\n        log(t)\n    return apply_verdict(v, t)\n",
         "    safe = apply_verdict(v, t)\n    log(len(safe))\n    return safe\n",
+        "    if not isinstance(url, str):\n        return ''\n    return apply_verdict(v, t)\n",
+        "    resp = await llm.chat(apply_verdict(v, t))\n    return ''\n",
     ],
 )
 def test_a_caller_that_applies_the_verdict_passes(body: str) -> None:
