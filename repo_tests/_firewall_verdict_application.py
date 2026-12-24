@@ -1,0 +1,257 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Whether a scope holding a firewall verdict can keep the original after QUARANTINE (#23706).
+
+Used by ``firewall_verdict_consumers_17820_test.py``. The original is what the scope inspected, or passed to
+``apply_verdict``. A scope is failed when it:
+
+* reads ``.content`` itself;
+* neither passes the verdict to ``apply_verdict`` nor has a gate: an ``if`` whose test is, or ``or``-includes,
+  ``.action != ...PASS``, whose body ends in ``return`` or ``raise`` and returns nothing the original was built from;
+* discards the applied value, or binds it to names no later line reads;
+* calls ``apply_verdict`` in either arm of an ``isinstance`` test, or after an ``isinstance`` ``if`` that returns
+  from either arm and tests the second argument or a name it was built from;
+* reads the original after the inspection, other than as an argument of ``apply_verdict``, ``len`` or
+  ``isinstance``, in a condition, on a path only PASS reaches, or after the name was bound to something else.
+
+It cannot see, because it reads names and line order and not the flow of values:
+
+* the original under a name that was neither inspected nor applied: what it was made from (``raw.body`` after
+  inspecting ``strip(raw.body)``), a copy made before the inspection, or a container it was put into earlier;
+* a gate, a rebinding or an ``apply_verdict`` that runs only on some paths (``if flag:``, ``type(t) is str``,
+  ``match``, a predicate helper, ``continue``, ``break``), or a loop reaching an earlier line again;
+* an original bound inside a condition (``if (u := t):``), carried by a raised exception, or a wrong second
+  argument to ``apply_verdict``;
+* an early return on a copy or part taken from the argument, or on a name it got through ``for`` or ``with``.
+
+It can fail a correct caller: any other read, such as logging the original; a gate ending in ``continue`` or
+``break``, or in an ``if``, ``try`` or ``with`` that returns on every path; the ``else`` of a gate; a name read
+only earlier in a loop or through ``global``/``nonlocal``; and an ``isinstance`` test on anything the argument
+was computed from.
+"""
+
+from __future__ import annotations
+
+import ast
+from typing import Callable, Iterator
+
+_APPLY = "apply_verdict"
+#: Calls that take the original without handing it on.
+_HARMLESS = frozenset({_APPLY, "len", "isinstance"})
+
+
+def dotted(node: ast.AST | None) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        head = dotted(node.value)
+        return f"{head}.{node.attr}" if head else ""
+    return ""
+
+
+def call_name(node: ast.AST | None) -> str:
+    """The last segment of the callee when *node* is a call, awaited or not."""
+    node = node.value if isinstance(node, ast.Await) else node
+    return dotted(node.func).rsplit(".", 1)[-1] if isinstance(node, ast.Call) else ""
+
+
+def assignments(nodes: list[ast.AST]) -> Iterator[tuple[str, ast.AST]]:
+    for node in nodes:
+        if isinstance(node, ast.Assign):
+            yield from ((dotted(target), node.value) for target in node.targets)
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+            yield dotted(node.target), node.value
+
+
+def _ids(*trees: ast.AST) -> set[int]:
+    return {id(n) for tree in trees for n in ast.walk(tree)}
+
+
+def _applications(nodes: list[ast.AST], verdict: str) -> list[ast.Call]:
+    """The ``apply_verdict(verdict, ...)`` calls in *nodes*."""
+    calls = (n for n in nodes if isinstance(n, ast.Call) and call_name(n) == _APPLY)
+    return [c for c in calls if c.args and dotted(c.args[0]) == verdict]
+
+
+def _applied_to(call: ast.Call) -> list[ast.expr]:
+    return [*call.args[1:2], *(k.value for k in call.keywords if k.arg == "result")]
+
+
+def _roots(expr: ast.AST) -> set[str]:
+    """The names or ``a.b`` chains whose value *expr* is made from."""
+    if dotted(expr):
+        return {dotted(expr)}
+    if isinstance(expr, (ast.Attribute, ast.Subscript)):
+        return _roots(expr.value)
+    if isinstance(expr, ast.Call):
+        parts = [*expr.args, *(k.value for k in expr.keywords)]
+        if not parts and isinstance(expr.func, ast.Attribute):
+            parts = [expr.func.value]  # a method of the value itself: ``t.strip()``
+    else:
+        parts = [c for c in ast.iter_child_nodes(expr) if isinstance(c, ast.expr)]
+    return {root for part in parts for root in _roots(part)}
+
+
+def _originals(nodes: list[ast.AST], verdict: str, is_call: Callable) -> tuple[set[str], int]:
+    """What *verdict* was about, and the last line of the statement that inspected it."""
+    inspected = [value for name, value in assignments(nodes) if name == verdict and is_call(value)]
+    calls = [v.value if isinstance(v, ast.Await) else v for v in inspected]
+    exprs = [e for c in calls for e in [*c.args[:1], *(k.value for k in c.keywords if k.arg == "content")]]
+    exprs += [e for c in _applications(nodes, verdict) for e in _applied_to(c)]
+    return {root for e in exprs for root in _roots(e)}, min((v.end_lineno for v in inspected), default=0)
+
+
+def _or_terms(test: ast.expr, op: type = ast.Or) -> list[ast.expr]:
+    """*test* and, through *op* only, its parts."""
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, op):
+        return [term for value in test.values for term in _or_terms(value, op)]
+    return [test]
+
+
+def _compares_pass(term: ast.expr, verdict: str, op: type) -> bool:
+    return (
+        isinstance(term, ast.Compare)
+        and dotted(term.left) == f"{verdict}.action"
+        and isinstance(term.ops[0], op)
+        and dotted(term.comparators[0]).endswith(".PASS")
+    )
+
+
+def _reads(tree: ast.AST, names: set[str]) -> Iterator[ast.expr]:
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load) and dotted(node) in names:
+            yield node
+
+
+def _gates(nodes: list[ast.AST], verdict: str, originals: set[str]) -> list[ast.If]:
+    """The ``if``s that leave on anything but PASS, taking nothing of the original with them."""
+    built = {name for root in originals for name in _built_from(nodes, ast.Name(root, ast.Load()))}
+    found = []
+    for node in (n for n in nodes if isinstance(n, ast.If) and isinstance(n.body[-1], (ast.Return, ast.Raise))):
+        if not any(_compares_pass(term, verdict, ast.NotEq) for term in _or_terms(node.test)):
+            continue
+        exits = [n for stmt in node.body for n in ast.walk(stmt) if isinstance(n, (ast.Return, ast.Yield))]
+        if not any(any(_reads(e.value, built)) for e in exits if e.value is not None):
+            found.append(node)
+    return found
+
+
+def _pass_only(nodes: list[ast.AST], verdict: str, originals: set[str]) -> set[int]:
+    """Nodes that run on PASS only: under ``== PASS``, or past a gate."""
+    only: set[int] = set()
+    for node in (n for n in nodes if isinstance(n, (ast.If, ast.IfExp))):
+        if any(_compares_pass(term, verdict, ast.Eq) for term in _or_terms(node.test, ast.And)):
+            only |= _ids(*(node.body if isinstance(node, ast.If) else [node.body]))
+    for gate in _gates(nodes, verdict, originals):
+        only |= {id(n) for n in nodes if getattr(n, "lineno", 0) > gate.end_lineno}
+    return only
+
+
+def _handed_out(nodes: list[ast.AST], verdict: str, is_call: Callable) -> Iterator[int]:
+    """Lines where the original goes on after the inspection."""
+    originals, inspected_at = _originals(nodes, verdict, is_call)
+    allowed = _pass_only(nodes, verdict, originals)
+    allowed |= _ids(*(n for n in nodes if isinstance(n, ast.Call) and (call_name(n) in _HARMLESS or is_call(n))))
+    allowed |= _ids(*(n.test for n in nodes if isinstance(n, (ast.If, ast.IfExp, ast.While, ast.Assert))))
+    rebound: dict[str, int] = {}
+    for targets, value, _ in sorted(_bindings(nodes), key=lambda b: b[2]):
+        if value.end_lineno > inspected_at and all(id(r) in allowed for r in _reads(value, originals)):
+            for name in {n for target in targets if isinstance(target, (ast.Name, ast.Tuple)) for n in _names(target)}:
+                rebound.setdefault(name, value.end_lineno)
+    for node in nodes:
+        if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load):
+            name = dotted(node)
+            if name in originals and node.lineno > inspected_at and id(node) not in allowed:
+                if node.lineno <= rebound.get(name, node.lineno):
+                    yield node.lineno
+
+
+def _names(node: ast.AST) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+
+
+def _bindings(nodes: list[ast.AST]) -> Iterator[tuple[list[ast.expr], ast.expr, int]]:
+    """``(targets, value, line)`` for every ``=``, annotated ``=`` and ``:=`` in *nodes*."""
+    for node in nodes:
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            yield targets, node.value, node.lineno
+
+
+def _built_from(nodes: list[ast.AST], expr: ast.expr) -> set[str]:
+    """The names in *expr*, and every name those were assigned from."""
+    names = _names(expr)
+    while True:
+        grown = set(names)
+        for targets, value, _ in _bindings(nodes):
+            if any(_names(target) & names for target in targets):
+                grown |= _names(value)
+        if grown == names:
+            return names
+        names = grown
+
+
+def _type_gated(nodes: list[ast.AST], argument: set[str]) -> set[int]:
+    """Nodes a structured result may never reach: in an ``isinstance`` arm, or past a return on *argument*'s type."""
+    gated: set[int] = set()
+    for node in (n for n in nodes if isinstance(n, (ast.If, ast.IfExp))):
+        checks = [n for n in ast.walk(node.test) if isinstance(n, ast.Call) and call_name(n) == "isinstance"]
+        if not checks:
+            continue
+        is_statement = isinstance(node, ast.If)
+        arms = [*node.body, *node.orelse] if is_statement else [node.body, node.orelse]
+        gated |= _ids(*arms)
+        tested = {name for check in checks if check.args for name in _names(check.args[0])}
+        if is_statement and tested & argument and any(isinstance(n, ast.Return) for a in arms for n in ast.walk(a)):
+            gated |= {id(n) for n in nodes if getattr(n, "lineno", 0) > node.end_lineno}
+    return gated
+
+
+def _value_itself(node: ast.AST) -> Iterator[ast.AST]:
+    """*node* and whatever it is made of, up to a call or ``yield``: those hand the value to someone else."""
+    yield node
+    if not isinstance(node, (ast.Call, ast.Yield, ast.YieldFrom)):
+        for part in ast.iter_child_nodes(node):
+            yield from _value_itself(part)
+
+
+def _unread(nodes: list[ast.AST]) -> set[int]:
+    """Values that go nowhere: a bare statement, or bound only to names no later line reads."""
+    lost = {id(v) for n in nodes if isinstance(n, ast.Expr) for v in _value_itself(n.value)}
+    loads = [n for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)]
+    for targets, value, line in _bindings(nodes):
+        if not all(isinstance(t, (ast.Name, ast.Tuple)) for t in targets):
+            continue  # an attribute or item is read elsewhere
+        bound = {name for target in targets for name in _names(target)}
+        own = _ids(value)
+        if not any(n.id in bound and id(n) not in own and n.lineno >= line for n in loads):
+            lost |= {id(v) for v in _value_itself(value)}
+    return lost
+
+
+def _gated_calls(nodes: list[ast.AST], calls: list[ast.Call]) -> Iterator[ast.Call]:
+    for call in calls:
+        results = _applied_to(call)
+        argument = _built_from(nodes, results[0]) if results else set()
+        if id(call) in _type_gated(nodes, argument):
+            yield call
+
+
+def kept(nodes: list[ast.AST], verdicts: set[str], is_call: Callable) -> set[tuple[int, str]]:
+    """``(line, why)`` for each way one scope can let the original through after QUARANTINE."""
+    found: set[tuple[int, str]] = set()
+    lost = _unread(nodes)
+    for node in nodes:
+        if isinstance(node, ast.Attribute) and node.attr == "content":
+            if dotted(node.value) in verdicts or is_call(node.value):
+                found.add((node.lineno, "reads .content itself"))
+    for name in verdicts:
+        calls = _applications(nodes, name)
+        if not calls and not _gates(nodes, name, _originals(nodes, name, is_call)[0]):
+            found.add((0, f"never applies {name}"))
+        found |= {(c.lineno, "discards the applied value") for c in calls if id(c) in lost}
+        found |= {(c.lineno, "applies only for some types") for c in _gated_calls(nodes, calls)}
+        found |= {(line, "hands out the original") for line in _handed_out(nodes, name, is_call)}
+    return found
