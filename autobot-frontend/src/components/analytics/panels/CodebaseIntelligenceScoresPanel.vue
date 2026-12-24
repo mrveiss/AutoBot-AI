@@ -184,7 +184,7 @@
             <span class="detail-item warning" v-if="redisHealth.total_issues > 0">
               <Icon name="exclamation-triangle" /> {{ redisHealth.total_issues }} issues
             </span>
-            <span class="detail-item info">
+            <span v-if="redisHealth.total_files !== undefined" class="detail-item info">
               <Icon name="file-code" /> {{ redisHealth.total_files }} files
             </span>
           </div>

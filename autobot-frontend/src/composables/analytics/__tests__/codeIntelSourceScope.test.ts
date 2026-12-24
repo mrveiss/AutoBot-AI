@@ -175,6 +175,16 @@ describe('code-intelligence source scoping (#23164)', () => {
     expect(analysis.codeIntelLoading.value).toBe(false)
   })
 
+  it('the Redis card gets no file count when the server sends none, instead of a made-up zero', async () => {
+    mockedFetch.mockImplementation(
+      async () => new Response('{"status":"success","health_score":80,"grade":"B","total_optimizations":3}', { status: 200 }),
+    )
+    const { scores } = setup(scoped)
+    await scores.loadRedisHealth()
+    expect(scores.redisHealth.value).toMatchObject({ redis_health_score: 80, total_issues: 3 })
+    expect(scores.redisHealth.value?.total_files).toBeUndefined()
+  })
+
   it('the health score refresh sends the source, and skips the request without one', async () => {
     apiCall.mockResolvedValue({
       health_score: 90,

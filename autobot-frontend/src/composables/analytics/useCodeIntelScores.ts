@@ -135,7 +135,7 @@ export function useCodeIntelScores(deps: UseCodeIntelAnalysisDeps) {
                 r.health_score ?? r.redis_health_score ?? 0,
               grade: r.grade || 'N/A',
               status_message: r.status_message || '',
-              total_files: r.total_files || 0,
+              total_files: r.total_files,
               total_issues: r.total_optimizations || r.total_issues || 0,
               files_with_issues: r.files_with_issues || 0,
             }

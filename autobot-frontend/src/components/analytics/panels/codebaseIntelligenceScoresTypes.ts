@@ -37,7 +37,8 @@ export interface RedisHealthResult {
   redis_health_score: number
   grade: string
   status_message: string
-  total_files: number
+  /** Not served today; the card hides the count without it. */
+  total_files?: number
   total_issues: number
   files_with_issues: number
 }
