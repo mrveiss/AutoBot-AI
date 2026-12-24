@@ -424,13 +424,27 @@ async def test_legacy_loop_yields_one_fallback(text, spent):  # #23296
 )
 async def test_final_pass_stores_and_streams_one_fallback(text):  # #23296
     streamed: list = []
-    held = AsyncMock(return_value=(0, [], text, ("step", 0.0)))
+    message = {"type": "response", "content": text}
+    held = AsyncMock(return_value=(0, [message], text, ("step", 0.0)))
     with (
         patch.object(final_pass, "_run_held", held),
         patch("chat_workflow.graph_hooks._emit_planned_agent_complete_hook", AsyncMock()),
     ):
         out = await final_pass.run_final_pass({}, {"configurable": {"stream_callback": streamed.append}})
-    assert _fallbacks(out["workflow_messages"]) == 1 and _fallbacks(streamed) == 1
+    assert [m["content"] for m in out["workflow_messages"]] == [NO_ANSWER_FALLBACK]
+    assert _fallbacks(streamed) == 1 and out["all_llm_responses"] == [""]
+
+
+@pytest.mark.asyncio
+async def test_final_pass_keeps_a_real_error_instead_of_the_fallback():  # #23626 review
+    error = {"type": "error", "content": "LLM service error: 500"}
+    held = AsyncMock(return_value=(0, [error], None, ("step", 0.0)))
+    with (
+        patch.object(final_pass, "_run_held", held),
+        patch("chat_workflow.graph_hooks._emit_planned_agent_complete_hook", AsyncMock()),
+    ):
+        out = await final_pass.run_final_pass({}, {"configurable": {}})
+    assert out["workflow_messages"] == [error] and out["all_llm_responses"] == [""]
 
 
 @pytest.mark.asyncio
@@ -484,3 +498,43 @@ def test_cleaning_a_failed_call_out_of_a_box_leaves_no_empty_box():  # #23174
 def test_removed_markup_glued_to_a_closer_does_not_stop_a_later_unwrap(removed):  # #23174
     text = f"```bash\nls\n{removed}```\n[ANSWER]Done[/ANSWER]"
     assert clean_reply_text(text) == "```bash\nls\n```\nDone"
+
+
+#: The call grammar does not match it (single-quoted name), but it has a closer.
+UNMATCHED_CALL = "<TOOL_CALL name='web_search' params='{'>x</TOOL_CALL>"
+
+
+@pytest.mark.parametrize("opener", ["```", "```bash", "~~~"])
+@pytest.mark.parametrize("call", [CALL, UNDECODABLE_CALL], ids=["parsed", "failed"])
+def test_a_call_in_a_fence_never_closed_leaves_no_opener(opener, call):  # #23174
+    assert reply_prose_text(f"Run:\n{opener}\n{call}") == "Run:"
+    assert visible_answer(f"{opener}\n{call}") == ""
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"```\n{UNMATCHED_CALL}",
+        f"{CALL}```",
+        "```",
+        "```bash\n\n",
+    ],
+    ids=["unmatched-call-unclosed-fence", "call-glued-to-opener", "bare-fence", "empty-fence"],
+)
+def test_a_bare_or_empty_fence_is_no_answer(text):  # #23296
+    assert visible_answer(text) == ""
+
+
+def test_a_cut_off_call_that_took_the_closer_leaves_no_empty_box():  # #23174
+    assert clean_reply_text("Run:\n```\n<TOOL_CALL name=\n```") == "Run:"
+    assert reply_prose_text(f"Run:\n{CALL}```") == "Run:"
+
+
+def test_an_unclosed_fence_without_a_call_is_unchanged():  # #23174
+    text = "Run:\n```bash\nls -la"
+    assert reply_prose_text(text) == text and clean_reply_text(text) == text
+
+
+def test_a_backtick_span_line_does_not_shift_the_fence_pairing():  # #23626 review
+    text = f"```a``` is inline.\n```\ncode\n```\n{CALL}\n```\nmore\n```"
+    assert reply_prose_text(text) == "```a``` is inline.\n```\ncode\n```\n\n```\nmore\n```"

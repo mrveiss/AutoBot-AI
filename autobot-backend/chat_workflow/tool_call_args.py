@@ -24,8 +24,10 @@ import chat_workflow.limits as limits
 from autobot_shared.logging_manager import get_logger
 from chat_workflow.thought_markers import (
     TOOL_CALL_MARK,
+    drop_bare_opener_after,
     drop_mark_lines_in_fences,
     marks_off_fence_lines,
+    replace_fenced_blocks,
     scan_code_regions,
     split_reasoning_blocks,
     unwrap_invented_tags,
@@ -245,6 +247,8 @@ def clean_reply_text(text: str) -> str:
 
 def drop_marks(text: str, mark: str) -> str:
     """*text* without its *mark*s, and without the empty code box or blank code line one would leave (#23174)."""
+    if mark not in text:
+        return text.strip()
     collapsed = _drop_call_only_fences(marks_off_fence_lines(text, mark), mark)
     return drop_mark_lines_in_fences(collapsed, mark).replace(mark, "").strip()
 
@@ -278,10 +282,6 @@ def _strip_tags(segment: str) -> str:
     return TOOL_CALL_COMPLETE_RE.sub(_REMOVED_MARK, call_opening_re(segment).sub(_REMOVED_MARK, segment))
 
 
-#: Every closed fence, matched in order, so one block's closer is never read as the next block's opener (#23174).
-_FENCED_BLOCK_RE = re.compile(
-    r"^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*\n(?P<body>.*?)^[ \t]*(?P=fence)[`~]*[ \t]*\r?$", re.MULTILINE | re.DOTALL
-)
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 
 
@@ -299,13 +299,17 @@ def mark_tool_calls(text: str, mark: str) -> str:
 
 
 def _drop_call_only_fences(text: str, mark: str) -> str:
-    """*text* with each fence whose body is only *mark*s and blanks replaced by one *mark* (#23174)."""
+    """*text* with each fence whose body is only *mark*s and blanks replaced by one *mark* (#23174).
 
-    def _collapse(match: re.Match) -> str:
-        body = match.group("body")
-        return mark if mark in body and not body.replace(mark, "").strip() else match.group(0)
+    Closed or never closed: a call removed from an unclosed fence takes the opener with it, leaving no empty box.
+    """
+    if mark not in text:
+        return text
 
-    return _FENCED_BLOCK_RE.sub(_collapse, text)
+    def _collapse(body: str) -> str | None:
+        return mark if mark in body and not body.replace(mark, "").strip() else None
+
+    return drop_bare_opener_after(replace_fenced_blocks(text, _collapse), mark)
 
 
 def visible_answer(text: str) -> str:
@@ -329,10 +333,9 @@ def _mark_failed_calls(text: str) -> str:
     out, pos = [], 0
     while opening := opening_re.search(text, pos) or TOOL_CALL_TRUNCATED_OPENING_RE.search(text, pos):
         head = text[pos : opening.start()]
-        closer = TOOL_CALL_COMPLETE_RE.search(text, opening.end())
         if opening.group().endswith("/>"):
             pos = opening.end()
-        elif closer:
+        elif closer := TOOL_CALL_COMPLETE_RE.search(text, opening.end()):  # a failed search ends the loop
             pos = closer.end()
         else:
             head, pos = _close_open_fence("".join(out), head), len(text)
@@ -362,13 +365,12 @@ def lacks_answer(text: str, iteration: int) -> bool:
 
 
 def _drop_empty_fences(text: str) -> str:
-    """*text* without its empty code boxes; a fence holding only call marks becomes one mark, which still ends
-    reasoning left open before it."""
+    """*text* without its empty code boxes, closed or not; a fence holding only call marks becomes one mark, which
+    still ends reasoning left open before it."""
 
-    def _drop(match: re.Match) -> str:
-        body = match.group("body")
+    def _drop(body: str) -> str | None:
         if body.replace(TOOL_CALL_MARK, "").strip():
-            return match.group(0)
+            return None
         return TOOL_CALL_MARK if TOOL_CALL_MARK in body else ""
 
-    return _FENCED_BLOCK_RE.sub(_drop, text)
+    return replace_fenced_blocks(text, _drop)

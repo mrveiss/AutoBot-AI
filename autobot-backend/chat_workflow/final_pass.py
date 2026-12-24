@@ -43,16 +43,21 @@ def settle_final_reply(
 
 def _with_fallback(
     kept: List[Dict[str, Any]], reply: str, llm_response: str | None, iteration: int
-) -> List[Dict[str, Any]]:
-    """*kept*, plus the one ``NO_ANSWER_FALLBACK`` when the pass holds no answer (#23296); this pass owns it.
+) -> Tuple[List[Dict[str, Any]], str]:
+    """The pass's messages and reply, with ``NO_ANSWER_FALLBACK`` when it holds no answer (#23296); this pass owns it.
 
     Decided on the raw *llm_response*: the call stripped from *reply* is what closes a block left open before it.
+    With no answer, what is left of the reply is dropped, as on the graph path (``graph_parse_feedback``). An error
+    the pass produced (a budget refusal, a provider error) is what the user is shown, so nothing is added to it.
     """
     if reply and not lacks_answer(llm_response or "", iteration):
-        return kept
+        return kept, reply
+    kept = [message for message in kept if message.get("type") != "response"]
+    if any(message.get("type") == "error" for message in kept):
+        return kept, ""
     metadata = {"parse_fallback": True, "iteration": iteration}
     fallback = {"type": "response", "content": NO_ANSWER_FALLBACK, "metadata": metadata}
-    return [*kept, fallback] if reply else [fallback]
+    return [*kept, fallback], ""
 
 
 async def _run_held(state, config, iteration: int):
@@ -93,7 +98,7 @@ async def run_final_pass(state, config) -> dict:
     iteration = state.get("iteration_count", 0) + 1
     before, messages, llm_response, (step, started) = await _run_held(state, config, iteration)
     kept, reply = settle_final_reply(messages[before:], llm_response)
-    kept = _with_fallback(kept, reply, llm_response, iteration)
+    kept, reply = _with_fallback(kept, reply, llm_response, iteration)
     messages = [*messages[:before], *kept]
     for message in kept:
         if stream_cb and not is_stream_marker(message):  # #23204: the id marker is stored, never streamed

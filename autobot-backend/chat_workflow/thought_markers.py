@@ -51,7 +51,7 @@ delta stream relies on.
 from __future__ import annotations
 
 import re
-from typing import Dict, FrozenSet, List, Optional, Tuple
+from typing import Callable, Dict, FrozenSet, List, Optional, Tuple
 
 #: Segment types whose content is reasoning rather than answer.
 BLOCK_CONTENT_TYPES: FrozenSet[str] = frozenset({"thought", "planning"})
@@ -229,6 +229,48 @@ def drop_mark_lines_in_fences(text: str, mark: str) -> str:
             out.append(line)
         fence = scan_code_regions(line, fence)[1]
     return "".join(out)
+
+
+def replace_fenced_blocks(text: str, replacement: Callable[[str], Optional[str]]) -> str:
+    """*text* with each fenced block that *replacement* answers for swapped for its answer; ``None`` keeps it (#23174).
+
+    Fences are paired line by line by ``scan_code_regions``' rules, so one block's closer is never read as the next
+    block's opener. A fence the text never closes is a block too, running to the end. *replacement* gets the body.
+    """
+    out: List[str] = []
+    block: List[str] = []
+    fence: Optional[str] = None
+    for match in _LINE_RE.finditer(text):
+        line = match.group()
+        if fence is None:
+            fence = _fence_opener(line)
+            (block if fence else out).append(line)
+            continue
+        block.append(line)
+        if _closes_fence(line, fence):
+            out.append(_swapped_block(block, block[1:-1], replacement))
+            block, fence = [], None
+    if block:
+        out.append(_swapped_block(block, block[1:], replacement))
+    return "".join(out)
+
+
+def _swapped_block(block: List[str], body: List[str], replacement: Callable[[str], Optional[str]]) -> str:
+    """The lines of *block* as written, or what *replacement* gives for its *body*, ending as the block ended."""
+    new = replacement("".join(body))
+    if new is None:
+        return "".join(block)
+    return new + ("\n" if block[-1].endswith("\n") else "")
+
+
+def drop_bare_opener_after(text: str, mark: str) -> str:
+    """*text* without a last line that is a bare fence opener right after a call *mark* (#23174).
+
+    That is what ``<call>```` leaves: moving the call off the line made it an opener with nothing after it.
+    """
+    head, _, last = text.rstrip().rpartition("\n")
+    bare = head.endswith(mark) and _fence_opener(last) and scan_code_regions(head)[1] is None
+    return head if bare else text
 
 
 def find_last_tag_positions(content: str) -> Dict[str, int]:
