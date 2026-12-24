@@ -278,6 +278,28 @@ async def test_a_medium_risk_page_is_extracted_but_not_stored() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("title_blocked", "stored_title"), [(True, ""), (False, "Hello")])
+async def test_the_title_is_stored_only_when_the_firewall_passes_it(title_blocked: bool, stored_title: str) -> None:
+    from security.content_firewall import ContentSource, FirewallAction, FirewallVerdict
+
+    async def _inspect(content, **_kwargs):
+        action = FirewallAction.BLOCK if title_blocked and content == "Hello" else FirewallAction.PASS
+        return FirewallVerdict(
+            content=content,
+            action=action,
+            risk=MagicMock(),
+            source=ContentSource.WEB,
+            blocked=action == FirewallAction.BLOCK,
+        )
+
+    with patch("security.content_firewall.get_content_firewall", return_value=MagicMock(inspect=_inspect)):
+        response, mock_ingest = await _ingest_request(AsyncMock(return_value=_fetched("Product: Widget")))
+
+    assert response.schema_valid is True
+    mock_ingest.assert_awaited_once_with("https://example.com/final", "Product: Widget", stored_title)
+
+
+@pytest.mark.asyncio
 async def test_mcp_and_tool_outputs_carry_no_page_markdown() -> None:
     from api.knowledge_mcp import mcp_extract_structured_data
     from chat_workflow.tool_handler import ToolHandlerMixin
