@@ -92,7 +92,7 @@ def report_text(run_url: str, run_id: str, sha: str, jobs: Sequence[str], tests:
     return "\n".join(lines) + "\n"
 
 
-def issue_body(report: str) -> str:
+def nightly_issue_body(report: str) -> str:
     return (
         f"{TRACKS_MARKER.format(file=WORKFLOW_FILE)}\n{report}\n"
         "Stack builds will wait once dev-skills#349 lands. Close this once main's suite is green again.\n\n"
@@ -120,7 +120,7 @@ def sweep_tracker(run: Gh, repo: str) -> str:
     return str(min(own)) if own else ""
 
 
-def publish(run: Gh, repo: str, report: str) -> str:
+def publish_nightly_report(run: Gh, repo: str, report: str) -> str:
     """Comment on the open issue, or open it; returns what was done."""
     find = ["issue", "list", "--label", LABEL, "--state", "open", "--json", "number", "--jq", ".[0].number // empty"]
     number = run(find).strip()
@@ -133,7 +133,7 @@ def publish(run: Gh, repo: str, report: str) -> str:
         run(["issue", "comment", number, "--body", report])
         run(["issue", "edit", number, "--add-label", LABEL])
         return f"commented on the sweep's tracker #{number}"
-    create = ["issue", "create", "--title", TITLE, "--body", issue_body(report), "--milestone", MILESTONE_TITLE]
+    create = ["issue", "create", "--title", TITLE, "--body", nightly_issue_body(report), "--milestone", MILESTONE_TITLE]
     url = run([*create, "--label", f"{LABEL},bug,ci,{PHASE_LABEL}"]).strip()
     attach_to_parent(run, repo, url)
     return f"opened {url}"
@@ -143,7 +143,7 @@ def main() -> int:
     repo, run_id, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"]
     url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{run_id}"
     jobs, tests = failures(gh, repo, run_id)
-    sys.stdout.write(publish(gh, repo, report_text(url, run_id, sha, jobs, tests)) + "\n")
+    sys.stdout.write(publish_nightly_report(gh, repo, report_text(url, run_id, sha, jobs, tests)) + "\n")
     return 0
 
 

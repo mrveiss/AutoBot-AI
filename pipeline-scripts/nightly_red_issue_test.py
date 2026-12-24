@@ -43,7 +43,7 @@ def _publish(open_issue: str, listing: str = "") -> list:
             return "https://github.com/o/r/issues/77\n"
         return "9001\n" if args[-1] == ".id" else ""
 
-    report.publish(run, "o/r", "body\n")
+    report.publish_nightly_report(run, "o/r", "body\n")
     return calls
 
 
@@ -72,12 +72,12 @@ def test_the_sweeps_own_tracker_is_reused_and_labelled_instead_of_opening_a_seco
 
 
 def test_the_issue_names_its_parent_and_claims_no_block_that_does_not_exist_yet() -> None:
-    body = report.issue_body("r")
+    body = report.nightly_issue_body("r")
     assert "Parent: #19537" in body and "will wait once dev-skills#349 lands" in body
 
 
 def test_the_scheduled_failure_sweep_reads_the_issue_as_tracking_and_already_reported() -> None:
-    body = report.issue_body(report.report_text("u", "42", "abc", ["j"], []))
+    body = report.nightly_issue_body(report.report_text("u", "42", "abc", ["j"], []))
     assert tracked_workflow_files(body) == {"scheduled-nightly-suite.yml"}
     assert marker_events({"body": body}, []) == [("run", "42")]
 

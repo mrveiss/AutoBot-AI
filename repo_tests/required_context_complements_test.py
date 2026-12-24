@@ -292,7 +292,6 @@ def test_ci_is_dispatched_with_its_pins_and_keeps_merge_group():
         "stack_prs",
     ], "no pre-flight tier input (owner rule 2026-12-09)"
     assert "push" not in on, "CI runs only on the landing stack: no push trigger on ci.yml"
-    # #22843: the pins stay required, except `pr_number` (a stack run has no pull request number).
     assert {name: spec.get("required") is True for name, spec in inputs.items()} == {
         "base_sha": True,
         "head_sha": True,
