@@ -34,7 +34,8 @@ It cannot see, because it reads names and line order and not the flow of values:
   argument to ``apply_verdict``;
 * an early return on a copy or part taken from the argument, or on a name it got through ``for`` or ``with``;
 * a gate returning what an awaited call turned into the original (``t = await render(raw)``, ``return raw``), and a
-  method on a local name that shadows an import.
+  method on a local name that shadows an import;
+* outside a condition, a call inside a harmless one (``n = len(await llm.chat(t))``).
 
 It can fail a correct caller: any other read, such as logging the original, or a name that only chose what was
 inspected (``field`` in ``page.get(field)``, a helper object in ``self.renderer.render(doc)``); a gate returning an
