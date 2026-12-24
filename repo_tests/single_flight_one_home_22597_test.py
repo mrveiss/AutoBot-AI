@@ -174,7 +174,7 @@ class _Function:
 
     def _joins_own_slot(self) -> bool:
         """An ``if`` that tests the slot decides whether to spawn or to wait; without it no caller joins."""
-        read = self.read_from(self.into)
+        read = self.read_from(self.into) | self.into  # ``if key not in _INFLIGHT`` names the container itself
         return any(
             any(getattr(t, "id", None) in read or _slot_key(t, self.globals) in self.into for t in ast.walk(n.test))
             and any(isinstance(b, ast.Await) or _call_name(b) in _SPAWNERS for s in n.body for b in ast.walk(s))
@@ -303,6 +303,10 @@ _EARLY_RETURN = (
     "class C:\n    async def get(self):\n        if self._task is not None:\n            return await self._task\n"
     "        self._task = asyncio.create_task(build())\n        return await self._task\n"
 )
+_NOT_IN = (
+    "async def get(key):\n    if key not in _INFLIGHT:\n"
+    "        _INFLIGHT[key] = asyncio.create_task(build())\n    return await _INFLIGHT[key]\n"
+)
 _HANDED_BACK = (
     "def live():\n    global _p\n    if _p is None:\n        _p = fire_and_forget(run(), name='x')\n"
     "    return _p\nasync def get():\n    await asyncio.wait_for(asyncio.shield(live()), 5)\n"
@@ -310,7 +314,19 @@ _HANDED_BACK = (
 
 
 def test_the_detector_flags_each_planted_copy() -> None:
-    for source in (_DICT, _ATTRIBUTE, _SETATTR, _GLOBAL, _SPLIT, _WAIT, _WAIT_FOR, _BARE, _EARLY_RETURN, _HANDED_BACK):
+    for source in (
+        _DICT,
+        _ATTRIBUTE,
+        _SETATTR,
+        _GLOBAL,
+        _SPLIT,
+        _WAIT,
+        _WAIT_FOR,
+        _BARE,
+        _EARLY_RETURN,
+        _NOT_IN,
+        _HANDED_BACK,
+    ):
         assert copies_in(source) == ["get"], source
 
 
