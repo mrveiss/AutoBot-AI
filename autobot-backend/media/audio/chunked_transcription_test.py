@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import numpy as np
 import pytest
 
-from media.audio import pipeline, playback
+from media.audio import chunked_transcription, pipeline, playback
 from media.audio.chunked_transcription import holds_speech, plan_pieces, transcribe_in_pieces
 from media.audio.decode import sniff_suffix
 from media.audio.ffmpeg_service import FFmpegTimeoutError
@@ -165,11 +165,24 @@ async def test_an_overrunning_piece_stops_the_rest_and_keeps_its_audio(tmp_path)
 @pytest.mark.asyncio
 async def test_a_piece_abandoned_while_queued_never_reaches_the_model(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTOBOT_KB_AUDIO_LOCK_WAIT_SECONDS", "0.2")
-    heard = []
+    heard, endings, ended = [], [], threading.Event()
+    run_piece = chunked_transcription._run_piece
+
+    def watched(*args):
+        try:
+            return run_piece(*args)
+        except BaseException as exc:
+            endings.append(type(exc))
+            raise
+        finally:
+            ended.set()
+
+    monkeypatch.setattr(chunked_transcription, "_run_piece", watched)
     with pipeline._whisper_inference_lock:
         with pytest.raises(asyncio.TimeoutError):
             await _transcribe(_recording(tmp_path / "a.wav", [0.5] * 5), lambda inputs, **_k: heard.append(inputs))
-    await asyncio.sleep(0.2)
+    assert await asyncio.to_thread(ended.wait, 5)
+    assert endings == [chunked_transcription._Abandoned]
     assert heard == []
 
 
