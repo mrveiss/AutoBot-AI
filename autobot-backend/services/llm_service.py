@@ -571,6 +571,7 @@ class LLMService(LLMResponseCacheMixin):
         """Switch the active LLM provider at runtime, until this process restarts.
 
         Nothing is saved: the persisted choice is the one made in Settings (``resolve_active_llm``, #23728).
+        Requests do not read the switch yet, only the status routes do (#23730).
         Ported from ``LLMInterface.switch_provider`` (interface.py line 469).
 
         Args:

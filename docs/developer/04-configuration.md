@@ -246,7 +246,7 @@ config.get_redis_config()                # Get Redis config with defaults
 config.get_backend_config()              # Get backend config with defaults
 
 # Set configuration values
-config.set('ui.theme', 'dark')           # Set top-level value
+config.set_nested('ui.theme', 'dark')    # Set a nested value; set() takes a top-level key
 config.set_nested('llm_config.ollama.host', 'http://new-host:11434')
 
 # Save and reload

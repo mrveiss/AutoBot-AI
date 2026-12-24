@@ -64,9 +64,9 @@ def test_a_generated_jwt_secret_is_not_written_by_a_later_save(tmp_path, monkeyp
 
 def test_a_runtime_provider_switch_is_not_written_by_a_later_save(tmp_path, monkeypatch):
     manager = _manager(tmp_path, {"ui": {"theme": "a"}})
-    monkeypatch.setattr("config.manager.get_config_manager", lambda: manager)
     registry = SimpleNamespace(list_providers=lambda: [{"name": "ollama"}, {"name": "openai"}])
     service = load_real_llm_service().LLMService(registry=registry)
+    monkeypatch.setattr("config.manager.get_config_manager", lambda: manager)  # after the load, so nothing keeps it
 
     result = asyncio.run(service.switch_provider("openai", model="some-model"))
     manager.set_nested("ui.theme", "b")
