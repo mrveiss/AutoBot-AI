@@ -135,6 +135,9 @@ async def _save_pass_run() -> None:
             await drain_pending()
             if not _rerun:
                 return
+    except asyncio.CancelledError:
+        logger.warning("the drain of pending backend copy deletes was cancelled; the worker takes the rest")
+        raise
     finally:
         if _passes.current(None) is asyncio.current_task():  # a replacement installed meanwhile is not ours
             _passes.forget(None)

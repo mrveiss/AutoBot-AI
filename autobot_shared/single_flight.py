@@ -12,7 +12,7 @@ is the caller's job.
   cancels its task. Not ``asyncio.shield``: from Python 3.14 it logs a task's failure as "exception in shielded
   future" once any shielded caller was cancelled, whoever else receives it.
 * Every waiter gets the task's result or exception. The exception is always retrieved; when nobody is waiting
-  any more, its type name (never its text) is logged, so the failure is not silent.
+  any more, its type name (never its text) is logged.
 * Every unfinished task is strongly held, also after :meth:`SingleFlight.forget`, so it cannot be collected
   mid-run.
 * :meth:`SingleFlight.forget` makes later callers start fresh (after a write); current waiters are not touched.

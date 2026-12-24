@@ -13,8 +13,9 @@ function in one is reported when it does any of these:
 
 * calls ``shield`` on a slot, on a local it put into or read out of one, or on a call to a plain (not async)
   function of the module that returns such a task;
-* itself puts a spawned task in a slot and then waits on that slot's task: a bare ``await``, ``asyncio.wait``
-  or ``asyncio.wait_for``. A task it also ``.cancel()``s is left out (cancel, await, respawn).
+* itself puts a spawned task in a slot, lets later callers join it (an ``if`` that tests the slot decides whether
+  to spawn or to wait), and waits on that slot's task: a bare ``await``, ``asyncio.wait`` or ``asyncio.wait_for``.
+  A task it also ``.cancel()``s is left out (cancel, await, respawn).
 
 A task that only one caller awaits and a background task nobody waits on are not reported.
 
@@ -171,8 +172,18 @@ class _Function:
                     first = node.args[0]
                     yield from first.elts if isinstance(first, (ast.Set, ast.List, ast.Tuple)) else [first]
 
+    def _joins_own_slot(self) -> bool:
+        """An ``if`` that tests the slot decides whether to spawn or to wait; without it no caller joins."""
+        read = self.read_from(self.into)
+        return any(
+            any(getattr(t, "id", None) in read or _slot_key(t, self.globals) in self.into for t in ast.walk(n.test))
+            and any(isinstance(b, ast.Await) or _call_name(b) in _SPAWNERS for s in n.body for b in ast.walk(s))
+            for n in self.nodes
+            if isinstance(n, ast.If)
+        )
+
     def waits_on_own_slot(self) -> bool:
-        if not self.into:
+        if not self.into or not self._joins_own_slot():
             return False
         held = (self.spawned & self.stored) | self.read_from(self.into)
         cancelled = {ast.unparse(n.func.value) for n in self.nodes if _call_name(n) == "cancel" and not n.args}
@@ -288,6 +299,10 @@ _BARE = (
     "async def get(key):\n    task = _PENDING.get(key)\n    if task is None:\n"
     "        task = _PENDING[key] = asyncio.create_task(build())\n    return await task\n"
 )
+_EARLY_RETURN = (
+    "class C:\n    async def get(self):\n        if self._task is not None:\n            return await self._task\n"
+    "        self._task = asyncio.create_task(build())\n        return await self._task\n"
+)
 _HANDED_BACK = (
     "def live():\n    global _p\n    if _p is None:\n        _p = fire_and_forget(run(), name='x')\n"
     "    return _p\nasync def get():\n    await asyncio.wait_for(asyncio.shield(live()), 5)\n"
@@ -295,7 +310,7 @@ _HANDED_BACK = (
 
 
 def test_the_detector_flags_each_planted_copy() -> None:
-    for source in (_DICT, _ATTRIBUTE, _SETATTR, _GLOBAL, _SPLIT, _WAIT, _WAIT_FOR, _BARE, _HANDED_BACK):
+    for source in (_DICT, _ATTRIBUTE, _SETATTR, _GLOBAL, _SPLIT, _WAIT, _WAIT_FOR, _BARE, _EARLY_RETURN, _HANDED_BACK):
         assert copies_in(source) == ["get"], source
 
 
@@ -317,6 +332,9 @@ def test_the_detector_leaves_ordinary_tasks_alone() -> None:
         # Shutdown waits for a task another function started.
         "class C:\n    def start(self):\n        self._t = asyncio.create_task(run())\n"
         "    async def stop(self):\n        await self._t\n",
+        # One caller under a lock; the slot only shows what runs, so it can be cancelled from outside.
+        "async def f(s):\n    task = asyncio.ensure_future(run())\n    s.running = task\n    try:\n"
+        "        return await task\n    finally:\n        if s.running is task:\n            s.running = None\n",
         # Short-lived local tasks of one call.
         "async def f(self):\n    self._bg = asyncio.create_task(tick())\n    one = asyncio.create_task(a())\n"
         "    await asyncio.wait({one})\n",
