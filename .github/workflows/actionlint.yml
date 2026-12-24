@@ -205,6 +205,11 @@ jobs:
       - name: Every smoke wget is bounded
         run: python3 -m pytest repo_tests/ci_smoke_http_timeout_23391_test.py -q
 
+      # #23391: every smoke docker exec/run/wait/cp, curl and wait loop is bounded; the guard reads every workflow and
+      # lib.sh, so it runs here (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      - name: Every smoke command and wait loop is bounded
+        run: python3 -m pytest repo_tests/ci_smoke_exec_timeout_23391_test.py -q
+
       # #23424: every workflow job that commits as a bot installs pre-commit first; the guard reads every workflow,
       # so it runs here (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
       - name: Every bot-commit job installs pre-commit
