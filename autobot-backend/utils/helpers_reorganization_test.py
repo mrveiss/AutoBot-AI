@@ -24,37 +24,36 @@ from autobot_shared.ssot_config import config
 
 
 class TestReorganizeRedisHelpers:
-    """Tests for the _decode_key helper (Issue #11954).
+    """Tests for the decode_redis_value helper (Issue #11954).
 
     ``analysis/reorganize_redis_databases.py`` (the original source of these
     helpers) was a one-time Redis-DB-reorganization migration script deleted
     in #6716/#6717 ("delete stale audit artifacts", verified zero live
     imports). ``_determine_target_db``/``DB_INDEX_TO_NAME`` were specific to
     that one-time migration and have no live equivalent, so their tests were
-    removed rather than pointed at dead code. ``_decode_key`` is a generic
-    bytes-decode helper with a live, functionally-identical twin in
-    ``api/knowledge_maintenance.py`` — repointed there.
+    removed rather than pointed at dead code. ``decode_redis_value`` is a generic
+    bytes-decode helper, now the canonical ``autobot_shared.redis_utils`` one (#22825).
     """
 
     def test_decode_key_bytes(self):
-        """Test _decode_key with bytes input."""
-        from api.knowledge_maintenance import _decode_key
+        """Test decode_redis_value with bytes input."""
+        from autobot_shared.redis_utils import decode_redis_value
 
-        result = _decode_key(b"test_key")
+        result = decode_redis_value(b"test_key")
         assert result == "test_key"
 
     def test_decode_key_string(self):
-        """Test _decode_key with string input."""
-        from api.knowledge_maintenance import _decode_key
+        """Test decode_redis_value with string input."""
+        from autobot_shared.redis_utils import decode_redis_value
 
-        result = _decode_key("already_string")
+        result = decode_redis_value("already_string")
         assert result == "already_string"
 
     def test_decode_key_unicode(self):
-        """Test _decode_key with unicode bytes."""
-        from api.knowledge_maintenance import _decode_key
+        """Test decode_redis_value with unicode bytes."""
+        from autobot_shared.redis_utils import decode_redis_value
 
-        result = _decode_key("unicode_тест".encode("utf-8"))
+        result = decode_redis_value("unicode_тест".encode("utf-8"))
         assert result == "unicode_тест"
 
 

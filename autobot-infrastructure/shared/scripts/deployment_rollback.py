@@ -60,9 +60,7 @@ from backup_manager import BackupManager  # noqa: E402 - must follow the sys.pat
 # `autobot_shared` lives at the repository root, which is not on the path when
 # this script is run standalone. The scrub it provides is what keeps an
 # inherited GIT_DIR from redirecting the git calls below (#15783).
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
 from autobot_shared.paths import scrubbed_git_env  # noqa: E402 - follows the sys.path setup above
 from autobot_shared.script_output import print_step  # noqa: E402 - follows the sys.path setup

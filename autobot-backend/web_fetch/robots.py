@@ -18,6 +18,7 @@ import urllib.robotparser
 from urllib.parse import urlparse
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -113,7 +114,7 @@ class RobotsCache:
             raw = await self._redis.get(key)
             if raw is None:
                 return None
-            return raw.decode("utf-8") if isinstance(raw, bytes) else raw
+            return decode_redis_value(raw)
         except Exception as exc:
             logger.warning("robots cache load failed for %s: %s", domain, exc)
             return None

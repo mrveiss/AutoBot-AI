@@ -22,6 +22,7 @@ from redis.exceptions import WatchError
 from api._connector_keys import _REDIS_KEY_PREFIX, is_config_key
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.secret_redaction import MatchPolicy, is_credential_field
 from autobot_shared.security.constant_time import secure_compare
 from knowledge.connectors.credential_store import get_credential_store
@@ -105,7 +106,7 @@ def _read_records() -> list[tuple[str, dict[str, Any]]]:
     redis = get_redis_client(database=_DATABASE)
     records = []
     for key in redis.scan_iter(match="%s*" % _REDIS_KEY_PREFIX):
-        key_str = key.decode("utf-8") if isinstance(key, bytes) else key
+        key_str = decode_redis_value(key)
         raw = redis.get(key_str) if is_config_key(key_str) else None
         record = _parse(raw)
         if record is not None:

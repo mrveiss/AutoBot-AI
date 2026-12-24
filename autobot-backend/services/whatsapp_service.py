@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from autobot_shared.field_encryption import open_tagged, seal_tagged, storage_context
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from integrations.base import IntegrationConfig
 from integrations.whatsapp_integration import WhatsAppIntegration
 
@@ -48,7 +49,7 @@ def _decode(key: str, raw: Any) -> Optional[str]:
     """Decode a Redis value; an ``enc:`` value is decrypted or raises ``FieldDecryptionError``."""
     if raw is None:
         return None
-    value = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+    value = decode_redis_value(raw)
     return open_tagged(value, context=_context(key))
 
 

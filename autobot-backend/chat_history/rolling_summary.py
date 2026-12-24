@@ -85,7 +85,7 @@ from autobot_shared.ssot_constants import CategoryDefaults
 from autobot_shared.store_authority import system_of_record
 from chat_history.context_overflow import ConversationSummarizer
 from chat_history.conversation_tombstone import get_chat_async_redis, tombstone_key
-from chat_history.summarization_prompt import SUMMARIZER_TIMEOUT_SECONDS
+from chat_history.summarization_prompt import summarizer_deadline_seconds
 from chat_history.turn_projection import load_session_messages, project_indexed_pairs
 
 logger = get_logger(__name__)
@@ -109,9 +109,9 @@ ROLLING_SUMMARY_TTL_SECONDS = max(
 # After a failed summarisation, do not retry for this long.
 ROLLING_SUMMARY_FAILURE_BACKOFF_SECONDS = env_int("AUTOBOT_ROLLING_SUMMARY_FAILURE_BACKOFF_SECONDS", 300)
 
-# The lock lifetime = one summariser call's timeout + this margin; renewed before EVERY gateway call.
+# The lock lifetime = one summariser call's deadline + this margin; renewed before EVERY gateway call.
 ROLLING_SUMMARY_LOCK_MARGIN_SECONDS = env_int("AUTOBOT_ROLLING_SUMMARY_LOCK_MARGIN_SECONDS", 30)
-_LOCK_TTL_SECONDS = int(SUMMARIZER_TIMEOUT_SECONDS) + ROLLING_SUMMARY_LOCK_MARGIN_SECONDS
+_LOCK_TTL_SECONDS = int(summarizer_deadline_seconds()) + ROLLING_SUMMARY_LOCK_MARGIN_SECONDS
 
 # Turns folded per chunk, and the most chunks one refresh folds (the cost ceiling).
 ROLLING_SUMMARY_CHUNK_TURNS = max(1, env_int("AUTOBOT_ROLLING_SUMMARY_CHUNK_TURNS", 10))
@@ -366,7 +366,12 @@ async def _fold(
     turns = [pair for _, pair in chunk]
     folded = entry.folded + len(turns)
     text = await summarizer.summarize_messages(
-        _as_messages(turns), model, prior_summary=entry.text, turns_summarized=folded, on_call=lock.renew
+        _as_messages(turns),
+        model,
+        prior_summary=entry.text,
+        turns_summarized=folded,
+        on_call=lock.renew,
+        background=True,
     )
     last_start, last = chunk[-1]
     return replace(
@@ -410,6 +415,7 @@ async def _refresh_locked(lock: _RefreshLock, session_id: str, model: str, summa
         return
     if stored is not None and _usable(stored, now) and len(messages) == stored.messages_seen:
         return  # nothing new in the session: no projection, no hashing
+    started = time.monotonic()
     base, new = _plan(stored, messages, now)
     if not new:
         return  # up to date, or nothing durable to fold yet
@@ -419,7 +425,8 @@ async def _refresh_locked(lock: _RefreshLock, session_id: str, model: str, summa
         logger.warning("Rolling summary lock for %s expired mid-fold; abandoning this refresh", session_id)
     except Exception as exc:  # noqa: BLE001 -- a summary failure must never break a turn
         logger.warning("Rolling summary failed; older turns stay out of the prompt: %s", exc, exc_info=True)
-        await lock.store(replace(await _latest(lock, stored), failed_at=now))
+        failed_at = now + (time.monotonic() - started)  # the backoff starts at the failure, not before the call
+        await lock.store(replace(await _latest(lock, stored), failed_at=failed_at))
 
 
 async def _latest(lock: _RefreshLock, stored: Optional[SummaryEntry]) -> SummaryEntry:

@@ -278,6 +278,93 @@ async def test_hydrate_this_process_is_safe_inside_a_running_loop(monkeypatch) -
     assert pkv._vault_state == pkv.VAULT_UNREACHABLE
 
 
+@pytest.mark.asyncio
+async def test_a_retry_on_the_event_loop_refuses_at_once_and_recovers_off_the_loop(monkeypatch) -> None:
+    """A request path must not wait out HYDRATION_TIMEOUT_S for an unreachable vault."""
+    import threading
+
+    release = threading.Event()
+
+    def _slow_run(vault):
+        release.wait(5)
+        vault._vault_state = vault.VAULT_REACHABLE
+        return []
+
+    monkeypatch.setattr(init, "hydrate_this_process", _REAL_HYDRATE)
+    monkeypatch.setattr(init, "_run_bounded", _slow_run)
+    monkeypatch.setattr(init, "_retry_thread", None)
+    monkeypatch.setattr(pkv, "_vault_state", pkv.VAULT_UNREACHABLE)
+    with pytest.raises(pkv.VaultKeyUnavailableError, match="could not be reached"):
+        pkv.resolve_provider_key(_NAME, _ENV_VALUE)
+    assert pkv._vault_state == pkv.VAULT_UNREACHABLE  # returned while the retry is still running
+    release.set()
+    init._retry_thread.join(5)
+    assert pkv.resolve_provider_key(_NAME, _ENV_VALUE) == _ENV_VALUE  # reachable, no row: env fallback
+
+
+@pytest.mark.asyncio
+async def test_a_first_registration_on_the_loop_returns_while_the_hydration_is_held_open(monkeypatch) -> None:
+    """Registries are built lazily on request paths too, so registration must not stall the loop (#23464)."""
+    import threading
+
+    release = threading.Event()
+
+    def _held_run(vault):
+        release.wait(5)
+        vault._vault_state = vault.VAULT_REACHABLE
+        return []
+
+    monkeypatch.setattr(init, "hydrate_this_process", _REAL_HYDRATE)
+    monkeypatch.setattr(init, "_run_bounded", _held_run)
+    monkeypatch.setattr(init, "_retry_thread", None)
+    monkeypatch.setattr(pkv, "_vault_state", pkv.VAULT_UNREACHABLE)
+    registered = []
+    for _ in range(2):  # the second one finds the retry already in flight
+        with pkv.registration_refusal("Groq provider"):
+            registered.append(pkv.resolve_provider_key(_NAME, _ENV_VALUE))
+        assert init._retry_thread.is_alive()  # returned while the hydration is still held open
+    assert registered == []
+    release.set()
+    init._retry_thread.join(5)
+
+
+def test_a_registration_off_the_loop_waits_for_a_due_retry_and_recovers(monkeypatch) -> None:
+    """Off the loop a recovered vault is read before the entry is registered (#23464)."""
+
+    def _recovered(vault):
+        vault._hydrated_keys[_NAME] = "vault-value"  # pragma: allowlist secret
+        vault._vault_state = vault.VAULT_REACHABLE
+        return [_NAME]
+
+    monkeypatch.setattr(init, "hydrate_this_process", _REAL_HYDRATE)
+    monkeypatch.setattr(init, "_run_bounded", _recovered)
+    monkeypatch.setattr(pkv, "_vault_state", pkv.VAULT_UNREACHABLE)
+    registered = []
+    with pkv.registration_refusal("Groq provider"):
+        registered.append(pkv.resolve_provider_key(_NAME, _ENV_VALUE))
+    assert registered == ["vault-value"]
+
+
+def test_a_retry_publishing_between_the_reads_never_serves_env(monkeypatch) -> None:
+    """The background retry can publish right after the cache miss; that miss must not reach env."""
+    reads = []
+
+    class _PublishesAfterTheSecondMiss(dict):
+        def get(self, key, default=None):
+            value = super().get(key, default)
+            reads.append(key)
+            if len(reads) == 2:
+                self[key] = "vault-value"  # pragma: allowlist secret
+                pkv._vault_state = pkv.VAULT_REACHABLE
+            return value
+
+    monkeypatch.setattr(pkv, "_hydrated_keys", _PublishesAfterTheSecondMiss())
+    monkeypatch.setattr(pkv, "_vault_state", pkv.VAULT_UNREACHABLE)
+    with pytest.raises(pkv.VaultKeyUnavailableError, match="could not be reached"):
+        pkv.resolve_provider_key(_NAME, _ENV_VALUE)
+    assert pkv.resolve_provider_key(_NAME, _ENV_VALUE) == "vault-value"
+
+
 def test_the_celery_worker_hydrates_on_process_init() -> None:
     """``celery_app`` is stubbed under test (conftest, #7766), so the hook is checked in the source."""
     import ast

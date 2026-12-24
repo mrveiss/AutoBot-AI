@@ -840,7 +840,9 @@
       "vncCompanionName": "{name} (אישורי VNC)",
       "vncCompanionDescription": "אישורי VNC עבור {host}",
       "vncCompanionNoHostId": "המארח נשמר אך המזהה שלו לא הוחזר, ולכן אישורי ה-VNC לא נשמרו.",
-      "vncRetry": "המארח נשמר, אך סיסמת ה-VNC שלו לא. שמור שוב כדי לנסות שוב; המארח לא ייווצר פעמיים."
+      "vncRetry": "המארח נשמר, אך סיסמת ה-VNC שלו לא. שמור שוב כדי לנסות שוב; המארח לא ייווצר פעמיים.",
+      "passwordPlaceholder": "הזן סיסמה",
+      "secretValuePlaceholder": "הזן ערך סודי"
     }
   },
   "views": {
