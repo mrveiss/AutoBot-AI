@@ -28,13 +28,7 @@ _ROOT = repo_root()
 _ROOTS = ("autobot-backend",)
 _TEST_PATH = re.compile(r"(^|/)(tests?|testing|fixtures)/|_test\.py$|(^|/)(test_[^/]*|conftest)\.py$")
 
-_DECISION = "repairing it would activate a setting that has had no effect; needs an owner decision (#23767)"
 PENDING: dict[str, tuple[int, str]] = {
-    "autobot-backend/auth_middleware.py": (1, _DECISION),
-    "autobot-backend/desktop_streaming_manager.py": (1, _DECISION),
-    "autobot-backend/knowledge/base.py": (6, _DECISION),
-    "autobot-backend/services/kb_wipe_chroma.py": (2, _DECISION),
-    "autobot-backend/services/secrets_service.py": (1, _DECISION),
     "autobot-backend/api/llm.py": (1, "an open PR edits this file (#23769)"),
     "autobot-backend/api/llm_optimization.py": (3, "an open PR edits this file (#23769)"),
 }

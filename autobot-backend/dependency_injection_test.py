@@ -102,11 +102,11 @@ class TestDependencyInjection:
         kb = KnowledgeBase(config_manager=mock_config)
 
         # Verify config is properly injected and used. KnowledgeBase reads its
-        # Redis/ChromaDB settings through ConfigManager.get(); the embedding
+        # Redis/ChromaDB settings through ConfigManager.get_nested(); the embedding
         # model it once resolved via get_llm_config() now comes from ssot_config
         # inside the async _configure_llama_index step, not from construction.
         assert kb.config_manager is mock_config
-        mock_config.get.assert_called()
+        mock_config.get_nested.assert_called()
 
     def test_knowledge_base_backward_compatibility(self):
         """Test that KnowledgeBase still works without injected config"""
@@ -209,10 +209,10 @@ class TestDependencyInjection:
         assert diagnostics.config_manager is mock_config
 
         # Verify config methods are called on the injected instance. Both
-        # Orchestrator and KnowledgeBase read their settings through get();
+        # Orchestrator and KnowledgeBase read their settings through get_nested();
         # neither reaches for the module-level ConfigManager any more.
         assert mock_config.get_llm_config.called
-        assert mock_config.get.called
+        assert mock_config.get_nested.called
 
 
 if __name__ == "__main__":

@@ -292,7 +292,7 @@ class TestConfigManager:
         assert security["enable_sandboxing"] is True
         assert isinstance(security["blocked_commands"], list)
         assert "rm -rf" in security["blocked_commands"]
-        assert security["secrets_key"] is None
+        assert "secrets_key" not in security  # AUTOBOT_SECRETS_KEY or the key file, never this config (#23767)
 
     def test_global_instance_functions(self):
         """Test global convenience functions.

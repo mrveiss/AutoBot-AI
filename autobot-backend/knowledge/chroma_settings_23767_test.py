@@ -1,0 +1,109 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The ``memory.chromadb`` settings take effect, and a new path never hides existing vectors (#23767)."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from knowledge import chroma_settings
+from services import kb_wipe_chroma
+
+
+def _manager(**values):
+    return SimpleNamespace(get_nested=lambda path, default=None: values.get(path.rsplit(".", 1)[-1], default))
+
+
+@pytest.fixture
+def default_store(tmp_path, monkeypatch):
+    """A default store under a temporary working directory; the returned dict is its ``{collection: vectors}``."""
+    monkeypatch.chdir(tmp_path)
+    store = tmp_path / chroma_settings.DEFAULT_PATH
+    store.mkdir(parents=True)
+    (store / "chroma.sqlite3").touch()
+    monkeypatch.setattr("utils.chromadb_client._CHROMADB_HOST", "")
+    vectors: dict[str, int] = {}
+
+    async def get(name):
+        return SimpleNamespace(count=AsyncMock(return_value=vectors[name])) if name in vectors else None
+
+    opened = AsyncMock(return_value=SimpleNamespace(get_collection_or_none=get))
+    monkeypatch.setattr("knowledge.backends.get_async_default_client", opened)
+    return SimpleNamespace(vectors=vectors, opened=opened, path=store)
+
+
+def test_configured_values_are_used_and_numbers_are_numbers():
+    manager = _manager(path="/srv/kb", collection_name="mine", space="l2", construction_ef="200", search_ef=50, M="16")
+    assert chroma_settings.configured_path(manager) == "/srv/kb"
+    assert chroma_settings.configured_collection(manager) == "mine"
+    assert chroma_settings.hnsw_settings(manager) == ("l2", 200, 50, 16)
+
+
+@pytest.mark.parametrize("manager", [_manager(), _manager(path="", collection_name=None, M=None)])
+def test_unset_or_blank_means_the_defaults(manager):
+    assert chroma_settings.configured_path(manager) == "data/chromadb"
+    assert chroma_settings.configured_collection(manager) == "autobot_memory"
+    assert chroma_settings.hnsw_settings(manager) == ("cosine", 300, 100, 32)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held", ["autobot_memory", "mine", "space_b"])
+async def test_a_new_path_is_refused_while_the_default_store_holds_vectors(default_store, held):
+    default_store.vectors[held] = 7
+    with pytest.raises(chroma_settings.DefaultStoreHoldsData, match=rf"{held} \(7 vectors\)"):
+        await chroma_settings.refuse_if_default_store_holds_data("elsewhere", ["space_b", "mine"])
+
+
+@pytest.mark.asyncio
+async def test_a_new_path_is_accepted_when_only_other_features_use_the_default_store(default_store):
+    default_store.vectors.update({"autobot_memory": 0, "autobot_docs": 40})
+    await chroma_settings.refuse_if_default_store_holds_data("elsewhere", ["autobot_memory"])
+
+
+@pytest.mark.asyncio
+async def test_the_default_path_in_any_spelling_is_never_refused(default_store):
+    default_store.vectors["autobot_memory"] = 7
+    for path in ("data/chromadb", "./data/chromadb", str(default_store.path)):
+        await chroma_settings.refuse_if_default_store_holds_data(path, [])
+    default_store.opened.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_missing_default_store_is_not_created(default_store):
+    (default_store.path / "chroma.sqlite3").unlink()
+    await chroma_settings.refuse_if_default_store_holds_data("elsewhere", [])
+    default_store.opened.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_chromadb_server_ignores_the_path(default_store, monkeypatch):
+    monkeypatch.setattr("utils.chromadb_client._CHROMADB_HOST", "chroma.example")
+    default_store.vectors["autobot_memory"] = 7
+    await chroma_settings.refuse_if_default_store_holds_data("elsewhere", [])
+    default_store.opened.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_default_store_is_refused(default_store):
+    default_store.opened.side_effect = ConnectionError("unreadable")
+    with pytest.raises(ConnectionError):
+        await chroma_settings.refuse_if_default_store_holds_data("elsewhere", [])
+
+
+@pytest.mark.asyncio
+async def test_the_wipe_opens_the_configured_store_and_refuses_where_the_knowledge_base_does(
+    default_store, monkeypatch
+):
+    monkeypatch.setattr("config.manager.get_config_manager", lambda: _manager(path="elsewhere", collection_name="mine"))
+    monkeypatch.setattr(kb_wipe_chroma, "read_embedding_space_strict", lambda: None)
+    assert kb_wipe_chroma.kb_collection_names() == ["mine"]
+
+    await kb_wipe_chroma.default_chroma_client()
+    assert default_store.opened.await_args.kwargs == {"db_path": "elsewhere"}
+
+    default_store.vectors["autobot_memory"] = 7
+    with pytest.raises(chroma_settings.DefaultStoreHoldsData):
+        await kb_wipe_chroma.default_chroma_client()

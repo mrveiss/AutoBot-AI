@@ -39,8 +39,9 @@ def kb_collection_names() -> list[str]:
     active collection from the plan, and the validation at execution reads the same way.
     """
     from config.manager import get_config_manager
+    from knowledge.chroma_settings import configured_collection
 
-    names = [get_config_manager().get("memory.chromadb.collection_name", "autobot_memory")]
+    names = [configured_collection(get_config_manager())]
     space = read_embedding_space_strict()
     if space is not None and space.collection:
         names.append(space.collection)
@@ -61,12 +62,17 @@ def frozen_collections(plan_collections: list[dict], allowed: list[str]) -> list
 
 
 async def default_chroma_client():
-    """The same async client the KB uses, at the KB's configured persist path."""
+    """The same async client the KB uses, at the KB's configured persist path.
+
+    Refused where the KB itself refuses to start (#23767): a wipe there would report an empty KB as wiped.
+    """
     from config.manager import get_config_manager
     from knowledge.backends import get_async_default_client
+    from knowledge.chroma_settings import configured_path, refuse_if_default_store_holds_data
 
-    path = get_config_manager().get("memory.chromadb.path", "data/chromadb")
-    return await get_async_default_client(db_path=str(path))
+    path = configured_path(get_config_manager())
+    await refuse_if_default_store_holds_data(path, kb_collection_names())
+    return await get_async_default_client(db_path=path)
 
 
 async def plan_chroma(names: list[str], client_factory: ChromaFactory | None = None) -> list[dict]:
