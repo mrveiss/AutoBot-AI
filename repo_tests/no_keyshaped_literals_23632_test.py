@@ -106,6 +106,11 @@ def test_a_short_github_token_is_still_a_finding() -> None:
     assert findings(fake.github_token(19)) == []
 
 
+def test_the_aws_example_key_is_a_finding_and_its_prefix_alone_is_not() -> None:
+    assert findings("wJalr" + "XUtnFEMI") == []
+    assert findings(fake.aws_secret_access_key()) == [(1, "aws-example-secret-key")]
+
+
 def test_every_shape_has_a_positive_control() -> None:
     assert set(_positive_controls()) == set(SHAPES)
 

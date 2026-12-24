@@ -34,7 +34,7 @@ SHAPES: dict[str, re.Pattern[str]] = {
             r"(?i:aws_?secret_?(?:access_?)?key)[\"']?\s*[:=]\s*[\"']?" r"[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])"
         ),
         # Bounded: an open-ended prefix before a literal suffix backtracks quadratically on a long line.
-        "aws-example-secret-key": "wJalr" + "XUtnFEMI|[A-Za-z0-9/+]{20,64}EXAMPLE" + "KEY",
+        "aws-example-secret-key": "[A-Za-z0-9/+]{20,64}EXAMPLE" + "KEY",
         "sk-api-key": r"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}",
         "stripe-key": r"(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}",
         "github-token": r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,}",
