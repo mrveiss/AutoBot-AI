@@ -13,12 +13,12 @@ this fix found update_fact reaches persist/Redis/ChromaDB through a
 completely separate path that never touched redaction at all.
 """
 
-from autobot_shared.fake_credentials import openai_api_key
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 import knowledge.facts as facts_module
+from autobot_shared.fake_credentials import openai_api_key
 from testkit.fake_async_session import FakeAsyncSession
 from tests.helpers.fake_kb import FactsFakeKB
 

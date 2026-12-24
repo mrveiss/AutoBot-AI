@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Elevation session tokens must never reach logs (#19082)."""
 
-from autobot_shared.fake_credentials import openai_api_key
 import logging
 from unittest.mock import AsyncMock, patch
 
@@ -10,6 +9,7 @@ import pytest
 
 from api import elevation
 from api.schemas_workflows import ElevationAuthorization
+from autobot_shared.fake_credentials import openai_api_key
 
 
 def _logged_text(mock_logger) -> str:

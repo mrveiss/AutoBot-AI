@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """redact_nested: the recursive mapping redactor for API response bodies (#18193)."""
 
-from autobot_shared.fake_credentials import openai_api_key
 import datetime
 import decimal
 import uuid
@@ -10,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER as MASK
 from autobot_shared.secret_redaction import MatchPolicy, redact_nested, redact_url_credentials, redact_url_userinfo
 

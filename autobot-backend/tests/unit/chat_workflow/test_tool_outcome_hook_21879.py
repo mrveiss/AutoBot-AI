@@ -6,12 +6,12 @@
 
 from __future__ import annotations
 
-from autobot_shared.fake_credentials import openai_api_key
 import asyncio
 import logging
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from chat_workflow import llm_handler
 from middleware.base import HookContext
 from middleware.builtin.logging_extension import LoggingExtension

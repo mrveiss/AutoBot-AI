@@ -12,11 +12,11 @@ copy for the vector_store.upsert -- a backup taken before this fix, or from
 any path that never redacted, carried that raw copy straight into ChromaDB.
 """
 
-from autobot_shared.fake_credentials import openai_api_key
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from knowledge.bulk import BulkOperationsMixin
 from knowledge.facts import FactsMixin
 

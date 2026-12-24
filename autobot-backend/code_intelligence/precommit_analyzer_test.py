@@ -16,11 +16,11 @@ Part of Issue #223 - Git Pre-commit Hook Analyzer
 Parent Epic: #217 - Advanced Code Intelligence
 """
 
-from autobot_shared.fake_credentials import aws_access_key_id, openai_api_key, pem_private_key
 import textwrap
 
 import pytest
 
+from autobot_shared.fake_credentials import aws_access_key_id, openai_api_key, pem_private_key
 from code_intelligence.precommit_analyzer import (
     CheckCategory,
     CheckSeverity,

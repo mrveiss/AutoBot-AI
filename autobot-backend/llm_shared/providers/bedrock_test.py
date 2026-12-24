@@ -21,12 +21,12 @@ dotted path -- patching the wrong one would silently no-op.
 
 from __future__ import annotations
 
-from autobot_shared.fake_credentials import aws_access_key_id
 import sys
 from unittest.mock import MagicMock
 
 import pytest
 
+from autobot_shared.fake_credentials import aws_access_key_id
 from llm_shared.providers.bedrock import BedrockProvider
 from llm_shared.providers.bedrock_credentials import (
     _AWS_REGION_PATTERN,

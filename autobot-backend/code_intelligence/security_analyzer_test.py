@@ -16,12 +16,12 @@ Tests the detection of security vulnerabilities including:
 Part of Issue #219 - Security Pattern Analyzer
 """
 
-from autobot_shared.fake_credentials import openai_api_key
 import tempfile
 import textwrap
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from code_intelligence.security_analyzer import (
     SecurityAnalyzer,
     SecuritySeverity,

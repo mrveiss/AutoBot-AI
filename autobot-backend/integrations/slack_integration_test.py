@@ -12,12 +12,12 @@ Verifies that all Slack API operations properly handle:
 - Redis storage errors
 """
 
-from autobot_shared.fake_credentials import slack_bot_token
 import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from autobot_shared.fake_credentials import slack_bot_token
 from integrations.base import IntegrationConfig
 from integrations.slack_integration import (
     SlackChannelMapping,

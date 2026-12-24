@@ -6,11 +6,11 @@
 Unit tests for Google Drive Knowledge Connector (Issue #9003)
 """
 
-from autobot_shared.fake_credentials import openai_api_key
 from unittest.mock import patch
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.gdrive import GoogleDriveConnector
 from knowledge.connectors.models import ConnectorConfig

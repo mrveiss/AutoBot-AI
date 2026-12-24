@@ -8,12 +8,12 @@ Integration tests for PipelineRunner with mock tasks.
 Issue #1075: Test coverage for knowledge pipeline runner.
 """
 
-from autobot_shared.fake_credentials import openai_api_key
 from typing import Any
 from uuid import uuid4
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from autobot_shared.logging_manager import get_logger
 from knowledge.ingest_sanitize import INJECTION_ROUTE, INJECTION_RULES_HIT, INJECTION_SANITIZED
 from knowledge.pipeline.base import (

@@ -4,12 +4,12 @@
 # Author: mrveiss
 """A verifier-flagged call is shown on its card, a yes on that card runs it once, and no path is silent (#21843)."""
 
-from autobot_shared.fake_credentials import openai_api_key
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from autobot_shared.pre_action_verifier_guard import VerifierResult, VerifierVerdict
 from autobot_shared.verifier_degradation import NO_RATIONALE_TEXT, VerifierDegradation, VerifierObservation
 from chat_workflow import graph, verifier_flag

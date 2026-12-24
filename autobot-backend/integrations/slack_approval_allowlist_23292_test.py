@@ -4,11 +4,11 @@
 # Author: mrveiss
 """#23292: a Slack thread verdict counts only from an allowed approver (fail closed)."""
 
-from autobot_shared.fake_credentials import slack_bot_token
 from unittest.mock import AsyncMock
 
 import pytest
 
+from autobot_shared.fake_credentials import slack_bot_token
 from integrations.base import IntegrationConfig
 from integrations.slack_integration import SlackNotificationIntegration
 

@@ -89,7 +89,11 @@ from typing import Sequence
 #: 921 counted 2026-12-24 against 921 committed, on the merge of main into #23632. DOWN from 922
 #: because the LangSmith test fixture finding that the 955 entry above records as removed by #23412
 #: (on main) was still in the 922 count. No other entry moved.
-FLOOR = 921
+#:
+#: 920 counted 2026-12-24 against 920 committed, after main's #23719 came into #23632 (merge 68b102e0f4).
+#: DOWN from 921 because #23719 removed the `autobot-backend/conftest.py` `Secret Keyword` entry together
+#: with the conftest Redis stand-in that it replaced (#22324). No other entry moved.
+FLOOR = 920
 
 
 def count_findings(baseline: object) -> int:

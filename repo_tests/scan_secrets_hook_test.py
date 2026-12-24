@@ -26,7 +26,6 @@ no later edit to it could pass the very hook it is testing.
 
 from __future__ import annotations
 
-from autobot_shared.fake_credentials import aws_access_key_id
 import json
 import shutil
 import subprocess
@@ -34,6 +33,7 @@ import subprocess
 import pytest
 from repo_tests._paths import repo_root
 
+from autobot_shared.fake_credentials import aws_access_key_id
 from tools.lint._comment_syntax import code_lines
 
 _HOOK = repo_root() / ".claude" / "hooks" / "scan-secrets.sh"

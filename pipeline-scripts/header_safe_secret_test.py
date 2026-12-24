@@ -21,8 +21,9 @@ import http.client
 
 import ci_dispatch_watchdog as watchdog
 import pytest
-from autobot_shared.fake_credentials import github_token
 from header_safe_secret import HeaderUnsafeSecret, require_header_safe
+
+from autobot_shared.fake_credentials import github_token
 
 # Distinctive so a substring check cannot pass by accident, and shaped like the
 # real failure: a token with a stray character from a bad paste or a truncation.

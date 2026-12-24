@@ -4,9 +4,9 @@
 # Author: mrveiss
 """The pure session-trace projection (#19963): holds, refusals, runs, and what is unknown."""
 
-from autobot_shared.fake_credentials import pem_private_key
 import pytest
 
+from autobot_shared.fake_credentials import pem_private_key
 from chat_history import session_trace
 from chat_history.session_trace import approval_refs, project_session_trace
 

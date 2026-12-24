@@ -4,11 +4,11 @@
 # Author: mrveiss
 """Tests for credential redaction (GH#9037)."""
 
-from autobot_shared.fake_credentials import jwt_token, openai_api_key, pem_marker
 from pathlib import Path
 
 import pytest
 
+from autobot_shared.fake_credentials import jwt_token, openai_api_key, pem_marker
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, redact_nested
 from llm_shared.credential_redaction import (
     SENSITIVE_KEYS,

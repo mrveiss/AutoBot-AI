@@ -20,7 +20,6 @@ Covers:
   - SLACK_APPROVALS_CHANNEL falls back to SLACK_NOTIFICATIONS_CHANNEL
 """
 
-from autobot_shared.fake_credentials import slack_bot_token
 from contextlib import contextmanager
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -28,6 +27,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import agent_loop.slack_hook as slack_hook_module
+from autobot_shared.fake_credentials import slack_bot_token
 
 # ---------------------------------------------------------------------------
 # Helpers

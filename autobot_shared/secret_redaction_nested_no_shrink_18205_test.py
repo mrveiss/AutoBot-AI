@@ -5,11 +5,11 @@
 The 'before' is pinned DATA (generated once from main c5279ee366's own code), so vocabulary drift cannot move it.
 """
 
-from autobot_shared.fake_credentials import jwt_token, openai_api_key
 from pathlib import Path
 
 import pytest
 
+from autobot_shared.fake_credentials import jwt_token, openai_api_key
 from autobot_shared.secret_redaction import redact_nested
 
 _HERE = Path(__file__).parent

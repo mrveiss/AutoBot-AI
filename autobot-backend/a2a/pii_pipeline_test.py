@@ -15,7 +15,6 @@ Covers:
 - Performance: <5ms p99 on 1KB message (benchmarked via timeit)
 """
 
-from autobot_shared.fake_credentials import aws_access_key_id, github_token, jwt_token, openai_api_key, pem_marker
 import time
 import timeit
 import unittest
@@ -30,6 +29,7 @@ from a2a.pii_pipeline import (
     _luhn,
     scrub_outbound,
 )
+from autobot_shared.fake_credentials import aws_access_key_id, github_token, jwt_token, openai_api_key, pem_marker
 
 
 class TestLuhn(unittest.TestCase):

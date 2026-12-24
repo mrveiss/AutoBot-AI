@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-from autobot_shared.fake_credentials import pem_marker
 import importlib.util
 import json
 import sys
@@ -12,6 +11,8 @@ import types
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
+
+from autobot_shared.fake_credentials import pem_marker
 
 
 def _load_report():

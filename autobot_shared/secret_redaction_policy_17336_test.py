@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """One vocabulary, two named policies (#17336, #17337): nothing may leave the masked set."""
 
-from autobot_shared.fake_credentials import jwt_token, openai_api_key
 import re
 from pathlib import Path
 
 import pytest
 
 from autobot_shared import secret_redaction as sr
+from autobot_shared.fake_credentials import jwt_token, openai_api_key
 from autobot_shared.secret_redaction import (
     MatchPolicy,
     is_credential_entry,

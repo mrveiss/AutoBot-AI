@@ -6,11 +6,11 @@
 Tests for OneDrive/SharePoint Knowledge Connector (Issue #9004)
 """
 
-from autobot_shared.fake_credentials import openai_api_key
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from knowledge.connectors.models import ConnectorConfig
 from knowledge.connectors.onedrive import OneDriveConnector
 

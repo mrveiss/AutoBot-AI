@@ -15,13 +15,13 @@ Tests verify:
 7. Events without causal context still emit normally (existing behavior)
 """
 
-# Import only the module under test (cot_events.py is pure Python with minimal deps)
-from autobot_shared.fake_credentials import jwt_token
 import importlib.util
 import sys
 from pathlib import Path
 from unittest.mock import patch
 
+# Import only the module under test (cot_events.py is pure Python with minimal deps)
+from autobot_shared.fake_credentials import jwt_token
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER
 
 # Load cot_events.py directly without triggering the full backend import chain

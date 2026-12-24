@@ -9,7 +9,6 @@ check (stubbed commands), and the pre-push hook's fallback to local runs.
 
 from __future__ import annotations
 
-from autobot_shared.fake_credentials import pem_marker
 import os
 import re
 import shutil
@@ -33,6 +32,8 @@ from repo_tests.remote_test_node_20935_support import (
     run_job,
     wait_for,
 )
+
+from autobot_shared.fake_credentials import pem_marker
 
 
 @pytest.fixture()

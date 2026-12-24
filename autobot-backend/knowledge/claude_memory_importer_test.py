@@ -6,12 +6,12 @@ Covers frontmatter parsing and the idempotent upsert decision (create vs.
 update vs. duplicate) against a mocked knowledge_facts write path.
 """
 
-from autobot_shared.fake_credentials import aws_access_key_id
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from autobot_shared.fake_credentials import aws_access_key_id
 from autobot_shared.scoping import ScopeLevel
 from knowledge.claude_memory_importer import (
     MemoryParseError,

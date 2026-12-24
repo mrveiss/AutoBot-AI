@@ -22,7 +22,6 @@ assert it is absent from everything written.
 
 from __future__ import annotations
 
-from autobot_shared.fake_credentials import aws_access_key_id
 import json
 import sqlite3
 from datetime import timedelta
@@ -30,6 +29,7 @@ from datetime import timedelta
 import pytest
 from cryptography.fernet import Fernet
 
+from autobot_shared.fake_credentials import aws_access_key_id
 from autobot_shared.time_utils import now_utc
 from services import secrets_audit_store
 from services.secrets_audit_store import (

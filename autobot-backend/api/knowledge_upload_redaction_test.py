@@ -17,11 +17,12 @@ calling directly instead.
 
 from __future__ import annotations
 
-from autobot_shared.fake_credentials import openai_api_key
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+from autobot_shared.fake_credentials import openai_api_key
 
 _SECRET = openai_api_key()
 

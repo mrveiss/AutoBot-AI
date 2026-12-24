@@ -22,7 +22,6 @@ Covers:
  15. M6 redact_dict list recursion.
 """
 
-from autobot_shared.fake_credentials import openai_api_key
 import json
 import uuid
 from datetime import datetime, timezone
@@ -31,6 +30,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from llc.services.replay_service import (
     ReplayLogNotFoundError,
     RunReplayService,

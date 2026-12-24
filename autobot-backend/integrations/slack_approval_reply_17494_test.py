@@ -9,11 +9,11 @@ approval. Each test fails if the strict rule is reverted to "anything the parser
 as a yes".
 """
 
-from autobot_shared.fake_credentials import slack_bot_token
 from unittest.mock import AsyncMock
 
 import pytest
 
+from autobot_shared.fake_credentials import slack_bot_token
 from integrations.base import IntegrationConfig
 from integrations.slack_integration import SlackNotificationIntegration
 

@@ -4,7 +4,6 @@
 # Author: mrveiss
 """memory.session_list / memory.session_read are owner-scoped (#11137). Synthetic data only."""
 
-from autobot_shared.fake_credentials import aws_access_key_id
 import json
 from unittest.mock import patch
 
@@ -12,6 +11,7 @@ import pytest
 
 import memory.verbatim_sessions as vs
 from autobot_memory_graph.owner_scope import OwnerScope
+from autobot_shared.fake_credentials import aws_access_key_id
 from autobot_shared.ssot_config import config
 from mcp_server.autobot_server import AutoBotMCPServer
 from mcp_server.principal import bind_owner, unbind_owner
