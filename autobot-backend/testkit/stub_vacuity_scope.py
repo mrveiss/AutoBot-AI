@@ -180,11 +180,10 @@ class Scopes:
 
     def visible(self, name: str, line: int, ats: Iterable[int]) -> list[tuple[int, int]]:
         """``(depth, line)`` of the bindings of *name*, made at lines *ats*, that a use at *line* can see. A binding in
-        a function or class body that does not enclose the use is invisible, and a parameter or a local assignment
-        shadows every binding from outside its function."""
+        a function or class body that does not enclose the use is invisible, a parameter or a local assignment
+        shadows every binding from outside its function, and a ``global`` leaves only the module's."""
         chain = self.chain(line)
-        shadows = (i for i, fn in enumerate(chain) if name in _param_names(fn) or name in self.locals[fn])
-        floor = max(shadows, default=-1)
+        floor, ceiling = self._depth_range(name, chain)
         here = self._class_body(line)
         seen, in_class = [], []
         for at in ats:
@@ -197,15 +196,30 @@ class Scopes:
             if owner is not None and owner not in chain:
                 continue
             depth = -1 if owner is None else chain.index(owner)
-            if depth >= floor:
+            if floor <= depth <= ceiling:
                 seen.append((depth, at))
         return in_class or seen
+
+    def _binds(self, fn: FuncNode, name: str) -> bool:
+        return name in _param_names(fn) or name in self.locals[fn]
+
+    def _depth_range(self, name: str, chain: list[FuncNode]) -> tuple[int, int]:
+        """The lowest and highest depth of *chain* whose binding of *name* a use inside it reads: decided by the
+        innermost function that declares it ``global`` (module only) or binds it."""
+        for depth in reversed(range(len(chain))):
+            if name in self.globals[chain[depth]]:
+                return -1, -1
+            if self._binds(chain[depth], name):
+                return depth, len(chain)
+        return -1, len(chain)
 
     def _owner(self, name: str, at: int) -> FuncNode | None:
         """The function in whose scope the binding of *name* at line *at* lands, None for the module's."""
         owners = [fn for fn in self.chain(at) if not (fn.name == name and fn.lineno == at)]
-        while owners and name in self.nonlocals[owners[-1]]:
+        if owners and name in self.nonlocals[owners[-1]]:  # the nearest enclosing function that binds it
             owners.pop()
+            while owners and not self._binds(owners[-1], name):
+                owners.pop()
         return owners[-1] if owners and name not in self.globals[owners[-1]] else None
 
     def _class_body(self, line: int) -> ast.ClassDef | None:
@@ -254,14 +268,13 @@ class Scopes:
         return self._method(cls, name, set()) if cls else []
 
     def _class_named(self, name: str, line: int, but: ast.ClassDef | None = None) -> ast.ClassDef | None:
-        """The same-file class that *name* means at *line*, never *but* itself: the latest definition at or above it.
-        With none above, a function body still reaches a definition from outside it, which exists by the time it runs.
+        """The same-file class that *name* means at *line*, never *but* itself: the innermost, then latest, definition.
+        In the reference's own scope only one at or above *line* counts; a function body reaches any definition from
+        outside it, the last of which is in force by the time it runs.
         """
         classes = {c.lineno: c for c in self.classes if c.name == name and c is not but}
-        seen = self.visible(name, line, [at for at in classes if at <= line])
-        if not seen:
-            innermost = len(self.chain(line)) - 1
-            seen = [(depth, at) for depth, at in self.visible(name, line, classes) if depth < innermost]
+        innermost = len(self.chain(line)) - 1
+        seen = [(d, at) for d, at in self.visible(name, line, classes) if at <= line or d < innermost]
         return classes[max(seen)[1]] if seen else None
 
     def _bases(self, cls: ast.ClassDef) -> list[ast.ClassDef]:

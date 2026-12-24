@@ -239,3 +239,26 @@ def test_a_class_name_means_the_definition_above_the_line_that_names_it() -> Non
     racer = _def("class Racer", _def("def race(self, factory)", "assert factory()"))
     run = _def("def test_x()", "Racer().race(Registry)")
     assert _flagged("from stubpkg.reg import Registry\n" + run + racer)
+
+
+def test_a_function_reads_the_last_definition_of_a_class_outside_it() -> None:
+    passing = _def("class Racer", _def("def race(self, factory)", "pass"))
+    asserting = _def("class Racer", _def("def race(self, factory)", "assert factory()"))
+    imported = "from stubpkg.reg import Registry\n"
+    run = _def("def test_x()", "Racer().race(Registry)")
+    assert _flagged(imported + passing + run + asserting)
+    assert not _flagged(imported + asserting + run + passing)
+
+
+def test_a_nonlocal_lands_in_the_nearest_function_that_binds_the_name() -> None:
+    load = _def("def load()", "nonlocal Registry\nfrom stubpkg.reg import Registry\n") + "load()\n"
+    check = "mid()\nassert Registry().ok\n"
+    assert _flagged(_def("def test_x(Registry)", _def("def mid()", load) + check))
+    assert not _flagged(_def("def test_x(Registry)", _def("def mid()", "Registry = None\n" + load) + check))
+
+
+def test_a_global_reads_past_the_local_of_an_enclosing_function() -> None:
+    stub, real = "from stubpkg.reg import Registry\n", "from real.mod import Registry\n"
+    inner = _def("def inner()", "global Registry\nassert Registry().ok\n") + "inner()\n"
+    assert _flagged(stub + _def("def test_x()", real + inner))
+    assert not _flagged(real + _def("def test_x()", stub + inner))
