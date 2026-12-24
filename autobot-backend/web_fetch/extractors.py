@@ -18,7 +18,8 @@ Never re-implements SSRF guards or Jina logic — those live in media/link/pipel
 from __future__ import annotations
 
 import re
-from typing import Any, Dict
+from dataclasses import dataclass
+from typing import Any, Dict, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from media.document.html_extraction import CHROME_TAGS, INERT_TAGS
@@ -94,6 +95,51 @@ def _strip_script_blocks(markdown: str) -> str:
     return _SCRIPT_BLOCK_RE.sub("", markdown).strip()
 
 
+@dataclass(frozen=True)
+class InspectedPage:
+    """The fetched page as the firewall saw it. Never part of :func:`extract_url`'s result (#17855)."""
+
+    url: str
+    title: str
+    markdown: str | None  # inspected text without the firewall's framing; None unless the verdict was PASS
+
+
+async def _fetch_inspected(url: str, render: str) -> Tuple[InspectedPage, str]:
+    """Fetch and inspect *url*: the page, and the framed text a model may read."""
+    from security.content_firewall import ContentSource, FirewallAction, get_content_firewall
+    from web_fetch import FetchResult, RenderMode, WebFetcher
+
+    result: FetchResult = await WebFetcher.fetch(url, render=RenderMode(render))
+    if not result.success:
+        raise RuntimeError(result.error_code or "fetch_failed")
+
+    safe_markdown = _strip_script_blocks(result.markdown or "")
+
+    # #10552: inspect web content through the content firewall before it reaches the LLM
+    fw_verdict = await get_content_firewall().inspect(safe_markdown, source=ContentSource.WEB, context_label=url)
+    if fw_verdict.blocked or fw_verdict.escalated:
+        raise RuntimeError(f"web_content_withheld_by_firewall: risk={fw_verdict.risk.value}")
+    stored = safe_markdown if fw_verdict.action == FirewallAction.PASS else None
+    return InspectedPage(url=result.url, title=result.title, markdown=stored), fw_verdict.content
+
+
+async def extract_with_page(
+    url: str,
+    schema: Dict[str, Any],
+    render: str = "auto",
+) -> Tuple[Dict[str, Any], InspectedPage]:
+    """:func:`extract_url` plus the inspected page, for a caller that stores it without fetching again."""
+    from llm_shared.structured_ops import ExtractionError, extract
+
+    page, prompt_text = await _fetch_inspected(url, render)
+    try:
+        data = await extract(prompt_text, schema)
+    except ExtractionError as exc:
+        raise ValueError(str(exc)) from exc
+
+    return {"url": page.url, "data": data, "schema_valid": True}, page
+
+
 async def extract_url(
     url: str,
     schema: Dict[str, Any],
@@ -121,27 +167,5 @@ async def extract_url(
         RuntimeError:  Fetch failed (caller maps to 502).
         ValueError:    LLM returned invalid JSON or data fails schema (caller maps to 422).
     """
-    from llm_shared.structured_ops import ExtractionError, extract
-    from web_fetch import FetchResult, RenderMode, WebFetcher
-
-    render_mode = RenderMode(render)
-    result: FetchResult = await WebFetcher.fetch(url, render=render_mode)
-    if not result.success:
-        raise RuntimeError(result.error_code or "fetch_failed")
-
-    safe_markdown = _strip_script_blocks(result.markdown or "")
-
-    # #10552: inspect web content through the content firewall before it reaches the LLM
-    from security.content_firewall import ContentSource, get_content_firewall
-
-    fw_verdict = await get_content_firewall().inspect(safe_markdown, source=ContentSource.WEB, context_label=url)
-    if fw_verdict.blocked or fw_verdict.escalated:
-        raise RuntimeError(f"web_content_withheld_by_firewall: risk={fw_verdict.risk.value}")
-    safe_markdown = fw_verdict.content
-
-    try:
-        data = await extract(safe_markdown, schema)
-    except ExtractionError as exc:
-        raise ValueError(str(exc)) from exc
-
-    return {"url": result.url, "data": data, "schema_valid": True}
+    public, _page = await extract_with_page(url, schema, render)
+    return public
