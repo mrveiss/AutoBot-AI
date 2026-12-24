@@ -37,7 +37,7 @@ async def test_two_runs_reserving_at_once_get_different_versions(ctx):
 
 @pytest.mark.asyncio
 async def test_one_failed_heartbeat_write_does_not_end_the_heartbeat(monkeypatch):
-    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_HEARTBEAT_SECONDS", "0.01")
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_HEARTBEAT_SECONDS", "1.0")  # the shortest one allowed
     beaten_again = asyncio.Event()
 
     async def write(*_args):
@@ -67,6 +67,27 @@ async def test_a_webm_is_unknown_until_probed_and_the_answer_is_kept(ctx, monkey
     monkeypatch.setattr(FFmpegService, "has_video_stream", AsyncMock(return_value=False))
     assert (await with_video_probed(db, recording))["has_video"] == 0
     assert (await db.get_recording(rid))["has_video"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_probe_that_never_answers_does_not_hold_the_request(ctx, monkeypatch):
+    db, rid = ctx
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_VIDEO_PROBE_SECONDS", "0.1")
+    monkeypatch.setattr(FFmpegService, "has_video_stream", lambda *_: asyncio.Event().wait())
+    recording = await db.get_recording(rid)
+    assert (await asyncio.wait_for(with_video_probed(db, recording), 5))["has_video"] is None
+
+
+@pytest.mark.asyncio
+async def test_a_worker_does_not_start_a_run_that_replaced_the_one_it_read(ctx):
+    db, rid = ctx
+    read = await db.get_recording(rid)
+    await db.update_recording_fields(rid, run_requested_at=1.0)
+    assert await db.cancel_queued_run(rid)
+    window = {"now": 2.0, "stale_after": 1.0, "stuck_after": 1.0, "expected_speakers": None}
+    replaced = await db.queue_run(rid, **window, language="de")
+    assert await db.claim_run(rid, 3.0, queued_run=read["run_id"]) is None
+    assert await db.claim_run(rid, 3.0, queued_run=replaced) == replaced + 1
 
 
 @pytest.mark.asyncio

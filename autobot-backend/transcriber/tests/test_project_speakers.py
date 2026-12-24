@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Named speakers kept across a project's recordings (#23669)."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +13,7 @@ from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
 
 from transcriber.database import Database
+from transcriber.db_schema import StaleTranscript
 from transcriber.deps import authenticate, get_transcriber_db_from_request
 from transcriber.export.segments import build_segment_list
 from transcriber.routes.people import router
@@ -145,3 +147,32 @@ async def test_unlinking_an_unlinked_speaker_keeps_the_typed_name(ctx):
     assert (await _link(ctx, speaker, None)).status_code == 200
     assert (await ctx.client.put(f"/api/transcriber/speakers/{speaker}/link", json={})).status_code == 422
     assert (await ctx.db.get_speaker(speaker))["display_name"] == "Anna"
+
+
+@pytest.mark.asyncio
+async def test_a_suggestion_does_not_replace_a_name_typed_meanwhile(ctx):
+    pid = await ctx.db.create_project("Q", "", "u1")
+    rid = await ctx.db.create_recording(pid, "s.wav", "/tmp/s.wav", "u1")
+    speaker = await ctx.db.create_speaker(rid, "SPEAKER_00", "SPEAKER_00", None)
+    await ctx.db.add_project_speakers(pid, ["Ada Example"])
+    person = (await ctx.db.list_project_speakers(pid))[0]["id"]
+    await ctx.db.name_speaker(speaker, "Typed")
+    with pytest.raises(StaleTranscript) as refused:
+        await ctx.db.link_speaker(speaker, person, only_unnamed=True)
+    assert refused.value.code == "already_named"
+    assert (await ctx.db.get_speaker(speaker))["display_name"] == "Typed"
+
+
+@pytest.mark.asyncio
+async def test_names_added_at_once_are_listed_once_and_a_hidden_draft_does_not_stop_the_first_placeholders(ctx):
+    pid = await ctx.db.create_project("Q", "", "u1")
+    await asyncio.gather(*(ctx.db.add_project_speakers(pid, ["Ada Example"]) for _ in range(4)))
+    assert [p["name"] for p in await ctx.db.list_project_speakers(pid)] == ["Ada Example"]
+
+    fresh = await ctx.db.create_project("R", "", "u1")
+    drafted, shown = [await ctx.db.create_recording(fresh, f"{n}.wav", f"/tmp/{n}.wav", "u1") for n in "ab"]
+    hidden = await ctx.db.create_speaker(drafted, "SPEAKER_00", "SPEAKER_00", None, version=2)
+    await ctx.db.create_segment(drafted, hidden, 0.0, 1.0, "draft", version=2)
+    await ctx.db.create_speaker(shown, "SPEAKER_00", "SPEAKER_00", None)
+    await ctx.db.seed_project_speakers(shown)
+    assert len(await ctx.db.list_project_speakers(fresh)) == 1

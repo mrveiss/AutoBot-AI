@@ -180,3 +180,34 @@ def test_an_approved_copy_takes_what_was_added_to_the_old_store_after_staging(sc
     assert upload_security.active_store_dir() == new.resolve()
     with closing(sqlite3.connect(str(new / upload_security.TRANSCRIBER_DB_NAME))) as conn:
         assert conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 2
+
+
+def test_deleting_the_last_project_does_not_switch_back_to_the_old_store(scratch_config) -> None:
+    old, new = scratch_config / "code" / "data" / "transcriber", scratch_config / "state" / "transcriber"
+    _database(old, projects=2)
+    _database(new, projects=1)
+    chosen = upload_security.transcriber_db_path()
+    with closing(sqlite3.connect(str(chosen))) as conn, conn:
+        conn.execute("DELETE FROM projects")
+
+    assert upload_security.transcriber_db_path() == chosen == new.resolve() / upload_security.TRANSCRIBER_DB_NAME
+    assert upload_security.split_stores() is not None, "the data left in the old store is still reported"
+
+
+def test_an_unreadable_old_store_does_not_stop_the_one_in_use(scratch_config) -> None:
+    _legacy_store(scratch_config)
+    new = scratch_config / "state" / "transcriber"
+    _database(new, projects=1)
+    assert upload_security.transcriber_db_path() == new.resolve() / upload_security.TRANSCRIBER_DB_NAME
+
+
+def test_a_staged_copy_is_never_replaced_with_a_copy_of_another_store(scratch_config) -> None:
+    old, new = scratch_config / "code" / "data" / "transcriber", scratch_config / "state" / "transcriber"
+    other = scratch_config / "elsewhere" / "transcriber"
+    _database(old, projects=1)
+    _database(other, projects=5)
+    transfer.stage_store(old, new)
+    with pytest.raises(transfer.StoreRelocationRefused):
+        transfer.refresh_staged_store(other, new)
+    assert transfer.is_staged(new)
+    assert transfer.apply_staged_store(new) is True

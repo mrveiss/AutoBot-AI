@@ -29,7 +29,7 @@ def _shared_seconds(start: float, end: float, other_start: float, other_end: flo
 
 
 def overlap_regions(turns: list[SpeakerSegment]) -> list[tuple[float, float]]:
-    """The stretches where two different speakers talk at once."""
+    """The stretches where two or more different speakers talk at once, each stretch once."""
     ordered = sorted(turns, key=lambda t: t.start_time)
     regions: list[tuple[float, float]] = []
     for index, turn in enumerate(ordered):
@@ -38,7 +38,13 @@ def overlap_regions(turns: list[SpeakerSegment]) -> list[tuple[float, float]]:
                 break
             if other.speaker_label != turn.speaker_label:
                 regions.append((other.start_time, min(turn.end_time, other.end_time)))
-    return regions
+    merged: list[tuple[float, float]] = []
+    for start, end in sorted(regions):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
 
 
 def is_overlapping(start: float, end: float, regions: list[tuple[float, float]], min_seconds: float) -> bool:
@@ -74,9 +80,26 @@ def split_at_speaker_changes(
             groups.append((owner, [word]))
     if len(groups) == 1:
         return [(groups[0][0], segment)]
-    return [(owner, _from_words(segment, words)) for owner, words in groups]
+    texts = _texts_of(segment.text, [words for _, words in groups])
+    return [
+        (owner, replace(segment, text=text, start_time=words[0]["start"], end_time=words[-1]["end"], words=words))
+        for (owner, words), text in zip(groups, texts)
+    ]
 
 
-def _from_words(segment: TranscriptSegment, words: list[dict]) -> TranscriptSegment:
-    text = " ".join(word["word"].strip() for word in words)
-    return replace(segment, text=text, start_time=words[0]["start"], end_time=words[-1]["end"], words=words)
+def _texts_of(text: str, groups: list[list[dict]]) -> list[str]:
+    """What *text* says for each group of its words, spaced as the engine spaced it: some scripts use no spaces.
+
+    Joined with spaces when the words are not all in the text in their order.
+    """
+    cuts, at = [], 0
+    for words in groups:
+        for index, word in enumerate(words):
+            found = text.find(word["word"].strip(), at)
+            if found < 0:
+                return [" ".join(w["word"].strip() for w in group) for group in groups]
+            if index == 0:
+                cuts.append(found)
+            at = found + len(word["word"].strip())
+    cuts[0] = 0
+    return [text[start:end].strip() for start, end in zip(cuts, [*cuts[1:], len(text)])]

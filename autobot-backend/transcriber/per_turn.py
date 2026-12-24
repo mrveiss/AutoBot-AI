@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
-from media.audio.pipeline import whisper_engine_hung
+from media.audio.pipeline import TranscriptionEngineHung, whisper_engine_hung
 from media.audio.wav_slices import turn_slice
 from transcriber.draft import Draft, DraftSegment, SeparationResult
 from transcriber.turns import is_overlapping, join_turns, overlap_regions
@@ -67,6 +67,10 @@ def _placed(piece: TranscriptSegment, turn) -> DraftSegment:
     return DraftSegment(turn.speaker_label, offset + start, offset + end, piece.text, words)
 
 
+def _engine_hung(exc: TranscriptionUnavailableError) -> bool:
+    return whisper_engine_hung() or any(r.endswith(f": {TranscriptionEngineHung.__name__}") for r in exc.reasons)
+
+
 async def _transcribe_turn(registry, wav_path: str, turn, route, session: ExternalSession, tally: _Tally) -> None:
     """One turn: transcribed, dropped as noise with a reason, or counted as failed. Never silently lost.
 
@@ -79,7 +83,7 @@ async def _transcribe_turn(registry, wav_path: str, turn, route, session: Extern
         try:
             outcome = await route.transcribe(registry, path, turn, session)
         except TranscriptionUnavailableError as exc:
-            if whisper_engine_hung():  # every later turn would fail too: a run cut short is a failed run
+            if _engine_hung(exc):  # a run cut short is a failed run, also when the engine has since recovered
                 raise
             logger.warning("Turn %.2f-%.2fs failed: %s", turn.start_time, turn.end_time, exc)
             tally.failed += 1

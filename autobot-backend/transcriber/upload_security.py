@@ -10,6 +10,7 @@
 
 import logging
 import os
+import sqlite3
 import uuid
 from pathlib import Path
 
@@ -26,6 +27,8 @@ logger = get_logger(__name__)
 TRANSCRIBER_DATA_SUBDIR = "transcriber"
 LEGACY_TRANSCRIBER_DATA_SUBDIR = "data/transcriber"
 TRANSCRIBER_DB_NAME = "transcriber.db"
+#: In a store that was in use beside an older one with data; see _keep_choice.
+_CHOSEN_MARKER = ".store-in-use"
 
 # Allowed audio file extensions — canonical set, shared with the route guard
 # and the ffmpeg processing guard so the three cannot drift (#13512).
@@ -84,29 +87,48 @@ def _relocated(store: Path) -> bool:
     return (store / STAGED_MARKER).is_file()
 
 
+def _chosen(store: Path) -> bool:
+    """True once *store* was opened while it held data and an older store lay beside it."""
+    return (store / _CHOSEN_MARKER).is_file()
+
+
+def _keep_choice(store: Path) -> None:
+    """Remember that *store* is the one in use, so that deleting its last project does not switch back.
+
+    A process started after that deletion would otherwise open the old store while others still use this one.
+    """
+    if store != transcriber_data_dir() or _chosen(store) or not _holds_data(store):
+        return
+    if (legacy_data_dir() / TRANSCRIBER_DB_NAME).is_file():
+        (store / _CHOSEN_MARKER).touch()
+
+
 def active_store_dir() -> Path:
     """The one store in use: database, uploads, processed files and exports (#23459).
 
     The old location while it holds a database, no approved relocation has been applied and the new location
-    holds no project or recording; otherwise :func:`transcriber_data_dir`. An explicit ``TRANSCRIBER_DATA_DIR``
-    always wins. Nothing is moved, merged or deleted by choosing: the backend and Celery both ask here, so
-    neither opens an empty store beside data a human has not yet approved moving (#17038).
+    holds no project or recording and was never in use beside the old one; otherwise
+    :func:`transcriber_data_dir`. An explicit ``TRANSCRIBER_DATA_DIR`` always wins. Nothing is moved, merged or
+    deleted by choosing: the backend and Celery both ask here, so neither opens an empty store beside data a
+    human has not yet approved moving (#17038).
     """
     new = transcriber_data_dir()
     if os.getenv("TRANSCRIBER_DATA_DIR"):
         return new
     legacy = legacy_data_dir()
-    if legacy == new or not (legacy / TRANSCRIBER_DB_NAME).is_file() or _relocated(new) or _holds_data(new):
+    if legacy == new or not (legacy / TRANSCRIBER_DB_NAME).is_file():
+        return new
+    if _relocated(new) or _chosen(new) or _holds_data(new):
         return new
     return legacy
 
 
 def split_stores() -> tuple[Path, Path] | None:
-    """``(old, new)`` when both locations hold projects or recordings and no relocation joined them (#23459)."""
+    """``(old, new)`` when the new store is in use, the old one holds data and no relocation joined them (#23459)."""
     if store_location_overridden():
         return None
     legacy, new = legacy_data_dir(), transcriber_data_dir()
-    if legacy == new or _relocated(new) or not (_holds_data(new) and _holds_data(legacy)):
+    if legacy == new or _relocated(new) or not ((_chosen(new) or _holds_data(new)) and _holds_data(legacy)):
         return None
     return legacy, new
 
@@ -118,7 +140,18 @@ def _warn_if_legacy_store_unmoved() -> None:
     """
     if store_location_overridden():
         return
-    if split := split_stores():
+    try:
+        split = split_stores()
+    except sqlite3.Error as exc:  # the store in use does not depend on the other one being readable
+        log_once(
+            logger,
+            logging.WARNING,
+            "legacy-store-unreadable",
+            "Could not read whether transcriber data exists in two places: %s",
+            type(exc).__name__,
+        )
+        return
+    if split:
         log_once(
             logger,
             logging.ERROR,
@@ -155,6 +188,7 @@ def transcriber_db_path() -> Path:
     else:
         _warn_if_legacy_store_unmoved()
         path = active_store_dir() / TRANSCRIBER_DB_NAME
+        _keep_choice(path.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 

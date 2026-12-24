@@ -95,8 +95,8 @@ class TranscriberOrchestrator:
         refusal = f"Recording {recording_id} is not pending (current: {recording['status']})"
         if recording["status"] != RecordingStatus.PENDING.value:
             raise ValueError(refusal)
-        run_id = await self.db.claim_run(recording_id, time.time())
-        if run_id is None:  # another worker claimed it between the read and the claim
+        run_id = await self.db.claim_run(recording_id, time.time(), queued_run=recording["run_id"])
+        if run_id is None:  # claimed, cancelled or replaced between the read and the claim
             raise ValueError(refusal)
         beat = asyncio.create_task(self._heartbeats(recording_id, run_id))
         try:

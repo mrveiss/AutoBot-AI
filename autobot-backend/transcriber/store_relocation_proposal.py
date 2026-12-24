@@ -21,17 +21,17 @@ from sqlalchemy.exc import IntegrityError
 from autobot_shared.logging_manager import get_logger
 from services.transcriber_store_relocation_action import (
     ACTION,
+    KIND_COPY,
+    KIND_SPLIT,
     pending_relocation,
     record_on_approval,
     register_transcriber_store_relocation,
 )
-from transcriber.upload_security import split_stores
+from transcriber.upload_security import legacy_data_dir, split_stores, transcriber_data_dir
 
 logger = get_logger(__name__)
 
 register_transcriber_store_relocation()
-
-KIND_COPY, KIND_SPLIT = "copy", "split"
 
 
 async def _prior_proposal(db, old: Path, new: Path, kind: str) -> tuple[str, str] | None:
@@ -79,12 +79,18 @@ _SPLIT_TEXT = (
 
 
 async def _approved_proposal(db):
-    """The newest approved relocation request, the one whose staged copy is being refreshed."""
+    """The newest approved request to copy between the configured stores: the one whose staged copy is refreshed."""
     from models.approval import Approval, ApprovalStatus
 
     query = (
         select(Approval)
-        .where(Approval.status == ApprovalStatus.APPROVED.value, Approval.context["action"].astext == ACTION)
+        .where(
+            Approval.status == ApprovalStatus.APPROVED.value,
+            Approval.context["action"].astext == ACTION,
+            func.coalesce(Approval.context["kind"].astext, KIND_COPY) == KIND_COPY,
+            Approval.context["old"].astext == str(legacy_data_dir()),
+            Approval.context["new"].astext == str(transcriber_data_dir()),
+        )
         .order_by(Approval.created_at.desc())
     )
     return (await db.execute(query)).scalars().first()

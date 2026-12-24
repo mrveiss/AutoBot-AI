@@ -17,9 +17,8 @@ def missing_transcript_detail(recording: dict) -> str:
 
 async def build_segment_list(recording_id: int, db: Database) -> list[dict]:
     """Join segments with speaker display names and per-segment notes."""
-    speakers = {s["id"]: s for s in await db.list_speakers(recording_id)}
-    segments = await db.list_segments(recording_id)
-    notes = await db.list_notes(recording_id)
+    listed, segments, notes = await db.read_transcript(recording_id)
+    speakers = {s["id"]: s for s in listed}
     notes_by_seg: dict[int, list] = {}
     for n in notes:
         notes_by_seg.setdefault(n["segment_id"], []).append(n)

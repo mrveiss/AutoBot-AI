@@ -25,18 +25,34 @@ def _segment(row: aiosqlite.Row) -> dict:
     return segment
 
 
-_UNCHANGED = ("speaker_id", "start_time", "end_time", "text", "version")
+#: What a split or a join writes over: a row that differs in any of these is not the one it was made from.
+_UNCHANGED = ("speaker_id", "start_time", "end_time", "text", "original_text", "words", "is_overlap", "version")
 
 
 async def _require_unchanged(conn: aiosqlite.Connection, expected: dict) -> None:
-    cur = await conn.execute(
-        "SELECT s.*, r.transcript_version AS shown FROM segments s JOIN recordings r ON r.id=s.recording_id "
-        "WHERE s.id=?",
-        (expected["id"],),
-    )
+    cur = await conn.execute("SELECT * FROM segments WHERE id=?", (expected["id"],))
     row = await cur.fetchone()
-    if row is None or row["version"] != row["shown"] or any(row[k] != expected[k] for k in _UNCHANGED):
-        raise StaleTranscript("the segment changed or is not in the shown transcript")
+    stored = _segment(row) if row else None
+    if stored is None or any(stored[k] != expected[k] for k in _UNCHANGED):
+        raise StaleTranscript("the segment changed since it was read")
+
+
+async def shown_segments(conn: aiosqlite.Connection, recording_id: int, limit: int | None, offset: int) -> list[dict]:
+    cur = await conn.execute(
+        f"SELECT * FROM segments WHERE recording_id=? AND version={CURRENT_VERSION} "  # nosec B608  # constant
+        "ORDER BY start_time, id LIMIT ? OFFSET ?",
+        (recording_id, recording_id, -1 if limit is None else limit, offset),
+    )
+    return [_segment(r) for r in await cur.fetchall()]
+
+
+async def shown_notes(conn: aiosqlite.Connection, recording_id: int, limit: int | None, offset: int) -> list[dict]:
+    cur = await conn.execute(
+        f"SELECT n.* FROM notes n JOIN segments s ON s.id=n.segment_id WHERE n.recording_id=? "  # nosec B608
+        f"AND s.version={CURRENT_VERSION} ORDER BY n.created_at LIMIT ? OFFSET ?",
+        (recording_id, recording_id, -1 if limit is None else limit, offset),
+    )
+    return [dict(r) for r in await cur.fetchall()]
 
 
 class SegmentStore:
@@ -79,12 +95,7 @@ class SegmentStore:
         return cur.lastrowid
 
     async def list_segments(self, recording_id: int, *, limit: int | None = None, offset: int = 0) -> list[dict]:
-        cur = await self._db().execute(
-            f"SELECT * FROM segments WHERE recording_id=? AND version={CURRENT_VERSION} "  # nosec B608  # constant
-            "ORDER BY start_time, id LIMIT ? OFFSET ?",
-            (recording_id, recording_id, -1 if limit is None else limit, offset),
-        )
-        return [_segment(r) for r in await cur.fetchall()]
+        return await shown_segments(self._db(), recording_id, limit, offset)
 
     async def get_segment(self, segment_id: int) -> dict | None:
         cur = await self._db().execute("SELECT * FROM segments WHERE id=?", (segment_id,))
@@ -93,11 +104,7 @@ class SegmentStore:
 
     async def update_segment_text(self, segment_id: int, text: str, *, expected_text: str) -> None:
         """Raises :class:`StaleTranscript` when the stored text is no longer *expected_text*."""
-        async with self._write() as conn:
-            cur = await conn.execute("SELECT * FROM segments WHERE id=?", (segment_id,))
-            row = await cur.fetchone()
-            if row is None:
-                raise KeyError(f"no segment with id={segment_id}")
+        async with self._correction("segment", segment_id) as (conn, row):
             if row["text"] != expected_text:
                 raise StaleTranscript("the segment changed since it was read")
             words = words_for_text(_segment(row)["words"], text)
@@ -107,8 +114,15 @@ class SegmentStore:
             )
 
     async def set_segment_speaker(self, segment_id: int, speaker_id: int) -> None:
-        await self._db().execute("UPDATE segments SET speaker_id=?, is_edited=1 WHERE id=?", (speaker_id, segment_id))
-        await self._db().commit()
+        """Raises :class:`StaleTranscript` when the speaker is gone, e.g. merged into another meanwhile."""
+        async with self._correction("segment", segment_id) as (conn, segment):
+            cur = await conn.execute(
+                "UPDATE segments SET speaker_id=?, is_edited=1 WHERE id=? AND EXISTS "
+                "(SELECT 1 FROM speakers WHERE id=? AND recording_id=? AND version=?)",
+                (speaker_id, segment_id, speaker_id, segment["recording_id"], segment["version"]),
+            )
+            if cur.rowcount != 1:
+                raise StaleTranscript("that speaker is no longer in this transcript")
 
     async def apply_split(self, segment: dict, first: dict, second: dict) -> int:
         """Shorten *segment* to *first* (its notes stay) and add *second* after it.
@@ -116,7 +130,7 @@ class SegmentStore:
         Raises :class:`StaleTranscript` when the row is no longer the one *first* and *second* were cut from.
         """
         segment_id = segment["id"]
-        async with self._write() as conn:
+        async with self._correction("segment", segment_id) as (conn, _):
             await _require_unchanged(conn, segment)
             cur = await conn.execute(
                 "INSERT INTO segments (recording_id, speaker_id, start_time, end_time, text, original_text, "
@@ -136,7 +150,7 @@ class SegmentStore:
 
         Raises :class:`StaleTranscript` when either row changed since *joined* was made from them.
         """
-        async with self._write() as conn:
+        async with self._correction("segment", keep["id"]) as (conn, _):
             await _require_unchanged(conn, keep)
             await _require_unchanged(conn, merged)
             await conn.execute(
@@ -150,11 +164,11 @@ class SegmentStore:
     # ── Notes ─────────────────────────────────────────────────────────────────
 
     async def create_note(self, segment_id: int, recording_id: int, content: str) -> int:
-        cur = await self._db().execute(
-            "INSERT INTO notes (segment_id, recording_id, content) VALUES (?,?,?)",
-            (segment_id, recording_id, content),
-        )
-        await self._db().commit()
+        async with self._correction("segment", segment_id) as (conn, _):
+            cur = await conn.execute(
+                "INSERT INTO notes (segment_id, recording_id, content) VALUES (?,?,?)",
+                (segment_id, recording_id, content),
+            )
         return cur.lastrowid
 
     async def get_note(self, note_id: int) -> dict | None:
@@ -163,21 +177,12 @@ class SegmentStore:
         return dict(row) if row else None
 
     async def list_notes(self, recording_id: int, *, limit: int | None = None, offset: int = 0) -> list[dict]:
-        cur = await self._db().execute(
-            f"SELECT n.* FROM notes n JOIN segments s ON s.id=n.segment_id WHERE n.recording_id=? "  # nosec B608
-            f"AND s.version={CURRENT_VERSION} ORDER BY n.created_at LIMIT ? OFFSET ?",
-            (recording_id, recording_id, -1 if limit is None else limit, offset),
-        )
-        return [dict(r) for r in await cur.fetchall()]
+        return await shown_notes(self._db(), recording_id, limit, offset)
 
     async def update_note(self, note_id: int, content: str) -> None:
-        cur = await self._db().execute("UPDATE notes SET content=? WHERE id=?", (content, note_id))
-        await self._db().commit()
-        if cur.rowcount == 0:
-            raise KeyError(f"no note with id={note_id}")
+        async with self._correction("note", note_id) as (conn, _):
+            await conn.execute("UPDATE notes SET content=? WHERE id=?", (content, note_id))
 
     async def delete_note(self, note_id: int) -> None:
-        cur = await self._db().execute("DELETE FROM notes WHERE id=?", (note_id,))
-        await self._db().commit()
-        if cur.rowcount == 0:
-            raise KeyError(f"no note with id={note_id}")
+        async with self._correction("note", note_id) as (conn, _):
+            await conn.execute("DELETE FROM notes WHERE id=?", (note_id,))

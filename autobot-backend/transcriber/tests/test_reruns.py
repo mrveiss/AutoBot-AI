@@ -16,11 +16,12 @@ from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
 
 from transcriber.database import Database
+from transcriber.db_runs import UnconfirmedCorrections
 from transcriber.db_schema import MIGRATIONS
 from transcriber.deps import authenticate, get_transcriber_db_from_request
 from transcriber.draft import Draft, DraftSegment, SeparationResult, store_draft
 from transcriber.orchestrator import TranscriberOrchestrator
-from transcriber.routes.runs import router
+from transcriber.routes.runs import enqueue_transcription, router
 
 
 @pytest_asyncio.fixture
@@ -174,6 +175,7 @@ async def test_an_old_store_with_rows_is_upgraded_even_after_an_interrupted_atte
     recording = await db.get_recording(1)
     assert recording["has_video"] is None and recording["separation_reason"] is None
     assert [s["text"] for s in await db.list_segments(1)] == ["kept"]
+    assert [(v["version"], v["is_current"]) for v in await db.list_versions(1)] == [(1, 1)]
     await db.close()
 
 
@@ -252,3 +254,28 @@ async def test_a_run_with_a_fresh_heartbeat_still_blocks_a_restore(setup):
     await setup.db.update_recording_status(setup.rid, "pending")
     await setup.db.claim_run(setup.rid, time.time())
     assert (await setup.client.post(_url(setup, "versions/1/restore"))).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_a_slow_broker_failure_does_not_touch_the_run_that_replaced_it(setup):
+    window = {"stale_after": 1.0, "stuck_after": 1.0, "expected_speakers": None, "language": None}
+    lost = await setup.db.queue_run(setup.rid, now=1.0, **window)
+    assert await setup.db.cancel_queued_run(setup.rid)
+    current = await setup.db.queue_run(setup.rid, now=2.0, **window)
+    task = MagicMock()
+    task.delay.side_effect = ConnectionError("no broker")
+    with patch("tasks.transcriber_tasks.transcribe_recording", task):
+        assert not await enqueue_transcription(setup.db, setup.rid, lost)
+        assert (await setup.db.get_recording(setup.rid))["status"] == "pending"
+        assert not await enqueue_transcription(setup.db, setup.rid, current)
+    assert (await setup.db.get_recording(setup.rid))["status"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_a_correction_made_just_before_the_run_is_queued_is_asked_about(setup):
+    await setup.db.update_segment_text(setup.segment, "typed", expected_text="first text")
+    window = {"now": 1.0, "stale_after": 1.0, "stuck_after": 1.0, "expected_speakers": None, "language": None}
+    with pytest.raises(UnconfirmedCorrections) as asked:
+        await setup.db.queue_run(setup.rid, **window, confirmed=False)
+    assert asked.value.counts["edited_segments"] == 1
+    assert (await setup.db.get_recording(setup.rid))["status"] == "complete"
