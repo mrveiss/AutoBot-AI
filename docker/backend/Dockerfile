@@ -162,7 +162,7 @@ COPY docker/backend/entrypoint.sh /app/entrypoint.sh
 
 # Create required directories (including /opt/autobot for model storage)
 # /app/config holds the saved settings: made here so its fresh volume inherits the service user (#23748)
-RUN mkdir -p /app/config /app/data /app/logs /app/huggingface /app/autobot-backend/data /opt/autobot/data \
+RUN mkdir -p /app/data /app/logs /app/huggingface /app/config /app/autobot-backend/data /opt/autobot/data \
     # #23105: the session workspaces root, outside the app root, so a fresh volume inherits the service user
     && mkdir -p -m 0700 "${AUTOBOT_WORKSPACES_DIR}" \
     && chown -R autobot:autobot /app /opt/autobot "${AUTOBOT_WORKSPACES_DIR}"
