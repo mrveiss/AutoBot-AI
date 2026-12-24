@@ -13,8 +13,8 @@ Contains configuration classes for Redis connection management:
 Extracted from redis_client.py (Issue #381).
 Moved from autobot-backend/utils/ to autobot_shared/ (Issue #2313).
 
-Backend-specific constant imports (REDIS_CONFIG, RetryConfig) have been replaced
-with their literal values so this module has no backend dependencies.
+The REDIS_CONFIG values are literals here so this module has no backend dependencies; the retry and
+circuit-breaker defaults are read from ``autobot_shared.ssot_constants`` (#19730).
 """
 
 import logging
@@ -28,6 +28,7 @@ from autobot_shared.network_constants import NetworkConstants
 from autobot_shared.redis_management.database_names import database_number
 from autobot_shared.redis_management.endpoint import redis_tls_port, resolve_redis_endpoint
 from autobot_shared.redis_management.types import resolve_databases_yaml
+from autobot_shared.ssot_constants import CircuitBreakerDefaults, RetryConfig
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +40,7 @@ _MAX_CONNECTIONS_POOL = 20
 _MIN_CONNECTIONS_POOL = 2
 _HEALTH_CHECK_INTERVAL = 30
 _RETRY_ON_TIMEOUT = True
-_CIRCUIT_BREAKER_THRESHOLD = 5
 _CIRCUIT_BREAKER_TIMEOUT = 60
-
-# Retry defaults (previously from constants.threshold_constants.RetryConfig)
-_DEFAULT_RETRIES = 3
-_BACKOFF_BASE = 2.0
 
 
 @dataclass
@@ -74,7 +70,7 @@ class RedisDbConfig:
     socket_keepalive_options: Dict[int, int] | None = None
     health_check_interval: int = _HEALTH_CHECK_INTERVAL
     retry_on_timeout: bool = _RETRY_ON_TIMEOUT
-    max_retries: int = _DEFAULT_RETRIES
+    max_retries: int = RetryConfig.DEFAULT_RETRIES
     description: str = ""
     # TLS configuration
     ssl: bool = False
@@ -175,7 +171,7 @@ class RedisConfigLoader:
             socket_keepalive=db_config.get("socket_keepalive", True),
             health_check_interval=db_config.get("health_check_interval", 30),
             retry_on_timeout=db_config.get("retry_on_timeout", True),
-            max_retries=db_config.get("max_retries", _DEFAULT_RETRIES),
+            max_retries=db_config.get("max_retries", RetryConfig.DEFAULT_RETRIES),
             description=db_config.get("description", ""),
         )
 
@@ -243,7 +239,7 @@ class RedisConfigLoader:
                 "socket_timeout": 5.0,
                 "socket_connect_timeout": 5.0,
                 "retry_on_timeout": True,
-                "max_retries": _DEFAULT_RETRIES,
+                "max_retries": RetryConfig.DEFAULT_RETRIES,
             }
 
 
@@ -255,10 +251,10 @@ _POOL_CONFIG_FIELD_DEFAULTS: Dict[str, Any] = {
     "socket_timeout": float(_SOCKET_TIMEOUT),
     "socket_connect_timeout": float(_SOCKET_TIMEOUT),
     "retry_on_timeout": _RETRY_ON_TIMEOUT,
-    "max_retries": _DEFAULT_RETRIES,
-    "backoff_factor": _BACKOFF_BASE,
+    "max_retries": RetryConfig.DEFAULT_RETRIES,
+    "backoff_factor": RetryConfig.BACKOFF_BASE,
     "health_check_interval": float(_HEALTH_CHECK_INTERVAL),
-    "circuit_breaker_threshold": _CIRCUIT_BREAKER_THRESHOLD,
+    "circuit_breaker_threshold": CircuitBreakerDefaults.DATABASE_FAILURE_THRESHOLD,
     "circuit_breaker_timeout": _CIRCUIT_BREAKER_TIMEOUT,
 }
 
@@ -280,10 +276,10 @@ class PoolConfig:
     socket_timeout: float = float(_SOCKET_TIMEOUT)
     socket_connect_timeout: float = float(_SOCKET_TIMEOUT)
     retry_on_timeout: bool = _RETRY_ON_TIMEOUT
-    max_retries: int = _DEFAULT_RETRIES
-    backoff_factor: float = _BACKOFF_BASE
+    max_retries: int = RetryConfig.DEFAULT_RETRIES
+    backoff_factor: float = RetryConfig.BACKOFF_BASE
     health_check_interval: float = float(_HEALTH_CHECK_INTERVAL)
-    circuit_breaker_threshold: int = _CIRCUIT_BREAKER_THRESHOLD
+    circuit_breaker_threshold: int = CircuitBreakerDefaults.DATABASE_FAILURE_THRESHOLD
     circuit_breaker_timeout: int = _CIRCUIT_BREAKER_TIMEOUT
 
     def __post_init__(self) -> None:

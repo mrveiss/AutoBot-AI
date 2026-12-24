@@ -507,7 +507,7 @@ If the information is not in the provided text, respond with "Information not fo
                 messages=messages,
                 llm_type="knowledge_retrieval",
                 temperature=0.2,
-                max_tokens=LLMDefaults.DEFAULT_MAX_TOKENS,
+                max_tokens=LLMDefaults.BRIEF_ANSWER_MAX_TOKENS,
                 top_p=0.7,
             )
 

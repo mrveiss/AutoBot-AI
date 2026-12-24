@@ -33,36 +33,19 @@ _ROOTS = ("autobot-backend", "autobot_shared", "autobot-slm-backend")
 SSOT = frozenset({"autobot_shared/ssot_config.py", "autobot_shared/ssot_constants.py"})
 _TEST_PATH = re.compile(r"(^|/)(tests?|testing|fixtures)/|_test\.py$|(^|/)test_[^/]*\.py$")
 
-_BUSY = "fixed once the open PR that also edits this file lands"
-_CEILING = "the file is at its size ceiling with no line to absorb the import; fixed with its split"
 PENDING: dict[str, tuple[int, str]] = {
-    "autobot-backend/api/schemas_knowledge.py::page_size=50": (1, f"QueryDefaults; {_BUSY} (#19711)"),
-    "autobot-backend/api/schemas_knowledge.py::quality_threshold=0.7": (1, f"AgentThresholds; {_BUSY} (#19711)"),
-    "autobot-backend/api/schemas_knowledge.py::top_k=10": (2, f"QueryDefaults; {_BUSY} (#19711)"),
-    "autobot-backend/code_analysis/src/ownership_analyzer.py::TTL_1_HOUR=3600": (1, f"{_BUSY} (#19696)"),
-    "autobot-backend/llc/models/enums.py::CLOSED='closed'": (1, f"classified with the fix; {_BUSY} (#19598)"),
-    "autobot-backend/llc/models/enums.py::PLAN='plan'": (1, f"classified with the fix; {_BUSY} (#19598)"),
-    "autobot_shared/redis_management/config.py::_BACKOFF_BASE=2.0": (
-        1,
-        f"RetryConfig; {_BUSY} (#19365, #19400, #19722)",
-    ),
-    "autobot_shared/redis_management/config.py::_CIRCUIT_BREAKER_THRESHOLD=5": (1, f"{_BUSY} (#19365, #19400, #19722)"),
-    "autobot_shared/redis_management/connection_manager.py::_BACKOFF_BASE=2.0": (1, f"RetryConfig; {_BUSY} (#19365)"),
-    "autobot-backend/api/http_client_mcp.py::DEFAULT_TIMEOUT=30": (1, f"config.timeout.mcp_call; {_CEILING}"),
-    "autobot-backend/api/schemas_analytics.py::provider='ollama'": (
-        1,
-        f"config.llm.llamaindex_embedding_provider; {_CEILING}",
-    ),
-    "autobot-backend/api/schemas_system.py::admin_username='admin'": (1, f"config.auth.admin_username; {_CEILING}"),
-    "autobot_shared/redis_management/config.py::_DEFAULT_RETRIES=3": (1, f"RetryConfig; {_BUSY} (#19400, #19722)"),
-    "autobot_shared/redis_management/connection_manager.py::_DEFAULT_RETRIES=3": (1, f"RetryConfig; {_BUSY}"),
+    "autobot-backend/api/schemas_knowledge.py::page_size=50": (1, "QueryDefaults; fixed once #23687 lands"),
+    "autobot-backend/api/schemas_knowledge.py::quality_threshold=0.7": (1, "AgentThresholds; fixed once #23687 lands"),
+    "autobot-backend/api/schemas_knowledge.py::top_k=10": (2, "QueryDefaults; fixed once #23687 lands"),
     "autobot_shared/logging_manager.py::_DEFAULT_LOG_LEVEL='INFO'": (
         1,
-        "logging cannot import config; ssot_config's log_level defaults read this one instead, once #19429 frees ssot_config.py",
+        "logging cannot import config; ssot_config's log_level defaults read this one once #23630 and #23703 land",
     ),
 }
 
 DISTINCT: dict[str, tuple[int, str]] = {
+    "autobot-backend/llc/models/enums.py::CLOSED='closed'": (1, "a sprint status, not a circuit-breaker state"),
+    "autobot-backend/llc/models/enums.py::PLAN='plan'": (1, "a work product type, not a permission mode"),
     "autobot-backend/agents/base_agent_types.py::timeout=30.0": (
         1,
         "AgentRequest's deadline, not a circuit-breaker call timeout",

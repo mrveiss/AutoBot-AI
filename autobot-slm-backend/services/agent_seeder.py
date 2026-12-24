@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.ssot_config import config as _ssot_config
+from autobot_shared.ssot_constants import model_config
 from models.database import SlmAgent
 
 logger = logging.getLogger(__name__)
@@ -59,8 +60,8 @@ async def seed_default_agents(db: AsyncSession) -> int:
             llm_provider="ollama",
             llm_endpoint=_DEFAULT_OLLAMA_ENDPOINT,
             llm_model=cfg["llm_model"],
-            llm_timeout=30,
-            llm_temperature=0.7,
+            llm_timeout=_ssot_config.llm_timeout,
+            llm_temperature=model_config.DEFAULT_TEMPERATURE,
             llm_max_tokens=None,
             is_default=cfg["is_default"],
             is_active=cfg["is_active"],
