@@ -63,19 +63,7 @@ _UPPER = re.compile(rb"[A-Z]")
 #: no key body after it. The count is exact in both directions: a second header
 #: in an exempt file is a finding, and a fixed or deleted one fails until its
 #: entry shrinks. Entries may only be removed.
-EXEMPT: dict[str, tuple[str, int, str]] = {
-    "autobot-backend/code_intelligence/precommit_analyzer_test.py": (
-        PEM,
-        2,
-        "test fixture: proves the pre-commit analyzer blocks a private-key header;"
-        " the key body is truncated to a few characters",
-    ),
-    "docs/design/CHAT_INFRASTRUCTURE_ACCESS_DESIGN.md": (
-        PEM,
-        1,
-        "design-doc example payload; the body is '...'",
-    ),
-}
+EXEMPT: dict[str, tuple[str, int, str]] = {}
 
 
 @dataclass(frozen=True)

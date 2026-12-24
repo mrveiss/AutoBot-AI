@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from autobot_shared.time_utils import now_utc
 from knowledge.connectors.gdrive import GoogleDriveConnector
 from knowledge.connectors.models import ConnectorConfig
@@ -256,7 +257,7 @@ class TestGoogleDriveConnector:
                 return mock_content
             return mock_metadata
 
-        secret = "sk-" + "abcdefghijklmnopqrstuvwxyz123456"
+        secret = openai_api_key()
         page_text = f"Setup instructions: your API key is {secret} -- keep it private."
         extracted_doc = ExtractedDocument(format="pdf", text=page_text, pages=(PageText(1, page_text),), page_count=1)
 
@@ -291,7 +292,7 @@ class TestGoogleDriveConnector:
                 "driveId": "drive1",
             },
         }
-        secret = "sk-" + "abcdefghijklmnopqrstuvwxyz123456"
+        secret = openai_api_key()
         mock_content = {
             "status_code": 200,
             "content": f"# Notes\n\nyour temporary password is {secret}\n".encode("utf-8"),
