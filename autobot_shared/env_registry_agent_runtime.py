@@ -585,10 +585,10 @@ register_env_var(
         type=float,
         default=300.0,
         description=(
-            "Wall-clock cap on one ffmpeg audio extraction. On expiry the process is "
-            "killed and reaped and the request fails with a sanitized error, so a "
-            "hostile or corrupt upload cannot hang a worker forever "
-            "(media/audio/ffmpeg_service.py)."
+            "Longest ffmpeg may go without its output file changing before it is killed and reaped. It is a "
+            "stall limit, not a total one: a long file takes as long as it needs, a hung or hostile one cannot "
+            "hold a worker forever. ffprobe writes no file, so for it this bounds one probe "
+            "(media/audio/ffmpeg_service.py, #23731)."
         ),
         component="voice",
     )

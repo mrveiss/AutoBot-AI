@@ -2,17 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Bounds on the upload decode path: cancel kills ffmpeg, caps on bytes, seconds and output (#17778)."""
+"""Bounds on the upload decode path: cancel and stall kill ffmpeg, caps on upload bytes (#17778, #23731)."""
 
 import asyncio
 import io
-import wave
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
 
-from media.audio import decode
 from media.audio.ffmpeg_service import FFmpegService, _communicate_bounded
 from media.audio.upload_limits import read_capped_audio
 
@@ -44,10 +42,10 @@ async def test_cancel_kills_and_reaps_ffmpeg_and_reraises():
 
 
 @pytest.mark.asyncio
-async def test_own_timeout_still_kills_and_reaps():
+async def test_own_stall_limit_still_kills_and_reaps():
     process = _HangingProcess()
-    with patch("media.audio.ffmpeg_service.FFMPEG_TIMEOUT_SECONDS", 0.05):
-        with pytest.raises(RuntimeError, match="timed out"):
+    with patch("media.audio.ffmpeg_service.FFMPEG_STALL_SECONDS", 0.05):
+        with pytest.raises(RuntimeError, match="no progress"):
             await _communicate_bounded(process)
     assert process.killed and process.reaped
 
@@ -90,37 +88,3 @@ async def test_upload_over_the_byte_cap_is_413_and_under_it_is_read(monkeypatch)
         await read_capped_audio(_Upload(b"x" * 11))
     assert caught.value.status_code == 413
     assert await read_capped_audio(_Upload(b"x" * 10)) == b"x" * 10
-
-
-def _wav_file(path, seconds: int, rate: int = 16000) -> str:
-    with wave.open(str(path), "wb") as wav:
-        wav.setnchannels(1)
-        wav.setsampwidth(2)
-        wav.setframerate(rate)
-        wav.writeframes(b"\x00\x00" * rate * seconds)
-    return str(path)
-
-
-def test_output_over_the_byte_cap_is_refused_before_reading(tmp_path, monkeypatch):
-    monkeypatch.setenv("AUTOBOT_AUDIO_DECODE_MAX_OUTPUT_BYTES", "1000")
-    path = _wav_file(tmp_path / "o.wav", 1)
-    with pytest.raises(ValueError, match="byte cap"):
-        decode._check_output_bounds(path, 16000, 600.0)
-
-
-def test_output_longer_than_the_duration_cap_is_refused(tmp_path):
-    path = _wav_file(tmp_path / "o.wav", 3)
-    with pytest.raises(ValueError, match="cap"):
-        decode._check_output_bounds(path, 16000, 2.0)
-    decode._check_output_bounds(path, 16000, 5.0)
-
-
-@pytest.mark.asyncio
-async def test_transcode_passes_the_duration_cap_to_ffmpeg_and_reports_undecodable(monkeypatch):
-    monkeypatch.setenv("AUTOBOT_AUDIO_DECODE_MAX_SECONDS", "30")
-    service = MagicMock()
-    service.extract_audio = AsyncMock(side_effect=lambda i, o, **kw: _wav_file(o, 40))
-    with patch.object(decode, "get_ffmpeg_service", return_value=service):
-        with pytest.raises(ValueError, match=decode.UNDECODABLE_MESSAGE):
-            await decode._transcode_then_decode(b"OggS" + b"\0" * 8, 16000)
-    assert service.extract_audio.call_args.kwargs["max_duration"] == 31.0

@@ -62,6 +62,11 @@ _RESERVE_VERSION_SQL = (
 )
 
 
+def run_abandoned(recording: dict, now: float, stale_after: float) -> bool:
+    """True for a run under way whose worker has stopped saying it is alive."""
+    return recording["status"] == "processing" and (recording["heartbeat_at"] or 0) < now - stale_after
+
+
 class RunStore:
     """Mixin of :class:`transcriber.database.Database`, which owns the connection."""
 

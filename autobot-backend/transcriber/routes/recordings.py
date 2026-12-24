@@ -38,6 +38,7 @@ from autobot_shared.security.path_validator import validate_path
 from autobot_shared.ssot_constants import SecurityConstants
 from security.upload_filename_policy import require_safe_upload
 from transcriber.database import Database
+from transcriber.db_runs import run_abandoned
 from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_transcriber_db_from_request
 from transcriber.models import MAX_EXPECTED_SPEAKERS, RecordingOut, RecordingStatus
 from transcriber.routes.runs import enqueue_transcription
@@ -59,9 +60,6 @@ _CHUNK_SIZE = 65536
 _sleep = asyncio.sleep
 _PROGRESS_POLL_S = env_float_clamped(
     "AUTOBOT_TRANSCRIBER_PROGRESS_POLL_S", 1.0, min_v=0.1, max_v=60.0, positive_finite=True
-)
-_PROGRESS_MAX_S = env_float_clamped(
-    "AUTOBOT_TRANSCRIBER_PROGRESS_MAX_S", 3600.0, min_v=1.0, max_v=86400.0, positive_finite=True
 )
 
 
@@ -165,12 +163,13 @@ def _progress_event(status: str) -> dict:
     return {"percent": 0, "step": status}
 
 
-async def _progress_stream(recording_id: int, db: Database) -> AsyncIterator[str]:
-    """Poll the recording status, emitting an SSE event on each change until terminal."""
+async def _progress_stream(recording_id: int, db: Database, request: Request) -> AsyncIterator[str]:
+    """Send an SSE event on each status change until the run ends, is abandoned, or the client leaves.
+
+    No time passed is an error (#23731). A comment line on every quiet poll keeps proxies from cutting the stream.
+    """
     last = None
-    waited = 0.0
-    deadline = time.monotonic() + _PROGRESS_MAX_S  # slow DB calls and slow clients count too, not only the sleeps
-    while waited < _PROGRESS_MAX_S and time.monotonic() < deadline:
+    while not await request.is_disconnected():
         rec = await db.get_recording(recording_id)
         if not rec:
             yield f"data: {json.dumps({'error': True, 'step': 'missing'})}\n\n"
@@ -179,13 +178,14 @@ async def _progress_stream(recording_id: int, db: Database) -> AsyncIterator[str
         if status != last:
             last = status
             yield f"data: {json.dumps(_progress_event(status))}\n\n"
+        else:
+            yield ": keepalive\n\n"
         if status in (RecordingStatus.COMPLETE.value, RecordingStatus.ERROR.value):
             return
+        if run_abandoned(rec, time.time(), env("AUTOBOT_TRANSCRIBER_STALE_AFTER_SECONDS")):
+            yield f"data: {json.dumps({'error': True, 'step': 'abandoned'})}\n\n"
+            return
         await _sleep(_PROGRESS_POLL_S)
-        waited += _PROGRESS_POLL_S
-    # Bound reached without a terminal state: tell the UI (a silent close would
-    # make EventSource reconnect forever) so it stops instead of retrying.
-    yield f"data: {json.dumps({'error': True, 'step': 'timeout'})}\n\n"
 
 
 @router.get("/recordings/{recording_id}/progress")
@@ -197,7 +197,7 @@ async def stream_recording_progress(
     if not rec or not caller_can_access(rec, request):
         raise HTTPException(404, "Recording not found")
     return StreamingResponse(
-        _progress_stream(recording_id, db),
+        _progress_stream(recording_id, db, request),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

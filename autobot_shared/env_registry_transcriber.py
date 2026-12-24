@@ -38,17 +38,6 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_TRANSCRIBER_PROGRESS_MAX_S",
-        type=float,
-        default=3600.0,
-        description="Maximum seconds a transcriber recording progress SSE stream stays open.",
-        component="voice",
-        range=(1.0, 86400.0),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_TRANSCRIBER_LANGUAGE_ID_MIN_CONFIDENCE",
         type=float,
         default=0.5,

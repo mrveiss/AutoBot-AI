@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from autobot_shared.env_registry import env
 from transcriber.database import Database
+from transcriber.db_runs import run_abandoned
 from transcriber.db_schema import StaleTranscript
 from transcriber.deps import authenticate, caller_can_access, get_transcriber_db_from_request
 from transcriber.models import (
@@ -51,7 +52,7 @@ def _run_is_live(recording: dict, now: float) -> bool:
     lost can be cancelled or asked for again; a run whose worker died blocks nothing.
     """
     if recording["status"] == "processing":
-        return (recording["heartbeat_at"] or 0) >= now - env("AUTOBOT_TRANSCRIBER_STALE_AFTER_SECONDS")
+        return not run_abandoned(recording, now, env("AUTOBOT_TRANSCRIBER_STALE_AFTER_SECONDS"))
     return recording["status"] == "pending" and bool(recording["run_requested_at"])
 
 

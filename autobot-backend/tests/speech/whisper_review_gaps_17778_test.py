@@ -81,6 +81,11 @@ def test_concurrent_calls_never_overlap_inside_the_pipeline() -> None:
     assert state["max"] == 1
 
 
+async def _decode(data: bytes) -> None:
+    async with decode.decoded_audio(data):
+        pass
+
+
 # ── ffmpeg timeout ────────────────────────────────────────────────────────────
 
 
@@ -101,11 +106,11 @@ class _NeverFinishes:
 @pytest.mark.asyncio
 async def test_a_hung_ffmpeg_is_killed_reaped_and_reported_sanitized(monkeypatch, tmp_path) -> None:
     proc = _NeverFinishes()
-    monkeypatch.setattr(ffmpeg_service, "FFMPEG_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(ffmpeg_service, "FFMPEG_STALL_SECONDS", 0.05)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=proc.mock))
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
     with pytest.raises(ValueError) as caught:
-        await decode.decode_audio_bytes_async(WEBM_BYTES)
+        await _decode(WEBM_BYTES)
     assert str(caught.value) == decode.UNDECODABLE_MESSAGE
     proc.mock.kill.assert_called_once_with()
     proc.mock.wait.assert_awaited_once_with()
@@ -127,4 +132,4 @@ async def test_a_programming_error_in_the_transcode_propagates(monkeypatch) -> N
     service.extract_audio.side_effect = TypeError("bug")
     monkeypatch.setattr(decode, "get_ffmpeg_service", lambda: service)
     with pytest.raises(TypeError, match="bug"):
-        await decode.decode_audio_bytes_async(WEBM_BYTES)
+        await _decode(WEBM_BYTES)
