@@ -43,6 +43,8 @@ from gh_retry import run_gh  # noqa: E402
 LABEL = "ci-nightly-red"
 WORKFLOW_FILE = "scheduled-nightly-suite.yml"
 TITLE = "Nightly full suite is red on main"
+#: One report's own line, under the sweep's run marker: a workflow re-run keeps the run id and raises the attempt.
+ATTEMPT_MARKER = "<!-- ci-nightly-red-attempt:{run_id}.{attempt} -->"
 #: The most failing test ids one report lists; the rest are counted.
 MAX_LISTED = 100
 #: The issue's phase and its lasting parent, the open engineering-platform umbrella.
@@ -80,13 +82,14 @@ def failures(run: Gh, repo: str, run_id: str) -> Tuple[List[str], List[str]]:
     return jobs, sorted(set(tests))
 
 
-def report_text(run_url: str, run_id: str, sha: str, jobs: Sequence[str], tests: Sequence[str]) -> str:
-    """One report of one red run: the issue's body, or a comment on it."""
+def report_text(run_url: str, run_id: str, attempt: str, sha: str, jobs: Sequence[str], tests: Sequence[str]) -> str:
+    """One report of one red run attempt: the issue's body, or a comment on it."""
     listed = [f"- `{test}`" for test in tests[:MAX_LISTED]] or ["- none read from the job logs; open the run"]
     if len(tests) > MAX_LISTED:
         listed.append(f"- and {len(tests) - MAX_LISTED} more")
     lines = [
         RUN_MARKER.format(key=run_id),
+        ATTEMPT_MARKER.format(run_id=run_id, attempt=attempt),
         f"The nightly full suite failed on main at `{sha}`: {run_url}",
         "",
         f"Failed jobs: {', '.join(jobs) or 'not determined'}",
@@ -131,8 +134,8 @@ def sweep_tracker(run: Gh, repo: str) -> str:
 
 
 def comment_once(run: Gh, repo: str, number: str, report: str) -> None:
-    """Comment on the issue; before a retry, the report's run marker is looked for among its comments."""
-    marker = report.split("\n", 1)[0]
+    """Comment on the issue; before a retry, the report's attempt marker (line 2) is looked for in its comments."""
+    marker = report.split("\n")[1]
     path = f"repos/{repo}/issues/{number}/comments?per_page=100"
 
     def landed() -> bool:
@@ -141,13 +144,22 @@ def comment_once(run: Gh, repo: str, number: str, report: str) -> None:
     run(["issue", "comment", number, "--body", report], landed=landed)
 
 
-def create_once(run: Gh, create: Sequence[str]) -> str:
+def open_report(run: Gh, repo: str) -> str:
+    """The URL of the newest open labelled issue, else ``""``.
+
+    Read from the REST list: ``gh issue list --label`` asks the search index, which can miss a just-created issue.
+    """
+    path = f"repos/{repo}/issues?state=open&labels={LABEL}&per_page=100"
+    query = ".[] | select(.pull_request == null) | .html_url"
+    return run(["api", "--paginate", path, "--jq", query]).partition("\n")[0].strip()
+
+
+def create_once(run: Gh, repo: str, create: Sequence[str]) -> str:
     """Open the issue and return its URL; before a retry, an open labelled issue is the one already made."""
-    find = ["issue", "list", "--label", LABEL, "--state", "open", "--json", "url", "--jq", ".[0].url // empty"]
     found: List[str] = []
 
     def landed() -> bool:
-        url = run(find).strip()
+        url = open_report(run, repo)
         if url:
             found.append(url)
         return bool(url)
@@ -158,8 +170,7 @@ def create_once(run: Gh, create: Sequence[str]) -> str:
 
 def publish_nightly_report(run: Gh, repo: str, report: str) -> str:
     """Comment on the open issue, or open it; returns what was done."""
-    find = ["issue", "list", "--label", LABEL, "--state", "open", "--json", "number", "--jq", ".[0].number // empty"]
-    number = run(find).strip()
+    number = open_report(run, repo).rsplit("/", 1)[-1]
     if number:
         comment_once(run, repo, number, report)
         return f"commented on #{number}"
@@ -170,16 +181,17 @@ def publish_nightly_report(run: Gh, repo: str, report: str) -> str:
         run(["issue", "edit", number, "--add-label", LABEL])
         return f"commented on the sweep's tracker #{number}"
     create = ["issue", "create", "--title", TITLE, "--body", nightly_issue_body(report), "--milestone", MILESTONE_TITLE]
-    url = create_once(run, [*create, "--label", f"{LABEL},bug,ci,{PHASE_LABEL}"])
+    url = create_once(run, repo, [*create, "--label", f"{LABEL},bug,ci,{PHASE_LABEL}"])
     attach_to_parent(run, repo, url)
     return f"opened {url}"
 
 
 def main() -> int:
     repo, run_id, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_SHA"]
+    attempt = os.environ["GITHUB_RUN_ATTEMPT"]
     url = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{run_id}"
     jobs, tests = failures(gh, repo, run_id)
-    sys.stdout.write(publish_nightly_report(gh, repo, report_text(url, run_id, sha, jobs, tests)) + "\n")
+    sys.stdout.write(publish_nightly_report(gh, repo, report_text(url, run_id, attempt, sha, jobs, tests)) + "\n")
     return 0
 
 
