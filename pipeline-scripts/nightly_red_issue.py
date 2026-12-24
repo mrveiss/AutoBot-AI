@@ -21,10 +21,8 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path
-from typing import Callable, List, Sequence, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from scheduled_failure_issues import (  # noqa: E402
     ISSUE_LABELS,
     MILESTONE_TITLE,
@@ -35,6 +33,12 @@ from scheduled_failure_issues import (  # noqa: E402
 from targeted_tests import pytest_failures  # noqa: E402
 
 from autobot_shared.env_utils import env_str  # noqa: E402
+from autobot_shared.paths import project_root  # noqa: E402
+
+# The retry helper is a plain module, not a package (#22830). The workflow sets PYTHONPATH to the checkout root.
+sys.path.insert(0, str(project_root() / "scripts" / "lib"))
+
+from gh_retry import run_gh  # noqa: E402
 
 LABEL = "ci-nightly-red"
 WORKFLOW_FILE = "scheduled-nightly-suite.yml"
@@ -47,12 +51,13 @@ PARENT_ISSUE = env_str("NIGHTLY_RED_PARENT_ISSUE", "19537")
 #: The timestamp GitHub puts before every job-log line.
 _STAMP = re.compile(r"^\S+Z ", re.MULTILINE)
 
-Gh = Callable[[Sequence[str]], str]
+#: ``run(args, landed=None) -> stdout``; a call that is not safe to repeat passes ``landed`` (see ``gh_retry``).
+Gh = Callable[..., str]
 
 
-def gh(args: Sequence[str]) -> str:
-    """Run ``gh``; a failure raises, so a report that could not be written turns the job red."""
-    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True, encoding="utf-8").stdout
+def gh(args: Sequence[str], landed: Optional[Callable[[], bool]] = None) -> str:
+    """Run ``gh``, retried while transient; a failure raises, so an unwritten report turns the job red."""
+    return run_gh(args, landed=landed).stdout
 
 
 def failing_ids(log: str) -> List[str]:
@@ -105,7 +110,12 @@ def attach_to_parent(run: Gh, repo: str, url: str) -> None:
     try:
         number = url.rsplit("/", 1)[-1]
         child = run(["api", f"repos/{repo}/issues/{number}", "--jq", ".id"]).strip()
-        run(["api", "-X", "POST", f"repos/{repo}/issues/{PARENT_ISSUE}/sub_issues", "-F", f"sub_issue_id={child}"])
+        subs = f"repos/{repo}/issues/{PARENT_ISSUE}/sub_issues"
+
+        def landed() -> bool:
+            return child in run(["api", "--paginate", f"{subs}?per_page=100", "--jq", ".[].id"]).split()
+
+        run(["api", "-X", "POST", subs, "-F", f"sub_issue_id={child}"], landed=landed)
     except subprocess.CalledProcessError as error:
         sys.stdout.write(f"::warning::not attached under #{PARENT_ISSUE}: exit {error.returncode}\n")
 
@@ -120,21 +130,47 @@ def sweep_tracker(run: Gh, repo: str) -> str:
     return str(min(own)) if own else ""
 
 
+def comment_once(run: Gh, repo: str, number: str, report: str) -> None:
+    """Comment on the issue; before a retry, the report's run marker is looked for among its comments."""
+    marker = report.split("\n", 1)[0]
+    path = f"repos/{repo}/issues/{number}/comments?per_page=100"
+
+    def landed() -> bool:
+        return marker in run(["api", "--paginate", path, "--jq", ".[].body"])
+
+    run(["issue", "comment", number, "--body", report], landed=landed)
+
+
+def create_once(run: Gh, create: Sequence[str]) -> str:
+    """Open the issue and return its URL; before a retry, an open labelled issue is the one already made."""
+    find = ["issue", "list", "--label", LABEL, "--state", "open", "--json", "url", "--jq", ".[0].url // empty"]
+    found: List[str] = []
+
+    def landed() -> bool:
+        url = run(find).strip()
+        if url:
+            found.append(url)
+        return bool(url)
+
+    out = run(create, landed=landed).strip()
+    return found[0] if found else out
+
+
 def publish_nightly_report(run: Gh, repo: str, report: str) -> str:
     """Comment on the open issue, or open it; returns what was done."""
     find = ["issue", "list", "--label", LABEL, "--state", "open", "--json", "number", "--jq", ".[0].number // empty"]
     number = run(find).strip()
     if number:
-        run(["issue", "comment", number, "--body", report])
+        comment_once(run, repo, number, report)
         return f"commented on #{number}"
     run(["label", "create", LABEL, "--force", "--color", "B60205", "--description", "Nightly full suite red on main"])
     number = sweep_tracker(run, repo)
     if number:
-        run(["issue", "comment", number, "--body", report])
+        comment_once(run, repo, number, report)
         run(["issue", "edit", number, "--add-label", LABEL])
         return f"commented on the sweep's tracker #{number}"
     create = ["issue", "create", "--title", TITLE, "--body", nightly_issue_body(report), "--milestone", MILESTONE_TITLE]
-    url = run([*create, "--label", f"{LABEL},bug,ci,{PHASE_LABEL}"]).strip()
+    url = create_once(run, [*create, "--label", f"{LABEL},bug,ci,{PHASE_LABEL}"])
     attach_to_parent(run, repo, url)
     return f"opened {url}"
 

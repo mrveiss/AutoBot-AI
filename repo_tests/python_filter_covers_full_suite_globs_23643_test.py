@@ -18,19 +18,38 @@ from __future__ import annotations
 import fnmatch
 import itertools
 import sys
+from pathlib import Path
 
 from repo_tests._paths import repo_root
+from repo_tests._reach import declare
 from repo_tests.python_filter_covers_its_guards_test import _filter_patterns, _is_covered
 
-from tools.lint._scan_helpers import tracked_paths
+from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 sys.path.insert(0, str(repo_root() / "pipeline-scripts"))
 import targeted_scope as ts  # noqa: E402
 
 #: What one ``fnmatch`` ``*`` is tried as: nothing, part of a name, and across a directory.
 _STAR_FILLS = ("", "x", "x/y")
-#: Floor on the tracked files the globs send to the full suite, so an empty listing cannot pass.
-_MIN_FULL_SUITE_FILES = 100
+
+
+def _full_suite_paths(root: Path) -> list[str]:
+    """Tracked files one of the full-suite globs matches."""
+    try:
+        tracked = tracked_paths(root)
+    except EmptyEnumeration:
+        return []
+    return [p for p in tracked if any(fnmatch.fnmatch(p, g) for g in ts.FULL_SUITE_GLOBS)]
+
+
+#: Pinned mid-window until the base has this declaration (#19676): 234 measured 2026-12-24.
+REACH = declare(
+    "full-suite-trigger-paths-23643",
+    discover=_full_suite_paths,
+    what="tracked paths that send a stack run to the full suite",
+    floor=224,
+    growth=20,
+)
 
 
 def _witnesses(glob: str) -> list[str]:
@@ -49,8 +68,7 @@ def _missed(paths: list[str], patterns: list[str]) -> list[str]:
 
 
 def test_every_tracked_full_suite_path_starts_the_python_suite() -> None:
-    tracked = [p for p in tracked_paths(repo_root()) if any(fnmatch.fnmatch(p, g) for g in ts.FULL_SUITE_GLOBS)]
-    assert len(tracked) >= _MIN_FULL_SUITE_FILES, f"only {len(tracked)} tracked full-suite paths: the listing broke"
+    tracked = REACH.examined(repo_root())
     missed = _missed(tracked, _filter_patterns())
     assert not missed, "full-suite paths the python filter does not start the suite for:\n  " + "\n  ".join(missed)
 

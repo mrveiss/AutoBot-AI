@@ -22,7 +22,7 @@ def test_failing_ids_come_from_stamped_lines_without_parameter_text() -> None:
 
 
 def test_an_unreadable_log_still_reports_the_job() -> None:
-    def run(args):
+    def run(args, landed=None):
         if args[-1].endswith("/logs"):
             raise subprocess.CalledProcessError(1, "gh")
         return "7\tsuite / python-suite shard 1/8\n"
@@ -33,7 +33,7 @@ def test_an_unreadable_log_still_reports_the_job() -> None:
 def _publish(open_issue: str, listing: str = "") -> list:
     calls: list = []
 
-    def run(args):
+    def run(args, landed=None):
         calls.append(list(args))
         if args[:2] == ["issue", "list"]:
             return open_issue
@@ -69,6 +69,59 @@ def test_the_sweeps_own_tracker_is_reused_and_labelled_instead_of_opening_a_seco
     assert not any(c[:2] == ["issue", "create"] for c in calls)
     assert [c[:3] for c in calls[-2:]] == [["issue", "comment", "5"], ["issue", "edit", "5"]]
     assert calls[-1][-2:] == ["--add-label", "ci-nightly-red"]
+
+
+def _guarded(open_issue: str, seen: str) -> dict:
+    """``{(verb, noun): landed()}`` for every call that passed a check, each check reading *seen*."""
+    checks: dict = {}
+
+    def run(args, landed=None):
+        if landed is not None:
+            checks[tuple(args[:2])] = landed
+        if args[:2] == ["issue", "list"]:
+            return seen if "url" in args else open_issue
+        if "--jq" in args and args[-1] in (".[].body", ".[].id"):
+            return seen
+        if args[:2] == ["issue", "create"]:
+            return "https://github.com/o/r/issues/77\n"
+        return "9001\n" if args[-1] == ".id" else ""
+
+    report.publish_nightly_report(run, "o/r", "<!-- marker -->\nbody\n")
+    return {key: check() for key, check in checks.items()}
+
+
+def test_every_call_that_must_not_repeat_passes_a_landed_check() -> None:
+    assert set(_guarded("12\n", "")) == {("issue", "comment")}
+    assert set(_guarded("", "")) == {("issue", "create"), ("api", "-X")}
+
+
+def test_the_landed_checks_find_what_an_earlier_attempt_left() -> None:
+    assert _guarded("12\n", "<!-- marker -->\nbody") == {("issue", "comment"): True}
+    assert _guarded("12\n", "another run") == {("issue", "comment"): False}
+    assert _guarded("", "9001\n") == {("issue", "create"): True, ("api", "-X"): True}
+    assert _guarded("", "") == {("issue", "create"): False, ("api", "-X"): False}
+
+
+def test_a_create_that_landed_on_a_lost_reply_returns_the_found_url() -> None:
+    def run(args, landed=None):
+        if landed is None:
+            return "https://github.com/o/r/issues/88\n"
+        assert landed()
+        return ""
+
+    assert report.create_once(run, ["issue", "create"]) == "https://github.com/o/r/issues/88"
+
+
+def test_gh_goes_through_the_retry_helper(monkeypatch) -> None:
+    calls: list = []
+
+    def fake(args, landed=None):
+        calls.append((list(args), landed))
+        return subprocess.CompletedProcess(args, 0, "out", "")
+
+    monkeypatch.setattr(report, "run_gh", fake)
+    assert report.gh(["issue", "list"], landed=bool) == "out"
+    assert calls == [(["issue", "list"], bool)]
 
 
 def test_the_issue_names_its_parent_and_claims_no_block_that_does_not_exist_yet() -> None:

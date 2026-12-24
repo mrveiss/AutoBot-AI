@@ -10,10 +10,11 @@ from pathlib import Path
 
 import pytest
 import yaml
+from repo_tests._paths import repo_root
 
 from autobot_shared.isolated_git import git, isolated_git_env, make_repo
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = repo_root()
 WORKFLOWS = ROOT / ".github" / "workflows"
 VERDICT = ROOT / ".github" / "actions" / "gate-verdict" / "verdict.sh"
 
@@ -75,6 +76,7 @@ def test_a_red_nightly_reports_on_main_only() -> None:
     shard_runs = [s.get("run", "") for s in CI["jobs"]["python-shard"]["steps"]]
     assert any("-q -rfEs" in run for run in shard_runs), "the reporter reads the FAILED/ERROR summary lines"
     assert report["steps"][-1]["run"] == "python3 pipeline-scripts/nightly_red_issue.py"
+    assert report["steps"][-1]["env"]["PYTHONPATH"] == "."  # the script imports autobot_shared
 
 
 @pytest.mark.parametrize("context, code", [("smoke-test", 0), ("python-suite", 1)])
