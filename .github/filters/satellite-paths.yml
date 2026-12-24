@@ -303,6 +303,7 @@ llm-optimization-real-torch:
   - 'autobot_shared/security/sql_identifier.py'
   - 'autobot_shared/security/ssrf_guard.py'
   - 'autobot_shared/service_signing.py'
+  - 'autobot_shared/single_flight.py'
   - 'autobot_shared/singleton_factory.py'
   - 'autobot_shared/ssot_config.py'
   - 'autobot_shared/ssot_constants.py'
