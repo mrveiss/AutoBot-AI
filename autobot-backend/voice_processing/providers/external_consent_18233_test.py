@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 import voice_processing.providers as providers
+from autobot_shared import http_client_manager
 from autobot_shared.http_client import get_http_client
 from voice_processing import speech_recognition
 from voice_processing.models import AudioInput
@@ -203,12 +204,15 @@ async def _transcribe_through_the_registry(provider, choice, language, tmp_path)
         await registry.transcribe_with_fallback(str(audio), language)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("during", ["the key read", "opening the session"])
-@pytest.mark.parametrize(
+_HTTP_PROVIDERS = pytest.mark.parametrize(
     "cls, choice, language",
     [(DeepgramProvider, "deepgram", "en"), (AssemblyAIProvider, "assemblyai", "en"), (TildeProvider, "tilde", "lv")],
 )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("during", ["the key read", "opening the session"])
+@_HTTP_PROVIDERS
 async def test_a_choice_withdrawn_before_the_request_leaves_stops_the_send(
     saved, monkeypatch, tmp_path, cls, choice, language, during
 ):
@@ -229,11 +233,33 @@ async def test_a_choice_withdrawn_before_the_request_leaves_stops_the_send(
 
     monkeypatch.setattr(cls, "is_available", lambda self: True)
     monkeypatch.setattr(cls, "_resolve_key", read_key)
-    monkeypatch.setattr(get_http_client(), "get_session", open_session)
+    client, log = get_http_client(), MagicMock()
+    monkeypatch.setattr(client, "get_session", open_session)
+    monkeypatch.setattr(http_client_manager, "logger", log)
+    before = (client._error_count, client._active_requests)
 
     await _transcribe_through_the_registry(provider, choice, language, tmp_path)
 
     session.request.assert_not_awaited()
+    assert (client._error_count, client._active_requests) == before, "a refusal is not a failed request"
+    log.error.assert_not_called()
+
+
+@pytest.mark.asyncio
+@_HTTP_PROVIDERS
+async def test_audio_is_not_sent_again_to_where_a_redirect_points(saved, monkeypatch, tmp_path, cls, choice, language):
+    provider = cls()
+    saved(choice)
+    response = MagicMock(status=307, text=AsyncMock(return_value=""))
+    session = MagicMock(request=AsyncMock(return_value=response))
+    monkeypatch.setattr(cls, "is_available", lambda self: True)
+    monkeypatch.setattr(cls, "_resolve_key", lambda self: ("k", "") if cls is TildeProvider else "k")
+    monkeypatch.setattr(get_http_client(), "get_session", AsyncMock(return_value=session))
+
+    await _transcribe_through_the_registry(provider, choice, language, tmp_path)
+
+    session.request.assert_awaited_once()
+    assert session.request.await_args.kwargs["allow_redirects"] is False
 
 
 @pytest.mark.asyncio
