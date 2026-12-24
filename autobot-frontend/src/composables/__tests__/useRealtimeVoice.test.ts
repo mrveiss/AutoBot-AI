@@ -16,17 +16,19 @@ import { nextTick } from 'vue'
 
 // ─── Dependency mocks ────────────────────────────────────
 
-vi.mock('@/config/ssot-config', () => ({
-  getApiBase: () => 'http://localhost:8001/api',
-}))
+vi.mock('@/config/AppConfig.js', () => ({ default: { getTimeout: () => 120000 } }))
 
 vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ debug: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }))
 
-const mockFetchWithAuth = vi.fn()
-vi.mock('@/utils/fetchWithAuth', () => ({
-  fetchWithAuth: (...args: unknown[]) => mockFetchWithAuth(...args),
+const mockCallRaw = vi.fn()
+vi.mock('@/utils/ApiClient', () => ({
+  default: {
+    // Tests see the filled-in URL, as the real client sends it
+    callRaw: (method: string, path: string, init: { path?: { session_id: string } } = {}) =>
+      mockCallRaw(path.replace('{session_id}', init.path?.session_id ?? ''), { method, ...init }),
+  },
 }))
 
 const mockShowToast = vi.fn()
@@ -109,7 +111,7 @@ function holdMicPrompt() {
 }
 
 function postsTo(suffix: string): number {
-  return mockFetchWithAuth.mock.calls.filter(([url]) => String(url).endsWith(suffix)).length
+  return mockCallRaw.mock.calls.filter(([url]) => String(url).endsWith(suffix)).length
 }
 
 // ─── Helpers ─────────────────────────────────────────────
@@ -135,7 +137,7 @@ function sdpResponse(sessionId = 'sess-1'): Response {
 }
 
 function setFetchMock(overrides: Record<string, unknown> = {}) {
-  mockFetchWithAuth.mockImplementation(async (url: string) => {
+  mockCallRaw.mockImplementation(async (url: string) => {
     if (url.includes('/voice/realtime/session')) {
       return sdpResponse()
     }
@@ -174,7 +176,7 @@ describe('useRealtimeVoice', () => {
     mockPC.close.mockClear()
     mockTrack.stop.mockClear()
     mockShowToast.mockClear()
-    mockFetchWithAuth.mockClear()
+    mockCallRaw.mockClear()
     mockPlay.mockReset().mockResolvedValue(undefined)
     players.length = 0
     ;(navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>)
@@ -203,9 +205,9 @@ describe('useRealtimeVoice', () => {
     expect(mockPC.setLocalDescription).toHaveBeenCalledWith(
       expect.objectContaining({ sdp: 'offer-sdp' }),
     )
-    expect(mockFetchWithAuth).toHaveBeenCalledWith(
-      expect.stringContaining('/voice/realtime/session'),
-      expect.objectContaining({ method: 'POST' }),
+    expect(mockCallRaw).toHaveBeenCalledWith(
+      '/api/voice/realtime/session',
+      expect.objectContaining({ method: 'post' }),
     )
     expect(mockPC.setRemoteDescription).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'answer', sdp: ANSWER_SDP }),
@@ -215,7 +217,7 @@ describe('useRealtimeVoice', () => {
   it('posts the offer as the form fields the route requires, with no forced content type', async () => {
     await rtv.connect()
 
-    const [, init] = mockFetchWithAuth.mock.calls[0] as [string, RequestInit]
+    const [, init] = mockCallRaw.mock.calls[0] as [string, RequestInit]
     const form = init.body as FormData
     expect(form).toBeInstanceOf(FormData)
     expect(form.get('sdp')).toBe('offer-sdp')
@@ -236,7 +238,7 @@ describe('useRealtimeVoice', () => {
   })
 
   it('sets failed state when SDP proxy returns non-200', async () => {
-    mockFetchWithAuth.mockImplementation(async () => makeJsonResponse({}, false))
+    mockCallRaw.mockImplementation(async () => makeJsonResponse({}, false))
     await rtv.connect()
     expect(rtv.connectionState.value).toBe('failed')
     expect(rtv.errorMessage.value).toBe('chat.voice.connectionLabel')
@@ -326,7 +328,7 @@ describe('useRealtimeVoice', () => {
 
   it('ends the server session and applies no answer when disconnected during the handshake', async () => {
     let answer: () => void = () => {}
-    mockFetchWithAuth.mockImplementation(async (url: string) => {
+    mockCallRaw.mockImplementation(async (url: string) => {
       if (!url.endsWith('/voice/realtime/session')) return makeJsonResponse({})
       return new Promise<Response>((resolve) => { answer = () => resolve(sdpResponse('sess-late')) })
     })
@@ -344,7 +346,7 @@ describe('useRealtimeVoice', () => {
   it('ignores a cap breach reported late for an earlier call', async () => {
     let breach: () => void = () => {}
     let sessions = 0
-    mockFetchWithAuth.mockImplementation(async (url: string) => {
+    mockCallRaw.mockImplementation(async (url: string) => {
       if (url.endsWith('/response_done')) {
         return new Promise<Response>((resolve) => {
           breach = () => resolve(makeJsonResponse({ status: 'cap_breach', message: 'limit' }))
@@ -408,7 +410,7 @@ describe('useRealtimeVoice', () => {
     ['an HTTP error', async () => makeJsonResponse({}, false)],
     ['a network error', async () => { throw new TypeError('network down') }],
   ])('tells the user and registers nothing when the tool request hits %s', async (_label, toolsFetch) => {
-    mockFetchWithAuth.mockImplementation(async (url: string) => {
+    mockCallRaw.mockImplementation(async (url: string) => {
       if (url.includes('/voice/realtime/tools')) return toolsFetch()
       return sdpResponse()
     })
@@ -436,11 +438,12 @@ describe('useRealtimeVoice', () => {
     await nextTick()
     await new Promise((r) => setTimeout(r, 20))
 
-    expect(mockFetchWithAuth).toHaveBeenCalledWith(
+    expect(mockCallRaw).toHaveBeenCalledWith(
       expect.stringContaining('/voice/realtime/tools/call'),
       expect.objectContaining({
-        method: 'POST',
-        body: expect.stringContaining('call_abc'),
+        method: 'post',
+        body: expect.objectContaining({ call_id: 'call_abc' }),
+        timeout: 120000,
       }),
     )
     const raw = sentMessages.find((m) => {
@@ -453,7 +456,7 @@ describe('useRealtimeVoice', () => {
   })
 
   it('sends object arguments and the session id with a tool call', async () => {
-    mockFetchWithAuth.mockImplementation(async (url: string) =>
+    mockCallRaw.mockImplementation(async (url: string) =>
       url.includes('/tools/call') ? makeJsonResponse({}) : sdpResponse('sess-9'),
     )
     await rtv.connect()
@@ -466,8 +469,8 @@ describe('useRealtimeVoice', () => {
     }) })
     await new Promise((r) => setTimeout(r, 20))
 
-    const call = mockFetchWithAuth.mock.calls.find(([url]) => String(url).includes('/tools/call'))
-    expect(JSON.parse((call![1] as { body: string }).body)).toMatchObject({
+    const call = mockCallRaw.mock.calls.find(([url]) => String(url).includes('/tools/call'))
+    expect((call![1] as { body: unknown }).body).toMatchObject({
       arguments: { query: 'hello' },
       session_id: 'sess-9',
     })
@@ -475,7 +478,7 @@ describe('useRealtimeVoice', () => {
 
   it('drops a tool-list failure that belongs to an earlier call', async () => {
     let failEarlier: () => void = () => {}
-    mockFetchWithAuth.mockImplementation(async (url: string) => {
+    mockCallRaw.mockImplementation(async (url: string) => {
       if (!url.includes('/voice/realtime/tools')) return sdpResponse()
       return new Promise<Response>((_, reject) => { failEarlier = () => reject(new TypeError('late')) })
     })
@@ -526,7 +529,7 @@ describe('useRealtimeVoice', () => {
 
   it('aborts in-flight tool calls when disconnected', async () => {
     let capturedSignal: AbortSignal | undefined
-    mockFetchWithAuth.mockImplementation(async (url: string, opts: { signal?: AbortSignal }) => {
+    mockCallRaw.mockImplementation(async (url: string, opts: { signal?: AbortSignal }) => {
       if (url.includes('/voice/realtime/tools/call')) {
         capturedSignal = opts.signal
         return new Promise<Response>((_, reject) => {

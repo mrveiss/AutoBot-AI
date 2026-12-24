@@ -12,8 +12,8 @@
 import { ref } from 'vue'
 import { useToast } from '@autobot/ui'
 import i18n from '@/i18n'
-import { getApiBase } from '@/config/ssot-config'
-import { fetchWithAuth } from '@/utils/fetchWithAuth'
+import appConfig from '@/config/AppConfig.js'
+import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { canOpenMic, openMicStream } from '@/composables/micCapture'
 import { playRemoteStream, releaseRemoteAudio } from '@/composables/realtimeRemoteAudio'
@@ -64,10 +64,9 @@ const _pendingToolCalls = new Map<string, AbortController>()
 
 // Issue #7421: notify backend to finalise telemetry
 function _endSession(sessionId: string, reason: string): void {
-  void fetchWithAuth(`${getApiBase()}/voice/realtime/session/${sessionId}/end`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ reason }),
+  void apiClient.callRaw('post', '/api/voice/realtime/session/{session_id}/end', {
+    path: { session_id: sessionId },
+    body: { reason },
   }).catch((e) => logger.debug('telemetry end call failed:', e))
 }
 
@@ -127,9 +126,7 @@ async function _registerTools(tools: RealtimeTool[]): Promise<void> {
 // `[]` means no tools are configured; `null` means the request failed (#17734).
 async function _fetchTools(): Promise<RealtimeTool[] | null> {
   try {
-    const res = await fetchWithAuth(`${getApiBase()}/voice/realtime/tools`, {
-      method: 'GET',
-    })
+    const res = await apiClient.callRaw('get', '/api/voice/realtime/tools')
     if (!res.ok) {
       logger.warn('Failed to fetch realtime tools: %s', res.status)
       return null
@@ -211,17 +208,16 @@ async function _dispatchToolCall(call: OaiToolCall): Promise<void> {
   _pendingToolCalls.set(call.call_id, ctrl)
 
   try {
-    const res = await fetchWithAuth(`${getApiBase()}/voice/realtime/tools/call`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const res = await apiClient.callRaw('post', '/api/voice/realtime/tools/call', {
+      body: {
         call_id: call.call_id,
         name: call.name,
         arguments: args,
         // Attributes the call to this session in the audit record and telemetry (#17736).
         session_id: _sessionId,
-      }),
+      },
       signal: ctrl.signal,
+      timeout: appConfig.getTimeout('long'), // a tool may outlast the client's default
     })
 
     if (!res.ok) {
@@ -283,14 +279,15 @@ function _handleDataChannelMessage(raw: string): void {
         }).response?.usage
         if (usage) {
           const sid = _sessionId
-          void fetchWithAuth(`${getApiBase()}/voice/realtime/session/${sid}/response_done`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+          void apiClient.callRaw('post', '/api/voice/realtime/session/{session_id}/response_done', {
+            path: { session_id: sid },
+            body: {
               input_tokens: usage.input_tokens ?? 0,
               output_tokens: usage.output_tokens ?? 0,
               cached_input_tokens: usage.input_token_details?.cached_tokens ?? 0,
-            }),
+              audio_in_s: 0,
+              audio_out_s: 0,
+            },
           }).then(async (res) => {
             if (res.ok) {
               const data = await res.json() as { status?: string; reason?: string; message?: string }
@@ -340,7 +337,7 @@ async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promis
   const form = new FormData()
   form.append('sdp', offer.sdp ?? '')
   form.append('session', '{}') // required by the route; the server decides the session configuration
-  const res = await fetchWithAuth(`${getApiBase()}/voice/realtime/session`, { method: 'POST', body: form })
+  const res = await apiClient.callRaw('post', '/api/voice/realtime/session', { body: form })
   const sessionId = res.headers.get('X-Realtime-Session-Id')
   if (stale()) {
     if (sessionId) _endSession(sessionId, 'normal') // the server opened it for a call that is gone

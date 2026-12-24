@@ -4,14 +4,18 @@
 // `response.done` and all of its outputs, and never when that response was cancelled.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
-vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
+vi.mock('@/config/AppConfig.js', () => ({ default: { getTimeout: () => 120000 } }))
 vi.mock('@/utils/debugUtils', () => ({ createLogger: () => ({ debug: vi.fn(), warn: vi.fn(), error: vi.fn() }) }))
 vi.mock('@autobot/ui', () => ({ useToast: () => ({ showToast: vi.fn() }) }))
 vi.mock('@/i18n', () => ({ default: { global: { t: (key: string) => key } } }))
 
-const mockFetchWithAuth = vi.fn()
-vi.mock('@/utils/fetchWithAuth', () => ({
-  fetchWithAuth: (...args: unknown[]) => mockFetchWithAuth(...args),
+const mockCallRaw = vi.fn()
+vi.mock('@/utils/ApiClient', () => ({
+  default: {
+    // Tests see the filled-in URL, as the real client sends it
+    callRaw: (method: string, path: string, init: { path?: { session_id: string } } = {}) =>
+      mockCallRaw(path.replace('{session_id}', init.path?.session_id ?? ''), { method, ...init }),
+  },
 }))
 
 const sent: { type: string; item?: { call_id: string; output: string } }[] = []
@@ -62,11 +66,11 @@ describe('realtime tool turns', () => {
   beforeEach(async () => {
     sent.length = 0
     release.clear()
-    mockFetchWithAuth.mockReset().mockImplementation(async (url: string, init?: { body?: string }) => {
+    mockCallRaw.mockReset().mockImplementation(async (url: string, init?: { body?: { call_id: string } }) => {
       if (!url.endsWith('/tools/call')) {
         return new Response('v=0', { headers: { 'X-Realtime-Session-Id': 's1' } })
       }
-      const { call_id: callId } = JSON.parse(init!.body!) as { call_id: string }
+      const { call_id: callId } = init!.body!
       return new Promise<Response>((resolve) => release.set(callId, () => resolve(new Response('{}'))))
     })
     await rtv.connect()
