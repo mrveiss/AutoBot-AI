@@ -28,7 +28,7 @@ from media.audio.recorded_model import for_recording, note_used, recorded_pipeli
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 from voice_processing.providers import AUTO_LANGUAGE, ProviderUnavailable, SpeechProvider, TranscriptSegment
 from voice_processing.providers.generic_provider import GENERIC_LANGUAGES
-from voice_processing.providers.word_segments import group_words, text_of, words_of
+from voice_processing.providers.word_segments import group_text, group_words, words_of
 
 logger = get_logger(__name__)
 
@@ -70,7 +70,7 @@ def _word_segments(result: WhisperTranscription, language: str) -> List[Transcri
     lang = language or result.language
     return [
         TranscriptSegment(
-            text_of(group),
+            group_text(group),
             group[0]["start"],
             group[-1]["end"],
             WHISPER_TEXT_CONFIDENCE,

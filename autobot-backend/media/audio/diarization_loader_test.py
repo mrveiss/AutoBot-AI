@@ -16,7 +16,7 @@ from media.audio import diarization_loader as loader
 from media.audio import diarization_service
 
 REPO = "pyannote/speaker-diarization-community-1"
-TOKEN = "vault-token"  # nosec B105 - a made-up value
+TOKEN = "vault-token"  # nosec B105  # a made-up value
 _LOG_LEVELS = ("debug", "info", "warning", "error", "exception", "critical")
 
 

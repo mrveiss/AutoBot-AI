@@ -30,7 +30,7 @@ def words_of(chunks: list[dict]) -> list[dict]:
     return words
 
 
-def text_of(group: list[dict]) -> str:
+def group_text(group: list[dict]) -> str:
     """The group's text as the engine spaced it."""
     return "".join(word["raw"] for word in group).strip()
 
