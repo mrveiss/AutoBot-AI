@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The workspace env vars (#23105) and the Company OS secrets master key (#23110), registered apart from the large
-backend registry."""
+"""The workspace env vars (#23105), the task-container limits (#17920) and the Company OS secrets master key
+(#23110), registered apart from the large backend registry."""
 
 from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 

@@ -8,7 +8,7 @@ its grandfathered file-size ceiling (#14236) with no slack, so a variable
 that needs registering goes in its own per-component module instead of
 raising that ceiling. ``env_registry_agent_runtime.py`` holds the sibling
 population sized in the same sweep for the agent-loop/orchestration side;
-this one holds the rest -- chat, sessions, workspaces, memory, notifications,
+this one holds the rest -- chat, sessions, memory, notifications,
 auth, tooling, and knowledge indexing. #15151 later added three ``network``
 vars found the same way, from a different reader shape (see below).
 

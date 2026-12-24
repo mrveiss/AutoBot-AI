@@ -6,8 +6,8 @@ Split out of ``env_registry.py`` rather than added inline (#13099) — that
 file was already at its grandfathered file-size ceiling (#14236) with no
 slack, so a same-file addition would have required raising the ceiling,
 which the ratchet forbids. ``AUTOBOT_LLC_H2A_BRIEF_CACHE_TTL`` moved here
-from its previous inline registration at the same time, so every LLC var
-lives in one place instead of being split by accident of when it was added.
+from its previous inline registration at the same time. Attachment storage is in
+``env_registry_llc_attachments`` (#17920) and the outbox in ``env_registry_llc_outbox``.
 
 Registration contract (import side effect, ordering): see ``env_registry`` (#16415).
 
