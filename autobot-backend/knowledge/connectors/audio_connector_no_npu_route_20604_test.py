@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_SIZE
-from knowledge.connectors.audio_connector import AudioConnector, TranscriptionUnavailableError
+from knowledge.connectors.audio_connector import AudioConnector, SpeechModelUnavailableError
 from knowledge.connectors.models import ConnectorConfig
 from media.audio.chunked_transcription import PieceTranscript
 from media.audio.pipeline import WhisperTranscription
@@ -102,7 +102,7 @@ async def test_contrast_the_http_probe_does_record_a_whisper_transcribe_request(
 @pytest.mark.asyncio
 async def test_an_unavailable_pipeline_fails_the_ingest(tmp_path):
     with patch("media.audio.pipeline.get_whisper_pipeline", return_value=None):
-        with pytest.raises(TranscriptionUnavailableError):
+        with pytest.raises(SpeechModelUnavailableError):
             await _connector()._run_transcription(_wav(tmp_path / "v.wav", 0.5))
 
 

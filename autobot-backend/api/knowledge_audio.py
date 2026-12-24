@@ -43,7 +43,7 @@ def audio_ingest_result(requested: str, word_count: int, metadata: dict) -> dict
 async def fetch_transcript(connector, source_id: str):
     """``connector.fetch_content``, with each way of failing answered by its status and a fixed message."""
     # Imported here: these packages pull the decode and speech stacks (#17138).
-    from knowledge.connectors.audio_connector import TranscriptionUnavailableError
+    from knowledge.connectors.audio_connector import SpeechModelUnavailableError
     from media.audio.recording_energy import UnmeasurableAudioError
 
     try:
@@ -51,7 +51,7 @@ async def fetch_transcript(connector, source_id: str):
     except UnmeasurableAudioError as exc:
         logger.warning("Audio ingest refused: %s", exc)
         raise HTTPException(status_code=422, detail="The recording could not be decoded or is too long") from exc
-    except TranscriptionUnavailableError as exc:
+    except SpeechModelUnavailableError as exc:
         logger.warning("Audio ingest has no speech recognition: %s", exc)
         raise HTTPException(status_code=503, detail="Speech recognition is not available") from exc
     except asyncio.TimeoutError as exc:
