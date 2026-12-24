@@ -2,26 +2,32 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Durations a setting may hold: positive and finite, or the field's default (#19730).
+"""Checks a setting passes before anything reads it (#19730).
 
-``TimeoutConfig`` inherits this, so every ``config.timeout.<name>`` in seconds is checked once, where it is read from
-the environment. Its readers hand the value to ``aiohttp.ClientTimeout`` (zero switches the deadline off), to
-``asyncio.wait_for`` (zero expires at once) and to ``int()`` (``nan`` and ``inf`` raise).
+A duration is positive and finite, or the field's default is used.
+
+``TimeoutConfig`` inherits ``PositiveSecondsSettings``, so every ``config.timeout.<name>`` in seconds is checked once,
+where it is read from the environment. Its readers hand the value to ``aiohttp.ClientTimeout`` (zero switches the
+deadline off), to ``asyncio.wait_for`` (zero expires at once) and to ``int()`` (``nan`` and ``inf`` raise).
 
 An unusable value logs a warning and the default is used, the same posture as ``ssot_llm_sampling``.
+
+A name its readers compare with lowercase literals is a ``LowerCase``.
 """
 
 from __future__ import annotations
 
 import logging
 import math
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import field_validator
+from pydantic import BeforeValidator, field_validator
 from pydantic_settings import BaseSettings
 
 # stdlib logger: this is a leaf under ssot_config, and get_logger reads config (an import cycle, #23026)
 logger = logging.getLogger(__name__)
+
+LowerCase = Annotated[str, BeforeValidator(lambda value: str(value).strip().lower())]
 
 
 class PositiveSecondsSettings(BaseSettings):
