@@ -27,11 +27,11 @@ logger = logging.getLogger(__name__)
 async def test_autobot_kb():
     """Test the actual AutoBot knowledge base"""
     try:
-        from config import config as global_config
+        from config import config_manager
         from knowledge_base import KnowledgeBase
 
         # Initialize KB
-        kb = KnowledgeBase(config_manager=global_config)
+        kb = KnowledgeBase(config_manager=config_manager)
         await kb.ainit()
 
         # Test search with correct signature
