@@ -114,12 +114,12 @@ class SyncOperationsMixin:
             self._refresh_if_stale()
             return self._config.get(key, default)
 
-    def get_nested(self, path: str, default: Any = None) -> Any:
-        """Get nested config value using dot notation (synchronous)"""
+    def get_nested(self, path: str | Sequence[str], default: Any = None) -> Any:
+        """Get a nested config value (synchronous); *path* as in :meth:`set_nested`."""
         with self._get_sync_lock():
             self._refresh_if_stale()
 
-            keys = path.split(".")
+            keys = path.split(".") if isinstance(path, str) else path
             current = self._config
 
             try:

@@ -5,7 +5,7 @@
 """Settings writers set and save in one ``settings_write()``.
 
 Web research, agent rollback and the selected model (#23721); inference optimization settings (#23724);
-the cloud provider selection (#23728).
+the cloud provider selection (#23728). A name that holds a dot stays one key (#23759).
 """
 
 import asyncio
@@ -186,3 +186,15 @@ def test_an_llm_setting_whose_name_holds_a_dot_is_saved_under_that_name(live_man
     config_service.ConfigService.update_llm_config({"a.setting": "on"})
 
     assert _value_on_disk(tmp_path, "llm_config")["a.setting"] == "on"
+
+
+@pytest.mark.parametrize("environment", ["staging", "eu.staging"])
+def test_the_timeouts_of_an_environment_whose_name_holds_a_dot_are_found(live_manager, environment):
+    override = {"timeouts": {"redis": {"operations": {"get": 7}}}}
+    manager = live_manager(
+        {"timeouts": {"redis": {"operations": {"get": 3, "set": 4}}}, "environments": {environment: override}}
+    )
+
+    assert manager.get_timeout_for_env("redis.operations", "get", environment=environment) == 7.0
+    assert manager.get_timeout_for_env("redis.operations", "set", environment=environment) == 4.0
+    assert manager.get_timeout_group("redis.operations", environment=environment) == {"get": 7.0, "set": 4.0}
