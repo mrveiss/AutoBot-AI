@@ -227,13 +227,19 @@ def test_until_the_server_starts_a_read_on_the_loop_gets_the_redis_value(world):
 
 def test_a_redis_that_hangs_does_not_hold_the_start_up(world, monkeypatch):
     backing, _clock, here, _there = world
-    release = threading.Event()
+    release, returned = threading.Event(), threading.Event()
+
+    def hang(key):
+        release.wait(_WAIT)
+        returned.set()
+        release.set()  # a regression then fails after one wait, not after one per key
+
     monkeypatch.setattr(here, "REDIS_ACQUIRE_TIMEOUT_SECONDS", 0.05)
-    monkeypatch.setattr(backing, "get", lambda key: release.wait(_WAIT) and None)
+    monkeypatch.setattr(backing, "get", hang)
 
     async def start():
         await here.ConfigRegistry.start_serving()
-        started_while_hanging = not release.is_set()
+        started_while_hanging = not returned.is_set()
         release.set()  # before the loop closes: closing waits for the worker thread
         return started_while_hanging
 
