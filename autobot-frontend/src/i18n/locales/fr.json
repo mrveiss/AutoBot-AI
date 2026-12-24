@@ -5531,6 +5531,8 @@
       "busy": "Cet enregistrement est déjà en cours de traitement.",
       "failed": "Impossible de relancer l’enregistrement.",
       "queueUnavailable": "La file de tâches est indisponible. Relancez l’enregistrement plus tard.",
+      "cancelQueued": "Annuler le traitement en attente",
+      "cancelled": "Le traitement a été annulé.",
       "lastRunFailed": "La dernière exécution a échoué. La transcription précédente est affichée ci-dessous."
     },
     "versions": {

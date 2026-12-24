@@ -6029,6 +6029,8 @@
       "busy": "Diese Aufnahme wird bereits verarbeitet.",
       "failed": "Die Aufnahme konnte nicht erneut gestartet werden.",
       "queueUnavailable": "Die Aufgabenwarteschlange ist nicht verfügbar. Führen Sie die Aufnahme später erneut aus.",
+      "cancelQueued": "Wartenden Lauf abbrechen",
+      "cancelled": "Der Lauf wurde abgebrochen.",
       "lastRunFailed": "Der letzte Lauf ist fehlgeschlagen. Unten steht das frühere Transkript."
     },
     "versions": {

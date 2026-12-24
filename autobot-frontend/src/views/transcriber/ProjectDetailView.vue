@@ -77,6 +77,16 @@ function onQueued(recording: Recording) {
   store.setRecordings(recordings.value)
 }
 
+// A run the queue lost would block every correction until it is taken back (#23666).
+async function cancelQueued(recording: Recording) {
+  try {
+    onQueued(await api.cancelQueuedRun(recording.id))
+  } catch (err) {
+    logger.warn('Failed to cancel the queued run', err)
+    await onProcessingSettled(recording.id) // most likely a worker has started it: show that
+  }
+}
+
 // A recording finished (or failed) processing — refresh its row from the server.
 async function onProcessingSettled(recordingId: number) {
   try {
@@ -217,7 +227,9 @@ onMounted(load)
             {{
               recording.failure_stage === 'QueueUnavailable'
                 ? t('transcriber.rerun.queueUnavailable')
-                : recording.failure_reason || 'Transcription failed.'
+                : recording.failure_stage === 'Cancelled'
+                  ? t('transcriber.rerun.cancelled')
+                  : recording.failure_reason || 'Transcription failed.'
             }}
           </span>
         </div>
@@ -230,6 +242,14 @@ onMounted(load)
             @click="openTranscript(recording)"
           >
             View transcript
+          </button>
+          <button
+            v-if="recording.status === 'pending'"
+            type="button"
+            class="btn btn-sm cancel-queued-button"
+            @click="cancelQueued(recording)"
+          >
+            {{ t('transcriber.rerun.cancelQueued') }}
           </button>
           <!-- A processing run can be stale; the API refuses a live one (#23666). -->
           <button

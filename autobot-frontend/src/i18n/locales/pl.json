@@ -4841,6 +4841,8 @@
       "busy": "To nagranie jest już przetwarzane.",
       "failed": "Nie udało się ponownie uruchomić nagrania.",
       "queueUnavailable": "Kolejka zadań jest niedostępna. Uruchom nagranie ponownie później.",
+      "cancelQueued": "Anuluj oczekujące przetwarzanie",
+      "cancelled": "Przetwarzanie zostało anulowane.",
       "lastRunFailed": "Ostatnie przetwarzanie nie powiodło się. Poniżej wcześniejsza transkrypcja."
     },
     "versions": {

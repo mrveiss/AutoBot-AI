@@ -5231,6 +5231,8 @@
       "busy": "Esta gravação já está a ser processada.",
       "failed": "Não foi possível executar novamente a gravação.",
       "queueUnavailable": "A fila de tarefas está indisponível. Execute a gravação novamente mais tarde.",
+      "cancelQueued": "Cancelar a execução em fila",
+      "cancelled": "A execução foi cancelada.",
       "lastRunFailed": "A última execução falhou. A transcrição anterior é apresentada abaixo."
     },
     "versions": {

@@ -15,9 +15,10 @@ const getProject = vi.fn()
 const listRecordings = vi.fn()
 const getRecording = vi.fn()
 const deleteRecording = vi.fn()
+const cancelQueuedRun = vi.fn()
 
 vi.mock('@/composables/transcriber/useTranscriberApi', () => ({
-  useTranscriberApi: () => ({ getProject, listRecordings, getRecording, deleteRecording }),
+  useTranscriberApi: () => ({ getProject, listRecordings, getRecording, deleteRecording, cancelQueuedRun }),
 }))
 
 // --- router mock ------------------------------------------------------------
@@ -128,6 +129,21 @@ describe('ProjectDetailView.vue', () => {
 
     const processingBtn = wrapper.findAll('.recording-card')[1].find('.recording-actions .btn')
     expect(processingBtn.attributes('disabled')).toBeDefined()
+  })
+
+  it('cancels a queued run, and only a queued one', async () => {
+    listRecordings.mockResolvedValue([recording(10, 'complete'), recording(12, 'pending')])
+    cancelQueuedRun.mockResolvedValue(recording(12, 'error', { failure_stage: 'Cancelled' }))
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.findAll('.cancel-queued-button')).toHaveLength(1)
+    await wrapper.find('.cancel-queued-button').trigger('click')
+    await flushPromises()
+
+    expect(cancelQueuedRun).toHaveBeenCalledWith(12)
+    expect(wrapper.find('.cancel-queued-button').exists()).toBe(false)
+    expect(wrapper.text()).toContain(en.transcriber.rerun.cancelled)
   })
 
   it('prepends an uploaded recording to the list', async () => {

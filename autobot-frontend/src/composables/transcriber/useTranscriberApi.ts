@@ -201,6 +201,7 @@ export function useTranscriberApi() {
     // Runs and versions (#23666)
     rerunRecording: (id: number, options: RerunOptions) =>
       api.post<Recording>(`${base}/recordings/${id}/rerun`, options),
+    cancelQueuedRun: (id: number) => api.post<Recording>(`${base}/recordings/${id}/cancel-queued`),
     listVersions: (id: number) => api.get<TranscriptVersion[]>(`${base}/recordings/${id}/versions`),
     restoreVersion: (id: number, version: number) =>
       api.post<Recording>(`${base}/recordings/${id}/versions/${version}/restore`),

@@ -4858,6 +4858,8 @@
       "busy": "Šis ieraksts jau tiek apstrādāts.",
       "failed": "Ierakstu neizdevās palaist vēlreiz.",
       "queueUnavailable": "Uzdevumu rinda nav pieejama. Palaidiet ierakstu vēlāk.",
+      "cancelQueued": "Atcelt rindā esošo apstrādi",
+      "cancelled": "Apstrāde tika atcelta.",
       "lastRunFailed": "Pēdējā apstrāde neizdevās. Zemāk redzams iepriekšējais transkripts."
     },
     "versions": {

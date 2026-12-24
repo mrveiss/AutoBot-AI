@@ -6038,6 +6038,8 @@
       "busy": "Esta grabación ya se está procesando.",
       "failed": "No se pudo volver a ejecutar la grabación.",
       "queueUnavailable": "La cola de tareas no está disponible. Vuelva a ejecutar la grabación más tarde.",
+      "cancelQueued": "Cancelar la ejecución en cola",
+      "cancelled": "La ejecución se canceló.",
       "lastRunFailed": "La última ejecución falló. Abajo se muestra la transcripción anterior."
     },
     "versions": {

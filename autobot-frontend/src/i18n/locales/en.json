@@ -11415,6 +11415,8 @@
       "busy": "This recording is already being processed.",
       "failed": "The recording could not be run again.",
       "queueUnavailable": "The task queue is unavailable. Run the recording again later.",
+      "cancelQueued": "Cancel queued run",
+      "cancelled": "The run was cancelled.",
       "lastRunFailed": "The last run failed. The earlier transcript is shown below."
     },
     "versions": {
