@@ -12,6 +12,7 @@
 import { ref, reactive } from 'vue'
 import { makeAxiosCompatClient } from '@/utils/slmApiCompat'
 import type { components } from '@/types/generated/api'
+import i18n from '@/i18n'
 import { SYNC_RUN_ERROR_LIMIT, SYNC_RUN_POLL_MS } from '@/constants/api-timeouts'
 import { noteSyncActions, type SyncAction } from './syncActions'
 
@@ -275,7 +276,8 @@ export function useRoles() {
     }
   }
 
-  /** Wait for a sync that outlasts its request (#23661). There is no time limit; only lost contact ends it. */
+  /** Wait for a sync that outlasts its request (#23661). There is no time limit; only lost contact ends it,
+   *  or a server that no longer knows the run: it restarted before the first step was recorded. */
   async function followSyncRun(runId: string): Promise<RoleSyncResult> {
     let failures = 0
     for (;;) {
@@ -285,6 +287,9 @@ export function useRoles() {
         run = (await client.get<SyncRun>(`/code-sync/post-sync-runs/${runId}`)).data
         failures = 0
       } catch (e: unknown) {
+        if ((e as { response?: { status?: number } }).response?.status === 404) {
+          return { success: false, message: i18n.global.t('codeSyncView.syncEndUnknown'), nodes_synced: 0, run_id: runId }
+        }
         failures += 1
         if (failures >= SYNC_RUN_ERROR_LIMIT) throw e
         continue

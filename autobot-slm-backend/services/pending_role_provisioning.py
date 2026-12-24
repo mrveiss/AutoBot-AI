@@ -321,14 +321,18 @@ async def run_update_all_nodes(
     the restart cuts the run, the restarted process does the second step (``services/pending_role_resume.py``).
     """
     from services.pending_role_resume import clear_provision_marker, mark_provision_after_restart
+    from services.post_sync_timeouts import OPTIONAL_POST_SYNC_TIMEOUT_S
     from services.rollback_target import FLEET_UPDATE_PLAYBOOK
 
     restart_args = _raw_restart_args({RESTART_VAR: restart})  # the one no_restart_args call site (#20743)
     early = await _provision_before_update(node_id, limit, restart_args)
     if resume_after_restart:
         await mark_provision_after_restart(node_id)
+    # the media install gets the limit a role sync gives it (#23661)
+    play_vars = {"media_install_timeout_s": str(OPTIONAL_POST_SYNC_TIMEOUT_S), **restart_args.get("extra_vars", {})}
+    skipping = {key: value for key, value in restart_args.items() if key != "extra_vars"}
     result = await executor.execute_playbook(
-        playbook_name=FLEET_UPDATE_PLAYBOOK, limit=limit, **playbook_kwargs, **restart_args
+        playbook_name=FLEET_UPDATE_PLAYBOOK, limit=limit, extra_vars=play_vars, **playbook_kwargs, **skipping
     )
     result = _with_early_messages(result, early, node_id)
     if resume_after_restart:

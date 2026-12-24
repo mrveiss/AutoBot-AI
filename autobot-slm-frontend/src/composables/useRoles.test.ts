@@ -37,6 +37,7 @@ vi.mock('@/utils/ApiClient', () => ({
 
 import { useRoles, joinSystemdUnits, parseSystemdUnits } from './useRoles'
 import { lastSyncActions } from './syncActions'
+import i18n from '@/i18n'
 
 type RawCall = [string, { method: string; body?: unknown }]
 
@@ -247,6 +248,26 @@ describe('useRoles — migrated onto slmApiClient (#12420 Phase 2 batch 7)', () 
         const syncing = useRoles().syncRole('backend')
         await vi.advanceTimersByTimeAsync(10_000)
         expect(await syncing).toMatchObject({ success: false, message: 'not known' })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('syncRole stops at once when the server no longer knows the run', async () => {
+      vi.useFakeTimers()
+      try {
+        mockRaw
+          .mockResolvedValueOnce(jsonResponse({ success: true, status: 'running', run_id: 'r3', message: 'running' }))
+          .mockResolvedValueOnce(errorResponse(502, { detail: 'restarting' })) // retried
+          .mockResolvedValue(errorResponse(404, { detail: 'Unknown post-sync run: r3' }))
+        const syncing = useRoles().syncRole('backend')
+        await vi.advanceTimersByTimeAsync(10_000)
+
+        const result = await syncing
+        expect(result.success).toBe(false)
+        expect(result.message).toBe(i18n.global.t('codeSyncView.syncEndUnknown'))
+        expect(result.message).not.toContain('r3')
+        expect(mockRaw).toHaveBeenCalledTimes(3)
       } finally {
         vi.useRealTimers()
       }

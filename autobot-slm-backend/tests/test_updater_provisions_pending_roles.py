@@ -250,6 +250,7 @@ def test_pending_roles_are_provisioned_before_and_after_a_successful_update(monk
     ex = _Executor()
     result, seen = _run(ex, monkeypatch, "provisioned newly assigned role(s) vnc", progress_callback="cb")
     assert ex.calls[0]["playbook_name"] == "update-all-nodes.yml" and ex.calls[0]["progress_callback"] == "cb"
+    assert int(ex.calls[0]["extra_vars"]["media_install_timeout_s"]) > 0  # #23661
     assert seen == [("n1", {})] * 2, "one call before the play's vnc gate (#22262), one after it"
     assert result["success"] is True and "provisioned newly assigned role(s) vnc" in result["output"]
 
@@ -257,7 +258,8 @@ def test_pending_roles_are_provisioned_before_and_after_a_successful_update(monk
 def test_a_sync_without_restarts_provisions_without_restarts_too(monkeypatch) -> None:
     ex = _Executor()
     _, seen = _run(ex, monkeypatch, "", restart=False)
-    assert ex.calls[0]["skip_tags"] == ["restart"] and ex.calls[0]["extra_vars"] == NO_RESTART["extra_vars"]
+    assert ex.calls[0]["skip_tags"] == ["restart"]
+    assert ex.calls[0]["extra_vars"]["autobot_restart_services"] == "false"
     assert seen == [("n1", NO_RESTART)] * 2
 
 

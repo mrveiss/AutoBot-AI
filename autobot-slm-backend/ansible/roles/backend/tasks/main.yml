@@ -1094,7 +1094,7 @@
         become_user: "{{ backend_user }}"
         environment:
           PIP_DEFAULT_TIMEOUT: "120"
-        timeout: 600
+        timeout: "{{ media_install_timeout_s | default(900) }}"
     rescue:
       - name: "Backend | Warn that the media libraries are missing (#23661)"
         ansible.builtin.set_fact:

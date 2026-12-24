@@ -1130,8 +1130,9 @@
         - name: "[PLAY 2] Backend | Install media libraries (#23661)"
           command:
             # timeout(1), not the task keyword: an expired keyword fails the task before failed_when is read.
+            # The updater passes the limit it uses for a role sync (AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S).
             cmd: >-
-                 timeout -k 30 600
+                 timeout -k 30 {{ media_install_timeout_s | default(900) }}
                  {{ autobot.base_dir }}/autobot-backend/venv/bin/pip install
                  -r {{ autobot.base_dir }}/autobot-backend/requirements-media.txt
                  -c {{ autobot.base_dir }}/constraints/shared.txt

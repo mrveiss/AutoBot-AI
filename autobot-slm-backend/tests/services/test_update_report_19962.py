@@ -158,6 +158,47 @@ def test_a_failure_that_a_rescue_handled_is_not_the_failed_task():
     assert first_failure(_run_with_media_fatal(recap, other))["task"] == "Real failure"
 
 
+def _task(name: str, *lines: str) -> str:
+    return "\n".join((f"TASK [{name}] ****", *lines)) + "\n"
+
+
+_NODE_FATAL = 'fatal: [node]: FAILED! => {"msg": "x"}'
+
+
+def _recap(failed: int, rescued: int = 0, ignored: int = 0) -> str:
+    return (
+        "PLAY RECAP ****\n"
+        f"node : ok=9 changed=1 unreachable=0 failed={failed} skipped=2 rescued={rescued} ignored={ignored}\n"
+    )
+
+
+def test_an_ignored_failure_is_not_named_when_the_same_host_fails_later():
+    log = _task("mark synced", _NODE_FATAL, "...ignoring") + _task("verify", _NODE_FATAL)
+    assert first_failure(log + _recap(failed=1, ignored=1))["task"] == "verify"
+    assert first_failure(log)["task"] == "verify", "also while the run has no recap yet"
+
+
+def test_a_rescued_failure_is_not_named_when_the_same_host_fails_later():
+    log = _task("media", _NODE_FATAL) + _task("warn", "ok: [node]") + _task("verify", _NODE_FATAL)
+    assert first_failure(log + _recap(failed=1, rescued=1))["task"] == "verify"
+
+
+def test_the_items_of_a_loop_are_one_failed_task():
+    items = [f'failed: [node] (item={item}) => {{"msg": "x"}}' for item in ("a", "b (c)")]
+    rescued = _task("rescued loop", *items) + _task("verify", _NODE_FATAL)
+    assert first_failure(rescued + _recap(failed=1, rescued=1))["task"] == "verify"
+    ignored = _task("ignored loop", items[0], "ok: [node] => (item=d)", items[1], "...ignoring")
+    assert first_failure(ignored + _recap(failed=0, ignored=1)) is None
+    assert first_failure(_task("loop", *items) + _recap(failed=1))["task"] == "loop"
+
+
+def test_the_failure_of_an_earlier_run_in_the_log_is_counted_by_its_own_recap():
+    earlier = _task("first run", _NODE_FATAL) + _recap(failed=1)
+    later = _task("handled", _NODE_FATAL) + _recap(failed=0, rescued=1)
+    assert first_failure(earlier + later)["task"] == "first run"
+    assert first_failure(later + earlier)["task"] == "first run"
+
+
 def test_a_failure_is_named_while_its_run_has_no_recap_yet():
     log = _run_with_media_fatal("").split("PLAY RECAP")[0]
     assert first_failure(log)["task"] == "Backend | Install media libraries (#23661)"
