@@ -211,13 +211,16 @@ check_backend_status() {
 check_vnc_status() {
     echo -e "${CYAN}VNC Desktop (WSL):${NC}"
 
-    local xvfb_status=$(systemctl is-active xvfb@1 2>/dev/null || echo "inactive")
-    local vnc_status=$(systemctl is-active vncserver@1 2>/dev/null || echo "inactive")
-    local novnc_status=$(systemctl is-active novnc 2>/dev/null || echo "inactive")
+    local xvfb_status
+    xvfb_status=$(systemctl is-active xvfb@1 2>/dev/null) || true  # prints the state even when it exits non-zero
+    local vnc_status
+    vnc_status=$(systemctl is-active vncserver@1 2>/dev/null) || true  # prints the state even when it exits non-zero
+    local novnc_status
+    novnc_status=$(systemctl is-active novnc 2>/dev/null) || true  # prints the state even when it exits non-zero
 
-    echo "  Xvfb: $xvfb_status"
-    echo "  VNC Server: $vnc_status"
-    echo "  noVNC: $novnc_status"
+    echo "  Xvfb: ${xvfb_status:-inactive}"
+    echo "  VNC Server: ${vnc_status:-inactive}"
+    echo "  noVNC: ${novnc_status:-inactive}"
 
     if [ "$xvfb_status" = "active" ] && [ "$vnc_status" = "active" ] && [ "$novnc_status" = "active" ]; then
         echo -e "  Status: ${GREEN}All services running${NC}"

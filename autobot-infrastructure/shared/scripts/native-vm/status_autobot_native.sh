@@ -67,8 +67,11 @@ get_service_status() {
         return 1
     fi
 
-    local status_output=$(ssh -i "$SSH_KEY" "$SSH_USER@$vm_ip" \
-        "sudo systemctl is-active $service_name 2>/dev/null" || echo "unknown")
+    # systemctl exits non-zero for a stopped service but still prints its state: only no output means unknown.
+    local status_output
+    status_output=$(ssh -i "$SSH_KEY" "$SSH_USER@$vm_ip" \
+        "sudo systemctl is-active $service_name 2>/dev/null") || true
+    status_output="${status_output:-unknown}"
 
     case "$status_output" in
         "active")
@@ -102,10 +105,11 @@ get_detailed_service_info() {
 
     echo "    Service: $service_name"
 
-    local status_info=$(ssh -i "$SSH_KEY" "$SSH_USER@$vm_ip" \
-        "sudo systemctl status $service_name --no-pager -l -n 3" 2>/dev/null || echo "Status unavailable")
+    local status_info
+    status_info=$(ssh -i "$SSH_KEY" "$SSH_USER@$vm_ip" \
+        "sudo systemctl status $service_name --no-pager -l -n 3" 2>/dev/null) || true
 
-    if [[ "$status_info" == "Status unavailable" ]]; then
+    if [ -z "$status_info" ]; then
         echo "    Status: Information not available"
         return 1
     fi
