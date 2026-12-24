@@ -11,6 +11,7 @@ import logging  # stdlib: avoids deadlock — config is on the logging-manager i
 import time
 from contextlib import contextmanager
 from copy import deepcopy
+from pathlib import Path
 from typing import Any, Dict, Iterator, Sequence
 
 import yaml
@@ -44,6 +45,26 @@ def reload_if_repaired(manager: Any) -> bool:
         logger.error("Not writing, the configuration cannot be loaded: %s", e)
         raise ConfigFileUnloadableError(manager.settings_file) from e
     return True
+
+
+@contextmanager
+def restored_on_failure(path: Path) -> Iterator[None]:
+    """Put *path* back as it is now if the block fails, removing it if it is not there yet (#23738).
+
+    The caller holds the file's lock. A failed restore is logged, and the block's own error is raised.
+    """
+    previous = path.read_bytes() if path.exists() else None
+    try:
+        yield
+    except BaseException:
+        try:
+            if previous is None:
+                path.unlink(missing_ok=True)
+            else:
+                write_atomically(path, previous.decode("utf-8"))
+        except (OSError, UnicodeDecodeError) as e:
+            logger.error("Could not restore %s after a failed save: %s", path.name, e)
+        raise
 
 
 class SyncOperationsMixin:
@@ -122,6 +143,11 @@ class SyncOperationsMixin:
                 return current
             except (KeyError, TypeError):
                 return default
+
+    def get_nested_copy(self, path: str, default: Any = None) -> Any:
+        """:meth:`get_nested` as a copy the caller may edit without changing the live configuration."""
+        with self._get_sync_lock():
+            return deepcopy(self.get_nested(path, default))
 
     def set(self, key: str, value: Any) -> None:
         """Set a top-level configuration value (synchronous).

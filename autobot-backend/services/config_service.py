@@ -13,7 +13,6 @@ SSOT Migration (Issue #602):
 UPDATED: Now uses config_manager for consistent model selection
 """
 
-import contextlib
 import copy
 from typing import Dict, Optional
 
@@ -29,6 +28,7 @@ from autobot_shared.ssot_config import get_config as get_ssot_config
 # Legacy import for backward compatibility - these now read from SSOT
 from constants.network_constants import NetworkConstants
 from services.config_merge import merge_into_persisted
+from services.config_repair_check import RepairCheck
 from services.config_save_normalize import normalize_logging_for_save
 from services.config_write_lock import CONFIG_WRITE_LOCK, locked_config_write
 from type_defs.common import Metadata
@@ -42,13 +42,15 @@ BACKEND_PORT = _ssot.port.backend if _ssot else NetworkConstants.BACKEND_PORT
 HTTP_PROTOCOL = "http"
 REDIS_HOST_IP = _ssot.vm.redis if _ssot else NetworkConstants.REDIS_VM_IP
 from config import config_manager
-from config.loader import ConfigFileUnloadableError, require_loadable
+from config.loader import require_loadable
 from config.sync_ops import reload_if_repaired
 
 logger = get_logger(__name__)
 
 # Issue #380: Module-level frozenset for LLM provider keys
 _LLM_PROVIDER_KEYS = frozenset({"ollama", "local", "cloud"})
+
+repair_check = RepairCheck()
 
 
 def _apply_task_transport(current_config: Metadata, config_data: Metadata) -> None:
@@ -73,6 +75,7 @@ class ConfigService:
 
     _cached_config = None
     _cache_timestamp = None
+    _cache_generation = None  # the manager's load count the cache was built from
     CACHE_DURATION = 30  # Cache for 30 seconds
     _config_write_lock = CONFIG_WRITE_LOCK  # Issue #481, #18478: see services/config_write_lock.py
 
@@ -86,6 +89,9 @@ class ConfigService:
 
         if ConfigService._cache_timestamp is None:
             return True
+
+        if ConfigService._cache_generation != getattr(config_manager, "_load_generation", None):
+            return True  # loaded again since, possibly from a repaired file (#23738)
 
         return (time.time() - ConfigService._cache_timestamp) > ConfigService.CACHE_DURATION
 
@@ -317,18 +323,23 @@ class ConfigService:
 
     @staticmethod
     def prepare_yaml_write() -> None:
-        """Refuse a broken config.yaml, and load a repaired one, before content is built from memory (#23738)."""
+        """Refuse a broken file, and load a repaired config.yaml, before content is built from memory (#23738).
+
+        settings.json is checked too: the reload that follows a save raises for it, after the save is written.
+        """
         with exclusive_file_lock(config_manager.base_config_file):
             require_loadable(config_manager.base_config_file)
+            settings_file = getattr(config_manager, "settings_file", None)  # test doubles have none
+            if settings_file is not None:
+                require_loadable(settings_file)
             if reload_if_repaired(config_manager):
                 ConfigService.clear_cache()
 
     @staticmethod
     def _load_repaired_config() -> None:
         """Before a read: load a repaired config.yaml, so what is read and may be saved back is not defaults."""
-        with contextlib.suppress(ConfigFileUnloadableError):  # a read serves memory; every writer refuses
-            if reload_if_repaired(config_manager):
-                ConfigService.clear_cache()
+        if repair_check.load(config_manager):
+            ConfigService.clear_cache()
 
     @staticmethod
     def get_full_config() -> Metadata:
@@ -353,6 +364,7 @@ class ConfigService:
 
         try:
             full_config = config_manager.to_dict()
+            generation = getattr(config_manager, "_load_generation", None)
             llm_config = config_manager.get_llm_config()
 
             def get(path, default=None):
@@ -362,6 +374,7 @@ class ConfigService:
 
             ConfigService._cached_config = config_data
             ConfigService._cache_timestamp = time.time()
+            ConfigService._cache_generation = generation
             logger.debug(f"Configuration cached for {ConfigService.CACHE_DURATION} seconds")
 
             return config_data

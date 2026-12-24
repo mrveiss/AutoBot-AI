@@ -54,7 +54,7 @@ async def get_embedding_settings(
     """
     try:
         # Get embedding configuration from unified config manager
-        embedding_config = config_manager.get_nested("backend.llm.unified.embedding", {})
+        embedding_config = config_manager.get_nested_copy("backend.llm.unified.embedding", {})
 
         if not embedding_config:
             # Return default configuration if none exists

@@ -109,6 +109,8 @@ class ConfigManager(
         # What the adopted configuration was built without. The record of failures moves on with every load,
         # also with one that raises and adopts nothing, so it cannot say this later (#23738).
         self._missed_files = frozenset(config_layer_failures())
+        # Counts adopted loads, so a cache built from an earlier one is rebuilt (ConfigService).
+        self._load_generation = getattr(self, "_load_generation", 0) + 1
         self._remember_loaded_state()
         self._sync_cache_timestamp = time.time()
 

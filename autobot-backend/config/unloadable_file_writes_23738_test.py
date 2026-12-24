@@ -20,6 +20,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from config import sync_ops
 from config.loader import ENV_VAR_MAPPINGS, ConfigFileUnloadableError
 from config.manager import ConfigManager
 from config.settings_merge import merge_into_settings_file
@@ -307,6 +308,103 @@ def test_no_key_is_lost_by_saving_after_a_repair(manager, tmp_path, file_name, w
     write(manager)
 
     assert _on_disk(target)["custom"] == {"keep": 1}
+
+
+_MODEL = "backend.llm.local.providers.ollama.selected_model"
+
+
+@pytest.mark.parametrize("settings", ['{"ui": {"theme": "kept"}}', None], ids=["settings-file", "no-settings-file"])
+@pytest.mark.parametrize("restore_fails", [False, True])
+def test_a_model_change_whose_yaml_write_fails_changes_neither_file(manager, tmp_path, settings, restore_fails):
+    target = tmp_path / "settings.json"
+    target.unlink()
+    if settings is not None:
+        target.write_text(settings, encoding="utf-8")
+    manager.reload()
+    before_yaml = (tmp_path / "config.yaml").read_bytes()
+    before_model = manager.get_nested(_MODEL)
+    real_write = sync_ops.write_atomically
+
+    def fail(path, content):
+        if path == manager.base_config_file:
+            raise OSError("disk full")
+        if restore_fails:
+            raise OSError("restore failed")
+        real_write(path, content)
+
+    with patch.object(sync_ops, "write_atomically", fail), pytest.raises(OSError, match="disk full"):
+        if restore_fails and settings is None:
+            with patch.object(type(target), "unlink", side_effect=OSError("restore failed")):
+                manager.update_llm_model("new")
+        else:
+            manager.update_llm_model("new")
+
+    assert (tmp_path / "config.yaml").read_bytes() == before_yaml
+    if not restore_fails:
+        assert (target.read_text(encoding="utf-8") if target.exists() else None) == settings
+        assert manager.get_nested(_MODEL) == before_model
+
+
+def test_a_cache_built_from_the_defaults_is_not_saved_over_a_repaired_file(manager, tmp_path):
+    """A read cached the defaults, the file was repaired, and another reader loaded it."""
+    (tmp_path / "config.yaml").write_text(_BROKEN_YAML["syntax"], encoding="utf-8")
+    manager.reload()
+    assert _Service.get_full_config()["ui"]["theme"] != "mine"
+    (tmp_path / "config.yaml").write_text(json.dumps({"ui": {"theme": "mine"}}), encoding="utf-8")
+    manager.reload()
+
+    _Service.save_full_config(_Service.get_full_config())
+
+    assert _on_disk(tmp_path / "config.yaml")["ui"]["theme"] == "mine"
+
+
+def test_a_file_that_stays_broken_is_checked_once_until_it_changes(manager, tmp_path):
+    (tmp_path / "config.yaml").write_text(_BROKEN_YAML["syntax"], encoding="utf-8")
+    manager.reload()
+
+    with patch.object(sync_ops, "require_loadable", wraps=sync_ops.require_loadable) as check:
+        for _ in range(3):
+            _Service.get_backend_settings()
+            _Service.get_full_config()
+        assert check.call_count == 1
+
+        (tmp_path / "config.yaml").write_text(json.dumps(_USER_FILE), encoding="utf-8")
+        assert _Service.get_backend_settings()["timeout"] == 7
+
+
+@pytest.mark.parametrize("content", _BROKEN_JSON.values(), ids=_BROKEN_JSON.keys())
+@pytest.mark.parametrize("name", ["save_full_config", "update_backend_settings", "update_redis_config"])
+def test_a_broken_settings_file_refuses_the_save_before_the_yaml_is_written(manager, tmp_path, name, content):
+    (tmp_path / "settings.json").write_text(content, encoding="utf-8")
+    before = (tmp_path / "config.yaml").read_bytes()
+
+    with pytest.raises(ConfigFileUnloadableError) as refusal:
+        _YAML_WRITERS[name](manager)
+
+    assert str(refusal.value).startswith("settings.json ")
+    assert (tmp_path / "config.yaml").read_bytes() == before
+
+
+def test_reading_the_embedding_settings_does_not_change_what_a_later_save_writes(manager, tmp_path):
+    from api import embeddings
+
+    section = {"provider": "ollama", "providers": {"ollama": {"selected_model": "stored"}}}
+    (tmp_path / "config.yaml").write_text(
+        json.dumps({"backend": {"llm": {"unified": {"embedding": section}}}}), encoding="utf-8"
+    )
+    manager.reload()
+
+    with (
+        patch.object(embeddings, "config_manager", manager),
+        patch.object(embeddings, "active_embedding_model", lambda: "in-use"),
+    ):
+        response = asyncio.run(embeddings.get_embedding_settings(current_user={}))
+    manager.set_nested("ui.theme", "other")
+    manager.save_config_to_yaml()
+
+    assert b"in-use" in response.body
+    saved = _on_disk(tmp_path / "config.yaml")["backend"]["llm"]["unified"]["embedding"]
+    assert saved["providers"]["ollama"]["selected_model"] == "stored"
 
 
 def test_the_response_names_the_file_to_repair(manager, tmp_path):
