@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER as MASK
 from autobot_shared.secret_redaction import MatchPolicy, redact_nested, redact_url_credentials, redact_url_userinfo
 
@@ -64,7 +65,7 @@ def test_policy_is_a_parameter_and_unknown_policy_raises() -> None:
 
 # --- review round: credential URLs, query policy, content scan, containers, port (#18193) ---
 
-_SK = "sk-" + "a1B2c3D4e5F6g7H8i9J0k1L2"
+_SK = openai_api_key(body="a1B2c3D4e5F6g7H8i9J0k1L2")
 _JWT = ".".join(
     "".join(p)
     for p in (("eyJhbGciOiJ", "IUzI1NiJ9"), ("eyJzdWIiOiIx", "MjM0NTY3ODkwIn0"), ("dBjftJeZ4CVP", "mB92K27uhbUJU1p1r"))

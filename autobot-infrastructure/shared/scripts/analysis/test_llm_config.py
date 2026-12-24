@@ -37,7 +37,7 @@ def check_llm_config():
 
     try:
         # Get config
-        global_config = config.config
+        global_config = config.config_manager
 
         # Print relevant config sections
         logger.info("\n📋 Global LLM Config:")

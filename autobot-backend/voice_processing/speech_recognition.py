@@ -15,22 +15,39 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from autobot_shared.http_egress_guard import EgressBlockedError, assert_egress_policy
 from autobot_shared.logging_manager import get_logger
+from constants.speech_constants import GOOGLE_WEB_SPEECH_URL
 from memory import TaskPriority  # canonical enum (#10626)
 from task_execution_tracker import get_task_tracker
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 from voice_processing.models import AudioInput, SpeechRecognitionResult
-from voice_processing.providers import ProviderUnavailable
+from voice_processing.providers import ProviderUnavailable, confirm_still_chosen
 from voice_processing.types import SpeechQuality
 
 logger = get_logger(__name__)
+
+#: The language a voice command is heard in when the caller names none; the status probe asks about it (#23678).
+DEFAULT_COMMAND_LANGUAGE = "en"
 
 
 class SpeechRecognitionEngine:
     """Speech recognition and transcription engine"""
 
-    def __init__(self):
-        """Initialize speech recognition engine with recognizer components."""
+    #: Whether audio may go to Google. Only a caller the user explicitly chose sets it (#18229, 2026-10-31).
+    use_google = False
+
+    #: What results report as their engine.
+    engine_name = "speech_recognition"
+
+    @property
+    def has_recognition(self) -> bool:
+        """Whether transcripts come from a real recognizer rather than the placeholder."""
+        return self.recognizer is not None
+
+    def __init__(self, use_google: bool = False):
+        """Initialize the recognizer; local Sphinx only unless *use_google*."""
+        self.use_google = use_google
         self.recognizer = None
         self.language_detector = None
         self.noise_reducer = None
@@ -73,7 +90,7 @@ class SpeechRecognitionEngine:
         Run audio analysis operations in parallel for better performance.
         All operations are independent and only read from audio_input.
         """
-        if self.recognizer is not None:
+        if self.has_recognition:
             return await asyncio.gather(
                 self._analyze_audio_quality(audio_input),
                 self._calculate_noise_level(audio_input),
@@ -121,7 +138,7 @@ class SpeechRecognitionEngine:
             metadata={
                 "original_metadata": audio_input.metadata,
                 "processing_timestamp": time.time(),
-                "engine": "speech_recognition" if self.recognizer else "placeholder",
+                "engine": self.engine_name if self.has_recognition else "placeholder",
             },
         )
 
@@ -148,7 +165,7 @@ class SpeechRecognitionEngine:
         quality, noise level and segment metadata intact for callers, while
         ensuring no phantom turn is committed from ambient noise.
         """
-        if self.recognizer is None:
+        if not self.has_recognition:
             # The placeholder transcript is diagnostic text, not a user turn.
             return transcription_result
 
@@ -173,7 +190,9 @@ class SpeechRecognitionEngine:
             "silence_artifact_discarded": True,
         }
 
-    async def transcribe_audio(self, audio_input: AudioInput, language: str = "en") -> SpeechRecognitionResult:
+    async def transcribe_audio(
+        self, audio_input: AudioInput, language: str = DEFAULT_COMMAND_LANGUAGE
+    ) -> SpeechRecognitionResult:
         """Transcribe audio to text using speech recognition.
 
         Args:
@@ -296,12 +315,13 @@ class SpeechRecognitionEngine:
             )
         return results
 
-    def _try_sphinx_recognition(self, audio_data) -> List[Dict[str, Any]]:
+    def _try_sphinx_recognition(self, audio_data, required: bool = False) -> List[Dict[str, Any]]:
         """Try Sphinx offline recognition (Issue #298 - extracted helper).
 
         Sphinx is an optional offline second opinion: an absent backend (``ImportError`` or the
         library's ``RequestError`` for a missing install) means "not available", and
-        ``UnknownValueError`` means no speech. Any other error propagates (#17778).
+        ``UnknownValueError`` means no speech. Any other error propagates (#17778). When Sphinx is the only
+        recogniser (*required*), an absent backend raises :class:`ProviderUnavailable`, never "no speech".
         """
         import speech_recognition as sr
 
@@ -310,6 +330,8 @@ class SpeechRecognitionEngine:
         except sr.UnknownValueError:
             return []
         except (ImportError, sr.RequestError) as e:
+            if required:
+                raise ProviderUnavailable("Local recognition is not available: install pocketsphinx") from e
             logger.debug("Sphinx backend unavailable: %s", e)
             return []
         return [
@@ -319,6 +341,21 @@ class SpeechRecognitionEngine:
                 "engine": "sphinx",
             }
         ]
+
+    async def _recognize_audio(self, audio_data, language: str) -> List[Dict[str, Any]]:
+        """Local Sphinx; Google first only with ``use_google`` and when the egress policy allows it (#18229).
+
+        Owner rulings of 2026-10-30/31: audio leaves only when the user explicitly chose an external provider.
+        """
+        if not self.use_google:
+            return self._try_sphinx_recognition(audio_data, required=True)
+        try:
+            await assert_egress_policy(GOOGLE_WEB_SPEECH_URL)
+        except EgressBlockedError as exc:
+            logger.warning("Google recognition refused by the egress policy: %s", exc)
+            return self._try_sphinx_recognition(audio_data, required=True)
+        await asyncio.to_thread(confirm_still_chosen, "Generic")  # after every wait, right before the send
+        return self._try_google_recognition(audio_data, language) or self._try_sphinx_recognition(audio_data)
 
     async def _perform_speech_recognition(self, audio_input: AudioInput, language: str = "en") -> Dict[str, Any]:
         """Perform actual speech recognition (#1329: language passthrough).
@@ -337,9 +374,7 @@ class SpeechRecognitionEngine:
             raise ProviderUnavailable("SpeechRecognition library not available")
 
         audio_data = self._convert_to_audio_data(audio_input)
-        transcription_results = self._try_google_recognition(audio_data, language)
-        if not transcription_results:
-            transcription_results = self._try_sphinx_recognition(audio_data)
+        transcription_results = await self._recognize_audio(audio_data, language)
         if not transcription_results:
             return empty_result
 

@@ -4,6 +4,7 @@
 # Author: mrveiss
 """Shared deterministic helpers for the config write lock concurrency tests (#21742, #21858)."""
 
+import contextlib
 import threading
 
 #: Longest the test waits to see the second writer NOT enter. Only the negative check is bounded by time;
@@ -36,6 +37,9 @@ class ParkingStore:
         elif me != self._first:
             self.second_entered.set()
         self.values[key] = value
+
+    def settings_write(self):
+        return contextlib.nullcontext()
 
     def save_settings(self):
         pass

@@ -8,6 +8,7 @@
 
 """Orchestration service for the transcription pipeline."""
 
+import asyncio
 import tempfile
 import time
 from pathlib import Path
@@ -51,7 +52,8 @@ class TranscriberOrchestrator:
         detected = await detect_audio_language(audio_path=wav_path, filename_hint=filename)
         if detected is None:
             raise FileNotFoundError(f"Recording {recording_id}: extracted audio is missing: {wav_path}")
-        routing = detected.code if self.provider_registry.get_all_providers(detected.code) else AUTO_LANGUAGE
+        providers = await asyncio.to_thread(self.provider_registry.get_all_providers, detected.code)  # disk read
+        routing = detected.code if providers else AUTO_LANGUAGE
         recorded = None if detected.uncertain else detected.code
         logger.info(
             "Recording %d: language=%s routed=%s source=%s confidence=%s",

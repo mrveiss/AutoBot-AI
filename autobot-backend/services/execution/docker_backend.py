@@ -21,10 +21,10 @@ Storage path is controlled by AUTOBOT_SNAPSHOT_STORAGE_PATH (default /opt/autobo
 """
 
 import asyncio
-import os
 from typing import Any, Dict, Optional, Tuple
 
 from autobot_shared.container_hardening import execution_hardening_kwargs
+from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.time_utils import now_utc
 
@@ -107,13 +107,9 @@ class DockerBackend(ExecutionBackend):
         # Pre-warmed pool (GH#4452)
         # Read from env vars if not explicitly provided
         if use_pool is None:
-            use_pool = os.getenv("AUTOBOT_DOCKER_USE_POOL", "false").lower() == "true"
+            use_pool = env_flag("AUTOBOT_DOCKER_USE_POOL")
         if pool_size is None:
-            try:
-                pool_size = int(os.getenv("AUTOBOT_DOCKER_POOL_SIZE", str(_DEFAULT_POOL_SIZE)))
-            except ValueError:
-                logger.warning("Invalid AUTOBOT_DOCKER_POOL_SIZE env var, using default %d", _DEFAULT_POOL_SIZE)
-                pool_size = _DEFAULT_POOL_SIZE
+            pool_size = env_int("AUTOBOT_DOCKER_POOL_SIZE", _DEFAULT_POOL_SIZE)
 
         self._use_pool = use_pool
         self._pool_size = pool_size

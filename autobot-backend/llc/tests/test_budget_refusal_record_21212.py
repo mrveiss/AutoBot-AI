@@ -98,6 +98,7 @@ class _Env:
             patch(f"{_GATE}.get_async_redis_client", AsyncMock(return_value=self.redis)),
             patch(f"{_GATE}.get_budget_service", budget),
             patch(f"{_GATE}.audit", self.audit),
+            patch(f"{_GATE}.claim_refusal_episode", AsyncMock(return_value=True)),  # the DB mark: #22521 tests
         ]
 
     def __enter__(self):

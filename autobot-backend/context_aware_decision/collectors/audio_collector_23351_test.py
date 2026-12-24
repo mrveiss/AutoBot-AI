@@ -21,8 +21,8 @@ from voice_processing.types import VoiceCommand
 def _bare_system() -> VoiceProcessingSystem:
     """A real VoiceProcessingSystem without the speech engines, which the history path does not use."""
     system = VoiceProcessingSystem.__new__(VoiceProcessingSystem)
-    system.speech_recognition = SimpleNamespace(recognizer=None)
-    system.tts_engine = SimpleNamespace(tts_engine=None)
+    system.speech_recognition = SimpleNamespace(can_transcribe_commands=lambda: False)
+    system.tts_engine = SimpleNamespace(available=False)
     system.voice_command_history = []
     system.max_history = 20
     return system

@@ -123,7 +123,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/schemas_analytics.py": 3532,
     "autobot-backend/api/schemas_chat.py": 702,
     "autobot-backend/api/schemas_code.py": 3242,
-    "autobot-backend/api/schemas_knowledge.py": 5108,
+    "autobot-backend/api/schemas_knowledge.py": 5082,
     "autobot-backend/api/schemas_system.py": 4065,  # #18734 -> 4176; #17731 -> 4175; #21136 -> 4117
     "autobot-backend/api/schemas_workflows.py": 2787,
     "autobot-backend/api/secrets.py": 1135,  # #20557 (was 1145); #19476; vault writes: secrets_system_vault.py; #21204
@@ -194,7 +194,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/events/stream_manager.py": 614,
     "autobot-backend/events/types.py": 885,
     "autobot-backend/hardware_acceleration.py": 609,
-    "autobot-backend/initialization/lifespan.py": 2282,
+    "autobot-backend/initialization/lifespan.py": 2274,
     "autobot-backend/initialization/router_registry/feature_routers.py": 758,
     "autobot-backend/integrations/cloud_integration.py": 616,
     "autobot-backend/integrations/communication_integration.py": 605,
@@ -399,7 +399,6 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/utils/todowrite_optimizer.py": 806,
     "autobot-backend/utils/tool_pattern_analyzer.py": 917,
     "autobot-backend/utils/validators.py": 695,
-    "autobot-backend/voice_interface.py": 903,
     "autobot-backend/workers/audit_tasks.py": 991,
     "autobot-backend/workers/audit_tasks_test.py": 1197,
     "autobot-backend/workflow_scheduler.py": 1070,
@@ -462,10 +461,10 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot_shared/plugin_sdk/plugin_sdk_test.py": 941,
     "autobot_shared/rate_limiter_test.py": 618,
     "autobot_shared/redis_client.py": 674,
-    "autobot_shared/redis_management/connection_manager.py": 1288,
+    "autobot_shared/redis_management/connection_manager.py": 1275,
     "autobot_shared/security/ssrf_guard_test.py": 633,
     "autobot_shared/ssot_config.py": 3154,  # splits: #19319, #15501, #19934, #18057
-    "autobot_shared/ssot_config_test.py": 747,
+    "autobot_shared/ssot_config_test.py": 746,
     "autobot_shared/ssot_constants.py": 855,
     "autobot_shared/user_management/team_service.py": 659,
     "pipeline-scripts/check-pre-commit-hook-pr_test.py": 734,
