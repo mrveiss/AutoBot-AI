@@ -141,14 +141,11 @@ refused `1008` before any RFB byte. Full reasoning is in that function's docstri
 
 **Boundary:** MCP results, tool output, web pages and RAG documents vs. the model, gated by
 [`content_firewall.py`](../../autobot-backend/security/content_firewall.py).
-**Invariant (#23706):** a caller inspects `result_text(result)` and takes the value from `apply_verdict(verdict, result)`,
-never from `verdict.content` or the original. Blocked and escalated are withheld. Quarantined text is rated again after
-cleaning and withheld if still flagged; a quarantined structure keeps its shape only if it is no longer flagged after
-every string (keys included) is cleaned. Guard: `repo_tests/firewall_verdict_consumers_17820_test.py`.
-**Limits:** cleaning removes what the detector's sanitiser removes, so it is only as strong as the detector. A phrase
-split across fields is not read as one, except across MCP text parts; encoded text (base64) is not read. The knowledge
-store is not covered: `ingest_markdown` does not inspect. `POST /rag/advanced_search` returns raw `results` to the
-authenticated client; its `context` is the inspected field to give a model.
+**Invariant (#23706):** a caller takes the value from `apply_verdict(verdict, result)`, never from the original. Blocked
+and escalated are withheld; quarantined is cleaned, rated again, and withheld if still flagged.
+Guard: `repo_tests/firewall_verdict_consumers_17820_test.py`.
+**Limits:** only as strong as the detector. A phrase split across fields is not read as one (MCP text parts are), and
+base64 is not read. `ingest_markdown` (the knowledge store) does not inspect. `POST /rag/advanced_search` returns raw `results` to its client.
 
 ## Cross-cutting
 
