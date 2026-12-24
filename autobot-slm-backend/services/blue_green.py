@@ -46,10 +46,6 @@ logger = logging.getLogger(__name__)
 MIN_CPU_HEADROOM = 30
 MIN_MEMORY_HEADROOM = 30
 
-# Health check defaults
-DEFAULT_HEALTH_CHECK_INTERVAL = 10
-DEFAULT_HEALTH_CHECK_TIMEOUT = 300
-
 # Security: Valid roles allowlist (prevents command injection)
 VALID_ROLES = frozenset(
     {
