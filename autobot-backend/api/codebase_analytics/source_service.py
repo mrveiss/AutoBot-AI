@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import uuid
 
+from autobot_shared.async_compat import fire_and_forget, pending_background_tasks
+from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 
 from .source_models import CodeSource, SourceAccess, SourceStatus, SourceType
@@ -15,6 +17,14 @@ from .source_paths import make_clone_path
 from .source_storage import save_source
 
 logger = get_logger(__name__)
+
+# How long a deleted source's graph purge may take before it is abandoned and proposed for removal instead.
+SOURCE_GRAPH_PURGE_TIMEOUT_SECONDS = env_float("AUTOBOT_SOURCE_GRAPH_PURGE_TIMEOUT_SECONDS", 20.0)
+# How long shutdown waits for deleted sources' cleanups still running. The lifespan shutdown starts only after
+# uvicorn's graceful wait (30 s default), which already waits for an in-flight DELETE and so for its cleanup; what
+# the unit's TimeoutStopSec (45 s default) leaves is shared by this wait and every other shutdown step: keep it short.
+SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS = env_float("AUTOBOT_SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS", 5.0)
+_CLEANUP_TASK_PREFIX = "source-delete-cleanup-"
 
 
 async def delete_source_and_cleanup(source_id: str, source: CodeSource | None = None) -> bool:
@@ -64,9 +74,31 @@ async def delete_source_and_cleanup(source_id: str, source: CodeSource | None = 
     await _purge_source_index(source_id)
     ok = await delete_source(source_id)
     logger.info("Deleted code source %s (clone+index+record)", source_id)
-    if ok:
-        await _propose_run_record_removal(source_id, source.name)
+    if ok:  # the graph goes only once the source is confirmed gone: a failed delete keeps a registered source whole
+        # Shielded: the source is gone, so a route deadline that cancels this request must not drop the cleanup.
+        task = fire_and_forget(
+            _clean_up_after_delete(source_id, source.name), name=f"{_CLEANUP_TASK_PREFIX}{source_id}"
+        )
+        await asyncio.shield(task)
     return ok
+
+
+async def drain_source_cleanups() -> None:
+    """Wait, bounded, for the post-delete cleanups still running, so a restart does not drop them (#23514).
+
+    Raises ``TimeoutError`` naming the ones still running, so shutdown records the step as incomplete.
+    """
+    pending = [task for task in pending_background_tasks() if task.get_name().startswith(_CLEANUP_TASK_PREFIX)]
+    if not pending:
+        return
+    _, unfinished = await asyncio.wait(pending, timeout=SOURCE_CLEANUP_DRAIN_TIMEOUT_SECONDS)
+    if unfinished:
+        raise TimeoutError(f"unfinished source cleanups: {sorted(task.get_name() for task in unfinished)}")
+
+
+async def _clean_up_after_delete(source_id: str, source_name: str) -> None:
+    await _purge_source_graph(source_id, source_name)
+    await _propose_run_record_removal(source_id, source_name)
 
 
 async def _propose_run_record_removal(source_id: str, source_name: str) -> None:
@@ -87,6 +119,29 @@ async def _purge_source_index(source_id: str) -> None:
             await _delete_source_documents(collection, task_id="dispose", source_id=source_id)
     except Exception as exc:  # noqa: BLE001 — index cleanup is best-effort
         logger.warning("ChromaDB purge for source %s failed: %s", source_id, exc)
+
+
+async def _purge_source_graph(source_id: str, source_name: str = "") -> None:
+    """Delete the source's code-graph records; the user's delete action is the approval (#23514).
+
+    The source is going away whatever happens here, so a failure does not fail the delete. It is logged at error
+    and the orphaned graph is PROPOSED for removal through the approval gates (#17038), never left as a log line.
+    """
+    try:
+        await asyncio.wait_for(_delete_graph_records(source_id), timeout=SOURCE_GRAPH_PURGE_TIMEOUT_SECONDS)
+    except Exception as exc:  # noqa: BLE001 — reported below, never swallowed; a timeout lands here too
+        logger.error("Code-graph purge for source %s failed, its records remain: %r", source_id, exc)
+        from services.source_code_graph_cleanup_proposals import propose_graph_removal_logged  # noqa: PLC0415
+
+        await propose_graph_removal_logged(source_id, source_name)
+
+
+async def _delete_graph_records(source_id: str) -> None:
+    from services.knowledge.code_graph_prune import delete_stored_source_graph  # noqa: PLC0415
+
+    from .index_fence import fenced_write  # noqa: PLC0415
+
+    await delete_stored_source_graph(source_id, write=fenced_write)
 
 
 async def create_github_source(
