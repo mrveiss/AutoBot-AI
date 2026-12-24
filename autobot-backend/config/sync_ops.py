@@ -23,16 +23,17 @@ from config.settings_merge import save_changes
 logger = logging.getLogger(__name__)
 
 
-def reload_if_repaired(manager: Any) -> bool:
-    """Load config.yaml now if the configuration in memory missed it, so defaults never replace it (#23738).
+def reload_if_repaired(manager: Any, path: Path | None = None) -> bool:
+    """Load the configuration now if memory missed *path*, so defaults never replace the file (#23738).
 
-    Call before the content to write is built, under the YAML file lock. Returns True when it reloaded.
+    *path* is config.yaml unless given. Call before the content to write is built, under the YAML file lock when
+    writing that file. Returns True when it reloaded.
 
     Raises:
         ConfigFileUnloadableError: a file still cannot be loaded, or values set but not saved would be
             dropped by the reload (the next read reloads, and the change can then be made again)
     """
-    path = getattr(manager, "base_config_file", None)
+    path = path or getattr(manager, "base_config_file", None)
     if str(path) not in getattr(manager, "_missed_files", ()):
         return False
     require_loadable(path)

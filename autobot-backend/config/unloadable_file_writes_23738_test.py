@@ -195,6 +195,22 @@ def test_a_repaired_file_is_loaded_before_it_is_written(manager, tmp_path, write
     assert saved == value
 
 
+def test_the_async_setter_loads_a_repaired_settings_file_and_builds_on_it(manager, tmp_path):
+    """No sync read is needed first, and the redacted Redis copy is not what gets written."""
+    target = tmp_path / "settings.json"
+    target.write_text(_BROKEN_JSON["syntax"], encoding="utf-8")
+    manager.reload()
+    target.write_text(json.dumps(_USER_FILE), encoding="utf-8")
+    manager._load_from_redis_cache = AsyncMock(return_value={"custom": {"keep": "[REDACTED]"}})
+
+    with pytest.raises(ConfigFileUnloadableError, match="repaired"):  # built before the repair was loaded
+        asyncio.run(manager.save_config_async("settings", {"ui": {"theme": "new"}}))
+    assert _on_disk(target) == _USER_FILE
+
+    asyncio.run(manager.set_config_value_async("settings", "ui.theme", "new"))
+    assert _on_disk(target) == {**_USER_FILE, "ui": {"theme": "new"}}
+
+
 def test_a_read_after_the_repair_is_not_the_defaults(manager, tmp_path):
     _load_broken_then_repair(manager, tmp_path, _USER_FILE)
 
