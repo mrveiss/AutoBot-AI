@@ -134,7 +134,7 @@ class VirusTotalClient:
     def __init__(
         self,
         api_key: str | None = None,
-        rate_limit: int = 4,
+        rate_limit: int = config.misc.virustotal_rate_limit,
         timeout: float = config.timeout.http,
     ):
         """
@@ -298,7 +298,7 @@ class URLVoidClient:
     def __init__(
         self,
         api_key: str | None = None,
-        rate_limit: int = 10,
+        rate_limit: int = config.misc.urlvoid_rate_limit,
         timeout: float = config.timeout.http,
     ):
         """

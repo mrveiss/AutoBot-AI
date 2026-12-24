@@ -169,7 +169,9 @@ _REQUEST_DEFAULTS = frozenset({"Query", "Body", "Form", "Path", "Header"})
 
 def _parameter_default(default: ast.AST | None) -> ast.AST | None:
     """The value a parameter falls back to, reading through ``Query(10)`` and ``Query(default=10)``."""
-    if isinstance(default, ast.Call) and getattr(default.func, "id", "") in _REQUEST_DEFAULTS:
+    if not isinstance(default, ast.Call):
+        return default
+    if getattr(default.func, "id", getattr(default.func, "attr", "")) in _REQUEST_DEFAULTS:
         first = default.args[0] if default.args else None
         return next((k.value for k in default.keywords if k.arg == "default"), first)
     return default
@@ -293,8 +295,12 @@ def test_a_planted_argument_copy_is_caught() -> None:
         "autobot_shared/ssot_constants.py": "class Q:\n    DEFAULT_TOP_K: int = 10\n",
         "autobot-backend/call.py": "chat(prompt, temperature=0.7)\nchat(prompt, temperature=0.2)\n",
         "autobot-backend/param.py": "def f(q, top_k: int = 10): ...\nasync def g(q, *, limit, top_k=10): ...\n",
-        "autobot-backend/route.py": "def f(top_k: int = Query(10, ge=1)): ...\ndef g(top_k=Query(default=10)): ...\n",
-        "autobot-backend/get.py": "k = args.get('top_k', 10)\nn = args.get('other', 10)\nm = args.get(name, 10)\n",
+        "autobot-backend/route.py": (
+            "def f(top_k: int = Query(10, ge=1)): ...\ndef g(top_k=fastapi.Body(default=10)): ...\n"
+        ),
+        "autobot-backend/get.py": (
+            "k = args.get('top_k', 10)\np = args.pop('top_k', 10)\nn = args.get('other', 10)\nm = args.get(name, 10)\n"
+        ),
         "autobot-backend/field.py": "class M(BaseModel):\n    size: int = Field(default=5, top_k=10)\n",
         "autobot-backend/ok.py": "def f(top_k=QueryDefaults.DEFAULT_TOP_K, other=10): ...\n",
     }
@@ -302,7 +308,7 @@ def test_a_planted_argument_copy_is_caught() -> None:
         "autobot-backend/call.py::temperature=0.7": 1,
         "autobot-backend/param.py::top_k=10": 2,
         "autobot-backend/route.py::top_k=10": 2,
-        "autobot-backend/get.py::top_k=10": 1,
+        "autobot-backend/get.py::top_k=10": 2,
     }
 
 
