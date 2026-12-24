@@ -58,8 +58,11 @@ def test_the_hardened_overlay_does_not_keep_the_settings_in_memory() -> None:
 
 def test_the_image_creates_the_settings_directory_for_its_own_user() -> None:
     dockerfile = (_ROOT / "docker/backend/Dockerfile").read_text(encoding="utf-8")
-    made = re.search(r"^RUN mkdir -p ([^\\\n]*)", dockerfile, re.M)
-    assert made and _settings_dir() in made[1].split(), "a fresh volume would belong to root"
+    step = re.search(r"^RUN mkdir -p ([^\\\n]*)(?:.*\\\n|\s*#.*\n)*.*", dockerfile, re.M)
+    assert step and _settings_dir() in step[1].split(), "the image does not create the settings directory"
+    owned = re.search(r"chown -R autobot:autobot ([^\\\n]*)", step[0])
+    root = _settings_dir().rsplit("/", 1)[0]
+    assert owned and root in owned[1].split(), "a fresh volume would belong to root"
 
 
 def test_a_service_without_the_volume_is_reported() -> None:

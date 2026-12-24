@@ -78,7 +78,7 @@ register_env_var(
         type=int,
         default=900,
         description=(
-            "Seconds an optional post-sync step (the media libraries) may run; its failure "
+            "Seconds, at least 1, an optional post-sync step (the media libraries) may run; its failure "
             "never fails the sync (services/post_sync_timeouts.py, #23661)."
         ),
         component="slm",

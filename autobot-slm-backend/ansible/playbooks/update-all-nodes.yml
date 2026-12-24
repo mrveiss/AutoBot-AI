@@ -1132,7 +1132,7 @@
             # timeout(1), not the task keyword: an expired keyword fails the task before failed_when is read.
             # The limit is the one a role sync uses, read from the environment of the process that runs Ansible.
             cmd: >-
-                 timeout -k 30 {{ lookup('env', 'AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S') | int(900) }}
+                 timeout -k 30 {{ [lookup('env', 'AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S') | int(900), 1] | max }}
                  {{ autobot.base_dir }}/autobot-backend/venv/bin/pip install
                  -r {{ autobot.base_dir }}/autobot-backend/requirements-media.txt
                  -c {{ autobot.base_dir }}/constraints/shared.txt

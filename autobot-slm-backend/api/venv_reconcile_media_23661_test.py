@@ -5,11 +5,14 @@
 """The optional media libraries are installed on their own step and never fail a component sync (#23661)."""
 
 import asyncio
+import runpy
 from unittest.mock import AsyncMock
 
 import pytest
 
 from api import venv_reconcile
+from services import post_sync_timeouts
+from services.deploy_artifacts import optional_media_install
 
 
 async def _install(tmp_path, monkeypatch, results: list[bool]):
@@ -42,3 +45,16 @@ async def test_the_sync_succeeds_whatever_the_media_install_does(tmp_path, monke
 async def test_a_failed_required_install_fails_the_sync_and_skips_the_media_step(tmp_path, monkeypatch):
     installed, manifests, _ = await _install(tmp_path, monkeypatch, [False])
     assert installed is False and manifests == ["requirements.txt"]
+
+
+@pytest.mark.parametrize(("stated", "used"), [("0", 1), ("-5", 1), ("1200", 1200), ("soon", 900)])
+def test_the_limit_is_never_zero_which_would_mean_none_to_one_reader_and_no_time_to_another(monkeypatch, stated, used):
+    monkeypatch.setenv("AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S", stated)
+    assert runpy.run_path(post_sync_timeouts.__file__)["OPTIONAL_POST_SYNC_TIMEOUT_S"] == used
+
+
+def test_the_node_step_writes_its_manifest_where_no_other_account_can():
+    command = optional_media_install("/base")
+    assert command.startswith("cd /base/autobot-backend && ") and "/tmp/" not in command
+    assert "> filtered-requirements-media.txt && " in command
+    assert command.endswith(" install -r filtered-requirements-media.txt")

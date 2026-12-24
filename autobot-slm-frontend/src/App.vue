@@ -20,6 +20,7 @@ import { useFleetStore } from '@/stores/fleet'
 import { useAuthStore } from '@/stores/auth'
 import { useSlmWebSocket } from '@/composables/useSlmWebSocket'
 import { useSlmTheme } from '@/composables/useSlmTheme'
+import { lastSyncActions } from '@/composables/syncActions'
 import { ensureTimezone } from '@/composables/useTimezone'
 import FleetIncompleteNotice from '@/components/FleetIncompleteNotice.vue'
 import OptionalStepWarnings from '@/components/OptionalStepWarnings.vue'
@@ -43,6 +44,7 @@ watch(
       await initializeApp()
     } else {
       ws.disconnect()
+      lastSyncActions.value = [] // they name nodes: nothing of them outlives the session
     }
   }
 )
@@ -82,7 +84,6 @@ onMounted(async () => {
   <!-- Issue #754: Skip link for keyboard navigation -->
   <SkipLink :label="t('common.skipLink.mainContent')" />
   <FleetIncompleteNotice />
-  <OptionalStepWarnings />
   <!-- Canonical toast notification container (GH#7449) -->
   <ToastContainer
     :label="$t('common.toastContainer.notifications')"
@@ -101,6 +102,7 @@ onMounted(async () => {
       <div class="flex-1 flex flex-col overflow-hidden">
         <!-- Issue #741: Top-bar notification for code updates -->
         <UpdateNotification />
+        <OptionalStepWarnings />
         <main
           id="main-content"
           class="flex-1 overflow-auto"
