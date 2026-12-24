@@ -90,13 +90,18 @@ def _without_copy_mark(lowered: str) -> str:
     """*lowered* less one copy mark: the ``#`` around an Emacs auto-save, else one at its end, else a leading dot.
 
     The ``#`` pair goes first: a number stamp would otherwise take the closing ``#`` with it (``#.my.cnf.1#``).
+    It waits when a ``#`` inside it is not a pair of its own: in ``#.netrc#.1#`` the stamp is ``.1#``.
     vim hides its swap file, so ``.id_rsa.swp`` loses ``.swp`` and then the dot; ``.env.swp`` is ``.env``'s.
     """
-    if len(lowered) > 2 and lowered[0] == lowered[-1] == "#":
-        return lowered[1:-1]
+    paired = len(lowered) > 2 and lowered[0] == lowered[-1] == "#"
+    inner = lowered[1:-1]
+    if paired and ("#" not in inner or inner[0] == inner[-1] == "#"):
+        return inner
     original = _COPY_MARK_RE.sub("", lowered, count=1)
     if original != lowered:
         return original
+    if paired:
+        return inner
     return lowered[1:] if lowered.startswith(".") else lowered
 
 
