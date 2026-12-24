@@ -295,6 +295,7 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
             "repo_tests/ci_download_caches_22924_test.py",
             "repo_tests/ci_shared_suite_venv_is_never_mutated_test.py",
             "repo_tests/ci_sidepiece_every_job_22975_test.py",
+            "repo_tests/ci_smoke_exec_timeout_23391_test.py",
             "repo_tests/ci_smoke_http_timeout_23391_test.py",
             "repo_tests/ci_trusted_sidepiece_all_workflows_test.py",
             "repo_tests/ci_venv_cache_trust_boundary_test.py",
@@ -308,22 +309,24 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
         "actionlint.yml fires on every workflow change, "
         "and covering `.github/workflows/**` in the python filter would run the twelve-shard suite on each one "
         "(#20825; #22743 adds the durations-cache guard; #22924 the download-cache guard; "
-        "#22943/#22944 the venv guards; #22975 the sidepiece-trust guards; #23391 the smoke wget-bounds guard; "
+        "#22943/#22944 the venv guards; #22975 the sidepiece-trust guards; #23391 the smoke bounds guards; "
         "#23424 the bot-commit pre-commit guard)",
     ),
-    # #22924/#22948, #22943/#22944: the download-cache and shared-venv guards read every composite action's
+    # #22924/#22948, #22943/#22944, #23660: the download-cache and venv guards read every composite action's
     # `action.yml`, as the version-drift guard already did; actionlint.yml fires on `.github/actions/**` and runs
     # them, so the python filter need not cover it.
     ".github/actions/*/action.yml": (
         {
             "repo_tests/ci_download_caches_22924_test.py",
             "repo_tests/ci_shared_suite_venv_is_never_mutated_test.py",
+            "repo_tests/ci_venv_cache_trust_boundary_test.py",
             "repo_tests/python_version_declaration_drift_test.py",
         },
         ".github/workflows/actionlint.yml",
-        "the version-drift, download-cache and shared-venv guards read only workflow and composite-action YAML "
-        "(and one CI script); actionlint.yml fires on `.github/actions/**` and runs them, and covering that tree "
-        "in the python filter would run the twelve-shard suite on each action edit (#22924; #22948; #22943; #22944)",
+        "the version-drift, download-cache, shared-venv and venv trust-boundary guards read only workflow and "
+        "composite-action YAML (and one CI script); actionlint.yml fires on `.github/actions/**` and runs them, "
+        "and covering that tree in the python filter would run the twelve-shard suite on each action edit "
+        "(#22924; #22948; #22943; #22944; #23660)",
     ),
     ".github/filters/*.yml": (
         {"repo_tests/_pr_dispatch.py"},

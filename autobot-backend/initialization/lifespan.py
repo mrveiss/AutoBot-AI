@@ -2105,6 +2105,8 @@ async def _stop_request_and_scheduled_work(app: FastAPI, report: _ShutdownReport
     await shutdown_steps.stop_state_services(app, report)
     await shutdown_steps.stop_connector_and_skill_schedulers(app, report)
     await shutdown_steps.stop_vector_store_workers(app, report)
+    # After the vector flush, which it must not delay (cleanups run meanwhile); stage 3 closes the pool and DB they use.
+    await shutdown_steps.drain_source_delete_cleanups(report)
     await shutdown_steps.stop_documentation_watchers(report)
     await shutdown_steps.stop_doc_sync_queue_worker(app, report)
 
@@ -2117,9 +2119,7 @@ async def _stop_request_and_scheduled_work(app: FastAPI, report: _ShutdownReport
 
     await shutdown_steps.stop_gateway(app, report)
     await shutdown_steps.stop_event_client_senders(report)
-    # Issue #726: Stop SLM reconciler
-    # REMOVED as part of Issue #729 - SLM moved to slm-server
-    # SLM server manages its own reconciler lifecycle
+    # The SLM reconciler (#726) is not stopped here: it moved to slm-server, which manages its lifecycle (#729).
 
 
 async def _drain_background_work(app: FastAPI, report: _ShutdownReport) -> None:

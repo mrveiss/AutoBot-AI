@@ -128,6 +128,11 @@ def _node_document(node: dict, rel_path: str) -> str:
     return f"{node['kind'].upper()} {node['name']}\n" f"File: {rel_path} line {node.get('line', 0)}"
 
 
+def edge_id(caller_id: str, target_name: str) -> str:
+    """The record id of the edge from *caller_id* to the callee named *target_name*."""
+    return f"edge::{caller_id}::{target_name}"
+
+
 def _build_edge_batch(
     resolved_by_caller: dict[str, list[tuple[dict, ResolvedCall]]],
     rel_path: str,
@@ -149,7 +154,7 @@ def _build_edge_batch(
         if fallback_embedding is None:
             continue  # caller node's own upsert failed; nothing to embed the edge with
         for edge, resolved in calls:
-            ids.append(f"edge::{caller_id}::{edge['target_name']}")
+            ids.append(edge_id(caller_id, edge["target_name"]))
             embeddings.append(fallback_embedding)
             documents.append(f"CALLS {edge['target_name']}")
             metadatas.append(_build_edge_metadata(caller_id, edge, resolved, rel_path, source_id))
