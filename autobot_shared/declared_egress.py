@@ -39,18 +39,18 @@ DECLARED_EGRESS: tuple[DeclaredEgress, ...] = (
         path="autobot-backend/voice_processing/speech_recognition.py",
         symbol="recognize_google",
         destination="Google Web Speech API (fixed endpoint inside the speech_recognition package)",
-        reason="the Generic provider sends user audio to an external recogniser; no HTTP call is visible in our source",
+        reason="the Generic provider sends user audio out, only when chosen and after assert_egress_policy",
         issue=18229,
     ),
     DeclaredEgress(
-        path="autobot-backend/voice_interface.py",
-        symbol="recognize_google",
-        destination="Google Web Speech API (fixed endpoint inside the speech_recognition package)",
+        path="autobot-backend/services/reserve_speech.py",
+        symbol="gTTS",
+        destination="Google Translate TTS (fixed endpoint inside the gtts package)",
         reason=(
-            "user audio sent to an external recogniser. deferred: file owned by "
-            "issue-17855-shared-authority-callers, so the conversion lands after that branch merges"
+            "text sent to an external synthesiser, only when the user chose preferred_tts=gtts; the caller "
+            "asks assert_egress_policy first"
         ),
-        issue=18229,
+        issue=23678,
     ),
     DeclaredEgress(
         path="autobot-backend/llm_shared/providers/bedrock_credentials.py",

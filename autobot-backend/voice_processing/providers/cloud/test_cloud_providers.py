@@ -215,7 +215,7 @@ async def test_google_not_configured_when_no_credentials():
 
 
 @pytest.mark.asyncio
-async def test_google_transcribe_uses_diarization_config(audio_file, speech_vault):
+async def test_google_transcribe_uses_diarization_config(audio_file, speech_vault, monkeypatch):
     """When lib + vaulted credentials present, verify diarization config is passed."""
 
     mock_word = MagicMock()
@@ -238,6 +238,9 @@ async def test_google_transcribe_uses_diarization_config(audio_file, speech_vaul
     mock_client.recognize.return_value = mock_response
 
     import voice_processing.providers.cloud.google_provider as gmod
+
+    monkeypatch.setattr("voice_processing.providers.selection._stored", lambda: "google")
+    monkeypatch.setattr(gmod, "assert_egress_policy", AsyncMock())
 
     original = gmod._google_available
     try:

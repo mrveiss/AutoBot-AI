@@ -193,10 +193,9 @@ class TestAutoBotConfig:
 
     def test_computed_redis_url(self, default_redis_port) -> None:
         """Redis URL from a clean environment (#22975: the runner's ephemeral port is pinned out by default_redis_port)."""
-        from autobot_shared.redis_management import endpoint
         from autobot_shared.ssot_config import AutoBotConfig
 
-        with patch.dict(os.environ, {}, clear=True), patch.object(endpoint, "config_manager_redis", return_value={}):
+        with patch.dict(os.environ, {}, clear=True):
             config = AutoBotConfig(_env_file=None)
             assert config.redis_url == f"redis://{config.vm.redis}:{config.port.redis}"
             assert config.redis_url.startswith("redis://")

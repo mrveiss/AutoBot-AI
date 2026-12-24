@@ -182,6 +182,7 @@ class AuditAction(str, Enum):
     )
     BUDGET_CHAT_REFUSED = "budget.chat_refused"  # #20589 chat over a budget
     LLC_PROJECT_BACKFILL = "llc.project_backfill"  # #18978: an approved project backfill assigned projects
+    LLC_CODE_SOURCE_REMOVAL_RETRY = "llc.code_source_removal.retry"  # #22642: approved retry of stuck removals
     # #21136: heartbeat control routes record the verified principal who paused, resumed or terminated an agent.
     AGENT_PAUSE = "agent.pause"
     AGENT_RESUME = "agent.resume"

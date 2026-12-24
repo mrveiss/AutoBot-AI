@@ -47,12 +47,13 @@ GENERIC_LANGUAGES = (
 class GenericProvider(SpeechProvider):
     """Generic speech provider using AutoBot's existing recognition engine."""
 
-    is_external = True  # recognize_google sends the audio to a third party
-    external_when_local_unavailable = True  # #17781 AC3: the owner-decided fallback for missing Whisper
+    # recognize_google sends the audio to a third party, so this runs only when chosen: never as an automatic
+    # fallback (owner rulings of 2026-10-30/31 on #18229, which replace #17781 AC3).
+    is_external = True
 
     def __init__(self):
         """Initialize generic provider with speech recognition engine."""
-        self.engine = SpeechRecognitionEngine()
+        self.engine = SpeechRecognitionEngine(use_google=True)
 
     async def transcribe(self, audio_path: str, language: Optional[str] = None) -> List[TranscriptSegment]:
         """Transcribe audio using generic recognition engine.

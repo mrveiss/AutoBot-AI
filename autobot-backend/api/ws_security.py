@@ -18,7 +18,6 @@ so every authenticated WS endpoint can reuse one audited implementation (#11088)
 from __future__ import annotations
 
 import logging
-import os
 from typing import TYPE_CHECKING, Awaitable, Callable
 from urllib.parse import urlsplit
 
@@ -26,6 +25,7 @@ from fastapi import HTTPException, WebSocket
 
 from autobot_shared.auth.device_capabilities import DeviceCapability
 from autobot_shared.auth.permissions import Permission, is_admin_role, role_has_permission
+from autobot_shared.env_utils import env_flag
 from autobot_shared.websocket_subprotocol import accept_websocket
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -203,6 +203,9 @@ async def enforce_ws_authentication(websocket: WebSocket) -> "dict | None":
     return user
 
 
+_REQUIRE_WS_AUTH_ENV = "AUTOBOT_REQUIRE_WS_AUTH"
+
+
 async def authenticate_ws_admin(websocket: WebSocket) -> bool:
     """Fail-closed auth+authz for admin WS endpoints: a valid human user (JWT, session
     or dev header) AND admin role — matching the REST ``Depends(check_admin_permission)``.
@@ -214,9 +217,9 @@ async def authenticate_ws_admin(websocket: WebSocket) -> bool:
     Originally added inline to ``api/task_workspace_ws.py`` (#11051); extracted
     here so every admin WS endpoint reuses one audited implementation (#12178).
     """
-    # Dev/test escape hatch: when WS auth is explicitly disabled, allow the
-    # connection. Production defaults to "1", so full auth is required.
-    if os.environ.get("AUTOBOT_REQUIRE_WS_AUTH", "1") != "1":
+    # Dev/test escape hatch, read per call: only 0/false/no/off allow an unauthenticated socket.
+    # Unset, blank, truthy and unrecognised values all require auth.
+    if not env_flag(_REQUIRE_WS_AUTH_ENV, True):
         return True
     try:
         from auth_middleware import (  # noqa: PLC0415
