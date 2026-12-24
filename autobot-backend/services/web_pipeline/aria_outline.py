@@ -84,8 +84,8 @@ _ATTR = re.compile(r"\[(?P<name>[\w-]+)(?:=(?P<value>[^\]]*))?\]")
 _DOUBLE_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
 _ESCAPE = re.compile(r"\\(x[0-9a-fA-F]{2}|.)")
 _ESCAPES = {"\\": "\\", '"': '"', "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
-_TYPED_FLAGS = frozenset({"checked", "disabled", "expanded", "selected"})
-# Roles whose inline text is what the control holds, not a child of it.
+_TYPED_FLAGS = frozenset({"checked", "disabled", "expanded", "required", "selected"})
+# Roles whose text is what the control holds, not a child of it.
 _VALUE_ROLES = frozenset({"textbox", "searchbox", "combobox", "slider", "spinbutton"})
 
 
@@ -104,7 +104,21 @@ def parse_aria_outline(outline: str, name: str = "") -> AccessibilityNode:
             _add_line(stack, line)
         except ValueError as exc:
             raise AriaOutlineError(f"unreadable ARIA outline line {number}: {exc}") from exc
+    _fold_values(stack[0])
     return stack[0]
+
+
+def _fold_values(node: AccessibilityNode) -> None:
+    """Move a control's lone ``text`` child into its ``value``.
+
+    A property such as ``/placeholder`` pushes the value off the key line and
+    onto a ``- text:`` entry, so it is only known once the node is complete.
+    """
+    lone_text = len(node.children) == 1 and node.children[0].role == "text"
+    if lone_text and node.role in _VALUE_ROLES and node.value is None:
+        node.value = node.children.pop().name
+    for child in node.children:
+        _fold_values(child)
 
 
 def _add_line(stack: List[AccessibilityNode], line: str) -> None:

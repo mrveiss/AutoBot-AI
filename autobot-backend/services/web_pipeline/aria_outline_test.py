@@ -54,6 +54,24 @@ def test_attributes_properties_and_values():
     assert (textbox.value, textbox.children) == ("user@example.com", [])
 
 
+def test_required_flag_and_a_value_beside_a_placeholder():
+    outline = "\n".join(
+        [
+            '- textbox "Email" [required]:',
+            "  - /placeholder: you@example.com",
+            "  - text: bob@example.com",
+            '- combobox "Colour":',
+            '  - option "Red"',
+        ]
+    )
+
+    textbox, combobox = parse_aria_outline(outline).children
+
+    assert (textbox.required, textbox.value, textbox.children) == (True, "bob@example.com", [])
+    assert textbox.properties == {"placeholder": "you@example.com"}
+    assert (combobox.value, _shape(combobox)) == (None, ("combobox", "Colour", [("option", "Red", [])]))
+
+
 def test_to_text_of_the_parsed_tree():
     text = AccessibilitySnapshot().to_text(parse_aria_outline(OUTLINE, name="Page"))
 
