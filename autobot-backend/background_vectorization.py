@@ -22,6 +22,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.missing_dep import MissingDep as _MissingDep
 from autobot_shared.ssot_config import config
+from autobot_shared.token_count import estimate_nonzero
 from constants.threshold_constants import TimingConstants
 from knowledge.vector_membership import vectorized_ids
 
@@ -231,7 +232,7 @@ class BackgroundVectorizer:
         outcome = await kb.vectorize_existing_fact(fact_id)
         if outcome.get("status") == "success":
             result["success"] = True
-            result["tokens"] = int(len(content.split()) * 1.3)
+            result["tokens"] = estimate_nonzero(content)
             logger.debug("Vectorized fact %s", fact_id)
             await self._mark_vectorization_complete(kb, fact_key)
         else:

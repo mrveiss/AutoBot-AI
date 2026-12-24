@@ -48,14 +48,7 @@ logger = get_logger(__name__)
 _FILE_MODIFYING_TOOLS: frozenset[str] = tools_with_all(ToolEffect.WRITE | ToolEffect.FILE_TARGET)
 
 # Tools that produce test output
-_TEST_RUNNER_TOOLS: frozenset[str] = frozenset(
-    {
-        "run_tests",
-        "execute_tests",
-        "pytest",
-        "run_pytest",
-    }
-)
+_TEST_RUNNER_TOOLS: frozenset[str] = frozenset({"run_tests", "execute_tests", "pytest", "run_pytest"})
 
 
 @dataclass
@@ -237,7 +230,7 @@ class ParallelToolExecutor:
                 call.error = str(result)
                 results[call.call_id] = {"error": str(result)}
 
-                if self.config.retry_failed:
+                if self.config.retry_failed and not call.output_withheld:
                     retry_result = await self._retry_call(call, task_id)
                     if retry_result is not None:
                         results[call.call_id] = retry_result
@@ -464,6 +457,7 @@ class ParallelToolExecutor:
     ) -> Any:
         """Execute a single tool call with event tracking."""
         call.status = TaskStatus.RUNNING.value
+        call.output_withheld = False
         action_event = await self._publish_action_event(call, task_id)
 
         capture = self._capture_pre_state(call)  # Issue #4094: pre-execution snapshot
@@ -488,9 +482,9 @@ class ParallelToolExecutor:
             verdict = await get_content_firewall().inspect(
                 raw_str, source=ContentSource.STDOUT, task_id=task_id, context_label=call.tool_name
             )
-            if verdict.blocked:
-                success = False
-                error = f"Tool output blocked by content firewall (risk={verdict.risk.value})"
+            if verdict.blocked or verdict.escalated:
+                success, call.output_withheld = False, True
+                error = f"Tool output withheld by content firewall (risk={verdict.risk.value})"
                 result = None
             elif isinstance(result, str):
                 result = verdict.content
@@ -546,7 +540,10 @@ class ParallelToolExecutor:
             call.status = TaskStatus.COMPLETED.value
             call.result = result
             return result
-        except Exception:
+        except Exception as exc:
+            if call.output_withheld:  # the tool ran: another attempt would repeat its side effects
+                call.status, call.error = TaskStatus.FAILED.value, str(exc)
+                return {"error": call.error}
             return await self._retry_call(call, task_id, retry_count + 1)
 
 

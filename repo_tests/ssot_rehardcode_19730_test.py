@@ -108,7 +108,6 @@ DISTINCT_ARGUMENTS: dict[str, tuple[int, str]] = {
     "autobot-backend/services/npu_worker_manager.py::check_interval=30": (1, "dead-worker polling, not cache pressure"),
     "autobot-backend/utils/async_stream_processor.py::provider='ollama'": (3, "picks a stream parser, not a provider"),
     "autobot-backend/utils/request_batcher.py::similarity_threshold=0.7": (1, "request grouping, not vision"),
-    "autobot-backend/voice_interface.py::timeout=10.0": (1, "how long the microphone waits for speech"),
     "autobot-slm-backend/api/code_sync.py::timeout=10.0": (1, _COMMAND),
     "autobot-slm-backend/api/code_sync.py::timeout=120.0": (5, _COMMAND),
     "autobot-slm-backend/api/llm_config.py::provider='ollama'": (3, _VENDOR),

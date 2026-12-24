@@ -6,6 +6,7 @@
 
 import pytest
 
+from autobot_shared.fake_credentials import pem_private_key
 from chat_history import session_trace
 from chat_history.session_trace import approval_refs, project_session_trace
 
@@ -122,7 +123,7 @@ def test_turns_split_on_user_messages_and_malformed_entries_are_skipped():
         "postgres://admin:%s@db/x",  # pragma: allowlist secret
         '{"password": "%s"}',  # pragma: allowlist secret
         "password=%s",  # pragma: allowlist secret
-        "-----BEGIN " + "PRIVATE KEY-----\n%s\n-----END " + "PRIVATE KEY-----",
+        pem_private_key("%s"),
     ],
     # Named ids: a secret-shaped value as the node id lands in .test_durations,
     # where the tracked-key-material guard rightly flags it.

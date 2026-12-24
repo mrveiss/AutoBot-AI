@@ -554,7 +554,7 @@ async def _insert_direct_hire(
     session: AsyncSession, company_id: uuid.UUID, hire: HirePayload, user_id: Optional[uuid.UUID]
 ) -> None:
     """Insert the hired agent and its ``agent.hired`` row in the caller's transaction (#20101)."""
-    node_id = await insert_hired_agent(session, company_id, hire)
+    node_id = await insert_hired_agent(session, company_id, hire, actor_user_id=user_id)
     await record_direct_hire(session, company_id, hire, node_id, user_id)
 
 

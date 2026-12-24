@@ -32,8 +32,9 @@ from services.approval_execution import registered_action_proposers
 
 _BACKEND = pathlib.Path(__file__).resolve().parent.parent
 _REGISTER_CALL = "register_post_approval_action("
-#: How a proposer creates its approval: the service call, or the shared helper that makes it (#23514).
-_CREATE_CALLS = ("create_approval(", "create_proposal_or_none(")
+#: How a proposer files its approval: the general gate service's call, the shared helper that makes it
+#: (#23514), or the company-scoped LLC service (#22587).
+_CREATE_CALLS = ("create_approval(", "create_proposal_or_none(", "ApprovalService().request_approval(")
 #: Where the function is DEFINED -- not a registration, so never a call site.
 _DEFINITION = _BACKEND / "services" / "approval_execution.py"
 _SKIP_DIRS = {"__pycache__", "node_modules", ".venv", "venv", ".git"}
