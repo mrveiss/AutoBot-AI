@@ -3127,6 +3127,7 @@
       "uploadFiles": "Upload files",
       "uploadedSuccessfully": "Uploaded successfully",
       "uploading": "Uploading",
+      "noSpeechRanges": "No speech recognised in: {ranges}",
       "urlLabel": "URL",
       "useAutoDetected": "Use auto detected",
       "visGroup": "Vis group",

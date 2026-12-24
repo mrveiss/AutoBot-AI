@@ -19,8 +19,8 @@ byte-identical until explicitly enabled.
 from __future__ import annotations
 
 import logging
-import os
 
+from autobot_shared.env_utils import env_flag
 from security.secrets_store_reader import secret_log_ref
 
 logger = logging.getLogger(__name__)
@@ -29,9 +29,9 @@ JSON_UNIFIED_READ_ENV = "AUTOBOT_SECRETS_JSON_UNIFIED_READ"
 _MARKER = "imported_from_json"
 
 
-def json_unified_read_enabled() -> bool:
+def json_envelope_read_enabled() -> bool:
     """Whether the JSON-store dual-read (envelope-first) path is enabled."""
-    return os.environ.get(JSON_UNIFIED_READ_ENV, "false").strip().lower() in ("1", "true", "yes")
+    return env_flag(JSON_UNIFIED_READ_ENV)
 
 
 async def _find_by_marker(session, secret_id: str):
@@ -101,7 +101,7 @@ async def load_imported_json_secret(secret_id: str) -> dict | None:
     Returns ``None`` (triggering the legacy-file fallback) when the flag is off or the
     envelope store is not configured (root key unset) on this deployment.
     """
-    if not json_unified_read_enabled():
+    if not json_envelope_read_enabled():
         return None
     from autobot_shared.secrets_envelope import load_root_key
     from user_management.database import get_async_session_factory

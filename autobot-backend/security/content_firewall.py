@@ -17,9 +17,11 @@ Usage::
 
     firewall = get_content_firewall()
     verdict = await firewall.inspect(raw_text, source=ContentSource.MCP, task_id=task_id)
+    # ``escalated`` (pending human approval) leaves ``blocked`` False. Withhold on either, and keep
+    # no copy of ``raw_text``: only ``verdict.content`` may travel on.
+    if verdict.blocked or verdict.escalated:
+        raise RuntimeError("Firewall withheld content")
     safe_content = verdict.content  # delimited and sanitized
-    if verdict.blocked:
-        raise RuntimeError("Firewall blocked content")
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.prompt_rules import frame_untrusted_text
 from autobot_shared.singleton_factory import lazy_singleton
@@ -51,7 +54,9 @@ _BLOCK_THRESHOLD: InjectionRisk = InjectionRisk[os.environ.get("AUTOBOT_FIREWALL
 
 # When True, HIGH/CRITICAL risk triggers an APPROVAL_REQUIRED event instead of
 # raising; the caller receives a FirewallVerdict with escalated=True.
-_ESCALATE_INSTEAD_OF_BLOCK: bool = os.environ.get("AUTOBOT_FIREWALL_ESCALATE", "false").lower() == "true"
+# Off unless explicitly switched on: a blank value or a typo keeps blocking.
+_ESCALATE_ENV = "AUTOBOT_FIREWALL_ESCALATE"
+_ESCALATE_INSTEAD_OF_BLOCK: bool = env_flag(_ESCALATE_ENV)
 
 # Risk order (mirrors PromptInjectionDetector._RISK_ORDER)
 _RISK_ORDER: dict[InjectionRisk, int] = {

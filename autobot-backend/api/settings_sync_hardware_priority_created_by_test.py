@@ -13,8 +13,11 @@ that file's pattern: force the internal-service-key branch via
 called with.
 """
 
+import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -34,8 +37,13 @@ def _client() -> TestClient:
 
 
 class TestSyncRecordsItsAuthor:
-    @staticmethod
-    def _recorded_author(*, internal_key: bool) -> str:
+    @pytest.fixture(autouse=True)
+    def _settings_in_tmp(self, tmp_path, monkeypatch):
+        """The endpoint's own writer runs, on a file in *tmp_path*, never on the checkout's (#23717)."""
+        monkeypatch.setattr("constants.path_constants.PATH", SimpleNamespace(PROJECT_ROOT=tmp_path))
+        self.settings_file = tmp_path / "config" / "settings.json"
+
+    def _recorded_author(self, *, internal_key: bool) -> str:
         revisions = MagicMock()
         revisions.return_value.create_revision = AsyncMock()
 
@@ -43,7 +51,6 @@ class TestSyncRecordsItsAuthor:
             patch("api.settings.ConfigService.get_full_config", return_value={}),
             patch("api.settings.ConfigService.clear_cache"),
             patch("api.settings.ConfigRevisionService", revisions),
-            patch("api.settings._atomic_write_json", AsyncMock()),
         ):
             response = _client().post(
                 "/api/settings/sync",
@@ -51,6 +58,8 @@ class TestSyncRecordsItsAuthor:
                 headers={"X-Internal-API-Key": "k"} if internal_key else {},
             )
         assert response.status_code == 200, response.text
+        # Fails when the endpoint writes anywhere else, so a stale redirect cannot go unnoticed.
+        assert json.loads(self.settings_file.read_text(encoding="utf-8")) == {"hardware": {}}
         return revisions.return_value.create_revision.await_args.kwargs["created_by"]
 
     def test_an_admin_session_is_recorded_by_username(self):

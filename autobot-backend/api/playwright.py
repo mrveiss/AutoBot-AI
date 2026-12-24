@@ -727,14 +727,11 @@ async def snapshot_with_regions(request: SnapshotWithRegionsRequest):
     ]
 
     # Capture ARIA accessibility tree for LLM consumption (#5136 Phase 1, closes #5138)
-    accessibility_text = ""
-    try:
-        snap = AccessibilitySnapshot()
-        tree = await snap.capture(session.page)
-        if tree is not None:
-            accessibility_text = snap.to_text(tree)
-    except Exception as exc:
-        logger.warning("snapshot-with-regions: accessibility capture failed: %s", exc)
+    # None means the capture failed (it logged why). Screenshot and regions are still
+    # returned, but the envelope says the tree is unavailable (#23711).
+    snap = AccessibilitySnapshot()
+    tree = await snap.capture(session.page)
+    accessibility_text = snap.to_text(tree)
 
     logger.info(
         "snapshot-with-regions: captured %d regions for session %s (accessibility_text=%d chars)",
@@ -744,12 +741,14 @@ async def snapshot_with_regions(request: SnapshotWithRegionsRequest):
     )
 
     return DataResponse(
+        success=tree is not None,
+        message=None if tree is not None else "Accessibility tree unavailable",
         data=SnapshotWithRegionsResponse(
             screenshot=screenshot_b64,
             regions=regions,
             viewport=dict(viewport_size),
             accessibility_text=accessibility_text,
-        )
+        ),
     )
 
 
