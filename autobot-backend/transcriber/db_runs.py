@@ -92,6 +92,19 @@ class RunStore:
             (now, expected_speakers, language, recording_id, now - stuck_after, now - stale_after),
         )
 
+    async def cancel_queued_run(self, recording_id: int) -> bool:
+        """Take back a run no worker has started; False if none is queued. An earlier transcript is kept (#23666)."""
+        queued = "WHERE id=? AND status='pending' AND run_requested_at IS NOT NULL"
+        shown = "EXISTS (SELECT 1 FROM segments WHERE recording_id=recordings.id AND version=transcript_version)"
+        taken_back = "UPDATE recordings SET run_id=run_id+1, run_requested_at=NULL, "
+        if await self._change(f"{taken_back} status='complete' {queued} AND {shown}", (recording_id,)):  # nosec B608
+            return True
+        return await self._change(
+            f"{taken_back} status='error', failure_stage='Cancelled', "  # nosec B608 - constants only
+            f"failure_reason='The queued run was cancelled.' {queued}",
+            (recording_id,),
+        )
+
     async def claim_run(self, recording_id: int, now: float) -> int | None:
         """A worker takes a pending recording; returns its run id, or None if it was not pending."""
         claimed = await self._change(

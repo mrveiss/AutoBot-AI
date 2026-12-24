@@ -13,16 +13,21 @@ import pytest
 from autobot_shared import worker_loop
 from media.audio import pipeline
 from tasks import transcriber_tasks
+from transcriber import draft
 
 
-@pytest.mark.parametrize(("hung", "expected"), [(True, [os.EX_SOFTWARE]), (False, [])])
-def test_the_child_exits_at_once_only_when_the_engine_is_hung(monkeypatch, hung, expected):
+@pytest.mark.parametrize(
+    ("hung", "left_behind", "expected"),
+    [(True, False, [os.EX_SOFTWARE]), (False, True, [os.EX_SOFTWARE]), (False, False, [])],
+)
+def test_the_child_exits_at_once_only_when_a_thread_is_stuck(monkeypatch, hung, left_behind, expected):
     exits = []
     monkeypatch.setattr(pipeline, "whisper_engine_hung", lambda: hung)
+    monkeypatch.setattr(draft, "separation_left_behind", lambda: left_behind)
     monkeypatch.setattr(transcriber_tasks.os, "_exit", exits.append)
     monkeypatch.setattr(transcriber_tasks.logging, "shutdown", lambda: None)
 
-    transcriber_tasks._recycle_if_engine_hung()
+    transcriber_tasks._recycle_if_a_thread_is_stuck()
 
     assert exits == expected
 

@@ -78,6 +78,17 @@ async def rerun_recording(
     return RecordingOut(**await db.get_recording(recording_id))
 
 
+@router.post("/recordings/{recording_id}/cancel-queued", response_model=RecordingOut)
+async def cancel_queued_run(
+    recording_id: int, request: Request, db: Database = Depends(get_transcriber_db_from_request)
+):
+    """Take back a run that is still queued, or that the queue lost: the recording can be edited again."""
+    await _owned_recording(recording_id, request, db)
+    if not await db.cancel_queued_run(recording_id):
+        raise HTTPException(409, {"code": "not_queued", "message": "No run of this recording is waiting."})
+    return RecordingOut(**await db.get_recording(recording_id))
+
+
 @router.get("/recordings/{recording_id}/versions", response_model=list[TranscriptVersionOut])
 async def list_versions(recording_id: int, request: Request, db: Database = Depends(get_transcriber_db_from_request)):
     await _owned_recording(recording_id, request, db)

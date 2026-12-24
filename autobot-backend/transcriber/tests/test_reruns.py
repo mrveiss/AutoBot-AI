@@ -115,10 +115,38 @@ async def test_a_broker_failure_shows_on_the_recording(setup):
 
 
 @pytest.mark.asyncio
+async def test_a_run_the_queue_lost_can_be_cancelled_and_its_late_task_finds_nothing_to_do(setup):
+    with patch("tasks.transcriber_tasks.transcribe_recording", MagicMock()):
+        await setup.client.post(_url(setup), json={})
+    cancelled = await setup.client.post(_url(setup, "cancel-queued"))
+    assert cancelled.status_code == 200
+    assert (cancelled.json()["status"], cancelled.json()["failure_stage"]) == ("complete", None)
+    assert await setup.db.claim_run(setup.rid, 1.0) is None
+    again = await setup.client.post(_url(setup, "cancel-queued"))
+    assert again.status_code == 409 and again.json()["detail"]["code"] == "not_queued"
+
+
+@pytest.mark.asyncio
+async def test_cancelling_a_first_run_says_so_and_a_running_one_is_not_cancelled(setup):
+    pid = await setup.db.create_project("Q", "", "u1")
+    fresh = await setup.db.create_recording(pid, "b.wav", "/tmp/b.wav", "u1")
+    await setup.db.update_recording_fields(fresh, run_requested_at=1.0)
+    assert await setup.db.cancel_queued_run(fresh)
+    recording = await setup.db.get_recording(fresh)
+    assert (recording["status"], recording["failure_stage"]) == ("error", "Cancelled")
+
+    await setup.db.update_recording_status(setup.rid, "pending")
+    await setup.db.update_recording_fields(setup.rid, run_requested_at=1.0)
+    await setup.db.claim_run(setup.rid, 2.0)
+    assert not await setup.db.cancel_queued_run(setup.rid)
+
+
+@pytest.mark.asyncio
 async def test_another_user_cannot_rerun_or_restore(setup):
     setup.who.id = "u2"
     assert (await setup.client.post(_url(setup), json={})).status_code == 404
     assert (await setup.client.get(_url(setup, "versions"))).status_code == 404
+    assert (await setup.client.post(_url(setup, "cancel-queued"))).status_code == 404
     assert (await setup.client.post(_url(setup, "versions/1/restore"))).status_code == 404
 
 

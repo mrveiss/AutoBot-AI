@@ -35,18 +35,22 @@ KIND_COPY, KIND_SPLIT = "copy", "split"
 
 
 async def _prior_proposal(db, old: Path, new: Path, kind: str) -> tuple[str, str] | None:
-    """``(id, status)`` of a proposal for this old/new pair that is pending, or that a human rejected.
+    """``(id, status)`` of a proposal for this old/new pair that is pending, or that a human answered.
 
-    A "no" is not re-asked, but only for the same *kind*: refusing the copy says nothing about data now in both
-    places. A pending one of either kind is reused, since the unique index allows one per pair.
+    Approving the notice about data in two places answers it as well: it asks for nothing else. A "no" is not
+    re-asked, but only for the same *kind*: refusing the copy says nothing about data now in both places. A
+    pending one of either kind is reused, since the unique index allows one per pair.
     """
     from models.approval import Approval, ApprovalStatus
 
+    answered = [ApprovalStatus.REJECTED.value]
+    if kind == KIND_SPLIT:
+        answered.append(ApprovalStatus.APPROVED.value)
     query = select(Approval.id, Approval.status).where(
         or_(
             Approval.status == ApprovalStatus.PENDING.value,
             and_(
-                Approval.status == ApprovalStatus.REJECTED.value,
+                Approval.status.in_(answered),
                 func.coalesce(Approval.context["kind"].astext, KIND_COPY) == kind,  # a copy request names no kind
             ),
         ),
@@ -54,7 +58,8 @@ async def _prior_proposal(db, old: Path, new: Path, kind: str) -> tuple[str, str
         Approval.context["old"].astext == str(old),
         Approval.context["new"].astext == str(new),
     )
-    found = (await db.execute(query.order_by(Approval.status))).first()  # "pending" sorts before "rejected"
+    pending_first = query.order_by(Approval.status != ApprovalStatus.PENDING.value)
+    found = (await db.execute(pending_first)).first()
     return (str(found[0]), str(found[1])) if found else None
 
 

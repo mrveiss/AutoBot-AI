@@ -39,21 +39,24 @@ def transcribe_recording(recording_id: int) -> dict:
     try:
         result = run_in_worker_loop(_run_pipeline(recording_id), timeout=NO_TIMEOUT)
     finally:
-        _recycle_if_engine_hung()
+        _recycle_if_a_thread_is_stuck()
     logger.info("Celery: transcribe_recording done for recording_id=%d", recording_id)
     return result
 
 
-def _recycle_if_engine_hung() -> None:
-    """Replace this worker process when its speech engine hung; the pool starts a fresh one (#23121).
+def _recycle_if_a_thread_is_stuck() -> None:
+    """Replace this worker process when its speech engine hung or a separation never ended (#23121).
 
     Exits here, before the task returns, so this child can take no further recording. The run's outcome is
     already stored; the task itself is acknowledged as lost. ``os._exit`` because the stuck thread never joins.
     """
     from media.audio.pipeline import whisper_engine_hung
+    from transcriber.draft import separation_left_behind
 
-    if whisper_engine_hung():
-        logger.error("Speech engine hung: this worker process exits so that a new one takes its place")
+    if whisper_engine_hung() or separation_left_behind():
+        logger.error(
+            "Speech engine or speaker separation stuck: this worker process exits so that a new one takes its place"
+        )
         logging.shutdown()
         os._exit(os.EX_SOFTWARE)
 

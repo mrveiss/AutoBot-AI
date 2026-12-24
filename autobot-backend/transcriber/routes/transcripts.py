@@ -48,7 +48,7 @@ def _run_is_live(recording: dict, now: float) -> bool:
     """True while a run is queued, however long the queue, or under way with a fresh heartbeat.
 
     A queued run will replace what is shown, so an edit made meanwhile would drop out of sight. One the queue
-    lost can be asked for again; a run whose worker died blocks nothing.
+    lost can be cancelled or asked for again; a run whose worker died blocks nothing.
     """
     if recording["status"] == "processing":
         return (recording["heartbeat_at"] or 0) >= now - env("AUTOBOT_TRANSCRIBER_STALE_AFTER_SECONDS")

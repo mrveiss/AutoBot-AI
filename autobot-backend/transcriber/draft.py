@@ -51,12 +51,21 @@ def library_missing() -> SeparationResult:
     return SeparationResult(SEPARATION_UNAVAILABLE, reason=REASON_LIBRARY_MISSING)
 
 
+_separation_left_behind = False
+
+
+def separation_left_behind() -> bool:
+    """True once a separation ran past its budget here: its thread cannot be stopped and keeps the device busy."""
+    return _separation_left_behind
+
+
 async def run_separation(service, wav_path: str, expected_speakers: int | None = None) -> SeparationResult:
     """Separate *wav_path* into speaker turns. Never raises: a failure is part of the result.
 
     The only limit is a time budget that grows with the audio, so a separator that never returns ends as a
     failed one instead of holding the recording for good.
     """
+    global _separation_left_behind  # noqa: PLW0603
     budget = inference_budget_seconds(await asyncio.to_thread(_wav_seconds, wav_path))
     work = service.diarize(wav_path, min_speakers=expected_speakers, max_speakers=expected_speakers)
     try:
@@ -65,6 +74,10 @@ async def run_separation(service, wav_path: str, expected_speakers: int | None =
         logger.warning("Speaker separation did not run (%s): %s", exc.reason, exc)
         status = SEPARATION_FAILED if exc.reason in _FAILURE_REASONS else SEPARATION_UNAVAILABLE
         return SeparationResult(status, reason=exc.reason)
+    except asyncio.TimeoutError:
+        _separation_left_behind = True
+        logger.error("Speaker separation ran past its budget of %.0f s; its thread is left behind", budget)
+        return SeparationResult(SEPARATION_FAILED, reason=REASON_ERROR)
     except Exception as exc:
         logger.warning("Speaker separation failed: %s", type(exc).__name__)
         return SeparationResult(SEPARATION_FAILED, reason=REASON_ERROR)

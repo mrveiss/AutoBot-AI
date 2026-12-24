@@ -94,6 +94,16 @@ async def test_a_blank_name_and_a_link_on_an_earlier_version_are_refused(ctx):
 
 
 @pytest.mark.asyncio
+async def test_no_link_is_changed_while_a_run_is_queued(ctx):
+    person = (await _add(ctx, ctx.pid, "Ada Example"))[0]["id"]
+    rid, speaker = await _recording(ctx.db, ctx.pid)
+    await ctx.db.update_recording_status(rid, "pending")
+    await ctx.db.update_recording_fields(rid, run_requested_at=1.0)
+    refused = await _link(ctx, speaker, person)
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "already_running"
+
+
+@pytest.mark.asyncio
 async def test_no_link_across_projects_or_owners(ctx):
     elsewhere = await ctx.db.create_project("Q", "", "u1")
     theirs = await ctx.db.create_project("R", "", "u2")

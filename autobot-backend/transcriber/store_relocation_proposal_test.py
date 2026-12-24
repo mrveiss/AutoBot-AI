@@ -96,6 +96,17 @@ async def test_a_refused_copy_does_not_silence_the_notice_about_data_in_two_plac
     await proposal.propose_store_relocation()
     sql = str(session.statements[0].compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
     assert "'split'" in sql and created[0]["context"]["kind"] == "split"
+    assert "'approved'" in sql  # an approved notice is answered; it is not raised at every start
+
+
+@pytest.mark.asyncio
+async def test_an_approved_notice_about_data_in_two_places_is_not_raised_again(monkeypatch):
+    session = FakeAsyncSession(results=[FakeResult([("gate-3", "approved")])])
+    created = _wire(monkeypatch, session)
+    monkeypatch.setattr(proposal, "pending_relocation", lambda: None)
+    monkeypatch.setattr(proposal, "split_stores", lambda: (pathlib.Path("/old"), pathlib.Path("/new")))
+    assert await proposal.propose_store_relocation() is None
+    assert created == []
 
 
 class _Scope:
