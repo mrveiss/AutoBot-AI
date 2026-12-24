@@ -149,15 +149,9 @@ class RedisConnectionManager(PoolParamsMixin):
         Test seam only (#11681 — uniform reset seams across singletons).
         Does NOT close pools on the old instance; call ``close_all()`` first
         if pools were created.
-
-        #11830: also drops the lazily-cached backend config manager — a
-        singleton constructed under test-stubbed config caches the stub in
-        ``endpoint._config_manager``, so the next construction must re-resolve
-        config instead of reusing the poisoned import.
         """
         with cls._lock:
             cls._instance = None
-        _endpoint.reset_config_manager()
 
     def __init__(self) -> None:
         """
@@ -174,8 +168,8 @@ class RedisConnectionManager(PoolParamsMixin):
         Refactored for Issue #620.
 
         #12647: ``_init_configurations`` resolves the Redis host via
-        ``NetworkConstants.REDIS_VM_IP``, which — when no config-manager or env
-        value is set — goes through ``ConfigRegistry.get()``'s Redis-backed
+        ``NetworkConstants.REDIS_VM_IP``, which — when no env value
+        is set — goes through ``ConfigRegistry.get()``'s Redis-backed
         cache tier, which constructs a Redis client, which constructs *this
         same singleton* to look up its own host. ``__new__`` correctly returns
         the same (not-yet-initialized) instance, but Python still calls
@@ -283,8 +277,8 @@ class RedisConnectionManager(PoolParamsMixin):
 
         #14299: ``self._config`` (host/port/enabled) now resolves BEFORE
         ``_load_configurations`` builds the "main" database's default, so
-        "main" uses the same resolution chain (config-manager -> env ->
-        NetworkConstants -> ssot_config -> loopback, see
+        "main" uses the same resolution chain (env -> NetworkConstants ->
+        ssot_config -> loopback, see
         ``endpoint.resolve_redis_endpoint``) as every other
         not-yet-configured database — instead of ``RedisDbConfig.host``'s
         dataclass field default, which is a *class-body* expression evaluated
@@ -334,34 +328,27 @@ class RedisConnectionManager(PoolParamsMixin):
     def _load_redis_config(self) -> Dict[str, Any]:
         """Host, port and credentials from the ONE endpoint resolver (#19232).
 
-        The tier order (config-manager -> env -> NetworkConstants -> SSOT ->
-        loopback, #12778/#14299) lives in ``endpoint.resolve_redis_endpoint``,
+        The tier order (env -> NetworkConstants -> SSOT -> loopback,
+        #12778/#14299) lives in ``endpoint.resolve_redis_endpoint``,
         which ``ssot_config.redis_url_with_auth`` reads too, so a URL and a
         client can no longer name two different servers.
         """
         resolved = _endpoint.resolve_redis_endpoint()
-        enabled = _endpoint.config_manager_redis().get("enabled", True)
         return {
             "host": resolved.host,
             "port": resolved.port,
             "password": resolved.password,
             "username": resolved.username,
-            "enabled": enabled,
+            "enabled": True,
         }
 
     def _load_pool_config(self) -> PoolConfig:
-        """Load pool configuration from unified config (#2477)."""
-        redis_config: Dict[str, Any] = _endpoint.config_manager_redis()
-        return PoolConfig(
-            max_connections=redis_config.get("max_connections", 100),
-            socket_timeout=redis_config.get("socket_timeout", 5.0),
-            socket_connect_timeout=redis_config.get("socket_connect_timeout", 5.0),
-            retry_on_timeout=redis_config.get("retry_on_timeout", True),
-            max_retries=redis_config.get("max_retries", _DEFAULT_RETRIES),
-            health_check_interval=redis_config.get("health_check_interval", 30.0),
-            circuit_breaker_threshold=redis_config.get("circuit_breaker_threshold", 5),
-            circuit_breaker_timeout=redis_config.get("circuit_breaker_timeout", 60),
-        )
+        """The canonical client's pool settings: ``PoolConfig``'s defaults with a larger pool.
+
+        They were read from the config manager's Redis section, which never held a pool
+        key, so these are the values that always applied (#21570).
+        """
+        return PoolConfig(max_connections=100)
 
     def _load_configurations(self) -> None:
         """

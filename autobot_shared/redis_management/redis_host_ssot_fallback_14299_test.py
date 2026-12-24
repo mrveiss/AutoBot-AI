@@ -80,7 +80,6 @@ class TestSsotRedisHostFallback:
         vars set, NetworkConstants resolves to '' (ConfigRegistry
         unavailable). ssot_config's own default ('127.0.0.1') must still
         produce a non-empty, connectable host."""
-        monkeypatch.setattr(_endpoint, "get_config_manager", lambda: None)
         monkeypatch.setattr(_endpoint.NetworkConstants, "REDIS_VM_IP", "", raising=False)
         monkeypatch.delenv("REDIS_HOST", raising=False)
         monkeypatch.delenv("AUTOBOT_REDIS_HOST", raising=False)
@@ -128,7 +127,6 @@ class TestSsotRedisHostFallback:
         """The actual reported symptom: database='main' specifically. A fresh
         manager (full __init__) must not carry an empty host for 'main' when
         every upstream tier is empty and only ssot_config's default answers."""
-        monkeypatch.setattr(_endpoint, "get_config_manager", lambda: None)
         monkeypatch.setattr(_endpoint.NetworkConstants, "REDIS_VM_IP", "", raising=False)
         monkeypatch.delenv("REDIS_HOST", raising=False)
         monkeypatch.delenv("AUTOBOT_REDIS_HOST", raising=False)

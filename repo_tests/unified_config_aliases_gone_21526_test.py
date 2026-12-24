@@ -10,8 +10,8 @@ to `ConfigManager` / `get_config_manager` / `ConfigSettings` but left the old na
 repo rule is ONE canonical name, so a variant of it must not return. #21533 did the same for the module-level
 INSTANCE aliases `unified_config_manager` and `global_config_manager`: both resolved to the one `config_manager` object.
 The last, `cfg`, resolved to that same object through the config package's `__getattr__`; importers now use
-`config_manager` and the package no longer answers to it. `config` is NOT an alias: `config/__init__.py` binds it at
-module level to the SSOT proxy (`autobot_shared.ssot_config.config`), a different object, so it stays and is not a hit.
+`config_manager` and the package no longer answers to it. `config` was never an alias: the package re-exported the SSOT
+proxy (`autobot_shared.ssot_config.config`) under that name, which has no manager methods. #21570 removed it too.
 
 Scope, stated so an empty result is read correctly: every git-tracked `.py` file (comment lines
 excluded, via the shared comment helper) and every tracked `.md` file, minus this file, changelogs
@@ -31,7 +31,7 @@ package's attribute or bind the old spelling as a name:
 
 `cfg` is a common name, so it is a hit only where it names the config PACKAGE's attribute: a `from config import cfg`
 (parsed, any depth, with or without `as`), a `config_pkg.cfg` access, and a quoted `"config.cfg"` patch target.
-`from config import config`, `config_pkg.config` and `"config.config"` are NOT hits (the SSOT proxy, see above).
+`config` follows the same rule (#21570), except that `from .config import config` names another package's own module.
 On the Markdown / unparsable-file path a parenthesised multi-line `from config import (` block is read as one statement.
 
 A local variable, a parameter, a `<name>.py` module path, `_fake_<name>` helpers and `TestUnifiedConfigTimeouts` are
@@ -77,10 +77,10 @@ REMOVED_NAME = re.compile(r"\b(?:UnifiedConfigManager|get_unified_config_manager
 
 _INSTANCE_NAMES = ("unified_config_manager", "global_config_manager")
 _INSTANCE_ALT = "|".join(_INSTANCE_NAMES)
-_PKG_ATTRS = ("cfg",)  # removed #21533 (`config` is the SSOT proxy, a real module attribute, so it is not listed)
+_PKG_ATTRS = ("cfg", "config")  # `cfg` removed #21533; `config`, the SSOT proxy taken for the manager, #21570
 _FROM_NAMES = _INSTANCE_NAMES + _PKG_ATTRS
-_PKG_ATTR_USE = re.compile(r"(?<![\w.])config_pkg\.(cfg)\b")
-_PKG_PATCH_TARGET = re.compile(r"[\"']config\.(cfg)(?:\.\w+)*[\"']")
+_PKG_ATTR_USE = re.compile(r"(?<![\w.])config_pkg\.(cfg|config)\b")
+_PKG_PATCH_TARGET = re.compile(r"[\"']config\.(cfg|config)(?:\.\w+)*[\"']")
 _PAREN_IMPORT = re.compile(r"\bfrom\s+\.?config\s+import\s*\(\s*\n([^)]*)\)")
 _FIRST_WORD = re.compile(r"\s*(\w+)")
 _FROM_IMPORT = re.compile(r"\bfrom config import\s+([^#]*)")
@@ -100,7 +100,8 @@ def import_hits(text: str, filename: str) -> list[tuple[int, str]] | None:
             continue
         from_config = isinstance(node, ast.ImportFrom) and node.module == "config"
         for alias in node.names:
-            if from_config and alias.name in _FROM_NAMES:
+            # `from .config import config` is some other package's own module, not this one.
+            if from_config and alias.name in _FROM_NAMES and not (node.level and alias.name == "config"):
                 found.append((alias.lineno, alias.name))
             if alias.asname in _INSTANCE_NAMES:
                 found.append((alias.lineno, alias.asname))
@@ -274,9 +275,9 @@ def test_binding_an_old_spelling_by_import_as_is_refused() -> None:
     """Control: the local re-binding class (`import ... as <old name>`), at module level and inside a function."""
     for name in _INSTANCE_NAMES:
         assert hits_in(f"from config import config_manager as {name}\n", "x.py") == [(1, name)]
-        assert hits_in(f"from config import config as {name}  # noqa\n", "x.py") == [(1, name)]
+        assert (1, name) in hits_in(f"from config import config as {name}  # noqa\n", "x.py")
         assert hits_in(f"import config as {name}\n", "x.py") == [(1, name)]
-        assert hits_in(f"def f():\n    from config import config as {name}\n", "x.py") == [(2, name)]
+        assert (2, name) in hits_in(f"def f():\n    from config import config as {name}\n", "x.py")
     assert not hits_in("from config import config_manager as config_instance\n", "x.py")
     assert not hits_in('"""from config import config as global_config_manager"""\n', "x.py")
 
@@ -322,10 +323,7 @@ _CFG_HITS = (
 )
 _CFG_LOOK_ALIKES = (
     "from config import config_manager",
-    "from config import config",
-    "from config import config as ssot_proxy",
-    "config_pkg.config.redis",
-    "patch('config.config', fake)",
+    "from .config import config",
     "from config import config_manager as config",
     "from config import config_manager as cfg",
     "from autobot_shared.ssot_config import config",
@@ -338,7 +336,7 @@ _CFG_LOOK_ALIKES = (
 
 
 def test_the_cfg_package_alias_is_caught_in_every_form_and_not_look_alikes() -> None:
-    """Control (#21533): each way to reach `config.cfg` is caught; same-spelled locals and the SSOT proxy `config` are not."""
+    """Control (#21533, #21570): each way to reach `config.cfg` / `config.config` is caught; same-spelled locals are not."""
     for name in _PKG_ATTRS:
         for hit in _CFG_HITS:
             assert hits_in(hit.format(n=name) + "\n", "x.py"), hit
