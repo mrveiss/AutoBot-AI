@@ -152,10 +152,52 @@ async def test_a_returned_code_source_reason_is_a_failure_truncated_to_500_chara
     assert entry.last_error == "x" * 500 and not session.deleted
 
 
-def test_each_outbox_keeps_its_own_limits():
-    files_policy, sources_policy = files_outbox._policy("node-a"), sources._policy()
-    assert (files_policy.batch_limit, sources_policy.batch_limit) == (100, 50)
-    assert files_policy.max_attempts == files_outbox.LLC_ATTACHMENT_REMOVAL_MAX_ATTEMPTS
-    assert files_policy.retry_seconds == files_outbox.LLC_ATTACHMENT_REMOVAL_RETRY_SECONDS
-    assert sources_policy.max_attempts == sources.LLC_CODE_SOURCE_REMOVAL_MAX_ATTEMPTS
-    assert sources_policy.retry_seconds == sources.LLC_CODE_SOURCE_REMOVAL_RETRY_SECONDS
+def _own_limits(feature, prefix: str, max_attempts: int, retry_seconds: int):
+    """Give *feature* limits of its own: the shipped defaults of the two outboxes are equal."""
+    return patch.multiple(feature, **{f"{prefix}_MAX_ATTEMPTS": max_attempts, f"{prefix}_RETRY_SECONDS": retry_seconds})
+
+
+def test_each_outbox_reads_its_own_limits():
+    with (
+        _own_limits(files_outbox, "LLC_ATTACHMENT_REMOVAL", 3, 31),
+        _own_limits(sources, "LLC_CODE_SOURCE_REMOVAL", 5, 57),
+    ):
+        files_policy, sources_policy = files_outbox._policy("node-a"), sources._policy()
+    assert (files_policy.max_attempts, files_policy.retry_seconds, files_policy.batch_limit) == (3, 31, 100)
+    assert (sources_policy.max_attempts, sources_policy.retry_seconds, sources_policy.batch_limit) == (5, 57, 50)
+
+
+def _failure_lines(caplog) -> list[str]:
+    messages = [record.getMessage() for record in caplog.records]
+    return [message for message in messages if "failed (attempt" in message or "is stuck after" in message]
+
+
+@pytest.mark.asyncio
+async def test_an_attachment_entry_gets_stuck_at_its_own_limit_and_says_so(root, caplog):
+    _mark(root, "node-a")
+    entry = _file_entry(root, attempts=2)
+    session = FakeAsyncSession(results=[FakeResult([entry])])
+    with (
+        _own_limits(files_outbox, "LLC_ATTACHMENT_REMOVAL", 3, 31),
+        patch.object(files_outbox, "_unlink", side_effect=OSError("busy")),
+    ):
+        await files_outbox.drain_removals(session, root, "node-a")
+    assert _failure_lines(caplog) == [
+        f"#19756: attachment file removal {entry.id} failed (attempt 3): busy",
+        f"#19756: attachment file removal {entry.id} is stuck after 3 attempts; kept for a person",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_code_source_entry_gets_stuck_at_its_own_limit_and_says_so(caplog):
+    entry = _source_entry(attempts=4)
+    session = FakeAsyncSession(results=[FakeResult([entry]), FakeResult([1])])
+    with (
+        _own_limits(sources, "LLC_CODE_SOURCE_REMOVAL", 5, 57),
+        patch.object(sources, "_remove_source", AsyncMock(return_value="still there")),
+    ):
+        await sources.drain_source_removals(session)
+    assert _failure_lines(caplog) == [
+        f"#22642: code source removal {entry.id} failed (attempt 5): still there",
+        f"#22642: code source removal {entry.id} is stuck after 5 attempts; proposed for review",
+    ]
