@@ -4,7 +4,7 @@
 # Author: mrveiss
 """Env vars for the tool-execution time budgets (autobot_shared/tool_timeouts.py, #19729).
 
-A sibling of ``env_registry_agent_runtime.py``, which sits too close to the file-size ceiling
+A sibling of ``env_registry_agent_runtime.py``, which sat too close to the file-size ceiling
 to take them; it imports this module. It also holds the chat-graph and ask-human vars
 (autobot_shared/ssot_chat_graph_settings.py, #21024); ``AUTOBOT_ASK_HUMAN_TIMEOUT_SECONDS`` stays
 registered in ``env_registry_agent_runtime.py`` (one registration). The third-party reader / search vars
