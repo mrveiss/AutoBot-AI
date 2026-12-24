@@ -28,6 +28,8 @@ async def _record_audit(**entry):
 def audit(monkeypatch):
     _AUDITED.clear()
     monkeypatch.setattr(cache_type_clear, "audit_log", _record_audit)
+    yield
+    ConfigRegistry.clear_cache()
 
 
 def _clear(cache_type: str) -> dict:
@@ -73,7 +75,7 @@ def test_a_rejected_epoch_bump_is_a_503_and_an_audited_failure_not_a_success(mon
 
 
 def _epoch_client(monkeypatch, accepts: bool) -> list:
-    """The registry's async client; returns the keys it was asked to SET."""
+    """The registry's async client over a Redis that holds only ``a.b``; returns the keys it was asked to SET."""
     written: list = []
 
     class _Client:
@@ -81,6 +83,9 @@ def _epoch_client(monkeypatch, accepts: bool) -> list:
             if not accepts:
                 raise ConnectionError("read only")
             written.append(key)
+
+        async def get(self, key):
+            return "fresh" if key == "autobot:config:a.b" else None
 
     async def client(cls):
         return _Client()
@@ -94,7 +99,7 @@ def test_config_drops_the_registry_cache_counts_it_and_tells_the_other_processes
     ConfigRegistry._cache.clear()
     ConfigRegistry._cache.update({"a.b": 1, "c.d": 2})
     assert _clear("config")["cleared"] == {"config_entries_cleared": 2}
-    assert ConfigRegistry._cache == {}
+    assert ConfigRegistry._cache == {"a.b": "fresh"}, "the old values are gone; what Redis still holds is read again"
     assert written == ["autobot:config:_registry.epoch"]
 
 

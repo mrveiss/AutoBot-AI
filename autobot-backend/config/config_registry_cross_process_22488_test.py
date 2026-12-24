@@ -225,6 +225,22 @@ def test_until_the_server_starts_a_read_on_the_loop_gets_the_redis_value(world):
     assert here.ConfigRegistry._serving is True
 
 
+def test_a_redis_that_hangs_does_not_hold_the_start_up(world, monkeypatch):
+    backing, _clock, here, _there = world
+    release = threading.Event()
+    monkeypatch.setattr(here, "REDIS_ACQUIRE_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(backing, "get", lambda key: release.wait(_WAIT) and None)
+
+    async def start():
+        await here.ConfigRegistry.start_serving()
+        started_while_hanging = not release.is_set()
+        release.set()  # before the loop closes: closing waits for the worker thread
+        return started_while_hanging
+
+    assert asyncio.run(start()) is True
+    assert here.ConfigRegistry._serving is True
+
+
 def test_a_forked_child_does_not_inherit_a_held_lock(world):
     _backing, _clock, here, _there = world
     held = here.ConfigRegistry._lock, here.ConfigRegistry._connect_lock, here.ConfigRegistry._refresher._lock

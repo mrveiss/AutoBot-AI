@@ -253,19 +253,18 @@ class ConfigRegistry(RegistryRedis):
         Called when the server is about to take requests. Until then nothing waits behind the loop,
         and a module or router that keeps the first value it reads must get Redis' answer. A Redis
         too slow to finish within ``REDIS_ACQUIRE_TIMEOUT_SECONDS`` does not hold the start up: the
-        keys left are read on first use.
+        worker thread goes on reading while the server starts.
         """
         from config.registry_defaults import REGISTRY_DEFAULTS
 
         def read_known_keys() -> None:
-            deadline = time.monotonic() + REDIS_ACQUIRE_TIMEOUT_SECONDS
             for key in (*_ROUTING_KEYS, *REGISTRY_DEFAULTS):
-                if time.monotonic() > deadline:
-                    logger.warning("Config keys were not all read from Redis at startup: it answers too slowly")
-                    return
                 cls.get(key)
 
-        await asyncio.to_thread(read_known_keys)
+        try:
+            await asyncio.wait_for(asyncio.to_thread(read_known_keys), REDIS_ACQUIRE_TIMEOUT_SECONDS)
+        except TimeoutError:
+            logger.warning("Redis is slow: the server starts before every config key was read from it")
         cls._serving = True
 
     @classmethod
