@@ -72,6 +72,7 @@ from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_write import run_redis_write
 from autobot_shared.ssot_config import config
 from services.audit.audit import AuditAction, audit_record  # GH#8290 Phase 2
+from services.run_jwt_bridge_routes import RUN_JWT_BRIDGE_ROUTES
 
 
 class JWTRefreshConflictError(Exception):
@@ -118,48 +119,7 @@ _USER_CLAIM = "user_id"
 _USER_ROLE_CLAIM = "user_role"
 #: Where an UNBOUND run JWT is accepted by ``get_current_user`` (SEC-2 #6473). Never a user-bound one.
 _RUN_JWT_ROUTE_PREFIXES = ("/api/runs/", "/api/mcp/")
-#: The only routes a user-bound run JWT (the dispatcher's, #23347) reaches, named per router and tool: the
-#: ``/api/<router>/mcp/<tool>`` routes ``MCPDispatcher`` posts to. A route that is not named here is refused.
-_BRIDGE_TOOLS: tuple[tuple[str, str], ...] = (
-    (
-        "knowledge",
-        "search_knowledge_base add_to_knowledge_base vector_similarity_search langchain_qa_chain scrape_url "
-        "extract_structured_data crawl_site map_site get_knowledge_stats summarize_knowledge_topic "
-        "redis_vector_operations",
-    ),
-    (
-        "vnc",
-        "check_vnc_status observe_vnc_activity get_browser_vnc_context desktop_mouse_click desktop_keyboard_type "
-        "desktop_special_key desktop_screenshot desktop_observe_state desktop_control_status",
-    ),
-    ("sequential_thinking", "sequential_thinking"),
-    ("structured_thinking", "process_thought generate_summary clear_history"),
-    (
-        "filesystem",
-        "read_text_file read_media_file read_multiple_files write_file edit_file create_directory list_directory "
-        "list_directory_with_sizes move_file search_files directory_tree get_file_info",
-    ),
-    (
-        "browser",
-        "navigate wait_for_selector click fill select hover click_index fill_index select_index hover_index "
-        "screenshot evaluate get_text get_attribute page_snapshot intercept_api",
-    ),
-    (
-        "prometheus",
-        "query_metric query_range get_system_metrics get_service_health get_vm_metrics list_available_metrics",
-    ),
-    (
-        "redis",
-        "redis_get redis_set redis_delete redis_hget redis_hgetall redis_hset redis_lrange redis_lpush redis_rpush "
-        "redis_zrange redis_xrange redis_xadd redis_scan_keys redis_type redis_ttl redis_vector_create_index "
-        "redis_vector_search redis_hybrid_search redis_vector_index_info redis_server_info redis_dbsize "
-        "redis_memory_stats redis_stream_health redis_client_list redis_slowlog",
-    ),
-    ("manual", "lookup_man_page search_man_pages get_doc_index"),
-)
-RUN_JWT_BRIDGE_ROUTES: tuple[str, ...] = tuple(
-    f"/api/{router}/mcp/{tool}" for router, tools in _BRIDGE_TOOLS for tool in tools.split()
-)
+#: A user-bound run JWT reaches only ``RUN_JWT_BRIDGE_ROUTES`` (#23347), named in ``run_jwt_bridge_routes``.
 
 
 def run_jwt_principal(claims: Dict[str, Any]) -> Dict[str, Any]:

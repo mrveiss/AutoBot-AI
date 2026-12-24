@@ -18,7 +18,7 @@ from pydantic_settings import BaseSettings
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.secret_redaction import RedactedReprMixin
-from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
+from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key, vault_has_been_read
 
 logger = get_logger(__name__)
 
@@ -40,6 +40,11 @@ class LangFuseTracingConfig(RedactedReprMixin, BaseSettings):
     def registrable(self) -> bool:
         """Whether an observer is registered at import: its settings come from the env and do not change."""
         return self.enabled
+
+    @property
+    def key_known(self) -> bool:
+        """Always: the settings come from the env."""
+        return True
 
 
 class LangSmithTracingConfig(RedactedReprMixin, BaseSettings):
@@ -67,11 +72,20 @@ class LangSmithTracingConfig(RedactedReprMixin, BaseSettings):
         return bool(self.api_key)
 
     @property
-    def registrable(self) -> bool:
-        """Enabled, or the vault could not answer: then a dormant observer picks the key up later (#23412).
+    def key_known(self) -> bool:
+        """Whether asking for the key reads only what this process already holds."""
+        return vault_has_been_read()
 
-        Registration runs only at import, so skipping it during an outage would disable tracing until restart.
+    @property
+    def registrable(self) -> bool:
+        """Enabled, or the key is not yet known: then a dormant observer picks it up later (#23412).
+
+        Registration runs only at import, which never reads the vault (that would start threads and a
+        database engine inside ``import llm_shared``), and skipping an unread or unanswering vault would
+        disable tracing until restart.
         """
+        if not self.key_known:
+            return True
         try:
             return bool(resolve_provider_key(_LANGSMITH_KEY_NAME, ""))
         except VaultKeyUnavailableError:

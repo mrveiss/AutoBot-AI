@@ -169,11 +169,16 @@ async def test_an_unapproved_parser_shaped_delete_is_refused_at_the_bridge(bridg
 async def test_the_dispatcher_receives_the_arguments_of_either_call_shape(shape, sent):
     dispatcher = MagicMock(ensure_loaded=AsyncMock(), find_tool=MagicMock(return_value={"input_schema": {}}))
     bridge_call = AsyncMock(return_value={"success": True, "result": "ok", "bridge": "redis_mcp"})
+    stubs = {
+        "enforce_ai_line": AsyncMock(return_value=None),
+        "_run_before_tool_execute_hook": AsyncMock(return_value=None),
+        "dispatch_bridge_call": bridge_call,
+    }
+    # The function's own globals: another test module loads a second tool_handler into sys.modules,
+    # so a patch by dotted path can miss the function imported above.
     with (
         patch("services.mcp_dispatch.get_mcp_dispatcher", return_value=dispatcher),
-        patch("chat_workflow.tool_handler.enforce_ai_line", AsyncMock(return_value=None)),
-        patch("chat_workflow.tool_handler._run_before_tool_execute_hook", AsyncMock(return_value=None)),
-        patch("chat_workflow.tool_handler.dispatch_bridge_call", bridge_call),
+        patch.dict(_try_mcp_dispatch.__globals__, stubs),
     ):
         await _try_mcp_dispatch("redis_get", {"name": "redis_get", **shape}, [])
     assert bridge_call.await_args.args[2] == sent

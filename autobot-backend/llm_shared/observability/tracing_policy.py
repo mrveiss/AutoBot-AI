@@ -26,6 +26,7 @@ per-request DNS check and the client's own connect; pinning the connected peer i
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -85,14 +86,19 @@ def send_refusal(url: str) -> str:
     return ""
 
 
-def destination_allowed(service: str, url: str) -> bool:
-    """Apply the destination policy and log the decision (origin only, never a key)."""
+def destination_allowed(service: str, url: str, *, configured: bool = True) -> bool:
+    """Apply the destination policy and log the decision (origin only, never a key).
+
+    ``configured=False`` (the key is not read yet) logs at DEBUG: there is nothing to tell an operator.
+    """
     reason = _refusal(url)
     origin = strict_origin(url) or "<invalid>"
     if reason:
-        logger.warning("LLM tracing to %s refused (%s): %s", service, origin, reason)
+        level = logging.WARNING if configured else logging.DEBUG
+        logger.log(level, "LLM tracing to %s refused (%s): %s", service, origin, reason)
         return False
-    logger.info("LLM tracing active: %s -> %s (content sent: %s)", service, origin, include_content())
+    level = logging.INFO if configured else logging.DEBUG
+    logger.log(level, "LLM tracing active: %s -> %s (content sent: %s)", service, origin, include_content())
     return True
 
 

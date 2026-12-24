@@ -104,7 +104,7 @@ class VertexAIProvider(BaseProvider):
         self._vertexai_initialized = False
         self._anthropic_vertex_client = None
         self._sdk_holds_credentials = False  # the SDK initializer keeps the last credentials it was given
-        self._credentials_source: str | None = None  # the vaulted JSON the credentials were built from
+        self._credentials_source = ""  # the vaulted JSON the credentials were built from; "" is ADC
         self._lock = threading.Lock()  # guards credentials, their source and the two SDK clients (#23464)
 
     # ------------------------------------------------------------------

@@ -101,3 +101,15 @@ def test_an_unavailable_vault_is_logged_once_not_on_every_request(caplog):
     with unavailable, caplog.at_level(logging.ERROR):
         assert (config.api_key, config.api_key, config.enabled) == ("", "", False)
     assert sum(_NAME in r.getMessage() for r in caplog.records) == 1
+
+
+def test_registration_at_import_never_reads_an_unread_vault(monkeypatch):
+    """A read here starts threads and a database engine inside ``import llm_shared``."""
+    monkeypatch.setattr(vault_mod, "_vault_state", vault_mod.VAULT_NOT_HYDRATED, raising=False)
+    with patch.object(tracing_config, "resolve_provider_key") as resolve:
+        config = LangSmithTracingConfig()
+        assert config.registrable
+        with patch.dict("sys.modules", {"langsmith": MagicMock()}):
+            observer = LangSmithObserver(config)
+    resolve.assert_not_called()
+    assert observer._client is None

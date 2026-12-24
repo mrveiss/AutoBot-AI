@@ -146,6 +146,11 @@ def _without_names(text: str) -> str:
     return text
 
 
+def vault_has_been_read() -> bool:
+    """Whether this process has tried to read the vault; asking never starts a read."""
+    return _vault_state != VAULT_NOT_HYDRATED
+
+
 def resolve_provider_key(env_var: str, config_value: str) -> str:
     """The one resolution order for vault-resolved credentials (#18094, owner decision 2026-10-12).
 

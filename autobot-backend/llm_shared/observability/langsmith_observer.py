@@ -35,7 +35,8 @@ class LangSmithObserver:
         self._config = config
         self._client = None
         self._client_key: str | None = None
-        self._refresh_client()
+        if config.key_known:  # else the first request reads it: never at import
+            self._refresh_client()
         self._project = config.project
         self._pending: dict[str, str] = {}
 
