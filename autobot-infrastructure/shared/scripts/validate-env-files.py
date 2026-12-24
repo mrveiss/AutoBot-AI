@@ -21,7 +21,7 @@ import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (
 from env_files_config import load_config  # noqa: E402
 
 # #19232: the one .env reader -- this file kept its own copy (no quote or inline-comment handling).
-from autobot_shared.env_file import parse_env_file  # noqa: E402
+from autobot_shared.env_file import EnvFileUnreadable, parse_env_file  # noqa: E402
 
 
 def validate_required_variables(env_vars: Dict[str, str], env_type: str) -> List[str]:
@@ -196,14 +196,13 @@ NATIVE_OVERLAYS = {".env.localhost", ".env.native-vm", ".env.network", ".env.net
 def effective_env_vars(file_path: Path) -> Dict[str, str]:
     """What a loader actually sees: .env.base first, then the overlay on top (#18555).
 
-    A native overlay validated alone would report every shared key as missing.
+    A native overlay validated alone would report every shared key as missing. A missing file
+    adds nothing; an unreadable one, the base included, raises ``EnvFileUnreadable`` (#19749).
     """
     env_vars: Dict[str, str] = {}
-    base = file_path.parent / ".env.base"
-    if file_path.name in NATIVE_OVERLAYS and base.exists():
-        env_vars.update(parse_env_file(base))
-    if file_path.exists():
-        env_vars.update(parse_env_file(file_path))
+    if file_path.name in NATIVE_OVERLAYS:
+        env_vars.update(parse_env_file(file_path.parent / ".env.base"))
+    env_vars.update(parse_env_file(file_path))
     return env_vars
 
 
@@ -216,12 +215,10 @@ def validate_environment_file(file_path: Path, env_type: str, config: Dict[str, 
         return results
 
     try:
-        file_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        results["errors"].append(f"Environment file cannot be read: {file_path}: {exc}")
+        env_vars = effective_env_vars(file_path)
+    except EnvFileUnreadable as exc:  # names the file: the overlay's own or .env.base
+        results["errors"].append(f"Environment file cannot be read: {exc.path}: {exc.reason}")
         return results
-
-    env_vars = effective_env_vars(file_path)
 
     # Run all validations
     results["errors"].extend(validate_required_variables(env_vars, env_type))

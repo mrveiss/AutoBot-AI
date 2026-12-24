@@ -19,6 +19,9 @@ An override that lands two declared databases on one number, or is not a number,
 refused: that database keeps its YAML number and the refusal is logged at WARNING. Two
 features in one keyspace would look exactly like success. ``validate-env-files.py``
 reports the same refusals before deployment (``override_problems``).
+
+A ``.env`` that exists but cannot be read is not "no overrides": it is logged at ERROR. It does
+not raise, because this runs at import and would stop every Redis user on the host (#19749).
 """
 
 from __future__ import annotations
@@ -53,7 +56,7 @@ def _env_file_values() -> Dict[str, str]:
 
     Not python-dotenv: the SLM agent imports this module and its venv does not ship it (#14278).
     """
-    from autobot_shared.env_file import parse_env_file
+    from autobot_shared.env_file import EnvFileUnreadable, parse_env_file
     from autobot_shared.paths import ProjectRootUndeterminable, project_root
 
     try:
@@ -61,7 +64,16 @@ def _env_file_values() -> Dict[str, str]:
     except ProjectRootUndeterminable as exc:
         logger.warning("redis overrides: no project root, so no .env overrides are read: %s", exc)
         return {}
-    return parse_env_file(env_file) if env_file.is_file() else {}
+    try:
+        return parse_env_file(env_file)
+    except EnvFileUnreadable as exc:
+        logger.error(
+            "redis overrides: %s; any %s* it sets is NOT applied, so only the process environment "
+            "and the redis-databases.yaml numbers are used",
+            exc,
+            ENV_PREFIX,
+        )
+        return {}
 
 
 def override_source() -> Dict[str, str]:
