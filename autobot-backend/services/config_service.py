@@ -442,7 +442,7 @@ class ConfigService:
             with config_manager.settings_write():
                 for key, value in config_data.items():
                     if key not in _LLM_PROVIDER_KEYS:
-                        config_manager.set_nested(f"llm_config.{key}", value)
+                        config_manager.set_nested(("llm_config", key), value)  # a key may hold a dot (#23759)
 
                 # Save all changes
                 config_manager.save_settings()

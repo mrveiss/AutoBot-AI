@@ -11,7 +11,7 @@ import logging  # stdlib: avoids deadlock — config is on the logging-manager i
 import time
 from contextlib import contextmanager
 from copy import deepcopy
-from typing import Any, Dict, Iterator
+from typing import Any, Dict, Iterator, Sequence
 
 import yaml
 
@@ -134,10 +134,13 @@ class SyncOperationsMixin:
             self._config[key] = value
             self._note_set((key,))
 
-    def set_nested(self, path: str, value: Any) -> None:
-        """Set a nested configuration value using dot notation (synchronous)"""
+    def set_nested(self, path: str | Sequence[str], value: Any) -> None:
+        """Set a nested configuration value (synchronous).
+
+        *path* is dot notation, or the keys themselves where one is a name that may hold a dot (#23759).
+        """
         with self._get_sync_lock():
-            keys = path.split(".")
+            keys = path.split(".") if isinstance(path, str) else list(path)
             current = self._config
 
             for key in keys[:-1]:

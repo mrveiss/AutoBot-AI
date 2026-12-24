@@ -381,9 +381,9 @@ def _persist_password_change(username: str, new_password_hash: str) -> None:
 
     allowed_users = get_auth_middleware().security_config.get("allowed_users", {})
 
-    # Persist to disk
     config_manager = get_config_manager()
-    set_nested_and_save(config_manager, f"security_config.allowed_users.{username}.password_hash", new_password_hash)
+    keys = ("security_config", "allowed_users", username, "password_hash")  # a username may hold a dot (#23759)
+    set_nested_and_save(config_manager, keys, new_password_hash)
     allowed_users[username]["password_hash"] = new_password_hash  # only a saved hash is ever accepted
 
 

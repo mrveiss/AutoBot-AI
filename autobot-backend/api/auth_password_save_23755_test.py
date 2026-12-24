@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A password change takes effect only when it is saved (#23755)."""
+"""A password change takes effect only when it is saved (#23755), in the user's own entry (#23759)."""
 
 import asyncio
 import json
@@ -18,17 +18,19 @@ from autobot_shared.auth.jwt_core import hash_password
 from config.loader import ENV_VAR_MAPPINGS, ConfigFileUnloadableError
 from config.manager import ConfigManager
 
-_USER = "someone"
+_ELSEWHERE = {"password_hash": "changed-elsewhere"}  # pragma: allowlist secret
+_USERS = ("someone", "jane.doe", "jane.doe@example.com")  # a configured name may hold dots
 _OLD = "Old-passw0rd-for-tests"  # pragma: allowlist secret
 _NEW = "New-passw0rd-for-tests"  # pragma: allowlist secret
 
 
-@pytest.fixture
-def setup(tmp_path, monkeypatch):
+@pytest.fixture(params=_USERS)
+def setup(request, tmp_path, monkeypatch):
     """A saved user, a config manager over it, and a middleware holding the section as ``__init__`` does."""
     for name in ENV_VAR_MAPPINGS:
         monkeypatch.delenv(name, raising=False)
-    users = {_USER: {"password_hash": hash_password(_OLD)}}
+    user = request.param
+    users = {user: {"password_hash": hash_password(_OLD), "role": "user"}}
     saved = {"security_config": {"allowed_users": users}}
     (tmp_path / "settings.json").write_text(json.dumps(saved), encoding="utf-8")
     manager = ConfigManager(config_dir=str(tmp_path))
@@ -37,15 +39,16 @@ def setup(tmp_path, monkeypatch):
     middleware.hash_password = hash_password
     monkeypatch.setattr(auth, "get_auth_middleware", lambda: middleware)
     monkeypatch.setattr("config.manager.get_config_manager", lambda: manager)
-    return SimpleNamespace(manager=manager, middleware=middleware, settings=tmp_path / "settings.json")
+    settings = tmp_path / "settings.json"
+    return SimpleNamespace(manager=manager, middleware=middleware, settings=settings, user=user, root=tmp_path)
 
 
-def _change_password() -> AsyncMock:
+def _change_password(user: str) -> AsyncMock:
     """Run the route; returns the password-epoch mock."""
     request = SimpleNamespace(client=None)
     passwords = SimpleNamespace(current_password=_OLD, new_password=_NEW)
     with (
-        patch.object(auth, "resolve_human_user", AsyncMock(return_value={"username": _USER})),
+        patch.object(auth, "resolve_human_user", AsyncMock(return_value={"username": user})),
         patch.object(auth, "_check_password_change_rate_limit", AsyncMock()),
         patch.object(auth, "set_password_epoch", AsyncMock()) as epoch,
     ):
@@ -55,7 +58,7 @@ def _change_password() -> AsyncMock:
 
 def _accepts(setup, password: str) -> bool:
     allowed = setup.middleware.security_config["allowed_users"]
-    return verify_configured_user(allowed, _USER, password) is not None
+    return verify_configured_user(allowed, setup.user, password) is not None
 
 
 def _disk_is_full(setup, monkeypatch):
@@ -84,7 +87,7 @@ def test_a_change_that_cannot_be_saved_keeps_the_old_password(setup, monkeypatch
     with monkeypatch.context() as broken:
         error = break_the_save(setup, broken)
         with pytest.raises(error):
-            _change_password()
+            _change_password(setup.user)
 
     assert _accepts(setup, _OLD)
     assert not _accepts(setup, _NEW)
@@ -100,10 +103,34 @@ def test_a_change_that_cannot_be_saved_keeps_the_old_password(setup, monkeypatch
 def test_a_saved_change_takes_effect_and_revokes_sessions(setup, reload_first):
     reload_first(setup.manager)
 
-    epoch = _change_password()
+    epoch = _change_password(setup.user)
 
     assert _accepts(setup, _NEW)
     assert not _accepts(setup, _OLD)
     saved = json.loads(setup.settings.read_text(encoding="utf-8"))
-    assert verify_configured_user(saved["security_config"]["allowed_users"], _USER, _NEW)
-    epoch.assert_awaited_once_with(_USER)
+    assert verify_configured_user(saved["security_config"]["allowed_users"], setup.user, _NEW)
+    epoch.assert_awaited_once_with(setup.user)
+
+
+def test_the_saved_password_is_the_users_own_after_a_reload(setup):
+    before = set(setup.manager.get_nested("security_config.allowed_users"))
+
+    _change_password(setup.user)
+    allowed = ConfigManager(config_dir=str(setup.root)).get_nested("security_config.allowed_users")
+
+    assert set(allowed) == before  # no entry made of a piece of the name
+    assert verify_configured_user(allowed, setup.user, _NEW)
+    assert not verify_configured_user(allowed, setup.user, _OLD)
+    assert allowed[setup.user]["role"] == "user"
+
+
+def test_another_users_concurrent_change_is_kept(setup):
+    saved = json.loads(setup.settings.read_text(encoding="utf-8"))
+    saved["security_config"]["allowed_users"]["other.user"] = _ELSEWHERE
+    setup.settings.write_text(json.dumps(saved), encoding="utf-8")  # written by another process
+
+    _change_password(setup.user)
+
+    on_disk = json.loads(setup.settings.read_text(encoding="utf-8"))["security_config"]["allowed_users"]
+    assert on_disk["other.user"] == _ELSEWHERE
+    assert set(on_disk) == {setup.user, "other.user"}

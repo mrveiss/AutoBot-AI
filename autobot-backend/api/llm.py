@@ -204,7 +204,7 @@ def _update_cloud_provider(cloud_provider: str, cloud_model: str) -> None:
     with config.settings_write():
         config.set_nested("backend.llm.provider_type", "cloud")
         config.set_nested("backend.llm.cloud.provider", cloud_provider)
-        config.set_nested(f"backend.llm.cloud.providers.{cloud_provider}.selected_model", cloud_model)
+        config.set_nested(("backend", "llm", "cloud", "providers", cloud_provider, "selected_model"), cloud_model)
         config.save_settings()
 
 
