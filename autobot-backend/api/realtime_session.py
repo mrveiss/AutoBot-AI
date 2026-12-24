@@ -54,6 +54,12 @@ _MAX_SESSION_LIST_LIMIT = 100
 _NEGOTIATION_FAILURES = {503: "Voice service is not available"}
 _NEGOTIATION_FAILED = "Could not reach the voice service"
 
+#: What the client is told when a usage cap ends a session, by reason; the exact limit is only logged.
+_CAP_BREACH_ANSWERS = {
+    "duration_cap": {"status": "cap_breach", "reason": "duration_cap", "message": "session ended: time limit reached"},
+    "cost_cap": {"status": "cap_breach", "reason": "cost_cap", "message": "session ended: cost limit reached"},
+}
+
 
 # ── Telemetry endpoint models (Issue #7421) ───────────────────────────────────
 
@@ -259,9 +265,8 @@ async def ingest_response_done(
         await _telemetry_call(
             "cap_breach end", session_id, telemetry.session_end(session_id=session_id, reason=exc.reason)
         )
-        # CapBreachError carries an intentional, hardcoded
-        # client-facing cap-breach notice (e.g. "session ended: N minute limit reached"), not a stack trace.
-        return {"status": "cap_breach", "reason": exc.reason.value, "message": str(exc)}
+        logger.info("voice_realtime cap reached session_id=%s: %s", session_id, exc)
+        return _CAP_BREACH_ANSWERS[exc.reason.value]
     return {"status": "ok"}
 
 

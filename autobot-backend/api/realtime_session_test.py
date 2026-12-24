@@ -473,7 +473,7 @@ class TestTelemetryWriteFailureDegrades:
         t.get_session_strict = AsyncMock(return_value=None)  # no record: the write is allowed (#23695)
         t.record_response_done = AsyncMock(side_effect=write_error)
         t.session_end = AsyncMock(side_effect=write_error)
-        exc = CapBreachError(DisconnectReason.COST_CAP, "session ended: cost limit reached") if breach else None
+        exc = CapBreachError(DisconnectReason.COST_CAP, "internal: $5.00") if breach else None
         t.check_caps = AsyncMock(side_effect=exc)
         return t
 
@@ -494,7 +494,9 @@ class TestTelemetryWriteFailureDegrades:
     def test_response_done_cap_breach_still_ends_the_session_when_the_write_fails(self, client, error):
         t = self._telemetry(error, breach=True)
         response = self._post(client, t, "response_done", {})
-        assert response.status_code == 200 and response.json()["status"] == "cap_breach"
+        # a fixed notice for the reason, never the exception's own text
+        notice = {"status": "cap_breach", "reason": "cost_cap", "message": "session ended: cost limit reached"}
+        assert response.status_code == 200 and response.json() == notice
         t.check_caps.assert_awaited_once_with("s1")
         t.session_end.assert_awaited_once()  # attempted even though it fails too
 
