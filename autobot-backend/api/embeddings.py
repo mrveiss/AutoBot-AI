@@ -30,6 +30,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_embeddings_url
 from autobot_shared.ssot_config import DEFAULT_EMBEDDING_MODEL
 from autobot_shared.ssot_config import config as _ssot_config
+from autobot_shared.ssot_constants import ModelConstants
 from config import config_manager
 from services.config_manager_writer import set_nested_and_save
 from services.config_service import ConfigService
@@ -62,9 +63,9 @@ async def get_embedding_settings(
             from autobot_shared.ssot_config import config
 
             embedding_config = {
-                "provider": "ollama",
+                "provider": ModelConstants.PROVIDER_OLLAMA,
                 "providers": {
-                    "ollama": {
+                    ModelConstants.PROVIDER_OLLAMA: {
                         "endpoint": ollama_embeddings_url(config.ollama_url),
                         "selected_model": DEFAULT_EMBEDDING_MODEL,
                         "models": [DEFAULT_EMBEDDING_MODEL],

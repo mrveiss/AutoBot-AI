@@ -27,15 +27,17 @@ Stack build falls back to the stock ``redis-server`` package, and a node
 provisioned that way must still be identified.
 """
 
+from autobot_shared.ssot_config import config
+
 SERVICE_PORT_MAP = {
-    "autobot-frontend": 5173,
-    "autobot-backend": 8001,
-    "slm-backend": 8000,
+    "autobot-frontend": config.port.frontend,
+    "autobot-backend": config.port.backend,
+    "slm-backend": config.port.slm,
     "slm-admin-ui": 5174,
-    "redis-stack-server": 6379,
-    "redis-server": 6379,
-    "redis": 6379,
-    "grafana-server": 3000,
-    "prometheus": 9090,
-    "nginx": 80,
+    "redis-stack-server": config.port.redis,
+    "redis-server": config.port.redis,
+    "redis": config.port.redis,
+    "grafana-server": config.port.grafana,
+    "prometheus": config.port.prometheus,
+    "nginx": config.port.frontend_http,
 }

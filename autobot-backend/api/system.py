@@ -36,6 +36,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_embeddings_url, ollama_generate_url
 from autobot_shared.ssot_config import config as ssot_config
+from autobot_shared.ssot_constants import RetryConfig
 from config.manager import get_config_manager
 from constants.model_constants import ModelConstants as ModelConsts
 
@@ -50,11 +51,7 @@ router.include_router(_cache_coordinator_router)
 logger = get_logger(__name__)
 
 # Issue #380: Module-level tuple for allowed dynamic import modules
-_ALLOWED_IMPORT_MODULES = (
-    "src.config",
-    "services",
-    "utils",
-)
+_ALLOWED_IMPORT_MODULES = ("src.config", "services", "utils")
 
 
 # Issue #6908: surface feature-router partial-boot through the canonical
@@ -249,7 +246,7 @@ def _build_frontend_meta_config() -> dict:
     return {
         "api": {
             "timeout": config.get("backend.timeout", 60) * 1000,  # milliseconds
-            "retry_attempts": config.get("backend.max_retries", 3),
+            "retry_attempts": config.get("backend.max_retries", RetryConfig.DEFAULT_RETRIES),
             "streaming": config.get("backend.streaming", False),
         },
         "features": {

@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import VoiceRecognitionConfig
 from memory import TaskPriority  # canonical enum (#10626)
 from task_execution_tracker import get_task_tracker
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
@@ -49,10 +50,10 @@ class SpeechRecognitionEngine:
             self.recognizer = sr.Recognizer()
 
             # Configure recognizer settings
-            self.recognizer.energy_threshold = 300
+            self.recognizer.energy_threshold = VoiceRecognitionConfig.ENERGY_THRESHOLD
             self.recognizer.dynamic_energy_threshold = True
-            self.recognizer.pause_threshold = 0.8
-            self.recognizer.phrase_threshold = 0.3
+            self.recognizer.pause_threshold = VoiceRecognitionConfig.PAUSE_THRESHOLD
+            self.recognizer.phrase_threshold = VoiceRecognitionConfig.PHRASE_THRESHOLD
 
             logger.info("SpeechRecognition library loaded successfully")
 

@@ -12,6 +12,7 @@ from typing import Any, Dict, Tuple
 
 from autobot_shared.ollama_urls import ollama_base_url, ollama_generate_url
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import ModelConstants
 from services.config_write_lock import locked_config_write
 
 logger = logging.getLogger(__name__)
@@ -105,9 +106,9 @@ class ModelConfigMixin:
         return {
             "provider_type": "local",
             "local": {
-                "provider": "ollama",
+                "provider": ModelConstants.PROVIDER_OLLAMA,
                 "providers": {
-                    "ollama": {
+                    ModelConstants.PROVIDER_OLLAMA: {
                         "selected_model": self.get_selected_model(),
                         "models": [],
                         "endpoint": ollama_generate_url(local_host),

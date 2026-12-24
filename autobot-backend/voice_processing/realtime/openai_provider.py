@@ -19,6 +19,7 @@ import aiohttp
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import get_config
+from autobot_shared.ssot_value import declared_default
 from voice_processing.realtime.base import (
     RealtimeCapabilities,
     RealtimeNegotiation,
@@ -31,7 +32,6 @@ logger = get_logger(__name__)
 
 _OPENAI_REALTIME_URL = "https://api.openai.com/v1/realtime/sessions"
 _OPENAI_BETA_HEADER = "realtime=v1"
-_DEFAULT_MODEL = "gpt-realtime-2"
 
 
 class OpenAIRealtimeProvider(RealtimeVoiceProvider):
@@ -89,7 +89,7 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
     @staticmethod
     def _model() -> str:
         cfg = get_config()
-        return cfg.misc.voice_realtime_model or _DEFAULT_MODEL
+        return cfg.misc.voice_realtime_model or declared_default("misc.voice_realtime_model")
 
     async def negotiate(
         self,

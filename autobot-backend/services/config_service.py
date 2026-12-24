@@ -24,6 +24,7 @@ from autobot_shared.settings_version import compute_settings_version, ensure_ver
 
 # SSOT Migration (Issue #602): Import SSOT config as primary source
 from autobot_shared.ssot_config import get_config as get_ssot_config
+from autobot_shared.ssot_constants import RetryConfig
 
 # Legacy import for backward compatibility - these now read from SSOT
 from constants.network_constants import NetworkConstants
@@ -123,7 +124,7 @@ class ConfigService:
             "reliability_stats_file": get("backend.reliability_stats_file", "data/reliability_stats.json"),
             "cors_origins": get("backend.cors_origins", []),
             "timeout": get("backend.timeout", 60),
-            "max_retries": get("backend.max_retries", 3),
+            "max_retries": get("backend.max_retries", RetryConfig.DEFAULT_RETRIES),
             "streaming": get("backend.streaming", False),
             "llm": llm_config,
         }
