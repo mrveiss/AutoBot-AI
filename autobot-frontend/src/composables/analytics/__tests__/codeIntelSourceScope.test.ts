@@ -141,19 +141,24 @@ describe('code-intelligence source scoping (#23164)', () => {
 
   it('is busy for the whole run and ignores a second call', async () => {
     const release: Array<() => void> = []
-    mockedFetch.mockImplementation(
-      () => new Promise((resolve) => release.push(() => resolve(new Response('{"status":"success"}', { status: 200 })))),
+    // Setup itself reads the env-analysis default model (#15502); only the findings routes are held open.
+    const answer = () => new Response('{"status":"success"}', { status: 200 })
+    mockedFetch.mockImplementation((url) =>
+      String(url).includes('/code-intelligence/')
+        ? new Promise((resolve) => release.push(() => resolve(answer())))
+        : Promise.resolve(answer()),
     )
+    const findingsCalls = () => mockedFetch.mock.calls.filter(([url]) => String(url).includes('/code-intelligence/'))
     const analysis = useCodeIntelAnalysis(setup(scoped).deps)
 
     const run = analysis.runCodeIntelligenceAnalysis()
     await vi.waitFor(() => expect(release).toHaveLength(3))
     expect(analysis.codeIntelLoading.value).toBe(true)
     await analysis.runCodeIntelligenceAnalysis()
-    expect(mockedFetch).toHaveBeenCalledTimes(3)
+    expect(findingsCalls()).toHaveLength(3)
     expect(analysis.codeIntelLoading.value).toBe(true)
 
-    release.forEach((answer) => answer())
+    release.forEach((finish) => finish())
     await run
     expect(analysis.codeIntelLoading.value).toBe(false)
   })

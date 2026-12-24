@@ -366,31 +366,17 @@
         {{ $t('analytics.codebase.intelligence.noSecurityVulnerabilities') }}
       </div>
       <div v-else class="findings-list">
-        <div
+        <FindingItem
           v-for="(finding, index) in securityFindings"
           :key="'sec-' + index"
-          class="finding-item"
-          :class="getSeverityClass(finding.severity)"
-        >
-          <div class="finding-header">
-            <span class="finding-severity" :class="getSeverityClass(finding.severity)">
-              {{ finding.severity }}
-            </span>
-            <span class="finding-type">{{ finding.vulnerability_type }}</span>
-          </div>
-          <div class="finding-description">{{ finding.description }}</div>
-          <div class="finding-location">
-            <Icon name="file-code" />
-            {{ finding.file_path }}
-            <span v-if="finding.line_start">:{{ finding.line_start }}</span>
-          </div>
-          <div v-if="finding.recommendation" class="finding-recommendation">
-            <Icon name="lightbulb" /> {{ finding.recommendation }}
-          </div>
-          <div v-if="finding.owasp_category" class="finding-owasp">
-            <Icon name="tag" /> {{ $t('analytics.codebase.intelligence.owaspCategory', { category: finding.owasp_category }) }}
-          </div>
-        </div>
+          :severity="finding.severity"
+          :type="finding.vulnerability_type"
+          :description="finding.description"
+          :file-path="finding.file_path"
+          :line-start="finding.line_start"
+          :recommendation="finding.recommendation"
+          :owasp-category="finding.owasp_category"
+        />
       </div>
     </div>
 
@@ -412,28 +398,16 @@
         {{ $t('analytics.codebase.intelligence.noPerformanceIssues') }}
       </div>
       <div v-else class="findings-list">
-        <div
+        <FindingItem
           v-for="(finding, index) in performanceFindings"
           :key="'perf-' + index"
-          class="finding-item"
-          :class="getSeverityClass(finding.severity)"
-        >
-          <div class="finding-header">
-            <span class="finding-severity" :class="getSeverityClass(finding.severity)">
-              {{ finding.severity }}
-            </span>
-            <span class="finding-type">{{ finding.issue_type }}</span>
-          </div>
-          <div class="finding-description">{{ finding.description }}</div>
-          <div class="finding-location">
-            <Icon name="file-code" />
-            {{ finding.file_path }}
-            <span v-if="finding.line_start">:{{ finding.line_start }}</span>
-          </div>
-          <div v-if="finding.recommendation" class="finding-recommendation">
-            <Icon name="lightbulb" /> {{ finding.recommendation }}
-          </div>
-        </div>
+          :severity="finding.severity"
+          :type="finding.issue_type"
+          :description="finding.description"
+          :file-path="finding.file_path"
+          :line-start="finding.line_start"
+          :recommendation="finding.recommendation"
+        />
       </div>
     </div>
 
@@ -455,28 +429,16 @@
         {{ $t('analytics.codebase.intelligence.noRedisOptimizations') }}
       </div>
       <div v-else class="findings-list">
-        <div
+        <FindingItem
           v-for="(opt, index) in redisOptimizations"
           :key="'redis-' + index"
-          class="finding-item"
-          :class="getSeverityClass(opt.severity)"
-        >
-          <div class="finding-header">
-            <span class="finding-severity" :class="getSeverityClass(opt.severity)">
-              {{ opt.severity }}
-            </span>
-            <span class="finding-type">{{ opt.optimization_type }}</span>
-          </div>
-          <div class="finding-description">{{ opt.description }}</div>
-          <div class="finding-location">
-            <Icon name="file-code" />
-            {{ opt.file_path }}
-            <span v-if="opt.line_start">:{{ opt.line_start }}</span>
-          </div>
-          <div v-if="opt.suggestion" class="finding-recommendation">
-            <Icon name="lightbulb" /> {{ opt.suggestion }}
-          </div>
-        </div>
+          :severity="opt.severity"
+          :type="opt.optimization_type"
+          :description="opt.description"
+          :file-path="opt.file_path"
+          :line-start="opt.line_start"
+          :recommendation="opt.suggestion"
+        />
       </div>
     </div>
 
@@ -524,6 +486,7 @@ import { ref } from 'vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import HealthScoreGauge from '@/components/analytics/HealthScoreGauge.vue'
 import CodebaseAnalysisHistoryPanel from './CodebaseAnalysisHistoryPanel.vue'
+import FindingItem from './FindingItem.vue'
 import { useUserStore } from '@/stores/useUserStore'
 import type {
   SecurityScoreResult,
@@ -601,16 +564,6 @@ function getScoreClass(score: number): string {
   if (score >= 80) return 'score-high'
   if (score >= 60) return 'score-medium'
   return 'score-low'
-}
-
-function getSeverityClass(severity: string): string {
-  switch (severity?.toLowerCase()) {
-    case 'critical': return 'severity-critical'
-    case 'high': return 'severity-high'
-    case 'medium': return 'severity-medium'
-    case 'low': return 'severity-low'
-    default: return 'severity-info'
-  }
 }
 
 function getHealthGrade(score: number): string {
@@ -1139,148 +1092,5 @@ function getHealthGrade(score: number): string {
   padding: var(--spacing-3);
   max-height: 500px;
   overflow-y: auto;
-}
-
-.finding-item {
-  background: rgba(15, 23, 42, 0.6);
-  border-radius: var(--radius-lg);
-  padding: var(--spacing-3-5) var(--spacing-4);
-  margin-bottom: var(--spacing-2-5);
-  border-left: 4px solid var(--text-tertiary);
-  transition: all var(--duration-200) var(--ease-out);
-}
-
-.finding-item:last-child { margin-bottom: var(--spacing-0); }
-.finding-item:hover { background: rgba(15, 23, 42, 0.8); }
-
-.finding-item.severity-critical {
-  border-left-color: var(--color-error);
-  background: rgba(239, 68, 68, 0.08);
-}
-
-.finding-item.severity-high {
-  border-left-color: var(--chart-orange);
-  background: rgba(249, 115, 22, 0.08);
-}
-
-.finding-item.severity-medium {
-  border-left-color: var(--color-warning);
-  background: rgba(234, 179, 8, 0.08);
-}
-
-.finding-item.severity-low {
-  border-left-color: var(--chart-green);
-  background: rgba(34, 197, 94, 0.08);
-}
-
-.finding-item.severity-info {
-  border-left-color: var(--chart-blue);
-  background: rgba(59, 130, 246, 0.08);
-}
-
-.finding-header {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2-5);
-  margin-bottom: var(--spacing-2);
-  flex-wrap: wrap;
-}
-
-.finding-severity {
-  padding: var(--spacing-0-5) var(--spacing-2);
-  border-radius: var(--radius-default);
-  font-size: 0.75em;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.finding-severity.severity-critical {
-  background: rgba(239, 68, 68, 0.3);
-  color: var(--color-error-light);
-}
-
-.finding-severity.severity-high {
-  background: rgba(249, 115, 22, 0.3);
-  color: var(--chart-orange-light);
-}
-
-.finding-severity.severity-medium {
-  background: rgba(234, 179, 8, 0.3);
-  color: var(--color-warning-light);
-}
-
-.finding-severity.severity-low {
-  background: rgba(34, 197, 94, 0.3);
-  color: var(--color-success-light);
-}
-
-.finding-severity.severity-info {
-  background: rgba(59, 130, 246, 0.3);
-  color: var(--color-info-light);
-}
-
-.finding-type {
-  color: var(--text-secondary);
-  font-weight: 500;
-  font-size: 0.9em;
-}
-
-.finding-category {
-  padding: var(--spacing-0-5) var(--spacing-2);
-  background: rgba(71, 85, 105, 0.5);
-  border-radius: var(--radius-default);
-  font-size: 0.75em;
-  color: var(--text-muted);
-}
-
-.finding-description {
-  color: var(--text-secondary);
-  font-size: 0.9em;
-  line-height: 1.5;
-  margin-bottom: var(--spacing-2-5);
-}
-
-.finding-location {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-1-5);
-  color: var(--text-tertiary);
-  font-size: 0.85em;
-  font-family: 'JetBrains Mono', 'Fira Code', monospace;
-}
-
-.finding-location i { color: var(--chart-indigo); }
-
-.finding-location .function-name {
-  color: var(--chart-indigo-light);
-  font-style: italic;
-}
-
-.finding-recommendation {
-  margin-top: var(--spacing-2-5);
-  padding: var(--spacing-2-5) var(--spacing-3);
-  background: rgba(34, 197, 94, 0.1);
-  border-radius: var(--radius-md);
-  border-left: 3px solid var(--chart-green);
-  color: var(--color-success-light);
-  font-size: 0.85em;
-  line-height: 1.4;
-}
-
-.finding-recommendation i {
-  color: var(--chart-green);
-  margin-right: var(--spacing-1-5);
-}
-
-.finding-owasp {
-  margin-top: var(--spacing-2);
-  color: var(--text-muted);
-  font-size: 0.8em;
-}
-
-.finding-owasp i {
-  color: var(--chart-orange);
-  margin-right: var(--spacing-1);
 }
 </style>

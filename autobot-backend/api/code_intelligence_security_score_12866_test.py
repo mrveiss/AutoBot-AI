@@ -92,7 +92,7 @@ class TestResponseContract:
         assert '"status": "pending"' in source
         assert '"task_id"' in source
 
-    @pytest.mark.parametrize("field", ["completed_at", "path"])
+    @pytest.mark.parametrize("field", ["completed_at", "source_id"])
     def test_cached_response_carries_provenance(self, field):
         """The GUI shows results as-of a time; both halves need it."""
         assert f'"{field}"' in _endpoint_source()
