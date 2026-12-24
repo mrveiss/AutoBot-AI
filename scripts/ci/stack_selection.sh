@@ -18,8 +18,15 @@ ordinal="${2:-}"
 out="${3:?selection file}"
 env_file="${GITHUB_ENV:-/dev/null}"
 
+# #23643: the run's mode, once per run (shard 1), so the scope is never silent.
+summary() {
+  [ "${STACK_SUMMARY_SHARD:-1}" = 1 ] || return 0
+  echo "Stack test selection: $1" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+}
+
 full() {
   echo "STACK_SELECTION=false" >> "$env_file"
+  summary "full ($1)"
   echo "::notice::stack test selection: whole suite ($1)"
   exit 0
 }
@@ -27,9 +34,13 @@ full() {
 [ -n "${base//0/}" ] || full "no base commit"
 args=(stack --base "$base" --head HEAD)
 [ -n "$ordinal" ] && args+=(--ordinal "$ordinal")
-python pipeline-scripts/targeted_tests.py "${args[@]}" > "$out" || full "selector exited non-zero"
+python pipeline-scripts/targeted_tests.py "${args[@]}" > "$out" 2> "$out.log" || { cat "$out.log" >&2; full "selector exited non-zero"; }
+cat "$out.log" >&2
 if [ "$(head -n 1 "$out")" = "FULL" ]; then
-  full "selector: FULL"
+  reason=$(sed -n 's/^FULL: //p' "$out.log" | head -n 1)  # the selector's stated trigger
+  full "selector: ${reason:-FULL}"
 fi
 echo "STACK_SELECTION=true" >> "$env_file"
-echo "::notice::stack test selection: $(grep -c . "$out") test file(s) plus repo_tests/"
+count=$(grep -c . "$out")
+echo "::notice::stack test selection: ${count} test file(s) plus repo_tests/"
+summary "scoped ${count} test file(s) plus repo_tests/"

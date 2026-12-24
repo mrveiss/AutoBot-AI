@@ -90,7 +90,7 @@
 
     <!-- Context Panel (collapsible right-side) -->
     <div v-if="showContextPanel" class="context-panel-overlay">
-      <DesktopContextPanel />
+      <DesktopContextPanel :host-id="selectedHostId" />
     </div>
 
     <!-- Desktop Actions Toolbar (Issue #74) -->

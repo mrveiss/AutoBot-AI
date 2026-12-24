@@ -554,11 +554,6 @@
  "autobot-frontend/src/components/settings/TelegramSettingsPanel.vue": [
   "a9d9ae21"
  ],
- "autobot-frontend/src/components/terminal/SSHTerminal.vue": [
-  "725b0d2d",
-  "8c9062cc",
-  "cf68ac57"
- ],
  "autobot-frontend/src/components/theme/EmberThemeToggle.vue": [
   "447f10c7",
   "adcaad74",
