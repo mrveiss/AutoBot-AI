@@ -32,7 +32,6 @@ Note: Uses lazy imports via __getattr__ to avoid circular import with NetworkCon
 """
 
 import logging
-import threading
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Iterator
 
@@ -54,29 +53,23 @@ if TYPE_CHECKING:
 
 # Cache for lazily imported modules/objects
 _lazy_cache: dict = {}
-# Re-entry guard: True while _lazy_import_manager() is executing (#1862).
-# During ConfigManager init, load_configuration() can trigger imports that
-# re-enter __getattr__ looking for "config_manager" before it's cached.
+# Re-entry guard: True while the manager is being imported or built (#1862), also by a direct
+# ``get_config_manager()`` (#23610). The first load can trigger imports that ask for "config_manager"
+# again; building it again on that thread would wait forever for the singleton lock the thread holds.
+# Every thread gets the stub meanwhile: one that waited could hold a lock the build needs (each new
+# logger asks for "config_manager" while it holds the logging lock).
 _manager_initializing = False
-# #23610: the same for a direct ``get_config_manager()``, per thread. Its first load can import the Redis
-# client, whose logger asks for ``config_manager``; building that again on this thread would wait forever for
-# the singleton lock it holds. Other threads still wait for the real manager.
-_building = threading.local()
 
 
 @contextmanager
 def building_manager() -> Iterator[None]:
-    """Give this thread ``_ConfigStub`` for ``config_manager`` while it builds the manager."""
-    before = _is_building()
-    _building.active = True
+    """Answer ``config_manager`` with ``_ConfigStub`` while the manager is being built."""
+    global _manager_initializing
+    before, _manager_initializing = _manager_initializing, True
     try:
         yield
     finally:
-        _building.active = before
-
-
-def _is_building() -> bool:
-    return getattr(_building, "active", False)
+        _manager_initializing = before
 
 
 class _ConfigStub:
@@ -151,7 +144,10 @@ def _lazy_import_manager():
     if "config_manager" in _lazy_cache:
         return _lazy_cache.get("manager", {})
     if _manager_initializing:
-        return _lazy_cache.get("manager", {})
+        # The names, without building: a KeyError here would hide them during a build (#23610).
+        from config.manager import ConfigManager, get_config_manager
+
+        return {"ConfigManager": ConfigManager, "get_config_manager": get_config_manager}
     _manager_initializing = True
     try:
         from config.manager import (
@@ -178,7 +174,7 @@ def _get_cached_config_manager():
     """
     if "config_manager" in _lazy_cache:
         return _lazy_cache["config_manager"]
-    if _manager_initializing or _is_building():
+    if _manager_initializing:
         return _ConfigStub()
     _lazy_import_manager()
     return _lazy_cache["config_manager"]

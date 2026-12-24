@@ -311,7 +311,7 @@ first successful result is used.
      |  This triggers the get_host three-tier chain:
      |    (a) AUTOBOT_OLLAMA_HOST env var
      |    (b) infrastructure.hosts.ollama in config.yaml
-     |    (c) ConfigRegistry vm.ollama, else 127.0.0.1
+     |    (c) ConfigRegistry vm.ollama (SSOT default)
      |
      +-- Builds: http://{host}:{port}/api/generate -> DONE
 ```

@@ -106,32 +106,40 @@ def test_the_service_fallback_maps_still_answer() -> None:
     _probe("config.manager", _SERVICE_FALLBACKS)
 
 
-# The real redis_client, whose import makes the first logger, which asks for ``config_manager``.
+# The real redis_client: its import makes the first logger, which asks for ``config_manager``.
 _FIRST_BUILD = """
 import sys, threading
 sys.path[:0] = [{root!r} + "/autobot-backend", {root!r}]
 import config
 from config.manager import ConfigManager, get_config_manager
 assert "autobot_shared.redis_client" not in sys.modules, "loaded too early to show the re-entry"
-real_init, seen, elsewhere = ConfigManager.__init__, [], []
-def init(self, *args, **kwargs):
-    seen.append(type(config.config_manager).__name__)
-    other = threading.Thread(target=lambda: elsewhere.append(type(config.config_manager).__name__), daemon=True)
-    other.start()
-    others.append(other)
-    real_init(self, *args, **kwargs)
-others = []
-ConfigManager.__init__ = init
+{during}
 manager = get_config_manager()
-others[0].join(60)
 assert isinstance(manager, ConfigManager) and manager is config.config_manager
-print("FIRST_BUILD", seen, elsewhere)
+assert "autobot_shared.redis_client" in sys.modules, "the build no longer loads the client, so nothing re-entered"
+print("BUILT")
+"""
+
+_ANOTHER_THREAD = """
+real_init, got = ConfigManager.__init__, []
+def ask():
+    from autobot_shared.logging_manager import get_logger
+    got.append(get_logger("another.thread"))
+    got.append(config.get_config_manager is get_config_manager and config.ConfigManager is ConfigManager)
+def init(self, *args, **kwargs):
+    thread = threading.Thread(target=ask, daemon=True)
+    thread.start()
+    thread.join(60)
+    assert not thread.is_alive(), "it waits for the build while it holds the logging lock the build needs"
+    assert got[1:] == [True], got
+    real_init(self, *args, **kwargs)
+ConfigManager.__init__ = init
 """
 
 
-def test_the_first_direct_build_does_not_wait_for_itself() -> None:
-    """The building thread gets the stub; another thread gets the real manager, never the stub."""
-    source = _FIRST_BUILD.format(root=str(_ROOT))
+@pytest.mark.parametrize("during", ["", _ANOTHER_THREAD], ids=["alone", "another-thread-makes-a-logger"])
+def test_the_first_direct_build_does_not_hang(during: str) -> None:
+    source = _FIRST_BUILD.format(root=str(_ROOT), during=during)
     done = subprocess.run([sys.executable, "-c", source], capture_output=True, text=True, timeout=180, cwd=_ROOT)
     assert done.returncode == 0, done.stderr[-1500:]
-    assert "FIRST_BUILD ['_ConfigStub'] ['ConfigManager']" in done.stdout, done.stdout + done.stderr[-500:]
+    assert "BUILT" in done.stdout
