@@ -9,7 +9,7 @@
 # the current inventory and the full install steps.
 #
 # Deliberately NOT enabled/started by this file alone: `systemctl enable`
-# targets a specific instance (e.g. `runner-watchdog@Little-Slave.timer`),
+# targets a specific instance (e.g. `runner-watchdog@<runner-name>.timer`),
 # never the bare template, so an operator cannot activate this against an
 # unnamed/wrong runner by accident.
 [Unit]

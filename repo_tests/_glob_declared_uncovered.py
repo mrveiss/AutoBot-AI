@@ -209,18 +209,8 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         "root-relative `*package-lock.json` sweep (#16131): a lockfile is what makes a workspace "
         "auditable, and they live outside the python filter's trees",
     ),
-    "*requirements*.txt": (
-        {
-            "repo_tests/declared_distributions_test.py",
-            "repo_tests/dependabot_requirements_coverage_test.py",
-            "repo_tests/landing_page_claims_19279_test.py",
-        },
-        "root-relative `*requirements*.txt` sweep; the matching files live outside the python filter's trees",
-    ),
-    ".github/actions/**": (
-        {"repo_tests/code_quality_guard_reach_test.py"},
-        "CI metadata tree; covering it runs twelve shards on almost every pull request (#15900)",
-    ),
+    # `*requirements*.txt` and `.github/actions/**` DRAINED (#23643), with the four `.github/` entries of the
+    # dedicated-workflow record below: python-paths.yml now covers every full-suite path of the stack run.
     # `autobot-frontend/src/*.{js,ts,vue}` and `autobot-frontend/src/i18n/locales/*.json`
     # DRAINED (#17885), the same way #17174 drained the SLM locales below: the
     # frontend file-size ratchet needs `autobot-frontend/src/**` in
@@ -276,62 +266,5 @@ GLOB_RUN_BY_A_DEDICATED_WORKFLOW: dict[str, tuple[set[str], str, str]] = {
         "the Liquid-tag guard runs on its own docs-gated job in seconds; covering `docs/**/*.md` "
         "in the python filter would instead spend the twelve-shard suite on every documentation "
         "edit, which is the trade this record exists to keep visible (owner decision, #17930)",
-    ),
-    # #21713: the promotion-base wiring guard reads every workflow; actionlint.yml already fires on
-    # that tree, so it runs the guard there instead of spending the suite on every workflow edit.
-    ".github/workflows/*.y*ml": (
-        {"repo_tests/release_promotion_base_wiring_21713_test.py", "repo_tests/test_pr_issue_validation_14241.py"},
-        ".github/workflows/actionlint.yml",
-        "the guard reads only workflow YAML and repo_tests imports; actionlint.yml fires on every "
-        "workflow change, and covering `.github/workflows/**` in the python filter would run the "
-        "twelve-shard suite on each one (#21713; #22195 adds the pipefail-grep guard over run blocks)",
-    ),
-    # #20825: the dispatch guards read every workflow and satellite filter through `_pr_dispatch`, which holds the
-    # only literal of each glob; actionlint.yml fires on both trees and runs the guards that read them.
-    ".github/workflows/*.yml": (
-        {
-            "repo_tests/_pr_dispatch.py",
-            "repo_tests/bot_commit_installs_pre_commit_23424_test.py",
-            "repo_tests/ci_download_caches_22924_test.py",
-            "repo_tests/ci_shared_suite_venv_is_never_mutated_test.py",
-            "repo_tests/ci_sidepiece_every_job_22975_test.py",
-            "repo_tests/ci_smoke_exec_timeout_23391_test.py",
-            "repo_tests/ci_smoke_http_timeout_23391_test.py",
-            "repo_tests/ci_trusted_sidepiece_all_workflows_test.py",
-            "repo_tests/ci_venv_cache_trust_boundary_test.py",
-            "repo_tests/comment_line_number_citations_test.py",
-            "repo_tests/durations_cache_save_and_restore_test.py",
-            "repo_tests/python_version_declaration_drift_test.py",
-            "repo_tests/workflow_rc_capture_test.py",
-        },
-        ".github/workflows/actionlint.yml",
-        "the dispatch-only guards and the four workflow-tree guards read only workflow YAML and repo files; "
-        "actionlint.yml fires on every workflow change, "
-        "and covering `.github/workflows/**` in the python filter would run the twelve-shard suite on each one "
-        "(#20825; #22743 adds the durations-cache guard; #22924 the download-cache guard; "
-        "#22943/#22944 the venv guards; #22975 the sidepiece-trust guards; #23391 the smoke bounds guards; "
-        "#23424 the bot-commit pre-commit guard)",
-    ),
-    # #22924/#22948, #22943/#22944, #23660: the download-cache and venv guards read every composite action's
-    # `action.yml`, as the version-drift guard already did; actionlint.yml fires on `.github/actions/**` and runs
-    # them, so the python filter need not cover it.
-    ".github/actions/*/action.yml": (
-        {
-            "repo_tests/ci_download_caches_22924_test.py",
-            "repo_tests/ci_shared_suite_venv_is_never_mutated_test.py",
-            "repo_tests/ci_venv_cache_trust_boundary_test.py",
-            "repo_tests/python_version_declaration_drift_test.py",
-        },
-        ".github/workflows/actionlint.yml",
-        "the version-drift, download-cache, shared-venv and venv trust-boundary guards read only workflow and "
-        "composite-action YAML (and one CI script); actionlint.yml fires on `.github/actions/**` and runs them, "
-        "and covering that tree in the python filter would run the twelve-shard suite on each action edit "
-        "(#22924; #22948; #22943; #22944; #23660)",
-    ),
-    ".github/filters/*.yml": (
-        {"repo_tests/_pr_dispatch.py"},
-        ".github/workflows/actionlint.yml",
-        "the dispatch contract guard reads only the satellite filter files; actionlint.yml fires on them, "
-        "and covering `.github/filters/**` in the python filter would run the twelve-shard suite on each edit (#20825)",
     ),
 }

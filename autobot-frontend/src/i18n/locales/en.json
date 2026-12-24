@@ -5796,7 +5796,13 @@
       "interrupted": "^C (Process interrupted by user)",
       "error": "Error: {error}"
     },
-    "urlCopied": "Terminal URL copied to clipboard!"
+    "urlCopied": "Terminal URL copied to clipboard!",
+    "connectionError": "Connection error",
+    "connecting": "Connecting to host...",
+    "connected": "Connected",
+    "disconnected": "Disconnected",
+    "statusError": "Error: {message}",
+    "notAuthenticated": "Not authenticated"
   },
   "llm": {
     "unavailable": "Unavailable",

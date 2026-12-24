@@ -3249,7 +3249,13 @@
       "interrupted": "^C (Proceso interrumpido por el usuario)",
       "error": "Se produjo un error: {error}"
     },
-    "urlCopied": "¡URL del terminal copiada al portapapeles!"
+    "urlCopied": "¡URL del terminal copiada al portapapeles!",
+    "connectionError": "Error de conexión",
+    "reconnect": "Reconectar",
+    "connecting": "Conectando con el host...",
+    "connected": "Conectado",
+    "disconnected": "Desconectado",
+    "notAuthenticated": "No autenticado"
   },
   "llm": {
     "unavailable": "No disponible",

@@ -3314,7 +3314,14 @@
       "interrupted": "^C (Prozess vom Benutzer unterbrochen)",
       "error": "Fehler: {error}"
     },
-    "urlCopied": "Terminal-URL in die Zwischenablage kopiert!"
+    "urlCopied": "Terminal-URL in die Zwischenablage kopiert!",
+    "connectionError": "Verbindungsfehler",
+    "reconnect": "Erneut verbinden",
+    "connecting": "Verbindung zum Host wird hergestellt...",
+    "connected": "Verbunden",
+    "disconnected": "Getrennt",
+    "statusError": "Fehler: {message}",
+    "notAuthenticated": "Nicht authentifiziert"
   },
   "llm": {
     "unavailable": "Nicht verfügbar",

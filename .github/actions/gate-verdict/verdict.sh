@@ -54,6 +54,13 @@ if [ "${GATE_CHANGES_RESULT}" != "success" ]; then
   exit 1
 fi
 
+# #23643: the nightly full suite on main runs the python suite only; the other gates have no work to judge. Their
+# check runs are `<caller job> / <name>`, never a required context.
+if [ "${AUTOBOT_NIGHTLY:-false}" = "true" ] && [ "${GATE_CONTEXT}" != "python-suite" ]; then
+  echo "not part of the nightly full suite: nothing to verify for '${GATE_CONTEXT}'"
+  exit 0
+fi
+
 if [ "${GATE_DRAFT_GATED}" = "true" ] && [ "${GATE_EVENT}" = "pull_request" ] && [ "${GATE_DRAFT}" = "true" ]; then
   echo "::error title=${GATE_CONTEXT}::draft: mark ready for review"
   echo "This pull request is a draft, so the work behind '${GATE_CONTEXT}' was not run."

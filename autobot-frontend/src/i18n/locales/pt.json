@@ -2452,7 +2452,14 @@
       "interrupted": "^C (Processo interrompido pelo usuário)",
       "error": "Erro: {error}"
     },
-    "urlCopied": "URL do terminal copiada para a área de transferência!"
+    "urlCopied": "URL do terminal copiada para a área de transferência!",
+    "connectionError": "Erro de conexão",
+    "reconnect": "Reconectar",
+    "connecting": "Conectando ao host...",
+    "connected": "Conectado",
+    "disconnected": "Desconectado",
+    "statusError": "Erro: {message}",
+    "notAuthenticated": "Não autenticado"
   },
   "llm": {
     "unavailable": "Indisponível",
