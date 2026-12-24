@@ -309,6 +309,19 @@ def test_the_walk_is_the_backend_tree_and_nothing_else():
     )
 
 
+def test_this_guard_defines_no_carve_out_list():
+    """The inert list cannot come back unnoticed (#15656).
+
+    Re-adding an entry for ``autobot_shared/http_client_manager.py`` leaves the walked set
+    unchanged, so no assertion about the walk can see it; this one reads the module's names.
+    """
+    found = sorted(name for name in globals() if "EXEMPT" in name.upper())
+    assert not found, (
+        f"{found}: this guard has no exemptions. A sanctioned session owner outside autobot-backend/ belongs in "
+        "EXEMPT in repo_tests/raw_aiohttp_session_inventory_12979_test.py, which is checked for inert entries."
+    )
+
+
 def test_raw_client_sessions_do_not_exceed_ceiling():
     """New raw ``aiohttp.ClientSession(...)`` sites must not be added (#12979).
 
