@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from knowledge import chroma_settings
-from services import kb_wipe_chroma
+from services import kb_wipe_action, kb_wipe_chroma
 
 
 def _manager(**values):
@@ -124,17 +124,33 @@ async def test_a_name_that_hides_nothing_is_accepted(default_store, vectors, con
     await chroma_settings.refuse_if_vectors_would_be_hidden("data/chromadb", configured, bound)
 
 
-@pytest.mark.asyncio
-async def test_the_wipe_opens_the_configured_store_and_refuses_where_the_knowledge_base_does(
-    default_store, monkeypatch
-):
-    monkeypatch.setattr("config.manager.get_config_manager", lambda: _manager(path="elsewhere", collection_name="mine"))
+@pytest.fixture
+def wipe(default_store, monkeypatch):
+    """The real wipe planning over ``default_store``; ``settings`` are the ``memory.chromadb`` values in force."""
+    settings: dict[str, str] = {}
+    monkeypatch.setattr("config.manager.get_config_manager", lambda: _manager(**settings))
     monkeypatch.setattr(kb_wipe_chroma, "read_embedding_space_strict", lambda: None)
-    assert kb_wipe_chroma.kb_collection_names() == ["mine"]
+    monkeypatch.setattr(kb_wipe_action, "plan_redis", lambda *_a, **_k: [])
+    return settings
 
-    await kb_wipe_chroma.default_chroma_client()
+
+@pytest.mark.asyncio
+async def test_the_wipe_uses_the_configured_store_and_collection(default_store, wipe):
+    wipe.update(path="elsewhere", collection_name="mine")
+    default_store.vectors["mine"] = 0
+    plan = await kb_wipe_action.plan_kb_wipe()
+    assert [item["name"] for item in plan["chroma_collections"]] == ["mine"]
     assert default_store.opened.await_args.kwargs == {"db_path": "elsewhere"}
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("settings", [{"path": "elsewhere"}, {"collection_name": "typo"}])
+async def test_a_wipe_is_refused_where_the_knowledge_base_would_not_start(default_store, wipe, settings):
+    """Both when it is planned and, for an approved plan, before anything is deleted."""
+    wipe.update(settings)
     default_store.vectors["autobot_memory"] = 7
+    approval = SimpleNamespace(id="a-1", context={"plan": {"databases": [], "chroma_collections": []}})
     with pytest.raises(chroma_settings.VectorsWouldBeHidden):
-        await kb_wipe_chroma.default_chroma_client()
+        await kb_wipe_action.plan_kb_wipe()
+    with pytest.raises(chroma_settings.VectorsWouldBeHidden):
+        await kb_wipe_action._frozen_scope(approval)

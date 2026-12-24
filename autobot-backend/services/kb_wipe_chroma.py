@@ -18,7 +18,6 @@ afterwards would read a state the wipe had already changed.
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any, Awaitable, Callable
 
 from autobot_shared.embedding_model import read_embedding_space_strict
@@ -63,18 +62,25 @@ def frozen_collections(plan_collections: list[dict], allowed: list[str]) -> list
 
 
 async def default_chroma_client():
-    """The same async client the KB uses, at the KB's configured persist path.
-
-    Refused where the KB itself refuses to start (#23767): a wipe there would report an empty KB as wiped.
-    """
+    """The same async client the KB uses, at the KB's configured persist path."""
     from config.manager import get_config_manager
     from knowledge.backends import get_async_default_client
-    from knowledge.chroma_settings import configured_path, is_another_store, refuse_if_default_store_holds_data
+    from knowledge.chroma_settings import configured_path
+
+    return await get_async_default_client(db_path=configured_path(get_config_manager()))
+
+
+async def refuse_where_the_kb_would_not_start(names: list[str]) -> None:
+    """Raise where the KB refuses to start because its vectors are elsewhere (#23767).
+
+    A wipe there would clear Redis and leave those vectors behind. Called while planning and again before an
+    approved wipe deletes anything, never between the two halves of one. *names* is :func:`kb_collection_names`.
+    """
+    from config.manager import get_config_manager
+    from knowledge.chroma_settings import configured_path, refuse_if_vectors_would_be_hidden
 
     path = configured_path(get_config_manager())
-    if await asyncio.to_thread(is_another_store, path):  # the names cost a Redis read; the default path needs none
-        await refuse_if_default_store_holds_data(path, await asyncio.to_thread(kb_collection_names))
-    return await get_async_default_client(db_path=path)
+    await refuse_if_vectors_would_be_hidden(path, configured=names[0], bound=names[-1])
 
 
 async def plan_chroma(names: list[str], client_factory: ChromaFactory | None = None) -> list[dict]:

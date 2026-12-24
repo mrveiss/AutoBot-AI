@@ -91,7 +91,8 @@ async def _check_renamed_collection(path: str, name: str) -> None:
     """Raise when *name* does not exist while the default collection holds vectors; warn when it holds fewer.
 
     An existing collection is accepted, even an empty one: the index migration fills a new name and keeps the
-    old collection, and the approved wipe empties the named one.
+    old collection, and the approved wipe empties the named one. The count is only a hint: a stale copy gets
+    no warning once enough entries were deleted from the old collection.
     """
     from knowledge.backends import get_async_default_client
 
@@ -104,8 +105,9 @@ async def _check_renamed_collection(path: str, name: str) -> None:
     if named is None:
         raise VectorsWouldBeHidden(
             f"memory.chromadb.collection_name is {name!r}, which does not exist, while {DEFAULT_COLLECTION!r} "
-            f"holds {left} vectors. The knowledge base will not start, because it would look empty. Correct the "
-            "name, or migrate the index to it first. Nothing was changed."
+            f"holds {left} vectors. The knowledge base will not start, because it would look empty. Set the "
+            f"name back to {DEFAULT_COLLECTION!r}; to use another name, migrate the index to it before setting it. "
+            "Nothing was changed."
         )
     count = int(await named.count())
     if count < left:
