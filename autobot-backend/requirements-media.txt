@@ -30,9 +30,11 @@ librosa>=1.1.0
 scipy
 
 # Same guarded block in voice.py (Whisper + Wav2Vec2), and the vision processor
-# multimodal_processor/processors/vision.py raises on its own flag too. Kept in
-# step with the other pinned sites (autobot-tts-worker/requirements.txt:3,
-# autobot-infrastructure/shared/docker/ai-stack/requirements-ai.txt:19).
+# multimodal_processor/processors/vision.py raises on its own flag too. Paired with
+# requirements-ci/ai-ml.txt. transformers is also declared in
+# autobot-tts-worker/requirements.txt and the ai-stack and npu docker manifests,
+# each moved by its own directory's bumps until one declaration in
+# constraints/shared.txt replaces them (#18060).
 transformers>=5.27.1
 
 # Frame extraction for the video pipeline. Import name is cv2.

@@ -113,7 +113,9 @@ llama-index-llms-ollama>=0.12.0,<1.0.0
 llama-index-llms-openai>=0.9.1,<1.0.0
 llama-index-vector-stores-chroma>=0.7.0,<1.0.0
 markdownify>=1.2.4
-mcp>=2.4.0
+# mcp stays at 2.3 until knowledge-base-mcp's pyproject and uv.lock move with it (#23709): a floor above
+# that pyproject's fails check_constraint_drift. 2.3.0 is above every published mcp advisory (all fixed by 2.2.0).
+mcp>=2.3.0
 netifaces>=0.11.0
 nltk>=3.10.4
 # openai 3.x unreviewed (#21472); CI resolves through this file, so this cap keeps the unreviewed major out (#21471).
