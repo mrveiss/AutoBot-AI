@@ -17,9 +17,11 @@ Usage::
 
     firewall = get_content_firewall()
     verdict = await firewall.inspect(raw_text, source=ContentSource.MCP, task_id=task_id)
+    # ``escalated`` (pending human approval) leaves ``blocked`` False. Withhold on either, and keep
+    # no copy of ``raw_text``: only ``verdict.content`` may travel on.
+    if verdict.blocked or verdict.escalated:
+        raise RuntimeError("Firewall withheld content")
     safe_content = verdict.content  # delimited and sanitized
-    if verdict.blocked:
-        raise RuntimeError("Firewall blocked content")
 """
 
 from __future__ import annotations
