@@ -402,6 +402,55 @@ def test_every_lib_source_resolves_to_a_real_file() -> None:
     )
 
 
+def _config_source_findings(script: Path, text: str) -> list[str]:
+    """Loads of ssot-config.sh in *text* that hang on where a ``.env`` lies, or name no file (#19316).
+
+    ``sync-env.sh`` writes a ``.env`` into both frontends, so a walk up to the nearest one stops there,
+    and there is no library beside it.
+    """
+    walks = re.search(r"while .*_PROJECT_ROOT/\.env", text) is not None
+    findings: list[str] = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        raws = [next(filter(None, m.groups())) for m in _SOURCE.finditer(_strip_comment(line))]
+        raws = [raw for raw in raws if raw.endswith("/ssot-config.sh")]
+        if walks and any("_PROJECT_ROOT/" in raw for raw in raws):
+            findings.append(f"{script}:{lineno} looks for the library beside the nearest .env")
+        targets = [target for raw in raws if (target := _resolve(script, raw)) is not None]
+        if targets and not any(target.is_file() for target in targets):
+            findings.append(f"{script}:{lineno} -> {targets[0]} does not exist")
+    return findings
+
+
+def test_every_script_loads_the_config_library_by_a_fixed_path() -> None:
+    listed = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
+        ["git", "grep", "-l", "-F", "/ssot-config.sh", "--", "*.sh"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=_REPO_ROOT,
+        env=scrubbed_git_env(),
+        check=True,
+    )
+    # the library's own test quotes the shapes it drives, a missing path among them
+    scripts = [rel for rel in listed.stdout.split() if not rel.endswith("/test_ssot_config_lib.sh")]
+    assert "autobot-frontend/start-frontend-dev.sh" in scripts, "the listing no longer reaches the frontend scripts"
+    findings = [
+        finding
+        for rel in scripts
+        for finding in _config_source_findings(_REPO_ROOT / rel, (_REPO_ROOT / rel).read_text(encoding="utf-8"))
+    ]
+    assert not findings, "\n  ".join(findings)
+
+
+def test_a_walk_to_the_nearest_env_file_and_a_wrong_depth_are_flagged() -> None:
+    script = _REPO_ROOT / "autobot-frontend" / "x.sh"
+    lib = "autobot-infrastructure/shared/scripts/lib/ssot-config.sh"
+    walk = f'while [ ! -f "$_PROJECT_ROOT/.env" ]; do\n:\ndone\nsource "$_PROJECT_ROOT/{lib}"\n'
+    assert len(_config_source_findings(script, walk)) == 1
+    assert len(_config_source_findings(script, f'source "$SCRIPT_DIR/{lib}"\n')) == 1
+    assert _config_source_findings(script, f'source "$SCRIPT_DIR/../{lib}"\n') == []
+
+
 def _shape_offenders() -> tuple[list[str], int]:
     """Sites whose failure is discarded, and the number of sites checked."""
     offenders: list[str] = []

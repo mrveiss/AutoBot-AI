@@ -16,11 +16,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../scripts/lib/project_root.sh"
 
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_PROJECT_ROOT="$SCRIPT_DIR"
-while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
-    _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
-done
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" 2>/dev/null || true; : "${AUTOBOT_AI_STACK_PORT:?ssot-config.sh not loaded — AUTOBOT_AI_STACK_PORT unset}"
+source "$SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 INVENTORY_FILE="$SCRIPT_DIR/inventory/production.yml"
 PLAYBOOK_FILE="$SCRIPT_DIR/playbooks/deploy-hybrid-docker.yml"
 LOG_DIR="/tmp/autobot-deployment"
@@ -127,8 +126,7 @@ AUTOBOT_FRONTEND_HOST=${AUTOBOT_FRONTEND_HOST}
 AUTOBOT_FRONTEND_PORT=5173
 AUTOBOT_FRONTEND_SERVED_BY=vite
 
-# Deployment mode
-AUTOBOT_DEPLOYMENT_MODE=distributed
+# No AUTOBOT_DEPLOYMENT_MODE: unset is auto-detect, which keeps the hosts above (#19316)
 
 # Redis database numbers: redis-databases.yaml (#19232). Set AUTOBOT_REDIS_DB_<NAME> only
 # where this deployment differs; a copy of the whole table here is a second source.

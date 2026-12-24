@@ -64,9 +64,6 @@ PROFILE_CARRIERS: dict[str, tuple[str, ...]] = {
     "autobot-infrastructure/shared/config/deployment/kubernetes.yml": ("kubernetes",),
     "autobot-infrastructure/shared/config/deployment/local.yml": ("local",),
     "autobot-infrastructure/shared/scripts/distributed/start-coordinator.sh": ("distributed",),
-    "autobot-slm-backend/ansible/deploy-autobot-native.sh": ("distributed",),
-    "autobot-slm-backend/ansible/deploy-hybrid.sh": ("distributed",),
-    "autobot-slm-backend/ansible/deploy-native.sh": ("distributed",),
     "autobot-slm-backend/ansible/roles/distributed_setup/tasks/config.yml": ("distributed",),
     "autobot-slm-backend/ansible/roles/distributed_setup/templates/distributed.env.j2": ("distributed",),
 }

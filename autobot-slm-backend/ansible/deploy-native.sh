@@ -16,11 +16,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../scripts/lib/project_root.sh"
 
 # Load unified configuration system
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_PROJECT_ROOT="$SCRIPT_DIR"
-while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
-    _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
-done
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" 2>/dev/null || true; : "${AUTOBOT_AI_STACK_PORT:?ssot-config.sh not loaded — AUTOBOT_AI_STACK_PORT unset}"
+source "$SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 CONFIG_SCRIPT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 if [[ -f "${CONFIG_SCRIPT_DIR}/config/load_config.sh" ]]; then
     export PATH="$HOME/bin:$PATH"  # Ensure yq is available
@@ -152,8 +151,7 @@ AUTOBOT_FRONTEND_HOST=${AUTOBOT_FRONTEND_HOST}
 AUTOBOT_FRONTEND_SERVED_BY=nginx
 AUTOBOT_FRONTEND_HTTP_PORT=${AUTOBOT_FRONTEND_HTTP_PORT}
 
-# Deployment mode
-AUTOBOT_DEPLOYMENT_MODE=distributed
+# No AUTOBOT_DEPLOYMENT_MODE: unset is auto-detect, which keeps the hosts above (#19316)
 AUTOBOT_USE_CONTAINERS=false
 
 # Redis database numbers: redis-databases.yaml (#19232). Set AUTOBOT_REDIS_DB_<NAME> only

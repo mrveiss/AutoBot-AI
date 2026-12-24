@@ -7,11 +7,10 @@ set -e
 # Seamless deployment - user provides credentials once, everything else is automated
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_PROJECT_ROOT="$SCRIPT_DIR"
-while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
-    _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
-done
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" 2>/dev/null || true; : "${AUTOBOT_AI_STACK_PORT:?ssot-config.sh not loaded — AUTOBOT_AI_STACK_PORT unset}"
+source "$SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 cd "$SCRIPT_DIR"
 
 # Colors for output
@@ -196,7 +195,7 @@ configure_backend() {
     log "INFO" "Configuring environment for native VM deployment..."
     cat > ../.env.native << EOF
 # Native VM Deployment Configuration
-AUTOBOT_DEPLOYMENT_MODE=distributed
+# No AUTOBOT_DEPLOYMENT_MODE: unset is auto-detect, which keeps the hosts below (#19316)
 AUTOBOT_BACKEND_HOST=${AUTOBOT_BACKEND_HOST}
 AUTOBOT_REDIS_HOST=${AUTOBOT_REDIS_HOST}
 AUTOBOT_AI_STACK_HOST=${AUTOBOT_AI_STACK_HOST}
