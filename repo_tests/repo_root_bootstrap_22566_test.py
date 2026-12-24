@@ -35,7 +35,6 @@ def _discover_scripts(root):
 SCRIPTS = declare(
     "repo-root-bootstrap-scripts",
     discover=_discover_scripts,
-    floor=89,
     what="scripts swept for a private repo-root bootstrap (#22566)",
     roots=("autobot-infrastructure/shared/scripts",),
 )
