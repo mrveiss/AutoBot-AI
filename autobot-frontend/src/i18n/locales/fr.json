@@ -2800,7 +2800,14 @@
       "interrupted": "^C (Processus interrompu par l'utilisateur)",
       "error": "Erreur : {error}"
     },
-    "urlCopied": "URL du terminal copiée dans le presse-papiers !"
+    "urlCopied": "URL du terminal copiée dans le presse-papiers !",
+    "connectionError": "Erreur de connexion",
+    "reconnect": "Se reconnecter",
+    "connecting": "Connexion à l'hôte...",
+    "connected": "Connecté",
+    "disconnected": "Déconnecté",
+    "statusError": "Erreur : {message}",
+    "notAuthenticated": "Non authentifié"
   },
   "llm": {
     "unavailable": "Indisponible",

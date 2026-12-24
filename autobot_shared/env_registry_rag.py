@@ -3,7 +3,7 @@
 """RAG, KB-ingest, LLM-call budget and LLM failover AUTOBOT_* environment variable registrations (#18141, #18826,
 #16924, #19753).
 
-Sibling of ``env_registry_ai.py`` (which sits at the 600-line ceiling), imported by
+Sibling of ``env_registry_ai.py`` (which sat at the 600-line ceiling), imported by
 ``env_registry`` itself like every split module, so registration happens whenever it loads.
 The LLM-call budgets (transcript-analysis output tokens, the spend-record wait) and the quota-hold
 windows of LLM failover are the ai-component overflow that would otherwise belong in ``env_registry_ai.py``.
