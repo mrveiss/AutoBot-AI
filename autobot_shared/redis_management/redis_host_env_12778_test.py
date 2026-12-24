@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,16 @@ def _load_connection_manager():
 _cm = pytest.importorskip("redis") and _load_connection_manager()
 # #19232: the host chain lives in the one endpoint resolver the manager reads.
 from autobot_shared.redis_management import endpoint as _endpoint  # noqa: E402
+
+
+@pytest.fixture
+def cold_ssot():
+    """The SSOT module with its process-wide config cache empty, before and after."""
+    import autobot_shared.ssot_config as ssot_config
+
+    ssot_config.get_config.cache_clear()
+    yield ssot_config
+    ssot_config.get_config.cache_clear()
 
 
 class TestRedisHostFromEnv:
@@ -74,40 +85,58 @@ class TestRedisHostFromEnv:
 
 
 class TestLoadRedisConfigPrecedence:
-    """Order must be: config-manager value > env > NetworkConstants fallback."""
+    """Order must be: env > NetworkConstants fallback; the config manager is not a tier (#21570)."""
 
     def _mgr(self):
         return _cm.RedisConnectionManager.__new__(_cm.RedisConnectionManager)
 
     def test_env_used_when_config_manager_is_unavailable(self, monkeypatch):
         """The agent's actual situation: no importable config layer."""
-        monkeypatch.setattr(_endpoint, "get_config_manager", lambda: None)
         monkeypatch.setenv("REDIS_HOST", "127.0.0.1")
         assert self._mgr()._load_redis_config()["host"] == "127.0.0.1"
 
     def test_env_used_when_constants_resolve_empty(self, monkeypatch):
         """NetworkConstants.REDIS_VM_IP is '' outside the backend interpreter —
         the env var must win rather than yielding a blank host."""
-        monkeypatch.setattr(_endpoint, "get_config_manager", lambda: None)
         monkeypatch.setattr(_endpoint.NetworkConstants, "REDIS_VM_IP", "", raising=False)
         monkeypatch.setenv("REDIS_HOST", "127.0.0.1")
         assert self._mgr()._load_redis_config()["host"] == "127.0.0.1"
 
-    def test_explicit_config_manager_host_beats_env(self, monkeypatch):
-        """A centrally-configured deployment must not be overridden by a stray
-        env var."""
+    def test_env_beats_the_backend_config_manager(self, monkeypatch, cold_ssot):
+        """#21570: the manager's Redis section only re-serves SSOT values, unset defaults
+        included, so an importable manager must not decide the endpoint over REDIS_*."""
 
-        class _CM:
+        class _Manager:
             @staticmethod
             def get_redis_config():
-                return {"host": "configured-host", "port": 6379}
+                return {"host": "manager-host", "port": 6300, "username": "manager"}
 
-        monkeypatch.setattr(_endpoint, "get_config_manager", lambda: _CM())
+        # Nothing caches a config manager today. If such a cache came back, this keeps one filled by an
+        # earlier test from hiding the fake below, which would let this control pass vacuously.
+        _cm.RedisConnectionManager.reset_instance()
+        backend_config = types.ModuleType("config")
+        backend_config.config = backend_config.config_manager = _Manager()
+        monkeypatch.setitem(sys.modules, "config", backend_config)
         monkeypatch.setenv("REDIS_HOST", "env-host")
-        assert self._mgr()._load_redis_config()["host"] == "configured-host"
+        monkeypatch.setenv("REDIS_PORT", "6399")
+        monkeypatch.setenv("REDIS_USERNAME", "env-user")
+        monkeypatch.setenv("AUTOBOT_REDIS_TLS_ENABLED", "false")
+        endpoint = _endpoint.resolve_redis_endpoint()
+        assert (endpoint.host, endpoint.port, endpoint.username) == ("env-host", 6399, "env-user")
+
+    def test_env_beats_unset_ssot_defaults_from_a_cold_cache(self, monkeypatch, cold_ssot):
+        """The first resolution in a process: no SSOT config built yet, only REDIS_* set."""
+        for name in ("AUTOBOT_REDIS_HOST", "AUTOBOT_REDIS_PORT"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("REDIS_HOST", "env-host")
+        monkeypatch.setenv("REDIS_PORT", "6399")
+        monkeypatch.setenv("AUTOBOT_REDIS_TLS_ENABLED", "false")
+        assert cold_ssot.get_config.cache_info().currsize == 0
+        endpoint = _endpoint.resolve_redis_endpoint()
+        assert (endpoint.host, endpoint.port) == ("env-host", 6399)
+        assert _endpoint.ssot_redis_host() != "env-host", "the SSOT default differs, so the env tier answered"
 
     def test_falls_back_to_constants_when_nothing_else_set(self, monkeypatch):
-        monkeypatch.setattr(_endpoint, "get_config_manager", lambda: None)
         monkeypatch.setattr(_endpoint.NetworkConstants, "REDIS_VM_IP", "10.0.0.4", raising=False)
         monkeypatch.delenv("REDIS_HOST", raising=False)
         monkeypatch.delenv("AUTOBOT_REDIS_HOST", raising=False)

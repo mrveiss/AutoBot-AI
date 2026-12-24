@@ -1324,6 +1324,7 @@
       "contentPlaceholder": "Content placeholder",
       "titleLabel": "Title label",
       "titlePlaceholder": "Title placeholder",
+      "noSpeechRanges": "Runa netika atpazīta laika posmos: {ranges}",
       "urlLabel": "Url label",
       "visPrivate": "Vis private",
       "visibilityHint": "Visibility hint",
@@ -3378,7 +3379,9 @@
       "vncCompanionName": "{name} (VNC akreditācijas dati)",
       "vncCompanionDescription": "VNC akreditācijas dati resursdatoram {host}",
       "vncCompanionNoHostId": "Resursdators tika saglabāts, bet tā id netika atgriezts, tāpēc VNC akreditācijas dati netika saglabāti.",
-      "vncRetry": "Resursdators tika saglabāts, bet tā VNC parole ne. Saglabājiet vēlreiz, lai mēģinātu vēlreiz; resursdators netiks izveidots divreiz."
+      "vncRetry": "Resursdators tika saglabāts, bet tā VNC parole ne. Saglabājiet vēlreiz, lai mēģinātu vēlreiz; resursdators netiks izveidots divreiz.",
+      "passwordPlaceholder": "Ievadiet paroli",
+      "secretValuePlaceholder": "Ievadiet slepeno vērtību"
     }
   },
   "vision": {

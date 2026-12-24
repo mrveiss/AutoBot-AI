@@ -2126,6 +2126,7 @@
       "contentPlaceholder": "Content placeholder",
       "titleLabel": "Title label",
       "titlePlaceholder": "Title placeholder",
+      "noSpeechRanges": "Keine Sprache erkannt in: {ranges}",
       "urlLabel": "Url label",
       "visPrivate": "Vis private",
       "visibilityHint": "Visibility hint",
@@ -4247,7 +4248,9 @@
       "vncCompanionName": "{name} (VNC-Zugangsdaten)",
       "vncCompanionDescription": "VNC-Zugangsdaten für {host}",
       "vncCompanionNoHostId": "Der Host wurde gespeichert, aber seine ID wurde nicht zurückgegeben; die VNC-Zugangsdaten wurden daher nicht gespeichert.",
-      "vncRetry": "Der Host wurde gespeichert, sein VNC-Passwort jedoch nicht. Speichern Sie erneut, um es noch einmal zu versuchen; der Host wird nicht doppelt angelegt."
+      "vncRetry": "Der Host wurde gespeichert, sein VNC-Passwort jedoch nicht. Speichern Sie erneut, um es noch einmal zu versuchen; der Host wird nicht doppelt angelegt.",
+      "passwordPlaceholder": "Passwort eingeben",
+      "secretValuePlaceholder": "Geheimen Wert eingeben"
     }
   },
   "vision": {

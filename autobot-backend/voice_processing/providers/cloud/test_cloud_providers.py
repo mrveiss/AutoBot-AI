@@ -239,7 +239,7 @@ async def test_google_transcribe_uses_diarization_config(audio_file, speech_vaul
 
     import voice_processing.providers.cloud.google_provider as gmod
 
-    monkeypatch.setenv("TRANSCRIBER_ASR_PROVIDER", "google")
+    monkeypatch.setattr("voice_processing.providers.selection._stored", lambda: "google")
     monkeypatch.setattr(gmod, "assert_egress_policy", AsyncMock())
 
     original = gmod._google_available

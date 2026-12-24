@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
 
+from autobot_shared.fake_credentials import pem_marker
+
 
 def _load_report():
     """Load both modules for real, past the conftest's session-global services stub."""
@@ -93,8 +95,8 @@ def test_a_clean_run_names_no_failure_and_a_missing_log_says_so(tmp_path):
     assert report["log_present"] is False and report["failed_task"] is None
 
 
-_PEM_BEGIN = "-----BEGIN " + "PRIVATE KEY-----"
-_PEM_END = "-----END " + "PRIVATE KEY-----"
+_PEM_BEGIN = pem_marker()
+_PEM_END = pem_marker("END")
 
 
 def test_the_shapes_a_raw_error_can_carry_do_not_leave():

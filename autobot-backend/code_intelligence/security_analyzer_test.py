@@ -21,6 +21,7 @@ import textwrap
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from code_intelligence.security_analyzer import (
     SecurityAnalyzer,
     SecuritySeverity,
@@ -127,11 +128,11 @@ class TestSecurityAnalyzer:
 
     def test_detect_hardcoded_api_key(self):
         """Test detection of hardcoded API key."""
-        code = textwrap.dedent("""
-            API_KEY = "sk-1234567890abcdef1234567890abcdef"
+        code = textwrap.dedent(f"""
+            API_KEY = "{openai_api_key()}"
 
             def call_api():
-                return requests.get(url, headers={"Authorization": API_KEY})
+                return requests.get(url, headers={{"Authorization": API_KEY}})
         """)
 
         with tempfile.NamedTemporaryFile(suffix=".py", delete=False, mode="w") as f:

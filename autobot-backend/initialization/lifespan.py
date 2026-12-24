@@ -33,6 +33,7 @@ from config.manager import get_config_manager
 from initialization.background_workers import start_background_workers
 from initialization.mesh_reembed_startup import start_mesh_reembed_consumer
 from initialization.neural_mesh_wiring import wire_neural_mesh_components
+from initialization.speech_startup import register_speech_providers
 from initialization.startup_error_file import persist_startup_error
 from initialization.system_knowledge_import import start_system_knowledge_import
 from knowledge_factory import get_or_create_knowledge_base
@@ -541,7 +542,7 @@ async def _init_builtin_extensions(app: FastAPI) -> None:
 
 
 async def _init_transcriber_db(app: FastAPI) -> None:
-    """Initialize the transcriber SQLite database and speech providers (GH#9044, #10128).
+    """Initialize the transcriber SQLite database (GH#9044, #10128).
 
     Non-critical: a failure logs a warning but does not block startup.
     Skipped entirely when TRANSCRIBER_ENABLED != true.
@@ -558,16 +559,6 @@ async def _init_transcriber_db(app: FastAPI) -> None:
     from transcriber.store_startup import init_transcriber_store
 
     await init_transcriber_store(app)  # opens the store, then proposes relocating an old one (#23526)
-
-    # Register speech providers (GH#10128 F3). Non-critical — a single bad provider must not abort startup.
-    try:
-        await asyncio.to_thread(__import__, "voice_processing.providers.registry_init")  # #23409: importing registers
-        from voice_processing.providers.registry_init import initialize_providers  # cached: the thread imported it
-
-        await asyncio.to_thread(initialize_providers)  # idempotent; is_configured reads the vault, so off the loop
-        logger.info("Speech provider registry initialized")
-    except Exception as _prov_err:
-        logger.warning("Speech provider registry init failed (non-critical): %s", _prov_err)
 
 
 async def initialize_critical_services(app: FastAPI):
@@ -649,6 +640,7 @@ async def initialize_critical_services(app: FastAPI):
             _init_skills(app),
             _init_builtin_extensions(app),
             _init_transcriber_db(app),
+            register_speech_providers(),  # #23678: whatever TRANSCRIBER_ENABLED says
         )
 
         logger.info("✅ [ 60%] PHASE 1 COMPLETE: All critical services operational")
@@ -1353,10 +1345,11 @@ async def _init_llm_adapters() -> None:
             OpenAIAdapter,
         )
         from llm_shared.adapters.registry import get_adapter_registry
+        from services.provider_key_process_init import hydrate_this_process
         from services.provider_key_vault import registration_refusal, resolve_provider_key
 
+        await asyncio.to_thread(hydrate_this_process)  # settle the vault off the loop: skips below are permanent
         registry = get_adapter_registry()
-
         # Ollama — always registered (local provider, no key required)
         try:
             ollama_url = _cfg.ollama_url  # equivalent to get_ollama_url(); avoids a second ssot_config import (#15276)
@@ -1366,7 +1359,6 @@ async def _init_llm_adapters() -> None:
             registry.register(ollama)
         except Exception as exc:
             logger.debug("Ollama adapter registration skipped: %s", exc)
-
         # OpenAI, Anthropic, Groq — registered when the key resolves (vault first; env fallback, #15276);
         # a vault refusal skips that adapter with the reason logged, never the others (#18094).
         for name, field, adapter_cls in (
@@ -1553,7 +1545,7 @@ async def _wire_npu_task_queue() -> None:
 async def _init_voice_interface(app: FastAPI) -> None:
     """Initialize the optional local VoiceInterface and attach it to app.state (#3848).
 
-    NON-CRITICAL and OPTIONAL: this is the legacy local (pyttsx3) interface for
+    NON-CRITICAL and OPTIONAL: this is the server's own microphone and speakers, for
     *server-side* speak + speech-to-text (/voice/listen). Text-to-speech for
     clients is served by the pocket-tts worker (tts_client) regardless, so its
     absence does NOT disable TTS — /voice/synthesize, /voice/speak and
@@ -2105,6 +2097,8 @@ async def _stop_request_and_scheduled_work(app: FastAPI, report: _ShutdownReport
     await shutdown_steps.stop_state_services(app, report)
     await shutdown_steps.stop_connector_and_skill_schedulers(app, report)
     await shutdown_steps.stop_vector_store_workers(app, report)
+    # After the vector flush, which it must not delay (cleanups run meanwhile); stage 3 closes the pool and DB they use.
+    await shutdown_steps.drain_source_delete_cleanups(report)
     await shutdown_steps.stop_documentation_watchers(report)
     await shutdown_steps.stop_doc_sync_queue_worker(app, report)
 
@@ -2117,9 +2111,7 @@ async def _stop_request_and_scheduled_work(app: FastAPI, report: _ShutdownReport
 
     await shutdown_steps.stop_gateway(app, report)
     await shutdown_steps.stop_event_client_senders(report)
-    # Issue #726: Stop SLM reconciler
-    # REMOVED as part of Issue #729 - SLM moved to slm-server
-    # SLM server manages its own reconciler lifecycle
+    # The SLM reconciler (#726) is not stopped here: it moved to slm-server, which manages its lifecycle (#729).
 
 
 async def _drain_background_work(app: FastAPI, report: _ShutdownReport) -> None:

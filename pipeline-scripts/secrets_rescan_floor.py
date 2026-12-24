@@ -68,12 +68,32 @@ from typing import Sequence
 #: files, and the 409 `Secret Keyword` findings that sat on those copies left the baseline
 #: with them. Lowered in the change that removes the entries, as this file's own rule requires.
 #:
+#: 955 measured 2026-12-20 against 955 committed. DOWN from 956 because #23412 moved the
+#: LangSmith key to the vault: the one `Secret Keyword` finding on its test fixture
+#: (test_langsmith_observer.py: 1) left the baseline with it.
+#:
 #: 956 measured 2026-12-20 against 956 committed. DOWN from 960 because #23409 moved the
 #: speech-provider credentials to the vault: six `Secret Keyword` findings on literal env-key
 #: reads and test fixtures left the baseline with them (google_provider.py: 1,
 #: test_cloud_providers.py: 4, test_selection.py: 1). Lowered in the change that removes the
 #: entries, as this file's own rule requires.
-FLOOR = 956
+#:
+#: 922 counted 2026-12-23: the committed baseline once both halves of #23632 are merged (this change
+#: and #23634), a zero margin. DOWN from 956 because #23632 builds key-shaped test values at run time
+#: (autobot_shared/fake_credentials.py) instead of holding them as literals: 41 findings in 21 files left
+#: the baseline with them (Base64 High Entropy String: 17, Secret Keyword: 15, AWS Access Key: 4,
+#: Private Key: 3, JSON Web Token: 1, GitLab Token: 1). #23634 takes four more off SecretsManager.vue
+#: and adds eleven audited `Secret Keyword` entries on the locale placeholder strings that replace them.
+#: Lowered in the change that removes the entries, as this file's own rule requires.
+#:
+#: 921 counted 2026-12-24 against 921 committed, on the merge of main into #23632. DOWN from 922
+#: because the LangSmith test fixture finding that the 955 entry above records as removed by #23412
+#: (on main) was still in the 922 count. No other entry moved.
+#:
+#: 920 counted 2026-12-24 against 920 committed, after main's #23719 came into #23632 (merge 68b102e0f4).
+#: DOWN from 921 because #23719 removed the `autobot-backend/conftest.py` `Secret Keyword` entry together
+#: with the conftest Redis stand-in that it replaced (#22324). No other entry moved.
+FLOOR = 920
 
 
 def count_findings(baseline: object) -> int:

@@ -254,9 +254,9 @@ class MCPClient:
         if result is not None:
             raw_str = result if isinstance(result, str) else str(result)
             verdict = await get_content_firewall().inspect(raw_str, source=ContentSource.MCP, context_label=name)
-            if verdict.blocked:
+            if verdict.blocked or verdict.escalated:
                 raise MCPError(
-                    code=-32603, message=f"MCP tool output blocked by content firewall (risk={verdict.risk.value})"
+                    code=-32603, message=f"MCP tool output withheld by content firewall (risk={verdict.risk.value})"
                 )
             result = verdict.content if isinstance(result, str) else result
         return result
@@ -315,9 +315,9 @@ class MCPClient:
             verdict = await get_content_firewall().inspect(
                 raw_str, source=ContentSource.MCP, context_label=f"resource:{uri}"
             )
-            if verdict.blocked:
+            if verdict.blocked or verdict.escalated:
                 raise MCPError(
-                    code=-32603, message=f"MCP resource blocked by content firewall (risk={verdict.risk.value})"
+                    code=-32603, message=f"MCP resource withheld by content firewall (risk={verdict.risk.value})"
                 )
             result = verdict.content if isinstance(result, str) else result
         return result

@@ -60,7 +60,7 @@ def test_set_active_provider_rejects_unknown():
 def test_list_available_reflects_configuration(speech_vault):
     speech_vault("DEEPGRAM_API_KEY", "dg-key")
     providers = {p["id"]: p for p in selection.list_available_providers()}
-    assert set(providers) == {"deepgram", "assemblyai", "google"}
+    assert set(providers) == {"deepgram", "assemblyai", "google", "tilde"}
     assert providers["deepgram"]["configured"] is True
     assert providers["assemblyai"]["configured"] is False
     assert providers["deepgram"]["languages"]  # non-empty

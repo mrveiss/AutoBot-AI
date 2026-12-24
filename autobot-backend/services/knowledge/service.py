@@ -96,7 +96,7 @@ async def budget_grounded_context(
         - compressed → (context_str, trimmed) — trimmed is the subset kept in the
           prompt, so callers can rebind citations to the trimmed list and avoid
           showing the user sources the model never saw (#10837 regression fix).
-        - firewall blocks either string → ("", []) — never a partial context with
+        - firewall blocks or escalates either string → ("", []) — never a partial context with
           no citations to explain it, same contract as an empty/under-threshold
           retrieval.
     """
@@ -136,7 +136,7 @@ async def budget_grounded_context(
         context, results = compressed, trimmed
 
     fw_verdict = await inspect_rag_context(context, context_label=context_label)
-    if fw_verdict.blocked:
+    if fw_verdict.blocked or fw_verdict.escalated:
         return "", []
     return fw_verdict.content, results
 

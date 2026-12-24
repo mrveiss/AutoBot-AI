@@ -1323,6 +1323,7 @@
       "contentPlaceholder": "Content placeholder",
       "titleLabel": "Title label",
       "titlePlaceholder": "Title placeholder",
+      "noSpeechRanges": "Nenhuma fala reconhecida em: {ranges}",
       "urlLabel": "Url label",
       "visPrivate": "Vis private",
       "visibilityHint": "Visibility hint",
@@ -3393,7 +3394,9 @@
       "vncCompanionName": "{name} (credencial VNC)",
       "vncCompanionDescription": "Credencial VNC para {host}",
       "vncCompanionNoHostId": "O host foi salvo, mas seu id não foi retornado, então a credencial VNC não foi armazenada.",
-      "vncRetry": "O host foi salvo, mas a senha VNC não. Salve novamente para tentar de novo; o host não será criado duas vezes."
+      "vncRetry": "O host foi salvo, mas a senha VNC não. Salve novamente para tentar de novo; o host não será criado duas vezes.",
+      "passwordPlaceholder": "Digite a senha",
+      "secretValuePlaceholder": "Digite o valor secreto"
     }
   },
   "vision": {

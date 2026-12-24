@@ -587,9 +587,8 @@ async def sync_config(
     Requires operator/admin permission.  Returns a diff of what changed so the
     caller can display a confirmation to the user.
     """
-    import copy
-
     from config.loader import deep_merge
+    from config.settings_merge import merge_into_settings_file
     from constants.path_constants import PATH
 
     if not request.settings:
@@ -628,7 +627,7 @@ async def sync_config(
     merged_config = deep_merge(copy.deepcopy(before_config), request.settings)
 
     settings_file = PATH.PROJECT_ROOT / "config" / "settings.json"
-    await _atomic_write_json(settings_file, merged_config)
+    await asyncio.to_thread(merge_into_settings_file, settings_file, request.settings)  # raw file, never the view above
 
     # Invalidate the ConfigService cache so the next read picks up the new file.
     ConfigService.clear_cache()

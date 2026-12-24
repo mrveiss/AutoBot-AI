@@ -56,6 +56,10 @@ EXTENSION_TO_FORMAT = {
 }
 
 
+class FFmpegTimeoutError(RuntimeError, TimeoutError):
+    """ffmpeg ran out of time. A ``RuntimeError`` too: callers handle every other ffmpeg failure as one."""
+
+
 async def _communicate_bounded(process: asyncio.subprocess.Process) -> tuple[bytes, bytes]:
     """``communicate()`` under :data:`FFMPEG_TIMEOUT_SECONDS`; kill and reap on timeout OR cancel.
 
@@ -71,7 +75,7 @@ async def _communicate_bounded(process: asyncio.subprocess.Process) -> tuple[byt
         return await asyncio.wait_for(process.communicate(), timeout=FFMPEG_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
         await kill_and_reap(process, bounded=True)
-        raise RuntimeError(f"FFmpeg extraction timed out after {FFMPEG_TIMEOUT_SECONDS:.0f}s") from None
+        raise FFmpegTimeoutError(f"FFmpeg extraction timed out after {FFMPEG_TIMEOUT_SECONDS:.0f}s") from None
     except asyncio.CancelledError:
         await kill_and_reap(process, bounded=True)
         raise

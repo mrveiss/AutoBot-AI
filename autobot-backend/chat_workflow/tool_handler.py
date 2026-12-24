@@ -73,6 +73,7 @@ from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN
 from chat_workflow.tool_dispatch_guards import (
     COMMAND_APPROVED_KEY,
     COMMAND_FORCE_APPROVAL_KEY,
+    call_params,
     enforce_ai_line,
     enforce_config_protection,
     enforce_fact_forcing,
@@ -85,7 +86,7 @@ from chat_workflow.tool_dispatch_guards import (
     llc_scope_error,
     unknown_tool_error,
 )
-from chat_workflow.tool_permission_gate import caller_identity, permission_denial
+from chat_workflow.tool_permission_gate import caller_identity, dispatch_bridge_call, permission_denial
 from chat_workflow.web_search_results import WEB_SEARCH_MAX_RESULTS as _SEARCH_MAX
 from chat_workflow.web_search_results import (
     cap_entries,
@@ -557,7 +558,7 @@ if CODEEXEC_ENABLED:
 def _validate_builtin_tool_arguments(tool_name: str, tool_call: dict[str, Any]) -> WorkflowMessage | None:
     """Validate params for a direct-dispatch built-in tool. Issue #4529.
 
-    Built-in tools use the ``params`` key (not ``arguments`` like MCP tools).
+    Built-in tools use the ``params`` key; MCP dispatch reads ``call_params`` (``params``, else ``arguments``).
     Returns a WorkflowMessage error if validation fails, or None on success.
     The error message mirrors the pattern used in ``_try_mcp_dispatch()`` so
     the agent loop can feed it back as a tool_result for self-correction.
@@ -945,8 +946,7 @@ async def _try_mcp_dispatch(
         session_id: Session identifier for hook invocation (#4261).
         max_schema_retries: Max allowed retries for schema self-correction (#4482).
 
-    Returns a WorkflowMessage on success, or None if the tool is not found
-    in the registry (so the caller can fall through to the unknown-tool error).
+    Returns a WorkflowMessage on success, or None if the tool is not in the registry (-> unknown-tool error).
     """
     from services.mcp_dispatch import get_mcp_dispatcher
 
@@ -956,10 +956,10 @@ async def _try_mcp_dispatch(
     tool = dispatcher.find_tool(tool_name)
     if tool is None:
         return None
-    if (held := await enforce_ai_line({**tool_call, "name": tool_name}, ctx, execution_results)) is not None:
+    if (held := await enforce_ai_line(call := {**tool_call, "name": tool_name}, ctx, execution_results)) is not None:
         return held
 
-    arguments = tool_call.get("arguments", {})
+    arguments = call_params(call)  # the parser writes `params`; the same dict the person was shown (#23347)
 
     schema_error_message = _build_schema_validation_error(
         tool_name, tool, arguments, tool_call, max_schema_retries, execution_results
@@ -972,7 +972,7 @@ async def _try_mcp_dispatch(
         return cancellation_message
 
     try:
-        mcp_result = await dispatcher.dispatch(tool_name, arguments, role=role, **caller_identity(ctx, session_id))
+        mcp_result = await dispatch_bridge_call(dispatcher, tool_name, arguments, role, ctx, session_id, call)
         bridge = mcp_result.get("bridge", "unknown")
         success = mcp_result.get("success", False)
         raw_result = mcp_result.get("result", "")
@@ -2723,8 +2723,8 @@ class ToolHandlerMixin(InterpretationTurnMixin):
         fw_verdict = await get_content_firewall().inspect(
             markdown, source=ContentSource.WEB, context_label=url or "live_page"
         )
-        if fw_verdict.blocked:
-            return f"extract_content blocked by content firewall (risk={fw_verdict.risk.value})"
+        if fw_verdict.blocked or fw_verdict.escalated:
+            return f"extract_content withheld by content firewall (risk={fw_verdict.risk.value})"
 
         answer_schema = {
             "type": "object",

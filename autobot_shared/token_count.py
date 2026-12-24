@@ -42,7 +42,7 @@ from typing import Any, Dict, Optional
 
 from autobot_shared.doc_chunking import estimate_tokens as _chars_estimate
 
-__all__ = ["estimate", "estimate_fast", "exact_from_usage", "resolve_tokens"]
+__all__ = ["estimate", "estimate_fast", "estimate_nonzero", "exact_from_usage", "resolve_tokens"]
 
 
 def estimate_fast(text: str) -> int:
@@ -55,6 +55,11 @@ def estimate_fast(text: str) -> int:
     if not text:
         return 0
     return _chars_estimate(text)
+
+
+def estimate_nonzero(text: str) -> int:
+    """:func:`estimate_fast`, but at least 1 for non-empty text, so a short reply is never recorded as free."""
+    return max(1, estimate_fast(text)) if text else 0
 
 
 #: Named estimators for :func:`estimate`. ``words`` exists for settings that were tuned in

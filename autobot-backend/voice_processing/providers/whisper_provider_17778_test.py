@@ -7,7 +7,7 @@
 Assertions are about WHICH provider is chosen, never about transcript text.
 """
 
-from unittest.mock import AsyncMock, create_autospec
+from unittest.mock import AsyncMock, create_autospec, patch
 
 import pytest
 
@@ -20,7 +20,7 @@ from voice_processing.providers import (
     registry_init,
     selection,
 )
-from voice_processing.providers.generic_provider import GENERIC_LANGUAGES
+from voice_processing.providers.generic_provider import GENERIC_LANGUAGES, GenericProvider
 from voice_processing.providers.whisper_provider import WhisperProvider
 
 
@@ -71,7 +71,6 @@ def test_latvian_keeps_late_then_tilde_first(monkeypatch):
     for lang in ("lv", "lat"):
         names = [type(p).__name__ for p in registry.get_all_providers(lang)]
         assert names == ["LateProvider", "WhisperProvider"]  # Tilde and Generic are external and unchosen (#18233)
-        assert "WhisperProvider" not in names
 
 
 def test_cloud_provider_beats_whisper_for_english(monkeypatch):
@@ -172,6 +171,23 @@ async def test_a_language_with_only_unchosen_external_providers_is_unavailable_n
     registry = _chain_of("lv", (_external("tilde"), 5))
     with pytest.raises(TranscriptionUnavailableError, match="no local speech engine"):
         await registry.transcribe_with_fallback("a.wav", "lv")
+
+
+@pytest.mark.asyncio
+async def test_whisper_unavailable_does_not_send_audio_to_generic(monkeypatch):
+    """Owner rulings of 2026-10-30/31 on #18229 replace #17781 AC3: no automatic external fallback.
+
+    Uses the REAL ``GenericProvider`` as ``registry_init`` registers it, not a stand-in (#18272).
+    """
+    registry = _registry_with_defaults(monkeypatch, cloud_key=False)
+    with (
+        patch("voice_processing.providers.whisper_provider.whisper_loadable", return_value=False),
+        patch.object(GenericProvider, "is_available", return_value=True),
+        patch.object(GenericProvider, "transcribe", new=AsyncMock()) as run,
+    ):
+        with pytest.raises(TranscriptionUnavailableError):
+            await registry.transcribe_with_fallback("a.wav", "en")
+    run.assert_not_awaited()
 
 
 @pytest.mark.asyncio

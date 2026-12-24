@@ -1515,6 +1515,7 @@ jobs:
     uses: ./.github/workflows/_python-frontend-guards.yml
     with:
       base_sha: "${{ needs.changes.outputs.base_sha }}"
+      trusted: ${{ needs.changes.outputs.trusted == 'true' }}
       runner: ${{ needs.changes.outputs.runner }}
     permissions: {contents: read}
 
@@ -1731,6 +1732,7 @@ jobs:
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_startup_smoke == 'true' }}
     uses: ./.github/workflows/_gate-startup-import-smoke.yml
     with:
+      trusted: ${{ needs.changes.outputs.trusted == 'true' }}
       runner: ${{ needs.changes.outputs.runner }}
     permissions:
       contents: read
@@ -1854,6 +1856,7 @@ jobs:
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_api_wiring == 'true' }}
     uses: ./.github/workflows/_gate-api-wiring.yml
     with:
+      trusted: ${{ needs.changes.outputs.trusted == 'true' }}
       runner: ${{ needs.changes.outputs.runner }}
     permissions:
       contents: read
@@ -1939,6 +1942,7 @@ jobs:
     permissions:
       contents: read
     with:
+      trusted: ${{ needs.changes.outputs.trusted == 'true' }}
       runner: ${{ needs.changes.outputs.runner }}
       run_types: ${{ needs.changes.outputs.run_types }}
       run_slm_types: ${{ needs.changes.outputs.run_slm_types }}
@@ -2118,6 +2122,7 @@ jobs:
     - name: Set up the Python suite environment (cached virtualenv, #22924)
       uses: ./.github/actions/setup-python-suite
       with:
+        trusted: ${{ needs.changes.outputs.trusted == 'true' }}
         system-packages: 'false'
 
     - name: Create necessary directories and config files
@@ -2140,7 +2145,7 @@ jobs:
 
         # Test configuration loading (PYTHONPATH includes backend for imports)
         PYTHONPATH="autobot-backend:autobot_shared:$PYTHONPATH" \
-          python3 -c 'from config import config; print("Configuration system working")'
+          python3 -c 'from config import config_manager; print("Configuration system working")'
 
         # Test core imports.
         # #14252: this named `security.secure_command_executor`, which has never

@@ -5,20 +5,23 @@
 """The ONE resolution path for the Redis endpoint: host, port, credentials, TLS (#19232).
 
 Before #19232 two chains answered "which Redis": the canonical client
-(``RedisConnectionManager``: config-manager -> env -> ``NetworkConstants`` -> SSOT) and
+(``RedisConnectionManager``: env -> ``NetworkConstants`` -> SSOT) and
 ``ssot_config.redis_url_with_auth`` / ``get_redis_url_for_db`` (the SSOT fields alone).
 They agreed only while every tier happened to hold the same value, and a caller of one
 could not tell. Both now read :func:`resolve_redis_endpoint`, so a URL built for a
 database names the host, port and credentials the canonical client dials.
 
-Host order (first non-empty wins), unchanged from the canonical client:
+Host order (first non-empty wins):
 
-1. the backend config manager's ``get_redis_config()`` -- an explicitly configured
-   deployment must beat a stray env var (#12778);
-2. ``REDIS_HOST`` / ``AUTOBOT_REDIS_HOST`` -- the slm-agent's only source (#12778);
-3. ``NetworkConstants.REDIS_VM_IP`` -- empty outside autobot-backend (#14299);
-4. the SSOT ``vm.redis`` field;
-5. loopback.
+1. ``REDIS_HOST`` / ``AUTOBOT_REDIS_HOST`` -- the slm-agent's only source (#12778);
+2. ``NetworkConstants.REDIS_VM_IP`` -- empty outside autobot-backend (#14299);
+3. the SSOT ``vm.redis`` field;
+4. loopback.
+
+The backend config manager is not a tier (#21570). Its ``get_redis_config()`` only
+re-serves the SSOT fields, defaults included, so asking it first would let an unset SSOT
+default beat ``REDIS_HOST``. The tier documented here before never answered: it imported
+the SSOT proxy, which has no such method.
 
 Port and credentials follow the same tier order. TLS is on when
 ``AUTOBOT_REDIS_TLS_ENABLED`` says so, else when the SSOT TLS config does.
@@ -31,8 +34,7 @@ from __future__ import annotations
 import logging
 import os
 from dataclasses import dataclass, field
-from threading import Lock
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from autobot_shared.logging_once import log_once
@@ -45,18 +47,11 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "RedisEndpoint",
-    "config_manager_redis",
-    "get_config_manager",
     "redis_host_from_env",
     "redis_tls_port",
-    "reset_config_manager",
     "resolve_redis_endpoint",
     "ssot_redis_host",
 ]
-
-# Lazily-loaded backend config manager -- present only inside autobot-backend.
-_config_manager: Any = None
-_config_manager_lock = Lock()
 
 
 @dataclass(frozen=True)
@@ -77,39 +72,6 @@ class RedisEndpoint:
             userinfo = f"{quote(self.username or '', safe='')}:{quote(self.password, safe='')}@"
         suffix = "" if db is None else f"/{db}"
         return f"{scheme}://{userinfo}{self.host}:{self.port}{suffix}"
-
-
-def get_config_manager() -> Any:
-    """The backend config manager, or None where ``config`` is not importable (#2854: thread-safe)."""
-    global _config_manager
-    if _config_manager is None:
-        with _config_manager_lock:
-            if _config_manager is None:
-                try:
-                    # autobot-backend package; absent (ImportError) everywhere else
-                    from config import config as cm  # type: ignore[attr-defined]
-
-                    _config_manager = cm
-                except ImportError:
-                    pass
-    return _config_manager
-
-
-def reset_config_manager() -> None:
-    """Drop the cached config manager, so a stub cached under test is not reused (#11830)."""
-    global _config_manager
-    with _config_manager_lock:
-        _config_manager = None
-
-
-def config_manager_redis() -> Any:
-    """The config manager's Redis section, or ``{}`` where it has none."""
-    try:
-        cm = get_config_manager()
-        return cm.get_redis_config() if cm is not None else {}
-    except AttributeError:
-        # ssot_config._ConfigProxy has no get_redis_config(); the later tiers answer.
-        return {}
 
 
 def _first_env(*names: str) -> str | None:
@@ -207,23 +169,19 @@ def redis_tls_port(ssot: AutoBotConfig | None = None) -> int | None:
     return int(cfg.tls.redis_tls_port)
 
 
-def _resolve_host(cm: Any, ssot: AutoBotConfig | None) -> str:
+def _resolve_host(ssot: AutoBotConfig | None) -> str:
     """The first configured host, in the module docstring's order."""
     return str(
-        cm.get("host")
-        or redis_host_from_env()
-        or NetworkConstants.REDIS_VM_IP
-        or ssot_redis_host(ssot)
-        or NetworkConstants.LOCALHOST_IP
+        redis_host_from_env() or NetworkConstants.REDIS_VM_IP or ssot_redis_host(ssot) or NetworkConstants.LOCALHOST_IP
     )
 
 
-def _credential(cm: Any, key: str, ssot: AutoBotConfig | None) -> str | None:
-    """*key* (``password``/``username``): config manager, ``REDIS_*``, ``AUTOBOT_REDIS_*``, SSOT."""
+def _credential(key: str, ssot: AutoBotConfig | None) -> str | None:
+    """*key* (``password``/``username``): ``REDIS_*``, ``AUTOBOT_REDIS_*``, SSOT."""
     upper = key.upper()
-    value = cm.get(key) or _first_env(f"REDIS_{upper}", f"AUTOBOT_REDIS_{upper}")
+    value = _first_env(f"REDIS_{upper}", f"AUTOBOT_REDIS_{upper}")
     if value:
-        return str(value)
+        return value
     cfg = _ssot(ssot)
     return getattr(cfg.redis, key, None) if cfg is not None else None
 
@@ -234,15 +192,12 @@ def resolve_redis_endpoint(ssot: AutoBotConfig | None = None) -> RedisEndpoint:
     *ssot* is the SSOT tier (default: the process config); every earlier tier is
     process-wide, so a URL built from any config object names the canonical client's host.
     """
-    cm = config_manager_redis()
     tls_port = redis_tls_port(ssot)
-    plain_port = (
-        cm.get("port") or _env_port("REDIS_PORT") or _env_port("AUTOBOT_REDIS_PORT") or NetworkConstants.REDIS_PORT
-    )
+    plain_port = _env_port("REDIS_PORT") or _env_port("AUTOBOT_REDIS_PORT") or NetworkConstants.REDIS_PORT
     return RedisEndpoint(
-        host=_resolve_host(cm, ssot),
+        host=_resolve_host(ssot),
         port=int(tls_port if tls_port is not None else plain_port),
-        password=_credential(cm, "password", ssot),
-        username=_credential(cm, "username", ssot),
+        password=_credential("password", ssot),
+        username=_credential("username", ssot),
         tls=tls_port is not None,
     )

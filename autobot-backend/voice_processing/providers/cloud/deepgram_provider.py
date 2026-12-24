@@ -7,7 +7,7 @@ Deepgram cloud ASR adapter (Issue #10147).
 
 Vault credential: DEEPGRAM_API_KEY
 API:     Deepgram Listen REST API with diarize=true
-Privacy: Audio is sent off-box — opt-in only (key must be set explicitly).
+Privacy: Audio is sent off-box, only while it is the chosen provider; a stored key is not a choice (#18233).
 """
 
 from typing import List, Optional

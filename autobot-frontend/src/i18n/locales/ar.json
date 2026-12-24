@@ -724,6 +724,7 @@
       "contentPlaceholder": "Content placeholder",
       "titleLabel": "Title label",
       "titlePlaceholder": "Title placeholder",
+      "noSpeechRanges": "لم يُتعرَّف على أي كلام في: {ranges}",
       "urlLabel": "Url label",
       "visPrivate": "Vis private",
       "visibilityHint": "Visibility hint"
@@ -1565,7 +1566,9 @@
       "vncCompanionName": "{name} (بيانات اعتماد VNC)",
       "vncCompanionDescription": "بيانات اعتماد VNC لـ {host}",
       "vncCompanionNoHostId": "تم حفظ المضيف لكن لم يُرجع معرّفه، لذلك لم تُحفظ بيانات اعتماد VNC.",
-      "vncRetry": "تم حفظ المضيف لكن لم تُحفظ كلمة مرور VNC الخاصة به. احفظ مرة أخرى لإعادة المحاولة؛ لن يُنشأ المضيف مرتين."
+      "vncRetry": "تم حفظ المضيف لكن لم تُحفظ كلمة مرور VNC الخاصة به. احفظ مرة أخرى لإعادة المحاولة؛ لن يُنشأ المضيف مرتين.",
+      "passwordPlaceholder": "أدخل كلمة المرور",
+      "secretValuePlaceholder": "أدخل القيمة السرية"
     },
     "threatDashboard": {
       "loading": "جارٍ التحميل...",

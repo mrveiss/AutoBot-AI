@@ -3127,6 +3127,7 @@
       "uploadFiles": "Upload files",
       "uploadedSuccessfully": "Uploaded successfully",
       "uploading": "Uploading",
+      "noSpeechRanges": "No speech recognised in: {ranges}",
       "urlLabel": "URL",
       "useAutoDetected": "Use auto detected",
       "visGroup": "Vis group",
@@ -7756,7 +7757,8 @@
         "serverLabel": "Server Host",
         "serverDesc": "SSH/VNC server access"
       },
-      "vncRetry": "The host was saved, but its VNC password was not. Save again to retry; the host will not be created twice."
+      "vncRetry": "The host was saved, but its VNC password was not. Save again to retry; the host will not be created twice.",
+      "secretValuePlaceholder": "Enter secret value"
     },
     "threatDashboard": {
       "title": "Threat Intelligence",

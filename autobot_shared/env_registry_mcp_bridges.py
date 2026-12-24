@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""MCP bridge AUTOBOT_* environment variable registrations: isolated bridge workers (#20924) and the HTTP client
-bridge (#18087, #17827).
+"""MCP bridge AUTOBOT_* environment variable registrations: isolated bridge workers (#20924), the HTTP client
+bridge (#18087, #17827) and the approval grant (#23347).
 
 The isolated-worker var was split out of ``env_registry_backend.py`` and the HTTP client vars out of
 ``env_registry_security.py``, so both files stay under their size limit.
@@ -13,6 +13,19 @@ Registration contract (import side effect, ordering): see ``env_registry`` (#164
 from __future__ import annotations
 
 from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MCP_APPROVAL_GRANT_TTL_SECONDS",
+        type=int,
+        default=30,
+        description=(
+            "Seconds the single-use grant for a person-approved MCP bridge call stays valid "
+            "(services/mcp_approval_grant.py, #23347). Covers one in-process bridge round trip."
+        ),
+        component="security",
+    )
+)
 
 register_env_var(
     EnvVarSpec(

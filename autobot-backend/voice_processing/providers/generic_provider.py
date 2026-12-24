@@ -53,7 +53,7 @@ class GenericProvider(SpeechProvider):
 
     def __init__(self):
         """Initialize generic provider with speech recognition engine."""
-        self.engine = SpeechRecognitionEngine()
+        self.engine = SpeechRecognitionEngine(use_google=True)
 
     async def transcribe(self, audio_path: str, language: Optional[str] = None) -> List[TranscriptSegment]:
         """Transcribe audio using generic recognition engine.

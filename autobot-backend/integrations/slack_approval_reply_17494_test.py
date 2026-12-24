@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from autobot_shared.fake_credentials import slack_bot_token
 from integrations.base import IntegrationConfig
 from integrations.slack_integration import SlackNotificationIntegration
 
@@ -20,7 +21,7 @@ from integrations.slack_integration import SlackNotificationIntegration
 @pytest.fixture
 def slack_integration():
     return SlackNotificationIntegration(
-        IntegrationConfig(name="slack", provider="slack", token="xoxb-test-token", base_url="https://slack.com/api")
+        IntegrationConfig(name="slack", provider="slack", token=slack_bot_token(), base_url="https://slack.com/api")
     )
 
 

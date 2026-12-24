@@ -372,6 +372,7 @@
       "contentLabel": "Content label",
       "titleLabel": "Title label",
       "accessUser": "Access user",
+      "noSpeechRanges": "در این بازه‌ها گفتاری تشخیص داده نشد: {ranges}",
       "urlLabel": "Url label",
       "accessHint": "Access hint",
       "visibilityHint": "Visibility hint",
@@ -840,7 +841,9 @@
       "vncCompanionName": "{name} (اعتبارنامه VNC)",
       "vncCompanionDescription": "اعتبارنامه VNC برای {host}",
       "vncCompanionNoHostId": "میزبان ذخیره شد اما شناسه آن بازگردانده نشد، بنابراین اعتبارنامه VNC ذخیره نشد.",
-      "vncRetry": "میزبان ذخیره شد اما گذرواژه VNC آن ذخیره نشد. برای تلاش دوباره دوباره ذخیره کنید؛ میزبان دو بار ساخته نخواهد شد."
+      "vncRetry": "میزبان ذخیره شد اما گذرواژه VNC آن ذخیره نشد. برای تلاش دوباره دوباره ذخیره کنید؛ میزبان دو بار ساخته نخواهد شد.",
+      "passwordPlaceholder": "گذرواژه را وارد کنید",
+      "secretValuePlaceholder": "مقدار محرمانه را وارد کنید"
     }
   },
   "views": {

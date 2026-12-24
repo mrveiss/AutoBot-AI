@@ -12,9 +12,12 @@ Part of Issue #9044 (MVA-2154 parent).
 import asyncio
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import partial
 from typing import Callable, Dict, Iterator, List, Optional
 
+from autobot_shared.http_client_manager import checked_before_send
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError
 
@@ -153,6 +156,55 @@ class ExternalSession:
             self.provider = candidate
 
 
+_ONE_READ: ContextVar[Optional[dict]] = ContextVar("speech_choice_read", default=None)
+
+
+@contextmanager
+def one_read() -> Iterator[None]:
+    """Within the block, :func:`read_once` reads each key once: one chain sees one choice."""
+    token = _ONE_READ.set({})
+    try:
+        yield
+    finally:
+        _ONE_READ.reset(token)
+
+
+def read_once(key: str, read: Callable[[], Optional[str]]) -> Optional[str]:
+    """``read()``, remembered for the surrounding :func:`one_read` block when there is one."""
+    seen = _ONE_READ.get()
+    if seen is None:
+        return read()
+    if key not in seen:
+        seen[key] = read()
+    return seen[key]
+
+
+#: Says whether the external provider now transcribing has been withdrawn; None outside a registry send.
+_SENDING: ContextVar[Optional[Callable[[], bool]]] = ContextVar("speech_send_check", default=None)
+
+
+@contextmanager
+def _sending_to(provider: "SpeechProvider", withdrawn) -> Iterator[None]:
+    """Within the block, :func:`confirm_still_chosen` asks ``withdrawn(provider)``, the shared HTTP client too."""
+    token = _SENDING.set(None if withdrawn is None else partial(withdrawn, provider))
+    try:
+        with checked_before_send(partial(confirm_still_chosen, provider.provider_name)):
+            yield
+    finally:
+        _SENDING.reset(token)
+
+
+def confirm_still_chosen(name: str) -> None:
+    """Raise when the user no longer chooses the external provider this call was made for (#18233).
+
+    A provider calls it after its last wait, right before audio is sent, and off the event loop: it reads the
+    saved choice. This narrows the window; the choice can still change while the audio leaves.
+    """
+    withdrawn = _SENDING.get()
+    if withdrawn is not None and withdrawn():
+        raise ProviderFailed(f"{name} is no longer the chosen provider; no audio was sent")
+
+
 class SpeechProviderRegistry:
     """Registry for language-keyed speech providers."""
 
@@ -191,20 +243,21 @@ class SpeechProviderRegistry:
 
         Owner ruling of 2026-10-30/31: audio reaches an external provider only when the user chose it.
         """
-        allowed = [
-            (p, priority)
-            for p, priority in self._providers.get(language, [])
-            if not p.is_external or (p in self._opt_in and self._opt_in[p]())
-        ]
+        with one_read():
+            allowed = [
+                (p, priority)
+                for p, priority in self._providers.get(language, [])
+                if not p.is_external or (p in self._opt_in and self._opt_in[p]())
+            ]
         # The provider the user chose is tried first, whatever it was registered at (stable otherwise).
         return sorted(allowed, key=lambda pair: not pair[0].is_external)
 
-    async def _withdrawn(self, provider: SpeechProvider) -> bool:
-        """True when an external *provider* is no longer the user's choice. Asked right before it is sent audio."""
+    def _withdrawn(self, provider: SpeechProvider) -> bool:
+        """True when an external *provider* is no longer the user's choice. BLOCKING: reads the saved choice."""
         if not provider.is_external:
             return False
         chosen = self._opt_in.get(provider)
-        return chosen is None or not await asyncio.to_thread(chosen)
+        return chosen is None or not chosen()
 
     def register(self, language: str, provider: SpeechProvider, priority: int = 0):
         """Register a provider for a language.
@@ -319,12 +372,14 @@ class SpeechProviderRegistry:
             logger.info("Provider %s unavailable; falling through", name)
             reasons.append(f"{name}: unavailable")
             return _UNAVAILABLE, []
-        if withdrawn is not None and await withdrawn(provider):  # the availability check above takes time
+        # asked again here: the availability check above takes time
+        if withdrawn is not None and await asyncio.to_thread(withdrawn, provider):
             reasons.append(f"{name}: no longer the chosen provider")
             return _UNAVAILABLE, []
         logger.info("Transcribing with %s (lang=%s)", name, language)
         try:
-            return _RAN, await provider.transcribe(audio_path, language) or []
+            with _sending_to(provider, withdrawn):
+                return _RAN, await provider.transcribe(audio_path, language) or []
         except _NEVER_FALL_THROUGH:
             logger.error("Provider %s failed with an error that must not fall through", name, exc_info=True)
             raise

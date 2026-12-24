@@ -11,6 +11,7 @@ a saved "none" wins over it (#18233). It is read from disk on every call, so a c
 in every other at once; a file that cannot be read means nothing is chosen.
 """
 
+import json
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -18,9 +19,11 @@ from typing import Any, Dict, List, Optional
 import yaml
 
 from autobot_shared.logging_manager import get_logger
+from services.config_write_lock import locked_config_write
 from voice_processing.providers.cloud.assemblyai_provider import AssemblyAIProvider
 from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
 from voice_processing.providers.cloud.google_provider import GoogleSpeechProvider
+from voice_processing.providers.lv.tilde_provider import TildeProvider
 
 logger = get_logger(__name__)
 
@@ -47,7 +50,8 @@ def _choice_in(path: Path) -> Optional[str]:
     """The choice saved in *path*, None when it holds none. Raises when the file cannot be read."""
     try:
         with open(path, encoding="utf-8") as handle:
-            data = yaml.safe_load(handle)  # settings.json is valid YAML, config.yaml needs it
+            # json for settings.json: YAML refuses some characters JSON writes raw (U+007F, C1)
+            data = json.load(handle) if path.suffix == ".json" else yaml.safe_load(handle)
     except FileNotFoundError:
         return None
     section = (data or {}).get("transcriber") or {}
@@ -70,11 +74,14 @@ def _stored() -> Optional[str]:
         return _NONE
 
 
+@locked_config_write
 def _store(value: str) -> None:
+    """Set and save as one step: no other thread's reload can land between them and restore the old choice."""
     from config import config_manager
-    from services.config_manager_writer import set_nested_and_save
 
-    set_nested_and_save(config_manager, _SETTING, value)
+    with config_manager.settings_write():
+        config_manager.set_nested(_SETTING, value)
+        config_manager.save_settings()
 
 
 def get_active_asr_provider_id() -> Optional[str]:
@@ -95,12 +102,12 @@ def set_active_asr_provider(provider_id: Optional[str]) -> None:
 
 
 def list_available_providers() -> List[Dict[str, Any]]:
-    """Return metadata for all cloud providers, regardless of configuration.
+    """Return metadata for every provider the settings screen offers, configured or not: the clouds and Tilde.
 
     Each entry: {id, name, configured, languages}
     """
     result = []
-    for pid, cls in _PROVIDER_MAP.items():
+    for pid, cls in {**_PROVIDER_MAP, "tilde": TildeProvider}.items():
         instance = cls()
         result.append(
             {

@@ -21,7 +21,7 @@
 # transformers and raises from _validate_audio_models_available() when the flag
 # is false — Whisper/Wav2Vec2 transcription is off entirely without it.
 -c ../constraints/shared.txt  # single source of truth for shared versions (#10524, #18060)
-librosa>=1.0.1
+librosa>=1.1.0
 
 # media/audio/decode.py resamples decoded uploads with scipy.signal.resample_poly.
 # librosa pulls scipy in transitively, but this is a direct import, so it is declared
