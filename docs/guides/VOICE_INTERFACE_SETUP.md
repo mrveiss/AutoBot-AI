@@ -38,6 +38,9 @@ knowledge ingest needs the `ffmpeg` binary.
 Audio leaves the AutoBot host only when a cloud provider has been explicitly chosen. A stored cloud key is not a
 choice, and nothing falls back to an external service on its own.
 
+Known gap until #18233 is finished: a cloud provider whose key is stored is still tried before the local engine, even
+when it is not the chosen one. Remove the key to keep audio on the host.
+
 ## API routes
 
 - `POST /api/voice/transcribe` - speech to text for an uploaded clip
@@ -52,9 +55,12 @@ The `voice_interface` section of `config/config.yaml`, read by `VoiceInterface`:
 ```yaml
 voice_interface:
   stt_language: "en"
-  preferred_stt: ""          # "vosk" tries the local Vosk model first
+  preferred_stt: ""          # "vosk": see the note below
   preferred_tts: "pyttsx3"   # "gtts" allows the reserve Google voice
 ```
+
+`preferred_stt: vosk` tries the local Vosk model first, but only in the reserve method `listen_with_fallback`, which no
+API route calls. `POST /api/voice/listen` always uses the provider registry.
 
 `preferred_stt: google` no longer has an effect and logs a warning at start.
 

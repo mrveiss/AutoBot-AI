@@ -4,12 +4,21 @@
 # Author: mrveiss
 """Container detection for recordings: each signature, and content over a wrong extension (#23678)."""
 
+import asyncio
+import wave
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from media.audio.decode import sniff_suffix
-from media.audio.recording_energy import _with_matching_suffix
+from media.audio.ffmpeg_service import FFmpegTimeoutError
+from media.audio.recording_energy import (
+    UnmeasurableAudioError,
+    _measure_wav,
+    _with_matching_suffix,
+    decode_and_measure,
+)
 
 
 @pytest.mark.parametrize(
@@ -50,3 +59,32 @@ def test_content_beats_a_wrong_extension_and_keeps_a_right_one(tmp_path, name, h
     work_dir = tmp_path / "work"
     work_dir.mkdir()
     assert Path(_with_matching_suffix(str(source), str(work_dir))).suffix == expected
+
+
+def test_a_window_setting_of_zero_measures_single_samples(tmp_path):
+    path = str(tmp_path / "a.wav")
+    with wave.open(path, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+        out.writeframes(b"\x00\x40" * 160)
+    with patch("voice_processing.hallucination_filter.PEAK_WINDOW_MS", 0):
+        energy = _measure_wav(path, 10.0)
+    assert energy.window_seconds == 1 / 16000 and len(energy.levels) > 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "expected"),
+    [
+        (FFmpegTimeoutError("FFmpeg extraction timed out after 300s"), TimeoutError),
+        (RuntimeError("FFmpeg extraction failed: bad data"), UnmeasurableAudioError),
+    ],
+)
+async def test_a_decode_that_runs_out_of_time_is_not_blamed_on_the_recording(tmp_path, failure, expected):
+    source = tmp_path / "a.wav"
+    await asyncio.to_thread(source.write_bytes, b"RIFF\x00\x00\x00\x00WAVEfmt ")
+    with patch("media.audio.recording_energy.get_ffmpeg_service") as service:
+        service.return_value.extract_audio = AsyncMock(side_effect=failure)
+        with pytest.raises(expected):
+            await decode_and_measure(str(source), str(tmp_path))

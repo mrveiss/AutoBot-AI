@@ -105,7 +105,7 @@ def _measure_wav(wav_path: str, max_seconds: float) -> AudioEnergy:
         seconds = wav.getnframes() / rate
         if seconds > max_seconds:
             raise UnmeasurableAudioError(f"Recording is longer than the {max_seconds:.0f}s limit")
-        window = int(rate * PEAK_WINDOW_MS / 1000)
+        window = max(1, int(rate * PEAK_WINDOW_MS / 1000))
         levels = [np.zeros(0)]
         while frames := wav.readframes(window * _WINDOWS_PER_BLOCK):
             samples = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
@@ -116,7 +116,8 @@ def _measure_wav(wav_path: str, max_seconds: float) -> AudioEnergy:
 async def decode_and_measure(path: str, work_dir: str) -> tuple[str, AudioEnergy]:
     """Decode *path* into a 16 kHz mono WAV inside *work_dir*; returns that path and its levels.
 
-    Raises :class:`UnmeasurableAudioError`: a caller must then not use any transcript of the recording.
+    Raises :class:`UnmeasurableAudioError`: a caller must then not use any transcript of the recording. A decode
+    that runs out of time stays a ``TimeoutError``: it says nothing about the recording.
     """
     max_seconds = float(env("AUTOBOT_KB_AUDIO_MAX_SECONDS"))
     wav_path = os.path.join(work_dir, "decoded.wav")
@@ -126,7 +127,7 @@ async def decode_and_measure(path: str, work_dir: str) -> tuple[str, AudioEnergy
             source, wav_path, sample_rate=STT_SAMPLE_RATE, max_duration=max_seconds + 1.0
         )
         return wav_path, await asyncio.to_thread(_measure_wav, wav_path, max_seconds)
+    except (TimeoutError, UnmeasurableAudioError):
+        raise
     except (OSError, ValueError, RuntimeError, EOFError, wave.Error) as exc:
-        if isinstance(exc, UnmeasurableAudioError):
-            raise
         raise UnmeasurableAudioError(f"Could not decode the recording to check it for silence: {exc}") from exc

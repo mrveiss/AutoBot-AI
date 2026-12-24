@@ -60,7 +60,7 @@ def _wait_for_onset(stream, timeout: float | None) -> np.ndarray:
     """
     from voice_processing.hallucination_filter import PEAK_WINDOW_MS, SILENCE_RMS_THRESHOLD, peak_window_rms
 
-    block = int(STT_SAMPLE_RATE * PEAK_WINDOW_MS / 1000)
+    block = max(1, int(STT_SAMPLE_RATE * PEAK_WINDOW_MS / 1000))
     waited = 0
     previous = np.zeros((0, 1), dtype="int16")
     while True:

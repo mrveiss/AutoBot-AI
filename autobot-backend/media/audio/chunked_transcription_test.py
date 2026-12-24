@@ -59,6 +59,13 @@ def test_a_short_tail_joins_the_piece_before_it():
     assert plan_pieces(AudioEnergy(np.full(25, 0.5), _WINDOW, 2.5)) == [(0, 7), (7, 14), (14, 25)]
 
 
+def test_a_search_as_wide_as_a_piece_still_gives_pieces_of_half_the_size(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_KB_AUDIO_CUT_SEARCH_SECONDS", "5")
+    pieces = plan_pieces(AudioEnergy(np.full(100, 0.5), _WINDOW, 10.0))
+    assert min(last - first for first, last in pieces) >= 5
+    assert (pieces[0][0], pieces[-1][1]) == (0, 100)
+
+
 def test_only_audio_below_the_floor_is_left_out():
     assert not holds_speech(np.zeros(300))
     assert holds_speech(np.full(300, 0.02))

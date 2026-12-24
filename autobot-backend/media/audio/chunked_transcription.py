@@ -56,10 +56,13 @@ def _clock(seconds: float) -> str:
 
 
 def plan_pieces(energy: AudioEnergy) -> list[tuple[int, int]]:
-    """``(first, last)`` window indexes of each piece, cut at the quietest window before each boundary."""
+    """``(first, last)`` window indexes of each piece, cut at the quietest window before each boundary.
+
+    The search covers at most half a piece, so a wide setting cannot shrink pieces to single windows.
+    """
     size = max(1, round(float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS")) / energy.window_seconds))
     search = round(float(env("AUTOBOT_KB_AUDIO_CUT_SEARCH_SECONDS")) / energy.window_seconds)
-    search = min(max(1, search), size - 1) if size > 1 else 0
+    search = min(max(1, search), size // 2)
     pieces, first, total = [], 0, len(energy.levels)
     while total - first > size:
         low = first + size - search
