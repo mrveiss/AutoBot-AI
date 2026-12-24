@@ -85,6 +85,14 @@ async def test_the_offline_engine_is_the_only_fallback(interface, failure):
     offline.return_value.speak.assert_called_once_with("hello", 150, 1.0)
 
 
+@pytest.mark.asyncio
+async def test_busy_playback_starts_no_other_engine(interface):
+    client = _client(return_value=b"WAV")
+    with patch(_CLIENT, return_value=client), patch(_PLAY, return_value=None), patch(_OFFLINE) as offline:
+        assert (await interface.speak_with_fallback("hello"))["status"] == "busy"
+    offline.assert_not_called()
+
+
 @pytest.mark.parametrize("preferred", ["pyttsx3", "coqui", "unknown"])
 def test_gtts_is_never_an_automatic_fallback(interface, preferred):
     interface.preferred_tts = preferred
@@ -142,7 +150,6 @@ async def test_an_engine_nobody_chose_google_for_stays_local():
 def test_the_generic_provider_is_external_and_the_sphinx_provider_is_not():
     """Same ruling: Generic has no automatic-fallback exception left."""
     assert GenericProvider.is_external
-    assert not GenericProvider.external_when_local_unavailable
     assert not SphinxProvider.is_external
     assert not SpeechRecognitionEngine().use_google
     assert GenericProvider().engine.use_google and not SphinxProvider().engine.use_google

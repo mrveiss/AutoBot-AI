@@ -12,8 +12,6 @@ import pytest
 
 from voice_processing.models import AudioInput
 from voice_processing.providers import ProviderTranscription, SpeechProviderRegistry, TranscriptSegment
-from voice_processing.providers.cloud.assemblyai_provider import AssemblyAIProvider
-from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
 from voice_processing.registry_recognition import RegistryRecognitionEngine, write_wav
 from voice_processing.system import VoiceProcessingSystem
 from voice_processing.types import SpeechQuality
@@ -87,26 +85,22 @@ def test_a_local_provider_of_another_language_does_not_count():
     assert _status_with(registry) is False
 
 
-@pytest.mark.parametrize("selected, expected", [("deepgram", True), ("assemblyai", False), (None, False)])
-def test_only_the_selected_cloud_provider_counts_and_it_is_not_asked(monkeypatch, selected, expected):
-    monkeypatch.setattr("voice_processing.providers.selection.get_active_asr_provider_id", lambda: selected)
-    cloud = MagicMock(spec=DeepgramProvider, is_external=True)
+@pytest.mark.parametrize("chosen, expected", [(True, True), (False, False)])
+def test_only_a_chosen_external_provider_counts_and_it_is_not_asked(chosen, expected):
+    cloud = MagicMock(is_external=True, only_when_chosen=False)
     registry = SpeechProviderRegistry()
     registry.register("en", cloud)
+    registry.declare_opt_in(cloud, lambda: chosen)
     assert _status_with(registry) is expected
     cloud.is_available.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "selected, fallthrough, expected",
-    [("deepgram", "false", True), ("assemblyai", "false", False), ("assemblyai", "true", True)],
-)
-def test_a_selected_cloud_provider_counts_only_where_the_chain_reaches_it(monkeypatch, selected, fallthrough, expected):
-    """Behind another cloud provider the selected one gets no audio unless external fallthrough is on."""
-    monkeypatch.setenv("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH", fallthrough)
-    monkeypatch.setattr("voice_processing.providers.selection.get_active_asr_provider_id", lambda: selected)
+@pytest.mark.parametrize("only_when_chosen, expected", [(False, True), (True, False)])
+def test_under_the_opt_in_an_unchosen_provider_counts_only_if_the_chain_may_use_it(
+    monkeypatch, only_when_chosen, expected
+):
+    monkeypatch.setenv("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH", "true")
     registry = SpeechProviderRegistry()
-    registry.register("en", MagicMock(spec=DeepgramProvider, is_external=True))
-    registry.register("en", MagicMock(spec=AssemblyAIProvider, is_external=True))
+    registry.register("en", MagicMock(is_external=True, only_when_chosen=only_when_chosen))
     registry.register("en", _local(False))
     assert _status_with(registry) is expected

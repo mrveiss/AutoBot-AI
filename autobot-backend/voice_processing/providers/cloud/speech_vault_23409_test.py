@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -62,8 +62,10 @@ def test_the_google_provider_is_configured_for_a_service_account_object(speech_v
 
 @pytest.mark.asyncio
 async def test_a_rejected_credential_is_a_provider_failure_that_never_quotes_the_value(
-    speech_vault, google_lib, audio, caplog
+    speech_vault, google_lib, audio, caplog, monkeypatch
 ):
+    monkeypatch.setenv("TRANSCRIBER_ASR_PROVIDER", "google")
+    monkeypatch.setattr(gmod, "assert_egress_policy", AsyncMock())
     speech_vault(_NAME, _SA_JSON)
     with (
         patch.object(gmod, "_google_speech"),

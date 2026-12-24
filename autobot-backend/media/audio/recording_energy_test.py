@@ -86,5 +86,7 @@ async def test_a_decode_that_runs_out_of_time_is_not_blamed_on_the_recording(tmp
     await asyncio.to_thread(source.write_bytes, b"RIFF\x00\x00\x00\x00WAVEfmt ")
     with patch("media.audio.recording_energy.get_ffmpeg_service") as service:
         service.return_value.extract_audio = AsyncMock(side_effect=failure)
-        with pytest.raises(expected):
+        with pytest.raises(expected) as caught:
             await decode_and_measure(str(source), str(tmp_path))
+    if expected is UnmeasurableAudioError:  # the message is stored and served: no paths or ffmpeg output
+        assert str(caught.value) == "Could not decode the recording to check it for silence"

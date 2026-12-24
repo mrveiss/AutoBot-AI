@@ -113,6 +113,18 @@ register_env_var(
 )
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_PLAYBACK_WAIT_SECONDS",
+        type=float,
+        default=60.0,
+        description=(
+            "Longest server-side playback waits for audio that is already playing before it reports busy "
+            "(media/audio/playback.py, #23678). Read once at import."
+        ),
+        component="voice",
+    )
+)
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_OFFLINE_SPEECH_WAIT_SECONDS",
         type=float,
         default=60.0,

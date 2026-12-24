@@ -19,8 +19,11 @@ import numpy as np
 
 from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.env_registry import env
+from autobot_shared.logging_manager import get_logger
 from media.audio.decode import sniff_suffix
 from media.audio.ffmpeg_service import ALLOWED_EXTENSIONS, EXTENSION_TO_FORMAT, get_ffmpeg_service
+
+logger = get_logger(__name__)
 
 #: Level blocks read at once; a whole number of windows, so blocking does not move a window boundary.
 _WINDOWS_PER_BLOCK = 100
@@ -130,4 +133,5 @@ async def decode_and_measure(path: str, work_dir: str) -> tuple[str, AudioEnergy
     except (TimeoutError, UnmeasurableAudioError):
         raise
     except (OSError, ValueError, RuntimeError, EOFError, wave.Error) as exc:
-        raise UnmeasurableAudioError(f"Could not decode the recording to check it for silence: {exc}") from exc
+        logger.warning("Could not decode %s to check it for silence: %s", path, exc)
+        raise UnmeasurableAudioError("Could not decode the recording to check it for silence") from exc

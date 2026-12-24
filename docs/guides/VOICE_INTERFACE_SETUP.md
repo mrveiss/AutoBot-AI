@@ -35,11 +35,18 @@ knowledge ingest needs the `ffmpeg` binary.
 
 ## Where audio goes
 
-Audio leaves the AutoBot host only when a cloud provider has been explicitly chosen. A stored cloud key is not a
-choice, and nothing falls back to an external service on its own.
+Audio leaves the AutoBot host only for the selected speech provider. A stored key is not a selection, and by
+default nothing falls back to an external service on its own.
 
-Known gap until #18233 is finished: a cloud provider whose key is stored is still tried before the local engine, even
-when it is not the chosen one. Remove the key to keep audio on the host.
+To select one, an admin uses the provider selector on the transcriber page (`PATCH /api/transcriber/providers`):
+Deepgram, AssemblyAI, Google Cloud or Tilde (Latvian). The choice applies to all speech recognition, is saved in
+the backend settings and survives a restart. `TRANSCRIBER_ASR_PROVIDER` is only the default until a choice is
+saved; it also accepts `generic` (the engine that can use Google's free web recognition). `PATCH` with `{"provider": null}`
+chooses none, which keeps audio on the host; the page has no option for it. A cloud key stored after startup is picked
+up at the next restart.
+
+`AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH` (off by default) is the one exception: when on, external providers nobody
+selected may also receive audio after the local engines could not. Google Cloud is excluded from this.
 
 ## API routes
 

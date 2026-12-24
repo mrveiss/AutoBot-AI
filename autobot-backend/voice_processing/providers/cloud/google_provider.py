@@ -14,10 +14,12 @@ Import guard: if google-cloud-speech is absent, is_configured returns False
 and the class is never registered.  Pattern mirrors diarization_service.py.
 """
 
+import asyncio
 import json
 import logging
 from typing import List, Optional
 
+from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from voice_processing.providers import ProviderFailed, TranscriptSegment, failures_as_provider_failed
@@ -45,8 +47,21 @@ def _service_account_info(key: Optional[str]) -> Optional[dict]:
     return info if isinstance(info, dict) and info.get("type") == "service_account" else None
 
 
+async def _allow_send() -> None:
+    """Raise unless audio may go to Google: the user chose it (a stored credential is not a choice, #18233),
+    and the egress policy allows the SDK's host, checked here because the SDK bypasses the guarded fetch."""
+    from voice_processing.providers.selection import get_active_asr_provider_id
+
+    if await asyncio.to_thread(get_active_asr_provider_id) != "google":
+        raise ProviderFailed("Google Cloud STT is not the chosen provider; no audio was sent")
+    host = getattr(getattr(_google_speech, "SpeechClient", None), "DEFAULT_ENDPOINT", "")
+    await assert_egress_policy(f"https://{host}")
+
+
 class GoogleSpeechProvider(CloudSpeechProvider):
     """Google Cloud Speech-to-Text v2 with speaker diarization."""
+
+    only_when_chosen = True  # #18233: no fallback may reach this SDK
 
     # Google uses a service-account JSON, not a simple API key: the vault holds the JSON text.
     _api_key_env = "GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON"  # pragma: allowlist secret  # nosec B105
@@ -85,6 +100,7 @@ class GoogleSpeechProvider(CloudSpeechProvider):
         with failures_as_provider_failed(self.provider_name):
             import asyncio
 
+            await _allow_send()
             return await asyncio.get_event_loop().run_in_executor(
                 None, self._sync_transcribe, audio_path, language, key
             )

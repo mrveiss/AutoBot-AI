@@ -15,7 +15,7 @@ import asyncio
 import os
 import tempfile
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import aiohttp
 import yaml
@@ -45,8 +45,8 @@ class VoiceInterface:
         self.preferred_stt = self.voice_config.get("preferred_stt", "")
         if self.preferred_stt == "google":
             logger.warning(
-                "voice_interface.preferred_stt: google no longer has an effect: server microphone audio is not "
-                "sent to Google. A cloud provider is used only when it is selected in the speech provider settings."
+                "voice_interface.preferred_stt: google no longer has an effect. Server microphone audio leaves "
+                "this host only for the selected speech provider, or with AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH on."
             )
         self.preferred_tts = self.voice_config.get("preferred_tts", "pyttsx3")
         self.stt_language = self.voice_config.get("stt_language", "en").split("-")[0].lower()
@@ -71,6 +71,9 @@ class VoiceInterface:
     @staticmethod
     def _spoken() -> Dict[str, Any]:
         return {"status": "success", "message": "Text spoken successfully."}
+
+    def _busy(self) -> Dict[str, Any]:
+        return self._error("Server audio playback is busy.", "busy")
 
     # -- speech to text -------------------------------------------------
 
@@ -177,7 +180,7 @@ class VoiceInterface:
             return None
 
     @staticmethod
-    async def _play(audio: bytes) -> bool:
+    async def _play(audio: bytes) -> Optional[bool]:
         from media.audio.playback import play_audio
 
         return await asyncio.to_thread(play_audio, audio)
@@ -202,7 +205,10 @@ class VoiceInterface:
         """
         if audio is None:
             audio = await self._synthesize_with_client(text)
-        if audio and await self._play(audio):
+        played = await self._play(audio) if audio else False
+        if played is None:
+            return self._busy()
+        if played:
             return self._spoken()
         if await self._speak_offline(text):
             return self._spoken()
@@ -215,7 +221,10 @@ class VoiceInterface:
         except Exception as exc:
             logger.warning("%s synthesis failed: %s", engine, exc)
             return self._error(f"{engine} is not available.")
-        if await self._play(audio):
+        played = await self._play(audio)
+        if played is None:
+            return self._busy()
+        if played:
             return self._spoken()
         return self._error("Audio playback is not available on this server.")
 
@@ -243,7 +252,7 @@ class VoiceInterface:
         """Speak with the preferred backend, falling back to the others."""
         for name, speak in self._get_tts_backend_priority():
             result = await speak(text)
-            if result.get("status") == "success":
+            if result.get("status") in ("success", "busy"):  # busy: no other engine over the running audio
                 return {**result, "backend": name}
         return self._error("All TTS backends failed.")
 

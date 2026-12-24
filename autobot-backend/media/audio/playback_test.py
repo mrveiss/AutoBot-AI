@@ -9,6 +9,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
 
+from media.audio import playback
 from media.audio.playback import play_audio
 
 
@@ -32,3 +33,21 @@ def test_a_second_playback_waits_for_the_first_to_finish():
         second = pool.submit(play_audio, b"b")
         assert first.result(5) and second.result(5)
     assert calls == ["play", "finished", "play", "finished"]
+
+
+def test_a_playback_that_cannot_get_the_device_reports_busy_and_plays_nothing(monkeypatch):
+    monkeypatch.setattr(playback, "_PLAYBACK_WAIT_SECONDS", 0.01)
+    device = MagicMock()
+    reader = MagicMock(**{"read.return_value": ([0.0], 16000)})
+    with patch.dict(sys.modules, {"sounddevice": device, "soundfile": reader}), playback._playing:
+        assert play_audio(b"a") is None
+    device.play.assert_not_called()
+
+
+def test_a_failed_playback_frees_the_device():
+    device = MagicMock()
+    device.play.side_effect = RuntimeError("no device")
+    reader = MagicMock(**{"read.return_value": ([0.0], 16000)})
+    with patch.dict(sys.modules, {"sounddevice": device, "soundfile": reader}):
+        assert play_audio(b"a") is False
+    assert not playback._playing.locked()

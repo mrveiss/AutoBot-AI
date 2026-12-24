@@ -546,11 +546,10 @@ register_env_var(
         type=bool,
         default=False,
         description=(
-            "When true, a speech provider that could not run or raised may hand the same audio to a "
-            "NON-selected external provider (another cloud ASR, Tilde, Generic/recognize_google). Default "
-            "false: the first provider that ran ends the chain, a failed selected cloud goes to local "
-            "Whisper, and audio never reaches a second third party "
-            "(voice_processing/providers/__init__.py, #17778)."
+            "When true, speech audio may also go to external providers nobody selected (other cloud ASR, "
+            "Tilde, Generic/recognize_google), tried after the local engines could not run or raised. Google "
+            "Cloud STT is excluded: it runs only when selected. Default false: an external provider gets "
+            "audio only when it is the selected one (voice_processing/providers/__init__.py, #18233)."
         ),
         component="voice",
     )

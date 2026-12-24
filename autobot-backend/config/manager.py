@@ -40,6 +40,7 @@ from config.loader import load_configuration
 from config.model_config import ModelConfigMixin
 from config.service_config import ServiceConfigMixin
 from config.settings import ConfigSettings
+from config.settings_merge import read_saved_settings
 from config.sync_ops import SyncOperationsMixin
 from config.timeout_config import TimeoutConfigMixin
 from config.validation import ValidationMixin
@@ -105,7 +106,9 @@ class ConfigManager(
 
     def _reload_config(self) -> None:
         """Reload configuration from files."""
+        saved = read_saved_settings(self.settings_file)  # before the load: a later write then counts as external
         self._config = load_configuration(self.config_dir, self.base_config_file, self.settings_file)
+        self._remember_saved_state(saved)
         self._sync_cache_timestamp = time.time()
 
 

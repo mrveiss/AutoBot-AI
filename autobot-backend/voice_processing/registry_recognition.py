@@ -52,27 +52,18 @@ class RegistryRecognitionEngine(SpeechRecognitionEngine):
         return True
 
     def can_transcribe_commands(self) -> bool:
-        """Whether a provider of the command language can run: a local one that says so, or the selected cloud one.
+        """Whether a provider of the command language can run: a local one that says so, or an external one.
 
-        Called on the event loop, so no external provider is asked: ``is_available`` reads the vault there. A
-        cloud provider is registered only when it was configured at startup, so the selected one is taken as
-        usable where the chain would reach it: first, or later when external fallthrough is on. The answer
-        covers what is registered: startup registers the providers, and this never does.
+        The registry's chain holds an external provider only while the chain may use it (the chosen one, or
+        under the fallthrough opt-in). It is not asked: ``is_available`` reads the vault, on the event loop
+        here. A cloud provider is registered only when it was configured at startup, so one in the chain is
+        taken as usable. The answer covers what is registered: startup registers, and this never does.
         """
         # Imported here for the same cycle as in _perform_speech_recognition.
-        from voice_processing.providers import _may_fall_through, get_speech_provider_registry
-        from voice_processing.providers.selection import _PROVIDER_MAP, get_active_asr_provider_id
+        from voice_processing.providers import get_speech_provider_registry
 
-        selected = _PROVIDER_MAP.get(get_active_asr_provider_id())
         providers = get_speech_provider_registry().get_all_providers(DEFAULT_COMMAND_LANGUAGE)
-        for index, provider in enumerate(providers):
-            if not provider.is_external:
-                if provider.is_available():
-                    return True
-            elif selected is not None and isinstance(provider, selected):
-                if index == 0 or _may_fall_through(provider, local_unavailable=False):
-                    return True
-        return False
+        return any(provider.is_external or provider.is_available() for provider in providers)
 
     async def _perform_speech_recognition(self, audio_input: AudioInput, language: str = "en") -> Dict[str, Any]:
         """The registry's answer for *language*; raises when no provider can run."""
