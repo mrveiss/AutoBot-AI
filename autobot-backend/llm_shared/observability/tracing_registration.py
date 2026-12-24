@@ -12,6 +12,9 @@ exception type only (a message could carry a key).
 Called at import because workers and CLI processes use ``llm_shared`` without the app lifespan.
 The only blocking step is the DNS lookup in ``is_public_url`` (2 s bound), and it runs only for an
 unlisted destination with ``AUTOBOT_LLM_TRACING_ALLOW_EXTERNAL`` on.
+
+A vaulted key that is not read yet (#23412) leaves nothing to report: the observer is registered
+dormant, and it makes and logs the destination decision when it first holds a key.
 """
 
 from __future__ import annotations
@@ -30,13 +33,17 @@ logger = get_logger(__name__)
 def _register_one(service: str, config_cls, observer_cls, url_attr: str) -> None:
     try:
         cfg = config_cls()
-        if cfg.registrable and destination_allowed(service, getattr(cfg, url_attr), configured=cfg.key_known):
-            register(observer_cls(cfg))
-            if service == "langfuse":
-                logger.warning(
-                    "LLM tracing for langfuse is checked at startup only, not at send time: its client is not "
-                    "verified to accept a guarded HTTP client (#20144)"
-                )
+        if not cfg.registrable:
+            return
+        key_known = cfg.key_known
+        if key_known and not destination_allowed(service, getattr(cfg, url_attr)):
+            return
+        register(observer_cls(cfg) if key_known else observer_cls(cfg, destination_pending=True))
+        if service == "langfuse":
+            logger.warning(
+                "LLM tracing for langfuse is checked at startup only, not at send time: its client is not "
+                "verified to accept a guarded HTTP client (#20144)"
+            )
     except Exception as exc:  # noqa: BLE001 -- optional tracing must never stop the app
         logger.warning("LLM tracing for %s not registered (%s)", service, type(exc).__name__)
 

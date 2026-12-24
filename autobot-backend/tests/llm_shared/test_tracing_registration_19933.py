@@ -37,6 +37,7 @@ def registered(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("AUTOBOT_LLM_TRACING_ALLOW_EXTERNAL", raising=False)
     monkeypatch.delenv("AUTOBOT_LLM_TRACING_ALLOWED_ORIGINS", raising=False)
+    _vault(monkeypatch, "")  # read and empty: a test that wants a key or an unread vault says so
     got: list = []
     mods = {"langsmith": MagicMock(), "langfuse": MagicMock()}
     with patch.object(reg, "register", got.append), patch.dict("sys.modules", mods):
@@ -62,6 +63,23 @@ def test_a_vault_outage_at_import_registers_a_dormant_observer_that_recovers(reg
     assert got[0]._client is None  # no credential while the vault cannot answer
     vault_mod.refresh_hydrated_key("LANGSMITH_API_KEY", KEY)
     assert got[0]._refresh_client()
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_an_unread_vault_defers_the_destination_line_to_the_first_key(registered, monkeypatch, caplog, allowed):
+    import services.provider_key_vault as vault_mod
+
+    reg, got = registered
+    monkeypatch.setattr(vault_mod, "_vault_state", vault_mod.VAULT_NOT_HYDRATED, raising=False)
+    if allowed:
+        monkeypatch.setenv("AUTOBOT_LLM_TRACING_ALLOWED_ORIGINS", "https://api.smith.langchain.com")
+    caplog.set_level(logging.DEBUG)
+    reg.register_tracing_observers()
+    assert len(got) == 1 and "LLM tracing" not in caplog.text
+    _vault(monkeypatch, KEY)
+    assert [got[0]._refresh_client(), got[0]._refresh_client()] == [allowed, allowed]
+    line = "LLM tracing active: langsmith" if allowed else "LLM tracing to langsmith refused"
+    assert caplog.text.count(line) == 1 and KEY not in caplog.text
 
 
 def test_an_allowed_host_registers_the_observer(registered, monkeypatch):

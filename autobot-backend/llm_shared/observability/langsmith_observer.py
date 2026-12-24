@@ -17,7 +17,7 @@ from autobot_shared.logging_manager import get_logger
 
 from .guarded_session import GuardedTracingSession
 from .tracing_config import LangSmithTracingConfig
-from .tracing_policy import trace_ident, trace_messages, trace_text
+from .tracing_policy import destination_allowed, trace_ident, trace_messages, trace_text
 
 logger = get_logger(__name__)
 
@@ -25,7 +25,7 @@ logger = get_logger(__name__)
 class LangSmithObserver:
     """Post a LangSmith run record for every LLM inference call."""
 
-    def __init__(self, config: LangSmithTracingConfig) -> None:
+    def __init__(self, config: LangSmithTracingConfig, *, destination_pending: bool = False) -> None:
         try:
             import langsmith
         except ImportError as exc:
@@ -35,6 +35,8 @@ class LangSmithObserver:
         self._config = config
         self._client = None
         self._client_key: str | None = None
+        self._destination_pending = destination_pending  # registration had no key to decide about
+        self._destination_refused = False
         if config.key_known:  # else the first request reads it: never at import
             self._refresh_client()
         self._project = config.project
@@ -49,12 +51,23 @@ class LangSmithObserver:
             # observer therefore only calls create_run/update_run; a test pins that set of calls.
             # Drop the old client first: if the rebuild raises, the rotated-out key must not stay in use.
             self._client, self._client_key = None, None
-            if key:
+            if key and self._destination_pending:
+                self._decide_destination()
+            if key and not self._destination_refused:
                 self._client = self._langsmith.Client(
                     api_url=self._config.api_url, api_key=key, session=GuardedTracingSession()
                 )
             self._client_key = key
         return self._client is not None
+
+    def _decide_destination(self) -> None:
+        """Make and log the decision registration deferred; a refused or failed one builds no client."""
+        try:
+            self._destination_refused = not destination_allowed("langsmith", self._config.api_url)
+        except Exception as exc:  # noqa: BLE001 -- the registry discards observer errors, so say it here
+            self._destination_refused = True
+            logger.warning("LLM tracing for langsmith disabled (%s)", type(exc).__name__)
+        self._destination_pending = False
 
     async def on_request(self, request, metadata: dict) -> None:
         if not self._refresh_client():
