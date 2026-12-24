@@ -3,7 +3,7 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 /**
- * The recorded actions of the last sync (#23661), and the shape a node sync answers with.
+ * The recorded actions of the last role sync (#23661).
  * Shared so a failed optional step can be shown wherever the sync was started from.
  */
 import { ref } from 'vue'
@@ -11,14 +11,6 @@ import { ref } from 'vue'
 import type { components } from '@/types/generated/api'
 
 export type SyncAction = components['schemas']['PostSyncActionRunResponse']
-
-export interface SyncResponse {
-  success: boolean
-  message: string
-  node_id?: string
-  job_id?: string
-  actions?: SyncAction[]
-}
 
 export const lastSyncActions = ref<SyncAction[]>([])
 

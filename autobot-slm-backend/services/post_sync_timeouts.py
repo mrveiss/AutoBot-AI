@@ -20,6 +20,10 @@ OPTIONAL_POST_SYNC_TIMEOUT_S = env_int("AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S", 90
 # The connection waits longer than the node's own limit, so the step has ended before a restart follows it.
 OPTIONAL_POST_SYNC_SSH_TIMEOUT_S = OPTIONAL_POST_SYNC_TIMEOUT_S + 60
 
+# Seconds a role sync request waits for the work before it answers "running" (#23661). Below the browser's
+# 30 s request limit, so a long sync is followed by its run_id instead of being reported as failed.
+ROLE_SYNC_RESPONSE_WAIT_S = env_int("AUTOBOT_SYNC_ROLE_RESPONSE_WAIT_S", 15)
+
 # Seconds one `sudo -n systemctl restart` may take before it is recorded as failed (#17455).
 # Env-backed because a heavy unit on a slow node legitimately takes longer.
 RESTART_TIMEOUT_S = env_int("AUTOBOT_SYNC_RESTART_TIMEOUT_S", 60)

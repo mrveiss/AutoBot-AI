@@ -50,7 +50,8 @@ logger = logging.getLogger(__name__)
 
 _RESTART = "restart"
 _OPTIONAL = "optional"
-_NON_ABORTING = (_RESTART, _OPTIONAL)
+#: Categories whose failure is recorded and changes nothing else.
+NON_ABORTING = (_RESTART, _OPTIONAL)
 
 
 @dataclass(frozen=True)
@@ -124,7 +125,7 @@ async def execute_plan(
         outcome = await _run_action(action, conn, action_rec)
         if outcome.row is not None:
             result.rows.append(outcome.row)
-        if action.category not in _NON_ABORTING and not outcome.success:
+        if action.category not in NON_ABORTING and not outcome.success:
             result.aborted, result.deferred = True, []
             result.skipped = [a.label for a in pending[index + 1 :]]
             break

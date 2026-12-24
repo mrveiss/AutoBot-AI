@@ -22,6 +22,10 @@ async def _install(tmp_path, monkeypatch, results: list[bool]):
     steps: list[str] = []
     installed = await venv_reconcile.install_pip_deps_for_component("autobot-backend", steps)
     manifests = [call.args[1].rsplit("/", 1)[1] for call in run.await_args_list]
+    if len(manifests) == 2:  # the optional budget, not the required step's
+        from services.post_sync_timeouts import OPTIONAL_POST_SYNC_TIMEOUT_S
+
+        assert run.await_args_list[1].kwargs == {"timeout": OPTIONAL_POST_SYNC_TIMEOUT_S}
     return installed, manifests, [s for s in steps if s.startswith("WARNING: optional media")]
 
 

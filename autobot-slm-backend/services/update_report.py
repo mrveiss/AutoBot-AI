@@ -20,7 +20,7 @@ from typing import Any, Iterable
 from autobot_shared.secret_redaction import redact_content, redact_text
 from services.self_update_log_reader import TASK_LINE, _read_log_text, read_self_update_verdict
 
-_FAILURE_LINE = re.compile(r"^(?:fatal|failed): \[[^\]]+\]: FAILED! => (?P<detail>.*)$", re.MULTILINE)
+_FAILURE_LINE = re.compile(r"^(?:fatal|failed): \[(?P<host>[^\]]+)\]: FAILED! => (?P<detail>.*)$", re.MULTILINE)
 _ERROR_LIMIT = 2000
 #: A step that could not be done but did not fail the update prints its message with this prefix.
 _WARNING_MESSAGE = re.compile(r'"msg": "(WARNING: (?:[^"\\]|\\.)*)"')
@@ -42,9 +42,25 @@ def _error_text(detail: str) -> str:
     return "\n".join(parts) or detail
 
 
+def _was_handled(log_text: str, failure: re.Match[str]) -> bool:
+    """True when the host's next recap counts no failure: a rescue block took this one (#23661)."""
+    host = failure.group("host").split(" -> ")[0]
+    recap = re.compile(rf"^{re.escape(host)}\s+: ok=\d+.*\bfailed=(\d+)", re.MULTILINE).search(log_text, failure.end())
+    return recap is not None and recap.group(1) == "0"
+
+
+def _decoded(message: str) -> str:
+    """A message captured from Ansible's JSON output, without its escapes."""
+    try:
+        return str(json.loads(f'"{message}"'))
+    except ValueError:
+        return message
+
+
 def first_failure(log_text: str) -> dict[str, str] | None:
     """The task that failed first and its error; later failures usually follow from it."""
-    failure = _FAILURE_LINE.search(log_text)
+    failures = _FAILURE_LINE.finditer(log_text)
+    failure = next((found for found in failures if not _was_handled(log_text, found)), None)
     if failure is None:
         return None
     tasks = list(TASK_LINE.finditer(log_text, 0, failure.start()))
@@ -83,6 +99,6 @@ def build_update_report(
         "summary": _safe(verdict.reason or ""),
         "failed_task": failure["task"] if failure else None,
         "error": failure["error"] if failure else None,
-        "warnings": [_safe(found) for found in _WARNING_MESSAGE.findall(source.text or "")[:_WARNING_LIMIT]],
+        "warnings": [_safe(_decoded(found)) for found in _WARNING_MESSAGE.findall(source.text or "")[:_WARNING_LIMIT]],
         "deploy_runs": [_deploy_run(run) for run in deploy_runs],
     }

@@ -30,6 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api._post_sync_plan import _RESTART_LAST_UNITS, ordered_post_sync_plan
+from api._role_sync_runs import FINISHED, RUNNING, live_state, recorded_state, run_or_leave_running
 from api.roles import PostSyncAction, _classify_post_sync
 from autobot_shared.async_compat import fire_and_forget
 from models.database import Node, NodeRole, Role, RoleStatus
@@ -38,8 +39,16 @@ from models.post_sync_schemas import NodePostSyncResponse, NodeRoleSyncResult, P
 from services.auth import get_current_user
 from services.database import db_service, get_db
 from services.deploy_artifacts import NODE_BASE_DIR, OPTIONAL_POST_SYNC
-from services.post_sync_plan_runner import NodeConn, PlanResult, execute_plan, issue_deferred, record_issued
+from services.post_sync_plan_runner import (
+    NON_ABORTING,
+    NodeConn,
+    PlanResult,
+    execute_plan,
+    issue_deferred,
+    record_issued,
+)
 from services.post_sync_recorder import RunContext
+from services.post_sync_timeouts import ROLE_SYNC_RESPONSE_WAIT_S
 from services.service_restart import wait_for_response_flush
 from services.sync_orchestrator import get_sync_orchestrator
 
@@ -159,7 +168,7 @@ def schedule_self_restarts(outcomes: List[NodeSyncOutcome]) -> None:
 
 
 def _failure_message(outcome: NodeSyncOutcome) -> str:
-    failed = [r for r in outcome.plan.rows if r["success"] is False and r["category"] != "restart"]
+    failed = [r for r in outcome.plan.rows if r["success"] is False and r["category"] not in NON_ABORTING]
     return f"post-sync {failed[0]['label']} failed: {failed[0]['error']}" if failed else "post-sync failed"
 
 
@@ -220,13 +229,13 @@ def _node_response(outcome: NodeSyncOutcome, commit: str, run_id: str) -> NodePo
     )
 
 
-async def sync_role_on_nodes(node_roles: list, role_name: str, commit: str, restart: bool):
+async def sync_role_on_nodes(node_roles: list, role_name: str, commit: str, restart: bool, run_id: str | None = None):
     """``POST /roles/{role_name}/sync``'s engine: the same plan path, one run_id for all nodes.
 
     Returns (results, success_count, run_id, actions) -- the response fields the route
     always had, plus the run's recorded rows.
     """
-    run_id = uuid.uuid4().hex
+    run_id = run_id or uuid.uuid4().hex
     host_id = await _slm_host_node_id()
     ordered = sorted(node_roles, key=lambda nr: nr.node_id == host_id)  # the SLM host LAST (stable)
     results, success_count, actions, outcomes = [], 0, [], []
@@ -242,6 +251,30 @@ async def sync_role_on_nodes(node_roles: list, role_name: str, commit: str, rest
     return results, success_count, run_id, actions
 
 
+async def _role_sync_result(node_roles: list, role_name: str, commit: str, restart: bool, run_id: str) -> dict:
+    results, synced, _, actions = await sync_role_on_nodes(node_roles, role_name, commit, restart, run_id)
+    logger.info("Role sync complete: %s - %d/%d successful", role_name, synced, len(node_roles))
+    return {
+        "success": synced > 0,
+        "message": f"Synced {synced}/{len(node_roles)} nodes",
+        "nodes_synced": synced,
+        "results": results,
+        "actions": actions,
+    }
+
+
+async def sync_role_and_answer(node_roles: list, role_name: str, commit: str, restart: bool) -> dict:
+    """The result when the sync ends soon; otherwise ``status: running`` and the run_id to ask for (#23661)."""
+    run_id = uuid.uuid4().hex
+    named = {"role_name": role_name, "commit": commit, "run_id": run_id}
+    work = _role_sync_result(node_roles, role_name, commit, restart, run_id)
+    result = await run_or_leave_running(run_id, work, ROLE_SYNC_RESPONSE_WAIT_S)
+    if result is None:
+        message = f"The sync of {role_name} is still running"
+        return {**named, "status": RUNNING, "success": True, "message": message, "nodes_synced": 0}
+    return {**named, "status": FINISHED, **result}
+
+
 def _role_failure_message(outcome: NodeSyncOutcome) -> str:
     if outcome.plan.aborted:
         return _failure_message(outcome)
@@ -254,11 +287,13 @@ async def get_post_sync_run(
     db: Annotated[AsyncSession, Depends(get_db)],
     _: Annotated[dict, Depends(get_current_user)],
 ) -> PostSyncRunResponse:
-    """The rows a sync run recorded, in execution order; 404 when no row carries *run_id*."""
+    """What a sync run recorded so far, and how it stands; 404 for a run nobody knows."""
     result = await db.execute(
         select(PostSyncActionRun).where(PostSyncActionRun.run_id == run_id).order_by(PostSyncActionRun.id)
     )
     rows = list(result.scalars().all())
-    if not rows:
+    state = live_state(run_id)
+    if state is None and not rows:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown post-sync run: {run_id}")
-    return PostSyncRunResponse(run_id=run_id, actions=rows)
+    state = state or recorded_state(rows, NON_ABORTING)
+    return PostSyncRunResponse(run_id=run_id, actions=rows, **state)

@@ -495,12 +495,18 @@ async def install_pip_deps_for_component(component: str, steps: List[str]) -> bo
 
 async def _install_optional_media(component: str, req_path: str, pip_bin: str, steps: List[str]) -> None:
     """The media libraries beside a manifest (#23661): reported when they fail, never gating the sync."""
+    from services.post_sync_timeouts import OPTIONAL_POST_SYNC_TIMEOUT_S  # the same budget as on a node
+
     media = Path(req_path).with_name("requirements-media.txt")
-    if media.exists() and not await _run_pip_install(component, str(media), pip_bin, steps):
+    if media.exists() and not await _run_pip_install(
+        component, str(media), pip_bin, steps, timeout=OPTIONAL_POST_SYNC_TIMEOUT_S
+    ):
         steps.append("WARNING: optional media libraries were not installed; the next sync retries")
 
 
-async def _run_pip_install(component: str, req_path: str, pip_bin: str, steps: List[str]) -> bool:
+async def _run_pip_install(
+    component: str, req_path: str, pip_bin: str, steps: List[str], *, timeout: float = _PIP_INSTALL_TIMEOUT
+) -> bool:
     # #17332: a dist-info husk left by this tool's own previously-unrecorded
     # marker makes pip abort with `uninstall-no-record-file` the moment it has
     # to upgrade that package -- so the repair has to happen BEFORE the install,
@@ -520,7 +526,7 @@ async def _run_pip_install(component: str, req_path: str, pip_bin: str, steps: L
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_PIP_INSTALL_TIMEOUT)
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         if proc.returncode == 0:
             logger.info("drift resolve: pip install ok for %s", component)
             steps.append("pip: install succeeded")
@@ -531,7 +537,7 @@ async def _run_pip_install(component: str, req_path: str, pip_bin: str, steps: L
         return False
     except asyncio.TimeoutError:
         logger.error("drift resolve: pip install timed out for %s", component)
-        steps.append(f"pip: install timed out after {_PIP_INSTALL_TIMEOUT:g}s")
+        steps.append(f"pip: install timed out after {timeout:g}s")
         return False
     except Exception as exc:
         logger.error("drift resolve: pip install error for %s: %s", component, exc)

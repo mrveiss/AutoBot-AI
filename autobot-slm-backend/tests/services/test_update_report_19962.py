@@ -140,3 +140,30 @@ def test_a_warning_that_did_not_fail_the_update_is_listed(tmp_path):
     report = build_update_report(log, None, [])
     assert report["warnings"] == ["WARNING: optional media libraries were not installed on node"]
     assert report["failed_task"] is None
+
+
+def _run_with_media_fatal(recap: str, later: str = "") -> str:
+    return (
+        "TASK [Backend | Install media libraries (#23661)] ****\n"
+        'fatal: [node]: FAILED! => {"msg": "Timed out after 600 second(s)."}\n'
+        f"{later}PLAY RECAP ****\n{recap}\n"
+    )
+
+
+def test_a_failure_that_a_rescue_handled_is_not_the_failed_task():
+    handled = "node : ok=9 changed=1 unreachable=0 failed=0 skipped=2 rescued=1 ignored=0"
+    assert first_failure(_run_with_media_fatal(handled)) is None
+    other = 'TASK [Real failure] ****\nfatal: [db]: FAILED! => {"msg": "x"}\n'
+    recap = f"db : ok=1 changed=0 unreachable=0 failed=1 skipped=0 rescued=0 ignored=0\n{handled}"
+    assert first_failure(_run_with_media_fatal(recap, other))["task"] == "Real failure"
+
+
+def test_a_failure_is_named_while_its_run_has_no_recap_yet():
+    log = _run_with_media_fatal("").split("PLAY RECAP")[0]
+    assert first_failure(log)["task"] == "Backend | Install media libraries (#23661)"
+
+
+def test_a_warning_is_shown_without_its_json_escapes(tmp_path):
+    log = tmp_path / "update.log"
+    log.write_text('ok: [node] => {\n    "msg": "WARNING: pip said \\"no\\"\\nretry"\n}\n', encoding="utf-8")
+    assert build_update_report(log, None, [])["warnings"] == ['WARNING: pip said "no"\nretry']
