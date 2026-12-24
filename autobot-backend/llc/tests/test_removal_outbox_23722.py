@@ -65,16 +65,27 @@ async def test_any_worker_drains_code_sources():
     with patch.object(sources, "_remove_source", AsyncMock(return_value=None)):
         assert await sources.drain_source_removals(session) == {"removed": 1, "failed": 0, "stuck": 0}
     assert session.deleted == [entry] and session.commits == 1
-    assert "root_id" not in _sql(session.statements[0])
+    assert sources._policy().conditions == ()
 
 
-def test_an_explicit_id_list_skips_the_retry_gap_for_attachments_only():
-    ids = [uuid.uuid4()]
+@pytest.mark.parametrize("ids", [[uuid.uuid4()], []])
+def test_an_explicit_id_list_skips_the_retry_gap_for_attachments_only(ids):
     files_sql = _sql(files_outbox.claim_statement("node-a", ids))
     sources_sql = _sql(removal_outbox.claim_statement(sources._policy(), ids))
     assert "last_attempt_at <=" not in files_sql and "last_attempt_at <=" in sources_sql
-    for sql in (files_sql, sources_sql):
-        assert "stuck_at IS NULL" in sql and "NULLS FIRST" in sql and "FOR UPDATE SKIP LOCKED" in sql
+    # An empty list filters too: it must never widen to every entry.
+    assert f"{files_outbox.Entry.__tablename__}.id IN" in files_sql
+    assert f"{sources.Entry.__tablename__}.id IN" in sources_sql
+
+
+@pytest.mark.parametrize("feature, args", [(files_outbox, ("node-a",)), (sources, ())])
+def test_the_claim_is_locked_ordered_and_limited_by_the_constant_read_at_call_time(feature, args):
+    with patch.object(feature, "MAX_REMOVALS_PER_DRAIN", 7):
+        statement = removal_outbox.claim_statement(feature._policy(*args))
+    sql, table = " ".join(_sql(statement).split()), feature.Entry.__tablename__
+    assert "stuck_at IS NULL" in sql and "last_attempt_at <=" in sql and "FOR UPDATE SKIP LOCKED" in sql
+    assert f"ORDER BY {table}.last_attempt_at ASC NULLS FIRST, {table}.created_at LIMIT" in sql
+    assert 7 in statement.compile(dialect=postgresql.dialect()).params.values()
 
 
 @pytest.mark.asyncio

@@ -30,7 +30,7 @@ class RemovalPolicy:
     """What differs between two outboxes' drains. Build it per call, so constants are read at call time."""
 
     #: The outbox model: ``id``, ``created_at``, ``attempts``, ``last_error``, ``last_attempt_at``, ``stuck_at``.
-    entry: type
+    entry: Any
     max_attempts: int
     retry_seconds: int
     batch_limit: int
