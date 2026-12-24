@@ -106,6 +106,25 @@ def test_the_probe_itself_notices_a_broken_and_a_repaired_file(tmp_path, monkeyp
     assert "settings.json (ValueError)" in poll_when_stale().detail, "a load that raises is reported, not a crash"
 
 
+def test_a_reload_that_fails_outside_the_files_degrades_health(tmp_path, monkeypatch, caplog):
+    """The defaults are built before a file is read, so nothing is recorded for one (e.g. a non-numeric port.llm)."""
+    manager = ConfigManager(config_dir=str(tmp_path))
+    manager.settings_file = tmp_path / "settings.json"
+    monkeypatch.setattr(probe, "get_config_manager", lambda: manager)
+
+    def defaults():
+        raise ValueError("invalid literal for int(): 'eleven'")
+
+    monkeypatch.setattr(loader, "get_default_config", defaults)
+    manager._sync_cache_timestamp = 0.0
+    with caplog.at_level(logging.ERROR, logger=loader.__name__):
+        health = _health()
+    assert loader.config_layer_failures() == {}
+    assert health.status == "degraded" and "config reload failed (ValueError)" in health.detail
+    assert "eleven" not in health.detail, "the health endpoint is public: the message is only logged"
+    assert any("eleven" in r.getMessage() for r in caplog.records if r.name == loader.__name__)
+
+
 def test_the_depth_error_names_the_path_through_existing_keys():
     """The other branch: keys the base already has are merged, not inserted."""
     with pytest.raises(ValueError, match=r"at a\.b\.c$"):

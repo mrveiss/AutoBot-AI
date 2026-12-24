@@ -26,11 +26,15 @@ from config.manager import get_config_manager
 
 @register_health_probe(KnownProbes.CONFIG_LAYERS)
 async def _config_layers_health_probe(request: Request | None = None) -> ComponentHealth:
+    reload_error: ValueError | None = None
     try:
         await asyncio.to_thread(get_config_manager().get, "backend")  # any read reloads a stale config
-    except ValueError:
-        pass  # a settings file that cannot be used; the loader has recorded it for the next line
+    except ValueError as e:
+        reload_error = e  # logged by load_configuration; recorded below only when a settings file caused it
     failures = config_layer_failures()
+    if reload_error is not None and not failures:
+        detail = f"config reload failed ({type(reload_error).__name__}); the backend log names the cause"
+        return ComponentHealth(name=KnownProbes.CONFIG_LAYERS, status="degraded", detail=detail)
     if not failures:
         return ComponentHealth(name=KnownProbes.CONFIG_LAYERS, status="ok")
     named = ", ".join(sorted(f"{Path(path).name} ({error})" for path, error in failures.items()))
