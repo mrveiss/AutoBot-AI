@@ -61,6 +61,14 @@ def test_sync_factory_returns_none_not_a_mock():
     assert get_redis_client(database="main") is None
 
 
+async def test_legacy_async_form_is_awaitable():
+    """``await get_redis_client(async_client=True)`` yields None, as the genuine contract allows (#22324)."""
+    from autobot_shared.redis_client import get_redis_client
+
+    assert await get_redis_client(async_client=True, database="main") is None
+    assert await get_redis_client(True) is None
+
+
 def test_unrelated_attributes_are_the_genuine_ones():
     """Only the two factories are replaced; everything else delegates.
 
