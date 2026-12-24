@@ -91,8 +91,12 @@ def test_every_exported_name_resolves_to_the_shared_modules_object() -> None:
 _SERVICE_FALLBACKS = """
 from config.service_config import _fallback_host, _fallback_port
 from constants.network_constants import NetworkConstants
-assert _fallback_host("redis") == NetworkConstants.REDIS_VM_IP
-assert _fallback_port("browser_service") == NetworkConstants.BROWSER_SERVICE_PORT
+from config.service_config import _HOST_SERVICE_ATTRS, _PORT_SERVICE_ATTRS
+assert len(_HOST_SERVICE_ATTRS) == 8 and len(_PORT_SERVICE_ATTRS) == 9
+for service, attr in _HOST_SERVICE_ATTRS.items():
+    assert _fallback_host(service) == getattr(NetworkConstants, attr), service
+for service, attr in _PORT_SERVICE_ATTRS.items():
+    assert _fallback_port(service) == getattr(NetworkConstants, attr), service
 assert (_fallback_host("openai"), _fallback_port("openai")) == ("api.openai.com", 443)
 assert (_fallback_host("unknown"), _fallback_port("unknown")) == ("localhost", 8000)
 """
@@ -100,3 +104,34 @@ assert (_fallback_host("unknown"), _fallback_port("unknown")) == ("localhost", 8
 
 def test_the_service_fallback_maps_still_answer() -> None:
     _probe("config.manager", _SERVICE_FALLBACKS)
+
+
+# The real redis_client, whose import makes the first logger, which asks for ``config_manager``.
+_FIRST_BUILD = """
+import sys, threading
+sys.path[:0] = [{root!r} + "/autobot-backend", {root!r}]
+import config
+from config.manager import ConfigManager, get_config_manager
+assert "autobot_shared.redis_client" not in sys.modules, "loaded too early to show the re-entry"
+real_init, seen, elsewhere = ConfigManager.__init__, [], []
+def init(self, *args, **kwargs):
+    seen.append(type(config.config_manager).__name__)
+    other = threading.Thread(target=lambda: elsewhere.append(type(config.config_manager).__name__), daemon=True)
+    other.start()
+    others.append(other)
+    real_init(self, *args, **kwargs)
+others = []
+ConfigManager.__init__ = init
+manager = get_config_manager()
+others[0].join(60)
+assert isinstance(manager, ConfigManager) and manager is config.config_manager
+print("FIRST_BUILD", seen, elsewhere)
+"""
+
+
+def test_the_first_direct_build_does_not_wait_for_itself() -> None:
+    """The building thread gets the stub; another thread gets the real manager, never the stub."""
+    source = _FIRST_BUILD.format(root=str(_ROOT))
+    done = subprocess.run([sys.executable, "-c", source], capture_output=True, text=True, timeout=180, cwd=_ROOT)
+    assert done.returncode == 0, done.stderr[-1500:]
+    assert "FIRST_BUILD ['_ConfigStub'] ['ConfigManager']" in done.stdout, done.stdout + done.stderr[-500:]

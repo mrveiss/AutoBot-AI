@@ -84,12 +84,9 @@ __all__ = [
 
 def __getattr__(name: str):
     """Forward *name*, private names included, to the canonical module on every access (#23610)."""
-    if not name.startswith("__"):
-        try:
-            return getattr(_mod, name)
-        except AttributeError:
-            pass
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    if name.startswith("__"):
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return getattr(_mod, name)  # an unknown name, or an error while resolving one, is reported by the module itself
 
 
 def __dir__():

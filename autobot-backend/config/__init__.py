@@ -32,7 +32,9 @@ Note: Uses lazy imports via __getattr__ to avoid circular import with NetworkCon
 """
 
 import logging
-from typing import TYPE_CHECKING
+import threading
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Iterator
 
 # Private name on purpose (#21570): a public ``config`` here was the SSOT proxy, which has no
 # manager methods, and callers took it for ``config_manager``. Import the SSOT settings from
@@ -56,6 +58,25 @@ _lazy_cache: dict = {}
 # During ConfigManager init, load_configuration() can trigger imports that
 # re-enter __getattr__ looking for "config_manager" before it's cached.
 _manager_initializing = False
+# #23610: the same for a direct ``get_config_manager()``, per thread. Its first load can import the Redis
+# client, whose logger asks for ``config_manager``; building that again on this thread would wait forever for
+# the singleton lock it holds. Other threads still wait for the real manager.
+_building = threading.local()
+
+
+@contextmanager
+def building_manager() -> Iterator[None]:
+    """Give this thread ``_ConfigStub`` for ``config_manager`` while it builds the manager."""
+    before = _is_building()
+    _building.active = True
+    try:
+        yield
+    finally:
+        _building.active = before
+
+
+def _is_building() -> bool:
+    return getattr(_building, "active", False)
 
 
 class _ConfigStub:
@@ -157,7 +178,7 @@ def _get_cached_config_manager():
     """
     if "config_manager" in _lazy_cache:
         return _lazy_cache["config_manager"]
-    if _manager_initializing:
+    if _manager_initializing or _is_building():
         return _ConfigStub()
     _lazy_import_manager()
     return _lazy_cache["config_manager"]

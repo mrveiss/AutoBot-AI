@@ -136,9 +136,8 @@ class RegistryRedis:
             try:
                 from autobot_shared.redis_client import get_redis_client
             except ImportError as e:
-                # Transient, NOT a Redis outage: autobot_shared.redis_client
-                # imports network_constants, whose module-level constants resolve
-                # through this registry while network_constants is still
+                # Transient, NOT a Redis outage: this registry was reached while
+                # autobot_shared.redis_client or a module it imports is still
                 # mid-import. Returning None lets the caller fall back to
                 # env/registry_defaults; arming the retry guard here would
                 # wrongly suppress Redis-backed config on a healthy system.
