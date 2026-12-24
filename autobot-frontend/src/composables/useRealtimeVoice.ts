@@ -231,7 +231,10 @@ async function _dispatchToolCall(call: OaiToolCall): Promise<void> {
     _answerToolCall(call, result)
     logger.debug('Tool call %s dispatched and result sent', call.call_id)
   } catch (e) {
-    if (ctrl.signal.aborted) return
+    if (ctrl.signal.aborted) {
+      logger.debug('Tool call %s ended with its call:', call.call_id, e)
+      return
+    }
     logger.error('Tool call dispatch error:', e)
     _answerToolCall(call, { error: 'The tool call could not be made' })
   } finally {
