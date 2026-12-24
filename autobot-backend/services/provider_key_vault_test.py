@@ -25,12 +25,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from services import provider_key_vault as vault
 from services.envelope_secrets_service import EnvelopeSecretsService
 from services.provider_key_vault import VAULT_RESOLVED_CREDENTIAL_NAMES, mirror_provider_key_best_effort
 from testkit.fake_async_session import FakeAsyncSession
 
-_SECRET = "sk-not-a-real-key-0123456789"  # pragma: allowlist secret
+_SECRET = openai_api_key(body="not-a-real-key-0123456789")
 
 
 def test_the_registry_is_not_empty() -> None:
