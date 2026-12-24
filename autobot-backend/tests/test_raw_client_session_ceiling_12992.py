@@ -297,7 +297,10 @@ def test_the_walk_is_the_backend_tree_and_nothing_else():
     construction into this count. That needs a decision here, not a silent exemption.
     """
     assert BACKEND_ROOT.name == "autobot-backend"
-    copies = [path for path in walk_backend_sources() if "autobot_shared" in _directory_parts(path)]
+    walked = walk_backend_sources()
+    outside = [path for path in walked if not path.is_relative_to(BACKEND_ROOT)]
+    assert not outside, f"the walk left autobot-backend/, which the inventory guard already counts: {outside[:5]}"
+    copies = [path for path in walked if "autobot_shared" in _directory_parts(path)]
     assert not copies, f"autobot_shared/ is out of this guard's scope but the walk reached a copy: {copies[:5]}"
     sibling = BACKEND_ROOT.parent / "repo_tests" / "raw_aiohttp_session_inventory_12979_test.py"
     assert 'SIBLING_TREE = "autobot-backend/"' in sibling.read_text(encoding="utf-8"), (
