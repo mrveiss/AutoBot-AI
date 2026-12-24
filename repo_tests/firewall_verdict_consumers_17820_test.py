@@ -5,9 +5,15 @@
 """Every reader of a firewall verdict's ``.blocked`` reads ``.escalated`` in the same condition (#17820).
 
 It also turns the verdict into a value through ``apply_verdict``, so that no caller keeps the original after
-QUARANTINE (#23706): it never reads ``.content`` itself, it passes each verdict to ``apply_verdict`` (or
-withholds everything but PASS), and that call is neither discarded nor run for only some types of result.
-It does not follow where the applied value goes afterwards.
+QUARANTINE (#23706). A scope holding a verdict is failed when it reads ``.content`` itself; when it neither
+passes the verdict to ``apply_verdict`` nor returns or raises in an ``if`` whose test is, or ``or``-includes,
+``.action != ...PASS``; when the applied value is discarded or bound to names no later line reads; or when the call
+sits in either arm of an ``isinstance`` test, or after an ``isinstance`` ``if`` whose body returns.
+
+It does not see: an original returned although the applied value is also used (``log(apply_verdict(v, t))``
+then ``return t``); what the second argument is; a call made conditional by anything but ``isinstance``
+(a flag, ``type(t) is str``, ``match``, a predicate helper); an early ``continue`` or ``break``; or a
+``!= PASS`` body that itself returns the original.
 
 An escalated verdict has ``blocked=False``, so a caller testing ``blocked`` alone carries on with content
 the firewall withheld. Scanned: tracked Python under ``autobot-backend``, ``autobot-slm-backend`` and
@@ -181,33 +187,60 @@ def _applications(nodes: list[ast.AST], verdict: str) -> list[ast.Call]:
     return [c for c in calls if c.args and _dotted(c.args[0]) == verdict]
 
 
+def _or_terms(test: ast.expr) -> list[ast.expr]:
+    """*test* and, through ``or`` only, its parts: each alone is enough to enter the branch."""
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or):
+        return [term for value in test.values for term in _or_terms(value)]
+    return [test]
+
+
 def _withholds_unpassed(nodes: list[ast.AST], verdict: str) -> bool:
-    """Whether *verdict* is gated on ``.action != ...PASS``, which keeps nothing but a passed original."""
+    """Whether an ``if`` on ``verdict.action != ...PASS`` returns or raises, keeping only a passed original."""
     return any(
-        isinstance(n, ast.Compare)
-        and _dotted(n.left) == f"{verdict}.action"
-        and isinstance(n.ops[0], ast.NotEq)
-        and _dotted(n.comparators[0]).endswith(".PASS")
-        for n in nodes
+        isinstance(term, ast.Compare)
+        and _dotted(term.left) == f"{verdict}.action"
+        and isinstance(term.ops[0], ast.NotEq)
+        and _dotted(term.comparators[0]).endswith(".PASS")
+        for node in nodes
+        if isinstance(node, ast.If) and isinstance(node.body[-1], (ast.Return, ast.Raise))
+        for term in _or_terms(node.test)
     )
 
 
 def _type_gated(nodes: list[ast.AST]) -> set[int]:
-    """Nodes that run only under an ``isinstance`` test: a structured result would skip them."""
+    """Nodes a structured result may never reach: in an ``isinstance`` arm, or past an early return on one."""
     gated: set[int] = set()
     for node in (n for n in nodes if isinstance(n, (ast.If, ast.IfExp))):
-        if any(_call_name(n) == "isinstance" for n in ast.walk(node.test)):
-            branches = node.body if isinstance(node.body, list) else [node.body]
-            gated |= {id(n) for branch in branches for n in ast.walk(branch)}
+        if not any(_call_name(n) == "isinstance" for n in ast.walk(node.test)):
+            continue
+        is_statement = isinstance(node, ast.If)
+        arms = [*node.body, *node.orelse] if is_statement else [node.body, node.orelse]
+        gated |= {id(n) for arm in arms for n in ast.walk(arm)}
+        if is_statement and any(isinstance(n, ast.Return) for arm in node.body for n in ast.walk(arm)):
+            gated |= {id(n) for n in nodes if getattr(n, "lineno", 0) > node.end_lineno}
     return gated
+
+
+def _unread(nodes: list[ast.AST]) -> set[int]:
+    """Nodes whose value goes nowhere: a bare statement, or bound only to names no later line reads."""
+    lost = {id(n.value) for n in nodes if isinstance(n, ast.Expr)}
+    loads = [n for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)]
+    for node in (n for n in nodes if isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and n.value):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if not all(isinstance(t, (ast.Name, ast.Tuple)) for t in targets):
+            continue  # an attribute or item is read elsewhere
+        bound = {n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name)}
+        own = {id(n) for n in ast.walk(node.value)}
+        if not any(n.id in bound and id(n) not in own and n.lineno >= node.lineno for n in loads):
+            lost |= own
+    return lost
 
 
 def scan_application(source: str, producers: set[str]) -> set[tuple[str, int, str]]:
     """``(scope, line, why)`` for each way a scope can let the original through after QUARANTINE (#23706)."""
     found: set[tuple[str, int, str]] = set()
     for scope, nodes, verdicts, is_call in _scopes(parse_cache.parse(source), producers):
-        discarded = {id(n.value) for n in nodes if isinstance(n, ast.Expr)}
-        gated = _type_gated(nodes)
+        lost, gated = _unread(nodes), _type_gated(nodes)
         for node in nodes:
             if isinstance(node, ast.Attribute) and node.attr == "content":
                 if _dotted(node.value) in verdicts or is_call(node.value):
@@ -216,7 +249,7 @@ def scan_application(source: str, producers: set[str]) -> set[tuple[str, int, st
             calls = _applications(nodes, name)
             if not calls and not _withholds_unpassed(nodes, name):
                 found.add((scope, 0, f"never applies {name}"))
-            found |= {(scope, c.lineno, "discards the applied value") for c in calls if id(c) in discarded}
+            found |= {(scope, c.lineno, "discards the applied value") for c in calls if id(c) in lost}
             found |= {(scope, c.lineno, "applies only for some types") for c in calls if id(c) in gated}
     return found
 
@@ -326,6 +359,19 @@ _GUARDED = f"{_CALL}    if v.blocked or v.escalated:\n        return ''\n"
         ("    if isinstance(t, str):\n        t = apply_verdict(v, t)\n    return t\n", "applies only for some types"),
         ("    return apply_verdict(v, t) if isinstance(t, str) else t\n", "applies only for some types"),
         ("    if v.action == FirewallAction.PASS:\n        return t\n    return t\n", "never applies v"),
+        ("    t2 = apply_verdict(v, t)\n    return t\n", "discards the applied value"),
+        ("    t = apply_verdict(v, t)\n    return other\n", "discards the applied value"),
+        (
+            "    if not isinstance(t, str):\n        return t\n    return apply_verdict(v, t)\n",
+            "applies only for some types",
+        ),
+        ("    return t if not isinstance(t, str) else apply_verdict(v, t)\n", "applies only for some types"),
+        (
+            "    if not isinstance(t, str):\n        pass\n    else:\n        t = apply_verdict(v, t)\n    return t\n",
+            "applies only for some types",
+        ),
+        ("    if v.action != FirewallAction.PASS:\n        logger.warning('x')\n    return t\n", "never applies v"),
+        ("    if v.action != FirewallAction.PASS and t:\n        return ''\n    return t\n", "never applies v"),
     ],
 )
 def test_a_caller_that_can_keep_the_original_fails(body: str, reason: str) -> None:
@@ -338,6 +384,10 @@ def test_a_caller_that_can_keep_the_original_fails(body: str, reason: str) -> No
         "    t = apply_verdict(v, t)\n    return t\n",
         "    return apply_verdict(v, t)\n",
         "    if v.action != FirewallAction.PASS:\n        return ''\n    return t\n",
+        "    if t is None or v.action != FirewallAction.PASS:\n        log(t)\n        return ''\n    return t\n",
+        "    if v.action != FirewallAction.PASS:\n        raise ValueError\n    return t\n",
+        "    if isinstance(t, str):\n        log(t)\n    return apply_verdict(v, t)\n",
+        "    safe = apply_verdict(v, t)\n    log(len(safe))\n    return safe\n",
     ],
 )
 def test_a_caller_that_applies_the_verdict_passes(body: str) -> None:

@@ -363,7 +363,8 @@ class AsyncChatWorkflow:
 
         # budget_grounded_context returns (context_str, effective_kb_results).
         # _budget_kb_context only needs the string; discard the list (#10837).
-        context, _ = await budget_grounded_context(kb_results, model_name=None)
+        # Copies: a quarantine scrubs the dicts it is given, and a retry rebuilds from these (#23706).
+        context, _ = await budget_grounded_context([dict(r) for r in kb_results], model_name=None)
         return context
 
     @with_retry(_LLM_CALL_RETRY_POLICY)
