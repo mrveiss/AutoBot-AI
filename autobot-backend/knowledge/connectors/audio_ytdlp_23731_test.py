@@ -66,6 +66,7 @@ async def test_the_loop_stays_free_while_yt_dlp_downloads(tmp_path, yt_dlp):
 
     assert os.path.basename(path) == "clip.webm"
     assert yt_dlp.options["socket_timeout"] > 0 and "postprocessors" not in yt_dlp.options
+    assert yt_dlp.options["noplaylist"] is True
 
 
 @pytest.mark.asyncio

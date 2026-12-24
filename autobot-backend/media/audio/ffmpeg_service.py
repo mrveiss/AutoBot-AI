@@ -72,8 +72,16 @@ def _size_of(path: str) -> int:
         return 0
 
 
+def _remove_output(path: str) -> None:
+    """Remove a decoded file nobody will read; one that is already gone is fine."""
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("Could not remove %s: %s", path, exc)
+
+
 async def _watch_progress(work: asyncio.Future, output_path: str | None) -> None:
-    """Return when *work* ends; raise when the output stops changing or the disk reserve is reached."""
+    """Return when *work* ends; raise when the output stops changing, the disk reserve is reached, or it is too long."""
     loop = asyncio.get_running_loop()
     size, moved_at = _size_of(output_path) if output_path else 0, loop.time()
     while True:
@@ -83,6 +91,8 @@ async def _watch_progress(work: asyncio.Future, output_path: str | None) -> None
         if output_path:
             require_disk_reserve(os.path.dirname(output_path) or ".")
             latest = _size_of(output_path)
+            if latest > _WAV_MAX_BYTES:
+                raise AudioTooLongError()
             if latest != size:
                 size, moved_at = latest, loop.time()
         if loop.time() - moved_at >= FFMPEG_STALL_SECONDS:
@@ -121,6 +131,64 @@ class FFmpegService:
             ffmpeg_path: Path to ffmpeg binary (default: "ffmpeg" from PATH)
         """
         self.ffmpeg_path = ffmpeg_path
+
+    def _extract_command(
+        self, input_path: str, output_path: str, sample_rate: int, channels: int, max_duration: float | None
+    ) -> list[str]:
+        """The hardened ffmpeg command that decodes *input_path* to PCM WAV (#9214)."""
+        # Get format for demuxer pinning
+        input_format = EXTENSION_TO_FORMAT.get(Path(input_path).suffix.lower())
+
+        # Build FFmpeg command with security hardening
+        cmd = [
+            self.ffmpeg_path,
+            # stderr is kept in memory until ffmpeg ends, so it holds errors only: hours of statistics add up.
+            "-nostats",
+            "-loglevel",
+            "error",
+            # Security: Protocol whitelist (blocks HLS/HTTP/etc.)
+            "-protocol_whitelist",
+            "file",
+            # #14550: `-allowed_extensions` is NOT a generic/global ffmpeg option —
+            # it is a private AVOption of the dash and hls DEMUXERS only (`ffmpeg -h
+            # protocol=file` lists no such option; `ffmpeg -h full | grep
+            # allowed_extensions` shows it scoped to "dash"/"hls"). Passing it here,
+            # ahead of `-i` with no demuxer context that defines it, made ffmpeg
+            # reject the whole command with "Option allowed_extensions not found" —
+            # extract_audio() has been completely non-functional for every real
+            # audio file, on every ffmpeg version, the entire time. This was
+            # invisible because the one test that ever invoked real ffmpeg
+            # (test_real_audio_extraction) was itself silently skipping in CI for
+            # want of the ffmpeg binary (#14550) — a skip masking a failure masking
+            # another failure. The actual extension enforcement already happens
+            # in extract_audio, at the application level, before ffmpeg is ever invoked
+            # (`if input_ext not in ALLOWED_EXTENSIONS: raise ValueError(...)`,
+            # Issue #9214) — that check is sufficient on its own; this flag was
+            # attempted defense-in-depth that ffmpeg has no mechanism to honour for
+            # a plain file input.
+        ]
+
+        # Security: Pin demuxer with -f flag if known
+        if input_format:
+            cmd.extend(["-f", input_format])
+
+        cmd.extend(
+            [
+                "-i",
+                input_path,
+                "-vn",  # No video
+                "-acodec",
+                "pcm_s16le",  # PCM 16-bit little-endian
+                "-ar",
+                str(sample_rate),  # Sample rate
+                "-ac",
+                str(channels),  # Mono/stereo
+                *(["-t", f"{max_duration:g}"] if max_duration else []),
+                "-y",  # Overwrite output
+                output_path,
+            ]
+        )
+        return cmd
 
     async def extract_audio(
         self,
@@ -177,55 +245,7 @@ class FFmpegService:
             temp_fd, output_path = tempfile.mkstemp(suffix=".wav", prefix="audio_")
             os.close(temp_fd)
 
-        # Get format for demuxer pinning
-        input_format = EXTENSION_TO_FORMAT.get(input_ext)
-
-        # Build FFmpeg command with security hardening
-        cmd = [
-            self.ffmpeg_path,
-            # Security: Protocol whitelist (blocks HLS/HTTP/etc.)
-            "-protocol_whitelist",
-            "file",
-            # #14550: `-allowed_extensions` is NOT a generic/global ffmpeg option —
-            # it is a private AVOption of the dash and hls DEMUXERS only (`ffmpeg -h
-            # protocol=file` lists no such option; `ffmpeg -h full | grep
-            # allowed_extensions` shows it scoped to "dash"/"hls"). Passing it here,
-            # ahead of `-i` with no demuxer context that defines it, made ffmpeg
-            # reject the whole command with "Option allowed_extensions not found" —
-            # extract_audio() has been completely non-functional for every real
-            # audio file, on every ffmpeg version, the entire time. This was
-            # invisible because the one test that ever invoked real ffmpeg
-            # (test_real_audio_extraction) was itself silently skipping in CI for
-            # want of the ffmpeg binary (#14550) — a skip masking a failure masking
-            # another failure. The actual extension enforcement already happens
-            # above, at the application level, before ffmpeg is ever invoked
-            # (`if input_ext not in ALLOWED_EXTENSIONS: raise ValueError(...)`,
-            # Issue #9214) — that check is sufficient on its own; this flag was
-            # attempted defense-in-depth that ffmpeg has no mechanism to honour for
-            # a plain file input.
-        ]
-
-        # Security: Pin demuxer with -f flag if known
-        if input_format:
-            cmd.extend(["-f", input_format])
-
-        cmd.extend(
-            [
-                "-i",
-                input_path,
-                "-vn",  # No video
-                "-acodec",
-                "pcm_s16le",  # PCM 16-bit little-endian
-                "-ar",
-                str(sample_rate),  # Sample rate
-                "-ac",
-                str(channels),  # Mono/stereo
-                *(["-t", f"{max_duration:g}"] if max_duration else []),
-                "-y",  # Overwrite output
-                output_path,
-            ]
-        )
-
+        cmd = self._extract_command(input_path, output_path, sample_rate, channels, max_duration)
         logger.info("Extracting audio: %s → %s", input_path, output_path)
         logger.debug("FFmpeg command: %s", " ".join(cmd))
 
@@ -248,16 +268,15 @@ class FFmpegService:
             logger.info("Audio extracted successfully to %s", output_path)
             return output_path
 
+        except asyncio.CancelledError:
+            _remove_output(output_path)  # what is decoded so far can be gigabytes
+            raise
         except FileNotFoundError:
+            _remove_output(output_path)
             raise RuntimeError(f"FFmpeg not found at {self.ffmpeg_path}. Please install FFmpeg: apt-get install ffmpeg")
         except Exception as exc:
             logger.error("Audio extraction error: %s", exc)
-            # Clean up output file on error
-            if os.path.exists(output_path):
-                try:
-                    os.unlink(output_path)
-                except OSError:
-                    pass
+            _remove_output(output_path)
             raise
 
     async def has_video_stream(self, file_path: str) -> bool | None:

@@ -36,7 +36,7 @@ from autobot_shared.audio_params import STT_CHANNELS, STT_SAMPLE_RATE, AudioForm
 from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
-from media.audio.disk_reserve import MediaLimitError, require_disk_reserve
+from media.audio.disk_reserve import DecodingStalledError, MediaLimitError, require_disk_reserve
 from media.audio.ffmpeg_service import get_ffmpeg_service
 
 logger = get_logger(__name__)
@@ -59,6 +59,10 @@ _MAGIC = (
 
 #: RIFF form type at offset 8 -> suffix.
 _RIFF_FORMS = {b"WAVE": ".wav", b"AVI ": ".avi"}
+
+#: The lowest rate the speech codecs in use go down to (Opus, 6 kbit/s): a container is only taken for a short clip
+#: when it would be one even at this rate. Decoding a clip once too often is cheap; missing a long one is not.
+_LOWEST_CODEC_BITS_PER_SECOND = 6000
 
 _INT_DTYPES = {1: (np.uint8, 128.0, 128.0), 2: (np.int16, 0.0, 32768.0), 4: (np.int32, 0.0, 2147483648.0)}
 
@@ -98,10 +102,10 @@ def _pcm_wav_seconds(data: bytes) -> float | None:
 
 
 def may_exceed_clip_limit(data: bytes) -> bool:
-    """False when *data* is taken to be a short clip: by its WAV header, else by its size at the assumed bit rate."""
+    """False when *data* is taken to be a short clip: by its WAV header, else by its size at the lowest bit rate."""
     seconds = _pcm_wav_seconds(data)
     if seconds is None:
-        seconds = len(data) * 8 / env("AUTOBOT_WHISPER_CONTAINER_MIN_BITS_PER_SECOND")
+        seconds = len(data) * 8 / _LOWEST_CODEC_BITS_PER_SECOND
     return seconds > float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS"))
 
 
@@ -110,7 +114,8 @@ async def decoded_audio(data: bytes, target_rate: int = STT_SAMPLE_RATE) -> Asyn
     """*data* (any supported container) as samples for a short clip, else as the path of a WAV on disk.
 
     Short means at most ``AUTOBOT_AUDIO_DECODE_MAX_SECONDS``. The WAV (mono 16-bit at *target_rate*) is removed
-    on exit. Raises :class:`UndecodableAudioError`, or ``MediaLimitError`` for a full disk or too long a recording.
+    on exit. Raises :class:`UndecodableAudioError`, or ``MediaLimitError`` for a full disk, too long a
+    recording or a decoder that stalls.
     """
     limit = float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS"))
     stated = _pcm_wav_seconds(data)
@@ -149,7 +154,10 @@ async def _decode_to_wav(data: bytes, work_dir: str, target_rate: int) -> str:
             raise RuntimeError("ffmpeg wrote no audio")
     except MediaLimitError:
         raise
-    except (RuntimeError, OSError, ValueError, asyncio.TimeoutError) as exc:
+    except asyncio.TimeoutError as exc:
+        logger.warning("Audio transcode stalled (%s): %s", suffix, exc)
+        raise DecodingStalledError() from None
+    except (RuntimeError, OSError, ValueError) as exc:
         logger.warning("Audio transcode failed (%s): %s", suffix, exc, exc_info=True)
         raise UndecodableAudioError(UNDECODABLE_MESSAGE) from None
     return wav_path

@@ -84,18 +84,27 @@ def _word_segments(result: WhisperTranscription, language: str) -> List[Transcri
     ]
 
 
-def _on_clock(segment: TranscriptSegment, start: float, end: float) -> TranscriptSegment:
-    """A piece's segment on the recording's clock; an untimed one takes the piece's bounds."""
-    timed = segment.end_time > segment.start_time
-    words = None
-    if segment.words:
-        words = [{**w, "start": w["start"] + start, "end": w["end"] + start} for w in segment.words]
-    return dataclasses.replace(
-        segment,
-        start_time=start + segment.start_time if timed else start,
-        end_time=start + segment.end_time if timed else end,
-        words=words,
-    )
+def _on_clock(segments: List[TranscriptSegment], start: float, end: float) -> List[TranscriptSegment]:
+    """A piece's segments on the recording's clock.
+
+    Whisper often leaves out the end of what is still being said when the audio stops: such a last segment
+    keeps its start and ends with the piece.
+    """
+    moved = []
+    for segment in segments:
+        words = None
+        if segment.words:
+            words = [{**w, "start": w["start"] + start, "end": w["end"] + start} for w in segment.words]
+        open_ended = segment is segments[-1] and segment.end_time <= segment.start_time
+        moved.append(
+            dataclasses.replace(
+                segment,
+                start_time=start + segment.start_time,
+                end_time=end if open_ended else start + segment.end_time,
+                words=words,
+            )
+        )
+    return moved
 
 
 class WhisperProvider(SpeechProvider):
@@ -150,7 +159,7 @@ class WhisperProvider(SpeechProvider):
         for start, end in spans:
             with turn_slice(audio_path, start, end) as (path, rms):
                 if rms >= SILENCE_RMS_THRESHOLD:
-                    segments.extend(_on_clock(s, start, end) for s in self._segments_of(pipe, path, language))
+                    segments.extend(_on_clock(self._segments_of(pipe, path, language), start, end))
         return segments
 
     def _run(self, pipe: object, audio_path: str, language: str) -> tuple[WhisperTranscription, bool]:

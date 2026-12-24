@@ -172,6 +172,7 @@ def _run_yt_dlp(url: str, dest_dir: str, stop: threading.Event) -> str:
         "quiet": True,
         "no_warnings": True,
         "fixup": "never",
+        "noplaylist": True,  # a link to one video in a playlist means that video
         "socket_timeout": _download_stall_seconds(),
         "progress_hooks": [check],
         "match_filter": _refuse_live_stream,

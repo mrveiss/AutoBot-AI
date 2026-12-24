@@ -16,6 +16,7 @@ import pytest
 import media.audio.decode as decode
 import media.audio.ffmpeg_service as ffmpeg_service
 import media.audio.pipeline as audio_pipeline
+from media.audio.disk_reserve import DecodingStalledError
 
 WEBM_BYTES = b"\x1a\x45\xdf\xa3" + b"\x00" * 32
 
@@ -109,9 +110,9 @@ async def test_a_hung_ffmpeg_is_killed_reaped_and_reported_sanitized(monkeypatch
     monkeypatch.setattr(ffmpeg_service, "FFMPEG_STALL_SECONDS", 0.05)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=proc.mock))
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
-    with pytest.raises(ValueError) as caught:
+    with pytest.raises(DecodingStalledError) as caught:  # not "unreadable", which sends it to another decoder (#23731)
         await _decode(WEBM_BYTES)
-    assert str(caught.value) == decode.UNDECODABLE_MESSAGE
+    assert str(tmp_path) not in str(caught.value) and "ffmpeg" not in str(caught.value).lower()
     proc.mock.kill.assert_called_once_with()
     proc.mock.wait.assert_awaited_once_with()
     assert list(tmp_path.iterdir()) == [], "temp files leaked after the timeout"

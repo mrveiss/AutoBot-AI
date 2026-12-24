@@ -37,6 +37,15 @@ class AudioTooLongError(MediaLimitError):
         )
 
 
+class DecodingStalledError(MediaLimitError):
+    """Decoding stopped making progress, so the file is not handed to another decoder either."""
+
+    status_code = 504
+
+    def __init__(self) -> None:
+        super().__init__("Decoding this recording stopped making progress. Check the file and try again.")
+
+
 def require_disk_reserve(directory: str, upcoming_bytes: int = 0) -> None:
     """Raise :class:`DiskReserveError` when writing *upcoming_bytes* to *directory* would reach the reserve."""
     reserve = int(env("AUTOBOT_MEDIA_DISK_RESERVE_BYTES"))
