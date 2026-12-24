@@ -14,12 +14,12 @@
 """
 
 import asyncio
-import contextlib
 import time
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from knowledge.connectors import oauth_flow
 from knowledge.connectors.oauth_flow import OAuthProvider, TokenEndpointError
 from llm_shared import provider_oauth_credentials as creds
 from llm_shared import provider_token_refresh as refresh_mod
@@ -38,6 +38,7 @@ _CLIENT = LlmOAuthClient(
     client_id="cid",
 )
 _USER = "user:u-1"
+_REAL_REFRESH_POST = oauth_flow.refresh_access_token  # the ``world`` fixture replaces it
 
 
 def _expired(access="old", refresh="rt-1"):
@@ -284,9 +285,24 @@ async def test_invalid_grant_is_stored_before_the_lease_is_released(world, monke
 
 @pytest.mark.asyncio
 async def test_a_post_that_times_out_is_backed_off(world, monkeypatch):
-    monkeypatch.setattr("knowledge.connectors.oauth_flow.refresh_access_token", AsyncMock(side_effect=TimeoutError))
-    with contextlib.suppress(TimeoutError):  # what the first caller gets is not the subject here
-        await creds.first_usable_token(_session(), "openai", "u-1", "")
+    send = AsyncMock(side_effect=TimeoutError)
+    monkeypatch.setattr(oauth_flow, "refresh_access_token", _REAL_REFRESH_POST)  # the conversion is under test
+    monkeypatch.setattr(oauth_flow, "_send_token_request", send)
+    monkeypatch.setattr("autobot_shared.security.ssrf_guard.pinned_connector", AsyncMock(return_value=None))
+    assert await creds.first_usable_token(_session(), "openai", "u-1", "") == "system-at"
+    send.assert_awaited_once()
+    assert refresh_mod.is_backed_off("openai", _USER)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_save_after_the_post_falls_through_to_the_next_source(world):
+    _, posts = world
+    session = _session()
+    session.commit = AsyncMock(side_effect=RuntimeError("db down"))
+    session.rollback = AsyncMock()
+    assert await creds.first_usable_token(session, "openai", "u-1", "") == "system-at"
+    posts.assert_awaited_once()
+    session.rollback.assert_awaited_once()
     assert refresh_mod.is_backed_off("openai", _USER)
 
 

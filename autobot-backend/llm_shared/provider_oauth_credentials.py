@@ -152,8 +152,16 @@ def _refresher(session: Any, auth: OAuthAuth, provider_name: str, subject: str):
         data = await _read(session, provider_name, subject)  # the latest pair: it may have rotated
         if not _usable(data) or not data.get("refresh_token"):
             raise TokenExpiredError(f"OAuth token for {provider_name!r} expired and cannot be refreshed")
-        token = await auth._refresh(session, data, data["refresh_token"])
-        await session.commit()  # visible to other workers before the lease is released
+        try:
+            token = await auth._refresh(session, data, data["refresh_token"])
+            await session.commit()  # visible to other workers before the lease is released
+        except ProviderAuthError:
+            raise
+        except Exception as exc:  # usually the save: as a sign-in failure, the next source is tried
+            await session.rollback()  # the next source is read on this session
+            raise ProviderAuthError(
+                f"refreshed sign-in for {provider_name!r} could not be saved ({type(exc).__name__})"
+            ) from exc
         return token
 
     async def on_revoked() -> None:
