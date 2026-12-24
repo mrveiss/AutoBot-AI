@@ -542,21 +542,6 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH",
-        type=bool,
-        default=False,
-        description=(
-            "When true, speech audio may also go to external providers nobody selected (other cloud ASR, "
-            "Tilde, Generic/recognize_google), tried after the local engines could not run or raised. Google "
-            "Cloud STT is excluded: it runs only when selected. Default false: an external provider gets "
-            "audio only when it is the selected one (voice_processing/providers/__init__.py, #18233)."
-        ),
-        component="voice",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_AUDIO_UPLOAD_MAX_BYTES",
         type=int,
         default=52428800,

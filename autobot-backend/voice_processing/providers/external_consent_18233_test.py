@@ -36,7 +36,6 @@ def sends(monkeypatch, speech_vault) -> dict[type, AsyncMock]:
         speech_vault(name, "stored-key")
     monkeypatch.setattr(selection, "_stored", lambda: None)
     monkeypatch.delenv("TRANSCRIBER_ASR_PROVIDER", raising=False)
-    monkeypatch.delenv("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH", raising=False)
     monkeypatch.setattr(WhisperProvider, "is_available", lambda self: False)
     monkeypatch.setattr(GenericProvider, "is_available", lambda self: True)
     recorded = {}
@@ -87,20 +86,20 @@ async def test_the_chosen_provider_and_no_other_gets_the_audio(sends, monkeypatc
     assert _sent(sends) == [expected]
 
 
-@pytest.mark.asyncio
-async def test_the_opt_in_still_lets_an_unchosen_provider_run(sends, monkeypatch):
-    monkeypatch.setenv("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH", "true")
+def test_one_chain_reads_the_saved_choice_once(sends, monkeypatch):
+    reads: list[int] = []
+    monkeypatch.setattr(selection, "_stored", lambda: reads.append(1) or "deepgram")
     registry = _defaults(monkeypatch)
-    await registry.transcribe_with_fallback("a.wav", "pl")
-    assert _sent(sends) == [AssemblyAIProvider]
+    reads.clear()
+
+    registry.get_all_providers("en")
+
+    assert len(reads) == 1
 
 
-@pytest.mark.parametrize(
-    "choice, opt_in, expected", [(None, "false", False), ("deepgram", "false", True), (None, "true", True)]
-)
-def test_the_status_agrees_with_the_chain(sends, monkeypatch, choice, opt_in, expected):
+@pytest.mark.parametrize("choice, expected", [(None, False), ("deepgram", True)])
+def test_the_status_agrees_with_the_chain(sends, monkeypatch, choice, expected):
     monkeypatch.setattr(selection, "_stored", lambda: choice)
-    monkeypatch.setenv("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH", opt_in)
     _defaults(monkeypatch)
     engine = RegistryRecognitionEngine.__new__(RegistryRecognitionEngine)
     assert engine.can_transcribe_commands() is expected

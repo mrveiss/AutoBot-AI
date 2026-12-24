@@ -87,20 +87,9 @@ def test_a_local_provider_of_another_language_does_not_count():
 
 @pytest.mark.parametrize("chosen, expected", [(True, True), (False, False)])
 def test_only_a_chosen_external_provider_counts_and_it_is_not_asked(chosen, expected):
-    cloud = MagicMock(is_external=True, only_when_chosen=False)
+    cloud = MagicMock(is_external=True)
     registry = SpeechProviderRegistry()
     registry.register("en", cloud)
     registry.declare_opt_in(cloud, lambda: chosen)
     assert _status_with(registry) is expected
     cloud.is_available.assert_not_called()
-
-
-@pytest.mark.parametrize("only_when_chosen, expected", [(False, True), (True, False)])
-def test_under_the_opt_in_an_unchosen_provider_counts_only_if_the_chain_may_use_it(
-    monkeypatch, only_when_chosen, expected
-):
-    monkeypatch.setenv("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH", "true")
-    registry = SpeechProviderRegistry()
-    registry.register("en", MagicMock(is_external=True, only_when_chosen=only_when_chosen))
-    registry.register("en", _local(False))
-    assert _status_with(registry) is expected

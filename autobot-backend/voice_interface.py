@@ -46,7 +46,7 @@ class VoiceInterface:
         if self.preferred_stt == "google":
             logger.warning(
                 "voice_interface.preferred_stt: google no longer has an effect. Server microphone audio leaves "
-                "this host only for the selected speech provider, or with AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH on."
+                "this host only for the selected speech provider."
             )
         self.preferred_tts = self.voice_config.get("preferred_tts", "pyttsx3")
         self.stt_language = self.voice_config.get("stt_language", "en").split("-")[0].lower()

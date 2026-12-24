@@ -7,16 +7,16 @@
 Synchronous operations for unified config manager.
 """
 
-import json
 import logging  # stdlib: avoids deadlock — config is on the logging-manager init path (GH#7765 pattern)
 import time
+from contextlib import contextmanager
 from copy import deepcopy
-from typing import Any, Dict
+from typing import Any, Dict, Iterator
 
 import yaml
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
-from config.settings_merge import merge_external, read_saved_settings
+from config.settings_merge import save_changes
 
 logger = logging.getLogger(__name__)
 
@@ -122,36 +122,32 @@ class SyncOperationsMixin:
         """Remember that this process set *path*, so a save keeps it whatever the file says."""
         self.__dict__.setdefault("_set_paths", set()).add(path)
 
-    def _remember_saved_state(self, saved) -> None:
-        """What the settings file read as, and what this copy held then: the base of the next save's merge."""
-        self._saved_base = saved
+    def _remember_loaded_state(self) -> None:
+        """What this copy holds now: the next save writes only what differs from it, or was set."""
         self._loaded = deepcopy(self._config)
         self._set_paths = set()
 
-    def _apply_external_changes(self) -> None:
-        """Take over what another process saved since this copy was loaded. Call under the file lock."""
-        base = getattr(self, "_saved_base", None)
-        saved = read_saved_settings(self.settings_file)
-        if base is None or saved is None:
-            return  # nothing to compare with: an unreadable file is not a file with everything removed
-        merge_external(self._config, self._loaded, base, saved, getattr(self, "_set_paths", set()))
+    @contextmanager
+    def settings_write(self) -> Iterator[None]:
+        """Hold the settings file lock, then the sync lock, so a set and its save are one step (#18233).
+
+        Without it a stale-cache reload between the two replaces the config and the set value is lost.
+        Both locks are re-entrant on one thread. File lock first, as in :meth:`save_config_to_yaml` (#18482).
+        """
+        with exclusive_file_lock(self.settings_file), self._get_sync_lock():
+            yield
 
     def save_settings(self) -> None:
-        """Save current configuration to settings.json (synchronous, thread-safe)"""
-        # Same lock order as save_config_to_yaml: file lock before the sync lock (#18482)
-        with exclusive_file_lock(self.settings_file), self._get_sync_lock():
-            try:
-                # Another process's saved changes come first, so this stale copy does not undo them
-                self._apply_external_changes()
-                # Filter out prompts before saving
-                filtered_config = deepcopy(self._config)
-                if "prompts" in filtered_config:
-                    logger.info("Removing prompts section from settings save")
-                    del filtered_config["prompts"]
+        """Write what was set or changed here into settings.json (synchronous, thread-safe).
 
-                # Temp file + atomic replace: a reader in another process never sees a truncated file (#18482)
-                write_atomically(self.settings_file, json.dumps(filtered_config, indent=2, ensure_ascii=False))
-                self._remember_saved_state(filtered_config)
+        Everything else in the file stays as it is, and values the environment or config.yaml supplied
+        are not copied into it (#18233).
+        """
+        with self.settings_write():
+            try:
+                loaded = getattr(self, "_loaded", {})
+                save_changes(self.settings_file, loaded, self._config, getattr(self, "_set_paths", set()))
+                self._remember_loaded_state()
 
                 # Clear cache to force fresh load on next access
                 self._sync_cache_timestamp = None

@@ -10,7 +10,7 @@ Part of Issue MVA-2185, Issue #10147.
 """
 
 from autobot_shared.logging_manager import get_logger
-from voice_processing.providers import AUTO_LANGUAGE, get_speech_provider_registry
+from voice_processing.providers import AUTO_LANGUAGE, get_speech_provider_registry, read_once
 from voice_processing.providers.generic_provider import GenericProvider
 from voice_processing.providers.lv.late_provider import LateProvider
 from voice_processing.providers.lv.tilde_provider import TildeProvider
@@ -61,7 +61,7 @@ def initialize_providers():
 def _is_selected(provider_id: str):
     from voice_processing.providers.selection import get_active_asr_provider_id
 
-    return lambda: get_active_asr_provider_id() == provider_id
+    return lambda: read_once("asr", get_active_asr_provider_id) == provider_id
 
 
 def _register_cloud(registry) -> None:
@@ -99,7 +99,7 @@ def _register_latvian(registry) -> None:
     tilde = TildeProvider()
     registry.register("lv", tilde, priority=5)  # Fallback for Latvian
     registry.register("lat", tilde, priority=5)
-    # External: in a chain only while it is the chosen provider, or under the opt-in (#18233).
+    # External: in a chain only while it is the chosen provider (#18233).
     registry.declare_opt_in(tilde, _is_selected("tilde"))
 
 

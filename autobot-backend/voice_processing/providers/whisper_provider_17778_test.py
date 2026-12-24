@@ -152,16 +152,6 @@ async def test_two_chosen_external_providers_never_both_receive_one_call():
 
 
 @pytest.mark.asyncio
-async def test_opt_in_enables_external_fallthrough(monkeypatch):
-    monkeypatch.setenv("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH", "true")
-    selected, other = _external("selected", error=RuntimeError("down")), _external("other")
-    other.only_when_chosen = False
-    registry = _chain_of("en", (selected, 20), (other, 15), chosen=[selected])
-    outcome = await registry.transcribe_with_fallback("a.wav", "en")
-    assert outcome.provider is other
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("language", ["en", "lv"])
 async def test_with_nothing_chosen_and_no_local_engine_the_error_names_it_and_the_setting(language):
     """owner ruling of 2026-10-30/31 (#18229, #18233): audio reaches an external provider only when the user chose it. It replaces the Generic (#17781 AC3) and Tilde (#17778) exceptions."""

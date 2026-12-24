@@ -12,10 +12,10 @@ Part of Issue #9044 (MVA-2154 parent).
 import asyncio
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Callable, Dict, Iterator, List, Optional
 
-from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError
 
@@ -54,12 +54,8 @@ class SpeechProvider(ABC):
         """
 
     #: True when the audio leaves this host (cloud ASR, Tilde, recognize_google). Such a provider is
-    #: in a chain only while the user has chosen it (:meth:`SpeechProviderRegistry.declare_opt_in`), or
-    #: under ``AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH``.
+    #: in a chain only while the user has chosen it (:meth:`SpeechProviderRegistry.declare_opt_in`).
     is_external: bool = False
-
-    #: True when not even ``AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH`` hands it audio nobody chose it for.
-    only_when_chosen: bool = False
 
     def is_available(self) -> bool:
         """Whether the provider can transcribe right now (default: yes).
@@ -141,6 +137,29 @@ class ProviderTranscription:
     segments: List[TranscriptSegment]
 
 
+_ONE_READ: ContextVar[Optional[dict]] = ContextVar("speech_choice_read", default=None)
+
+
+@contextmanager
+def one_read() -> Iterator[None]:
+    """Within the block, :func:`read_once` reads each key once: one chain sees one choice."""
+    token = _ONE_READ.set({})
+    try:
+        yield
+    finally:
+        _ONE_READ.reset(token)
+
+
+def read_once(key: str, read: Callable[[], Optional[str]]) -> Optional[str]:
+    """``read()``, remembered for the surrounding :func:`one_read` block when there is one."""
+    seen = _ONE_READ.get()
+    if seen is None:
+        return read()
+    if key not in seen:
+        seen[key] = read()
+    return seen[key]
+
+
 class SpeechProviderRegistry:
     """Registry for language-keyed speech providers."""
 
@@ -163,35 +182,26 @@ class SpeechProviderRegistry:
         """
         self._opt_in[provider] = chosen
 
-    def _chosen(self, provider: SpeechProvider) -> bool:
-        """True when the user has chosen *provider*. May read the saved choice from disk."""
-        chosen = self._opt_in.get(provider)
-        return chosen is not None and chosen()
-
     def _chain(self, language: str) -> List[tuple]:
         """The registered ``(provider, priority)`` pairs that may be used now.
 
-        Owner ruling of 2026-10-30/31: audio reaches an external provider only when the user chose it. The one
-        other way in is ``AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH``, and such a provider goes behind the local ones.
+        Owner ruling of 2026-10-30/31: audio reaches an external provider only when the user chose it.
         """
-        fallthrough = bool(env("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH"))
-        ranked = []
-        for provider, priority in self._providers.get(language, []):
-            if not provider.is_external:
-                ranked.append((1, provider, priority))
-            elif self._chosen(provider):
-                ranked.append((0, provider, priority))  # tried first, whatever it was registered at
-            elif fallthrough and not provider.only_when_chosen:
-                ranked.append((2, provider, priority))
-        return [(provider, priority) for _, provider, priority in sorted(ranked, key=lambda entry: entry[0])]
+        with one_read():
+            allowed = [
+                (p, priority)
+                for p, priority in self._providers.get(language, [])
+                if not p.is_external or (p in self._opt_in and self._opt_in[p]())
+            ]
+        # The provider the user chose is tried first, whatever it was registered at (stable otherwise).
+        return sorted(allowed, key=lambda pair: not pair[0].is_external)
 
     async def _withdrawn(self, provider: SpeechProvider) -> bool:
-        """True when an external *provider* may no longer be used. Asked right before it is sent audio."""
+        """True when an external *provider* is no longer the user's choice. Asked right before it is sent audio."""
         if not provider.is_external:
             return False
-        if env("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH") and not provider.only_when_chosen:
-            return False
-        return not await asyncio.to_thread(self._chosen, provider)
+        chosen = self._opt_in.get(provider)
+        return chosen is None or not await asyncio.to_thread(chosen)
 
     def register(self, language: str, provider: SpeechProvider, priority: int = 0):
         """Register a provider for a language.
@@ -252,8 +262,7 @@ class SpeechProviderRegistry:
         Fall through ONLY when a provider is unavailable or raised; the first provider that ran ends
         the chain, an empty result (no speech) included, so the same audio is never replayed. The chain
         holds local providers and at most the external one the user chose, so a failed chosen provider
-        falls back to local engines, and audio never reaches a second third party. Only
-        ``AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH`` adds further external providers, behind the local ones.
+        falls back to local engines, and audio never reaches a second third party.
 
         Returns ``ProviderTranscription(provider, segments)``; ``provider`` is the one that ran
         (segments may be empty: a genuine empty transcript).
@@ -270,7 +279,7 @@ class SpeechProviderRegistry:
         reasons: List[str] = []
         external_attempted = False
         for provider in providers:
-            if provider.is_external and external_attempted and not env("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH"):
+            if provider.is_external and external_attempted:
                 reasons.append(f"{provider.provider_name}: external fallthrough refused")
                 continue
             status, segments = await self._attempt(provider, audio_path, language, reasons, self._withdrawn)

@@ -45,8 +45,11 @@ saved; it also accepts `generic` (the engine that can use Google's free web reco
 chooses none, which keeps audio on the host; the page has no option for it. A cloud key stored after startup is picked
 up at the next restart.
 
-`AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH` (off by default) is the one exception: when on, external providers nobody
-selected may also receive audio after the local engines could not. Google Cloud is excluded from this.
+The chosen provider is the only way speech recognition leaves the host: no other external provider is tried, not
+even when the chosen one and the local engines fail.
+
+Realtime voice (speech to speech) is separate: it has its own provider setting and does not follow this selection
+(#23703).
 
 ## API routes
 

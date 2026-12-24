@@ -61,8 +61,6 @@ async def _allow_send() -> None:
 class GoogleSpeechProvider(CloudSpeechProvider):
     """Google Cloud Speech-to-Text v2 with speaker diarization."""
 
-    only_when_chosen = True  # #18233: no fallback may reach this SDK
-
     # Google uses a service-account JSON, not a simple API key: the vault holds the JSON text.
     _api_key_env = "GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON"  # pragma: allowlist secret  # nosec B105
 

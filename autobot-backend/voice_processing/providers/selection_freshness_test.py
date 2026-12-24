@@ -81,3 +81,11 @@ async def test_a_choice_withdrawn_after_the_chain_was_built_stops_the_send(saved
         await registry.transcribe_with_fallback("a.wav", "en")
 
     assert not external.sent
+
+
+@pytest.mark.parametrize("character", ["\x7f", "\x92"])
+def test_a_character_yaml_refuses_does_not_hide_the_choice(saved, character):
+    data = {"ui": {"title": f"a{character}b"}, "transcriber": {"asr_provider": "google"}}
+    saved.file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    assert selection.get_active_asr_provider_id() == "google"
