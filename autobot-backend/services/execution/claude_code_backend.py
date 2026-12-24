@@ -54,6 +54,7 @@ import uuid
 from typing import Any, AsyncIterator, Dict, Optional
 
 from autobot_shared.cli_tool_flags import sanitize_tool_names
+from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.missing_dep import MissingDep as _MissingDep
 from autobot_shared.ssot_claude_models import CLAUDE_SONNET
@@ -250,7 +251,7 @@ class ClaudeCodeBackend(ExecutionBackend):
         return resolve_vault_bound("ANTHROPIC_API_KEY", "anthropic_api_key") or None
 
     def _feature_flag_enabled(self) -> bool:
-        return os.environ.get(_ENV_FLAG, "").lower() in ("1", "true", "yes")
+        return env_flag(_ENV_FLAG)
 
     def _cli_available(self) -> bool:
         return shutil.which("claude") is not None

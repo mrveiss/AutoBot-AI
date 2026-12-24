@@ -57,6 +57,7 @@ import routers.feedback as feedback_api
 import routers.model_management as model_management_api
 from autobot_shared.api_routing.router_routes import effective_routes
 from web_fetch import FetchResult
+from web_fetch.extractors import InspectedPage
 from web_fetch.site_mapper import SiteMapResult
 
 _ADMIN, _USER = "admin", "user"
@@ -332,13 +333,14 @@ def _stub_research_io(monkeypatch):
     async def _fake_map_site(domain, **_kwargs):
         return SiteMapResult(domain=domain, source="sitemap", entries=[])
 
-    async def _fake_extract_url(url, schema, render):
-        return {"url": url, "data": {}, "schema_valid": True}
+    async def _fake_extract_with_page(url, schema, render):
+        page = InspectedPage(url=url, title="", markdown=None)
+        return {"url": url, "data": {}, "schema_valid": True}, page
 
     monkeypatch.setattr(crawl_api.WebCrawlerConnector, "crawl", _fake_crawl)
     monkeypatch.setattr(scrape_api.WebFetcher, "fetch", _fake_fetch)
     monkeypatch.setattr(site_map_api.SiteMapper, "map_site", _fake_map_site)
-    monkeypatch.setattr(extract_api, "extract_url", _fake_extract_url)
+    monkeypatch.setattr(extract_api, "extract_with_page", _fake_extract_with_page)
 
 
 @pytest.mark.parametrize(("method", "path"), _RESEARCH_ROUTES)

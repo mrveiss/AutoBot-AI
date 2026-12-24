@@ -30,7 +30,7 @@ from autobot_shared.legacy_secret_keys import derive_llc_company_fernet
 from autobot_shared.time_utils import now_utc
 from llc.models.secret import LLCSecret
 from llc.services.actor import resolve_actor
-from services.llc_secrets_read import llc_unified_read_enabled, read_imported_llc_secret_in_session
+from services.llc_secrets_read import llc_envelope_read_enabled, read_imported_llc_secret_in_session
 
 from ..exceptions import PublicMessageMixin
 from .base import LLCServiceBase
@@ -177,7 +177,7 @@ class SecretService(LLCServiceBase):
         per-company Fernet decrypt on any miss, disabled flag, or unusable root key.
         """
         secret = await self._fetch_active(session, company_id, name)
-        if llc_unified_read_enabled():
+        if llc_envelope_read_enabled():
             unified = await self._envelope_store_get(session, secret, company_id)
             if unified is not None:
                 return unified

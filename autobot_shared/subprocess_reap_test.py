@@ -72,12 +72,13 @@ async def test_terminate_first_escalates_to_sigkill_after_the_grace():
         sys.executable, "-c", _IGNORES_SIGTERM, stdout=asyncio.subprocess.PIPE
     )
     await process.stdout.readline()  # the handler is installed
-    await kill_and_reap(process, terminate_first=True, grace=0.3)
+    await kill_and_reap(process, terminate_first=True, grace=0.3, bounded=False)  # a slow host still reaps it
     assert process.returncode == -signal.SIGKILL
 
 
 @pytest.mark.asyncio
-async def test_bounded_wait_returns_when_the_child_is_not_reaped_in_time(monkeypatch):
+@pytest.mark.parametrize("asked", [{}, {"bounded": True}], ids=["by-default", "explicit"])
+async def test_bounded_wait_returns_when_the_child_is_not_reaped_in_time(monkeypatch, asked):
     process = await asyncio.create_subprocess_exec(sys.executable, "-c", "import time; time.sleep(60)")
 
     async def _never_exits():
@@ -87,10 +88,29 @@ async def test_bounded_wait_returns_when_the_child_is_not_reaped_in_time(monkeyp
     monkeypatch.setattr(process, "wait", _never_exits)
     logger = MagicMock()
     monkeypatch.setattr(subprocess_reap, "logger", logger)
-    await asyncio.wait_for(kill_and_reap(process, bounded=True, grace=0.2), timeout=5)  # returns, does not hang
+    await asyncio.wait_for(kill_and_reap(process, grace=0.2, **asked), timeout=5)  # returns, does not hang
     logger.warning.assert_called_once()  # the kill-but-not-reaped state is said once, by the helper
     monkeypatch.setattr(process, "wait", real_wait)
     await process.wait()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "returncode_after_kill, said", [(None, "was not reaped"), (-signal.SIGKILL, "pipes were still open")]
+)
+async def test_the_warning_tells_a_stuck_child_from_a_held_pipe(monkeypatch, returncode_after_kill, said):
+    process = MagicMock(pid=4242, returncode=None)
+    process.kill.side_effect = lambda: setattr(process, "returncode", returncode_after_kill)
+
+    async def _never_returns():
+        await asyncio.sleep(60)
+
+    process.wait = _never_returns
+    logger = MagicMock()
+    monkeypatch.setattr(subprocess_reap, "logger", logger)
+    await asyncio.wait_for(kill_and_reap(process, grace=0.05), timeout=5)
+    logger.warning.assert_called_once()
+    assert said in logger.warning.call_args.args[0]
 
 
 def _spy_signals(monkeypatch) -> list[int]:
