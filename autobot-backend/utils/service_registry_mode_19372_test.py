@@ -91,7 +91,7 @@ def test_a_host_and_port_configured_for_one_service_win() -> None:
     assert (service.host, service.port) == ("special", 9999)
 
 
-#: The variable that configures each service's host. Redis is pinned to its own endpoint resolver (#19232).
+#: The variable that configures each service's host. Redis has its own resolver (#19232), so it is set apart.
 _HOST_VARS = {
     "ai-stack": "AUTOBOT_AI_STACK_HOST",
     "npu-worker": "AUTOBOT_NPU_WORKER_HOST",
@@ -108,6 +108,8 @@ def _distributed_hosts(monkeypatch, hosts: dict) -> dict:
     monkeypatch.setenv("AUTOBOT_DEPLOYMENT_MODE", "distributed")
     for name, variable in _HOST_VARS.items():
         monkeypatch.setenv(variable, hosts[name])
+    monkeypatch.delenv("REDIS_HOST", raising=False)  # it wins over the AUTOBOT_ name
+    monkeypatch.setenv("AUTOBOT_REDIS_HOST", hosts["redis"])
     vm = VMConfig(_env_file=None)
     with (
         patch("autobot_shared.service_registry_core.ssot_config", SimpleNamespace(vm=vm, port=ssot_config.port)),
@@ -116,14 +118,15 @@ def _distributed_hosts(monkeypatch, hosts: dict) -> dict:
     ):
         registry = ServiceRegistry()
     assert registry.deployment_mode is DeploymentMode.DISTRIBUTED
-    return {name: registry.services[name].host for name in _HOST_VARS}
+    return {name: registry.services[name].host for name in SERVICE_DEFINITIONS}
 
 
 def test_every_service_has_its_configured_host_in_distributed_mode(monkeypatch) -> None:
-    hosts = {name: f"{name}.example" for name in _HOST_VARS}
+    hosts = {name: f"{name}.example" for name in SERVICE_DEFINITIONS}
     assert _distributed_hosts(monkeypatch, hosts) == hosts
 
 
 def test_a_blank_host_takes_the_default(monkeypatch) -> None:
     """``.env.base`` ships these variables blank."""
-    assert set(_distributed_hosts(monkeypatch, dict.fromkeys(_HOST_VARS, "")).values()) == {"127.0.0.1"}
+    hosts = _distributed_hosts(monkeypatch, {**dict.fromkeys(_HOST_VARS, ""), "redis": "redis.example"})
+    assert hosts == {**dict.fromkeys(_HOST_VARS, "127.0.0.1"), "redis": "redis.example"}

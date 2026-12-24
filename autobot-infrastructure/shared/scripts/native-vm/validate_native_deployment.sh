@@ -103,21 +103,21 @@ fi
 
 echo ""
 echo -e "${BLUE}🏗️  Architecture Overview:${NC}"
-echo "  WSL Backend:  $(get_config "infrastructure.hosts.backend" 2>/dev/null || echo "localhost"):$(get_config "infrastructure.ports.backend" 2>/dev/null || echo "8001") (This machine)"
-echo "  Frontend:     $(get_config "infrastructure.hosts.frontend" 2>/dev/null || echo "localhost")      (VM1 - Nginx + Vue.js)"
-echo "  NPU Worker:   $(get_config "infrastructure.hosts.npu_worker" 2>/dev/null || echo "localhost"):$(get_config "infrastructure.ports.npu_worker" 2>/dev/null || echo "8081") (VM2 - Hardware detection)"
-echo "  Redis Stack:  $(get_config "infrastructure.hosts.redis" 2>/dev/null || echo "localhost"):$(get_config "infrastructure.ports.redis" 2>/dev/null || echo "6379") (VM3 - Data layer)"
-echo "  AI Stack:     $(get_config "infrastructure.hosts.ai_stack" 2>/dev/null || echo "localhost"):$(get_config "infrastructure.ports.ai_stack" 2>/dev/null || echo "8080") (VM4 - AI processing)"
-echo "  Browser:      $(get_config "infrastructure.hosts.browser_service" 2>/dev/null || echo "localhost"):$(get_config "infrastructure.ports.browser_service" 2>/dev/null || echo "${AUTOBOT_BROWSER_SERVICE_PORT}") (VM5 - Playwright automation)"
+echo "  WSL Backend:  $(get_config "infrastructure.hosts.backend" 2>/dev/null || echo "${AUTOBOT_BACKEND_HOST}"):$(get_config "infrastructure.ports.backend" 2>/dev/null || echo "${AUTOBOT_BACKEND_PORT}") (This machine)"
+echo "  Frontend:     $(get_config "infrastructure.hosts.frontend" 2>/dev/null || echo "${AUTOBOT_FRONTEND_HOST}")      (VM1 - Nginx + Vue.js)"
+echo "  NPU Worker:   $(get_config "infrastructure.hosts.npu_worker" 2>/dev/null || echo "${AUTOBOT_NPU_WORKER_HOST}"):$(get_config "infrastructure.ports.npu_worker" 2>/dev/null || echo "${AUTOBOT_NPU_WORKER_PORT}") (VM2 - Hardware detection)"
+echo "  Redis Stack:  $(get_config "infrastructure.hosts.redis" 2>/dev/null || echo "${AUTOBOT_REDIS_HOST}"):$(get_config "infrastructure.ports.redis" 2>/dev/null || echo "${AUTOBOT_REDIS_PORT}") (VM3 - Data layer)"
+echo "  AI Stack:     $(get_config "infrastructure.hosts.ai_stack" 2>/dev/null || echo "${AUTOBOT_AI_STACK_HOST}"):$(get_config "infrastructure.ports.ai_stack" 2>/dev/null || echo "${AUTOBOT_AI_STACK_PORT}") (VM4 - AI processing)"
+echo "  Browser:      $(get_config "infrastructure.hosts.browser_service" 2>/dev/null || echo "${AUTOBOT_BROWSER_SERVICE_HOST}"):$(get_config "infrastructure.ports.browser_service" 2>/dev/null || echo "${AUTOBOT_BROWSER_SERVICE_PORT}") (VM5 - Playwright automation)"
 echo ""
 
 echo -e "${YELLOW}🔍 Testing Individual VM Services...${NC}"
 
 # Test all VM services
 test_service "Frontend VM1" "$(get_service_url "frontend" 2>/dev/null || echo "http://${AUTOBOT_FRONTEND_HOST}")/" ""
-test_service "NPU Worker VM2" "$(get_service_url "npu_worker" 2>/dev/null || echo "http://${AUTOBOT_NPU_WORKER_HOST}:8081")/health" "healthy"
-test_redis "Redis Stack VM3" "$(get_config "infrastructure.hosts.redis" 2>/dev/null || echo "localhost")" "$(get_config "infrastructure.ports.redis" 2>/dev/null || echo "6379")"
-test_service "AI Stack VM4" "$(get_service_url "ai_stack" 2>/dev/null || echo "http://${AUTOBOT_AI_STACK_HOST}:8080")/health" "healthy"
+test_service "NPU Worker VM2" "$(get_service_url "npu_worker" 2>/dev/null || echo "http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT}")/health" "healthy"
+test_redis "Redis Stack VM3" "$(get_config "infrastructure.hosts.redis" 2>/dev/null || echo "${AUTOBOT_REDIS_HOST}")" "$(get_config "infrastructure.ports.redis" 2>/dev/null || echo "${AUTOBOT_REDIS_PORT}")"
+test_service "AI Stack VM4" "$(get_service_url "ai_stack" 2>/dev/null || echo "http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}")/health" "healthy"
 test_service "Browser VM5" "$(get_service_url "browser_service" 2>/dev/null || echo "http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT}")/health" "healthy"
 
 echo ""
@@ -126,7 +126,7 @@ echo -e "${YELLOW}🔗 Testing Inter-VM Communication...${NC}"
 # Test NPU Worker device detection
 SERVICES_TESTED=$((SERVICES_TESTED + 1))
 echo -n "  NPU Worker device detection... "
-device_response=$(timeout 5 curl -s "$(get_service_url "npu_worker" 2>/dev/null || echo "http://${AUTOBOT_NPU_WORKER_HOST}:8081")/devices" 2>/dev/null)
+device_response=$(timeout 5 curl -s "$(get_service_url "npu_worker" 2>/dev/null || echo "http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT}")/devices" 2>/dev/null)
 if echo "$device_response" | grep -q "available_devices"; then
     echo -e "${GREEN}✅ PASS${NC}"
     SERVICES_PASSED=$((SERVICES_PASSED + 1))
@@ -139,7 +139,7 @@ fi
 # Test AI Stack status
 SERVICES_TESTED=$((SERVICES_TESTED + 1))
 echo -n "  AI Stack status endpoint... "
-ai_response=$(timeout 5 curl -s "$(get_service_url "ai_stack" 2>/dev/null || echo "http://${AUTOBOT_AI_STACK_HOST}:8080")/api/ai/status" 2>/dev/null)
+ai_response=$(timeout 5 curl -s "$(get_service_url "ai_stack" 2>/dev/null || echo "http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}")/api/ai/status" 2>/dev/null)
 if echo "$ai_response" | grep -q "ai_stack"; then
     echo -e "${GREEN}✅ PASS${NC}"
     SERVICES_PASSED=$((SERVICES_PASSED + 1))
@@ -152,8 +152,8 @@ fi
 # Test Redis connectivity from different VMs (simulate backend connection)
 SERVICES_TESTED=$((SERVICES_TESTED + 1))
 echo -n "  Redis multi-database access... "
-local redis_host=$(get_config "infrastructure.hosts.redis" 2>/dev/null || echo "localhost")
-local redis_port=$(get_config "infrastructure.ports.redis" 2>/dev/null || echo "6379")
+redis_host=$(get_config "infrastructure.hosts.redis" 2>/dev/null || echo "${AUTOBOT_REDIS_HOST}")
+redis_port=$(get_config "infrastructure.ports.redis" 2>/dev/null || echo "${AUTOBOT_REDIS_PORT}")
 if echo "SELECT 0" | nc -w 2 "$redis_host" "$redis_port" | grep -q "OK"; then
     echo -e "${GREEN}✅ PASS${NC}"
     SERVICES_PASSED=$((SERVICES_PASSED + 1))
@@ -188,8 +188,8 @@ test_response_time() {
 }
 
 test_response_time "Frontend" "$(get_service_url "frontend" 2>/dev/null || echo "http://${AUTOBOT_FRONTEND_HOST}")/"
-test_response_time "NPU Worker" "$(get_service_url "npu_worker" 2>/dev/null || echo "http://${AUTOBOT_NPU_WORKER_HOST}:8081")/health"
-test_response_time "AI Stack" "$(get_service_url "ai_stack" 2>/dev/null || echo "http://${AUTOBOT_AI_STACK_HOST}:8080")/health"
+test_response_time "NPU Worker" "$(get_service_url "npu_worker" 2>/dev/null || echo "http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT}")/health"
+test_response_time "AI Stack" "$(get_service_url "ai_stack" 2>/dev/null || echo "http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}")/health"
 test_response_time "Browser" "$(get_service_url "browser_service" 2>/dev/null || echo "http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT}")/health"
 
 echo ""
@@ -214,7 +214,7 @@ if [ $SERVICES_PASSED -eq $SERVICES_TESTED ]; then
     echo ""
     echo -e "${BLUE}🌐 Access your AutoBot installation at:${NC}"
     echo -e "  Frontend: ${YELLOW}$(get_service_url "frontend" 2>/dev/null || echo "http://${AUTOBOT_FRONTEND_HOST}")/${NC}"
-    echo -e "  Backend:  ${YELLOW}$(get_service_url "backend" 2>/dev/null || echo "http://${AUTOBOT_BACKEND_HOST}:8001")/${NC}"
+    echo -e "  Backend:  ${YELLOW}$(get_service_url "backend" 2>/dev/null || echo "http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT}")/${NC}"
     echo ""
     echo -e "${YELLOW}🚀 Ready to start AutoBot with: ./run_agent_native.sh${NC}"
     exit 0

@@ -103,7 +103,7 @@ fi
 
 echo ""
 echo -e "${CYAN}🧪 Testing distributed Redis connection...${NC}"
-if python src/utils/distributed_redis_client.py > /tmp/redis_test.log 2>&1; then
+if python -c 'import sys; from autobot_shared.redis_client import test_redis_connection as ok; sys.exit(not ok())' > /tmp/redis_test.log 2>&1; then
     echo -e "${GREEN}✅ Distributed Redis connection successful${NC}"
 else
     echo -e "${YELLOW}⚠️  Redis connection test failed${NC}"
@@ -125,10 +125,11 @@ export PYTHONPATH="${PROJECT_ROOT}:$PYTHONPATH"
 
 # Start backend with distributed configuration
 echo "Starting FastAPI backend coordinator..."
-cd backend
+mkdir -p "${PROJECT_ROOT}/logs"
+cd "${PROJECT_ROOT}/autobot-backend"
 
-# Start backend in background with logging
-nohup python main.py > ../logs/backend-coordinator.log 2>&1 &
+# Start backend in background with logging. The full path is what the stop command above and below matches.
+nohup python "${PROJECT_ROOT}/autobot-backend/main.py" > "${PROJECT_ROOT}/logs/backend-coordinator.log" 2>&1 &
 
 BACKEND_PID=$!
 echo "Backend coordinator started with PID: $BACKEND_PID"

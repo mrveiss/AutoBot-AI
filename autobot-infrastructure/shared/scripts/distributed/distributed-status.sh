@@ -25,7 +25,7 @@ echo "=================================================="
 
 # Quick status check
 echo -e "${CYAN}📊 Quick Status Check:${NC}"
-bash scripts/distributed/check-health.sh
+bash "${SCRIPT_DIR}/check-health.sh"
 
 echo ""
 echo -e "${CYAN}🔧 Management Commands:${NC}"
@@ -43,7 +43,7 @@ echo "  bash scripts/distributed/collect-backups.sh       # Backup all VMs"
 
 echo ""
 echo -e "${BLUE}Testing & Debugging:${NC}"
-echo "  python src/utils/distributed_redis_client.py      # Test Redis connection"
+echo "  bash scripts/distributed/check-health.sh          # Test Redis connection"
 echo "  curl http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT:-8001}/api/health         # Test backend API"
 echo "  curl http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT:-8081}/health            # Test NPU worker"
 

@@ -85,7 +85,7 @@ echo "  Browser VM (${AUTOBOT_BROWSER_SERVICE_HOST}): Playwright Automation"
 echo ""
 echo "Testing Distributed Redis Connection:"
 cd "${PROJECT_ROOT}"
-if python src/utils/distributed_redis_client.py 2>/dev/null | grep -q "connection working correctly"; then
+if python -c 'import sys; from autobot_shared.redis_client import test_redis_connection as ok; sys.exit(not ok())' >/dev/null 2>&1; then
     echo "  Redis Connection: OK"
 else
     echo "  Redis Connection: Failed"
