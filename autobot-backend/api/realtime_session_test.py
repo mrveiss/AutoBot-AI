@@ -347,6 +347,7 @@ class TestProvidersEndpoint:
     def test_patch_unknown_provider_422(self, client: TestClient):
         resp = client.patch("/api/voice/realtime/providers", json={"provider": "bogus"})
         assert resp.status_code == 422
+        assert resp.json()["detail"] == "Unknown realtime provider"
 
 
 class TestRouterIsGated:

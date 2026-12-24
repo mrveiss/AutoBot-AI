@@ -199,7 +199,8 @@ async def set_provider(body: SetRealtimeProviderRequest) -> dict:
     try:
         set_active_provider(body.provider)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        logger.warning("Realtime provider selection refused: %s", exc)
+        raise HTTPException(status_code=422, detail="Unknown realtime provider") from exc
     return {"selected": get_active_provider_id(), "providers": await asyncio.to_thread(list_realtime_providers)}
 
 
