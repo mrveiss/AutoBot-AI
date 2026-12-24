@@ -404,7 +404,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/workflow_scheduler.py": 1070,
     "autobot-npu-worker/npu_worker_pool_test.py": 1010,
     "autobot-slm-backend/api/code_source.py": 700,
-    "autobot-slm-backend/api/code_sync.py": 5733,  # #19352, #19367, #20743, #21334, #18056 (was 5779)
+    "autobot-slm-backend/api/code_sync.py": 5732,  # #19352, #19367, #20743, #21334, #18056 (was 5779)
     "autobot-slm-backend/api/errors.py": 866,
     "autobot-slm-backend/api/infrastructure.py": 700,
     "autobot-slm-backend/api/monitoring.py": 1081,

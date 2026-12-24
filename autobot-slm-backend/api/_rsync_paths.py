@@ -31,7 +31,7 @@ import asyncio
 import getpass
 import shutil
 from pathlib import Path
-from typing import List
+from typing import Awaitable, Callable, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.subprocess_reap import communicate_or_kill
@@ -56,6 +56,39 @@ _CHOWN_TIMEOUT_S: float = 30.0
 #: Seconds to wait for a snapshot restore rsync. Longer than the chown because
 #: it copies a whole component tree rather than adjusting metadata.
 _SNAPSHOT_RESTORE_TIMEOUT_S: float = 120.0
+
+#: Reads that outlive their caller. The event loop keeps only a weak reference to a task.
+_READING: set = set()
+
+
+def _shielded(output: Awaitable, finished: Callable[[asyncio.Future], None]) -> asyncio.Future:
+    """Read *output* in a task of its own, which a cancelled wait does not stop, and call *finished* after it."""
+    task = asyncio.ensure_future(output)
+    _READING.add(task)
+    task.add_done_callback(finished)
+    return asyncio.shield(task)
+
+
+async def communicate_or_leave_running(proc: asyncio.subprocess.Process, what: str, *, timeout: float) -> bytes:
+    """The output of *proc*; on a timeout the error propagates and *proc* runs on to its end (#23741).
+
+    For an rsync that writes a live component tree: killed halfway it leaves files of two versions, left
+    running it completes. Its output is still read after the timeout, because a full pipe would stall it.
+    """
+    late = False
+
+    def finished(task: asyncio.Future) -> None:
+        _READING.discard(task)
+        if late and not task.cancelled():
+            error = task.exception()
+            logger.warning("%s ended after its caller stopped waiting: rc=%s %s", what, proc.returncode, error or "")
+
+    try:
+        stdout, _ = await asyncio.wait_for(_shielded(proc.communicate(), finished), timeout=timeout)
+        return stdout or b""
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        late = True
+        raise
 
 
 def _with_blocked_paths(message: str, blocked: List[str]) -> str:
@@ -225,9 +258,10 @@ async def _restore_component_snapshot(component: str, snapshot: str, steps: List
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        # Not stopped on a timeout: a restore killed halfway leaves a mixed tree, one left running completes (#23741)
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_SNAPSHOT_RESTORE_TIMEOUT_S)
-        out = stdout.decode(errors="replace") if stdout else ""
+        stdout = await communicate_or_leave_running(
+            proc, f"rollback: rsync restore of {component}", timeout=_SNAPSHOT_RESTORE_TIMEOUT_S
+        )
+        out = stdout.decode(errors="replace")
         if proc.returncode == 0:
             steps.append(f"rollback: restored from {snapshot}")
             logger.info("rollback: %s restored from %s", component, snapshot)

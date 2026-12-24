@@ -49,6 +49,7 @@ _STOPPERS = frozenset({"kill_and_reap", "kill_reap_and_drain", "communicate_or_k
 _TEXT_WAIT = re.compile(r"\bwait_for \( (?:[\w. ]+ \( )?[\w.\[\] ]+ \. (?:communicate|wait) \(")
 _CATCHES_TIMEOUT = frozenset({"TimeoutError", "Exception", "BaseException"})
 _CATCHES_CANCEL = frozenset({"CancelledError", "BaseException"})
+_CATCHES_ANOTHER = frozenset({"Exception", "BaseException"})
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _SKIP_TOKENS = {tokenize.COMMENT, tokenize.STRING, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT}
 
@@ -129,10 +130,10 @@ _ALLOWED_ROWS = (
     ),
     (
         "autobot-slm-backend/api/_rsync_paths.py",
-        "_restore_component_snapshot",
-        "stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_SNAPSHOT_RESTORE_TIMEOUT_S)",
+        "communicate_or_leave_running",
+        "stdout, _ = await asyncio.wait_for(_shielded(proc.communicate(), finished), timeout=timeout)",
         1,
-        "a rollback killed halfway leaves a mixed release tree; one left running completes",
+        "a deploy or rollback rsync killed halfway leaves a mixed release tree; one left running completes",
     ),
     (
         "autobot_shared/subprocess_reap.py",
@@ -195,14 +196,23 @@ def _ancestry(node: ast.AST, parents: dict) -> list[tuple[ast.AST, ast.AST]]:
     return steps
 
 
-def _on_timeout(node: ast.Try, caught_as: frozenset[str]) -> list:
-    """The parts of *node* that run when its body times out: the first handler that catches it, and ``finally``."""
+def _catching(node: ast.Try, caught_as: frozenset[str]) -> list[ast.ExceptHandler]:
+    """The first handler of *node* that catches an error known as one of *caught_as*; an empty set is no error."""
 
     def catches(handler: ast.ExceptHandler) -> bool:
         kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
         return any(k is None or getattr(k, "attr", getattr(k, "id", "")) in caught_as for k in kinds)
 
-    return [h for h in node.handlers if catches(h)][:1] + node.finalbody
+    return [h for h in node.handlers if caught_as and catches(h)][:1]
+
+
+def _passed_on(handler: ast.ExceptHandler, caught_as: frozenset[str]) -> frozenset[str]:
+    """What an outer ``try`` sees after *handler*: the same error, another one it raised, or none."""
+    last = handler.body[-1]
+    if not isinstance(last, ast.Raise):
+        return frozenset()
+    same = last.exc is None or (isinstance(last.exc, ast.Name) and last.exc.id == handler.name)
+    return caught_as if same else _CATCHES_ANOTHER
 
 
 def _in_wait_for(child: ast.AST, parent: ast.AST) -> bool:
@@ -221,12 +231,18 @@ def _has_deadline(child: ast.AST, parent: ast.AST) -> bool:
 
 
 def _guards(steps: list[tuple[ast.AST, ast.AST]]) -> list[list]:
-    """What each enclosing ``try`` runs on the timeout, which is a cancellation until the deadline's own block ends."""
-    guards, expired = [], False
+    """What each enclosing ``try`` runs on the timeout, which is a cancellation until the deadline's own block ends.
+
+    Read from the inside out: after a handler that swallows the error, an outer ``try`` runs only its ``finally``.
+    """
+    guards, caught_as = [], _CATCHES_CANCEL
     for child, parent in steps:
-        expired = expired or _has_deadline(child, parent)
+        if caught_as == _CATCHES_CANCEL and _has_deadline(child, parent):
+            caught_as = _CATCHES_TIMEOUT
         if isinstance(parent, ast.Try) and child in parent.body:
-            guards.append(_on_timeout(parent, _CATCHES_TIMEOUT if expired else _CATCHES_CANCEL))
+            handlers = _catching(parent, caught_as)
+            guards.append(handlers + parent.finalbody)
+            caught_as = _passed_on(handlers[0], caught_as) if handlers else caught_as
     return guards
 
 
@@ -352,6 +368,24 @@ def test_only_a_handler_that_runs_on_the_timeout_counts():
     assert timed_waits(waited.format("return None") + later)[0][2] is False, "the first handler takes the timeout"
     twins = f"class A:\n  async def stop(self, p):\n    pass\nclass B:\n  async def stop(self, p):\n    {stop}\n"
     assert timed_waits(waited.format("await self.stop(p)") + twins)[0][2] is False, "one of the two does not stop it"
+
+
+def test_an_outer_handler_counts_only_when_the_timeout_reaches_it():
+    stop = "await kill_and_reap(p)"
+    nested = (
+        "async def f(p):\n  try:\n    try:\n      await wait_for(p.wait(), 5)\n"
+        "    except TimeoutError as e:\n      {}\n  {}:\n    " + stop + "\n"
+    )
+    for inner, outer, stopped in (
+        ("return None", "except Exception", False),
+        ("return None", "except", False),
+        ("return None", "finally", True),
+        ("raise", "except TimeoutError", True),
+        ("raise e", "except TimeoutError", True),
+        ("raise ValueError from e", "except TimeoutError", False),
+        ("raise ValueError from e", "except Exception", True),
+    ):
+        assert timed_waits(nested.format(inner, outer))[0][2] is stopped, (inner, outer)
 
 
 def test_the_text_derivation_ignores_prose_and_spans_lines():

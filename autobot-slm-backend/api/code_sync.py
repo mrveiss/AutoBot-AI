@@ -42,6 +42,7 @@ from api._rsync_paths import (  # noqa: F401 -- re-exported: callers and tests r
     _restore_component_snapshot,
     _rsync_exclude_args,
     _with_blocked_paths,
+    communicate_or_leave_running,
 )
 
 # _CONSTRAINTS_SOURCE_SUBDIR / _REPO_ROOT_REQUIREMENT_FILES: re-exported only —
@@ -1425,7 +1426,7 @@ async def _rsync_component(
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
         )
-        stdout, _ = await communicate_or_kill(proc, timeout=120.0)
+        stdout = await communicate_or_leave_running(proc, f"rsync of {component}", timeout=120.0)
         output = stdout.decode("utf-8", errors="replace")
         if proc.returncode != 0:
             logger.error("rsync failed for %s: %s", component, output[:500])
@@ -1433,7 +1434,7 @@ async def _rsync_component(
         logger.info("rsync succeeded for %s", component)
         return True, ""
     except asyncio.TimeoutError:
-        return False, f"rsync timed out for {component}"
+        return False, f"rsync timed out for {component}; still running"
     except Exception as exc:
         return False, f"rsync error for {component}: {exc}"
 
@@ -1520,11 +1521,9 @@ async def _rsync_component_local(
     cmd = _rsync_local_cmd(source_path, component, excludes, source_dir=source_dir, dest_dir=dest_dir)
     try:
         proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
         )
-        stdout, _ = await communicate_or_kill(proc, timeout=120.0)
+        stdout = await communicate_or_leave_running(proc, f"local rsync of {component}", timeout=120.0)
         output = stdout.decode("utf-8", errors="replace")
         if proc.returncode != 0:
             logger.error("local rsync failed for %s: %s", component, output[:500])
@@ -1532,7 +1531,7 @@ async def _rsync_component_local(
         logger.info("local rsync succeeded for %s", component)
         return True, ""
     except asyncio.TimeoutError:
-        return False, f"local rsync timed out for {component}"
+        return False, f"local rsync timed out for {component}; still running"
     except Exception as exc:
         return False, f"local rsync error for {component}: {exc}"
 
