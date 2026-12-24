@@ -119,6 +119,7 @@ async def draft_per_turn(
     turns = await asyncio.to_thread(readable_turns, separation)
     await route.prepare(turns)
     session, tally = session or ExternalSession(), _Tally()
+    session.by_turn = True  # from here a failure ends that provider's part in this recording
     for turn in turns:
         await _transcribe_turn(registry, wav_path, turn, route, session, tally)
     if tally.failed and not tally.heard:

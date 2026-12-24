@@ -274,17 +274,22 @@ async def test_a_failed_rerun_leaves_the_shown_transcript_open_to_analysis():
 
 
 @pytest.mark.asyncio
-async def test_load_transcript_content_incomplete_400():
-    """Test analysis of an untranscribed recording is rejected."""
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [("processing", "Recording not yet transcribed"), ("complete", "No speech was found in this recording")],
+)
+async def test_load_transcript_content_without_a_transcript_400(status, reason):
+    """A recording without a transcript is rejected, and the answer says why there is none."""
     from api.transcripts import _load_transcript_content
 
-    pending = {"id": 456, "user_id": "test-user", "status": "processing", "has_transcript": False}
+    pending = {"id": 456, "user_id": "test-user", "status": status, "has_transcript": False}
     state = SimpleNamespace(transcriber_db=_make_db(pending))
 
     with pytest.raises(HTTPException) as exc_info:
         await _load_transcript_content(state, "456", "test-user")
 
     assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == reason
 
 
 def test_validate_analysis_request_custom_requires_prompt():

@@ -50,7 +50,7 @@ from transcriber.ai.context import (
 )
 from transcriber.ai.prompts import ANALYSIS_MAX_TOKENS, get_system_prompt
 from transcriber.deps import can_access_transcriber_row, resolve_user_id
-from transcriber.export.segments import build_segment_list
+from transcriber.export.segments import build_segment_list, missing_transcript_detail
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -82,7 +82,7 @@ async def _load_transcript_content(state: State, transcript_id: str, caller_id: 
     """Build the full transcript text for a recording (segments + speakers)."""
     rec = await _load_recording(state, transcript_id, caller_id)
     if not rec["has_transcript"]:  # a failed later run leaves the earlier transcript shown
-        raise HTTPException(status_code=400, detail="Recording not yet transcribed")
+        raise HTTPException(status_code=400, detail=missing_transcript_detail(rec))
     segments = await build_segment_list(rec["id"], state.transcriber_db)
     return Transcript(segments)
 

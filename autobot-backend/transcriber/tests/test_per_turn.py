@@ -234,3 +234,4 @@ async def test_a_failed_separating_provider_is_replaced_turn_by_turn(tmp_path, m
     draft = await orchestrator._build_draft(recording, _tone(tmp_path / "a.wav", 4), "en", "en")
     assert [(s.label, s.text) for s in draft.segments] == [("A", "first"), ("B", "second")]
     assert local.transcribe.await_count == 3  # the discarded whole file, then each turn
+    assert cloud.transcribe.await_count == 2  # the whole file and the first turn, then never again

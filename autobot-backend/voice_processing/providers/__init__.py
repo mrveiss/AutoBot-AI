@@ -146,14 +146,21 @@ class ExternalSession:
     """The one third party a recording's audio may reach, held across all of its turns (#23662)."""
 
     provider: Optional[SpeechProvider] = None
+    #: Set once single turns are sent: a provider may refuse a whole file and still take short turns.
+    by_turn: bool = False
+    #: A turn failed there, so the rest of the recording stays on this host.
+    given_up: bool = False
 
     def refuses(self, candidate: SpeechProvider) -> bool:
-        """True for a second external provider: one recording reaches one third party at most."""
-        return candidate.is_external and self.provider is not None and candidate is not self.provider
+        """True for a second external provider, and for the one that already failed a turn."""
+        if not candidate.is_external:
+            return False
+        return self.given_up or (self.provider is not None and candidate is not self.provider)
 
     def note(self, candidate: SpeechProvider, status: str) -> None:
         if candidate.is_external and status != _UNAVAILABLE:
             self.provider = candidate
+            self.given_up = self.given_up or (self.by_turn and status == _RAISED)
 
 
 _ONE_READ: ContextVar[Optional[dict]] = ContextVar("speech_choice_read", default=None)
