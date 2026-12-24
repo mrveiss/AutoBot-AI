@@ -279,6 +279,7 @@ class AsyncOperationsMixin:
         layer = {"main": self.base_config_file, "settings": self.settings_file}.get(config_type)
         if layer is not None:
             await asyncio.to_thread(reload_if_repaired, self, layer)  # build on a repaired file (#23738)
+            await asyncio.to_thread(require_loadable, layer)  # a file broken since the load is named
         # From the file: the Redis copy has its secrets redacted, and may be older than the file.
         loaded = await self.load_config_async(config_type, use_cache=False)
         config = copy.deepcopy(loaded)  # a refused save changes nothing live

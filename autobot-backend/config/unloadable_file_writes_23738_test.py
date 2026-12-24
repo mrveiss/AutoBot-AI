@@ -210,6 +210,11 @@ def test_the_async_setter_loads_a_repaired_settings_file_and_builds_on_it(manage
     asyncio.run(manager.set_config_value_async("settings", "ui.theme", "new"))
     assert _on_disk(target) == {**_USER_FILE, "ui": {"theme": "new"}}
 
+    target.write_text(_BROKEN_JSON["syntax"], encoding="utf-8")  # broken again, after a good load
+    with pytest.raises(ConfigFileUnloadableError, match="settings.json"):
+        asyncio.run(manager.set_config_value_async("settings", "ui.theme", "other"))
+    assert target.read_text(encoding="utf-8") == _BROKEN_JSON["syntax"]
+
 
 def test_a_read_after_the_repair_is_not_the_defaults(manager, tmp_path):
     _load_broken_then_repair(manager, tmp_path, _USER_FILE)
