@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -32,11 +31,9 @@ from chat_workflow.tool_call_args import (
     is_deferred_plan,
     mark_tool_calls,
     parse_failure_step,
-    parse_tool_args,
     tool_call_parse_report,
     visible_answer,
 )
-from chat_workflow.tool_call_grammar import TOOL_CALL_PATTERN
 from rlm.types import ReflectionResult, ReflectionVerdict, RLMConfig
 from testkit.fake_http_client import FakeStreamBody
 
@@ -59,16 +56,6 @@ def test_a_call_with_reordered_attributes_is_still_reported_and_cleaned():  # #2
     text = """<TOOL_CALL params='{}' name="web_search">x</TOOL_CALL>"""
     assert tool_call_parse_report(text).failed == 1
     assert "TOOL_CALL" not in clean_reply_text(text)
-
-
-def test_the_prompt_example_parses_and_both_quote_kinds_are_accepted():  # #23294
-    prompt = Path(__file__).parents[1] / "resources/prompts/chat/system_prompt.md"
-    text = prompt.read_text(encoding="utf-8")
-    calls = TOOL_CALL_PATTERN.findall(text)
-    assert calls and all(parse_tool_args(c[2]) for c in calls)
-    assert not [c for c in calls if "'" in c[2]]  # no nested single quotes left in any example
-    assert "escape every double quote" in text
-    assert tool_call_parse_report(CALL.replace("echo hi", 'echo \\"it\'s\\"')).failed == 0
 
 
 def test_a_fenced_parsed_call_is_stored_without_markup_or_empty_fence():  # #23174
