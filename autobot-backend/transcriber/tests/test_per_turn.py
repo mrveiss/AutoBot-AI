@@ -234,3 +234,23 @@ async def test_a_failed_separating_provider_is_replaced_turn_by_turn(tmp_path, m
     draft = await orchestrator._build_draft(recording, _tone(tmp_path / "a.wav", 4), "en", "en")
     assert [(s.label, s.text) for s in draft.segments] == [("A", "first"), ("B", "second")]
     assert local.transcribe.await_count == 3  # the discarded whole file, then each turn
+    assert cloud.transcribe.await_count == 2  # the whole file and the first turn, then never again
+
+
+@pytest.mark.asyncio
+async def test_a_hang_fails_the_run_even_when_the_engine_answers_again_before_it_is_asked(tmp_path, monkeypatch):
+    engine = _provider("local", side_effect=[_said("heard"), pipeline.TranscriptionEngineHung(), _said("later")])
+    monkeypatch.setattr(per_turn, "whisper_engine_hung", lambda: False)
+    registry = SpeechProviderRegistry()
+    registry.register("en", engine)
+    separation = _separated(("A", 0, 1), ("B", 1, 2), ("A", 2, 3))
+    with pytest.raises(TranscriptionUnavailableError):
+        await draft_per_turn(registry, _tone(tmp_path / "a.wav", 3), separation, RecordingRoute("en", "en"))
+
+
+@pytest.mark.parametrize("text", ["你好世界", "你 好世 界"])
+def test_a_split_keeps_the_spacing_of_the_engine(text):
+    words = [{"word": w, "start": float(i), "end": i + 1.0} for i, w in enumerate("你好世界")]
+    segment = TranscriptSegment(text, 0.0, 4.0, 0.9, words=words)
+    pieces = split_at_speaker_changes(segment, [SpeakerSegment("A", 0, 2), SpeakerSegment("B", 2, 4)], "A")
+    assert [p.text for _, p in pieces] == [text[: text.index("世")].strip(), text[text.index("世") :]]

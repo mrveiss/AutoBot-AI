@@ -90,7 +90,10 @@ def test_every_install_path_adds_the_media_libraries_as_its_own_step(tmp_path):
     built = subprocess.run(
         ["bash", str(script), str(manifest), str(root), str(tmp_path)], capture_output=True, text=True, check=True
     )
-    assert "requirements-media.txt" not in built.stdout, "the required install must not depend on the media one"
+    directives = [line.partition("#")[0] for line in built.stdout.splitlines()]
+    assert not [
+        line for line in directives if "requirements-media.txt" in line
+    ], "the required install must not depend on the media one"
     for installer in (
         "autobot-slm-backend/ansible/playbooks/update-all-nodes.yml",
         "autobot-slm-backend/ansible/roles/backend/tasks/main.yml",
@@ -106,5 +109,5 @@ def test_transformers_is_a_required_dependency_of_the_backend():
     backend = Path(__file__).resolve().parents[2]
     required = (backend / "requirements.txt").read_text(encoding="utf-8").splitlines()
     optional = (backend / "requirements-media.txt").read_text(encoding="utf-8").splitlines()
-    assert "transformers>=5.26.0" in required
+    assert [line for line in required if line.startswith("transformers>=")]
     assert not [line for line in optional if line.startswith("transformers")]

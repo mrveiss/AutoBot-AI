@@ -13,7 +13,7 @@ import pytest_asyncio
 from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
 
-from transcriber.corrections import split_segment
+from transcriber.corrections import join_segments, split_segment
 from transcriber.database import Database
 from transcriber.db_schema import StaleTranscript
 from transcriber.deps import authenticate, get_transcriber_db_from_request
@@ -190,3 +190,56 @@ async def test_a_split_counted_in_text_that_has_changed_writes_nothing(ctx):
     refused = await ctx.client.post(_seg(ctx.segments[0], "split"), json=body)
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "changed"
     assert await ctx.db.list_segments(ctx.rid) == before
+
+
+async def _every_correction(ctx):
+    """One call per store method that corrects, made as if the request's own check had already passed."""
+    first, second, third = [await ctx.db.get_segment(i) for i in ctx.segments]
+    ada = first["speaker_id"]
+    return [
+        lambda: ctx.db.update_segment_text(first["id"], "typed", expected_text=first["text"]),
+        lambda: ctx.db.set_segment_speaker(first["id"], ctx.ben),
+        lambda: ctx.db.apply_split(first, *split_segment(first, 4)),
+        lambda: ctx.db.apply_join(second, third, join_segments(second, third)),
+        lambda: ctx.db.create_note(first["id"], ctx.rid, "note"),
+        lambda: ctx.db.name_speaker(ada, "Anna"),
+        lambda: ctx.db.merge_speakers(ada, ctx.ben),
+        lambda: ctx.db.link_speaker(ada, 1),
+        lambda: ctx.db.unlink_speaker(ada),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_run_queued_after_the_check_still_refuses_every_correction(ctx):
+    note = await ctx.db.create_note(ctx.segments[0], ctx.rid, "kept")
+    calls = await _every_correction(ctx)
+    await ctx.db.update_recording_status(ctx.rid, "pending")
+    await ctx.db.update_recording_fields(ctx.rid, run_requested_at=time.time())
+    before = await ctx.db.read_transcript(ctx.rid)
+    for call in [*calls, lambda: ctx.db.update_note(note, "lost"), lambda: ctx.db.delete_note(note)]:
+        with pytest.raises(StaleTranscript) as refused:
+            await call()
+        assert refused.value.code == "already_running"
+    assert await ctx.db.read_transcript(ctx.rid) == before
+
+
+@pytest.mark.asyncio
+async def test_a_worker_that_comes_back_cannot_publish_over_a_correction(ctx):
+    await ctx.db.update_recording_status(ctx.rid, "pending")
+    run_id = await ctx.db.claim_run(ctx.rid, time.time() - 10**6)
+    await ctx.db.update_segment_text(ctx.segments[0], "typed", expected_text="one two three")
+    assert not await ctx.db.publish_run(ctx.rid, run_id, 9, {})
+    assert (await ctx.db.list_segments(ctx.rid))[0]["text"] == "typed"
+    assert (await ctx.db.get_recording(ctx.rid))["failure_stage"] == "Abandoned"
+
+
+@pytest.mark.asyncio
+async def test_a_split_made_before_a_join_brought_in_engine_text_is_refused(ctx):
+    first, second, _ = ctx.segments
+    await ctx.db.update_segment_text(second, "", expected_text="four")
+    row, silent = await ctx.db.get_segment(first), await ctx.db.get_segment(second)
+    joined = {**join_segments(row, silent), "end_time": row["end_time"], "words": row["words"]}
+    await ctx.db.apply_join(row, silent, joined)
+    with pytest.raises(StaleTranscript):
+        await ctx.db.apply_split(row, *split_segment(row, 4))
+    assert (await ctx.db.get_segment(first))["original_text"] == "one two three four"

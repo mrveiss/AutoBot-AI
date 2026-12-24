@@ -78,7 +78,7 @@ async def test_delete_recording_missing_raises(db):
 @pytest.mark.asyncio
 async def test_update_speaker_missing_raises(db):
     with pytest.raises(KeyError):
-        await db.update_speaker(9999, "Alice")
+        await db.name_speaker(9999, "Alice")
 
 
 @pytest.mark.asyncio

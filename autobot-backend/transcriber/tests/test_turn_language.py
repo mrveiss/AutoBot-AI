@@ -20,6 +20,7 @@ from voice_processing.providers import (
     AUTO_LANGUAGE,
     SpeechProvider,
     SpeechProviderRegistry,
+    TranscriptionUnavailableError,
     TranscriptSegment,
 )
 
@@ -126,6 +127,7 @@ async def test_noise_is_dropped_and_counted_and_short_answers_are_kept(tmp_path,
     registry = SpeechProviderRegistry()
     registry.register("en", _provider("local", text="yes"))
     wav = _audio(tmp_path / "a.wav", [(1, 0), (1, 9000)])
+    caplog.set_level("INFO", logger="transcriber.per_turn")
     draft = await _draft(registry, wav, [("A", 0, 1), ("B", 1, 2)], _Ear(), language="en")
     assert [s.text for s in draft.segments] == ["yes"]
     assert draft.noise_turns == 1
@@ -152,6 +154,27 @@ async def test_a_doubtful_turn_reaches_the_local_engine_of_its_language(tmp_path
     draft = await _draft(registry, wav, [("A", 0, 3)], _Ear([("lv", 0.3)], scores={"lv": -0.2}))
     assert [s.text for s in draft.segments] == ["latvian engine"]
     general.transcribe.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("local_works", [True, False])
+async def test_a_turn_only_the_failed_cloud_covers_is_taken_on_this_host(tmp_path, local_works):
+    registry, local = _registry()
+    cloud = _provider("cloud", external=True)
+    cloud.transcribe = AsyncMock(side_effect=RuntimeError("down"))
+    registry.register("lv", cloud)
+    registry.declare_opt_in(cloud, lambda: True)
+    wav = _audio(tmp_path / "a.wav", [(6, 9000)])
+    turns, ear = [("A", 0, 3), ("B", 3, 6)], _Ear([("lv", 0.9)], [("lv", 0.9)])
+    if local_works:
+        draft = await _draft(registry, wav, turns, ear)
+        assert [s.label for s in draft.segments] == ["A", "B"] and draft.failed_turns == 0
+    else:
+        local.transcribe = AsyncMock(side_effect=RuntimeError("no model"))
+        with pytest.raises(TranscriptionUnavailableError) as caught:
+            await _draft(registry, wav, turns, ear)
+        assert {"cloud: RuntimeError", "local: RuntimeError"} <= set(caught.value.reasons)
+    assert cloud.transcribe.await_count == 1
 
 
 @pytest.mark.asyncio

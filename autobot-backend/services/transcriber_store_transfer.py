@@ -190,7 +190,7 @@ def _stage(old: Path, staging: Path, new: Path) -> CopyOutcome:
     if counts != source_counts:
         raise StoreRelocationRefused(f"the copy holds {counts} rows but the old store holds {source_counts}")
     copied = sum(1 for p in staging.rglob("*") if p.is_file())
-    marker = {**counts, "files": _staged_hashes(staging)}
+    marker = {**counts, "files": _staged_hashes(staging), "source": str(old)}
     (staging / STAGED_MARKER).write_text(json.dumps(marker), encoding="utf-8")  # last: the copy is complete
     return CopyOutcome(copied, rewritten)
 
@@ -276,6 +276,7 @@ def _verify_staged(staging: Path) -> None:
     """The staged files still hash as recorded, and the database is sound and holds the recorded row counts."""
     staged_db = staging / TRANSCRIBER_DB_NAME
     recorded = json.loads((staging / STAGED_MARKER).read_text(encoding="utf-8"))
+    recorded.pop("source", None)
     if recorded.pop("files", None) != _staged_hashes(staging):
         raise StoreRelocationRefused("the staged files no longer match the hashes recorded when they were staged")
     _check_integrity(staged_db)
@@ -297,6 +298,16 @@ def _swap_into_place(staging: Path, new: Path, aside: Path) -> None:
         raise
 
 
+def _refuse_other_source(staging: Path, old: Path) -> None:
+    """The approval named one old store: a copy staged from it is never replaced with a copy of another."""
+    source = json.loads((staging / STAGED_MARKER).read_text(encoding="utf-8")).get("source", str(old))
+    if source != str(old):  # a marker from before the source was recorded names none
+        raise StoreRelocationRefused(
+            f"the staged copy was made from {source}, but the old store is now {old}; both and the copy are left "
+            "as they are: restore the setting, or remove the staged copy to be asked again"
+        )
+
+
 def refresh_staged_store(old: Path, new: Path) -> CopyOutcome | None:
     """Copy *old* again before an approved copy takes effect: it stayed in use after staging (#23459).
 
@@ -307,6 +318,7 @@ def refresh_staged_store(old: Path, new: Path) -> CopyOutcome | None:
     staging = store_staging_dir(new)
     if not is_staged(new) or not (old / TRANSCRIBER_DB_NAME).is_file() or not destination_is_unused(new):
         return None
+    _refuse_other_source(staging, old)
     _refuse_overlap(old, new)
     _refuse_symlinks(old)
     with _staging_lock(new):

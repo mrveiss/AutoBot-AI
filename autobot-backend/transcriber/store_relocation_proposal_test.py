@@ -161,3 +161,13 @@ def test_the_pair_index_is_in_a_migration_and_its_adoption_marker():
     index = "uq_approvals_pending_transcriber_store_relocate"
     assert index in migration and action.ACTION in migration and "context ->> 'old'" in migration
     assert ("approvals", index) in baseline.INDEX_MARKERS["20261221_135"]
+
+
+@pytest.mark.asyncio
+async def test_a_copy_is_recorded_on_the_request_for_these_two_stores(monkeypatch):
+    monkeypatch.setattr(proposal, "legacy_data_dir", lambda: pathlib.Path("/old"))
+    monkeypatch.setattr(proposal, "transcriber_data_dir", lambda: pathlib.Path("/new"))
+    session = FakeAsyncSession(results=[FakeResult([])])
+    await proposal._approved_proposal(session)
+    sql = str(session.statements[0].compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert "/old" in sql and "/new" in sql and "'copy'" in sql

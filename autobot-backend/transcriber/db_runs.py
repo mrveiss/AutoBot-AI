@@ -9,9 +9,15 @@ finished, so a failed run changes nothing a user can see and no earlier transcri
 Every state change is one conditional UPDATE, so two requests or two workers cannot both win.
 """
 
+import contextlib
 import json
+import time
+from typing import AsyncIterator
 
 import aiosqlite
+
+from autobot_shared.env_registry import env
+from transcriber.db_schema import StaleTranscript
 
 CURRENT_VERSION = "(SELECT transcript_version FROM recordings WHERE id=?)"
 
@@ -62,9 +68,60 @@ _RESERVE_VERSION_SQL = (
 )
 
 
-def run_abandoned(recording: dict, now: float, stale_after: float) -> bool:
-    """True for a run under way whose worker has stopped saying it is alive."""
-    return recording["status"] == "processing" and (recording["heartbeat_at"] or 0) < now - stale_after
+_CORRECTED_ROW = {
+    "segment": "SELECT * FROM segments WHERE id=?",
+    "speaker": "SELECT * FROM speakers WHERE id=?",
+    "note": "SELECT n.*, s.version FROM notes n JOIN segments s ON s.id=n.segment_id WHERE n.id=?",
+}
+_RETIRE_SQL = (
+    "UPDATE recordings SET run_id=run_id+1, status='error', failure_stage='Abandoned', "
+    "failure_reason='The run stopped without a result.' WHERE id=?"
+)
+
+
+def run_is_live(recording: dict | aiosqlite.Row, now: float) -> bool:
+    """True while a run is queued, however long the queue, or under way with a fresh heartbeat.
+
+    A queued run will replace what is shown, so an edit made meanwhile would drop out of sight. One the queue
+    lost can be cancelled or asked for again; a run whose worker died blocks nothing.
+    """
+    if recording["status"] == "processing":
+        return (recording["heartbeat_at"] or 0) >= now - env("AUTOBOT_TRANSCRIBER_STALE_AFTER_SECONDS")
+    return recording["status"] == "pending" and bool(recording["run_requested_at"])
+
+
+async def _admit_correction(conn: aiosqlite.Connection, recording_id: int, version: int) -> None:
+    """Refuse a correction that a run would hide, in the transaction that writes it.
+
+    A run whose worker stopped is retired here: should that worker come back, it can no longer publish over
+    the correction.
+    """
+    cur = await conn.execute(
+        "SELECT status, run_requested_at, heartbeat_at, transcript_version FROM recordings WHERE id=?", (recording_id,)
+    )
+    recording = await cur.fetchone()
+    if run_is_live(recording, time.time()):
+        raise StaleTranscript("This recording is being processed.", "already_running")
+    if version != recording["transcript_version"]:
+        raise StaleTranscript("This belongs to an earlier transcript.", "old_version")
+    if recording["status"] == "processing":
+        await conn.execute(_RETIRE_SQL, (recording_id,))
+
+
+class UnconfirmedCorrections(Exception):
+    """A new run would hide corrections the user has not been asked about; *counts* says how many."""
+
+    def __init__(self, counts: dict[str, int]) -> None:
+        super().__init__("the transcript holds corrections")
+        self.counts = counts
+
+
+async def _corrections(conn: aiosqlite.Connection, recording_id: int) -> dict[str, int]:
+    counts = {}
+    for name, sql in _CORRECTION_COUNTS:
+        cur = await conn.execute(sql, (recording_id, recording_id))
+        counts[name] = (await cur.fetchone())[0]
+    return counts
 
 
 class RunStore:
@@ -78,6 +135,17 @@ class RunStore:
         await self._db().commit()
         return cur.rowcount == 1
 
+    @contextlib.asynccontextmanager
+    async def _correction(self, kind: str, row_id: int) -> AsyncIterator[tuple[aiosqlite.Connection, aiosqlite.Row]]:
+        """The write transaction of one correction: the row as it is now, and nothing can start a run meanwhile."""
+        async with self._write() as conn:
+            cur = await conn.execute(_CORRECTED_ROW[kind], (row_id,))
+            row = await cur.fetchone()
+            if row is None:
+                raise KeyError(f"no {kind} with id={row_id}")
+            await _admit_correction(conn, row["recording_id"], row["version"])
+            yield conn, row
+
     async def queue_run(
         self,
         recording_id: int,
@@ -87,15 +155,39 @@ class RunStore:
         stuck_after: float,
         expected_speakers: int | None,
         language: str | None,
-    ) -> bool:
-        """Claim a finished, failed or abandoned recording for a new run; False if one is under way."""
-        return await self._change(
-            """UPDATE recordings SET status='pending', run_id=run_id+1, run_requested_at=?, heartbeat_at=NULL,
-                   failure_stage=NULL, failure_reason=NULL, expected_speakers=?, requested_language=?
-               WHERE id=? AND (status IN ('complete','error')
-                   OR (status='pending' AND (run_requested_at IS NULL OR run_requested_at<?))
-                   OR (status='processing' AND (heartbeat_at IS NULL OR heartbeat_at<?)))""",
-            (now, expected_speakers, language, recording_id, now - stuck_after, now - stale_after),
+        confirmed: bool = True,
+    ) -> int | None:
+        """Claim a finished, failed or abandoned recording for a new run; its run id, or None if one is under way.
+
+        Raises :class:`UnconfirmedCorrections` when the shown transcript holds any and *confirmed* is false.
+        """
+        async with self._write() as conn:
+            if not confirmed and any((counts := await _corrections(conn, recording_id)).values()):
+                raise UnconfirmedCorrections(counts)
+            cur = await conn.execute(
+                """UPDATE recordings SET status='pending', run_id=run_id+1, run_requested_at=?, heartbeat_at=NULL,
+                       failure_stage=NULL, failure_reason=NULL, expected_speakers=?, requested_language=?
+                   WHERE id=? AND (status IN ('complete','error')
+                       OR (status='pending' AND (run_requested_at IS NULL OR run_requested_at<?))
+                       OR (status='processing' AND (heartbeat_at IS NULL OR heartbeat_at<?))) RETURNING run_id""",
+                (now, expected_speakers, language, recording_id, now - stuck_after, now - stale_after),
+            )
+            rows = await cur.fetchall()
+        return rows[0]["run_id"] if rows else None
+
+    async def note_run_sent(self, recording_id: int, run_id: int, now: float) -> None:
+        """Queued run *run_id* is with the broker; a later run of the recording is not touched."""
+        await self._change(
+            "UPDATE recordings SET run_requested_at=? WHERE id=? AND run_id=? AND status='pending'",
+            (now, recording_id, run_id),
+        )
+
+    async def fail_unsent_run(self, recording_id: int, run_id: int, stage: str, reason: str) -> None:
+        """Queued run *run_id* never reached the broker; a later run of the recording is not touched."""
+        await self._change(
+            "UPDATE recordings SET status='error', failure_stage=?, failure_reason=? "
+            "WHERE id=? AND run_id=? AND status='pending'",
+            (stage, reason, recording_id, run_id),
         )
 
     async def cancel_queued_run(self, recording_id: int) -> bool:
@@ -111,17 +203,19 @@ class RunStore:
             (recording_id,),
         )
 
-    async def claim_run(self, recording_id: int, now: float) -> int | None:
-        """A worker takes a pending recording; returns its run id, or None if it was not pending."""
-        claimed = await self._change(
+    async def claim_run(self, recording_id: int, now: float, *, queued_run: int | None = None) -> int | None:
+        """A worker takes a pending recording; returns its run id, or None if it was not pending.
+
+        *queued_run* is the run whose options the worker has read: None too when another has taken its place.
+        """
+        cur = await self._db().execute(
             "UPDATE recordings SET status='processing', heartbeat_at=?, run_id=run_id+1 "
-            "WHERE id=? AND status='pending'",
-            (now, recording_id),
+            "WHERE id=? AND status='pending' AND run_id=COALESCE(?, run_id) RETURNING run_id",
+            (now, recording_id, queued_run),
         )
-        if not claimed:
-            return None
-        cur = await self._db().execute("SELECT run_id FROM recordings WHERE id=?", (recording_id,))
-        return (await cur.fetchone())[0]
+        rows = await cur.fetchall()
+        await self._db().commit()
+        return rows[0]["run_id"] if rows else None
 
     async def heartbeat(self, recording_id: int, run_id: int, now: float) -> None:
         await self._change("UPDATE recordings SET heartbeat_at=? WHERE id=? AND run_id=?", (now, recording_id, run_id))
@@ -183,11 +277,7 @@ class RunStore:
 
     async def corrections(self, recording_id: int) -> dict[str, int]:
         """What the user has added to the current transcript by hand."""
-        counts = {}
-        for name, sql in _CORRECTION_COUNTS:
-            cur = await self._db().execute(sql, (recording_id, recording_id))
-            counts[name] = (await cur.fetchone())[0]
-        return counts
+        return await _corrections(self._db(), recording_id)
 
 
 class AnalysisStore:

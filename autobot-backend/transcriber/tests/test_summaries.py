@@ -19,7 +19,7 @@ from api import transcripts
 from api.schemas_transcripts import AnalysisType, TranscriptAnalyzeRequest
 from llm_shared.allowed_providers import only_allowed
 from services.llm_fallback_chain import ProviderNotAllowed, only_external, resolve_attempt_provider
-from transcriber.ai.context import Transcript, main_language
+from transcriber.ai.context import Transcript, fingerprint, main_language
 from transcriber.database import Database
 from transcriber.export.segments import build_segment_list
 from transcriber.models import AiAskRequest, TranscriberExportRequest
@@ -257,3 +257,21 @@ async def test_a_disallowed_candidate_is_left_out_so_an_allowed_local_one_is_sti
         provider, _ = await resolve_attempt_provider(_Chain(), "ollama", None)
 
     assert provider.provider_name == "vllm"
+
+
+def test_a_moved_boundary_makes_a_summary_outdated():
+    seg = {"speaker_name": "A", "start": 10.1, "end": 11.0, "text": "same"}
+    assert len({fingerprint([seg]), fingerprint([{**seg, "start": 10.9}]), fingerprint([{**seg, "end": 11.5}])}) == 3
+
+
+def test_a_language_is_named_only_when_all_speakers_share_it():
+    spoken = [{"speaker_language": code} for code in ("lv", "lv", None)]
+    assert main_language(spoken) == "lv"
+    assert main_language([*spoken, {"speaker_language": "ru"}]) is None
+
+
+def test_the_hosted_inference_service_is_not_taken_for_a_local_model():
+    with only_external("openai"):
+        assert only_allowed(["huggingface", "ollama", "openai"]) == ["ollama", "openai"]
+    with only_external("huggingface"):
+        assert only_allowed(["huggingface"]) == ["huggingface"]

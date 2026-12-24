@@ -38,7 +38,7 @@ from autobot_shared.security.path_validator import validate_path
 from autobot_shared.ssot_constants import SecurityConstants
 from security.upload_filename_policy import require_safe_upload
 from transcriber.database import Database
-from transcriber.db_runs import run_abandoned
+from transcriber.db_runs import run_is_live
 from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_transcriber_db_from_request
 from transcriber.models import MAX_EXPECTED_SPEAKERS, RecordingOut, RecordingStatus
 from transcriber.routes.runs import enqueue_transcription
@@ -74,8 +74,8 @@ async def upload_recording(
     project_id: int,
     request: Request,
     file: UploadFile = File(...),
-    expected_speakers: int | None = Form(None, ge=1, le=MAX_EXPECTED_SPEAKERS),
     db: Database = Depends(get_transcriber_db_from_request),
+    expected_speakers: int | None = Form(None, ge=1, le=MAX_EXPECTED_SPEAKERS),
 ):
     project = await db.get_project(project_id)
     if not project or not caller_can_access(project, request):
@@ -125,7 +125,7 @@ async def upload_recording(
     )
 
     # GH#10128 F5: a broken broker must not 500 the upload; the recording shows it instead (#23666).
-    await enqueue_transcription(db, rid)
+    await enqueue_transcription(db, rid, (await db.get_recording(rid))["run_id"])
 
     rec = await db.get_recording(rid)
     return RecordingOut(**rec)
@@ -182,7 +182,7 @@ async def _progress_stream(recording_id: int, db: Database, request: Request) ->
             yield ": keepalive\n\n"
         if status in (RecordingStatus.COMPLETE.value, RecordingStatus.ERROR.value):
             return
-        if run_abandoned(rec, time.time(), env("AUTOBOT_TRANSCRIBER_STALE_AFTER_SECONDS")):
+        if rec["status"] == "processing" and not run_is_live(rec, time.time()):
             yield f"data: {json.dumps({'error': True, 'step': 'abandoned'})}\n\n"
             return
         await _sleep(_PROGRESS_POLL_S)

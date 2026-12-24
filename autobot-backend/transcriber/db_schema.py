@@ -18,19 +18,24 @@ _ADD_COLUMN = re.compile(r"ALTER TABLE (\w+) ADD COLUMN (\w+)", re.IGNORECASE)
 
 
 class StaleTranscript(Exception):
-    """The transcript changed under the caller, or the rows belong to a version no longer shown."""
+    """The transcript changed under the caller, is being replaced, or is no longer shown; *code* says which."""
+
+    def __init__(self, message: str, code: str = "changed") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 @contextlib.asynccontextmanager
-async def write_transaction(path: str) -> AsyncIterator[aiosqlite.Connection]:
+async def write_transaction(path: str, *, reading: bool = False) -> AsyncIterator[aiosqlite.Connection]:
     """A connection of its own holding SQLite's write lock, so what is read inside stays true until commit.
 
     Separate from the shared connection, whose other coroutines would otherwise join the transaction.
+    *reading* takes no write lock: every query inside then sees the store as it was at the first one.
     """
     async with aiosqlite.connect(path) as conn:
         conn.row_factory = aiosqlite.Row
         await apply_sqlite_pragmas_async(conn)
-        await conn.execute("BEGIN IMMEDIATE")
+        await conn.execute("BEGIN" if reading else "BEGIN IMMEDIATE")
         try:
             yield conn
         except BaseException:
@@ -254,3 +259,18 @@ ALTER TABLE transcript_versions ADD COLUMN speech_model_note TEXT;
 )
 # The highest version number handed to a run, so two runs never get the same one (#23666).
 MIGRATIONS.append((11, "ALTER TABLE recordings ADD COLUMN reserved_version INTEGER NOT NULL DEFAULT 0;"))
+# A transcript from before #23666 is listed as a version too, with what is known about its run.
+MIGRATIONS.append(
+    (
+        12,
+        """
+INSERT OR IGNORE INTO transcript_versions (recording_id, version, created_at, engine_used, language_detected,
+    separation_status, separation_reason, failed_turns, noise_turns, speech_model, speech_model_revision,
+    speech_model_note)
+SELECT id, transcript_version, uploaded_at, engine_used, language_detected, separation_status, separation_reason,
+    failed_turns, noise_turns, speech_model, speech_model_revision, speech_model_note
+FROM recordings WHERE EXISTS
+    (SELECT 1 FROM segments s WHERE s.recording_id=recordings.id AND s.version=recordings.transcript_version);
+""",
+    )
+)

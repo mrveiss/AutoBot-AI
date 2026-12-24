@@ -88,6 +88,17 @@ async def test_the_same_third_party_keeps_serving_later_turns():
 
 
 @pytest.mark.asyncio
+async def test_a_failed_whole_file_leaves_the_turns_open_and_a_failed_turn_ends_them():
+    chosen, local = _Provider("chosen", True, RuntimeError("down")), _Provider("local")
+    registry, session = _registry(chosen, local), ExternalSession()
+    await registry.transcribe_with_fallback("whole", "lv", session)
+    session.by_turn = True
+    for turn in ("turn-1", "turn-2"):
+        assert (await registry.transcribe_with_fallback(turn, "lv", session)).provider is local
+    assert chosen.heard == ["whole", "turn-1"]
+
+
+@pytest.mark.asyncio
 async def test_undecided_language_stays_here_even_when_a_third_party_is_chosen():
     chosen, local = _Provider("chosen", True), _Provider("local")
     registry = _registry(chosen, local, language=AUTO_LANGUAGE)

@@ -29,15 +29,20 @@ _MIME = {
 _EXT = {"docx": "docx", "pdf": "pdf", "srt": "srt", "vtt": "vtt"}
 
 
-async def _stored_summary(db: Database, recording_id: int, body: TranscriberExportRequest) -> str | None:
-    """The stored analysis the export asked for; subtitle formats carry the transcript only."""
+async def _stored_summary(
+    db: Database, recording_id: int, segments: list[dict], body: TranscriberExportRequest
+) -> str | None:
+    """The stored analysis the export asked for, judged against the *segments* it goes out with.
+
+    Subtitle formats carry the transcript only.
+    """
     if body.format in ("srt", "vtt") and (body.summary or not body.include_transcript):
         raise HTTPException(400, "A summary can be exported as DOCX or PDF")
     if not body.summary:
         return None
     for row in await db.list_analyses(recording_id):
         if row["action"] == body.summary:
-            return _with_notes(row, await build_segment_list(recording_id, db))
+            return _with_notes(row, segments)
     raise HTTPException(404, "No stored summary for this recording")
 
 
@@ -98,8 +103,10 @@ async def export_recording(
     fmt, title = body.format, rec["filename"]
     if fmt not in _MIME:
         raise HTTPException(400, f"Unknown format: {fmt}")
-    summary = await _stored_summary(db, recording_id, body)
-    segments = await build_segment_list(recording_id, db) if body.include_transcript else []
+    segments = await build_segment_list(recording_id, db)
+    summary = await _stored_summary(db, recording_id, segments, body)
+    if not body.include_transcript:
+        segments = []
     if fmt in ("srt", "vtt"):
         return _attachment(_subtitles(fmt, segments, body), title, fmt)
     return _attachment(_document(fmt, title, segments, summary, body), title, fmt)

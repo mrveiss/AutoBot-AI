@@ -8,11 +8,17 @@
 from transcriber.database import Database
 
 
+def missing_transcript_detail(recording: dict) -> str:
+    """Why a recording has no transcript to work with: nothing was said in it, or no run has finished yet."""
+    if recording["status"] == "complete":
+        return "No speech was found in this recording"
+    return "Recording not yet transcribed"
+
+
 async def build_segment_list(recording_id: int, db: Database) -> list[dict]:
     """Join segments with speaker display names and per-segment notes."""
-    speakers = {s["id"]: s for s in await db.list_speakers(recording_id)}
-    segments = await db.list_segments(recording_id)
-    notes = await db.list_notes(recording_id)
+    listed, segments, notes = await db.read_transcript(recording_id)
+    speakers = {s["id"]: s for s in listed}
     notes_by_seg: dict[int, list] = {}
     for n in notes:
         notes_by_seg.setdefault(n["segment_id"], []).append(n)

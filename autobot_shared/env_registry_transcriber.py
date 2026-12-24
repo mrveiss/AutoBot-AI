@@ -384,3 +384,14 @@ register_env_var(
         range=(500.0, 10000000.0),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_VIDEO_PROBE_SECONDS",
+        type=float,
+        default=10.0,
+        description="Longest a request waits to learn whether a recording has a picture (#23668).",
+        component="transcriber",
+        range=(0.1, 120.0),
+    )
+)

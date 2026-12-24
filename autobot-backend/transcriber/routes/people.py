@@ -19,7 +19,7 @@ from transcriber.models import (
     SpeakerSuggestion,
 )
 from transcriber.name_suggestions import suggest
-from transcriber.routes.transcripts import _require_editable, _require_recording_owner
+from transcriber.routes.transcripts import _require_editable, _require_recording_owner, correction_refusals
 
 router = APIRouter(tags=["transcriber-people"], dependencies=[Depends(authenticate)])
 
@@ -79,10 +79,6 @@ async def remove_person(person_id: int, request: Request, db: Database = Depends
     return Response(status_code=204)
 
 
-def _named_by_user(speaker: dict) -> bool:
-    return speaker["display_name"] != speaker["label"]
-
-
 @router.put("/speakers/{speaker_id}/link", response_model=SpeakerOut)
 async def link_speaker(
     speaker_id: int, body: SpeakerLink, request: Request, db: Database = Depends(get_transcriber_db_from_request)
@@ -93,15 +89,15 @@ async def link_speaker(
     await _require_recording_owner(speaker["recording_id"], request, db)
     await _require_editable(speaker["recording_id"], db, speaker)
     if body.project_speaker_id is None:
-        await db.unlink_speaker(speaker_id)
+        with correction_refusals():
+            await db.unlink_speaker(speaker_id)
         return SpeakerOut(**await db.get_speaker(speaker_id))
     person = await _owned_person(body.project_speaker_id, request, db)
     recording = await db.get_recording(speaker["recording_id"])
     if person["project_id"] != recording["project_id"]:
         raise HTTPException(400, "That speaker belongs to another project")
-    if body.from_suggestion and _named_by_user(speaker):
-        raise HTTPException(409, "This speaker has already been named")
-    await db.link_speaker(speaker_id, person["id"])
+    with correction_refusals():
+        await db.link_speaker(speaker_id, person["id"], only_unnamed=body.from_suggestion)
     return SpeakerOut(**await db.get_speaker(speaker_id))
 
 

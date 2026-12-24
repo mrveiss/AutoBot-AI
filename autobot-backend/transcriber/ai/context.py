@@ -7,7 +7,6 @@
 
 import hashlib
 import re
-from collections import Counter
 from dataclasses import dataclass
 from typing import AsyncIterator, Callable
 
@@ -85,17 +84,19 @@ def time_ranges(ranges: list) -> str:
 
 def fingerprint(segments: list[dict]) -> str:
     """Changes whenever a text, speaker name, time or segment boundary does."""
-    return hashlib.sha256("\n".join(map(_line, segments)).encode("utf-8")).hexdigest()
+    stated = "\n".join(f"{seg['start']!r} {seg.get('end')!r} {_line(seg)}" for seg in segments)
+    return hashlib.sha256(stated.encode("utf-8")).hexdigest()
 
 
 def main_language(segments: list[dict]) -> str | None:
-    """The language code spoken for the longest time, when the transcript records one."""
-    spoken: Counter = Counter()
-    for seg in segments:
-        code = seg.get("speaker_language") or ""
-        if _LANGUAGE_CODE.fullmatch(code):
-            spoken[code] += seg["end"] - seg["start"]
-    return spoken.most_common(1)[0][0] if spoken else None
+    """The one language code every speaker is recorded with; None when they differ or none is recorded.
+
+    A speaker's code says which language they spoke most, not which one a segment is in, so times under
+    different codes cannot be added up: the model is then asked for the language most of the transcript is in.
+    """
+    codes = {seg.get("speaker_language") or "" for seg in segments}
+    codes = {code for code in codes if _LANGUAGE_CODE.fullmatch(code)}
+    return codes.pop() if len(codes) == 1 else None
 
 
 logger = get_logger(__name__)

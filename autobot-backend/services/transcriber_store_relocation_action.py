@@ -51,6 +51,9 @@ logger = get_logger(__name__)
 #: The ``context["action"]`` value a proposal names to route here.
 ACTION = "transcriber_store_relocate"
 
+#: ``context["kind"]``: a request to copy (the default, unnamed), or a notice about data in two places.
+KIND_COPY, KIND_SPLIT = "copy", "split"
+
 #: The production module that PROPOSES this action (#17315).
 PROPOSED_BY = "transcriber.store_relocation_proposal"
 
@@ -77,6 +80,8 @@ def _context_matches(approval: "Approval", old: Path, new: Path) -> bool:
 
 def _plan_for(approval: "Approval") -> tuple[Path, Path]:
     """The paths to copy: re-derived from configuration, and refused when the approval names different ones."""
+    if (approval.context or {}).get("kind", KIND_COPY) != KIND_COPY:
+        raise StoreRelocationRefused("this request only reported data in two places; approving it copies nothing")
     plan = pending_relocation()
     if plan is None:
         raise StoreRelocationRefused(
@@ -131,6 +136,8 @@ def register_transcriber_store_relocation() -> None:
 
 __all__ = [
     "ACTION",
+    "KIND_COPY",
+    "KIND_SPLIT",
     "PROPOSED_BY",
     "execute_transcriber_store_relocate",
     "pending_relocation",
