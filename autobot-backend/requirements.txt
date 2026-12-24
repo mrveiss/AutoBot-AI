@@ -80,7 +80,7 @@ protobuf  # cap/floor rationale lives in ../requirements.txt (#15070, #4061); th
 sentence-transformers
 # Whisper and Wav2Vec2 in multimodal_processor/processors/{voice,vision}.py, which raise without it. Declared
 # here, not in the optional media file, because speech recognition needs it on every host (#19863).
-transformers>=5.27.1
+transformers==5.27.1  # the version CI tests (requirements-ci/ai-ml.txt); raise both together
 torch  # version from constraints/shared.txt (#19330); embeddings/transcriber/multimodal; installed CPU-only in the default image (#10251). GPU build via requirements-gpu-torch.txt (#15162)
 torchvision  # version from constraints/shared.txt, paired with torch (#19330); CPU-only by default (#10251)
 # torchaudio is not listed here: speaker separation brings it in (requirements-media.txt), at the version
