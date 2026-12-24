@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The web research, agent rollback and model writers set and save in one ``settings_write()`` (#23721)."""
+"""Settings writers set and save in one ``settings_write()``.
+
+Web research, agent rollback and the selected model (#23721); inference optimization settings (#23724).
+"""
 
 import asyncio
 import fcntl
