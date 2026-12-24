@@ -251,26 +251,37 @@ class VertexAIProvider(BaseProvider):
 
         return "\n".join(system_parts), contents
 
-    async def _gemini_chat_completion(self, request: LLMRequest) -> LLMResponse:
-        """Non-streaming Gemini completion via vertexai SDK."""
+    @staticmethod
+    def _gemini_sdk() -> tuple[Any, Any]:
+        """The lazily imported ``(GenerationConfig, GenerativeModel)``; raises ImportError without the SDK."""
         from vertexai.generative_models import GenerationConfig, GenerativeModel  # type: ignore[import]
 
+        return GenerationConfig, GenerativeModel
+
+    async def _prepare_gemini_call(self, sdk: tuple[Any, Any], request: LLMRequest, model_name: str) -> tuple:
+        """The ``(model, contents, generation_config)`` of one Gemini call, streaming or not."""
+        generation_config_cls, model_cls = sdk
+        await asyncio.to_thread(self._ensure_vertexai)
+        system_instruction, contents = self._build_gemini_contents(request.messages)
+
+        gen_config = generation_config_cls(
+            max_output_tokens=request.max_tokens or 8192,
+            temperature=request.temperature,
+        )
+
+        model_kwargs: Dict[str, Any] = {}
+        if system_instruction:
+            model_kwargs["system_instruction"] = system_instruction
+
+        return model_cls(model_name, **model_kwargs), contents, gen_config
+
+    async def _gemini_chat_completion(self, request: LLMRequest) -> LLMResponse:
+        """Non-streaming Gemini completion via vertexai SDK."""
         model_name = request.model_name or self._get_setting("default_model", _DEFAULT_MODEL)
         start = time.time()
+        sdk = self._gemini_sdk()  # outside the try: a missing SDK raises
         try:
-            await asyncio.to_thread(self._ensure_vertexai)
-            system_instruction, contents = self._build_gemini_contents(request.messages)
-
-            gen_config = GenerationConfig(
-                max_output_tokens=request.max_tokens or 8192,
-                temperature=request.temperature,
-            )
-
-            model_kwargs: Dict[str, Any] = {}
-            if system_instruction:
-                model_kwargs["system_instruction"] = system_instruction
-
-            model = GenerativeModel(model_name, **model_kwargs)
+            model, contents, gen_config = await self._prepare_gemini_call(sdk, request, model_name)
             response = await model.generate_content_async(
                 contents,
                 generation_config=gen_config,
@@ -313,22 +324,8 @@ class VertexAIProvider(BaseProvider):
 
     async def _gemini_stream_completion(self, request: LLMRequest) -> AsyncIterator[str]:
         """Streaming Gemini completion via vertexai SDK."""
-        from vertexai.generative_models import GenerationConfig, GenerativeModel  # type: ignore[import]
-
         model_name = request.model_name or self._get_setting("default_model", _DEFAULT_MODEL)
-        await asyncio.to_thread(self._ensure_vertexai)
-        system_instruction, contents = self._build_gemini_contents(request.messages)
-
-        gen_config = GenerationConfig(
-            max_output_tokens=request.max_tokens or 8192,
-            temperature=request.temperature,
-        )
-
-        model_kwargs: Dict[str, Any] = {}
-        if system_instruction:
-            model_kwargs["system_instruction"] = system_instruction
-
-        model = GenerativeModel(model_name, **model_kwargs)
+        model, contents, gen_config = await self._prepare_gemini_call(self._gemini_sdk(), request, model_name)
         async for chunk in await model.generate_content_async(
             contents,
             generation_config=gen_config,
