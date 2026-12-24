@@ -9,7 +9,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class RecordingStatus(str, Enum):
@@ -70,6 +70,11 @@ class RecordingOut(BaseModel):
     speech_model_note: str | None = None
     has_transcript: bool = False
     has_video: bool = False
+
+    @field_validator("has_video", mode="before")
+    @classmethod
+    def _not_probed_yet(cls, value: object) -> object:
+        return False if value is None else value
 
 
 class RerunRequest(BaseModel):

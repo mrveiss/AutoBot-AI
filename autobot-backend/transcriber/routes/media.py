@@ -4,8 +4,9 @@
 # Author: mrveiss
 """Playback for the browser's media elements, authorised by a ticket cookie (#23668).
 
-The ticket travels in an HttpOnly cookie scoped to one recording's media path, never in the URL, so it does not
-reach access logs. There is no router-level ``authenticate``: the element cannot send the login token.
+The ticket travels in an HttpOnly cookie, one per recording, sent only to the transcriber's paths and never in
+the URL, so it does not reach access logs. Signing out drops every one of
+them. There is no router-level ``authenticate``: the element cannot send the login token.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -24,7 +25,18 @@ from transcriber.routes.recordings import stream_recording
 
 router = APIRouter(tags=["transcriber-media"])
 
-TICKET_COOKIE = "transcriber_media_ticket"
+TICKET_COOKIE_PREFIX = "transcriber_media_"
+
+
+def ticket_cookie(recording_id: int) -> str:
+    return f"{TICKET_COOKIE_PREFIX}{recording_id}"
+
+
+def _cookie_path(request: Request) -> str:
+    """The transcriber's mount path as this request reached it, so one request can drop every ticket."""
+    path = request.url.path
+    marker = "/media-tickets" if path.endswith("/media-tickets") else "/recordings/"
+    return path[: path.rindex(marker)] or "/"
 
 
 @router.post("/recordings/{recording_id}/media-ticket", dependencies=[Depends(authenticate)])
@@ -38,10 +50,10 @@ async def issue_media_ticket(
     lifetime = media_ticket.lifetime_seconds()
     https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
     response.set_cookie(
-        TICKET_COOKIE,
+        ticket_cookie(recording_id),
         media_ticket.issue(caller_id_of(request), recording_id, is_admin=caller_is_admin(request)),
         max_age=lifetime,
-        path=request.url.path.removesuffix("-ticket"),
+        path=_cookie_path(request),
         httponly=True,
         samesite="strict",
         secure=https,
@@ -49,10 +61,20 @@ async def issue_media_ticket(
     return {"expires_in": lifetime}
 
 
+@router.delete("/media-tickets", status_code=204)
+async def drop_media_tickets(request: Request) -> Response:
+    """Expire every playback cookie the browser sent: called on sign-out, when the login may already be gone."""
+    response = Response(status_code=204)
+    for name in request.cookies:
+        if name.startswith(TICKET_COOKIE_PREFIX):
+            response.delete_cookie(name, path=_cookie_path(request), httponly=True, samesite="strict")
+    return response
+
+
 @router.get("/recordings/{recording_id}/media")
 async def media(recording_id: int, request: Request, db: Database = Depends(get_transcriber_db_from_request)):
     """Range streaming of the uploaded file, under the same ownership rule as every other route."""
-    holder = media_ticket.read(request.cookies.get(TICKET_COOKIE), recording_id)
+    holder = media_ticket.read(request.cookies.get(ticket_cookie(recording_id)), recording_id)
     if holder is None:
         raise HTTPException(401, {"code": "media_ticket", "message": "Playback needs a new ticket."})
     recording = await db.get_recording(recording_id)

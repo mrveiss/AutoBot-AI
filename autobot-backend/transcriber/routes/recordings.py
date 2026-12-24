@@ -42,6 +42,7 @@ from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_
 from transcriber.models import MAX_EXPECTED_SPEAKERS, RecordingOut, RecordingStatus
 from transcriber.routes.runs import enqueue_transcription
 from transcriber.upload_security import MAX_FILE_SIZE
+from transcriber.video_probe import with_video_probed
 
 logger = get_logger(__name__)
 
@@ -152,7 +153,7 @@ async def get_recording(recording_id: int, request: Request, db: Database = Depe
     rec = await db.get_recording(recording_id)
     if not rec or not caller_can_access(rec, request):
         raise HTTPException(404, "Recording not found")
-    return RecordingOut(**rec)
+    return RecordingOut(**await with_video_probed(db, rec))
 
 
 def _progress_event(status: str) -> dict:

@@ -1,0 +1,61 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Version numbers are reserved once, a heartbeat survives a failed write, a video is probed, not guessed."""
+
+import asyncio
+from unittest.mock import AsyncMock
+
+import pytest
+import pytest_asyncio
+
+from media.audio.ffmpeg_service import FFmpegService
+from transcriber.database import Database
+from transcriber.models import RecordingOut
+from transcriber.orchestrator import TranscriberOrchestrator
+from transcriber.video_probe import with_video_probed
+
+
+@pytest_asyncio.fixture
+async def ctx(tmp_path):
+    db = Database(str(tmp_path / "t.db"))
+    await db.connect()
+    pid = await db.create_project("P", "", "u1")
+    rid = await db.create_recording(pid, "a.webm", str(tmp_path / "a.webm"), "u1")
+    yield db, rid
+    await db.close()
+
+
+@pytest.mark.asyncio
+async def test_two_runs_reserving_at_once_get_different_versions(ctx):
+    db, rid = ctx
+    versions = await asyncio.gather(*(db.next_version(rid) for _ in range(4)))
+    assert sorted(versions) == [1, 2, 3, 4]
+
+
+@pytest.mark.asyncio
+async def test_one_failed_heartbeat_write_does_not_end_the_heartbeat(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_HEARTBEAT_SECONDS", "0.01")
+    orchestrator = TranscriberOrchestrator.__new__(TranscriberOrchestrator)
+    orchestrator.db = AsyncMock()
+    orchestrator.db.heartbeat = AsyncMock(side_effect=[OSError("locked"), None, None, None, None])
+
+    beat = asyncio.create_task(orchestrator._heartbeats(1, 1))
+    await asyncio.sleep(0.2)
+    beat.cancel()
+
+    assert orchestrator.db.heartbeat.await_count >= 2
+
+
+@pytest.mark.asyncio
+async def test_a_webm_is_unknown_until_probed_and_the_answer_is_kept(ctx, monkeypatch):
+    db, rid = ctx
+    recording = await db.get_recording(rid)
+    assert recording["has_video"] is None and RecordingOut(**recording).has_video is False
+
+    monkeypatch.setattr(FFmpegService, "has_video_stream", AsyncMock(return_value=None))
+    assert (await with_video_probed(db, recording))["has_video"] is None
+    monkeypatch.setattr(FFmpegService, "has_video_stream", AsyncMock(return_value=False))
+    assert (await with_video_probed(db, recording))["has_video"] == 0
+    assert (await db.get_recording(rid))["has_video"] == 0

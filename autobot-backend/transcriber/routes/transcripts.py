@@ -5,8 +5,11 @@
 # Author: mrveiss
 """Transcript routes: segments, speakers, notes."""
 
+import time
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
+from autobot_shared.env_registry import env
 from transcriber.database import Database
 from transcriber.db_schema import StaleTranscript
 from transcriber.deps import authenticate, caller_can_access, get_transcriber_db_from_request
@@ -22,6 +25,7 @@ from transcriber.models import (
     SpeakerUpdate,
     TranscriptOut,
 )
+from transcriber.video_probe import with_video_probed
 
 router = APIRouter(tags=["transcriber-transcripts"], dependencies=[Depends(authenticate)])
 
@@ -40,11 +44,19 @@ async def _require_recording_owner(recording_id: int, request: Request, db: Data
         raise HTTPException(403, "Not authorized")
 
 
+def _run_is_live(recording: dict, now: float) -> bool:
+    """A run under way has a fresh heartbeat, a queued one was asked for recently; a dead run blocks nothing."""
+    if recording["status"] == "processing":
+        return (recording["heartbeat_at"] or 0) >= now - env("AUTOBOT_TRANSCRIBER_STALE_AFTER_SECONDS")
+    if recording["status"] != "pending" or not recording["run_requested_at"]:
+        return False
+    return recording["run_requested_at"] >= now - env("AUTOBOT_TRANSCRIBER_PENDING_STUCK_SECONDS")
+
+
 async def _require_editable(recording_id: int, db: Database, *rows: dict) -> None:
     """409 while a run is queued or under way, or when a row belongs to a version that is not shown."""
     recording = await db.get_recording(recording_id)
-    status = recording["status"]
-    if status == "processing" or (status == "pending" and recording["run_requested_at"]):
+    if _run_is_live(recording, time.time()):
         raise HTTPException(409, {"code": "already_running", "message": "This recording is being processed."})
     if any(row["version"] != recording["transcript_version"] for row in rows):
         raise HTTPException(409, {"code": "old_version", "message": "This belongs to an earlier transcript."})
@@ -57,7 +69,7 @@ async def get_transcript(recording_id: int, request: Request, db: Database = Dep
     speakers = await db.list_speakers(recording_id)
     segments = await db.list_segments(recording_id)
     return TranscriptOut(
-        recording=RecordingOut(**rec),
+        recording=RecordingOut(**await with_video_probed(db, rec)),
         speakers=[SpeakerOut(**s) for s in speakers],
         segments=[SegmentOut(**s) for s in segments],
     )

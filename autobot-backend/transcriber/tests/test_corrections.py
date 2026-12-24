@@ -5,6 +5,7 @@
 """Reassign, split and join segments (#23667)."""
 
 import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -147,6 +148,17 @@ async def test_a_merge_needs_the_shown_version_and_counts_as_a_correction(ctx):
 
 @pytest.mark.asyncio
 async def test_a_row_cannot_be_corrected_while_the_recording_is_being_run_again(ctx):
-    await ctx.db.update_recording_status(ctx.rid, "processing")
+    await ctx.db.update_recording_status(ctx.rid, "pending")
+    assert await ctx.db.claim_run(ctx.rid, time.time()) is not None
     refused = await ctx.client.patch(_seg(ctx.segments[0], "speaker"), json={"speaker_id": ctx.ben})
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "already_running"
+
+
+@pytest.mark.asyncio
+async def test_a_run_whose_heartbeat_stopped_does_not_block_corrections(ctx):
+    await ctx.db.update_recording_status(ctx.rid, "pending")
+    assert await ctx.db.claim_run(ctx.rid, time.time() - 10**6) is not None
+
+    accepted = await ctx.client.patch(_seg(ctx.segments[0], "speaker"), json={"speaker_id": ctx.ben})
+
+    assert accepted.status_code == 200, accepted.text

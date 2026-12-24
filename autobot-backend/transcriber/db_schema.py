@@ -218,7 +218,7 @@ ALTER TABLE speakers ADD COLUMN project_speaker_id INTEGER REFERENCES project_sp
 """,
     )
 )
-MIGRATIONS.append((8, "ALTER TABLE recordings ADD COLUMN has_video INTEGER NOT NULL DEFAULT 0;"))
+MIGRATIONS.append((8, "ALTER TABLE recordings ADD COLUMN has_video INTEGER;"))  # NULL: not probed yet
 MIGRATIONS.append(
     (
         9,
@@ -236,8 +236,7 @@ CREATE TABLE IF NOT EXISTS transcript_analyses (
 """,
     )
 )
-# Metadata kept with each transcript version (#23666), and has_video for rows stored before migration 8,
-# judged by the stored name so that no file is read or rewritten (#23668).
+# Metadata kept with each transcript version (#23666).
 MIGRATIONS.append(
     (
         10,
@@ -250,9 +249,8 @@ ALTER TABLE transcript_versions ADD COLUMN noise_turns INTEGER NOT NULL DEFAULT 
 ALTER TABLE transcript_versions ADD COLUMN speech_model TEXT;
 ALTER TABLE transcript_versions ADD COLUMN speech_model_revision TEXT;
 ALTER TABLE transcript_versions ADD COLUMN speech_model_note TEXT;
-UPDATE recordings SET has_video=1 WHERE has_video=0 AND (lower(filename) LIKE '%.mp4'
-    OR lower(filename) LIKE '%.webm' OR lower(filename) LIKE '%.mkv' OR lower(filename) LIKE '%.mov'
-    OR lower(filename) LIKE '%.avi');
 """,
     )
 )
+# The highest version number handed to a run, so two runs never get the same one (#23666).
+MIGRATIONS.append((11, "ALTER TABLE recordings ADD COLUMN reserved_version INTEGER NOT NULL DEFAULT 0;"))

@@ -25,15 +25,13 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from contextlib import contextmanager
-from contextvars import ContextVar
-from typing import Any, Iterator, List
+from typing import Any, List
 
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_constants import TTL_1_HOUR
-from llm_shared.failover_policy import is_local_provider
+from llm_shared.allowed_providers import allowed_external, is_allowed, only_external, refused_provider
 from llm_shared.fallback_events import emit_fallback_event
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
 
@@ -57,9 +55,6 @@ class StreamRetry(Exception):
 
 
 #: When set, the one external provider the calls in this context may reach (#18233); local ones always may.
-_ALLOWED_EXTERNAL: ContextVar[str | None] = ContextVar("llm_allowed_external", default=None)
-
-
 class ProviderNotAllowed(RuntimeError):
     """The only provider that could answer is an external one the user has not selected."""
 
@@ -70,23 +65,14 @@ class ProviderNotAllowed(RuntimeError):
         )
 
 
-@contextmanager
-def only_external(allowed: str) -> Iterator[None]:
-    """For calls carrying private content: no external provider but *allowed*, on first try or fallback."""
-    token = _ALLOWED_EXTERNAL.set(allowed)
-    try:
-        yield
-    finally:
-        _ALLOWED_EXTERNAL.reset(token)
-
-
 def _require_allowed(provider: Any) -> None:
-    allowed = _ALLOWED_EXTERNAL.get()
-    if provider is None or allowed is None:
-        return
-    name = provider.provider_name
-    if name != allowed and not is_local_provider(name):
-        raise ProviderNotAllowed(name, allowed)
+    """Raise when the answer would go somewhere disallowed, or nowhere because it was left out."""
+    if provider is None:
+        refused = refused_provider()
+        if refused is not None:
+            raise ProviderNotAllowed(refused, allowed_external() or "")
+    elif not is_allowed(provider.provider_name):
+        raise ProviderNotAllowed(provider.provider_name, allowed_external() or "")
 
 
 async def resolve_attempt_provider(
@@ -290,6 +276,8 @@ async def apply_rate_limit_fallback(
 
 __all__ = [
     "StreamRetry",
+    "ProviderNotAllowed",
+    "only_external",
     "resolve_attempt_provider",
     "track_attempt",
     "track_fallback_event",

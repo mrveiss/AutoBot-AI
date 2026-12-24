@@ -17,7 +17,13 @@ from dataclasses import dataclass
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
-from media.audio.pipeline import LanguageGuess, get_whisper_pipeline, language_ranking_path, transcription_score
+from media.audio.pipeline import (
+    LanguageGuess,
+    get_whisper_pipeline,
+    language_ranking_path,
+    run_inference,
+    transcription_score,
+)
 from media.audio.recorded_model import recorded_pipeline
 from transcriber.turns import turn_slice
 from voice_processing.providers import AUTO_LANGUAGE
@@ -108,14 +114,14 @@ class TurnLanguageRoute:
         self._speakers: dict[str, str] = {}
 
     async def prepare(self, turns: list) -> None:
-        plan, self._speakers = await asyncio.to_thread(
+        plan, self._speakers = await run_inference(
             plan_languages, self._ear, self._wav_path, turns, self._recording_language
         )
         self._plan = {(t.start_time, t.end_time): language for t, language in zip(turns, plan)}
 
     async def transcribe(self, registry, path: str, turn, session):
         language = self._plan[(turn.start_time, turn.end_time)]
-        if language.decided and registry.get_all_providers(language.code):
+        if language.decided and await asyncio.to_thread(registry.get_all_providers, language.code):
             return await registry.transcribe_with_fallback(path, language.code, session)
         return await registry.transcribe_local(path, language.code or AUTO_LANGUAGE)
 

@@ -143,7 +143,7 @@ async def test_an_old_store_with_rows_is_upgraded_even_after_an_interrupted_atte
     db = Database(str(tmp_path / "old.db"))
     await db.connect()
     recording = await db.get_recording(1)
-    assert recording["has_video"] == 1 and recording["separation_reason"] is None
+    assert recording["has_video"] is None and recording["separation_reason"] is None
     assert [s["text"] for s in await db.list_segments(1)] == ["kept"]
     await db.close()
 

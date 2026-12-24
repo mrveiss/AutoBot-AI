@@ -15,7 +15,7 @@ from httpx import ASGITransport, AsyncClient
 from transcriber import media_ticket
 from transcriber.database import Database
 from transcriber.deps import authenticate, get_transcriber_db_from_request
-from transcriber.routes.media import TICKET_COOKIE, router
+from transcriber.routes.media import router, ticket_cookie
 
 
 @pytest_asyncio.fixture
@@ -56,11 +56,11 @@ def _url(recording_id, tail="media"):
 async def test_a_ticket_cookie_plays_ranges_and_is_scoped_to_one_recording(ctx):
     granted = await ctx.client.post(_url(ctx.rid, "media-ticket"))
     cookie = granted.headers["set-cookie"].lower()
-    assert f"path={_url(ctx.rid)}" in cookie and "httponly" in cookie and "samesite=strict" in cookie
+    assert "path=/api/transcriber;" in cookie and "httponly" in cookie and "samesite=strict" in cookie
     played = await ctx.client.get(_url(ctx.rid), headers={"Range": "bytes=0-99"})
     assert played.status_code == 206 and played.headers["content-range"] == "bytes 0-99/1000"
-    ticket = granted.cookies[TICKET_COOKIE]
-    other = await ctx.client.get(_url(ctx.second), headers={"Cookie": f"{TICKET_COOKIE}={ticket}"})
+    ticket = granted.cookies[ticket_cookie(ctx.rid)]
+    other = await ctx.client.get(_url(ctx.second), headers={"Cookie": f"{ticket_cookie(ctx.second)}={ticket}"})
     assert other.status_code == 401
 
 
@@ -77,5 +77,21 @@ async def test_no_ticket_an_expired_one_and_another_user_are_refused(ctx, monkey
 @pytest.mark.asyncio
 async def test_the_ownership_rule_is_applied_again_when_playing(ctx):
     forged_for_stranger = media_ticket.issue("u2", ctx.rid, is_admin=False)
-    response = await ctx.client.get(_url(ctx.rid), headers={"Cookie": f"{TICKET_COOKIE}={forged_for_stranger}"})
+    response = await ctx.client.get(
+        _url(ctx.rid), headers={"Cookie": f"{ticket_cookie(ctx.rid)}={forged_for_stranger}"}
+    )
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_signing_out_expires_every_ticket_the_browser_holds(ctx):
+    await ctx.client.post(_url(ctx.rid, "media-ticket"))
+    await ctx.client.post(_url(ctx.second, "media-ticket"))
+
+    dropped = await ctx.client.delete("/api/transcriber/media-tickets")
+
+    assert dropped.status_code == 204
+    expired = dropped.headers.get_list("set-cookie")
+    assert sorted(c.split("=")[0] for c in expired) == sorted(map(ticket_cookie, (ctx.rid, ctx.second)))
+    assert all("max-age=0" in c.lower() and "path=/api/transcriber;" in c.lower() for c in expired)
+    assert (await ctx.client.get(_url(ctx.rid))).status_code == 401

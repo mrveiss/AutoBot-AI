@@ -139,8 +139,8 @@ async def _record_recopies() -> None:
         from transcriber.store_relocation_proposal import record_recopy
 
         while _recopies:
-            ok, body = _recopies.pop(0)
-            await record_recopy(ok=ok, body=body)
+            await record_recopy(ok=_recopies[0][0], body=_recopies[0][1])
+            _recopies.pop(0)  # only once it is on the approval
     except Exception as exc:
         logger.error("Could not record the startup copy on its approval: %s", exc)
 
@@ -184,10 +184,12 @@ async def init_transcriber_store(app) -> None:
         await asyncio.to_thread(_apply_staged_relocation)
     except TimeoutError as _busy_err:
         logger.error("The transcriber store is not opened: a swapper still holds it: %s", _busy_err)
+        await _record_recopies()
         return
     except Exception as _swap_err:
         logger.error("Applying the staged transcriber store failed; the store opens as it is: %s", _swap_err)
         if not await _hold_after_failed_swap():
+            await _record_recopies()
             return
     await _record_recopies()
     try:

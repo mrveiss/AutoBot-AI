@@ -17,6 +17,7 @@ from fastapi import HTTPException
 
 from api import transcripts
 from api.schemas_transcripts import AnalysisType, TranscriptAnalyzeRequest
+from llm_shared.allowed_providers import only_allowed
 from services.llm_fallback_chain import ProviderNotAllowed, only_external, resolve_attempt_provider
 from transcriber.ai.context import Transcript, main_language
 from transcriber.database import Database
@@ -195,3 +196,63 @@ async def test_an_export_says_when_the_summary_is_outdated(db, monkeypatch):
 
     text = "\n".join(p.text for p in Document(io.BytesIO(response.body)).paragraphs)
     assert "changed after this text was written" in text
+
+
+class _OnlyExternalUp:
+    """The selected local model is down and the registry's answer is an external service nobody selected."""
+
+    async def get_provider_for_request(self, **_kwargs):
+        return MagicMock(provider_name="openai")
+
+
+def _service_over(registry, sent: list):
+    async def stream(messages, *, provider_name=None, **_kwargs):
+        provider, _failure = await resolve_attempt_provider(registry, provider_name, None)
+        sent.append(provider.provider_name)
+        yield "summary"
+
+    return lambda: MagicMock(stream=stream)
+
+
+@pytest.mark.asyncio
+async def test_the_summary_route_refuses_an_unselected_external_fallback(db, monkeypatch):
+    sent: list = []
+    monkeypatch.setattr(ai, "get_llm_service", _service_over(_OnlyExternalUp(), sent))
+    monkeypatch.setattr(ai, "chosen_llm_provider", lambda: "ollama")
+    rid = await _recording(db, lines=2)
+
+    events = await _ask(db, rid)
+
+    assert not sent and any("openai" in event.get("error", "") for event in events if isinstance(event, dict))
+
+
+@pytest.mark.asyncio
+async def test_the_analyze_socket_refuses_an_unselected_external_fallback(db, monkeypatch):
+    sent: list = []
+    monkeypatch.setattr(transcripts, "get_llm_service", _service_over(_OnlyExternalUp(), sent))
+    monkeypatch.setattr(transcripts, "chosen_llm_provider", lambda: "ollama")
+    rid = await _recording(db, lines=2)
+    content = Transcript(await build_segment_list(rid, db))
+    request = TranscriptAnalyzeRequest(analysis_type=AnalysisType.SUMMARIZE)
+    out: list = []
+
+    try:
+        async for token in transcripts._stream_analysis(content, request, user_id="u1", recording_id=rid):
+            out.append(token)
+    except ProviderNotAllowed as exc:
+        out.append(str(exc))
+
+    assert not sent and "openai" in "".join(out)
+
+
+@pytest.mark.asyncio
+async def test_a_disallowed_candidate_is_left_out_so_an_allowed_local_one_is_still_tried():
+    class _Chain:
+        async def get_provider_for_request(self, **_kwargs):
+            names = only_allowed(["openai", "vllm"])
+            return MagicMock(provider_name=names[0]) if names else None
+
+    with only_external("ollama"):
+        provider, _ = await resolve_attempt_provider(_Chain(), "ollama", None)
+
+    assert provider.provider_name == "vllm"

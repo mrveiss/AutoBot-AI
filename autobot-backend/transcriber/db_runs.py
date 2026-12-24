@@ -54,6 +54,13 @@ _RESTORE_SQL = """UPDATE recordings SET transcript_version=?, status='complete',
     (SELECT 1 FROM transcript_versions WHERE recording_id=? AND version=?)"""
 
 
+_RESERVE_VERSION_SQL = (
+    "UPDATE recordings SET reserved_version = 1 + MAX(reserved_version, COALESCE((SELECT MAX(version) FROM "
+    "(SELECT version FROM segments WHERE recording_id=? UNION ALL SELECT version FROM speakers WHERE "
+    "recording_id=?)), 0)) WHERE id=?"
+)
+
+
 class RunStore:
     """Mixin of :class:`transcriber.database.Database`, which owns the connection."""
 
@@ -101,14 +108,11 @@ class RunStore:
         await self._change("UPDATE recordings SET heartbeat_at=? WHERE id=? AND run_id=?", (now, recording_id, run_id))
 
     async def next_version(self, recording_id: int) -> int:
-        """The first version number no row of this recording uses."""
-        cur = await self._db().execute(
-            "SELECT MAX(version) FROM (SELECT version FROM segments WHERE recording_id=? "
-            "UNION ALL SELECT version FROM speakers WHERE recording_id=?)",
-            (recording_id, recording_id),
-        )
-        used = (await cur.fetchone())[0]
-        return (used or 0) + 1
+        """Reserve a version number no row of this recording uses and no other run has been given."""
+        async with self._write() as conn:
+            await conn.execute(_RESERVE_VERSION_SQL, (recording_id, recording_id, recording_id))
+            cur = await conn.execute("SELECT reserved_version FROM recordings WHERE id=?", (recording_id,))
+            return (await cur.fetchone())[0]
 
     async def keep_current_version(self, recording_id: int) -> None:
         """List the current transcript as a version, with the metadata of the run that made it."""

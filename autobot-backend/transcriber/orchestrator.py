@@ -68,7 +68,7 @@ class TranscriberOrchestrator:
         detected = await detect_audio_language(audio_path=wav_path, filename_hint=filename)
         if detected is None:
             raise FileNotFoundError(f"Recording {recording_id}: extracted audio is missing: {wav_path}")
-        routing = detected.code if self.provider_registry.get_all_providers(detected.code) else AUTO_LANGUAGE
+        routing = detected.code if await self._providers_for(detected.code) else AUTO_LANGUAGE
         recorded = None if detected.uncertain else detected.code
         logger.info(
             "Recording %d: language=%s routed=%s source=%s confidence=%s",
@@ -106,7 +106,10 @@ class TranscriberOrchestrator:
     async def _heartbeats(self, recording_id: int, run_id: int) -> None:
         while True:
             await asyncio.sleep(env("AUTOBOT_TRANSCRIBER_HEARTBEAT_SECONDS"))
-            await self.db.heartbeat(recording_id, run_id, time.time())
+            try:
+                await self.db.heartbeat(recording_id, run_id, time.time())
+            except Exception:  # one failed write must not end the beat: the run would then look dead
+                logger.warning("Heartbeat for recording %d was not written", recording_id, exc_info=True)
 
     async def _run(self, recording: dict, run_id: int) -> dict:
         recording_id, start_ts, wav_path = recording["id"], time.monotonic(), None
@@ -134,7 +137,7 @@ class TranscriberOrchestrator:
         await self.db.update_recording_duration(recording_id, duration)
         logger.info("Recording %d: audio duration=%.2fs", recording_id, duration)
         has_video = await self.ffmpeg_service.has_video_stream(recording["filepath"])
-        await self.db.update_recording_fields(recording_id, has_video=int(has_video is True))
+        await self.db.update_recording_fields(recording_id, has_video=None if has_video is None else int(has_video))
         routing, language = await self._language_for(recording, wav_path)
         with tracking_models() as models:
             draft = await self._build_draft(recording, wav_path, routing, language)
@@ -155,7 +158,7 @@ class TranscriberOrchestrator:
         requested = recording.get("requested_language")
         if not requested:
             return await self._route_language(recording["id"], wav_path, recording["filename"])
-        routing = requested if self.provider_registry.get_all_providers(requested) else AUTO_LANGUAGE
+        routing = requested if await self._providers_for(requested) else AUTO_LANGUAGE
         return routing, requested
 
     async def _publish(
@@ -200,9 +203,13 @@ class TranscriberOrchestrator:
             return library_missing()
         return await run_separation(self.diarization_service, wav_path, expected_speakers)
 
+    async def _providers_for(self, language: str) -> list:
+        """The registry's chain for *language*, off the loop: it reads the saved provider choice from disk."""
+        return await asyncio.to_thread(self.provider_registry.get_all_providers, language)
+
     async def _provider_separates(self, routing: str) -> bool:
         """True when the provider that would take this audio names the speakers itself (#23662)."""
-        for provider in self.provider_registry.get_all_providers(routing):
+        for provider in await self._providers_for(routing):
             if await asyncio.to_thread(provider.is_available):
                 return getattr(provider, "diarizes", False) is True
         return False
