@@ -590,5 +590,3 @@ register_env_var(
         component="slm",
     )
 )
-
-from autobot_shared import env_registry_llc_outbox  # noqa: E402,F401  (#22642: file-size ceiling)

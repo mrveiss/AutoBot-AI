@@ -31,6 +31,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_kb_graph,
     env_registry_ledger,
     env_registry_llc,
+    env_registry_llc_outbox,
     env_registry_logging,
     env_registry_mcp_bridges,
     env_registry_memory,
@@ -91,7 +92,6 @@ register_env_var(
 )
 
 # --- ai ---------------------------------------------------------------------
-#
 # Kept here rather than moved to env_registry_ai.py (#14856): these three
 # carry hardcoded-value baseline entries keyed to this file's path in
 # pipeline-scripts/hardcoded_values_baseline.txt, and check_baseline_no_growth.sh

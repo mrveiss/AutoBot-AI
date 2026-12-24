@@ -39,7 +39,7 @@ def upgrade() -> None:
     if has_table(_TABLE):
         return
     op.create_table(
-        _TABLE,
+        "llc_budget_refusal_marks",
         sa.Column("id", UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()")),
         sa.Column("company_id", UUID(as_uuid=True), nullable=False),
         sa.Column("node_id", UUID(as_uuid=True), nullable=False),
