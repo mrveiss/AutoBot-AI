@@ -4828,6 +4828,119 @@
       "confirm": "Apstiprināt",
       "pushFailed": "Neizdevās pievienot šo ierakstu zināšanu bāzei. Lūdzu, mēģiniet vēlreiz.",
       "collectionNotJoined": "Saglabāts, bet norādītā kolekcija netika atrasta — transkripts ir zināšanu bāzē, taču nav šajā kolekcijā."
+    },
+    "notices": {
+      "separation": {
+        "unavailable": "Runātāju atdalīšana netika veikta, tāpēc šajā ierakstā redzams viens runātājs.",
+        "failed": "Runātāju atdalīšana neizdevās, tāpēc šajā ierakstā redzams viens runātājs."
+      },
+      "separationReason": {
+        "library_missing": "Runātāju atdalīšanas bibliotēka nav instalēta serverī.",
+        "token_missing": "Saglabājiet HF_TOKEN noslēpumu lapā pēc modeļa licences akceptēšanas vietnē huggingface.co.",
+        "token_rejected": "HF_TOKEN tika noraidīts. Saglabājiet derīgu pilnvaru noslēpumu lapā.",
+        "token_unreadable": "HF_TOKEN ir saglabāts, bet to nevar nolasīt. Pārbaudiet noslēpumu lapu.",
+        "licence_not_accepted": "Modeļa licence šai pilnvarai nav akceptēta. Akceptējiet to vietnē huggingface.co.",
+        "model_integrity": "Modeļa faili neatbilst fiksētajām kontrolsummām; nekas netika ielādēts.",
+        "error": "Cēloni skatiet servera žurnālos."
+      },
+      "failedTurns": "{count} runas posmus neizdevās transkribēt.",
+      "noiseTurns": "{count} posmi atmesti, jo tajos bija tikai troksnis.",
+      "smallerModel": "Izmantots mazākais modelis {model}, jo konfigurēto nevarēja izmantot."
+    },
+    "expectedSpeakers": "Paredzamais runātāju skaits (neobligāti)",
+    "overlap": "Runā vienlaikus",
+    "rerun": {
+      "action": "Palaist vēlreiz",
+      "title": "Apstrādāt šo ierakstu vēlreiz",
+      "language": "Valodas kods (neobligāti)",
+      "confirmCorrections": "Šajā transkriptā ir labojumi vai piezīmes. Jaunā apstrāde tos saglabā kā iepriekšējo versiju. Turpināt?",
+      "confirm": "Apstiprināt un palaist",
+      "busy": "Šis ieraksts jau tiek apstrādāts.",
+      "failed": "Ierakstu neizdevās palaist vēlreiz.",
+      "queueUnavailable": "Uzdevumu rinda nav pieejama. Palaidiet ierakstu vēlāk.",
+      "lastRunFailed": "Pēdējā apstrāde neizdevās. Zemāk redzams iepriekšējais transkripts."
+    },
+    "versions": {
+      "title": "Iepriekšējās versijas",
+      "item": "Versija {version}",
+      "current": "Pašlaik redzama",
+      "restore": "Rādīt šo versiju",
+      "failed": "Iepriekšējos atšifrējumus neizdevās ielādēt vai atjaunot."
+    },
+    "correct": {
+      "speaker": "Šī segmenta runātājs",
+      "split": "Sadalīt",
+      "splitHere": "Sadalīt pie kursora",
+      "placeCursor": "Novietojiet kursoru, kur sākas otrā daļa",
+      "join": "Apvienot ar nākamo",
+      "failed": "Labojumu neizdevās piemērot.",
+      "invalidPosition": "Novietojiet kursoru starp diviem vārdiem tā, lai abās pusēs būtu teksts.",
+      "cancel": "Atcelt"
+    },
+    "filter": {
+      "search": "Meklēt transkriptā",
+      "speaker": "Filtrēt pēc runātāja",
+      "allSpeakers": "Visi runātāji",
+      "noMatch": "Neviens segments neatbilst."
+    },
+    "people": {
+      "title": "Projekta runātāji",
+      "speakers": "Runātāji",
+      "name": "Runātāja vārds",
+      "link": "Saistīt ar projekta runātāju",
+      "notLinked": "Nav saistīts",
+      "remove": "Noņemt",
+      "addList": "Pievienot vārdus, pa vienam rindā",
+      "add": "Pievienot",
+      "failed": "Izmaiņu neizdevās saglabāt."
+    },
+    "video": "Ieraksta video",
+    "suggestions": {
+      "title": "Ieteiktie vārdi",
+      "offer": "{speaker} varētu būt {name}.",
+      "shared": "Šī pati persona piedāvāta arī: {speakers}.",
+      "confirm": "Apstiprināt",
+      "failed": "Runātāju ieteikumus neizdevās ielādēt vai piemērot."
+    },
+    "ai": {
+      "title": "MI analīze",
+      "close": "Aizvērt",
+      "summarize": "Kopsavilkums",
+      "keyFacts": "Galvenie fakti",
+      "protocol": "Protokols",
+      "language": "Rezultāta valoda",
+      "meetingLanguage": "Sapulces valoda",
+      "question": "Savs jautājums",
+      "ask": "Jautāt",
+      "empty": "Izvēlieties darbību, lai analizētu atšifrējumu.",
+      "progress": "Daļa {done} no {total}",
+      "missing": "Nav iekļauts: {ranges}",
+      "outdated": "Atšifrējums ir mainīts pēc šī rezultāta izveides.",
+      "exportDocx": "Eksportēt Word formātā",
+      "exportPdf": "Eksportēt PDF formātā",
+      "exportWithTranscript": "Word ar atšifrējumu",
+      "saved": "Saglabātie rezultāti",
+      "failed": "Analīze neizdevās. Mēģiniet vēlreiz.",
+      "failedWithReason": "Analīze neizdevās: {reason}",
+      "exportFailed": "Eksportēšana neizdevās. Mēģiniet vēlreiz."
+    },
+    "player": {
+      "refused": "Atskaņošana tika atteikta. Piesakieties vēlreiz vai pārlādējiet lapu."
+    },
+    "upload": {
+      "failed": "Augšupielāde neizdevās. Mēģiniet vēlreiz."
+    },
+    "asr": {
+      "heading": "Runas pārvēršanas tekstā nodrošinātājs",
+      "help": "Izvēlieties, kurš mākoņa nodrošinātājs atšifrē ierakstus. Izvēlēties var tikai tos, kuriem serverī ir iestatīta API atslēga. Izvēloties mākoņa nodrošinātāju, audio tiek nosūtīts tam apstrādei.",
+      "loading": "Ielādē nodrošinātājus…",
+      "empty": "Nav pieejams neviens runas pārvēršanas tekstā nodrošinātājs. Lai iespējotu atšifrēšanu mākonī, iestatiet serverī nodrošinātāja API atslēgu.",
+      "activeProvider": "Aktīvais nodrošinātājs",
+      "selectPlaceholder": "Izvēlieties nodrošinātāju…",
+      "optionNotConfigured": "{name} — nav iestatīts",
+      "saving": "Saglabā…",
+      "notConfigured": "nav iestatīts",
+      "notConfiguredHelp": "Nodrošinātājiem ar atzīmi «nav iestatīts» vispirms serverī jāiestata API atslēga."
     }
   },
   "systemStatus": {

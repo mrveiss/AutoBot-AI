@@ -5999,6 +5999,118 @@
       "confirm": "Bestätigen",
       "pushFailed": "Diese Aufnahme konnte nicht zur Wissensdatenbank hinzugefügt werden. Bitte erneut versuchen.",
       "collectionNotJoined": "Gespeichert, aber die angegebene Sammlung wurde nicht gefunden — das Transkript ist in der Wissensdatenbank, aber nicht in dieser Sammlung."
+    },
+    "notices": {
+      "separation": {
+        "unavailable": "Die Sprechertrennung wurde nicht ausgeführt; die Aufnahme zeigt daher nur einen Sprecher.",
+        "failed": "Die Sprechertrennung ist fehlgeschlagen; die Aufnahme zeigt daher nur einen Sprecher."
+      },
+      "separationReason": {
+        "library_missing": "Die Bibliothek zur Sprechertrennung ist auf dem Server nicht installiert.",
+        "token_missing": "Speichern Sie HF_TOKEN auf der Seite „Secrets“, nachdem Sie die Modelllizenz auf huggingface.co akzeptiert haben.",
+        "token_rejected": "HF_TOKEN wurde abgelehnt. Speichern Sie ein gültiges Token auf der Seite „Secrets“.",
+        "token_unreadable": "HF_TOKEN ist gespeichert, kann aber nicht gelesen werden. Prüfen Sie die Seite „Secrets“.",
+        "licence_not_accepted": "Die Modelllizenz wurde für dieses Token nicht akzeptiert. Akzeptieren Sie sie auf huggingface.co.",
+        "model_integrity": "Die Modelldateien stimmen nicht mit den festgelegten Prüfsummen überein; nichts wurde geladen.",
+        "error": "Die Ursache steht in den Serverprotokollen."
+      },
+      "failedTurns": "{count} Redebeiträge konnten nicht transkribiert werden.",
+      "noiseTurns": "{count} Beiträge wurden als reines Geräusch verworfen.",
+      "smallerModel": "Das kleinere Modell {model} wurde verwendet, weil das konfigurierte nicht nutzbar war."
+    },
+    "expectedSpeakers": "Erwartete Anzahl Sprecher (optional)",
+    "overlap": "Überlappende Sprache",
+    "rerun": {
+      "action": "Erneut ausführen",
+      "title": "Diese Aufnahme erneut verarbeiten",
+      "language": "Sprachcode (optional)",
+      "confirmCorrections": "Dieses Transkript enthält Korrekturen oder Notizen. Der neue Lauf behält sie als frühere Version. Fortfahren?",
+      "confirm": "Bestätigen und ausführen",
+      "busy": "Diese Aufnahme wird bereits verarbeitet.",
+      "failed": "Die Aufnahme konnte nicht erneut gestartet werden.",
+      "queueUnavailable": "Die Aufgabenwarteschlange ist nicht verfügbar. Führen Sie die Aufnahme später erneut aus.",
+      "lastRunFailed": "Der letzte Lauf ist fehlgeschlagen. Unten steht das frühere Transkript."
+    },
+    "versions": {
+      "title": "Frühere Versionen",
+      "current": "Aktuell angezeigt",
+      "restore": "Diese Version anzeigen",
+      "failed": "Die früheren Transkripte konnten nicht geladen oder wiederhergestellt werden."
+    },
+    "correct": {
+      "speaker": "Sprecher dieses Segments",
+      "split": "Teilen",
+      "splitHere": "An der Cursorposition teilen",
+      "placeCursor": "Setzen Sie den Cursor an den Beginn des zweiten Teils",
+      "join": "Mit nächstem verbinden",
+      "failed": "Die Korrektur konnte nicht angewendet werden.",
+      "invalidPosition": "Setzen Sie den Cursor zwischen zwei Wörter, mit Text auf beiden Seiten.",
+      "cancel": "Abbrechen"
+    },
+    "filter": {
+      "search": "Transkript durchsuchen",
+      "speaker": "Nach Sprecher filtern",
+      "allSpeakers": "Alle Sprecher",
+      "noMatch": "Keine passenden Segmente."
+    },
+    "people": {
+      "title": "Sprecher des Projekts",
+      "speakers": "Sprecher",
+      "name": "Name des Sprechers",
+      "link": "Mit Projektsprecher verknüpfen",
+      "notLinked": "Nicht verknüpft",
+      "remove": "Entfernen",
+      "addList": "Namen hinzufügen, einer pro Zeile",
+      "add": "Hinzufügen",
+      "failed": "Die Änderung konnte nicht gespeichert werden."
+    },
+    "video": "Video der Aufnahme",
+    "suggestions": {
+      "title": "Vorgeschlagene Namen",
+      "offer": "{speaker} könnte {name} sein.",
+      "shared": "Dieselbe Person wird auch für {speakers} vorgeschlagen.",
+      "confirm": "Bestätigen",
+      "failed": "Die Sprechervorschläge konnten nicht geladen oder übernommen werden."
+    },
+    "ai": {
+      "title": "KI-Analyse",
+      "close": "Schließen",
+      "summarize": "Zusammenfassen",
+      "keyFacts": "Kernfakten",
+      "protocol": "Protokoll",
+      "language": "Sprache des Ergebnisses",
+      "meetingLanguage": "Sprache der Besprechung",
+      "question": "Eigene Frage",
+      "ask": "Fragen",
+      "empty": "Wählen Sie oben eine Aktion, um das Transkript zu analysieren.",
+      "progress": "Teil {done} von {total}",
+      "missing": "Nicht erfasst: {ranges}",
+      "outdated": "Das Transkript wurde seit diesem Ergebnis geändert.",
+      "exportDocx": "Als Word exportieren",
+      "exportPdf": "Als PDF exportieren",
+      "exportWithTranscript": "Word mit Transkript",
+      "saved": "Gespeicherte Ergebnisse",
+      "failed": "Die Analyse ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
+      "failedWithReason": "Die Analyse ist fehlgeschlagen: {reason}",
+      "exportFailed": "Der Export ist fehlgeschlagen. Bitte versuchen Sie es erneut."
+    },
+    "player": {
+      "refused": "Die Wiedergabe wurde abgelehnt. Melden Sie sich erneut an oder laden Sie die Seite neu."
+    },
+    "upload": {
+      "failed": "Das Hochladen ist fehlgeschlagen. Bitte versuchen Sie es erneut."
+    },
+    "asr": {
+      "heading": "Anbieter für Spracherkennung",
+      "help": "Wählen Sie, welcher Cloud-Anbieter Aufnahmen transkribiert. Wählbar sind nur Anbieter mit einem auf dem Server hinterlegten API-Schlüssel. Bei Auswahl eines Cloud-Anbieters wird der Ton zur Verarbeitung an diesen gesendet.",
+      "loading": "Anbieter werden geladen…",
+      "empty": "Keine Anbieter für Spracherkennung verfügbar. Hinterlegen Sie einen API-Schlüssel auf dem Server, um die Cloud-Transkription zu aktivieren.",
+      "activeProvider": "Aktiver Anbieter",
+      "selectPlaceholder": "Anbieter wählen…",
+      "optionNotConfigured": "{name} — nicht konfiguriert",
+      "saving": "Wird gespeichert…",
+      "notConfigured": "nicht konfiguriert",
+      "notConfiguredHelp": "Als „nicht konfiguriert“ markierte Anbieter benötigen einen API-Schlüssel auf dem Server, bevor sie wählbar sind."
     }
   },
   "systemStatus": {

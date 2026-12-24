@@ -1,16 +1,24 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2025 mrveiss -->
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import AiAnalysisPanel from '@/components/transcriber/AiAnalysisPanel.vue'
 import WaveformPlayer from '@/components/transcriber/WaveformPlayer.vue'
+import VideoPlayer from '@/components/transcriber/VideoPlayer.vue'
 import SegmentTable from '@/components/transcriber/SegmentTable.vue'
+import RecordingNotices from '@/components/transcriber/RecordingNotices.vue'
+import TranscriptVersions from '@/components/transcriber/TranscriptVersions.vue'
+import SpeakersPanel from '@/components/transcriber/SpeakersPanel.vue'
+import SpeakerSuggestions from '@/components/transcriber/SpeakerSuggestions.vue'
+import { useI18n } from 'vue-i18n'
 import {
   useTranscriberApi,
   type Recording,
   type Segment,
   type Speaker,
 } from '@/composables/transcriber/useTranscriberApi'
+import { useMediaPlayback } from '@/composables/transcriber/useMediaPlayback'
 import { useTranscriberStore } from '@/stores/transcriber/useTranscriberStore'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -18,6 +26,7 @@ const logger = createLogger('TranscriptView')
 
 const route = useRoute()
 const api = useTranscriberApi()
+const { t } = useI18n()
 const store = useTranscriberStore()
 
 const recordingId = computed(() => Number(route.params.recordingId))
@@ -30,7 +39,40 @@ const currentTime = ref(0)
 const loading = ref(true)
 const error = ref<string | null>(null)
 
-const player = ref<InstanceType<typeof WaveformPlayer> | null>(null)
+const player = ref<InstanceType<typeof WaveformPlayer> | InstanceType<typeof VideoPlayer> | null>(null)
+// Search text and speaker filter over the transcript (#23667).
+const query = ref('')
+const speakerFilter = ref<number | null>(null)
+const filtered = computed(() => {
+  const needle = query.value.trim().toLocaleLowerCase()
+  return segments.value.filter(
+    (segment) =>
+      (speakerFilter.value === null || segment.speaker_id === speakerFilter.value) &&
+      (!needle || segment.text.toLocaleLowerCase().includes(needle)),
+  )
+})
+const segmentOrder = computed(() => segments.value.map((s) => s.id))
+const correctionError = ref(false)
+const showAi = ref(false)
+
+// Re-read the transcript in place: a full load would remount the player.
+async function refresh() {
+  const transcript = await api.getTranscript(recordingId.value)
+  store.setTranscript(transcript)
+  segments.value = transcript.segments
+  speakers.value = transcript.speakers
+}
+
+async function correct(change: () => Promise<unknown>) {
+  correctionError.value = false
+  try {
+    await change()
+    await refresh()
+  } catch (err) {
+    logger.error('Failed to correct the transcript', err)
+    correctionError.value = true
+  }
+}
 
 const status = computed(() => recording.value?.status ?? null)
 const isInProgress = computed(
@@ -38,15 +80,34 @@ const isInProgress = computed(
 )
 const isFailed = computed(() => status.value === 'error')
 const isComplete = computed(() => status.value === 'complete')
-const audioUrl = computed(() => api.audioChunksUrl(recordingId.value))
+const { mediaUrl, refused: playbackRefused, renew } = useMediaPlayback(recordingId)
+
+// One retry per failure: renew the ticket, then load again. A second failure shows the message.
+let retriedAt = 0
+async function onPlayerFailed() {
+  if (Date.now() - retriedAt < 30000) {
+    playbackRefused.value = true
+    return
+  }
+  retriedAt = Date.now()
+  if (await renew()) {
+    await nextTick()
+    player.value?.reload()
+  }
+}
+
+// A filter on a speaker that is gone would hide every row (#23667).
+watch(speakers, (list) => {
+  if (!list.some((s) => s.id === speakerFilter.value)) speakerFilter.value = null
+})
 
 async function load() {
   loading.value = true
   error.value = null
   try {
     recording.value = await api.getRecording(recordingId.value)
-    // Segments only exist once transcription has completed.
-    if (recording.value.status === 'complete') {
+    // A failed re-run still has the earlier transcript (#23666).
+    if (recording.value.status === 'complete' || recording.value.has_transcript) {
       const transcript = await api.getTranscript(recordingId.value)
       store.setTranscript(transcript)
       segments.value = transcript.segments
@@ -92,25 +153,78 @@ onMounted(load)
       <p>Transcription in progress… this view will populate once processing completes.</p>
     </div>
 
-    <div v-else-if="isFailed" class="transcript-state transcript-error">
+    <div v-else-if="isFailed && !recording?.has_transcript" class="transcript-state transcript-error">
       <p>Transcription failed{{ recording?.failure_reason ? `: ${recording.failure_reason}` : '.' }}</p>
     </div>
 
-    <template v-else-if="isComplete">
-      <WaveformPlayer
+    <template v-else-if="isComplete || recording?.has_transcript">
+      <p v-if="isFailed" class="transcript-error" role="alert">{{ t('transcriber.rerun.lastRunFailed') }}</p>
+      <TranscriptVersions :recording-id="recordingId" @restored="load" />
+      <RecordingNotices v-if="recording" :recording="recording" />
+      <p v-if="playbackRefused" class="transcript-error" role="alert">{{ t('transcriber.player.refused') }}</p>
+      <VideoPlayer
+        v-if="mediaUrl && recording?.has_video"
         ref="player"
         class="transcript-player"
-        :audio-url="audioUrl"
+        :video-url="mediaUrl"
+        @failed="onPlayerFailed"
+        @seek="onPlaybackProgress"
+      />
+      <WaveformPlayer
+        v-else-if="mediaUrl"
+        ref="player"
+        class="transcript-player"
+        :audio-url="mediaUrl"
+        @failed="onPlayerFailed"
         :peaks="waveformPeaks"
         @seek="onPlaybackProgress"
       />
-      <SegmentTable
-        v-if="segments.length"
+      <SpeakersPanel
+        v-if="recording && speakers.length"
+        :project-id="recording.project_id"
+        :speakers="speakers"
+        @changed="refresh"
+      />
+      <SpeakerSuggestions
+        v-if="speakers.length"
+        :recording-id="recordingId"
+        :speakers="speakers"
         :segments="segments"
+        @changed="refresh"
+        @seek="onSegmentSeek"
+      />
+      <button v-if="segments.length && !showAi" type="button" class="btn btn-sm" @click="showAi = true">
+        {{ t('transcriber.ai.title') }}
+      </button>
+      <AiAnalysisPanel
+        v-if="showAi"
+        :recording-id="recordingId"
+        :filename="recording?.filename ?? ''"
+        :segments="segments"
+        :open="showAi"
+        @close="showAi = false"
+        @seek="onSegmentSeek"
+      />
+      <div v-if="segments.length" class="transcript-filters">
+        <input v-model="query" type="search" :aria-label="t('transcriber.filter.search')" :placeholder="t('transcriber.filter.search')" />
+        <select v-model="speakerFilter" :aria-label="t('transcriber.filter.speaker')">
+          <option :value="null">{{ t('transcriber.filter.allSpeakers') }}</option>
+          <option v-for="speaker in speakers" :key="speaker.id" :value="speaker.id">{{ speaker.display_name }}</option>
+        </select>
+      </div>
+      <p v-if="correctionError" class="transcript-error" role="alert">{{ t('transcriber.correct.failed') }}</p>
+      <SegmentTable
+        v-if="filtered.length"
+        :segments="filtered"
+        :order="segmentOrder"
         :speakers="speakers"
         :current-time="currentTime"
         @seek="onSegmentSeek"
+        @reassign="(id, speaker) => correct(() => api.setSegmentSpeaker(id, speaker))"
+        @split="(id, position) => correct(() => api.splitSegment(id, position))"
+        @join="(first, second) => correct(() => api.joinSegments(first, second))"
       />
+      <div v-else-if="segments.length" class="transcript-state">{{ t('transcriber.filter.noMatch') }}</div>
       <div v-else class="transcript-state">No transcript segments were produced for this recording.</div>
     </template>
   </div>
@@ -122,6 +236,12 @@ onMounted(load)
   flex-direction: column;
   gap: 1rem;
   padding: 1rem;
+}
+
+.transcript-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 
 .transcript-player {

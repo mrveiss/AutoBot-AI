@@ -21,6 +21,7 @@ export function useWaveform(container: Ref<HTMLElement | null>) {
       progressColor: 'var(--color-primary-600, #2563eb)',
       height: 64,
       normalize: true,
+      fetchParams: { credentials: 'include' }, // the playback ticket is a cookie (#23668)
       // Precomputed peaks (#9466 /audio/waveform) skip client-side decoding.
       ...(peaks && peaks.length ? { peaks: [peaks] } : {}),
     })

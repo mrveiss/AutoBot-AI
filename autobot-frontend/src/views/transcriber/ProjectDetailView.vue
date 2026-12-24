@@ -7,6 +7,9 @@ import { useRoute, useRouter } from 'vue-router'
 import { getEnvPositiveInt } from '@autobot/ui'
 import UploadModal from '@/components/transcriber/UploadModal.vue'
 import ProcessingProgress from '@/components/transcriber/ProcessingProgress.vue'
+import RerunDialog from '@/components/transcriber/RerunDialog.vue'
+import ProjectSpeakers from '@/components/transcriber/ProjectSpeakers.vue'
+import { useI18n } from 'vue-i18n'
 import {
   useTranscriberApi,
   type Project,
@@ -37,6 +40,10 @@ const recordings = ref<Recording[]>([])
 const loading = ref(true)
 const error = ref<string | null>(null)
 const uploadOpen = ref(false)
+const rerunTarget = ref<Recording | null>(null)
+// Bumped when a recording settles: a finished run can add project speakers (#23669).
+const settledRuns = ref(0)
+const { t } = useI18n()
 
 async function loadRecordings() {
   const list = await api.listRecordings(projectId.value)
@@ -65,12 +72,18 @@ function onUploaded(recording: Recording) {
   store.setRecordings(recordings.value)
 }
 
+function onQueued(recording: Recording) {
+  recordings.value = recordings.value.map((r) => (r.id === recording.id ? recording : r))
+  store.setRecordings(recordings.value)
+}
+
 // A recording finished (or failed) processing — refresh its row from the server.
 async function onProcessingSettled(recordingId: number) {
   try {
     const fresh = await api.getRecording(recordingId)
     const idx = recordings.value.findIndex((r) => r.id === recordingId)
     if (idx !== -1) recordings.value[idx] = fresh
+    if (!isInProgress(fresh)) settledRuns.value += 1
   } catch (err) {
     logger.warn('Failed to refresh recording after processing', err)
   }
@@ -201,7 +214,11 @@ onMounted(load)
             v-else-if="recording.status === 'error'"
             class="recording-failure"
           >
-            {{ recording.failure_reason || 'Transcription failed.' }}
+            {{
+              recording.failure_stage === 'QueueUnavailable'
+                ? t('transcriber.rerun.queueUnavailable')
+                : recording.failure_reason || 'Transcription failed.'
+            }}
           </span>
         </div>
 
@@ -209,10 +226,18 @@ onMounted(load)
           <button
             type="button"
             class="btn btn-sm"
-            :disabled="recording.status !== 'complete'"
+            :disabled="recording.status !== 'complete' && !recording.has_transcript"
             @click="openTranscript(recording)"
           >
             View transcript
+          </button>
+          <!-- A processing run can be stale; the API refuses a live one (#23666). -->
+          <button
+            type="button"
+            class="btn btn-sm rerun-button"
+            @click="rerunTarget = recording"
+          >
+            {{ t('transcriber.rerun.action') }}
           </button>
           <button
             type="button"
@@ -225,6 +250,10 @@ onMounted(load)
         </div>
       </li>
     </ul>
+
+    <ProjectSpeakers v-if="project" :project-id="projectId" :revision="settledRuns" />
+
+    <RerunDialog :recording="rerunTarget" @close="rerunTarget = null" @queued="onQueued" />
 
     <UploadModal
       v-if="project"

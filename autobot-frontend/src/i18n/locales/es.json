@@ -6008,6 +6008,119 @@
       "confirm": "Confirmar",
       "pushFailed": "No se pudo añadir esta grabación a la base de conocimiento. Inténtalo de nuevo.",
       "collectionNotJoined": "Guardado, pero no se encontró la colección indicada: la transcripción está en la base de conocimiento y no en esa colección."
+    },
+    "notices": {
+      "separation": {
+        "unavailable": "La separación de hablantes no se ejecutó, por lo que esta grabación muestra un solo hablante.",
+        "failed": "La separación de hablantes falló, por lo que esta grabación muestra un solo hablante."
+      },
+      "separationReason": {
+        "library_missing": "La biblioteca de separación de hablantes no está instalada en el servidor.",
+        "token_missing": "Guarde HF_TOKEN en la página de secretos después de aceptar la licencia del modelo en huggingface.co.",
+        "token_rejected": "Se rechazó HF_TOKEN. Guarde un token válido en la página de secretos.",
+        "token_unreadable": "HF_TOKEN está guardado pero no se puede leer. Revise la página de secretos.",
+        "licence_not_accepted": "La licencia del modelo no está aceptada para este token. Acéptela en huggingface.co.",
+        "model_integrity": "Los archivos del modelo no coinciden con los resúmenes fijados; no se cargó nada.",
+        "error": "Consulte los registros del servidor para conocer la causa."
+      },
+      "failedTurns": "No se pudieron transcribir {count} intervenciones.",
+      "noiseTurns": "Se descartaron {count} intervenciones por ser solo ruido.",
+      "smallerModel": "Se usó el modelo más pequeño {model} porque no se pudo usar el configurado."
+    },
+    "expectedSpeakers": "Número esperado de hablantes (opcional)",
+    "overlap": "Habla superpuesta",
+    "rerun": {
+      "action": "Ejecutar de nuevo",
+      "title": "Volver a procesar esta grabación",
+      "language": "Código de idioma (opcional)",
+      "confirmCorrections": "Esta transcripción tiene correcciones o notas. La nueva ejecución las conserva como versión anterior. ¿Continuar?",
+      "confirm": "Confirmar y ejecutar",
+      "busy": "Esta grabación ya se está procesando.",
+      "failed": "No se pudo volver a ejecutar la grabación.",
+      "queueUnavailable": "La cola de tareas no está disponible. Vuelva a ejecutar la grabación más tarde.",
+      "lastRunFailed": "La última ejecución falló. Abajo se muestra la transcripción anterior."
+    },
+    "versions": {
+      "title": "Versiones anteriores",
+      "item": "Versión {version}",
+      "current": "Visible ahora",
+      "restore": "Mostrar esta versión",
+      "failed": "No se pudieron cargar o restaurar las transcripciones anteriores."
+    },
+    "correct": {
+      "speaker": "Hablante de este segmento",
+      "split": "Dividir",
+      "splitHere": "Dividir en el cursor",
+      "placeCursor": "Coloque el cursor donde empieza la segunda parte",
+      "join": "Unir con el siguiente",
+      "failed": "No se pudo aplicar la corrección.",
+      "invalidPosition": "Coloque el cursor entre dos palabras, con texto a ambos lados.",
+      "cancel": "Cancelar"
+    },
+    "filter": {
+      "search": "Buscar en la transcripción",
+      "speaker": "Filtrar por hablante",
+      "allSpeakers": "Todos los hablantes",
+      "noMatch": "Ningún segmento coincide."
+    },
+    "people": {
+      "title": "Hablantes del proyecto",
+      "speakers": "Hablantes",
+      "name": "Nombre del hablante",
+      "link": "Vincular a un hablante del proyecto",
+      "notLinked": "Sin vincular",
+      "remove": "Quitar",
+      "addList": "Añadir nombres, uno por línea",
+      "add": "Añadir",
+      "failed": "No se pudo guardar el cambio."
+    },
+    "video": "Vídeo de la grabación",
+    "suggestions": {
+      "title": "Nombres sugeridos",
+      "offer": "{speaker} podría ser {name}.",
+      "shared": "La misma persona también se sugiere para {speakers}.",
+      "confirm": "Confirmar",
+      "failed": "No se pudieron cargar o aplicar las sugerencias de hablantes."
+    },
+    "ai": {
+      "title": "Análisis con IA",
+      "close": "Cerrar",
+      "summarize": "Resumir",
+      "keyFacts": "Datos clave",
+      "protocol": "Acta",
+      "language": "Idioma del resultado",
+      "meetingLanguage": "Idioma de la reunión",
+      "question": "Pregunta propia",
+      "ask": "Preguntar",
+      "empty": "Elija una acción para analizar la transcripción.",
+      "progress": "Parte {done} de {total}",
+      "missing": "Sin cubrir: {ranges}",
+      "outdated": "La transcripción cambió después de este resultado.",
+      "exportDocx": "Exportar a Word",
+      "exportPdf": "Exportar a PDF",
+      "exportWithTranscript": "Word con la transcripción",
+      "saved": "Resultados guardados",
+      "failed": "El análisis ha fallado. Inténtelo de nuevo.",
+      "failedWithReason": "El análisis ha fallado: {reason}",
+      "exportFailed": "La exportación ha fallado. Inténtelo de nuevo."
+    },
+    "player": {
+      "refused": "Se rechazó la reproducción. Vuelva a iniciar sesión o recargue la página."
+    },
+    "upload": {
+      "failed": "La subida ha fallado. Inténtelo de nuevo."
+    },
+    "asr": {
+      "heading": "Proveedor de voz a texto",
+      "help": "Elija qué proveedor en la nube transcribe las grabaciones. Solo se pueden seleccionar proveedores con una clave API configurada en el servidor. Elegir un proveedor en la nube significa que el audio se le envía para procesarlo.",
+      "loading": "Cargando proveedores…",
+      "empty": "No hay proveedores de voz a texto disponibles. Configure una clave API de un proveedor en el servidor para activar la transcripción en la nube.",
+      "activeProvider": "Proveedor activo",
+      "selectPlaceholder": "Seleccione un proveedor…",
+      "optionNotConfigured": "{name} — sin configurar",
+      "saving": "Guardando…",
+      "notConfigured": "sin configurar",
+      "notConfiguredHelp": "Los proveedores marcados «sin configurar» necesitan una clave API en el servidor antes de poder seleccionarse."
     }
   },
   "systemStatus": {
