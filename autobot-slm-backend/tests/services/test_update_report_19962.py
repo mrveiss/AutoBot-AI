@@ -192,6 +192,16 @@ def test_the_items_of_a_loop_are_one_failed_task():
     assert first_failure(_task("loop", *items) + _recap(failed=1))["task"] == "loop"
 
 
+def test_a_failed_assert_prints_its_record_over_several_lines():
+    record = ' => {\n    "assertion": "item == 1",\n    "changed": false,\n    "msg": "not \\"ready\\"\\nnext"\n}'
+    single, item = f"fatal: [node]: FAILED!{record}", f"failed: [node] (item=2){record}"
+    assert first_failure(_task("check", single)) == {"task": "check", "error": 'not "ready"\nnext'}
+    assert first_failure(_task("loop", item) + _recap(failed=1)) == {"task": "loop", "error": 'not "ready"\nnext'}
+    ignored = _task("ignored", single, "...ignoring") + _task("ignored loop", item, "...ignoring")
+    assert first_failure(ignored) is None, "also while the run has no recap yet"
+    assert first_failure(ignored + _task("verify", _NODE_FATAL))["task"] == "verify"
+
+
 def test_the_failure_of_an_earlier_run_in_the_log_is_counted_by_its_own_recap():
     earlier = _task("first run", _NODE_FATAL) + _recap(failed=1)
     later = _task("handled", _NODE_FATAL) + _recap(failed=0, rescued=1)

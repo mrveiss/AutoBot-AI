@@ -22,9 +22,11 @@ from autobot_shared.secret_redaction import redact_content, redact_text
 from services.self_update_log_reader import TASK_LINE, _read_log_text, read_self_update_verdict
 
 #: A failed task (`fatal: [host]: FAILED! => {...}`) or one failed item of a loop (`failed: [host] (item=x) => {...}`).
-#: JSON on one line: the callback's default, which ansible.cfg keeps.
+#: The record is JSON on one line; an `assert` prints it over several, closed by a `}` at the line start.
 _FAILURE_LINE = re.compile(
-    r"^(?:fatal|failed): \[(?P<host>[^\]]+)\](?:: FAILED!| (?P<item>\(item=.*?\))) => (?P<detail>.*)$", re.MULTILINE
+    r"^(?:fatal|failed): \[(?P<host>[^\]]+)\](?:: FAILED!| (?P<item>\(item=.*?\))) => "
+    r"(?P<detail>\{\n(?: .*\n)*\}|.*)$",
+    re.MULTILINE,
 )
 _IGNORED = "...ignoring"  # the callback's own line under a failure that `ignore_errors` let pass
 _ERROR_LIMIT = 2000
@@ -49,7 +51,7 @@ def _error_text(detail: str) -> str:
 
 
 def _was_ignored(log_text: str, failure: re.Match[str], task_end: int) -> bool:
-    """True when `ignore_errors` let it pass: said on the next line, or for a loop once all its items ran."""
+    """True when `ignore_errors` let it pass: said right after the record, or for a loop once all its items ran."""
     if failure.group("item"):
         return f"\n{_IGNORED}" in log_text[failure.end() : task_end]
     return log_text.startswith(f"\n{_IGNORED}", failure.end())

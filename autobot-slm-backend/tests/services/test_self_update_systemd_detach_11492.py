@@ -205,16 +205,16 @@ def test_systemd_run_env_args_allowlist_excludes_secrets():
         "ANSIBLE_FORCE_COLOR": "0",
         "ANSIBLE_LOCAL_TEMP": "/tmp/x",
         "PATH": "/usr/bin",
+        "AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S": "1200",  # looked up by the playbooks (#23661)
         "SECRET_TOKEN": "s3cr3t",
         "POSTGRES_PASSWORD": "hunter2",
     }
     args = _pe.PlaybookExecutor._systemd_run_env_args(env)
 
-    assert "--setenv=ANSIBLE_FORCE_COLOR=0" in args
-    assert "--setenv=ANSIBLE_LOCAL_TEMP=/tmp/x" in args
-    assert "--setenv=PATH=/usr/bin" in args
-    assert not any("SECRET_TOKEN" in a for a in args)
-    assert not any("POSTGRES_PASSWORD" in a for a in args)
+    for kept in ("ANSIBLE_FORCE_COLOR=0", "ANSIBLE_LOCAL_TEMP=/tmp/x", "PATH=/usr/bin"):
+        assert f"--setenv={kept}" in args
+    assert "--setenv=AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S=1200" in args
+    assert not any("SECRET_TOKEN" in a or "POSTGRES_PASSWORD" in a for a in args)
 
 
 def test_systemd_run_env_args_ansible_allowlist_is_enumerated_not_prefix():
