@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 from repo_tests._paths import repo_root
+from repo_tests._ratchet_base import BASE_SHA_ENV, base_commit
 
 from autobot_shared.isolated_git import git, isolated_git_env, make_repo
 
@@ -115,19 +116,25 @@ def _ratchet_steps() -> list:
 
 
 @pytest.mark.parametrize("index", [0, 1])
-def test_a_nightly_ratchets_against_the_parent_of_the_tested_commit(tmp_path: Path, index: int) -> None:
-    """A hand-dispatched nightly has no base input, and ``base_commit`` refuses HEAD^1 on a dispatch."""
+def test_a_nightly_ratchets_against_the_parent_of_the_tested_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, index: int
+) -> None:
+    """A hand-dispatched nightly has no base input. The step exports none (#20825 bars ``HEAD^1`` from workflow
+    code), and ``base_commit``, the rule's one home, reads the tested commit's parent for a nightly of main."""
     assert len(_ratchet_steps()) == 2
     make_repo(tmp_path)  # isolated config: a developer's commit signing or hooks never reach the fixture
     for message in ("one", "two"):
         git(tmp_path, "commit", "-q", "--allow-empty", "-m", message)
-    git(tmp_path, "remote", "add", "origin", str(tmp_path))
     parent = git(tmp_path, "rev-parse", "HEAD^1").stdout.strip()
     nightly = {"AUTOBOT_NIGHTLY": "true", "EVENT_BASE": "", "GITHUB_ENV": str(tmp_path / "env")}
     env = isolated_git_env({**os.environ, **nightly})
     script = _ratchet_steps()[index]["run"]
     subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=tmp_path, env=env, check=True, capture_output=True)
-    assert (tmp_path / "env").read_text(encoding="utf-8") == f"AUTOBOT_RATCHET_BASE_SHA={parent}\n"
+    assert not (tmp_path / "env").exists(), "the step must not pick a nightly's base itself"
+    dispatch = {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main"}
+    for name, value in {**dispatch, "AUTOBOT_NIGHTLY": "true", BASE_SHA_ENV: ""}.items():
+        monkeypatch.setenv(name, value)
+    assert base_commit(tmp_path) == parent
 
 
 def test_the_stack_selection_is_given_the_closure_cap() -> None:

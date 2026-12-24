@@ -676,8 +676,6 @@ jobs:
       env:
         EVENT_BASE: ${{ steps.release-base.outputs.base-sha || needs.changes.outputs.base_sha || github.event.merge_group.base_sha || '' }}
       run: |
-        # #23643: a nightly has no base input, and a hand-dispatched one refuses HEAD^1 on its own; main's parent is it.
-        if [ "${AUTOBOT_NIGHTLY:-false}" = "true" ]; then EVENT_BASE=$(git rev-parse --verify 'HEAD^1'); fi
         if [ -n "${EVENT_BASE//0/}" ]; then
           git fetch --no-tags --depth=1 origin "$EVENT_BASE"
           echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
@@ -994,8 +992,6 @@ jobs:
       env:
         EVENT_BASE: ${{ steps.release-base.outputs.base-sha || needs.changes.outputs.base_sha || github.event.merge_group.base_sha || '' }}
       run: |
-        # #23643: a nightly has no base input, and a hand-dispatched one refuses HEAD^1 on its own; main's parent is it.
-        if [ "${AUTOBOT_NIGHTLY:-false}" = "true" ]; then EVENT_BASE=$(git rev-parse --verify 'HEAD^1'); fi
         if [ -n "${EVENT_BASE//0/}" ]; then
           git fetch --no-tags --depth=1 origin "$EVENT_BASE"
           echo "AUTOBOT_RATCHET_BASE_SHA=${EVENT_BASE}" >> "$GITHUB_ENV"
