@@ -87,7 +87,7 @@ _FENCE_OPEN_RE = re.compile(r"[ \t]*(`{3,}|~{3,})([^\n]*)")
 _BACKTICK_RUN_RE = re.compile(r"`+")
 
 #: What may follow a bare opener's fence run: nothing, or one language word. Prose holds a space or ends in a stop.
-_BARE_INFO_RE = re.compile(r"[ \t\r]*(?:[\w+#-]+(?:\.[\w+#-]+)*)?[ \t\r]*")
+_BARE_INFO_RE = re.compile(r"[ \t\r]*(?:[\w+#-]+(?:\.[\w+#-]+)*[ \t\r]*)?")
 
 
 def _blank(line: str) -> str:

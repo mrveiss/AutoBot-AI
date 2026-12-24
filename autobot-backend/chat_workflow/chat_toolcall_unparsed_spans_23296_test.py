@@ -137,6 +137,13 @@ def test_a_quoted_mention_stays_beside_a_stray_closer():
     assert clean_reply_text(reply) == "I use the `<TOOL_CALL>` tag."
 
 
+@pytest.mark.parametrize("params", ["{}", '"{}"'], ids=["unquoted", "quoted"])
+def test_a_long_attribute_value_is_read_to_its_end(params):
+    value = params.format("!\x7f-=" * 20_000)  # the fragment CodeQL py/redos reported: the point is completing
+    reply = f"<TOOL_CALL tool='x' params={value} /> The answer is 4."
+    assert reply_prose_text(reply) == visible_answer(reply) == "The answer is 4."
+
+
 # The decision table of ``unparsed_calls._self_closes``, one group of rows per cell.
 SELF_CLOSING = {
     "1-readable": "<TOOL_CALL tool='x' params='{}'/>",

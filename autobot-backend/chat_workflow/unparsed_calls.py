@@ -23,16 +23,15 @@ from chat_workflow.tool_call_grammar import (
     TOOL_CALL_TRUNCATED_OPENING_RE,
 )
 
-#: An opening tag read attribute by attribute, so a ``>`` or ``/>`` inside a quoted value does not end it. A value
-#: ends at the first quote followed by a blank, ``/`` or ``>``: an apostrophe inside it does not. Every attribute
-#: needs a value, so words of a value cut short by an apostrophe are not read as attributes.
-_WHOLE_TAG_RE = re.compile(
-    r"<\s*tool_?\s*call\b"
-    r"(?:\s+[\w-]+(?:\s*=\s*(?:\"(?:[^\"]|\"(?![\s/>]))*\"(?=[\s/>])|'(?:[^']|'(?![\s/>]))*'(?=[\s/>])"
-    r"|[^\s\"'>]+)))*"
-    r"\s*/?>",
-    re.IGNORECASE,
-)
+#: The pieces of an opening tag, read one after the other (``_whole_tag_end``). One pattern over all attributes
+#: nests quantifiers and can backtrack exponentially (CodeQL ``py/redos``); a scan over these pieces does not.
+_TAG_HEAD_RE = re.compile(r"<\s*tool_?\s*call\b", re.IGNORECASE)
+_ATTR_NAME_RE = re.compile(r"\s+[\w-]+")
+_ATTR_EQUALS_RE = re.compile(r"\s*=\s*")
+_BARE_VALUE_RE = re.compile(r"[^\s\"'>]+")
+_TAG_CLOSE_RE = re.compile(r"\s*/?>")
+#: A quoted value ends at the first quote followed by a blank, ``/`` or ``>``: an apostrophe inside it does not.
+_CLOSING_QUOTE_RES = {'"': re.compile(r"\"(?=[\s/>])"), "'": re.compile(r"'(?=[\s/>])")}
 
 
 #: A quoted value still ending after a ``>``, so that ``>`` was inside it: a params blob's ``}'>``, or a quote
@@ -45,10 +44,37 @@ _PARAMS_QUOTE_RE = re.compile(r"\sparams\s*=\s*(\\?[\"']|)", re.IGNORECASE)
 _TRAILING_ATTRS = r"(?:\s+[\w-]+\s*=\s*(\\?[\"'])(?:(?!\1)[^<>])*\1)*\s*/>\Z"
 
 
+def _value_end(text: str, pos: int) -> int | None:
+    """Where the attribute value at *pos* ends; None when there is no whole value there."""
+    if closing := _CLOSING_QUOTE_RES.get(text[pos : pos + 1]):
+        value = closing.search(text, pos + 1)
+    else:
+        value = _BARE_VALUE_RE.match(text, pos)
+    return value.end() if value else None
+
+
+def _whole_tag_end(text: str, start: int) -> int | None:
+    """Where the opening tag at *start* ends, read attribute by attribute, so a ``>`` or ``/>`` inside a quoted
+    value does not end it; None when it cannot be read. Every attribute needs a value, so words of a value cut
+    short by an apostrophe are not read as attributes. Linear: the scan never goes back."""
+    head = _TAG_HEAD_RE.match(text, start)
+    if not head:
+        return None
+    pos = head.end()
+    while name := _ATTR_NAME_RE.match(text, pos):
+        equals = _ATTR_EQUALS_RE.match(text, name.end())
+        value_end = _value_end(text, equals.end()) if equals else None
+        if value_end is None:
+            break
+        pos = value_end
+    close = _TAG_CLOSE_RE.match(text, pos)
+    return close.end() if close else None
+
+
 def _tag_end(text: str, opening: re.Match) -> int:
     """Where *opening*'s tag really ends; its first ``>`` when its attributes cannot be read."""
-    whole = _WHOLE_TAG_RE.match(text, opening.start())
-    return whole.end() if whole else opening.end()
+    whole = _whole_tag_end(text, opening.start())
+    return opening.end() if whole is None else whole
 
 
 def _is_mention(text: str, start: int, end: int) -> bool:
@@ -79,7 +105,7 @@ def _value_ended(tag: str) -> bool:
 
 
 def _self_closes(text: str, start: int, end: int, stop: int) -> bool:
-    """True when the tag from *start* to *end* closes itself. A readable tag is one ``_WHOLE_TAG_RE`` matches; an
+    """True when the tag from *start* to *end* closes itself. A readable tag is one ``_whole_tag_end`` reads; an
     unreadable one ends at its first ``>``. A value closes later when its end still follows, before *stop*.
 
     ====  ==========  ========  ====================  ==================  ============
@@ -98,7 +124,7 @@ def _self_closes(text: str, start: int, end: int, stop: int) -> bool:
     """
     if not text.endswith("/>", 0, end):
         return False
-    if _WHOLE_TAG_RE.match(text, start):
+    if _whole_tag_end(text, start) is not None:
         return True
     if not _value_ended(text[start:end]):
         return False
