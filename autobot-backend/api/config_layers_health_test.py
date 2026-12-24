@@ -7,6 +7,7 @@
 import asyncio
 import json
 import logging
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -14,11 +15,13 @@ import yaml
 from api import config_layers_health as probe
 from api.system_health import KnownProbes, list_registered_probes
 from config import loader
+from config.manager import ConfigManager
 
 
 @pytest.fixture(autouse=True)
 def _no_failures(monkeypatch):
     monkeypatch.setattr(loader, "_LAYER_FAILURES", {})
+    monkeypatch.setattr(probe, "get_config_manager", lambda: SimpleNamespace(get=lambda key: None))
 
 
 def _nested(depth: int) -> dict:
@@ -78,6 +81,29 @@ def test_a_missing_file_is_not_a_failure_and_clears_an_earlier_one(tmp_path):
     path.unlink()
     loader.load_yaml_config(path)
     assert _health().status == "ok"
+
+
+def test_the_probe_itself_notices_a_broken_and_a_repaired_file(tmp_path, monkeypatch):
+    """Nothing else in this worker reads config here, so only the probe can reload it."""
+    path = tmp_path / "config.yaml"
+    path.write_text("a: 1\n", encoding="utf-8")
+    manager = ConfigManager(config_dir=str(tmp_path))
+    manager.settings_file = tmp_path / "settings.json"
+    monkeypatch.setattr(probe, "get_config_manager", lambda: manager)
+
+    def poll_when_stale():
+        manager._sync_cache_timestamp = 0.0
+        return _health()
+
+    assert poll_when_stale().status == "ok"
+    path.write_text("a: [", encoding="utf-8")
+    assert poll_when_stale().status == "degraded"
+    path.write_text("a: 1\n", encoding="utf-8")
+    assert _health().status == "degraded", "inside the cache window the last load still stands"
+    assert poll_when_stale().status == "ok"
+
+    manager.settings_file.write_text("[]", encoding="utf-8")
+    assert "settings.json (ValueError)" in poll_when_stale().detail, "a load that raises is reported, not a crash"
 
 
 def test_the_depth_error_names_the_path_through_existing_keys():

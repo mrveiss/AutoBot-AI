@@ -7,20 +7,29 @@
 Registers under ``KnownProbes.CONFIG_LAYERS``. "degraded", not "down": the platform runs, but on
 the defaults of whatever the rejected file would have set. The health endpoint is public, so the
 detail carries the file name and the error type only; the path and the message are in the log.
+
+Each worker process loads config for itself, so the probe first lets this worker's manager reload a
+stale config. Any worker's answer is then at most one ``ConfigManager.CACHE_DURATION`` old.
 """
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from fastapi import Request
 
 from api.system_health import ComponentHealth, KnownProbes, register_health_probe
 from config.loader import config_layer_failures
+from config.manager import get_config_manager
 
 
 @register_health_probe(KnownProbes.CONFIG_LAYERS)
 async def _config_layers_health_probe(request: Request | None = None) -> ComponentHealth:
+    try:
+        await asyncio.to_thread(get_config_manager().get, "backend")  # any read reloads a stale config
+    except ValueError:
+        pass  # a settings file that cannot be used; the loader has recorded it for the next line
     failures = config_layer_failures()
     if not failures:
         return ComponentHealth(name=KnownProbes.CONFIG_LAYERS, status="ok")
