@@ -429,12 +429,17 @@ class TestToolCallIsTheOneScopedHandler:
         assert self._post(client, bridge).status_code == 403
         bridge.call_tool.assert_not_called()
 
-    def test_a_permitted_call_carries_the_authenticated_scope_and_the_session_id(self, client: TestClient):
+    @pytest.mark.parametrize(("owner", "attributed_to"), [("test-user", "sess-1"), ("another-user", None)])
+    def test_a_permitted_call_carries_the_authenticated_scope_and_only_an_own_session_id(
+        self, client: TestClient, owner: str, attributed_to: str | None
+    ):
         bridge = self._bridge(["crm"])
-        response = self._post(client, bridge, session_id="sess-1")
+        telemetry = MagicMock(get_session_strict=AsyncMock(return_value=MagicMock(user_id=owner)))
+        with patch("services.voice_realtime_telemetry.get_voice_realtime_telemetry", return_value=telemetry):
+            response = self._post(client, bridge, session_id="sess-1")
         assert response.json() == {"call_id": "c1", "content": "ok", "is_error": False}
         kwargs = bridge.call_tool.call_args.kwargs
-        assert (kwargs["session_id"], kwargs["user_id"]) == ("sess-1", "test-user")
+        assert (kwargs["session_id"], kwargs["user_id"]) == (attributed_to, "test-user")
         assert kwargs["company_id"] == "test-org"
         bridge.list_realtime_tools.assert_awaited_once_with(user_id="test-user", role="user")
 
