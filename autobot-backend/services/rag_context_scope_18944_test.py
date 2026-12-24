@@ -88,7 +88,7 @@ def _no_firewall_and_no_chroma():
     """Pass the context through the firewall unchanged; leave the synthesis collections unreachable."""
 
     async def passthrough(content, **_):
-        return SimpleNamespace(blocked=False, content=content)
+        return SimpleNamespace(blocked=False, escalated=False, content=content)
 
     with (
         patch("security.content_firewall.inspect_rag_context", new=passthrough),

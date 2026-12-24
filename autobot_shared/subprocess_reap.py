@@ -63,7 +63,11 @@ async def _reap(process: asyncio.subprocess.Process, bounded: bool, grace: float
     """Wait for the killed child; when *bounded*, give up after *grace* seconds and say so."""
     if not bounded:
         await process.wait()
-    elif not await _wait_leader(process, grace):
+    elif await _wait_leader(process, grace):
+        return
+    elif process.returncode is not None:  # ``wait()`` also waits for the pipes, which a descendant can hold open
+        logger.warning("Killed pid %s exited, but its pipes were still open after %.1fs", process.pid, grace)
+    else:
         logger.warning(
             "Killed pid %s was not reaped within %.1fs; leaving it to the loop's child watcher", process.pid, grace
         )
@@ -74,7 +78,7 @@ async def kill_and_reap(
     *,
     process_group: bool = False,
     terminate_first: bool = False,
-    bounded: bool = False,
+    bounded: bool = True,
     grace: float = GRACE_SECONDS,
 ) -> None:
     """Stop *process* if it is still running and wait for it to exit, so no zombie is left.
@@ -86,9 +90,10 @@ async def kill_and_reap(
     *terminate_first* sends SIGTERM and gives the child *grace* seconds before SIGKILL, for a
     child that should flush on a lifecycle stop. With *process_group* the whole group must be
     gone within *grace* (a sibling that ignores SIGTERM earns the SIGKILL), and a group that
-    survives SIGKILL is logged as an error (#14524, #19475). *bounded* limits the final wait
-    to *grace* seconds, for a caller that must not hang on a child stuck in uninterruptible
-    sleep; a wait that times out is logged as a warning.
+    survives SIGKILL is logged as an error (#14524, #19475). *bounded*, the default, limits the
+    final wait to *grace* seconds, so no caller hangs on a child stuck in uninterruptible sleep;
+    a wait that times out is logged as a warning. It was opt-in, and four timeout paths had
+    forgotten it (#20924). Pass ``bounded=False`` only where waiting forever is intended.
     """
     if process.returncode is not None and not process_group:
         return  # already exited and reaped: nothing to signal, nothing to wait for

@@ -50,3 +50,88 @@ register_env_var(
         component="ai_stack",
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_AUDIO_MAX_SECONDS",
+        type=float,
+        default=21600.0,
+        description=(
+            "Longest recording, in seconds, knowledge ingest decodes and transcribes; ffmpeg stops one second "
+            "past it and a longer recording is refused (media/audio/recording_energy.py, #23678)."
+        ),
+        component="voice",
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_AUDIO_CHUNK_SECONDS",
+        type=float,
+        default=30.0,
+        description=(
+            "Longest piece of a recording knowledge ingest transcribes in one inference; the speech model is "
+            "free for other callers between pieces (media/audio/chunked_transcription.py, #23678)."
+        ),
+        component="voice",
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_AUDIO_CUT_SEARCH_SECONDS",
+        type=float,
+        default=5.0,
+        description=(
+            "How far back from a piece boundary knowledge ingest looks for the quietest point to cut at, so "
+            "words are not split (media/audio/chunked_transcription.py, #23678)."
+        ),
+        component="voice",
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_AUDIO_MODEL_LOAD_SECONDS",
+        type=float,
+        default=900.0,
+        description=(
+            "Longest knowledge ingest waits for the speech model to load, a first download included, before "
+            "answering that speech recognition is unavailable (media/audio/chunked_transcription.py, #23678)."
+        ),
+        component="voice",
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_AUDIO_LOCK_WAIT_SECONDS",
+        type=float,
+        default=900.0,
+        description=(
+            "Longest one piece waits for the shared speech model before knowledge ingest gives up; this "
+            "wait does not count towards the time allowed for the piece itself (#23678)."
+        ),
+        component="voice",
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_PLAYBACK_WAIT_SECONDS",
+        type=float,
+        default=60.0,
+        description=(
+            "Longest server-side playback waits for audio that is already playing before it reports busy "
+            "(media/audio/playback.py, #23678). Read once at import."
+        ),
+        component="voice",
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_OFFLINE_SPEECH_WAIT_SECONDS",
+        type=float,
+        default=60.0,
+        description=(
+            "Longest a caller waits for the offline speech engine while another call holds it, so a hung "
+            "driver cannot pile up worker threads (services/offline_speech.py, #23678)."
+        ),
+        component="voice",
+    )
+)

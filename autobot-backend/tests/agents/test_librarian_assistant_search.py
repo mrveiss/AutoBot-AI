@@ -105,7 +105,7 @@ if "agent_loop.search.registry" not in sys.modules:
 _fake_config = MagicMock()
 _fake_config.get_nested = MagicMock(side_effect=lambda key, default=None: default)
 
-sys.modules.setdefault("config", types.SimpleNamespace(config=_fake_config))
+sys.modules.setdefault("config", types.SimpleNamespace(config_manager=_fake_config))
 
 # Patch autobot_shared stubs if not already real modules.
 # #11796: get_logger is set ONLY on a freshly created stub — assigning it on
@@ -185,7 +185,7 @@ if _al_parent is not None:
 
 def _make_assistant() -> LibrarianAssistant:
     """Construct a LibrarianAssistant with all heavy deps mocked out."""
-    with patch.object(_mod, "config", _fake_config):
+    with patch.object(_mod, "config_manager", _fake_config):
         assistant = LibrarianAssistant.__new__(LibrarianAssistant)
         assistant.config = _fake_config
         assistant.knowledge_base = MagicMock()

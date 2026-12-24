@@ -1241,15 +1241,15 @@ async def page_snapshot_mcp(request: BrowserPageSnapshotRequest) -> Metadata:
 
     logger.info("page_snapshot_mcp: session=%s", request.session_id)
 
-    snap = AccessibilitySnapshot()
-    tree = await snap.capture(session.page)
-    accessibility_text = snap.to_text(tree) if tree is not None else ""
+    tree = await AccessibilitySnapshot().capture(session.page)
+    if tree is None:  # the capture logged why; an empty success would hide it (#23711)
+        raise HTTPException(status_code=503, detail="Accessibility tree unavailable")
 
     return {
         "success": True,
         "action": "page_snapshot",
         "session_id": request.session_id,
-        "accessibility_text": accessibility_text,
+        "accessibility_text": AccessibilitySnapshot().to_text(tree),
         "timestamp": datetime.now(tz=timezone.utc).isoformat(),
     }
 

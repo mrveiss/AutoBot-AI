@@ -26,7 +26,7 @@ sys.path.insert(0, str(autobot_root))
 
 try:
     from autobot_shared.redis_client import get_redis_client
-    from config import config
+    from config import config_manager
 except ImportError:
     # Fallback for standalone usage
     def get_redis_client(async_client=False):
@@ -36,7 +36,7 @@ except ImportError:
         def get(self, key, default=None):
             return default
 
-    config = Config()
+    config_manager = Config()
 
 logger = get_logger(__name__)
 
@@ -237,7 +237,7 @@ class FrontendAnalyzer:
 
     def __init__(self, redis_client=None):
         self.redis_client = redis_client  # Lazy init if None (#2725)
-        self.config = config
+        self.config = config_manager
         self.FRONTEND_KEY = "frontend_analysis:results"
         self.framework_patterns = self._build_framework_patterns()
         self.frontend_issues = {
