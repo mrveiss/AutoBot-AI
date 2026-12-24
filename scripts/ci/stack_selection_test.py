@@ -32,6 +32,7 @@ def _run_wrapper(tmp_path: Path, stub_body: str, base: str = SHA, ordinal: str =
     (shim / "python").symlink_to(sys.executable)
     github_env, out = tmp_path / "github_env", tmp_path / "selection.txt"
     env = {**os.environ, "PATH": f"{shim}:{os.environ['PATH']}", "GITHUB_ENV": str(github_env)}
+    env["GITHUB_STEP_SUMMARY"] = str(tmp_path / "summary")  # never the real run's summary (#23643)
     run = subprocess.run(
         ["bash", str(SELECTION), base, ordinal, str(out)], cwd=tmp_path, env=env, capture_output=True, check=True
     )
@@ -87,3 +88,21 @@ def test_targets_keep_only_paths_under_the_given_directories(tmp_path: Path) -> 
 
 def test_a_directory_name_is_not_a_prefix_match(tmp_path: Path) -> None:
     assert _targets(tmp_path, "autobot-backend-extra/test_a.py\n", "autobot-backend") == []
+
+
+@pytest.mark.parametrize(
+    "stub, expected",
+    [
+        ("print('a/test_one.py')\n", "scoped 1 test file(s) plus repo_tests/"),
+        (
+            "import sys\nsys.stderr.write('FULL: fallback path: pytest.ini\\n')\nprint('FULL')\n",
+            "fallback path: pytest.ini",
+        ),
+    ],
+)
+def test_the_step_summary_states_the_mode(tmp_path: Path, monkeypatch, stub: str, expected: str) -> None:
+    real = tmp_path / "real-run-summary"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(real))
+    _run_wrapper(tmp_path, stub)
+    assert expected in (tmp_path / "summary").read_text(encoding="utf-8")
+    assert not real.exists()
