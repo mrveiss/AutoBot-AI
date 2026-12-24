@@ -20,6 +20,7 @@ from llc.models.code_source_removal import LLCCodeSourceRemoval as Entry
 from llc.services.code_source_removal import ACTION, PROPOSAL_REQUESTER
 from models.approval import ApprovalComment, ApprovalStatus
 from services.approval_execution import ActionRefused, register_post_approval_action
+from services.audit.taxonomy import AuditAction
 from services.audit_logger import audit_log
 
 if TYPE_CHECKING:
@@ -57,7 +58,7 @@ async def execute_removal_retry(approval: "Approval", session: "AsyncSession") -
     session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
     await session.commit()
     await audit_log(
-        "llc.code_source_removal.retry",
+        AuditAction.LLC_CODE_SOURCE_REMOVAL_RETRY,
         result="success",
         user_id=approval.decided_by_user,
         resource=str(approval.company_id),

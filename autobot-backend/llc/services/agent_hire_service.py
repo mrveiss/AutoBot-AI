@@ -90,11 +90,7 @@ async def refuse_unapproved_hire(session: AsyncSession, company_id: uuid.UUID) -
 async def insert_hired_agent(
     session: AsyncSession, company_id: uuid.UUID, hire: HirePayload, *, actor_user_id: Optional[uuid.UUID] = None
 ) -> uuid.UUID:
-    """Create the live agent and its budget in the caller's transaction; return the node id.
-
-    *actor_user_id* is the human behind the hire (the requester, or the approver of an approved hire); it is
-    recorded as the actor of ``budget.provisioned``. ``None`` records the system (#22643).
-    """
+    """Create the agent and budget uncommitted; *actor_user_id* is the hiring human, else the system (#22643)."""
     node_id = uuid.uuid4()
     session.add(
         AgentOrgNode(

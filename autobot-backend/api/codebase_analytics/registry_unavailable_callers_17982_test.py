@@ -61,7 +61,7 @@ async def test_the_project_list_degrades_without_the_source_summary():
 @pytest.mark.asyncio
 async def test_a_registry_outage_keeps_the_owed_source_removal():
     """A fault is not "no such source": the outbox entry is kept and retried, never cleared (#22642)."""
-    from llc.services.code_source_removal import drain_removals
+    from llc.services.code_source_removal import drain_source_removals
 
     entry = SimpleNamespace(id="e1", code_source_id="some-id", attempts=0, stuck_at=None)
     result = MagicMock()
@@ -70,6 +70,6 @@ async def test_a_registry_outage_keeps_the_owed_source_removal():
     session.execute = AsyncMock(return_value=result)
     session.scalar = AsyncMock(return_value=0)
     with patch("api.codebase_analytics.source_storage.get_source", _DOWN):
-        counts = await drain_removals(session)
+        counts = await drain_source_removals(session)
     session.delete.assert_not_awaited()
     assert counts["failed"] == 1 and entry.last_error == "RegistryUnavailable"

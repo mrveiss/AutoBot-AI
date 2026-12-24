@@ -39,7 +39,7 @@ def _sweep_session(due):
 def outbox():
     """#22642: the sweep's outbox retry, patched so the session's project rows are not read as outbox entries."""
     with (
-        patch("llc.scheduler.project_disposal_sweep.drain_removals", AsyncMock(return_value={})) as drain,
+        patch("llc.scheduler.project_disposal_sweep.drain_source_removals", AsyncMock(return_value={})) as drain,
         patch("llc.scheduler.project_disposal_sweep.propose_stuck", AsyncMock(return_value=[])) as propose,
     ):
         yield drain, propose

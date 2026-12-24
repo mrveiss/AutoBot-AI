@@ -5,7 +5,7 @@
 """Durable removal of a disposed project's code source (#22642).
 
 ``project_disposal.dispose`` records the owed removal in ``llc_code_source_removals`` in the same
-transaction as the project delete, and :func:`drain_removals` performs it after the commit and retries
+transaction as the project delete, and :func:`drain_source_removals` performs it after the commit and retries
 until the source is gone. A failed commit rolls the entry back with the project, so no source is removed;
 a failed removal keeps the entry. After ``AUTOBOT_LLC_CODE_SOURCE_REMOVAL_MAX_ATTEMPTS`` failures an entry
 is marked stuck, kept, counted, and raised as one pending approval per company (#17038); it is never dropped.
@@ -14,6 +14,10 @@ entries are not proposed again.
 
 The source-store record is the source of truth for "is it gone": ``delete_source_and_cleanup`` returns False
 both for a missing source and for a failed cleanup, so success is re-read from the store, not inferred.
+
+This is its own outbox, not :mod:`llc.services.attachment_outbox`: that one removes files owned by one
+node's mounted volume and keeps a stuck entry for a person with no approval; this one removes a shared
+store record from any worker and files a per-company approval that can requeue it.
 """
 
 import uuid
@@ -49,7 +53,7 @@ ACTION = "llc.code_source_removal_retry"
 MAX_ENTRIES_PER_PROPOSAL = 20
 
 
-def enqueue_removal(session: AsyncSession, project: Any, code_source_id: str) -> Entry:
+def enqueue_source_removal(session: AsyncSession, project: Any, code_source_id: str) -> Entry:
     """Record the owed removal in the caller's transaction; it commits or rolls back with the project delete."""
     entry = Entry(
         id=uuid.uuid4(), project_id=project.id, company_id=project.company_id, code_source_id=str(code_source_id)
@@ -115,7 +119,7 @@ async def _attempt(session: AsyncSession, entry: Entry) -> bool:
     return True
 
 
-async def drain_removals(session: AsyncSession, only_ids: list[uuid.UUID] | None = None) -> dict[str, int]:
+async def drain_source_removals(session: AsyncSession, only_ids: list[uuid.UUID] | None = None) -> dict[str, int]:
     """Claim and attempt the due entries (only *only_ids* when given); returns ``{removed, failed, stuck}``.
 
     Commits. An entry another worker holds is not seen (SKIP LOCKED), so a lost race drains nothing.

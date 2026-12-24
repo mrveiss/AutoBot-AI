@@ -238,10 +238,9 @@ async def decide_approval(
     await svc.log_decision_to_kb(approval)  # GH#8243: index to decisions KB
     if body.decision == ApprovalStatus.APPROVED:
         # #18430: this route decided an approval without ever running what it proposed. Same dispatcher as
-        # the generic route, but ONLY for the AI-line change, the project backfill (#18978) and the code-source
-        # removal retry (#22642) -- all server-only, and the board check above already refused other deciders:
-        # approvals here are self-created with arbitrary payloads, and running any registered action from one
-        # is the #17161 class.
+        # the generic route, but ONLY for the AI-line change, project backfill (#18978) and code-source removal
+        # retry (#22642), all server-only and behind the board check above: approvals here are self-created with
+        # arbitrary payloads, and running any registered action from one is the #17161 class.
         set_verified_decider(approval, decided_by)  # the verified caller (ctx.user_id), see _verified_decider
         await run_post_approval_actions(
             approval, session, only=frozenset({LINE_CHANGE_ACTION, PROJECT_BACKFILL_ACTION, REMOVAL_RETRY_ACTION})

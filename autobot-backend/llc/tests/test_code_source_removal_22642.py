@@ -47,7 +47,7 @@ async def test_removal_succeeds_deletes_the_source_and_clears_the_entry():
     session = _session([entry])
     get, cleanup = _store(SimpleNamespace(shared_with=[]), None)
     with get, cleanup as cleaned:
-        counts = await svc.drain_removals(session)
+        counts = await svc.drain_source_removals(session)
     cleaned.assert_awaited_once()
     session.delete.assert_awaited_once_with(entry)
     assert counts == {"removed": 1, "failed": 0, "stuck": 0}
@@ -59,12 +59,12 @@ async def test_failed_removal_is_kept_with_its_error_and_retried_then_succeeds()
     first, second = _session([entry]), _session([entry])
     get, cleanup = _store(SimpleNamespace(shared_with=[]), SimpleNamespace(shared_with=[]))
     with get, cleanup:  # cleanup "ran" but the source record is still there (CLEANUP_FAILED)
-        counts = await svc.drain_removals(first)
+        counts = await svc.drain_source_removals(first)
     first.delete.assert_not_awaited()
     assert counts["failed"] == 1 and entry.attempts == 1 and "still present" in entry.last_error
     get, cleanup = _store(SimpleNamespace(shared_with=[]), None)
     with get, cleanup:
-        counts = await svc.drain_removals(second)
+        counts = await svc.drain_source_removals(second)
     second.delete.assert_awaited_once_with(entry)
     assert counts["removed"] == 1 and entry.attempts == 2
 
@@ -78,7 +78,7 @@ async def test_a_source_that_survives_a_failed_index_purge_is_kept_for_retry(mon
     monkeypatch.setattr(source_service, "_purge_source_index", AsyncMock(return_value=False))
     monkeypatch.setattr(source_service, "save_source", AsyncMock(return_value=True))
 
-    counts = await svc.drain_removals(session)
+    counts = await svc.drain_source_removals(session)
 
     session.delete.assert_not_awaited()
     assert counts["failed"] == 1 and entry.attempts == 1 and "still present" in entry.last_error
@@ -91,7 +91,7 @@ async def test_a_raising_removal_is_recorded_not_propagated():
     session = _session([entry])
     get, cleanup = _store(SimpleNamespace(shared_with=[]), cleanup=AsyncMock(side_effect=RuntimeError("clone busy")))
     with get, cleanup:
-        counts = await svc.drain_removals(session)
+        counts = await svc.drain_source_removals(session)
     assert counts["failed"] == 1 and entry.last_error == "RuntimeError"  # no exception text reaches a reviewer
     session.commit.assert_awaited_once()
 
@@ -102,7 +102,7 @@ async def test_entry_past_the_attempt_limit_is_marked_stuck_and_kept():
     session = _session([entry], stuck=1)
     get, cleanup = _store(SimpleNamespace(shared_with=[]), SimpleNamespace(shared_with=[]))
     with get, cleanup:
-        counts = await svc.drain_removals(session)
+        counts = await svc.drain_source_removals(session)
     assert entry.stuck_at is not None
     session.delete.assert_not_awaited()
     assert counts["stuck"] == 1
@@ -114,7 +114,7 @@ async def test_a_shared_source_is_unlinked_only_and_the_entry_clears():
     session = _session([entry])
     get, cleanup = _store(SimpleNamespace(shared_with=["other"]))
     with get, cleanup as cleaned:
-        await svc.drain_removals(session)
+        await svc.drain_source_removals(session)
     cleaned.assert_not_awaited()
     session.delete.assert_awaited_once_with(entry)
 
