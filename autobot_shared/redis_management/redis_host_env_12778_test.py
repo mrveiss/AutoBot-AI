@@ -111,7 +111,9 @@ class TestLoadRedisConfigPrecedence:
             def get_redis_config():
                 return {"host": "manager-host", "port": 6300, "username": "manager"}
 
-        _cm.RedisConnectionManager.reset_instance()  # no manager cached by an earlier test
+        # Nothing caches a config manager today. If such a cache came back, this keeps one filled by an
+        # earlier test from hiding the fake below, which would let this control pass vacuously.
+        _cm.RedisConnectionManager.reset_instance()
         backend_config = types.ModuleType("config")
         backend_config.config = backend_config.config_manager = _Manager()
         monkeypatch.setitem(sys.modules, "config", backend_config)

@@ -31,6 +31,7 @@ package's attribute or bind the old spelling as a name:
 
 `cfg` is a common name, so it is a hit only where it names the config PACKAGE's attribute: a `from config import cfg`
 (parsed, any depth, with or without `as`), a `config_pkg.cfg` access, and a quoted `"config.cfg"` patch target.
+In a parsed file, `<alias>.cfg` is a hit too when that file binds `<alias>` with `import config` (with or without `as`).
 `config` follows the same rule (#21570), except that `from .config import config` names another package's own module.
 On the Markdown / unparsable-file path a parenthesised multi-line `from config import (` block is read as one statement.
 
@@ -88,8 +89,28 @@ _ATTR_USE = re.compile(rf"(?<![\w.])(?:config|config_pkg)\.({_INSTANCE_ALT})\b")
 _QUOTED = re.compile(rf"[\"']({_INSTANCE_ALT})[\"']")
 
 
+def _package_bindings(tree: ast.AST) -> set[str]:
+    """The names `import config` binds to the package: `config`, an `as` name, or `config` via `import config.x`."""
+    names = [a for node in ast.walk(tree) if isinstance(node, ast.Import) for a in node.names]
+    plain = {"config" for a in names if a.asname is None and a.name.split(".")[0] == "config"}
+    return plain | {a.asname for a in names if a.asname and a.name == "config"}
+
+
+def _package_attr_hits(tree: ast.AST) -> list[tuple[int, str]]:
+    """(line, name) of every `<package>.cfg` / `<package>.config` read, whatever name the file gave the package."""
+    bound = _package_bindings(tree)
+    return [
+        (node.lineno, node.attr)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and node.attr in _PKG_ATTRS
+        and isinstance(node.value, ast.Name)
+        and node.value.id in bound
+    ]
+
+
 def import_hits(text: str, filename: str) -> list[tuple[int, str]] | None:
-    """(line, name) of every import of a removed name from `config`, or bound under one; None if *text* won't parse."""
+    """(line, name) of each removed name imported from, bound by, or read off `config`; None if *text* won't parse."""
     try:
         tree = parse_cache.parse(text, filename)
     except (SyntaxError, ValueError):
@@ -105,7 +126,7 @@ def import_hits(text: str, filename: str) -> list[tuple[int, str]] | None:
                 found.append((alias.lineno, alias.name))
             if alias.asname in _INSTANCE_NAMES:
                 found.append((alias.lineno, alias.asname))
-    return found
+    return found + _package_attr_hits(tree)
 
 
 def _instance_hits(line: str, imports: bool = True) -> list[str]:
@@ -321,6 +342,7 @@ _CFG_HITS = (
     "patch('config.{n}', fake)",
     'patch("config.{n}.get")',
 )
+_PACKAGE_BINDINGS = (("import config", "config"), ("import config as config", "config"), ("import config as c", "c"))
 _CFG_LOOK_ALIKES = (
     "from config import config_manager",
     "from .config import config",
@@ -330,18 +352,24 @@ _CFG_LOOK_ALIKES = (
     "from other_pkg import config",
     "import config as config_pkg",
     "cfg = config.config",
+    "import config\nother.config.get('x')",
+    "import other_pkg as config\nconfig.config.get('x')",
     "self.config.config.get('x')",
     "config = Config()",
 )
 
 
 def test_the_cfg_package_alias_is_caught_in_every_form_and_not_look_alikes() -> None:
-    """Control (#21533, #21570): each way to reach `config.cfg` / `config.config` is caught; same-spelled locals are not."""
+    """Control (#21533, #21570): the forms listed in the module docstring are caught; same-spelled locals are not."""
     for name in _PKG_ATTRS:
         for hit in _CFG_HITS:
             assert hits_in(hit.format(n=name) + "\n", "x.py"), hit
         assert hits_in(f"run `from config import {name}`\n", "x.md"), name
         assert hits_in(f"from config import {name}\nbroken(:\n", "x.py") == [(1, name)], name
+        for bind, alias in _PACKAGE_BINDINGS:
+            source = f"{bind}\n\n\ndef f():\n    return {alias}.{name}.get_nested('x')\n"
+            assert hits_in(source, "x.py") == [(5, name)], source
+        assert hits_in(f"import config.manager\nconfig.{name}.get('x')\n", "x.py") == [(2, name)], name
     for fine in _CFG_LOOK_ALIKES:
         assert not hits_in(fine + "\n", "x.py"), fine
 
