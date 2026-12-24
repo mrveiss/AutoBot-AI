@@ -17,7 +17,9 @@ from unittest.mock import patch
 
 import pytest
 
-from autobot_shared.service_registry_core import DeploymentMode
+from autobot_shared.service_registry_core import SERVICE_DEFINITIONS, DeploymentMode
+from autobot_shared.ssot_config import VMConfig
+from autobot_shared.ssot_config import config as ssot_config
 from utils import service_registry
 from utils.service_registry import ServiceRegistry
 
@@ -87,3 +89,41 @@ def test_a_host_and_port_configured_for_one_service_win() -> None:
     }
     service = _registry(DeploymentMode.DISTRIBUTED, configured).services["ai-stack"]
     assert (service.host, service.port) == ("special", 9999)
+
+
+#: The variable that configures each service's host. Redis is pinned to its own endpoint resolver (#19232).
+_HOST_VARS = {
+    "ai-stack": "AUTOBOT_AI_STACK_HOST",
+    "npu-worker": "AUTOBOT_NPU_WORKER_HOST",
+    "backend": "AUTOBOT_BACKEND_HOST",
+    "frontend": "AUTOBOT_FRONTEND_HOST",
+    "playwright-vnc": "AUTOBOT_BROWSER_SERVICE_HOST",
+    "ollama": "AUTOBOT_OLLAMA_HOST",
+}
+
+
+def _distributed_hosts(monkeypatch, hosts: dict) -> dict:
+    """The hosts of the real services, with the mode and each service's host set through the environment."""
+    assert set(_HOST_VARS) == set(SERVICE_DEFINITIONS) - {"redis"}
+    monkeypatch.setenv("AUTOBOT_DEPLOYMENT_MODE", "distributed")
+    for name, variable in _HOST_VARS.items():
+        monkeypatch.setenv(variable, hosts[name])
+    vm = VMConfig(_env_file=None)
+    with (
+        patch("autobot_shared.service_registry_core.ssot_config", SimpleNamespace(vm=vm, port=ssot_config.port)),
+        patch.object(ServiceRegistry, "_cached_default_services", None),
+        patch.object(ServiceRegistry, "_cached_host_patterns", None),
+    ):
+        registry = ServiceRegistry()
+    assert registry.deployment_mode is DeploymentMode.DISTRIBUTED
+    return {name: registry.services[name].host for name in _HOST_VARS}
+
+
+def test_every_service_has_its_configured_host_in_distributed_mode(monkeypatch) -> None:
+    hosts = {name: f"{name}.example" for name in _HOST_VARS}
+    assert _distributed_hosts(monkeypatch, hosts) == hosts
+
+
+def test_a_blank_host_takes_the_default(monkeypatch) -> None:
+    """``.env.base`` ships these variables blank."""
+    assert set(_distributed_hosts(monkeypatch, dict.fromkeys(_HOST_VARS, "")).values()) == {"127.0.0.1"}

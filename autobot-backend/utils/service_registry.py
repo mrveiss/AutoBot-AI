@@ -162,7 +162,9 @@ class ServiceRegistry:
                 scheme=svc_def["schemes"].get(self.deployment_mode.value.split("_")[0], "http"),
                 timeout=config.get_timeout("service_registry", "default"),
                 retries=config.get_nested("service_registry.retries", 3),
-                circuit_breaker_threshold=config.get_nested("circuit_breaker.service_registry.failure_threshold", 5),
+                circuit_breaker_threshold=int(
+                    config.get_nested("circuit_breaker.service_registry.failure_threshold") or 5
+                ),
                 circuit_breaker_timeout=config.get_timeout("circuit_breaker", "recovery"),
             )
 
@@ -179,7 +181,7 @@ class ServiceRegistry:
             return f"{service_name}.{self.domain}"
 
         patterns = self.get_host_patterns()[self.deployment_mode]
-        pattern = patterns.get(service_name) or patterns["default"]
+        pattern = patterns[service_name] if service_name in patterns else patterns["default"]
         return pattern.format(service=service_name)
 
     def _load_config_file(self, config_file: str):
@@ -231,12 +233,12 @@ class ServiceRegistry:
                 # Keep the LOCAL mode host pattern, don't override with explicit config
                 pass
             else:
-                service.host = config.get_nested(f"services.{service_key}.host", service.host)
-            service.port = config.get_nested(f"services.{service_key}.port", service.port)
-            service.scheme = config.get_nested(f"services.{service_key}.scheme", service.scheme)
-            service.path = config.get_nested(f"services.{service_key}.path", service.path)
-            service.health_endpoint = config.get_nested(
-                f"services.{service_key}.health_endpoint", service.health_endpoint
+                service.host = config.get_nested(f"services.{service_key}.host") or service.host
+            service.port = int(config.get_nested(f"services.{service_key}.port") or service.port)
+            service.scheme = config.get_nested(f"services.{service_key}.scheme") or service.scheme
+            service.path = config.get_nested(f"services.{service_key}.path") or service.path
+            service.health_endpoint = (
+                config.get_nested(f"services.{service_key}.health_endpoint") or service.health_endpoint
             )
 
     def _pin_redis_to_endpoint(self) -> None:
