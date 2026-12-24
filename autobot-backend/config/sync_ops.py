@@ -16,29 +16,33 @@ from typing import Any, Dict, Iterator
 import yaml
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
-from config.loader import REPAIRED_SINCE_LOAD, ConfigFileUnloadableError, config_layer_failures, require_loadable
+from config.loader import REPAIRED_SINCE_LOAD, ConfigFileUnloadableError, require_loadable
 from config.settings_merge import save_changes
 
 logger = logging.getLogger(__name__)
 
 
 def reload_if_repaired(manager: Any) -> bool:
-    """Load config.yaml now if the last load here missed it, so nothing built from defaults replaces it (#23738).
+    """Load config.yaml now if the configuration in memory missed it, so defaults never replace it (#23738).
 
     Call before the content to write is built, under the YAML file lock. Returns True when it reloaded.
 
     Raises:
-        ConfigFileUnloadableError: the file still cannot be loaded, or values set but not saved would be
+        ConfigFileUnloadableError: a file still cannot be loaded, or values set but not saved would be
             dropped by the reload (the next read reloads, and the change can then be made again)
     """
     path = getattr(manager, "base_config_file", None)
-    if str(path) not in config_layer_failures():
+    if str(path) not in getattr(manager, "_missed_files", ()):
         return False
     require_loadable(path)
     if getattr(manager, "_set_paths", None):
         manager._sync_cache_timestamp = None
         raise ConfigFileUnloadableError(path, REPAIRED_SINCE_LOAD)
-    manager.reload()
+    try:
+        manager.reload()
+    except ValueError as e:  # the settings file; the loader's message holds its full path
+        logger.error("Not writing, the configuration cannot be loaded: %s", e)
+        raise ConfigFileUnloadableError(manager.settings_file) from e
     return True
 
 
@@ -179,6 +183,7 @@ class SyncOperationsMixin:
         """
         with exclusive_file_lock(self.settings_file), self._get_sync_lock():
             before = (self._config, getattr(self, "_set_paths", set()), getattr(self, "_loaded", {}))
+            missed = getattr(self, "_missed_files", frozenset())  # goes with the config it describes
             # The block works on a copy: whoever holds a section of the config (the auth middleware does)
             # never sees a value that then fails to save (#23755).
             self._config, self._set_paths, self._loaded = deepcopy(before)
@@ -186,6 +191,7 @@ class SyncOperationsMixin:
                 yield
             except BaseException:
                 self._config, self._set_paths, self._loaded = before
+                self._missed_files = missed
                 self._sync_cache_timestamp = None  # read the file again, whatever the block reloaded
                 raise
 

@@ -22,7 +22,6 @@ from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, MatchPolicy, i
 from config.loader import (
     REPAIRED_SINCE_LOAD,
     ConfigFileUnloadableError,
-    config_layer_failures,
     require_loadable,
 )
 from config.sync_ops import reload_if_repaired
@@ -173,7 +172,8 @@ class AsyncOperationsMixin:
             else:
                 text = json.dumps(data, indent=2, ensure_ascii=False)
             # Issue #358 - blocking file work off the event loop
-            await asyncio.to_thread(self._replace_file_locked, file_path, text)
+            missed = getattr(self, "_missed_files", frozenset())
+            await asyncio.to_thread(self._replace_file_locked, file_path, text, missed)
         except ConfigFileUnloadableError:
             raise  # already logged, and not a serialization failure
         except OSError as e:
@@ -184,11 +184,11 @@ class AsyncOperationsMixin:
             raise
 
     @staticmethod
-    def _replace_file_locked(file_path: Path, text: str) -> None:
+    def _replace_file_locked(file_path: Path, text: str, missed: frozenset) -> None:
         """Replace ``file_path`` with ``text`` so a reader in another process never sees a truncated file."""
         with exclusive_file_lock(file_path):
             require_loadable(file_path)  # memory must not replace a broken file (#23738)
-            if str(file_path) in config_layer_failures():  # nor what was built without it a repaired one
+            if str(file_path) in missed:  # nor what was built without it a repaired one
                 raise ConfigFileUnloadableError(file_path, REPAIRED_SINCE_LOAD)
             write_atomically(file_path, text)
 
@@ -244,7 +244,7 @@ class AsyncOperationsMixin:
             try:
                 await self._write_file_async(file_path, filtered_data)
             except ConfigFileUnloadableError:
-                if str(file_path) in config_layer_failures():
+                if str(file_path) in getattr(self, "_missed_files", ()):
                     self._sync_cache_timestamp = None  # the next read loads the file again
                 raise
 

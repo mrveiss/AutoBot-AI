@@ -214,8 +214,12 @@ def test_a_value_set_before_the_repair_was_loaded_is_refused_not_dropped(manager
     assert _on_disk(tmp_path / "config.yaml")["custom"] == {"keep": 1}
 
 
-def test_content_built_before_the_repair_was_loaded_is_not_written_by_the_async_save(manager, tmp_path):
+@pytest.mark.parametrize("a_load_raises", [False, True])
+def test_content_built_before_the_repair_was_loaded_is_not_written_by_the_async_save(manager, tmp_path, a_load_raises):
     _load_broken_then_repair(manager, tmp_path, _USER_FILE)
+    if a_load_raises:
+        _then_a_load_that_raises(manager, tmp_path)
+        (tmp_path / "settings.json").write_text("{}", encoding="utf-8")
     built_from_defaults = manager.to_dict()
 
     with pytest.raises(ConfigFileUnloadableError, match="repaired"):
@@ -230,6 +234,42 @@ def _redis_edit_refused_at_the_write(manager):
     """The refusal comes after the edit was made, as when the file breaks under it."""
     with patch.object(_Service, "_save_config_to_file", _refuse):
         _Service.update_redis_config({"host": "new"})
+
+
+def _then_a_load_that_raises(manager, tmp_path):
+    """A later load fails on settings.json: it drops the YAML failure from the record and adopts nothing."""
+    (tmp_path / "settings.json").write_text(_BROKEN_JSON["not-a-mapping"], encoding="utf-8")
+    with pytest.raises(ValueError):
+        manager.reload()
+
+
+@pytest.mark.parametrize("write,path,value", _AFTER_A_FAILED_LOAD.values(), ids=_AFTER_A_FAILED_LOAD.keys())
+def test_a_load_that_raises_does_not_hide_that_memory_missed_the_file(manager, tmp_path, write, path, value):
+    _load_broken_then_repair(manager, tmp_path, _USER_FILE)
+    _then_a_load_that_raises(manager, tmp_path)
+    (tmp_path / "settings.json").write_text("{}", encoding="utf-8")  # both files are repaired now
+
+    write(manager)
+
+    saved = _on_disk(tmp_path / "config.yaml")
+    assert saved["custom"] == {"keep": 1}
+    for key in path:
+        saved = saved[key]
+    assert saved == value
+
+
+@pytest.mark.parametrize("name", ["save_config_to_yaml", "update_llm_model", "save_full_config", "update_redis_config"])
+def test_a_settings_file_still_broken_is_refused_by_its_name_only(manager, tmp_path, name):
+    write = _AFTER_A_FAILED_LOAD[name][0]
+    _load_broken_then_repair(manager, tmp_path, _USER_FILE)
+    _then_a_load_that_raises(manager, tmp_path)
+
+    with pytest.raises(ConfigFileUnloadableError) as refusal:
+        write(manager)
+
+    assert str(refusal.value).startswith("settings.json ")
+    assert str(tmp_path) not in str(refusal.value)
+    assert _on_disk(tmp_path / "config.yaml") == _USER_FILE
 
 
 _NESTED_EDITS = {
@@ -259,6 +299,7 @@ def test_a_refused_edit_stays_out_of_the_live_config_and_later_saves(manager, tm
 def test_no_key_is_lost_by_saving_after_a_repair(manager, tmp_path, file_name, write):
     target = tmp_path / file_name
     target.write_text("{not: [valid", encoding="utf-8")
+    manager.reload()  # this process loads the broken file, so memory is built without it
     with pytest.raises(ConfigFileUnloadableError):
         write(manager)
 

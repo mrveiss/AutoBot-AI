@@ -36,7 +36,7 @@ from typing import Any, Callable, Dict, List
 from autobot_shared.singleton_factory import lazy_singleton
 from config.async_ops import AsyncOperationsMixin
 from config.file_watcher import FileWatcherMixin
-from config.loader import load_configuration
+from config.loader import config_layer_failures, load_configuration
 from config.model_config import ModelConfigMixin
 from config.service_config import ServiceConfigMixin
 from config.settings import ConfigSettings
@@ -106,6 +106,9 @@ class ConfigManager(
     def _reload_config(self) -> None:
         """Reload configuration from files."""
         self._config = load_configuration(self.config_dir, self.base_config_file, self.settings_file)
+        # What the adopted configuration was built without. The record of failures moves on with every load,
+        # also with one that raises and adopts nothing, so it cannot say this later (#23738).
+        self._missed_files = frozenset(config_layer_failures())
         self._remember_loaded_state()
         self._sync_cache_timestamp = time.time()
 
