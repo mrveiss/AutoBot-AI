@@ -10,8 +10,9 @@ optimisation, gateway and conversation limiters use it. Not every limiter does:
 ``llm_shared/cross_worker_rate_limiter.py`` is separate and its docstring says why.
 
 Algorithm: dual sliding window (per-minute + per-hour) backed by Redis for
-distributed correctness. Falls back gracefully to an allow-all policy when
-Redis is unavailable so that a Redis outage never hard-blocks requests.
+distributed correctness. A Redis outage allows the request (fail-open) by
+default. Single-window callers (``acquire_window``) can instead choose ``LOCAL``
+or ``FAIL_CLOSED`` through ``window_failure_policy``; both can deny.
 
 Tiered limits
 -------------

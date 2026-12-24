@@ -488,9 +488,9 @@ class ParallelToolExecutor:
             verdict = await get_content_firewall().inspect(
                 raw_str, source=ContentSource.STDOUT, task_id=task_id, context_label=call.tool_name
             )
-            if verdict.blocked:
+            if verdict.blocked or verdict.escalated:
                 success = False
-                error = f"Tool output blocked by content firewall (risk={verdict.risk.value})"
+                error = f"Tool output withheld by content firewall (risk={verdict.risk.value})"
                 result = None
             elif isinstance(result, str):
                 result = verdict.content
