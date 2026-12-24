@@ -23,8 +23,8 @@ from chat_workflow.tool_call_grammar import (
     TOOL_CALL_TRUNCATED_OPENING_RE,
 )
 
-#: The pieces of an opening tag, read one after the other (``_whole_tag_end``). One pattern over all attributes
-#: nests quantifiers and can backtrack exponentially (CodeQL ``py/redos``); a scan over these pieces does not.
+#: The pieces of an opening tag, read one after the other (``_whole_tag_end``). CodeQL ``py/redos`` reported one
+#: pattern over all attributes, with its nested quantifiers, as open to exponential backtracking; this scan has none.
 _TAG_HEAD_RE = re.compile(r"<\s*tool_?\s*call\b", re.IGNORECASE)
 _ATTR_NAME_RE = re.compile(r"\s+[\w-]+")
 _ATTR_EQUALS_RE = re.compile(r"\s*=\s*")

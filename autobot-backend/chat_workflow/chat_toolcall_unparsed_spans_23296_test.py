@@ -139,7 +139,9 @@ def test_a_quoted_mention_stays_beside_a_stray_closer():
 
 @pytest.mark.parametrize("params", ["{}", '"{}"'], ids=["unquoted", "quoted"])
 def test_a_long_attribute_value_is_read_to_its_end(params):
-    value = params.format("!\x7f-=" * 20_000)  # the fragment CodeQL py/redos reported: the point is completing
+    # Checks only that a long value is read to its end. This input did not reproduce CodeQL's py/redos report on the
+    # old one-pattern reader, so it is no ReDoS regression guard; the CodeQL check is.
+    value = params.format("!\x7f-=" * 20_000)
     reply = f"<TOOL_CALL tool='x' params={value} /> The answer is 4."
     assert reply_prose_text(reply) == visible_answer(reply) == "The answer is 4."
 
