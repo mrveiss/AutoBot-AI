@@ -408,12 +408,12 @@ def _config_source_findings(script: Path, text: str) -> list[str]:
     ``sync-env.sh`` writes a ``.env`` into both frontends, so a walk up to the nearest one stops there,
     and there is no library beside it.
     """
-    walks = re.search(r"while .*_PROJECT_ROOT/\.env", text) is not None
+    walks = re.search(r"while .*_PROJECT_ROOT\}?/\.env", text) is not None
     findings: list[str] = []
     for lineno, line in enumerate(text.splitlines(), 1):
         raws = [next(filter(None, m.groups())) for m in _SOURCE.finditer(_strip_comment(line))]
         raws = [raw for raw in raws if raw.endswith("/ssot-config.sh")]
-        if walks and any("_PROJECT_ROOT/" in raw for raw in raws):
+        if walks and any(re.search(r"_PROJECT_ROOT\}?/", raw) for raw in raws):
             findings.append(f"{script}:{lineno} looks for the library beside the nearest .env")
         targets = [target for raw in raws if (target := _resolve(script, raw)) is not None]
         if targets and not any(target.is_file() for target in targets):
@@ -447,6 +447,7 @@ def test_a_walk_to_the_nearest_env_file_and_a_wrong_depth_are_flagged() -> None:
     lib = "autobot-infrastructure/shared/scripts/lib/ssot-config.sh"
     walk = f'while [ ! -f "$_PROJECT_ROOT/.env" ]; do\n:\ndone\nsource "$_PROJECT_ROOT/{lib}"\n'
     assert len(_config_source_findings(script, walk)) == 1
+    assert len(_config_source_findings(script, walk.replace("$_PROJECT_ROOT", "${_PROJECT_ROOT}"))) == 1
     assert len(_config_source_findings(script, f'source "$SCRIPT_DIR/{lib}"\n')) == 1
     assert _config_source_findings(script, f'source "$SCRIPT_DIR/../{lib}"\n') == []
 
