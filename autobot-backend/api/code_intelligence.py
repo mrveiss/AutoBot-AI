@@ -1305,8 +1305,10 @@ async def get_security_score(
         # (POST /security/score/analyze -> run_security_analysis). Serve the
         # latest completed result and enqueue a refresh instead of scanning in
         # the request. Same response shape either way, so callers are unchanged.
+        #
+        # A result stored before #23164 names no source and may be another checkout's: scan again.
         cached = await get_latest_task_result(prefix)
-        if cached and cached.get("result"):
+        if cached and (cached.get("result") or {}).get("source_id") == source_id:
             return JSONResponse(
                 status_code=200,
                 content={
@@ -1927,7 +1929,7 @@ async def get_cached_security_score(
     """Return the latest completed security score result (#1540, GH#8436)."""
     prefix = f"{_REDIS_PREFIX}source_id:{source_id}:"  # #17758: tagged, no unscoped branch
     cached = await get_latest_task_result(prefix)
-    if cached and cached.get("result"):
+    if cached and (cached.get("result") or {}).get("source_id") == source_id:  # else pre-#23164, any checkout's
         return {
             "status": "success",
             "from_cache": True,

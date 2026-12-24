@@ -212,3 +212,40 @@ def test_a_report_scans_the_sources_checkout_and_names_the_source(route, target,
     assert response.status_code == 200, response.text
     assert response.json()["source_id"] == "src-a"
     scanner.assert_called_once_with(project_root=str(tmp_path))
+
+
+_LEGACY = {"status": "success", "security_score": 12, "path": "/another/checkout"}  # stored before #23164
+_OTHER_SOURCE = {"status": "success", "security_score": 12, "source_id": "src-b"}
+
+
+@pytest.mark.parametrize("stored", [_LEGACY, _OTHER_SOURCE], ids=["no-source", "other-source"])
+def test_a_stored_score_that_does_not_name_the_source_is_scanned_again_not_served(stored, tmp_path):
+    mod = _mod()
+    latest = AsyncMock(return_value={"result": stored, "completed_at": "2026-12-01T10:00:00+00:00"})
+    with (
+        patch.object(_shared(), "resolve_source_root", AsyncMock(return_value=tmp_path)),
+        patch.object(mod, "get_latest_task_result", latest),
+        patch.object(mod, "store_latest_task_id", AsyncMock()),
+        patch.object(mod.run_security_analysis, "delay", MagicMock(return_value=SimpleNamespace(id="t"))) as delay,
+    ):
+        score = _call(_client(), "get", "security/score", {"source_id": "src-a"})
+        cached = _call(_client(), "get", "security/score/cached", {"source_id": "src-a"})
+
+    assert score.json()["status"] == "pending" and "security_score" not in score.json()
+    delay.assert_called_once_with(str(tmp_path), "src-a")
+    assert cached.json()["status"] == "no_data" and cached.json().get("security_score") is None
+
+
+def test_a_stored_score_that_names_the_source_is_served(tmp_path):
+    mod = _mod()
+    stored = {**_OTHER_SOURCE, "source_id": "src-a"}
+    latest = AsyncMock(return_value={"result": stored, "completed_at": "2026-12-01T10:00:00+00:00"})
+    with (
+        patch.object(_shared(), "resolve_source_root", AsyncMock(return_value=tmp_path)),
+        patch.object(mod, "get_latest_task_result", latest),
+        patch.object(mod.run_security_analysis, "delay", MagicMock()) as delay,
+    ):
+        for route in ("security/score", "security/score/cached"):
+            body = _call(_client(), "get", route, {"source_id": "src-a"}).json()
+            assert (body["status"], body["security_score"], body["source_id"]) == ("success", 12, "src-a"), route
+    delay.assert_not_called()

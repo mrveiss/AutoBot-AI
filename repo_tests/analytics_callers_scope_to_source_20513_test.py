@@ -40,12 +40,13 @@ MIN_SITES_EXAMINED = 30
 
 #: ``/analytics/codebase/<path>`` (group 1 is ``<path>``), and the routes outside it that also require a source:
 #: ``/reporting`` ``report`` / ``summary`` and the ``/code-intelligence`` routes that require a source
-#: (group 1 is the whole path from ``reporting/`` / ``code-intelligence/``; #21463, #23164).
+#: (group 1 is the whole path from ``reporting/`` / ``code-intelligence/``; #21463, #23164). A sub-path of one of
+#: those is another route, and a trailing slash is not: ``_normalise`` strips it.
 LITERAL = re.compile(
     r"(?:/api|\$\{getApiBase\(\)\})/(?:analytics/codebase/|(?=reporting/(?:report|summary)\b)"
     r"|(?=code-intelligence/(?:security/score(?:/(?:cached|analyze))?|analyze|health-score|redis/analyze"
     r"|redis/health-score|security/analyze|security/report|performance/analyze|performance/score"
-    r"|performance/report)\b(?!/)))([A-Za-z0-9_\-/{}$.]+)"
+    r"|performance/report)\b(?!/+[\w\-{$.])))([A-Za-z0-9_\-/{}$.]+)"
 )
 #: A constant that holds one source-required route's literal: its USES are the call sites, its definition is not.
 ROUTE_CONSTANTS = {"CACHED_SECURITY_SCORE_PATH": "code-intelligence/security/score/cached"}
@@ -409,6 +410,8 @@ def test_control_a_bare_code_intelligence_source_route_is_flagged(route):
     for snippet in (
         f"apiClient.get('/api/code-intelligence/{route}')",
         f"post(`${{getApiBase()}}/code-intelligence/{route}`)",
+        f"apiClient.get('/api/code-intelligence/{route}/')",
+        f"apiClient.get('/api/code-intelligence/{route}/?x=1')",
     ):
         examined, violations = scan_text(snippet)
         assert examined == 1 and len(violations) == 1, snippet

@@ -20,7 +20,7 @@ SOURCE = "atlas"
 async def test_cached_security_score_starts_no_scan():
     from api import code_intelligence as mod
 
-    stored = {"result": {"security_score": 90}, "completed_at": "2026-11-06T10:00:00+00:00"}
+    stored = {"result": {"security_score": 90, "source_id": SOURCE}, "completed_at": "2026-11-06T10:00:00+00:00"}
     with (
         patch.object(mod, "get_latest_task_result", AsyncMock(return_value=stored)) as read,
         patch.object(mod, "store_latest_task_id", AsyncMock()) as store,
