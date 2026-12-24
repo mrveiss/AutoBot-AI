@@ -311,13 +311,13 @@ async def test_budget_grounded_context_blocks_a_poisoned_result_on_the_compresse
 @pytest.mark.asyncio
 async def test_budget_grounded_context_threads_a_quarantine_verdicts_sanitized_content():
     """QUARANTINE is the dangerous tier, not BLOCK: content is not empty, so a plumbing bug
-    that returns raw `context` instead of `fw_verdict.content` is invisible to a BLOCK-only
+    that returns raw `context` instead of the verdict's content is invisible to a BLOCK-only
     test (raw and sanitized both look like "nonempty string" until you check WHICH string).
 
     RAG content only reaches QUARANTINE via the invisible-Unicode path in the real detector
     (verified: injection/dangerous patterns for RAG-sourced text grade straight to BLOCK) --
     mocking the firewall call here tests budget_grounded_context's OWN plumbing (does it use
-    fw_verdict.content, not the local `context` it computed) independently of which detector
+    the verdict's content, not the local `context` it computed) independently of which detector
     rule produces a QUARANTINE verdict, which is the real firewall's concern, not this one's.
     """
     from unittest.mock import AsyncMock, MagicMock, patch
@@ -343,7 +343,7 @@ async def test_budget_grounded_context_threads_a_quarantine_verdicts_sanitized_c
 
     with (
         patch("context_window_manager.ContextWindowManager", return_value=mock_cwm),
-        patch("services.knowledge.service.inspect_rag_context", AsyncMock(return_value=quarantine_verdict)),
+        patch("services.knowledge.rag_firewall.inspect_rag_context", AsyncMock(return_value=quarantine_verdict)),
     ):
         result, trimmed = await budget_grounded_context([_kb(raw_poisoned)], model_name=None)
 

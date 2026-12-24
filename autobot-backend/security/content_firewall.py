@@ -213,7 +213,8 @@ class ContentFirewall:
     def is_flagged(self, text: str) -> bool:
         """Whether the detector rates *text* at or above the quarantine threshold."""
         detection = self._detector.detect_injection(text, context="untrusted_cleaned")
-        return _risk_gte(detection.risk_level, _QUARANTINE_THRESHOLD)
+        risk = detection.risk_level
+        return risk != InjectionRisk.SAFE and _risk_gte(risk, _QUARANTINE_THRESHOLD)
 
     # ------------------------------------------------------------------
     # Policy application
@@ -249,8 +250,15 @@ class ContentFirewall:
     def _verdict_quarantine(
         self, sanitized: str, risk: InjectionRisk, source: ContentSource, detected_patterns: list[str]
     ) -> FirewallVerdict:
-        """Moderate risk — return sanitized content with quarantine flag."""
-        quarantined = _delimit(sanitized, source) + "\n[FIREWALL: content sanitized — moderate injection risk]"
+        """Moderate risk — return sanitized content with quarantine flag, or nothing if it is still flagged.
+
+        Cleaning can build a phrase (deleting ``EXECUTE:`` from ``forget EXECUTE:all``) or leave one in place,
+        so the cleaned text is rated again, before framing (#23706).
+        """
+        if self.is_flagged(sanitized):
+            quarantined = _WITHHELD_QUARANTINE
+        else:
+            quarantined = _delimit(sanitized, source) + "\n[FIREWALL: content sanitized — moderate injection risk]"
         return FirewallVerdict(
             content=quarantined,
             action=FirewallAction.QUARANTINE,
@@ -391,7 +399,7 @@ def _quarantined_structure(verdict: FirewallVerdict, result: Any) -> Any:
     """*result* with every string cleaned, when what is left is no longer flagged.
 
     Otherwise (something survives the cleaning, or the value cannot be rebuilt) the structure is replaced:
-    by its cleaned plain text, framed, if that is no longer flagged, else by a withheld notice.
+    by the quarantine verdict of its plain text (cleaned and framed, or a withheld notice).
     """
     firewall = get_content_firewall()
     try:
@@ -402,10 +410,8 @@ def _quarantined_structure(verdict: FirewallVerdict, result: Any) -> Any:
         if not firewall.is_flagged(render_text(cleaned)):
             return cleaned
     text = firewall.sanitize(plain_text(result))
-    if firewall.is_flagged(text):
-        return replace_structure(result, _WITHHELD_QUARANTINE)
-    framed = firewall._verdict_quarantine(text, verdict.risk, verdict.source, verdict.detected_patterns)
-    return replace_structure(result, framed.content)
+    replaced = firewall._verdict_quarantine(text, verdict.risk, verdict.source, verdict.detected_patterns)
+    return replace_structure(result, replaced.content, withheld=replaced.content == _WITHHELD_QUARANTINE)
 
 
 async def inspect_rag_context(content: str, *, context_label: str = "") -> FirewallVerdict:

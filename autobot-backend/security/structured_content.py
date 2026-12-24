@@ -8,88 +8,130 @@ Read and clean the text inside a structured result, for the content firewall (#2
 No policy lives here: ``security.content_firewall.apply_verdict`` decides when these are used.
 
 ``str(result)`` is not what a model reads: it escapes invisible characters and newlines, so the detector
-never sees them. :func:`render_text` hands it the strings themselves, keys included.
+never sees them. :func:`render_text` hands it the strings themselves, keys included. No container is ever
+read or rebuilt through ``str()``/``repr()``.
 """
 
 from __future__ import annotations
 
 import dataclasses
-from typing import Any, Callable, Iterator, Optional, Set
+from collections import deque
+from collections.abc import Mapping, Sequence, Set, ValuesView
+from datetime import date, time, timedelta
+from decimal import Decimal
+from enum import Enum
+from pathlib import PurePath
+from typing import Any, Callable, List, Optional, Tuple
+from uuid import UUID
 
 from pydantic import BaseModel
 
-# Nesting beyond this is read as one string and never rebuilt; it also bounds the recursion.
+# Nesting beyond this is never rebuilt (reading has no limit); it bounds the rebuild's recursion.
 _MAX_DEPTH = 64
+# Stands between two unrelated strings: not whitespace, so ``rm`` and ``-r`` of an argv list do not become a
+# command (no space beside it for ``\s`` to match), yet on the same line, so ``.*`` patterns still reach across.
+_FIELD_BREAK = "\x00"
+# Values with no free text of their own; a quarantined structure keeps them as they are.
+_UNCHANGED = (bool, int, float, complex, type(None), date, time, timedelta, Decimal, UUID, Enum, PurePath)
+# Top-level entries through which consumers tell a failed result from a good one.
+_SIGNAL_KEYS = ("success", "ok", "isError", "status", "return_code", "exit_code", "error")
+_FAILED_STATUSES = ("error", "failed", "failure")
 
 
 class Unrebuildable(Exception):
     """The value cannot be rebuilt with every string inside it cleaned."""
 
 
-def plain_text(value: Any) -> str:
-    """Every string, key and scalar in *value*, in order and space-joined."""
-    return " ".join(_leaves(value, 0, set(), prose=False))
-
-
 def render_text(value: Any) -> str:
-    """What the detector reads: :func:`plain_text`, then the values alone where that differs.
+    """What the detector reads: every string, key and scalar, then each run of MCP text parts as one text.
 
-    The second view drops dict keys and ``type`` discriminators, so a phrase split across two fields or two
-    MCP text blocks reads as one.
+    Newlines become spaces, so a ``.*`` pattern also matches a command continued over several lines.
     """
-    full = plain_text(value)
-    prose = " ".join(_leaves(value, 0, set(), prose=True))
-    return full if prose == full else f"{full}\n{prose}"
+    leaves, runs = _read(value)
+    return _FIELD_BREAK.join(leaves + runs).replace("\n", " ")
 
 
-def _children(value: Any, prose: bool) -> Optional[list]:
-    """What *value* contains, or None when it is not a container this module can look into."""
-    if isinstance(value, dict):
-        if prose:
-            return [item for key, item in value.items() if key != "type"]
-        return [part for pair in value.items() for part in pair]
-    if isinstance(value, (list, tuple, set, frozenset)):
-        return list(value)
+def plain_text(value: Any) -> str:
+    """Every string, key and scalar in *value*, one per line: the text that can replace the structure."""
+    return "\n".join(_read(value)[0])
+
+
+def _dumped(value: Any) -> Optional[dict]:
+    """The fields of a pydantic model or dataclass instance, else None."""
     if isinstance(value, BaseModel):
-        return [value.model_dump()]
+        return value.model_dump()
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return [{f.name: getattr(value, f.name) for f in dataclasses.fields(value)}]
+        return {f.name: getattr(value, f.name) for f in dataclasses.fields(value)}
     return None
 
 
-def _leaves(value: Any, depth: int, path: Set[int], *, prose: bool) -> Iterator[str]:
-    if isinstance(value, str):
-        yield value
-        return
-    if isinstance(value, (bytes, bytearray)):
-        yield bytes(value).decode("utf-8", errors="replace")
-        return
-    children = _children(value, prose)
-    if children is None or depth >= _MAX_DEPTH or id(value) in path:
-        yield str(value)
-        return
-    path.add(id(value))
-    for child in children:
-        yield from _leaves(child, depth + 1, path, prose=prose)
-    path.discard(id(value))
+def _children(value: Any) -> Optional[list]:
+    """What *value* contains, or None when it is not a container."""
+    if isinstance(value, Mapping):
+        return [part for pair in value.items() for part in pair]
+    if isinstance(value, Enum):
+        return [value.value]
+    if isinstance(value, (Sequence, Set, ValuesView, deque)) and not isinstance(value, range):
+        return list(value)
+    dumped = _dumped(value)
+    return None if dumped is None else [dumped]
+
+
+def _text_run(children: list) -> str:
+    """The MCP text parts among *children* as the running text a model reads, when there are several."""
+    parts = [
+        child["text"]
+        for child in children
+        if isinstance(child, Mapping)
+        and isinstance(child.get("text"), str)
+        and (child.get("type") == "text" or "uri" in child)  # tool content part, or resource content
+    ]
+    return " ".join(parts) if len(parts) > 1 else ""
+
+
+def _read(value: Any) -> Tuple[List[str], List[str]]:
+    """``(strings in document order, text runs)``; iterative, so no nesting depth hides anything."""
+    leaves: List[str] = []
+    runs: List[str] = []
+    seen: dict = {}  # id -> the objects, held so that an id is not reused while reading
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            leaves.append(item)
+        elif isinstance(item, (bytes, bytearray, memoryview)):
+            leaves.append(bytes(item).decode("utf-8", errors="replace"))
+        elif (children := _children(item)) is None:
+            leaves.append(str(item))
+        elif id(item) not in seen:  # a cycle or a shared container is read once
+            seen[id(item)] = (item, children)
+            if run := _text_run(children):
+                runs.append(run)
+            stack.extend(reversed(children))
+    return leaves, runs
 
 
 def clean_structure(value: Any, clean: Callable[[str], str], depth: int = 0) -> Any:
     """*value* rebuilt with *clean* applied to every string, dict keys included.
 
-    Raises :class:`Unrebuildable` for anything it cannot rebuild faithfully: an object of another type,
-    nesting past the limit (cycles included), bytes that are not text, or keys that clean to the same key.
+    A pydantic model or dataclass comes back as its cleaned field dict, any mapping as a dict. Raises
+    :class:`Unrebuildable` for anything it cannot rebuild faithfully: an object of another type, nesting
+    past the limit (cycles included), bytes that are not text, or keys that clean to the same key.
     """
-    if value is None or isinstance(value, (bool, int, float)):
-        return value
     if isinstance(value, str):
         return _clean_leaf(value, clean)
+    if isinstance(value, _UNCHANGED):
+        return value
     if isinstance(value, (bytes, bytearray)):
         return _clean_bytes(value, clean)
-    if depth >= _MAX_DEPTH or not isinstance(value, (dict, list, tuple, set, frozenset)):
+    if depth >= _MAX_DEPTH:
+        raise Unrebuildable("nesting limit")
+    dumped = _dumped(value)
+    value = value if dumped is None else dumped
+    if isinstance(value, Mapping):
+        return _clean_mapping(value, clean, depth)
+    if not isinstance(value, (list, tuple, set, frozenset, deque)):
         raise Unrebuildable(type(value).__name__)
-    if isinstance(value, dict):
-        return _clean_dict(value, clean, depth)
     items = [clean_structure(item, clean, depth + 1) for item in value]
     if hasattr(value, "_make"):  # named tuple
         return value._make(items)
@@ -111,22 +153,47 @@ def _clean_bytes(value: Any, clean: Callable[[str], str]) -> Any:
     return value if cleaned == text else cleaned.encode("utf-8")
 
 
-def _clean_dict(value: dict, clean: Callable[[str], str], depth: int) -> dict:
+def _clean_mapping(value: Mapping, clean: Callable[[str], str], depth: int) -> dict:
     cleaned = {clean_structure(k, clean, depth + 1): clean_structure(v, clean, depth + 1) for k, v in value.items()}
     if len(cleaned) != len(value):
         raise Unrebuildable("two keys clean to the same key")
     return cleaned
 
 
-def replace_structure(value: Any, text: str) -> Any:
-    """*text* in place of *value*, in the closest shape its readers expect (MCP tool or resource result)."""
-    if isinstance(value, dict):
-        if isinstance(value.get("contents"), list):  # MCP resources/read
-            return {"contents": [{"uri": "", "text": text}]}
-        if isinstance(value.get("content"), list) or "isError" in value:  # MCP tools/call
-            shaped: dict = {"content": [{"type": "text", "text": text}]}
-            if "isError" in value:
-                shaped["isError"] = bool(value["isError"])
-            return shaped
-        return {"content": text}
-    return [text] if isinstance(value, (list, tuple)) else text
+def _signals(value: Mapping, text: str) -> dict:
+    """The entries of *value* that say whether it failed, without any free text of theirs."""
+    kept: dict = {}
+    for key in (k for k in _SIGNAL_KEYS if k in value):
+        signal = value[key]
+        if signal is None or isinstance(signal, (bool, int, float)):
+            kept[key] = signal
+        elif key == "error":
+            kept[key] = text
+        elif key == "status" and signal in _FAILED_STATUSES:
+            kept[key] = signal
+    return kept
+
+
+def replace_structure(value: Any, text: str, *, withheld: bool) -> Any:
+    """*text* in place of *value*, in the closest shape its readers expect (MCP tool or resource result).
+
+    A dict keeps its failure signals. When *text* is a withheld notice it is also marked failed, because
+    consumers such as the agent loop read a dict without ``error`` as a success.
+    """
+    dumped = _dumped(value)
+    value = value if dumped is None else dumped
+    if not isinstance(value, Mapping):
+        return [text] if isinstance(value, (Sequence, Set, deque)) else text
+    if isinstance(value.get("contents"), list):  # MCP resources/read
+        shaped: dict = {"contents": [{"uri": "", "text": text}]}
+    elif isinstance(value.get("content"), list) or "isError" in value:  # MCP tools/call
+        shaped = {"content": [{"type": "text", "text": text}]}
+    else:
+        shaped = {"content": text}
+    shaped.update(_signals(value, text))
+    if withheld:
+        shaped["error"] = text
+        shaped.update({key: False for key in ("success", "ok") if key in shaped})
+        if isinstance(shaped.get("content"), list):
+            shaped["isError"] = True
+    return shaped

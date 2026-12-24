@@ -33,8 +33,8 @@ from events.types import (
     create_action_event,
     create_observation_event,
 )
-from security.content_firewall import ContentSource, apply_verdict, get_content_firewall, result_text
 from tools.parallel.analyzer import DependencyAnalyzer
+from tools.parallel.output_screen import screen_output
 from tools.parallel.types import ExecutionMetrics, ParallelToolCall
 
 logger = get_logger(__name__)
@@ -478,15 +478,9 @@ class ParallelToolExecutor:
 
         # #10552: inspect tool output through the content firewall before it reaches the model
         if success and result is not None:
-            verdict = await get_content_firewall().inspect(
-                result_text(result), source=ContentSource.STDOUT, task_id=task_id, context_label=call.tool_name
-            )
-            if verdict.blocked or verdict.escalated:
-                success, call.output_withheld = False, True
-                error = f"Tool output withheld by content firewall (risk={verdict.risk.value})"
-                result = None
-            else:
-                result = apply_verdict(verdict, result)
+            result, withheld = await screen_output(call, result, task_id)
+            if withheld:
+                success, error = False, withheld
 
         # Issue #4094: build artifacts from result (synchronous, no I/O)
         artifacts = self._build_artifacts(call, capture, result)
