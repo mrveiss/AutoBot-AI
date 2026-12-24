@@ -188,7 +188,7 @@ async def set_provider(body: SetRealtimeProviderRequest) -> dict:
     """Set the active realtime provider (in-process; doc'd restart limitation).
 
     Pass {"provider": null} to clear the override and fall back to the
-    AUTOBOT_VOICE_REALTIME_PROVIDER config / default.
+    configured choice (none when AUTOBOT_VOICE_REALTIME_PROVIDER is unset).
     """
     try:
         set_active_provider(body.provider)
