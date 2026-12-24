@@ -1143,7 +1143,8 @@ updates:
         # #14727: the range mirrors the manifest's own cap, `<8.0.0`.
         # It previously read `>=7.0.0`, carried over from the #10474 note about
         # opentelemetry-proto needing protobuf<7.0 — but the pin has since moved
-        # to `protobuf>=7.36.0,<8.0.0`. An exclusion at or below a manifest's own
+        # to a 7.x floor capped at `<8.0.0` (constraints/shared.txt). An exclusion
+        # at or below a manifest's own
         # floor offers dependabot nothing it is allowed to propose, so protobuf
         # was frozen in this block rather than capped.
         # update-types alone does NOT stop a grouped all-dependencies bump

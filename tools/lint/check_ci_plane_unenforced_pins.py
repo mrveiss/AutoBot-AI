@@ -74,7 +74,7 @@ from check_requirements_ci_drift import (  # noqa: E402
 BASELINE: dict[str, str] = {
     # production's constraint (constraints/shared.txt) is capped `<8.0.0`; `onnxruntime` requires
     # `protobuf>=4.25.8`, unbounded, so CI takes 8.0 the day it ships. The HIGHER-RISK entry: that
-    # cap is not incidental -- requirements.txt:10-14 records it as the real
+    # cap is not incidental -- requirements.txt:10-15 records it as the real
     # incompatibility boundary, re-derived under #15070 after an earlier note
     # claimed the opposite. Declaring protobuf in the CI plane at the production
     # constraint is the #17502 fix applied again, but it moves what CI installs
