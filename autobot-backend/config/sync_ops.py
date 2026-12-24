@@ -144,7 +144,7 @@ class SyncOperationsMixin:
             except (KeyError, TypeError):
                 return default
 
-    def get_nested_copy(self, path: str, default: Any = None) -> Any:
+    def get_nested_copy(self, path: str | Sequence[str], default: Any = None) -> Any:
         """:meth:`get_nested` as a copy the caller may edit without changing the live configuration."""
         with self._get_sync_lock():
             return deepcopy(self.get_nested(path, default))
