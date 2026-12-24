@@ -12,9 +12,9 @@ is a different concept that only shares the name. A literal passed as a call arg
 as a parameter default (bare or inside ``Query(...)`` and its kind), or given as the fallback
 of ``.get("name", literal)`` is a copy in the same way.
 
-``DISTINCT`` and ``DISTINCT_ARGUMENTS`` hold the matches that are a different concept: a public
-name (an API field, an enum member) whose rename would change a wire contract, or an argument
-whose name belongs to the function it is passed to. Neither holds a copy that waits to be fixed.
+``DISTINCT`` and ``DISTINCT_ARGUMENTS`` hold the matches that are a different concept. The names in
+``DISTINCT`` can be renamed, and #19730 stays open until they are. An argument's name belongs to the
+function it is passed to. Neither holds a copy of an SSOT value that waits to be fixed.
 """
 
 from __future__ import annotations
