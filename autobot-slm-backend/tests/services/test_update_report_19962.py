@@ -95,7 +95,7 @@ def test_a_clean_run_names_no_failure_and_a_missing_log_says_so(tmp_path):
 
 
 _PEM_BEGIN = pem_marker()
-_PEM_END = "-----END " + "PRIVATE KEY-----"
+_PEM_END = pem_marker("END")
 
 
 def test_the_shapes_a_raw_error_can_carry_do_not_leave():
