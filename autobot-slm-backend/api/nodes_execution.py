@@ -13,6 +13,8 @@ Security model
 - Commands are tokenised with shlex.split() and the first token (the
   executable name) is checked against ALLOWED_EXECUTABLES.  Any command
   whose first token is not in that frozenset is rejected with HTTP 400.
+- One command per request: a standalone shell operator (``&&``, ``|``, ``>``)
+  is refused, quoted or not, since no shell runs one (#23785).
 - An executable given with a path is accepted only from the system program
   directories (#23785).
 - No shell reads the command on the SLM host.  Over SSH the node's login shell
@@ -30,6 +32,7 @@ Security model
 import asyncio
 import logging
 import os
+import re
 import shlex
 import time
 import uuid
@@ -148,6 +151,10 @@ _FIND_BLOCKED_FLAGS: frozenset[str] = frozenset(
 )
 
 
+# A whole word that a shell would read as an operator: && || | |& ; & and the redirections.
+_SHELL_OPERATOR_RE = re.compile(r"&&|\|\||\|&|;;|[|;&]|&>>?|\d*(?:>>|>&|>\||<<<|<<|<&|<>|>|<)(?:\d+|-)?")
+
+
 def _rejected(reason: str) -> HTTPException:
     """The HTTP 400 that reports a refused command."""
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Command rejected: {reason}")
@@ -198,10 +205,13 @@ _SENSITIVE_PATH_PREFIXES: tuple[str, ...] = (
     "/sys/",
     "/run/secrets",
     "/var/lib/",  # databases, docker volumes, snapd state, etc.
-    "/var/log/auth",  # auth.log / auth.log.* — keep general /var/log/ readable
+    "/var/log/auth",  # an auth/ directory; its log files are in _SENSITIVE_NAME_PREFIXES
     "/boot/",
     "/snap/",
 )
+
+# Matched as the start of a file name, not as a directory: auth.log, auth.log.1, auth.log-20261223.
+_SENSITIVE_NAME_PREFIXES: tuple[str, ...] = ("/var/log/auth.",)
 
 
 def _file_operands(args: list[str]) -> list[str]:
@@ -232,7 +242,7 @@ def _check_restricted_location(executable: str, path: str) -> None:
     normalised = "/" + os.path.normpath(path).lstrip("/")
     for prefix in _SENSITIVE_PATH_PREFIXES:
         root = prefix.rstrip("/")
-        if normalised == root or normalised.startswith(root + "/"):
+        if normalised == root or normalised.startswith((root + "/", *_SENSITIVE_NAME_PREFIXES)):
             raise _refuse_file_read(executable, path, "path is restricted")
 
 
@@ -260,17 +270,15 @@ def _check_sensitive_path(executable: str, tokens: list[str]) -> None:
 def _validate_command(script: str) -> str:
     """Parse *script* and enforce the executable allowlist and path restrictions.
 
-    For git commands, additionally enforces:
-    - An explicit subcommand must be provided (bare ``git`` alone is rejected).
-    - The subcommand must be in ``_GIT_ALLOWED_SUBCOMMANDS``.
-    - For ``git stash``, an explicit operation (e.g. ``list`` or ``show``) must
-      be provided — bare ``git stash`` with no operation is rejected (#3478).
-
     Returns the normalised first token for logging.
-    Raises HTTPException 400 if the command is empty, the executable is not in
-    ALLOWED_EXECUTABLES, git-specific subcommand rules are violated, or a
-    file-read command targets a sensitive path.
+    Raises HTTPException 400 if the command is empty, holds a NUL byte or a
+    standalone shell operator, the executable is not in ALLOWED_EXECUTABLES,
+    git-specific subcommand rules are violated, or a file-read command targets a
+    sensitive path.
     """
+    if "\x00" in script:  # no argv can carry one: the spawn would raise, a 500
+        raise _rejected("command contains a NUL byte")
+
     try:
         tokens = shlex.split(script)
     except ValueError as exc:
@@ -279,6 +287,12 @@ def _validate_command(script: str) -> str:
 
     if not tokens:
         raise _rejected("empty command")
+
+    # shlex.split() has dropped the quotes, so a quoted "|" is refused too.
+    operator = next((token for token in tokens if _SHELL_OPERATOR_RE.fullmatch(token)), None)
+    if operator is not None:
+        logger.warning("Command rejected — standalone shell operator %r", operator)
+        raise _rejected(f"{operator!r} is a shell operator: send one command only, no shell runs")
 
     # The bare executable name is what the allowlist judges, so /bin/ls matches "ls".
     executable = Path(tokens[0]).name

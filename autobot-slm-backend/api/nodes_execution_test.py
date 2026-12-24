@@ -10,8 +10,8 @@ Security model being tested:
   (executable name) against ALLOWED_EXECUTABLES.
 - _run_command() passes the split tokens as argv, with no shell.
 - _run_via_ssh() sends them as one shlex.join() string, because the node's login
-  shell reads what ssh sends (#23785).  Either way "ls ; bash" runs only ls,
-  with ";" and "bash" as its arguments.
+  shell reads what ssh sends (#23785).  A standalone operator ("ls ; bash") is
+  refused; a glued one ("ls /tmp; bash") is text in an argument of ls.
 - Commands whose first token is not in the allowlist are rejected at HTTP 400.
 - Unmatched quotes cause shlex.ValueError → HTTP 400.
 
@@ -350,9 +350,9 @@ class TestValidateCommandFindArgs:
 
 class TestShellMetacharactersAreInertWithShellFalse:
     """
-    Shell metacharacters (;, &&, ||, newlines) in allowed commands are NOT
-    rejected by _validate_command because shlex.split() treats them as normal
-    argument characters in POSIX mode.
+    An operator glued to a word (/tmp;) or a newline is NOT rejected by
+    _validate_command: shlex.split() treats it as part of the arguments.  A
+    standalone operator is refused (nodes_execution_ssh_test.py).
 
     Locally _run_command gives the tokens to execve(), so ; is a literal
     argument.  Over SSH the node's shell reads the command, and it is inert only
@@ -366,8 +366,6 @@ class TestShellMetacharactersAreInertWithShellFalse:
         [
             # shlex keeps ';' attached to the preceding argument
             ("ls /tmp; rm -rf /", "ls"),
-            # shlex treats && as two tokens: '&&' and the next word
-            ("df -h && bash", "df"),
             # shlex splits on spaces but ; is treated as part of /tmp;
             ("cat /var/log/autobot.log; bash", "cat"),
         ],

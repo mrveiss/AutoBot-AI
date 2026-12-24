@@ -73,3 +73,15 @@ def test_a_blocked_prefix_stays_blocked(cmd: str) -> None:
     with pytest.raises(HTTPException) as exc_info:
         _validate_command(cmd)
     assert "path is restricted" in exc_info.value.detail
+
+
+@pytest.mark.parametrize("name", ["auth.log", "auth.log.1", "auth.log.2.gz", "auth.log-20261223", "auth/x.log"])
+def test_the_auth_log_and_its_rotations_are_refused(name: str) -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        _validate_command(f"cat /var/log/{name}")
+    assert "path is restricted" in exc_info.value.detail
+
+
+@pytest.mark.parametrize("name", ["autobot/x.log", "authentik/x.log", "authentik.log"])
+def test_a_log_that_only_starts_like_auth_is_readable(name: str) -> None:
+    assert _validate_command(f"cat /var/log/{name}") == "cat"

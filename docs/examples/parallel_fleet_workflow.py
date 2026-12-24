@@ -6,7 +6,7 @@
 Parallel Fleet Workflow Example
 
 Issue #3406: Demonstrates building a workflow definition that uses
-``distributed_shell`` steps to run shell scripts across multiple fleet
+``distributed_shell`` steps to run one command each across multiple fleet
 nodes in parallel via the DAG executor.
 
 Running this example
@@ -64,7 +64,7 @@ WORKFLOW_NODES = [
         "type": "distributed_shell",
         "data": {
             "nodes": TARGET_NODES,
-            "script": "hostname && uname -r && df -h /",
+            "script": "df -h /",
             "language": "bash",
             "timeout": 60,
         },
@@ -74,7 +74,7 @@ WORKFLOW_NODES = [
         "type": "distributed_shell",
         "data": {
             "nodes": TARGET_NODES,
-            "script": "systemctl is-active autobot-agent || true",
+            "script": "systemctl is-active autobot-agent",
             "language": "bash",
             "timeout": 30,
         },
@@ -84,7 +84,7 @@ WORKFLOW_NODES = [
         "type": "distributed_shell",
         "data": {
             "nodes": TARGET_NODES,
-            "script": 'echo "Fleet health check complete on $HOSTNAME"',
+            "script": "uptime",
             "language": "bash",
             "timeout": 15,
         },
@@ -127,16 +127,18 @@ async def run_workflow() -> None:
     logger.info("Workflow finished: status=%s", ctx.status)
 
     for step_id, result in ctx.step_results.items():
-        print(f"\n--- Step: {step_id} ---")
-        print(f"  success: {result.get('success')}")
-        print(f"  total_duration_ms: {result.get('total_duration_ms')}")
+        logger.info("--- Step: %s ---", step_id)
+        logger.info("  success: %s", result.get("success"))
+        logger.info("  total_duration_ms: %s", result.get("total_duration_ms"))
         for node_result in result.get("node_results", []):
-            print(
-                f"  [{node_result['node_id']}] exit={node_result['exit_code']} "
-                f"stdout={node_result['stdout'][:120]!r}"
+            logger.info(
+                "  [%s] exit=%s stdout=%r",
+                node_result["node_id"],
+                node_result["exit_code"],
+                node_result["stdout"][:120],
             )
         if result.get("failed_nodes"):
-            print(f"  FAILED nodes: {result['failed_nodes']}")
+            logger.info("  FAILED nodes: %s", result["failed_nodes"])
 
     if ctx.error:
         logger.error("Workflow error: %s", ctx.error)

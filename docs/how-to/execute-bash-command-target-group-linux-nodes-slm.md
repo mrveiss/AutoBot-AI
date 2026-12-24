@@ -183,7 +183,7 @@ for step_id, step_result in result.get("step_results", {}).items():
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `command` | string | required | One allowlisted command, run without a shell (max 4096 characters) |
-| `language` | string | `bash` | `bash` or `sh` |
+| `language` | string | `bash` | Ignored: no shell runs |
 | `timeout` | integer | `300` | Execution timeout in seconds (1–3600) |
 
 ### Response shape
@@ -202,7 +202,8 @@ for step_id, step_result in result.get("step_results", {}).items():
 ## Security constraints
 
 The SLM runs one command per request, and no shell interprets it (also over SSH, where every word is quoted).
-Pipes, `&&`, `;`, `$(...)`, `$VAR`, `~` and file name patterns reach the program as plain text.
+A standalone operator (`&&`, `||`, `|`, `;`, `&`, a redirection) is refused.
+`$(...)`, `$VAR`, `~` and file name patterns reach the program as plain text.
 The first word must be in `ALLOWED_EXECUTABLES`, and `cat`, `head` and `tail` cannot read restricted paths
 or secret files. See `autobot-slm-backend/api/nodes_execution.py`.
 

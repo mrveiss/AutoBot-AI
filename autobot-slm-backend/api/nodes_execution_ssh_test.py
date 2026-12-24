@@ -95,3 +95,43 @@ def test_an_executable_from_another_directory_is_refused(executable: str) -> Non
         _mod._validate_command(f"{executable} /tmp")
     assert exc_info.value.status_code == 400
     assert "system program directory" in exc_info.value.detail
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "df -h && bash",
+        "df -h || uptime",
+        "ls /tmp | cat",
+        "ls /tmp |& cat",
+        "ls ; cat /etc/shadow",
+        "uptime &",
+        "ls > /tmp/out",
+        "ls >> /tmp/out",
+        "cat < /tmp/in",
+        "ls 2> /tmp/err",
+        "ls 2>&1",
+        "ls &> /tmp/out",
+        "&& ls",
+        # Quotes are gone after shlex.split, so a quoted operator is refused too.
+        'find /tmp -name "|"',
+    ],
+)
+def test_a_standalone_shell_operator_is_refused(command: str) -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        _mod._validate_command(command)
+    assert exc_info.value.status_code == 400
+    assert "one command only, no shell runs" in exc_info.value.detail
+
+
+@pytest.mark.parametrize("command", ["ls /tmp; uptime", "ls 2>/dev/null", "find /tmp -name a|b", "tail -n 2 /tmp/x"])
+def test_an_operator_inside_a_word_is_left_as_text(command: str) -> None:
+    assert _mod._validate_command(command)
+
+
+@pytest.mark.parametrize("command", ["ls /tmp\x00", "cat /tmp/a\x00b"])
+def test_a_nul_byte_is_refused(command: str) -> None:
+    with pytest.raises(HTTPException) as exc_info:
+        _mod._validate_command(command)
+    assert exc_info.value.status_code == 400
+    assert "NUL" in exc_info.value.detail
