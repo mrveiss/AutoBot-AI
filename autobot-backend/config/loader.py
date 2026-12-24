@@ -11,7 +11,7 @@ import json
 import logging  # stdlib: avoids deadlock — config is on the logging-manager init path (GH#7765 pattern)
 import os
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 import yaml
 
@@ -73,6 +73,16 @@ ENV_VAR_MAPPINGS = {
 }
 
 
+#: Config files whose last load failed -> the error's type name. Such a layer is NOT applied, so
+#: api/config_layers_health.py reports it in health (#18843).
+_LAYER_FAILURES: Dict[str, str] = {}
+
+
+def config_layer_failures() -> Dict[str, str]:
+    """``{file path: error type}`` for every config file whose most recent load failed (#18843)."""
+    return dict(_LAYER_FAILURES)
+
+
 def load_yaml_config(config_file: Path) -> Dict[str, Any]:
     """Load base configuration from YAML file and merge with defaults.
 
@@ -84,6 +94,7 @@ def load_yaml_config(config_file: Path) -> Dict[str, Any]:
 
     if not config_file.exists():
         logger.info("Base configuration file not found: %s, using defaults", config_file)
+        _LAYER_FAILURES.pop(str(config_file), None)
         return defaults
 
     try:
@@ -91,9 +102,12 @@ def load_yaml_config(config_file: Path) -> Dict[str, Any]:
             yaml_config = yaml.safe_load(f) or {}
         logger.info("Base configuration loaded from %s", config_file)
         # Merge YAML config on top of defaults (YAML overrides defaults)
-        return deep_merge(defaults, yaml_config)
+        merged = deep_merge(defaults, yaml_config)
+        _LAYER_FAILURES.pop(str(config_file), None)
+        return merged
     except Exception as e:
-        logger.error("Failed to load YAML configuration: %s", e)
+        _LAYER_FAILURES[str(config_file)] = type(e).__name__
+        logger.error("Failed to load YAML configuration %s, its settings are NOT applied: %s", config_file, e)
         return defaults
 
 
@@ -101,23 +115,37 @@ def load_json_settings(settings_file: Path) -> Dict[str, Any]:
     """Load user settings from JSON file"""
     if not settings_file.exists():
         logger.debug("Settings file not found: %s", settings_file)
+        _LAYER_FAILURES.pop(str(settings_file), None)
         return {}
 
     try:
         with open(settings_file, "r", encoding="utf-8") as f:
             settings = json.load(f)
+        _validate_depth(settings, MAX_CONFIG_DEPTH, 0)  # here, where the file is known (#18843)
+        _LAYER_FAILURES.pop(str(settings_file), None)
         logger.info("User settings loaded from %s", settings_file)
         return settings
     except Exception as e:
-        logger.warning("Failed to load JSON settings: %s", e)
+        _LAYER_FAILURES[str(settings_file)] = type(e).__name__
+        logger.error("Failed to load JSON settings %s, they are NOT applied: %s", settings_file, e)
         return {}
+
+
+#: Nesting a config layer may have (#3931 DoS guard).
+MAX_CONFIG_DEPTH = 10
+
+
+def _too_deep(max_depth: int, key_path: Tuple[str, ...]) -> ValueError:
+    """The depth error, naming the key path that went over the limit (#18843)."""
+    return ValueError(f"Config nesting depth exceeds maximum of {max_depth} at {'.'.join(key_path) or '<root>'}")
 
 
 def deep_merge(
     base: Dict[str, Any],
     override: Dict[str, Any],
-    max_depth: int = 10,
+    max_depth: int = MAX_CONFIG_DEPTH,
     current_depth: int = 0,
+    key_path: Tuple[str, ...] = (),
 ) -> Dict[str, Any]:
     """Deep merge two dictionaries with depth protection, override taking precedence.
 
@@ -126,36 +154,38 @@ def deep_merge(
         override: Dictionary with override values
         max_depth: Maximum nesting depth allowed (default: 10)
         current_depth: Current recursion depth (internal use)
+        key_path: Keys leading to ``override`` (internal use, for the error)
 
     Raises:
         ValueError: If nesting depth exceeds max_depth
     """
     if current_depth > max_depth:
-        raise ValueError(f"Config nesting depth exceeds maximum of {max_depth}")
+        raise _too_deep(max_depth, key_path)
 
     result = base.copy()
 
     for key, value in override.items():
+        path = (*key_path, str(key))
         if key in result and isinstance(result[key], dict) and isinstance(value, dict):
-            result[key] = deep_merge(result[key], value, max_depth=max_depth, current_depth=current_depth + 1)
+            result[key] = deep_merge(result[key], value, max_depth, current_depth + 1, path)
         else:
             # #11834: the DoS guard (#3931) only fired on overlapping-key
             # recursion — a deeply nested override inserted under a new key
             # bypassed it entirely. Validate inserted dicts too.
             if isinstance(value, dict):
-                _validate_depth(value, max_depth, current_depth + 1)
+                _validate_depth(value, max_depth, current_depth + 1, path)
             result[key] = value
 
     return result
 
 
-def _validate_depth(value: Dict[str, Any], max_depth: int, current_depth: int) -> None:
+def _validate_depth(value: Dict[str, Any], max_depth: int, current_depth: int, key_path: Tuple[str, ...] = ()) -> None:
     """Raise ValueError when a nested dict exceeds max_depth (#3931 DoS guard)."""
     if current_depth > max_depth:
-        raise ValueError(f"Config nesting depth exceeds maximum of {max_depth}")
-    for child in value.values():
+        raise _too_deep(max_depth, key_path)
+    for key, child in value.items():
         if isinstance(child, dict):
-            _validate_depth(child, max_depth, current_depth + 1)
+            _validate_depth(child, max_depth, current_depth + 1, (*key_path, str(key)))
 
 
 def _convert_env_value(env_value: str) -> Any:
