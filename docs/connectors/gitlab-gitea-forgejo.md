@@ -39,7 +39,7 @@ All three connectors support:
   "name": "My GitLab Instance",
   "config": {
     "url": "https://gitlab.example.com",
-    "token": "glpat-xxxxxxxxxxxxxxxxxxxx",
+    "token": "<your-gitlab-token>",
     "projects": ["group/repo1", "group/repo2"],
     "sync_schedule": "0 */6 * * *"
   }

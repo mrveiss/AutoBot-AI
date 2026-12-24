@@ -77,10 +77,15 @@ async def _planned(graph, call):
 
 @pytest.mark.parametrize(
     ("raw", "expected"),
-    [(None, True), ("1", True), ("true", True), ("YES", True), ("0", False), ("false", False), ("", False)],
-)
-def test_the_approval_gate_is_on_unless_switched_off(raw, expected):
-    assert approval_gate_enabled(raw) is expected
+    [(None, True), ("", True), ("  ", True), ("1", True), ("true", True), ("YES", True), ("on", True),
+     ("ture", True), ("enabled", True), ("0", False), ("false", False), ("no", False), (" OFF ", False)],
+)  # fmt: skip
+def test_the_approval_gate_is_on_unless_switched_off(monkeypatch, raw, expected):
+    if raw is None:
+        monkeypatch.delenv("AUTOBOT_CHAT_APPROVAL_GATE", raising=False)
+    else:
+        monkeypatch.setenv("AUTOBOT_CHAT_APPROVAL_GATE", raw)
+    assert approval_gate_enabled() is expected
 
 
 @pytest.mark.asyncio

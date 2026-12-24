@@ -7,14 +7,16 @@
 Synchronous operations for unified config manager.
 """
 
-import json
 import logging  # stdlib: avoids deadlock — config is on the logging-manager init path (GH#7765 pattern)
 import time
-from typing import Any, Dict
+from contextlib import contextmanager
+from copy import deepcopy
+from typing import Any, Dict, Iterator
 
 import yaml
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
+from config.settings_merge import save_changes
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +102,7 @@ class SyncOperationsMixin:
         """Set a configuration value (synchronous)"""
         with self._get_sync_lock():
             self._config[key] = value
+            self._note_set((key,))
 
     def set_nested(self, path: str, value: Any) -> None:
         """Set a nested configuration value using dot notation (synchronous)"""
@@ -113,22 +116,61 @@ class SyncOperationsMixin:
                 current = current[key]
 
             current[keys[-1]] = value
+            self._note_set(tuple(keys))
+
+    def _note_set(self, path: tuple) -> None:
+        """Remember that this process set *path*, so a save keeps it whatever the file says."""
+        self.__dict__.setdefault("_set_paths", set()).add(path)
+
+    def note_submitted(self, path: str, changes: Dict[str, Any]) -> None:
+        """Record every leaf of *changes*, submitted under *path*, as set.
+
+        A submitted value is then written even when it equals a stale cached one; its siblings are not.
+        """
+        with self._get_sync_lock():
+            pending = [(tuple(path.split(".")), changes)]
+            while pending:
+                prefix, values = pending.pop()
+                for key, value in values.items():
+                    if isinstance(value, dict) and value:
+                        pending.append(((*prefix, key), value))
+                    else:
+                        self._note_set((*prefix, key))
+
+    def _remember_loaded_state(self) -> None:
+        """What this copy holds now: the next save writes only what differs from it, or was set."""
+        self._loaded = deepcopy(self._config)
+        self._set_paths = set()
+
+    @contextmanager
+    def settings_write(self) -> Iterator[None]:
+        """Hold the settings file lock, then the sync lock, so a set and its save are one step (#18233).
+
+        Without it a stale-cache reload between the two replaces the config and the set value is lost.
+        Both locks are re-entrant on one thread. File lock first, as in :meth:`save_config_to_yaml` (#18482).
+        When the block fails, the values and the record of what was set go back to what they were, so a
+        later save of something else cannot write what failed here.
+        """
+        with exclusive_file_lock(self.settings_file), self._get_sync_lock():
+            before = deepcopy((self._config, getattr(self, "_set_paths", set()), getattr(self, "_loaded", {})))
+            try:
+                yield
+            except BaseException:
+                self._config, self._set_paths, self._loaded = before
+                self._sync_cache_timestamp = None  # read the file again, whatever the block reloaded
+                raise
 
     def save_settings(self) -> None:
-        """Save current configuration to settings.json (synchronous, thread-safe)"""
-        # Same lock order as save_config_to_yaml: file lock before the sync lock (#18482)
-        with exclusive_file_lock(self.settings_file), self._get_sync_lock():
+        """Write what was set or changed here into settings.json (synchronous, thread-safe).
+
+        Everything else in the file stays as it is, and values the environment or config.yaml supplied
+        are not copied into it (#18233).
+        """
+        with self.settings_write():
             try:
-                # Filter out prompts before saving
-                import copy
-
-                filtered_config = copy.deepcopy(self._config)
-                if "prompts" in filtered_config:
-                    logger.info("Removing prompts section from settings save")
-                    del filtered_config["prompts"]
-
-                # Temp file + atomic replace: a reader in another process never sees a truncated file (#18482)
-                write_atomically(self.settings_file, json.dumps(filtered_config, indent=2, ensure_ascii=False))
+                loaded = getattr(self, "_loaded", {})
+                save_changes(self.settings_file, loaded, self._config, getattr(self, "_set_paths", set()))
+                self._remember_loaded_state()
 
                 # Clear cache to force fresh load on next access
                 self._sync_cache_timestamp = None

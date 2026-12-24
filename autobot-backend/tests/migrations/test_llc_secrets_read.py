@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from autobot_shared.legacy_secret_keys import derive_llc_company_fernet
 from llc.models.secret import LLCSecret
 from services.llc_secrets_importer import import_llc_secrets
-from services.llc_secrets_read import llc_unified_read_enabled, read_imported_llc_secret_in_session
+from services.llc_secrets_read import llc_envelope_read_enabled, read_imported_llc_secret_in_session
 from tests.migrations.conftest import requires_postgres, run_alembic
 
 pytestmark = [pytest.mark.migration_gate, requires_postgres]
@@ -112,8 +112,8 @@ async def test_dual_read_never_logs_secret_value(session, caplog):
 
 def test_env_helper_reads_flag_case_insensitively(monkeypatch):
     monkeypatch.setenv("AUTOBOT_SECRETS_LLC_UNIFIED_READ", "True")
-    assert llc_unified_read_enabled() is True
+    assert llc_envelope_read_enabled() is True
     monkeypatch.setenv("AUTOBOT_SECRETS_LLC_UNIFIED_READ", "0")
-    assert llc_unified_read_enabled() is False
+    assert llc_envelope_read_enabled() is False
     monkeypatch.delenv("AUTOBOT_SECRETS_LLC_UNIFIED_READ", raising=False)
-    assert llc_unified_read_enabled() is False
+    assert llc_envelope_read_enabled() is False

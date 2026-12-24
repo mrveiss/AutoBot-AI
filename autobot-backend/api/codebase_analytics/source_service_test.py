@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 import asyncio
 import shutil
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from api.codebase_analytics import source_paths, source_service, source_storage
+from api.codebase_analytics import source_paths, source_service, source_storage, storage
 from api.codebase_analytics.source_models import CodeSource, SourceStatus, SourceType
 from autobot_shared.async_compat import fire_and_forget
 
@@ -258,3 +258,64 @@ class TestShutdownDrainsSourceCleanups:
 
         assert not task.done()
         task.cancel()
+
+
+def _index_client(collection=None, error=None) -> AsyncMock:
+    """A ``get_async_default_client`` whose client returns *collection*, or whose lookup raises *error*."""
+    client = MagicMock()
+    client.get_collection_or_none = AsyncMock(return_value=collection, side_effect=error)
+    return AsyncMock(return_value=client)
+
+
+async def _delete_with_index(monkeypatch, factory) -> tuple[bool, CodeSource, AsyncMock]:
+    """Delete a clone-less source with *factory* as the index client; returns (ok, source, delete_source)."""
+    source = CodeSource(name="idx")
+    delete = AsyncMock(return_value=True)
+    monkeypatch.setattr(storage, "get_async_default_client", factory)
+    monkeypatch.setattr(source_storage, "delete_source", delete)
+    monkeypatch.setattr(source_service, "save_source", AsyncMock(return_value=True))
+    monkeypatch.setattr(source_service, "_clean_up_after_delete", AsyncMock())
+    ok = await source_service.delete_source_and_cleanup(source.id, source=source)
+    return ok, source, delete
+
+
+def _failing_collection() -> MagicMock:
+    collection = MagicMock()
+    collection.get = AsyncMock(side_effect=RuntimeError("secret detail"))
+    return collection
+
+
+class TestDeleteSourceAndCleanupReportsAFailedIndexPurge:
+    """#22642: a source whose documents may survive is not deleted."""
+
+    @pytest.mark.parametrize(
+        "factory",
+        [
+            _index_client(collection=_failing_collection()),
+            _index_client(error=ConnectionError("secret detail")),
+            AsyncMock(side_effect=ConnectionError("secret detail")),
+        ],
+        ids=["purge-fails", "lookup-unreachable", "client-unreachable"],
+    )
+    @pytest.mark.asyncio
+    async def test_the_record_is_kept_cleanup_failed(self, monkeypatch, factory):
+        ok, source, delete = await _delete_with_index(monkeypatch, factory)
+
+        assert ok is False
+        delete.assert_not_awaited()
+        source_service.save_source.assert_awaited_once_with(source)
+        source_service._clean_up_after_delete.assert_not_called()
+        assert source.status == SourceStatus.CLEANUP_FAILED
+        assert source.error_message == "Search index removal failed; see server logs for the reason."
+
+    @pytest.mark.parametrize(
+        "factory",
+        [_index_client(collection=None), AsyncMock(side_effect=ModuleNotFoundError(name="chromadb"))],
+        ids=["no-collection", "chromadb-not-installed"],
+    )
+    @pytest.mark.asyncio
+    async def test_with_nothing_to_purge_the_source_is_deleted(self, monkeypatch, factory):
+        ok, source, delete = await _delete_with_index(monkeypatch, factory)
+
+        assert ok is True
+        delete.assert_awaited_once_with(source.id)

@@ -315,8 +315,7 @@ class _FakeSegment:
 class TestSTTProtocolConformance:
     def test_adapter_satisfies_stt_protocol(self):
         """SpeechProviderSTTAdapter must satisfy STTProtocol at runtime."""
-        mock_provider = MagicMock()
-        adapter = SpeechProviderSTTAdapter(mock_provider)
+        adapter = SpeechProviderSTTAdapter("en")
         assert isinstance(adapter, STTProtocol), "SpeechProviderSTTAdapter must satisfy STTProtocol"
 
     def test_concrete_class_satisfies_stt_protocol(self):
@@ -337,40 +336,38 @@ class TestSTTProtocolConformance:
         assert not isinstance(NotSTT(), STTProtocol)
 
     @pytest.mark.asyncio
-    async def test_adapter_transcribe_normalises_segments(self):
-        """Adapter converts TranscriptSegment objects to plain dicts."""
-        segments = [
-            _FakeSegment("hello world", 0.0, 1.5, 0.95),
-            _FakeSegment("goodbye", 1.5, 2.8, 0.88),
-        ]
-        mock_provider = MagicMock()
-        mock_provider.transcribe = AsyncMock(return_value=segments)
-        adapter = SpeechProviderSTTAdapter(mock_provider)
+    async def test_adapter_asks_the_speech_registry_on_each_call(self):
+        """No provider is bound: each call goes through the chain, which decides who hears it (#18233)."""
+        segments = [_FakeSegment("hello world", 0.0, 1.5, 0.95), _FakeSegment("goodbye", 1.5, 2.8, 0.88)]
+        speech = MagicMock()
+        speech.transcribe_with_fallback = AsyncMock(return_value=MagicMock(segments=segments))
+        adapter = SpeechProviderSTTAdapter("lv")
 
-        result = await adapter.transcribe("/tmp/audio.wav", language="en")
+        with patch("voice_processing.providers.get_speech_provider_registry", return_value=speech):
+            result = await adapter.transcribe("audio.wav")
+            await adapter.transcribe("audio.wav", language="en")
 
         assert result == [
             {"text": "hello world", "start_time": 0.0, "end_time": 1.5, "confidence": 0.95},
             {"text": "goodbye", "start_time": 1.5, "end_time": 2.8, "confidence": 0.88},
         ]
-        mock_provider.transcribe.assert_awaited_once_with("/tmp/audio.wav", language="en")
+        assert [call.args for call in speech.transcribe_with_fallback.await_args_list] == [
+            ("audio.wav", "lv"),
+            ("audio.wav", "en"),
+        ]
 
     @pytest.mark.asyncio
-    async def test_adapter_returns_empty_on_provider_error(self):
-        """Adapter swallows provider exceptions and returns empty list."""
-        mock_provider = MagicMock()
-        mock_provider.transcribe = AsyncMock(side_effect=RuntimeError("provider down"))
-        adapter = SpeechProviderSTTAdapter(mock_provider)
+    async def test_adapter_returns_empty_when_nothing_can_transcribe(self):
+        speech = MagicMock()
+        speech.transcribe_with_fallback = AsyncMock(side_effect=RuntimeError("provider down"))
 
-        result = await adapter.transcribe("/tmp/audio.wav")
-        assert result == []
+        with patch("voice_processing.providers.get_speech_provider_registry", return_value=speech):
+            assert await SpeechProviderSTTAdapter("en").transcribe("audio.wav") == []
 
     def test_stt_registered_in_capability_registry(self):
         """SpeechProviderSTTAdapter is resolvable via CapabilityRegistry (#11559)."""
         registry = CapabilityRegistry()
-        mock_provider = MagicMock()
-        mock_provider.provider_name = "mock-stt"
-        adapter = SpeechProviderSTTAdapter(mock_provider)
+        adapter = SpeechProviderSTTAdapter("en")
         registry.register(STT, adapter)
 
         resolved = registry.resolve(STT)
@@ -423,7 +420,7 @@ class TestSTTMultiLanguageRegistration:
 
         registry = CapabilityRegistry()
         for lang in fake_speech_registry.languages():
-            _register_stt_language(registry, fake_speech_registry, lang, SpeechProviderSTTAdapter)
+            _register_stt_language(registry, lang, SpeechProviderSTTAdapter)
         return registry
 
     def test_register_stt_if_available_enumerates_via_languages(self):
@@ -474,16 +471,15 @@ class TestSTTMultiLanguageRegistration:
             assert isinstance(adapter, STTProtocol)
             assert isinstance(adapter, SpeechProviderSTTAdapter)
 
-    def test_en_provider_still_resolvable_alongside_others(self):
-        """Existing 'en' behaviour is preserved when other languages are present."""
-        en_provider = _make_mock_provider("whisper-en")
-        fake_reg = _FakeSpeechRegistry({"en": en_provider, "fr": _make_mock_provider("whisper-fr")})
+    def test_registration_looks_up_no_provider(self):
+        """Choosing a provider reads the saved choice; registration runs on the event loop (#18233)."""
+        fake_reg = _FakeSpeechRegistry({"en": _make_mock_provider("whisper-en")})
+        fake_reg.get_provider = MagicMock()
+
         registry = self._run_register(fake_reg)
 
-        resolved = registry.resolve(STT)
-        assert len(resolved) == 2
-        # The first registered language is 'en'; its adapter wraps en_provider.
-        assert resolved[0]._provider is en_provider
+        assert [adapter._language for adapter in registry.resolve(STT)] == ["en"]
+        fake_reg.get_provider.assert_not_called()
 
     def test_empty_speech_registry_registers_no_adapters(self):
         """An empty speech registry results in no STT capability entries."""
@@ -492,40 +488,21 @@ class TestSTTMultiLanguageRegistration:
 
         assert registry.resolve(STT) == []
 
-    def test_language_with_no_provider_is_skipped(self):
-        """If get_provider returns None for a language, that language is skipped."""
-        from integrations.capability_registry import _register_stt_language
-
-        # Build a registry that has a language key but the provider returns None.
-        fake_reg = _FakeSpeechRegistry({"en": _make_mock_provider("whisper-en")})
-        # Patch get_provider to return None for 'en'.
-        fake_reg.get_provider = lambda lang: None
-
-        registry = CapabilityRegistry()
-        _register_stt_language(registry, fake_reg, "en", SpeechProviderSTTAdapter)
-
-        assert registry.resolve(STT) == []
-
     def test_failing_language_does_not_block_others(self):
         """A per-language registration failure is caught; other languages still register."""
         from integrations.capability_registry import _register_stt_language
 
-        en_provider = _make_mock_provider("whisper-en")
-        fr_provider = _make_mock_provider("whisper-fr")
-
-        # Simulate 'lv' provider raising on construction.
-        def bad_adapter(provider):
-            if provider.provider_name == "whisper-lv":
+        # Simulate the 'lv' adapter raising on construction.
+        def bad_adapter(lang):
+            if lang == "lv":
                 raise RuntimeError("deps missing")
-            return SpeechProviderSTTAdapter(provider)
+            return SpeechProviderSTTAdapter(lang)
 
-        fake_reg = _FakeSpeechRegistry({"en": en_provider, "lv": _make_mock_provider("whisper-lv"), "fr": fr_provider})
         registry = CapabilityRegistry()
         for lang in ["en", "lv", "fr"]:
-            _register_stt_language(registry, fake_reg, lang, bad_adapter)
+            _register_stt_language(registry, lang, bad_adapter)
 
         resolved = registry.resolve(STT)
         # 'lv' failed — only 'en' and 'fr' should be registered.
         assert len(resolved) == 2
-        provider_names = {a._provider.provider_name for a in resolved}
-        assert provider_names == {"whisper-en", "whisper-fr"}
+        assert {a._language for a in resolved} == {"en", "fr"}

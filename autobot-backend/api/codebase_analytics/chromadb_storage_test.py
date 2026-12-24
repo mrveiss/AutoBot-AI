@@ -19,10 +19,11 @@ attribute 'get'`` and the bug branch logs a warning instead of deleting).
 import ast
 import json
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from api.codebase_analytics import chromadb_storage
 from api.codebase_analytics.chromadb_storage import (
     _delete_source_documents,
     _prepare_batch_data,
@@ -101,18 +102,33 @@ class TestDeleteSourceDocuments:
         collection.delete.assert_not_awaited()
 
     @pytest.mark.asyncio
-    async def test_swallows_exceptions_with_warning(self, caplog, monkeypatch):
-        """Errors must not propagate but must be logged; a failure mid-scan deletes nothing."""
-        import logging
-
+    async def test_a_failure_raises_and_a_failed_scan_deletes_nothing(self, monkeypatch):
+        """#22642: a failed purge must reach the caller, never be swallowed."""
         monkeypatch.setattr(chroma_paging, "METADATA_PAGE_SIZE", 4)
         collection = _source_collection([f"id-{i}" for i in range(8)], fail_at_call=2)
 
-        with caplog.at_level(logging.WARNING):
+        with pytest.raises(Exception):
             await _delete_source_documents(collection, "task-4", "source-X")
 
-        assert any("Could not delete source" in r.message for r in caplog.records)
         collection.delete.assert_not_awaited()
+
+
+class TestReindexAfterAFailedDelete:
+    """#22642: a run must not write over old documents that could not be deleted."""
+
+    @pytest.mark.asyncio
+    async def test_no_collection_is_handed_to_the_run(self, monkeypatch):
+        collection = MagicMock()
+        collection.get = AsyncMock(side_effect=ConnectionError("index down"))
+        client = MagicMock()
+        client.get_or_create_collection = AsyncMock(return_value=collection)
+        fallback = AsyncMock(return_value=collection)
+        monkeypatch.setattr(chromadb_storage, "INCREMENTAL_INDEXING_ENABLED", False)
+        monkeypatch.setattr(chromadb_storage, "get_code_collection_async", fallback)
+        monkeypatch.setattr("knowledge.backends.get_async_default_client", AsyncMock(return_value=client))
+
+        assert await chromadb_storage._open_collection("task-7", AsyncMock(), "source-X") is None
+        fallback.assert_not_awaited()
 
 
 class TestPrepareImportDocument:

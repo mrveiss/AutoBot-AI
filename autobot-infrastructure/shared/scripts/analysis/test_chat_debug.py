@@ -90,7 +90,7 @@ def test_backend_api():
 
     try:
         # Get the backend URL from config
-        backend_url = config.config.get_nested("backend.api_endpoint", "http://127.0.0.3:8001")
+        backend_url = config.config_manager.get_nested("backend.api_endpoint", "http://127.0.0.3:8001")
 
         # Test the chat endpoint
         url = f"{backend_url}/api/chat"

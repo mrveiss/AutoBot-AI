@@ -34,7 +34,10 @@ Note: Uses lazy imports via __getattr__ to avoid circular import with NetworkCon
 import logging
 from typing import TYPE_CHECKING
 
-from autobot_shared.ssot_config import config
+# Private name on purpose (#21570): a public ``config`` here was the SSOT proxy, which has no
+# manager methods, and callers took it for ``config_manager``. Import the SSOT settings from
+# ``autobot_shared.ssot_config`` and the runtime settings as ``from config import config_manager``.
+from autobot_shared.ssot_config import config as _ssot_config
 
 # Use stdlib logging here to avoid circular import:
 # constants → network_constants → autobot_shared/network_constants → config.registry →
@@ -73,7 +76,7 @@ class _ConfigStub:
         Issue #12748: mirrors the canonical superset shape returned by
         config.service_config.ServiceConfigMixin.get_redis_config() (enabled,
         host, port, password, username, db) instead of a hand-rolled subset. Reads the
-        already-imported `config` proxy directly (no manager/mixin call) to
+        already-imported SSOT proxy directly (no manager/mixin call) to
         avoid re-entering the circular-import path this stub exists to guard.
         Previously read nonexistent `config.redis_enabled`/`config.redis_db_main`
         attributes (AttributeError if ever invoked) — fixed to use the real
@@ -83,11 +86,11 @@ class _ConfigStub:
         from autobot_shared.redis_management.database_names import database_number
 
         return {
-            "enabled": config.redis.enabled,
-            "host": config.vm.redis,
-            "port": int(config.port.redis),
-            "password": config.redis.password,
-            "username": config.redis.username,
+            "enabled": _ssot_config.redis.enabled,
+            "host": _ssot_config.vm.redis,
+            "port": int(_ssot_config.port.redis),
+            "password": _ssot_config.redis.password,
+            "username": _ssot_config.redis.username,
             "db": database_number("main"),
         }
 
@@ -258,9 +261,6 @@ __all__ = [
     "get_config_manager",
     # Settings
     "ConfigSettings",
-    # The SSOT proxy bound by the module-level `from autobot_shared.ssot_config import config`;
-    # NOT an alias of config_manager (#21533). `cfg` was the alias and is gone.
-    "config",
     # Convenience functions
     "get_config_value",
     "get_config_section",

@@ -116,8 +116,8 @@ class OptimizedContextMixin:
         from security.content_firewall import inspect_rag_context
 
         fw_verdict = await inspect_rag_context(final_context, context_label=query[:80])
-        if fw_verdict.blocked:
-            return "[RAG context blocked by content firewall]"
+        if fw_verdict.blocked or fw_verdict.escalated:
+            return "[RAG context withheld by content firewall]"
         logger.info(
             "Optimized context generated: %s characters from %s sources", len(fw_verdict.content), len(context_parts)
         )

@@ -542,22 +542,6 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH",
-        type=bool,
-        default=False,
-        description=(
-            "When true, a speech provider that could not run or raised may hand the same audio to a "
-            "NON-selected external provider (another cloud ASR, Tilde, Generic/recognize_google). Default "
-            "false: the first provider that ran ends the chain, a failed selected cloud goes to local "
-            "Whisper, and audio never reaches a second third party "
-            "(voice_processing/providers/__init__.py, #17778)."
-        ),
-        component="voice",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_AUDIO_UPLOAD_MAX_BYTES",
         type=int,
         default=52428800,

@@ -14,13 +14,20 @@ Import guard: if google-cloud-speech is absent, is_configured returns False
 and the class is never registered.  Pattern mirrors diarization_service.py.
 """
 
+import asyncio
 import logging
 from typing import List, Optional
 
+from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from services.provider_service_account import service_account_info
-from voice_processing.providers import ProviderFailed, TranscriptSegment, failures_as_provider_failed
+from voice_processing.providers import (
+    ProviderFailed,
+    TranscriptSegment,
+    confirm_still_chosen,
+    failures_as_provider_failed,
+)
 from voice_processing.providers.cloud.base import CloudSpeechProvider
 
 logger = get_logger(__name__)
@@ -34,6 +41,17 @@ try:
 except ImportError:
     _google_speech = None  # module attribute always defined so callers/patchers can reference it
     logger.warning("google-cloud-speech not installed — GoogleSpeechProvider will not be available.")
+
+
+async def _allow_send() -> None:
+    """Raise unless audio may go to Google: the user chose it (a stored credential is not a choice, #18233),
+    and the egress policy allows the SDK's host, checked here because the SDK bypasses the guarded fetch."""
+    from voice_processing.providers.selection import get_active_asr_provider_id
+
+    if await asyncio.to_thread(get_active_asr_provider_id) != "google":
+        raise ProviderFailed("Google Cloud STT is not the chosen provider; no audio was sent")
+    host = getattr(getattr(_google_speech, "SpeechClient", None), "DEFAULT_ENDPOINT", "")
+    await assert_egress_policy(f"https://{host}")
 
 
 class GoogleSpeechProvider(CloudSpeechProvider):
@@ -74,11 +92,9 @@ class GoogleSpeechProvider(CloudSpeechProvider):
         """Transcribe audio via Google Cloud STT v2 in a thread pool."""
         key = await self._ready_key(audio_path)
         with failures_as_provider_failed(self.provider_name):
-            import asyncio
-
-            return await asyncio.get_event_loop().run_in_executor(
-                None, self._sync_transcribe, audio_path, language, key
-            )
+            await _allow_send()
+            # to_thread, not run_in_executor: the thread needs this call's context for confirm_still_chosen
+            return await asyncio.to_thread(self._sync_transcribe, audio_path, language, key)
 
     def _sync_transcribe(self, audio_path: str, language: Optional[str], key: str) -> List[TranscriptSegment]:
         """Blocking Google STT call (run in thread pool)."""
@@ -99,6 +115,7 @@ class GoogleSpeechProvider(CloudSpeechProvider):
             diarization_config=diarization_config,
             enable_word_time_offsets=True,
         )
+        confirm_still_chosen(self.provider_name)  # after the egress check, the queue and the client build
         response = client.recognize(config=config, audio=audio)
         return self._parse(response, language)
 

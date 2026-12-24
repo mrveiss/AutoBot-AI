@@ -15,6 +15,7 @@ Split from ``facts.py`` per Issue #5486.
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic.json_schema import SkipJsonSchema
 
 
 class AddTextResponse(BaseModel):
@@ -99,6 +100,8 @@ class AudioIngestResponse(BaseModel):
     title: str = ""
     word_count: int = 0
     message: str = ""
+    # Stretches without speech, e.g. "12:30-13:00". Left out of the published schema so api.ts is unchanged.
+    no_speech: SkipJsonSchema[str | None] = None
 
 
 class ClearAllResponse(BaseModel):
