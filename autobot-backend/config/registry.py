@@ -270,6 +270,22 @@ class ConfigRegistry(RegistryRedis):
         return True
 
     @classmethod
+    def _startup_order(cls, keys: Iterable[str]) -> "list[str]":
+        """The cached keys and *keys* without the routing keys, those a time limit should cut off last first.
+
+        First the expired values, then what has not been read, then what Redis answered within the TTL.
+        """
+
+        def rank(key: str) -> int:
+            if cls._is_cache_valid(key) or cls._is_miss_valid(key):
+                return 2
+            return 0 if key in cls._cache else 1
+
+        with cls._lock:
+            wanted = dict.fromkeys((*cls._cache, *keys))
+            return sorted((key for key in wanted if key not in _ROUTING_KEYS), key=rank)
+
+    @classmethod
     async def start_serving(cls) -> None:
         """Read every known key once, then stop waiting for Redis on event loops (#18998).
 
@@ -279,18 +295,16 @@ class ConfigRegistry(RegistryRedis):
         The epoch and the routing keys are always waited for: until Redis answered or failed, which the
         Redis client's own timeouts and retries bound, not a limit here. If it failed a router keeps
         the defaults, as it did before. The epoch comes first, so an old clear is not taken for a new
-        one that ends the use of these values. The other keys, first those already read in this
-        process, get ``REDIS_ACQUIRE_TIMEOUT_SECONDS``. One not read by then is read on first use,
-        which gets the value read before, env or the defaults.
+        one that ends the use of these values. The other keys (:meth:`_startup_order`) get
+        ``REDIS_ACQUIRE_TIMEOUT_SECONDS``. One not read by then is read on first use, which gets the
+        value read before, env or the defaults.
         """
         from config.registry_defaults import REGISTRY_DEFAULTS
 
         stop = threading.Event()
         try:
             if await asyncio.to_thread(cls._read_from_redis, (EPOCH_KEY, *_ROUTING_KEYS), stop):
-                with cls._lock:
-                    rest = tuple(dict.fromkeys((*cls._cache, *REGISTRY_DEFAULTS)))
-                reading = asyncio.to_thread(cls._read_from_redis, rest, stop)
+                reading = asyncio.to_thread(cls._read_from_redis, cls._startup_order(REGISTRY_DEFAULTS), stop)
                 await asyncio.wait_for(reading, REDIS_ACQUIRE_TIMEOUT_SECONDS)
         except TimeoutError:
             logger.warning("Redis is slow: the server starts before every default config key was read from it")

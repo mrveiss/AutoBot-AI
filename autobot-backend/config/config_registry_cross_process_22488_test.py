@@ -341,6 +341,28 @@ def test_the_start_reads_again_what_was_cached_before_a_clear(world):
     assert _get_on_loop(here, "a.key") == "new"
 
 
+def test_the_start_reads_each_key_once_and_the_ones_that_need_it_first(world, monkeypatch):
+    backing, clock, here, _there = world
+    for key in ("old.key", "fresh.key", *here._ROUTING_KEYS):
+        _put(backing, key, "{}")
+    here.ConfigRegistry.get("old.key")
+    clock.t += here.CACHE_TTL_SECONDS + 1
+    here.ConfigRegistry.get("fresh.key")
+    monkeypatch.setattr(
+        "config.registry_defaults.REGISTRY_DEFAULTS",
+        dict.fromkeys(("fresh.key", "unread.key", "old.key", *here._ROUTING_KEYS), "default"),
+    )
+    read, answer = [], backing.get
+
+    def record(key):
+        read.append(key.removeprefix(registry_module.REDIS_CONFIG_PREFIX))
+        return answer(key)
+
+    monkeypatch.setattr(backing, "get", record)
+    asyncio.run(here.ConfigRegistry.start_serving())
+    assert read == [here.EPOCH_KEY, *here._ROUTING_KEYS, "old.key", "unread.key", "fresh.key"]
+
+
 def test_a_value_the_start_did_not_reach_is_served_until_it_is_read(world, monkeypatch):
     """Any earlier clear left an epoch in Redis: seeing it for the first time must not cost the values."""
     backing, _clock, here, _there = world
