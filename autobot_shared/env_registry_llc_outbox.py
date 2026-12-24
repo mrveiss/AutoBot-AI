@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """LLC outbox AUTOBOT_* environment variable registrations (#22642).
 
-Sibling module of ``env_registry_llc``, which is at its file-size ceiling.
+Sibling module of ``env_registry_llc``, which was at its file-size ceiling.
 Registration contract (import side effect, ordering): see ``env_registry`` (#16415).
 """
 

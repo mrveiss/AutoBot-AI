@@ -2431,7 +2431,14 @@
       "interrupted": "^C (Proces przerwany przez użytkownika)",
       "error": "Błąd: {error}"
     },
-    "urlCopied": "Skopiowano adres URL terminala do schowka!"
+    "urlCopied": "Skopiowano adres URL terminala do schowka!",
+    "connectionError": "Błąd połączenia",
+    "reconnect": "Połącz ponownie",
+    "connecting": "Łączenie z hostem...",
+    "connected": "Połączono",
+    "disconnected": "Rozłączono",
+    "statusError": "Błąd: {message}",
+    "notAuthenticated": "Brak uwierzytelnienia"
   },
   "llm": {
     "unavailable": "Niedostępny",
