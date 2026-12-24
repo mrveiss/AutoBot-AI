@@ -42,6 +42,7 @@ from typing import Any, AsyncIterator, Callable
 from autobot_shared.bounded_queue import BoundedEventQueue
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from events.stream_config import MEMORY_MAX_EVENTS, EventStreamConfig
 from events.stream_writes import delete_task_data, write_stream_event
 from events.subscriber_fanout import SUBSCRIBER_END, discard_subscriber, fan_out_event, new_subscriber_queue
@@ -180,8 +181,7 @@ class RedisEventStreamManager(EventStreamManager):
                 try:
                     # Handle both bytes and string data
                     data = message["data"]
-                    if isinstance(data, bytes):
-                        data = data.decode("utf-8")
+                    data = decode_redis_value(data)
 
                     event_data = json.loads(data)
                     event = AgentEvent.from_dict(event_data)
@@ -205,10 +205,7 @@ class RedisEventStreamManager(EventStreamManager):
         """Decode bytes keys/values in stream entry data. Issue #620."""
         if not isinstance(entry_data, dict):
             return entry_data
-        return {
-            (k.decode("utf-8") if isinstance(k, bytes) else k): (v.decode("utf-8") if isinstance(v, bytes) else v)
-            for k, v in entry_data.items()
-        }
+        return {decode_redis_value(k): decode_redis_value(v) for k, v in entry_data.items()}
 
     def _get_stream_key(self, task_id: str | None) -> str:
         """Get the appropriate stream key based on task_id. Issue #620."""
@@ -310,8 +307,7 @@ class RedisEventStreamManager(EventStreamManager):
             return None
 
         # Handle bytes
-        if isinstance(event_json, bytes):
-            event_json = event_json.decode("utf-8")
+        event_json = decode_redis_value(event_json)
 
         try:
             return AgentEvent.from_dict(json.loads(event_json))

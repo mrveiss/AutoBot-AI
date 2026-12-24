@@ -239,6 +239,12 @@ export {
 export type { LedgerSection, LedgerSectionStatus, LedgerAskOutcome } from './src/utils/ledger'
 export { default as LedgerSectionState } from './src/components/LedgerSectionState.vue'
 export type { LedgerStateLabels } from './src/components/LedgerSectionState.vue'
+// One tab-keyboard handler, one ask-state machine, one label builder for both ledger views (#18681).
+export { useRovingTabs, readableCount } from './src/composables/useRovingTabs'
+export type { RovingTab } from './src/composables/useRovingTabs'
+export { useLedgerAsk, ledgerAskKey } from './src/composables/useLedgerAsk'
+export type { LedgerAskState } from './src/composables/useLedgerAsk'
+export { buildLedgerStateLabels } from './src/composables/ledgerStateLabels'
 
 // The one HTTP transport under both apps' ApiClients; each app subclasses it for auth (#14908).
 export { ApiClientBase, AbsoluteEndpointError, RequestTimeoutError, fillPathParams, withQuery, parseRetryAfterMs, SERVICE_UNAVAILABLE_STATUS } from './src/utils/ApiClientBase'

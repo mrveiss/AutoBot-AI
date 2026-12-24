@@ -16,6 +16,7 @@ import api.batch_jobs as _bj  # noqa: E402
 from api.batch_jobs_run_route_test import _seed_job  # noqa: E402
 from api.batch_jobs_schedules_test import _FakeRedis  # noqa: E402
 from api.schemas_workflows import BatchJobStatus  # noqa: E402
+from autobot_shared.redis_utils import decode_redis_value
 from services.batch_job_store import Transition  # noqa: E402
 from testkit.fake_redis_pipeline import FakePipeline  # noqa: E402
 
@@ -390,11 +391,11 @@ class _DecodingRedis(_LogRedis):
 
     def get(self, key):
         raw = super().get(key)
-        return raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        return decode_redis_value(raw)
 
     def hget(self, key, field):
         raw = super().hget(key, field)
-        return raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        return decode_redis_value(raw)
 
 
 @pytest.mark.asyncio

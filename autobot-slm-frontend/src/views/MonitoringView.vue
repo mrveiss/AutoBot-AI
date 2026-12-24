@@ -19,13 +19,14 @@ import TabbedRouteLayout from '@/components/common/TabbedRouteLayout.vue'
 import { useFleetStore } from '@/stores/fleet'
 import { useAuthStore } from '@/stores/auth'
 import { useFleetMetrics } from '@/composables/useFleetMetrics'
+import { MONITORING_POLL_INTERVAL_MS } from '@/constants/monitoring'
 import { provideFleetMetrics } from '@/composables/monitoringPollContext'
 
 const { t } = useI18n()
 const fleetStore = useFleetStore()
 
 // #19851: this layout owns the route's one fleet poll; child routes read it
-const fleetMetrics = useFleetMetrics({ autoFetch: true, pollInterval: 30000 })
+const fleetMetrics = useFleetMetrics({ autoFetch: true, pollInterval: MONITORING_POLL_INTERVAL_MS })
 provideFleetMetrics(fleetMetrics)
 const { systemHealth, activeAlertCount, poller } = fleetMetrics
 

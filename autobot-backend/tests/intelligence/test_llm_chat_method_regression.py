@@ -20,6 +20,7 @@ the mock raises AttributeError and the test fails.
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -126,6 +127,25 @@ class TestIntelligentAgentGetLLMAnalysis:
         call = llm.chat_calls[0]
         assert isinstance(call["messages"], list), "chat() must receive a messages list"
         assert any(m.get("role") for m in call["messages"]), "Each message in the list must have a 'role' key"
+
+    @pytest.mark.asyncio
+    async def test_returned_error_raises_without_the_provider_detail(self):
+        spec, mod = _load_module(
+            str(_BACKEND_ROOT / "intelligence" / "intelligent_agent.py"),
+            "intelligent_agent_under_test_3",
+        )
+        if mod is None or not isinstance(mod, type(importlib.util)):
+            pytest.skip(f"intelligent_agent dep chain unavailable: {mod}")
+
+        async def chat(messages, **kwargs):
+            return SimpleNamespace(content="", error="provider detail: quota x")
+
+        agent = _bypass_init(mod.IntelligentAgent, llm_interface=SimpleNamespace(chat=chat), state=MagicMock())
+
+        with pytest.raises(RuntimeError) as raised:
+            await agent._get_llm_analysis("test goal")
+
+        assert "provider detail" not in str(raised.value)
 
 
 # ── GH #6876 regression: StreamingCommandExecutor commentary methods ──────────
