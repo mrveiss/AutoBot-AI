@@ -10,6 +10,7 @@ LLM and model configuration management.
 import logging  # stdlib: avoids deadlock — config is on the logging-manager init path (GH#7765 pattern)
 from typing import Any, Dict, Tuple
 
+from autobot_shared.generated_file_output import exclusive_file_lock
 from autobot_shared.ollama_urls import ollama_base_url, ollama_generate_url
 from autobot_shared.ssot_config import config
 from services.config_write_lock import locked_config_write
@@ -82,12 +83,12 @@ class ModelConfigMixin:
         """Update the selected LLM model in config.yaml (GUI integration)"""
         logger.info("UNIFIED CONFIG: Updating selected model to '%s'", model_name)
 
-        # Update the configuration in memory
-        self.set_nested("backend.llm.local.providers.ollama.selected_model", model_name)
-
-        # Save both settings.json and config.yaml
-        self.save_settings()
-        self.save_config_to_yaml()
+        # One transaction over settings.json and config.yaml (#23721). The YAML file lock comes first, as in
+        # ConfigService: taking it inside settings_write() would reverse the order and could deadlock.
+        with exclusive_file_lock(self.base_config_file), self.settings_write():
+            self.set_nested("backend.llm.local.providers.ollama.selected_model", model_name)
+            self.save_settings()
+            self.save_config_to_yaml()
 
         logger.info("Model updated to '%s' in unified configuration", model_name)
 
