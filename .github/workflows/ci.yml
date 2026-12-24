@@ -116,8 +116,8 @@ jobs:
   # #22945: which self-hosted tiers have a runner ONLINE right now, asked BEFORE any job is placed on one. A tiny hosted job
   # of its own, because `changes` picks its own runner and the query cannot run on the runner it is deciding whether to
   # use. An offline pool takes jobs and queues them for ever (2026-12-18: every trusted run held a queued
-  # provision-packages job on an offline host), so `changes` runs on the pool only when one is online, and the `route`
-  # step routes a shard to the pool only while a pool runner is online (pooled -> hosted).
+  # provision-packages job on an offline host), so `changes` runs self-hosted only while an `autobot-light` runner is
+  # online (#23723), and the `route` step sends a shard to an `autobot-heavy` runner only while one is online (pooled -> hosted).
   # `/actions/runners` needs the repository's Administration: read permission, which neither GITHUB_TOKEN nor the push
   # PAT has (403 on every run after #23330). #23452: the query reads only AUTOBOT_RUNNER_READ_TOKEN, a dedicated
   # read-only secret the owner creates for this count and nothing else (least privilege; no fallback to a push token).
