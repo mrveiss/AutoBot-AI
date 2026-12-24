@@ -67,11 +67,8 @@ def _where_matches(meta: dict, where: dict | None) -> bool:
 
 
 class _FakeCollection:
-    """Stand-in for the Chroma collection.
-
-    Rejects a dimension mismatch the way Chroma does, and pins its dimension on
-    first insert — the behaviour that made a placeholder embedding both a silent
-    no-op on a populated collection and a permanent outage on an empty one.
+    """Stand-in for the Chroma collection: rejects a dimension mismatch as Chroma does and pins its dimension on first
+    insert (a placeholder embedding was a silent no-op on a populated collection, a permanent outage on an empty one).
     """
 
     def __init__(self, records: dict | None = None, fail_on_get: bool = False, fail_on_upsert: bool = False):
@@ -96,6 +93,9 @@ class _FakeCollection:
     def update(self, ids, metadatas, documents=None):
         """ChromaDB's update: rewrites ids already stored and drops unknown ones (#22985 late pass)."""
         self.records.update({i: m for i, m in zip(ids, metadatas) if i in self.records})
+
+    def delete(self, ids):  # ChromaDB's delete by id: the prune of records a re-index no longer produces (#23514)
+        self.records = {k: v for k, v in self.records.items() if k not in ids}
 
     def get(self, ids=None, where=None, include=None, limit=None, offset=0):
         """Paged ``get`` (#23426): a ``where`` read without ``limit`` is refused; rows are sliced by offset/limit."""

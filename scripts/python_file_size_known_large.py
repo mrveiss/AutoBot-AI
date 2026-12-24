@@ -183,7 +183,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/code_intelligence/typescript_analyzer.py": 609,
     "autobot-backend/command_manual_manager.py": 906,
     "autobot-backend/computer_vision/screen_analyzer.py": 662,
-    "autobot-backend/conftest.py": 1386,  # #16483, #19582: stubs moved to testkit/
+    "autobot-backend/conftest.py": 1370,  # #16483, #19582, #23531: stubs moved to testkit/
     "autobot-backend/context_aware_decision/decision_engine.py": 815,
     "autobot-backend/context_aware_decision/tests/test_counterfactual_reasoner.py": 654,
     "autobot-backend/context_window_manager.py": 619,

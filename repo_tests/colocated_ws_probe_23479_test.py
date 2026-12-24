@@ -33,7 +33,7 @@ def _helper() -> str:
 def test_the_helper_reads_the_status_code_with_curl_bounded_by_the_smoke_timeout():
     body = _helper()
     # wget writes no status line for a 101 (the #23479 failure), curl's %{http_code} does.
-    assert "exec -T autobot-slm curl" in body and "-w '%{http_code}'" in body
+    assert "compose_exec autobot-slm curl" in body and "-w '%{http_code}'" in body  # bounded (#23391)
     assert '--max-time "$SMOKE_HTTP_TIMEOUT_S"' in body, "the probe can never hang a job (#23391)"
     assert "wget" not in body and '"http://autobot-frontend$1"' in body
 

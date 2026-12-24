@@ -1566,7 +1566,9 @@
       "vncCompanionName": "{name} (بيانات اعتماد VNC)",
       "vncCompanionDescription": "بيانات اعتماد VNC لـ {host}",
       "vncCompanionNoHostId": "تم حفظ المضيف لكن لم يُرجع معرّفه، لذلك لم تُحفظ بيانات اعتماد VNC.",
-      "vncRetry": "تم حفظ المضيف لكن لم تُحفظ كلمة مرور VNC الخاصة به. احفظ مرة أخرى لإعادة المحاولة؛ لن يُنشأ المضيف مرتين."
+      "vncRetry": "تم حفظ المضيف لكن لم تُحفظ كلمة مرور VNC الخاصة به. احفظ مرة أخرى لإعادة المحاولة؛ لن يُنشأ المضيف مرتين.",
+      "passwordPlaceholder": "أدخل كلمة المرور",
+      "secretValuePlaceholder": "أدخل القيمة السرية"
     },
     "threatDashboard": {
       "loading": "جارٍ التحميل...",

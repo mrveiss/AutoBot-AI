@@ -1345,10 +1345,11 @@ async def _init_llm_adapters() -> None:
             OpenAIAdapter,
         )
         from llm_shared.adapters.registry import get_adapter_registry
+        from services.provider_key_process_init import hydrate_this_process
         from services.provider_key_vault import registration_refusal, resolve_provider_key
 
+        await asyncio.to_thread(hydrate_this_process)  # settle the vault off the loop: skips below are permanent
         registry = get_adapter_registry()
-
         # Ollama — always registered (local provider, no key required)
         try:
             ollama_url = _cfg.ollama_url  # equivalent to get_ollama_url(); avoids a second ssot_config import (#15276)
@@ -1358,7 +1359,6 @@ async def _init_llm_adapters() -> None:
             registry.register(ollama)
         except Exception as exc:
             logger.debug("Ollama adapter registration skipped: %s", exc)
-
         # OpenAI, Anthropic, Groq — registered when the key resolves (vault first; env fallback, #15276);
         # a vault refusal skips that adapter with the reason logged, never the others (#18094).
         for name, field, adapter_cls in (
@@ -2097,6 +2097,8 @@ async def _stop_request_and_scheduled_work(app: FastAPI, report: _ShutdownReport
     await shutdown_steps.stop_state_services(app, report)
     await shutdown_steps.stop_connector_and_skill_schedulers(app, report)
     await shutdown_steps.stop_vector_store_workers(app, report)
+    # After the vector flush, which it must not delay (cleanups run meanwhile); stage 3 closes the pool and DB they use.
+    await shutdown_steps.drain_source_delete_cleanups(report)
     await shutdown_steps.stop_documentation_watchers(report)
     await shutdown_steps.stop_doc_sync_queue_worker(app, report)
 
@@ -2109,9 +2111,7 @@ async def _stop_request_and_scheduled_work(app: FastAPI, report: _ShutdownReport
 
     await shutdown_steps.stop_gateway(app, report)
     await shutdown_steps.stop_event_client_senders(report)
-    # Issue #726: Stop SLM reconciler
-    # REMOVED as part of Issue #729 - SLM moved to slm-server
-    # SLM server manages its own reconciler lifecycle
+    # The SLM reconciler (#726) is not stopped here: it moved to slm-server, which manages its lifecycle (#729).
 
 
 async def _drain_background_work(app: FastAPI, report: _ShutdownReport) -> None:

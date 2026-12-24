@@ -15,13 +15,13 @@ and the class is never registered.  Pattern mirrors diarization_service.py.
 """
 
 import asyncio
-import json
 import logging
 from typing import List, Optional
 
 from autobot_shared.http_egress_guard import assert_egress_policy
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
+from services.provider_service_account import service_account_info
 from voice_processing.providers import (
     ProviderFailed,
     TranscriptSegment,
@@ -41,15 +41,6 @@ try:
 except ImportError:
     _google_speech = None  # module attribute always defined so callers/patchers can reference it
     logger.warning("google-cloud-speech not installed — GoogleSpeechProvider will not be available.")
-
-
-def _service_account_info(key: Optional[str]) -> Optional[dict]:
-    """The parsed service-account JSON object in *key*, or None when it is not one (a path, bad JSON, wrong type)."""
-    try:
-        info = json.loads(key or "")
-    except ValueError:
-        return None
-    return info if isinstance(info, dict) and info.get("type") == "service_account" else None
 
 
 async def _allow_send() -> None:
@@ -73,7 +64,7 @@ class GoogleSpeechProvider(CloudSpeechProvider):
         """True only when the google lib is present AND *key* is a service-account JSON object (never logs it)."""
         if not _google_available or not key:
             return False
-        if _service_account_info(key) is None:
+        if service_account_info(key) is None:
             log_once(
                 logger,
                 logging.ERROR,
@@ -90,7 +81,7 @@ class GoogleSpeechProvider(CloudSpeechProvider):
         from google.oauth2 import service_account  # type: ignore[import]
 
         try:
-            creds = service_account.Credentials.from_service_account_info(_service_account_info(key))
+            creds = service_account.Credentials.from_service_account_info(service_account_info(key))
         except Exception as exc:  # the message may quote credential fields: report the type only
             raise ProviderFailed(
                 f"Google Cloud STT: service-account credential rejected ({type(exc).__name__})"
