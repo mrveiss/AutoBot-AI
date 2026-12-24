@@ -12,6 +12,7 @@ import pytest
 
 from voice_processing.models import AudioInput
 from voice_processing.providers import ProviderTranscription, SpeechProviderRegistry, TranscriptSegment
+from voice_processing.providers.cloud.assemblyai_provider import AssemblyAIProvider
 from voice_processing.providers.cloud.deepgram_provider import DeepgramProvider
 from voice_processing.registry_recognition import RegistryRecognitionEngine, write_wav
 from voice_processing.system import VoiceProcessingSystem
@@ -94,3 +95,18 @@ def test_only_the_selected_cloud_provider_counts_and_it_is_not_asked(monkeypatch
     registry.register("en", cloud)
     assert _status_with(registry) is expected
     cloud.is_available.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "selected, fallthrough, expected",
+    [("deepgram", "false", True), ("assemblyai", "false", False), ("assemblyai", "true", True)],
+)
+def test_a_selected_cloud_provider_counts_only_where_the_chain_reaches_it(monkeypatch, selected, fallthrough, expected):
+    """Behind another cloud provider the selected one gets no audio unless external fallthrough is on."""
+    monkeypatch.setenv("AUTOBOT_SPEECH_EXTERNAL_FALLTHROUGH", fallthrough)
+    monkeypatch.setattr("voice_processing.providers.selection.get_active_asr_provider_id", lambda: selected)
+    registry = SpeechProviderRegistry()
+    registry.register("en", MagicMock(spec=DeepgramProvider, is_external=True))
+    registry.register("en", MagicMock(spec=AssemblyAIProvider, is_external=True))
+    registry.register("en", _local(False))
+    assert _status_with(registry) is expected

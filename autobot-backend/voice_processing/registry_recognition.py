@@ -56,19 +56,22 @@ class RegistryRecognitionEngine(SpeechRecognitionEngine):
 
         Called on the event loop, so no external provider is asked: ``is_available`` reads the vault there. A
         cloud provider is registered only when it was configured at startup, so the selected one is taken as
-        usable. The answer covers what is registered: startup registers the providers, and this never does.
+        usable where the chain would reach it: first, or later when external fallthrough is on. The answer
+        covers what is registered: startup registers the providers, and this never does.
         """
         # Imported here for the same cycle as in _perform_speech_recognition.
-        from voice_processing.providers import get_speech_provider_registry
+        from voice_processing.providers import _may_fall_through, get_speech_provider_registry
         from voice_processing.providers.selection import _PROVIDER_MAP, get_active_asr_provider_id
 
         selected = _PROVIDER_MAP.get(get_active_asr_provider_id())
-        for provider in get_speech_provider_registry().get_all_providers(DEFAULT_COMMAND_LANGUAGE):
+        providers = get_speech_provider_registry().get_all_providers(DEFAULT_COMMAND_LANGUAGE)
+        for index, provider in enumerate(providers):
             if not provider.is_external:
                 if provider.is_available():
                     return True
             elif selected is not None and isinstance(provider, selected):
-                return True
+                if index == 0 or _may_fall_through(provider, local_unavailable=False):
+                    return True
         return False
 
     async def _perform_speech_recognition(self, audio_input: AudioInput, language: str = "en") -> Dict[str, Any]:
