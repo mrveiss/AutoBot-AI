@@ -114,6 +114,17 @@ async def test_worker_accepts_forwarded_token_with_enforcement_on():
 
 
 @pytest.mark.asyncio
+async def test_worker_refuses_a_user_bound_token():
+    """#23347: the stdio worker is not a listed bridge route."""
+    from services.mcp_bridge_workers import worker_entrypoint
+
+    token = MCPDispatcher._mint_bridge_jwt("filesystem_mcp", "read_file", user_id="u-1", user_role="user")
+    with patch.object(worker_entrypoint, "_JWT_ENFORCE", True):
+        with pytest.raises(PermissionError, match="user-bound"):
+            await worker_entrypoint._validate_run_jwt_param({"run_jwt": token})
+
+
+@pytest.mark.asyncio
 async def test_worker_rejects_missing_token_with_enforcement_on():
     """Absent token still fails closed."""
     from services.mcp_bridge_workers import worker_entrypoint

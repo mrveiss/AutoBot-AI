@@ -668,22 +668,13 @@ class AuthenticationMiddleware:
 
         token = auth_header.split(" ", 1)[1]
         try:
-            from services.run_jwt import validate_run_jwt
+            from services.run_jwt import run_jwt_principal, validate_run_jwt
 
             claims = await validate_run_jwt(token)
         except Exception:
             return None
 
-        run_id = str(claims.get("run_id", ""))
-        agent_id = str(claims.get("agent_id", ""))
-        return {
-            "username": f"run:{run_id}",
-            "role": "run_jwt",
-            "run_id": run_id,
-            "agent_id": agent_id,
-            "scope": list(claims.get("scope", [])),
-            "auth_method": "run_jwt",
-        }
+        return run_jwt_principal(claims)
 
     async def _extract_user_from_device_jwt(self, request: Request) -> Dict | None:
         """Try to authenticate the request with a device-scoped JWT (GH#9493).
@@ -892,8 +883,9 @@ async def get_current_user(request: Request) -> Dict:
     # 403 so a scoped token cannot reach chat/knowledge/LLM write paths.
     run_user = await middleware._extract_user_from_run_jwt(request)
     if run_user:
-        _RUN_JWT_ALLOWED_PREFIXES = ("/api/runs/", "/api/mcp/")
-        if not any(request.url.path.startswith(p) for p in _RUN_JWT_ALLOWED_PREFIXES):
+        from services.run_jwt import run_jwt_path_allowed
+
+        if not run_jwt_path_allowed(run_user, request.url.path):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Run JWT not permitted on this endpoint",

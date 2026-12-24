@@ -233,7 +233,7 @@ class TestMcpMemoryToolsFollowThePrincipal:
     async def test_an_http_run_jwt_principal_reads_its_own_entities_and_not_anothers(self):
         server = AutoBotMCPServer()
         # Alice's conversation was written org-less: visible to her from the run's org (item 4).
-        with patch("mcp_server.autobot_server.validate_run_jwt", new=AsyncMock(return_value=_claims(ALICE_ID))):
+        with patch("mcp_server.autobot_server.validate_unbound_run_jwt", new=AsyncMock(return_value=_claims(ALICE_ID))):
             mine = await _call(server, _lookup("Conversation alice", run_jwt="t"))
             theirs = await _call(server, _lookup("Conversation bob", run_jwt="t"))
 
@@ -243,7 +243,7 @@ class TestMcpMemoryToolsFollowThePrincipal:
     @pytest.mark.asyncio
     async def test_principal_b_cannot_read_principal_as_entities(self):
         server = AutoBotMCPServer()
-        with patch("mcp_server.autobot_server.validate_run_jwt", new=AsyncMock(return_value=_claims(BOB_ID))):
+        with patch("mcp_server.autobot_server.validate_unbound_run_jwt", new=AsyncMock(return_value=_claims(BOB_ID))):
             out = await _call(server, _lookup("Conversation alice", run_jwt="t"))
 
         assert out["error"] == "Entity not found"
@@ -345,7 +345,7 @@ class TestMcpRelationsStayInTheCallersScope:
     async def test_timeline_for_a_omits_relations_to_bs_entities_and_keeps_a_to_a(self):
         server = AutoBotMCPServer()
         params = {"name": "memory.timeline", "arguments": {"entity": "Conversation alice"}, "run_jwt": "t"}
-        with patch("mcp_server.autobot_server.validate_run_jwt", new=AsyncMock(return_value=_claims(ALICE_ID))):
+        with patch("mcp_server.autobot_server.validate_unbound_run_jwt", new=AsyncMock(return_value=_claims(ALICE_ID))):
             out = await _call(server, params)
 
         rels = out["entity"]["relations"]
@@ -358,7 +358,7 @@ class TestMcpRelationsStayInTheCallersScope:
     async def test_related_for_a_omits_relations_to_bs_entities_and_keeps_a_to_a(self):
         server = AutoBotMCPServer()
         params = {"name": "memory.related", "arguments": {"entity": "Conversation alice"}, "run_jwt": "t"}
-        with patch("mcp_server.autobot_server.validate_run_jwt", new=AsyncMock(return_value=_claims(ALICE_ID))):
+        with patch("mcp_server.autobot_server.validate_unbound_run_jwt", new=AsyncMock(return_value=_claims(ALICE_ID))):
             out = await _call(server, params)
 
         assert [r["to"] for r in out["root"]["relations"]["outgoing"]] == ["n-alice", "s-1"]
