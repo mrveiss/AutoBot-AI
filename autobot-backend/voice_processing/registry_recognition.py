@@ -54,10 +54,10 @@ class RegistryRecognitionEngine(SpeechRecognitionEngine):
     def can_transcribe_commands(self) -> bool:
         """Whether a provider of the command language can run: a local one that says so, or an external one.
 
-        The registry's chain holds an external provider only while the chain may use it (the chosen one, or
-        under the fallthrough opt-in). It is not asked: ``is_available`` reads the vault, on the event loop
-        here. A cloud provider is registered only when it was configured at startup, so one in the chain is
-        taken as usable. The answer covers what is registered: startup registers, and this never does.
+        The registry's chain holds an external provider only while it is the one the user chose (#18233). It is
+        not asked: ``is_available`` reads the vault, on the event loop here. A cloud provider is registered only
+        when it was configured at startup, so one in the chain is taken as usable. The answer covers what is
+        registered: startup registers, and this never does.
         """
         # Imported here for the same cycle as in _perform_speech_recognition.
         from voice_processing.providers import get_speech_provider_registry
