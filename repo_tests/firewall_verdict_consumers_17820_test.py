@@ -258,9 +258,9 @@ def _type_gated(nodes: list[ast.AST], argument: set[str]) -> set[int]:
 
 
 def _value_itself(node: ast.AST) -> Iterator[ast.AST]:
-    """*node* and whatever it is made of without a call; a call consuming a value is not the value."""
+    """*node* and whatever it is made of, up to a call or ``yield``: those hand the value to someone else."""
     yield node
-    if not isinstance(node, ast.Call):
+    if not isinstance(node, (ast.Call, ast.Yield, ast.YieldFrom)):
         for part in ast.iter_child_nodes(node):
             yield from _value_itself(part)
 
@@ -459,6 +459,7 @@ def test_a_caller_that_can_keep_the_original_fails(body: str, reason: str) -> No
         "    safe = apply_verdict(v, t)\n    log(len(safe))\n    return safe\n",
         "    if not isinstance(url, str):\n        return ''\n    return apply_verdict(v, t)\n",
         "    resp = await llm.chat(apply_verdict(v, t))\n    return ''\n",
+        "    yield apply_verdict(v, t)\n",
     ],
 )
 def test_a_caller_that_applies_the_verdict_passes(body: str) -> None:
