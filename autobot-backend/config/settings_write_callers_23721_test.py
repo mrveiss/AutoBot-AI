@@ -162,13 +162,27 @@ def test_inference_settings_whose_save_fails_are_not_written_later(live_manager,
     assert _value_on_disk(tmp_path, "optimization.cloud.max_batch_size") == 5
 
 
-def test_a_cloud_provider_choice_is_saved_where_the_active_model_is_resolved(live_manager, tmp_path, monkeypatch):
+@pytest.mark.parametrize("provider", ["anthropic", "my.provider"])
+def test_a_cloud_provider_choice_is_saved_where_the_active_model_is_resolved(
+    live_manager, tmp_path, monkeypatch, provider
+):
+    """Also a provider whose name holds a dot (#23759)."""
     from api import llm
     from config.model_config import resolve_active_llm
 
     manager = live_manager({"ui": {"theme": "a"}})
     monkeypatch.setattr(llm, "config", manager)
-    llm._update_cloud_provider("anthropic", "some-model")
+    llm._update_cloud_provider(provider, "some-model")
 
-    assert _value_on_disk(tmp_path, "backend.llm.cloud.provider") == "anthropic"
-    assert resolve_active_llm(manager.get_llm_config()) == ("anthropic", "some-model")
+    assert _value_on_disk(tmp_path, "backend.llm.cloud.provider") == provider
+    assert resolve_active_llm(manager.get_llm_config()) == (provider, "some-model")
+
+
+def test_an_llm_setting_whose_name_holds_a_dot_is_saved_under_that_name(live_manager, tmp_path, monkeypatch):
+    from services import config_service
+
+    manager = live_manager({"ui": {"theme": "a"}})
+    monkeypatch.setattr(config_service, "config_manager", manager)
+    config_service.ConfigService.update_llm_config({"a.setting": "on"})
+
+    assert _value_on_disk(tmp_path, "llm_config")["a.setting"] == "on"
