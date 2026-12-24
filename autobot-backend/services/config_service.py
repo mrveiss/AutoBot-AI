@@ -363,8 +363,8 @@ class ConfigService:
         logger.debug("Refreshing configuration cache")
 
         try:
+            generation = getattr(config_manager, "_load_generation", None)  # first: a reload in between rebuilds
             full_config = config_manager.to_dict()
-            generation = getattr(config_manager, "_load_generation", None)
             llm_config = config_manager.get_llm_config()
 
             def get(path, default=None):

@@ -49,7 +49,7 @@ def reload_if_repaired(manager: Any) -> bool:
 
 @contextmanager
 def restored_on_failure(path: Path) -> Iterator[None]:
-    """Put *path* back as it is now if the block fails, removing it if it is not there yet (#23738).
+    """Put *path* back as it is now if the block changed it and failed, or remove it if it is new (#23738).
 
     The caller holds the file's lock. A failed restore is logged, and the block's own error is raised.
     """
@@ -60,7 +60,7 @@ def restored_on_failure(path: Path) -> Iterator[None]:
         try:
             if previous is None:
                 path.unlink(missing_ok=True)
-            else:
+            elif not path.exists() or path.read_bytes() != previous:
                 write_atomically(path, previous.decode("utf-8"))
         except (OSError, UnicodeDecodeError) as e:
             logger.error("Could not restore %s after a failed save: %s", path.name, e)

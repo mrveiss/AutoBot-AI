@@ -345,6 +345,33 @@ def test_a_model_change_whose_yaml_write_fails_changes_neither_file(manager, tmp
         assert manager.get_nested(_MODEL) == before_model
 
 
+def test_a_model_change_refused_over_a_broken_settings_file_does_not_touch_it(manager, tmp_path):
+    target = tmp_path / "settings.json"
+    target.write_text("{ broken", encoding="utf-8")
+    before = target.stat()
+
+    with pytest.raises(ConfigFileUnloadableError):
+        manager.update_llm_model("new")
+
+    after = target.stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
+
+
+def test_a_reload_while_the_cache_is_built_makes_the_next_read_rebuild_it(manager, tmp_path):
+    read = manager.to_dict
+
+    def read_then_reload():
+        content = read()
+        (tmp_path / "config.yaml").write_text(json.dumps({"ui": {"theme": "reloaded"}}), encoding="utf-8")
+        manager.reload()
+        return content
+
+    with patch.object(manager, "to_dict", read_then_reload):
+        _Service.get_full_config()
+
+    assert _Service.get_full_config()["ui"]["theme"] == "reloaded"
+
+
 def test_a_cache_built_from_the_defaults_is_not_saved_over_a_repaired_file(manager, tmp_path):
     """A read cached the defaults, the file was repaired, and another reader loaded it."""
     (tmp_path / "config.yaml").write_text(_BROKEN_YAML["syntax"], encoding="utf-8")
