@@ -61,7 +61,9 @@ class PeopleStore:
 
     async def unlink_speaker(self, speaker_id: int) -> None:
         await self._db().execute(
-            "UPDATE speakers SET project_speaker_id=NULL, display_name=label WHERE id=?", (speaker_id,)
+            "UPDATE speakers SET project_speaker_id=NULL, display_name=label "
+            "WHERE id=? AND project_speaker_id IS NOT NULL",
+            (speaker_id,),
         )
         await self._db().commit()
 
@@ -128,7 +130,7 @@ class SpeakerStore:
         self, recording_id: int, label: str, display_name: str, language: str | None, version: int | None = None
     ) -> int:
         cur = await self._db().execute(
-            f"INSERT INTO speakers (recording_id, label, display_name, language, version) "  # nosec B608 - constant
+            f"INSERT INTO speakers (recording_id, label, display_name, language, version) "  # nosec B608  # constant
             f"VALUES (?,?,?,?,COALESCE(?,{CURRENT_VERSION}))",
             (recording_id, label, display_name, language, version, recording_id),
         )
@@ -137,7 +139,7 @@ class SpeakerStore:
 
     async def list_speakers(self, recording_id: int, *, limit: int | None = None, offset: int = 0) -> list[dict]:
         cur = await self._db().execute(
-            f"SELECT * FROM speakers WHERE recording_id=? AND version={CURRENT_VERSION} "  # nosec B608 - constant
+            f"SELECT * FROM speakers WHERE recording_id=? AND version={CURRENT_VERSION} "  # nosec B608  # constant
             "ORDER BY id LIMIT ? OFFSET ?",
             (recording_id, recording_id, -1 if limit is None else limit, offset),
         )

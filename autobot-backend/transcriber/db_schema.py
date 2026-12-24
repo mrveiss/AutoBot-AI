@@ -56,7 +56,7 @@ async def _column_exists(conn: aiosqlite.Connection, statement: str) -> bool:
     return await cur.fetchone() is not None
 
 
-async def apply_migration(path: str, version: int, script: str) -> bool:
+async def apply_schema_step(path: str, version: int, script: str) -> bool:
     """Run one migration and record it in one transaction; False when another process already has.
 
     The backend's workers and Celery may all open an old database at once. The version is re-read under

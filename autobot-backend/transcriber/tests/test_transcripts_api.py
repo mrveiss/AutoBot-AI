@@ -114,7 +114,9 @@ async def test_update_segment_text(client, tmp_path):
     rid = client._transport.app.state._test_rid  # type: ignore
     transcript = (await client.get(f"/api/transcriber/recordings/{rid}/transcript")).json()
     seg_id = transcript["segments"][0]["id"]
-    r = await client.patch(f"/api/transcriber/segments/{seg_id}", json={"text": "Updated text"})
+    r = await client.patch(
+        f"/api/transcriber/segments/{seg_id}", json={"text": "Updated text", "expected_text": "Hello world"}
+    )
     assert r.status_code == 200
     assert r.json()["is_edited"] is True
     assert r.json()["text"] == "Updated text"
@@ -200,7 +202,9 @@ async def test_merge_speakers_from_different_recordings_fails(client, tmp_path):
 async def test_update_segment_forbidden_for_other_user(client_other_user):
     app = client_other_user._transport.app  # type: ignore
     seg_id = app.state._test_seg_id
-    r = await client_other_user.patch(f"/api/transcriber/segments/{seg_id}", json={"text": "Hacked"})
+    r = await client_other_user.patch(
+        f"/api/transcriber/segments/{seg_id}", json={"text": "Hacked", "expected_text": "Hello world"}
+    )
     assert r.status_code == 403
 
 
@@ -258,7 +262,7 @@ async def test_delete_note_forbidden_for_other_user(client_other_user):
 
 @pytest.mark.asyncio
 async def test_update_non_existent_segment_returns_404(client):
-    r = await client.patch("/api/transcriber/segments/99999", json={"text": "Updated"})
+    r = await client.patch("/api/transcriber/segments/99999", json={"text": "Updated", "expected_text": ""})
     assert r.status_code == 404
     assert "Segment not found" in r.json()["detail"]
 
@@ -268,7 +272,7 @@ async def test_update_segment_with_empty_text(client):
     rid = client._transport.app.state._test_rid  # type: ignore
     transcript = (await client.get(f"/api/transcriber/recordings/{rid}/transcript")).json()
     seg_id = transcript["segments"][0]["id"]
-    r = await client.patch(f"/api/transcriber/segments/{seg_id}", json={"text": ""})
+    r = await client.patch(f"/api/transcriber/segments/{seg_id}", json={"text": "", "expected_text": "Hello world"})
     assert r.status_code == 200
     assert r.json()["text"] == ""
     assert r.json()["is_edited"] is True
@@ -280,7 +284,9 @@ async def test_update_segment_with_text_over_5000_chars_fails(client):
     transcript = (await client.get(f"/api/transcriber/recordings/{rid}/transcript")).json()
     seg_id = transcript["segments"][0]["id"]
     long_text = "x" * 5001
-    r = await client.patch(f"/api/transcriber/segments/{seg_id}", json={"text": long_text})
+    r = await client.patch(
+        f"/api/transcriber/segments/{seg_id}", json={"text": long_text, "expected_text": "Hello world"}
+    )
     assert r.status_code == 422
 
 
@@ -291,7 +297,7 @@ async def test_original_text_preserved_after_edit(client):
     seg = transcript["segments"][0]
     seg_id = seg["id"]
     original = seg["text"]
-    r = await client.patch(f"/api/transcriber/segments/{seg_id}", json={"text": "Edited"})
+    r = await client.patch(f"/api/transcriber/segments/{seg_id}", json={"text": "Edited", "expected_text": original})
     assert r.status_code == 200
     updated_seg = r.json()
     assert updated_seg["text"] == "Edited"
@@ -414,3 +420,14 @@ async def test_get_transcript_with_no_segments(client, tmp_path):
     assert len(data["segments"]) == 0
     assert len(data["speakers"]) == 0
     assert data["recording"]["id"] == rid
+
+
+@pytest.mark.asyncio
+async def test_an_edit_made_from_text_that_has_changed_writes_nothing(client):
+    app = client._transport.app  # type: ignore
+    url = f"/api/transcriber/segments/{app.state._test_seg_id}"
+    refused = await client.patch(url, json={"text": "Mine", "expected_text": "something older"})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "changed"
+    transcript = (await client.get(f"/api/transcriber/recordings/{app.state._test_rid}/transcript")).json()
+    segment = transcript["segments"][0]
+    assert (segment["text"], segment["is_edited"]) == ("Hello world", False)

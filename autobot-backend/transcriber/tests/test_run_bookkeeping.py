@@ -12,6 +12,7 @@ import pytest_asyncio
 
 from media.audio.ffmpeg_service import FFmpegService
 from transcriber.database import Database
+from transcriber.draft import Draft, DraftSegment, SeparationResult, store_draft
 from transcriber.models import RecordingOut
 from transcriber.orchestrator import TranscriberOrchestrator
 from transcriber.video_probe import with_video_probed
@@ -31,7 +32,7 @@ async def ctx(tmp_path):
 async def test_two_runs_reserving_at_once_get_different_versions(ctx):
     db, rid = ctx
     versions = await asyncio.gather(*(db.next_version(rid) for _ in range(4)))
-    assert sorted(versions) == [1, 2, 3, 4]
+    assert sorted(versions) == [2, 3, 4, 5]  # version one is the shown one
 
 
 @pytest.mark.asyncio
@@ -66,3 +67,24 @@ async def test_a_webm_is_unknown_until_probed_and_the_answer_is_kept(ctx, monkey
     monkeypatch.setattr(FFmpegService, "has_video_stream", AsyncMock(return_value=False))
     assert (await with_video_probed(db, recording))["has_video"] == 0
     assert (await db.get_recording(rid))["has_video"] == 0
+
+
+@pytest.mark.asyncio
+async def test_a_first_run_that_fails_mid_store_shows_and_lists_nothing(ctx, monkeypatch):
+    db, rid = ctx
+    run_id = await db.claim_run(rid, 1.0)
+    monkeypatch.setattr(db, "create_segment", AsyncMock())
+
+    async def locked_on_the_second(*args, **kwargs):
+        if db.create_segment.await_count > 1:
+            raise OSError("database is locked")
+        return await Database.create_segment(db, *args, **kwargs)
+
+    db.create_segment.side_effect = locked_on_the_second
+    rows = [DraftSegment("SPEAKER_00", float(i), i + 1.0, "half") for i in range(2)]
+    with pytest.raises(OSError):
+        await store_draft(db, rid, Draft(rows, SeparationResult("ran")), "en")
+    await db.fail_run(rid, run_id, "OSError", "failed", 1.0)
+    await db.keep_current_version(rid)
+    assert await db.list_segments(rid) == [] and await db.list_versions(rid) == []
+    assert not (await db.get_recording(rid))["has_transcript"]

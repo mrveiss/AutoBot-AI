@@ -84,7 +84,7 @@ async def test_update_speaker_missing_raises(db):
 @pytest.mark.asyncio
 async def test_update_segment_text_missing_raises(db):
     with pytest.raises(KeyError):
-        await db.update_segment_text(9999, "hello")
+        await db.update_segment_text(9999, "hello", expected_text="")
 
 
 @pytest.mark.asyncio

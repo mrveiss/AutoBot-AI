@@ -5,6 +5,7 @@
 """Running a recording again keeps the earlier transcript and starts one job (#23666); upgrading the store."""
 
 import asyncio
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -65,7 +66,7 @@ async def test_two_requests_at_once_start_one_job(setup):
 
 @pytest.mark.asyncio
 async def test_corrections_need_confirmation_and_stay_recoverable(setup):
-    await setup.db.update_segment_text(setup.segment, "corrected text")
+    await setup.db.update_segment_text(setup.segment, "corrected text", expected_text="first text")
     with patch("tasks.transcriber_tasks.transcribe_recording", MagicMock()):
         refused = await setup.client.post(_url(setup), json={})
         accepted = await setup.client.post(_url(setup), json={"confirm": True, "expected_speakers": 2})
@@ -228,3 +229,26 @@ async def test_a_run_that_is_refused_or_cancelled_is_recorded_as_failed(setup, p
                 await orchestrator.process_recording(setup.rid)
     recording = await setup.db.get_recording(setup.rid)
     assert recording["status"] == "error" and recording["failure_stage"] == stage
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("beat", [None, 0.0])
+async def test_an_abandoned_run_does_not_block_a_restore_and_cannot_publish_over_it(setup, beat):
+    await setup.db.keep_current_version(setup.rid)
+    await setup.db.update_recording_status(setup.rid, "pending")
+    run_id = await setup.db.claim_run(setup.rid, 0.0)
+    if beat is None:
+        await setup.db._db().execute("UPDATE recordings SET heartbeat_at=NULL WHERE id=?", (setup.rid,))
+        await setup.db._db().commit()
+    restored = await setup.client.post(_url(setup, "versions/1/restore"))
+    assert restored.status_code == 200 and restored.json()["status"] == "complete"
+    done = {"language": None, "speaker_count": 1, "process_seconds": 1.0, "engine": None}
+    assert not await setup.db.publish_run(setup.rid, run_id, 9, done)
+
+
+@pytest.mark.asyncio
+async def test_a_run_with_a_fresh_heartbeat_still_blocks_a_restore(setup):
+    await setup.db.keep_current_version(setup.rid)
+    await setup.db.update_recording_status(setup.rid, "pending")
+    await setup.db.claim_run(setup.rid, time.time())
+    assert (await setup.client.post(_url(setup, "versions/1/restore"))).status_code == 409

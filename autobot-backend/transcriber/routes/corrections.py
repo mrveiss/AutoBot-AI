@@ -48,6 +48,8 @@ async def split(
     segment_id: int, body: SegmentSplit, request: Request, db: Database = Depends(get_transcriber_db_from_request)
 ):
     segment, _ = await _owned_segments(segment_id, request, db)
+    if segment["text"] != body.expected_text:
+        raise _changed(StaleTranscript("the segment changed since it was read"))
     try:
         first, second = split_segment(segment, body.position)
     except CorrectionError as exc:

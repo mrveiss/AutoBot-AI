@@ -141,3 +141,27 @@ def test_no_decoder_prompt_is_passed_so_none_can_come_back_as_speech(tmp_path):
 
     transcribe_path(pipe, _audio(tmp_path / "a.wav", [(1, 9000)]), language="lv")
     assert calls == [{"language": "lv"}]
+
+
+@pytest.mark.asyncio
+async def test_a_doubtful_turn_reaches_the_local_engine_of_its_language(tmp_path):
+    registry, general = _registry()
+    latvian = _provider("latvian-local", text="latvian engine")
+    registry.register("lv", latvian, priority=10)
+    wav = _audio(tmp_path / "a.wav", [(3, 9000)])
+    draft = await _draft(registry, wav, [("A", 0, 3)], _Ear([("lv", 0.3)], scores={"lv": -0.2}))
+    assert [s.text for s in draft.segments] == ["latvian engine"]
+    general.transcribe.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_speaker_only_heard_in_doubt_keeps_their_own_language_on_this_host(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_TURN_JOIN_GAP_SECONDS", "0")  # keep the short turn apart
+    external = _provider("cloud", external=True)
+    registry, _ = _registry("lv", "en", external=external)
+    wav = _audio(tmp_path / "a.wav", [(4, 9000)])
+    ear = _Ear([("lv", 0.3)], scores={"lv": -0.2})
+    draft = await _draft(registry, wav, [("A", 0, 3), ("A", 3.2, 4)], ear, language="en")
+    assert draft.speaker_languages == {"A": "lv"}
+    assert [s.text for s in draft.segments] == ["words in lv", "words in lv"]
+    external.transcribe.assert_not_called()

@@ -24,6 +24,7 @@ from transcriber.deps import authenticate, get_transcriber_db_from_request
 from transcriber.draft import SeparationResult
 from transcriber.export.segments import build_segment_list
 from transcriber.knowledge.kb_push import build_segment_documents
+from transcriber.orchestrator import TranscriberOrchestrator
 from transcriber.per_turn import RecordingRoute, draft_per_turn
 from transcriber.routes.transcripts import router
 from transcriber.turns import join_turns, split_at_speaker_changes
@@ -202,3 +203,34 @@ async def test_ai_analysis_and_knowledge_base_read_every_stored_segment(db):
     assert len(context.splitlines()) == 320 and "line 319" in context
     assert len(documents) == 320
     assert (documents[-1]["metadata"]["start_time"], documents[-1]["metadata"]["end_time"]) == (319.0, 319.5)
+
+
+class _Cloud:
+    """A chosen cloud provider that separates speakers and is down."""
+
+    provider_name = "cloud"
+    is_external = True
+    diarizes = True
+
+    def __init__(self):
+        self.transcribe = AsyncMock(side_effect=RuntimeError("down"))
+
+    def is_available(self):
+        return True
+
+
+@pytest.mark.asyncio
+async def test_a_failed_separating_provider_is_replaced_turn_by_turn(tmp_path, monkeypatch):
+    heard = [_said("whole file"), _said("first"), _said("second")]
+    cloud, local = _Cloud(), _provider("local", side_effect=heard)
+    registry = SpeechProviderRegistry()
+    registry.register("en", cloud, priority=10)
+    registry.register("en", local, priority=1)
+    registry.declare_opt_in(cloud, lambda: True)
+    orchestrator = TranscriberOrchestrator.__new__(TranscriberOrchestrator)
+    orchestrator.provider_registry = registry
+    monkeypatch.setattr(orchestrator, "_diarize", AsyncMock(return_value=_separated(("A", 0, 2), ("B", 2, 4))))
+    recording = {"requested_language": "en"}
+    draft = await orchestrator._build_draft(recording, _tone(tmp_path / "a.wav", 4), "en", "en")
+    assert [(s.label, s.text) for s in draft.segments] == [("A", "first"), ("B", "second")]
+    assert local.transcribe.await_count == 3  # the discarded whole file, then each turn

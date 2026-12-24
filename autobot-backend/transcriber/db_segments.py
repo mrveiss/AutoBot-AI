@@ -80,7 +80,7 @@ class SegmentStore:
 
     async def list_segments(self, recording_id: int, *, limit: int | None = None, offset: int = 0) -> list[dict]:
         cur = await self._db().execute(
-            f"SELECT * FROM segments WHERE recording_id=? AND version={CURRENT_VERSION} "  # nosec B608 - constant
+            f"SELECT * FROM segments WHERE recording_id=? AND version={CURRENT_VERSION} "  # nosec B608  # constant
             "ORDER BY start_time, id LIMIT ? OFFSET ?",
             (recording_id, recording_id, -1 if limit is None else limit, offset),
         )
@@ -91,12 +91,15 @@ class SegmentStore:
         row = await cur.fetchone()
         return _segment(row) if row else None
 
-    async def update_segment_text(self, segment_id: int, text: str) -> None:
+    async def update_segment_text(self, segment_id: int, text: str, *, expected_text: str) -> None:
+        """Raises :class:`StaleTranscript` when the stored text is no longer *expected_text*."""
         async with self._write() as conn:
             cur = await conn.execute("SELECT * FROM segments WHERE id=?", (segment_id,))
             row = await cur.fetchone()
             if row is None:
                 raise KeyError(f"no segment with id={segment_id}")
+            if row["text"] != expected_text:
+                raise StaleTranscript("the segment changed since it was read")
             words = words_for_text(_segment(row)["words"], text)
             await conn.execute(
                 "UPDATE segments SET text=?, words=?, is_edited=1 WHERE id=?",

@@ -81,7 +81,7 @@ async def _load_recording(state: State, transcript_id: str, caller_id: str) -> d
 async def _load_transcript_content(state: State, transcript_id: str, caller_id: str) -> str:
     """Build the full transcript text for a recording (segments + speakers)."""
     rec = await _load_recording(state, transcript_id, caller_id)
-    if rec["status"] != "complete":
+    if not rec["has_transcript"]:  # a failed later run leaves the earlier transcript shown
         raise HTTPException(status_code=400, detail="Recording not yet transcribed")
     segments = await build_segment_list(rec["id"], state.transcriber_db)
     return Transcript(segments)
