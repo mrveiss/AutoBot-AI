@@ -642,7 +642,7 @@ DEFAULT_AGENT_CONFIGS = {
 
 
 async def _resolve_agent_effective_config(agent_id: str, config: dict, config_manager) -> tuple:
-    """Helper for list_agents and get_all_agents. Ref: #1088.
+    """Helper for list_agents, get_all_agents and check_agent_health. Ref: #1088.
 
     Resolves model, provider, enabled, and config_source for an agent
     by checking SLM first and falling back to the local config manager.
@@ -1220,7 +1220,7 @@ async def disable_agent(
     )
 
 
-async def _check_provider_availability(agent_id: str) -> tuple:
+async def _check_provider_availability(agent_id: str, provider_config: str) -> tuple:
     """Helper for check_agent_health. Ref: #1088.
 
     Returns (provider_available, response_time) from ProviderHealthManager; available is None
@@ -1232,7 +1232,6 @@ async def _check_provider_availability(agent_id: str) -> tuple:
     try:
         from services.provider_health import ProviderHealthManager
 
-        provider_config = DEFAULT_AGENT_CONFIGS[agent_id].get("provider", config.llm.provider)
         if not ProviderHealthManager.has_checker(provider_config):
             return None, 0.0
         health_result = await ProviderHealthManager.check_provider_health(
@@ -1268,10 +1267,9 @@ async def check_agent_health(agent_id: str, admin_check: bool = Depends(check_ad
 
     from config import config_manager
 
-    enabled = config_manager.get_nested(f"agents.{agent_id}.enabled", True)
-    model = config_manager.get_nested(f"agents.{agent_id}.model", DEFAULT_AGENT_CONFIGS[agent_id]["default_model"])
-
-    provider_available, response_time = await _check_provider_availability(agent_id)
+    agent_cfg = DEFAULT_AGENT_CONFIGS[agent_id]
+    model, provider, enabled, _source = await _resolve_agent_effective_config(agent_id, agent_cfg, config_manager)
+    provider_available, response_time = await _check_provider_availability(agent_id, provider)
 
     checked = "unknown" if provider_available is None else "healthy" if provider_available else "unhealthy"
 
