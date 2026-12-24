@@ -4,15 +4,22 @@
 # Author: mrveiss
 """The server microphone and speakers capture and play; the shared owners do the speech (#23678, #18229).
 
-The offline speech engine, Vosk, microphone capture and the voice processing system use those owners too."""
+The offline speech engine, Vosk, microphone capture and the voice processing system use those owners too.
+The providers are registered at startup, apart from the transcriber."""
 
+import ast
+import sys
+import threading
 import wave
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import numpy as np
 import pytest
 
 from autobot_shared.http_egress_guard import EgressBlockedError
+from initialization import speech_startup
 from media.audio.microphone import MicrophoneTimeoutError, MicrophoneUnavailableError, capture_phrase_wav
 from services.offline_speech import OfflineSpeechEngine, OfflineSpeechUnavailable
 from services.tts_client import TTSWorkerUnavailable
@@ -35,6 +42,7 @@ from voice_processing.types import SpeechQuality
 
 _CAPTURE = "media.audio.microphone.capture_phrase_wav"
 _REGISTRY = "voice_processing.providers.get_speech_provider_registry"
+_REGISTRY_INIT = "voice_processing.providers.registry_init"
 _PLAY = "media.audio.playback.play_audio"
 _CLIENT = "services.tts_client.get_tts_client"
 _OFFLINE = "voice_interface.get_offline_speech_engine"
@@ -325,3 +333,36 @@ def test_only_a_chosen_external_provider_counts_and_it_is_not_asked(chosen, expe
     registry.declare_opt_in(cloud, lambda: chosen)
     assert _status_with(registry) is expected
     cloud.is_available.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_registers_once_off_the_event_loop_with_the_transcriber_disabled(monkeypatch):
+    monkeypatch.setenv("TRANSCRIBER_ENABLED", "false")
+    threads = []
+    stub = SimpleNamespace(initialize_providers=lambda: threads.append(threading.get_ident()))
+    monkeypatch.setitem(sys.modules, _REGISTRY_INIT, stub)
+    await speech_startup.register_speech_providers()
+    assert len(threads) == 1 and threads[0] != threading.get_ident()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_registration_is_logged_and_does_not_stop_startup(monkeypatch):
+    def fail():
+        raise RuntimeError("no vault")
+
+    monkeypatch.setitem(sys.modules, _REGISTRY_INIT, SimpleNamespace(initialize_providers=fail))
+    with patch.object(speech_startup.logger, "error") as error:
+        await speech_startup.register_speech_providers()
+    error.assert_called_once()
+
+
+def test_startup_runs_it_once_as_its_own_step():
+    tree = ast.parse(Path(speech_startup.__file__).with_name("lifespan.py").read_text(encoding="utf-8"))
+    callers = [
+        function.name
+        for function in ast.walk(tree)
+        if isinstance(function, ast.AsyncFunctionDef)
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "register_speech_providers"
+    ]
+    assert callers == ["initialize_critical_services"]

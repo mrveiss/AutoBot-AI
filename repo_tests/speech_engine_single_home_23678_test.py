@@ -217,7 +217,7 @@ def test_every_owner_still_loads_its_engine() -> None:
     ],
 )
 def test_the_detector_sees_each_way_of_loading_an_engine(source: str) -> None:
-    assert _loads_engine(ast.parse(source))
+    assert _loads_engine(parse_cache.parse(source))
 
 
 @pytest.mark.parametrize(
@@ -240,7 +240,7 @@ def test_the_detector_sees_each_way_of_loading_an_engine(source: str) -> None:
     ],
 )
 def test_contrast_a_mention_is_not_a_load(source: str) -> None:
-    assert not _loads_engine(ast.parse(source))
+    assert not _loads_engine(parse_cache.parse(source))
 
 
 _ROOT = repo_root()
@@ -252,7 +252,7 @@ _DISTRIBUTIONS = {"yt_dlp": "yt-dlp"}
 
 def _third_party_imports(source: str) -> set[str]:
     roots = set()
-    for node in ast.walk(ast.parse(source)):
+    for node in ast.walk(parse_cache.parse(source)):
         if isinstance(node, ast.Import):
             roots.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and not node.level:

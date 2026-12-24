@@ -18,6 +18,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from autobot_shared.audio_params import STT_SAMPLE_RATE
+from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio.decode import sniff_suffix
@@ -105,7 +106,7 @@ def _measure_wav(wav_path: str, max_seconds: float) -> AudioEnergy:
 
     with wave.open(wav_path, "rb") as wav:
         rate = wav.getframerate()
-        seconds = wav.getnframes() / rate
+        seconds = wav_duration_seconds(wav)
         if seconds > max_seconds:
             raise UnmeasurableAudioError(f"Recording is longer than the {max_seconds:.0f}s limit")
         window = max(1, int(rate * PEAK_WINDOW_MS / 1000))
