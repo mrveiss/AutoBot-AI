@@ -43,7 +43,7 @@ from services.post_sync_runner import (
     run_post_sync_command,
     units_are_valid,
 )
-from services.post_sync_timeouts import OPTIONAL_POST_SYNC_TIMEOUT_S, POST_SYNC_TIMEOUT_S
+from services.post_sync_timeouts import OPTIONAL_POST_SYNC_SSH_TIMEOUT_S, POST_SYNC_TIMEOUT_S
 from services.ssh_utils import build_ssh_base_cmd
 
 logger = logging.getLogger(__name__)
@@ -88,7 +88,7 @@ def _now() -> datetime:
 
 async def _run_command(action, conn: NodeConn, rec: RunContext) -> ActionOutcome:
     ssh_base = build_ssh_base_cmd(conn.ip, conn.user, conn.port, config.path.ssh_key_path)
-    timeout = OPTIONAL_POST_SYNC_TIMEOUT_S if action.category == _OPTIONAL else POST_SYNC_TIMEOUT_S
+    timeout = OPTIONAL_POST_SYNC_SSH_TIMEOUT_S if action.category == _OPTIONAL else POST_SYNC_TIMEOUT_S
     return await run_post_sync_command(ssh_base, action.command, timeout, rec, action.label, action.category)
 
 
