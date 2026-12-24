@@ -32,6 +32,8 @@ from services.approval_execution import registered_action_proposers
 
 _BACKEND = pathlib.Path(__file__).resolve().parent.parent
 _REGISTER_CALL = "register_post_approval_action("
+#: How a proposer creates its approval: the service call, or the shared helper that makes it (#23514).
+_CREATE_CALLS = ("create_approval(", "create_proposal_or_none(")
 #: Where the function is DEFINED -- not a registration, so never a call site.
 _DEFINITION = _BACKEND / "services" / "approval_execution.py"
 _SKIP_DIRS = {"__pycache__", "node_modules", ".venv", "venv", ".git"}
@@ -155,11 +157,18 @@ def test_every_proposer_actually_names_its_action_and_creates_an_approval(regist
             "spells the action out nor holds it in a module attribute -- it cannot be the "
             "thing that creates approvals naming it"
         )
-        assert "create_approval(" in source, (
-            f"action {action!r} declares proposer {proposed_by!r}, but that module never calls "
-            "create_approval() -- the action would stay unreachable in production, which is "
+        assert any(call in source for call in _CREATE_CALLS), (
+            f"action {action!r} declares proposer {proposed_by!r}, but that module never calls any of "
+            f"{_CREATE_CALLS} -- the action would stay unreachable in production, which is "
             "exactly the defect #17315 fixed"
         )
+
+
+def test_the_shared_proposal_helper_creates_the_approval():
+    """What lets a call to the helper count above: the helper itself calls ``create_approval``."""
+    source = (_BACKEND / "services" / "kb_cleanup_proposals.py").read_text(encoding="utf-8")
+    helper = source.partition("async def create_proposal_or_none(")[2].partition("\nasync def ")[0]
+    assert "service.create_approval(" in helper
 
 
 def test_the_action_object_guard_rejects_an_unrelated_object_with_a_matching_name():
