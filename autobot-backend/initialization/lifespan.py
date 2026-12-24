@@ -2249,13 +2249,13 @@ def create_lifespan_manager():
 
         # Phase 1: Critical initialization (BLOCKING)
         await initialize_critical_services(app)
+        from config.registry import ConfigRegistry
 
-        # Phase 2: Background initialization (NON-BLOCKING)
-        # Issue #11679: track the task on app.state so cleanup_services() can
-        # cancel+await it FIRST on shutdown, before any resource is torn down.
-        # Without this, a fast shutdown during phase-2 init can race resource
-        # creation (e.g. Redis subscriptions, background loops), voiding the
-        # "Redis closed LAST" cleanup ordering for those late-created resources.
+        await ConfigRegistry.start_serving()  # from here config reads never block the event loop (#18998)
+
+        # Phase 2: Background initialization (NON-BLOCKING). Issue #11679: track the task on app.state so
+        # cleanup_services() can cancel+await it FIRST on shutdown. Otherwise a fast shutdown during phase-2
+        # init races resource creation (Redis subscriptions, background loops), voiding "Redis closed LAST".
         logger.info("🔄 Starting background services initialization...")
         app.state.background_init_task = asyncio.create_task(
             initialize_background_services(app), name="phase2_background_init"
