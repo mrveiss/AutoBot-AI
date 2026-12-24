@@ -1895,7 +1895,7 @@ async def _recreate_venv(component: str, python_bin: str, pip_bin: str, steps: L
     """Create a fresh venv using the target python interpreter (#11323)."""
     venv_dir = str(Path(pip_bin).parents[1])
     steps.append(f"venv: creating with {python_bin} at {venv_dir}")
-    complete = False
+    keep = Path(venv_dir).exists()  # only a venv this call started is removed below
     try:
         proc = await asyncio.create_subprocess_exec(
             *(python_bin, "-m", "venv", venv_dir),
@@ -1904,7 +1904,7 @@ async def _recreate_venv(component: str, python_bin: str, pip_bin: str, steps: L
         )
         stdout, _ = await communicate_or_kill(proc, timeout=120.0)
         if proc.returncode == 0:
-            complete = True
+            keep = True
             logger.info("drift resolve: recreated venv for %s with %s", component, python_bin)
             steps.append(f"venv: recreated ok ({python_bin})")
         else:
@@ -1915,7 +1915,7 @@ async def _recreate_venv(component: str, python_bin: str, pip_bin: str, steps: L
         logger.error("drift resolve: venv create error for %s: %s", component, exc)
         steps.append(f"venv: create error: {exc}")
     finally:
-        if not complete:  # half a venv passes the next run's version check; a missing one is created again (#23741)
+        if not keep:  # half a venv passes the next run's version check; a missing one is created again (#23741)
             shutil.rmtree(venv_dir, ignore_errors=True)
 
 
@@ -2090,7 +2090,7 @@ async def _pg_dump_before_migration(component: str, deployed_dir: str, steps: Li
     cmd, env = _build_pg_dump_command(parsed, dump_path, env_vars)
 
     steps.append(f"pg_dump: backing up {component} DB to {dump_path}")
-    complete = False
+    keep = dump_path.exists()
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env
@@ -2101,7 +2101,7 @@ async def _pg_dump_before_migration(component: str, deployed_dir: str, steps: Li
             logger.error("pg_dump FAILED (rc=%d) for %s: %s", proc.returncode, component, out[-400:])
             steps.append(f"pg_dump: FAILED (rc={proc.returncode}): {out[-200:]}")
             return None
-        complete = True
+        keep = True
         logger.info("pg_dump: backup ok for %s at %s", component, dump_path)
         steps.append(f"pg_dump: backup ok → {dump_path}")
         _prune_old_backups(backup_dir, component, _DB_BACKUP_KEEP)
@@ -2115,7 +2115,7 @@ async def _pg_dump_before_migration(component: str, deployed_dir: str, steps: Li
         steps.append(f"pg_dump: error: {exc}")
         return None
     finally:
-        if not complete:  # a truncated dump must not pass for a backup, or push out a good one (#23741)
+        if not keep:  # a truncated dump must not pass for a backup, or push out a good one (#23741)
             dump_path.unlink(missing_ok=True)
 
 
@@ -2346,7 +2346,7 @@ async def _snapshot_component(component: str) -> Optional[str]:
 
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     backup_dir = snap_base / f"{component}_{ts}"
-    complete = False
+    keep = backup_dir.exists()
     try:
         proc = await asyncio.create_subprocess_exec(
             *("rsync", *RSYNC_ARCHIVE_ARGS, "--delete", f"{deployed_dir}/", f"{backup_dir}/"),
@@ -2358,7 +2358,7 @@ async def _snapshot_component(component: str) -> Optional[str]:
             out = stdout.decode(errors="replace") if stdout else ""
             logger.warning("snapshot: rsync failed for %s (rc=%d): %s", component, proc.returncode, out[-200:])
             return None
-        complete = True
+        keep = True
         logger.info("snapshot: %s backed up to %s", component, backup_dir)
         _prune_old_snapshots(snap_base, component, _SNAPSHOT_KEEP)
         return str(backup_dir)
@@ -2369,7 +2369,7 @@ async def _snapshot_component(component: str) -> Optional[str]:
         logger.warning("snapshot: error for %s: %s", component, exc)
         return None
     finally:
-        if not complete:
+        if not keep:
             _discard_snapshot(snap_base, backup_dir.name)
 
 

@@ -183,9 +183,12 @@ def _prune_old_snapshots(snap_base: Path, component: str, max_keep: int) -> None
 
 def _discard_snapshot(snap_base: Path, name: str) -> None:
     """Remove the unfinished snapshot *name*, so that pruning never keeps it over a complete one (#23741)."""
-    for entry in snap_base.iterdir():
-        if entry.name == name:
-            shutil.rmtree(entry, ignore_errors=True)
+    try:
+        for entry in snap_base.iterdir():
+            if entry.name == name:
+                shutil.rmtree(entry, ignore_errors=True)
+    except OSError as exc:
+        logger.warning("snapshot: unfinished %s could not be removed: %s", name, exc)
 
 
 async def _restore_component_snapshot(component: str, snapshot: str, steps: List[str]) -> bool:

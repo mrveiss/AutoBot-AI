@@ -14,10 +14,13 @@ from unittest.mock import patch
 
 import pytest
 
-from api.code_sync import _pg_dump_before_migration, _recreate_venv, _snapshot_component
+from ._code_sync_import import import_code_sync, patch_real_deployed_root
 
-from ._code_sync_import import patch_real_deployed_root
-from .test_code_sync_deploy_bugs import _run
+import_code_sync()  # installs the models.schemas stand-ins, so it comes before anything from api.code_sync
+
+from api.code_sync import _pg_dump_before_migration, _recreate_venv, _snapshot_component  # noqa: E402
+
+from .test_code_sync_deploy_bugs import _run  # noqa: E402
 
 
 class _Child:
@@ -87,3 +90,11 @@ def test_only_a_complete_venv_is_kept(tmp_path, returncode, kept):
     with _spawns(returncode, lambda argv: Path(argv[-1]) / "bin" / "python"):
         _run(_recreate_venv("autobot-backend", "python3", str(venv / "bin" / "pip"), []))
     assert venv.exists() is kept
+
+
+def test_a_venv_directory_that_was_already_there_is_not_removed(tmp_path):
+    installed = tmp_path / "venv" / "lib" / "package"
+    installed.mkdir(parents=True)
+    with _spawns(1, lambda argv: Path(argv[-1]) / "bin" / "python"):
+        _run(_recreate_venv("autobot-backend", "python3", str(tmp_path / "venv" / "bin" / "pip"), []))
+    assert installed.is_dir()
