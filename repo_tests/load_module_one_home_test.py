@@ -40,7 +40,7 @@ def _live_paths(root) -> list[str]:
 REACH = declare(
     "load-module-one-home-22192",
     discover=_live_paths,
-    # No floor= since it landed: the base computes it (#19676); the landing pin went red at population 10019 (#22110)
+    floor=9869,  # mid-window: population 10019 (#22110); pinned until the base computes >= it, no floor drops (#23582)
     growth=300,
     what="tracked Python files swept for an undocumented _load_module copy (#22192)",
 )
