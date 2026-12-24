@@ -50,6 +50,20 @@ def test_a_zero_frame_rate_returns_zero_rather_than_raising() -> None:
         assert wav_duration_seconds(wav) == 0.0
 
 
+def test_a_header_cannot_claim_more_frames_than_the_file_holds() -> None:
+    payload = bytearray(_wav(frames=16000, rate=16000))
+    payload[40:44] = (0xFFFFFFFE).to_bytes(4, "little")
+    with wave.open(io.BytesIO(bytes(payload)), "rb") as wav:
+        assert wav_duration_seconds(wav) > 100_000
+        assert wav_duration_seconds(wav, file_bytes=len(payload)) == pytest.approx(1.0, abs=0.01)
+
+
+def test_the_file_size_leaves_an_honest_header_alone() -> None:
+    payload = _wav(frames=8000, rate=16000)
+    with wave.open(io.BytesIO(payload), "rb") as wav:
+        assert wav_duration_seconds(wav, file_bytes=len(payload)) == 0.5
+
+
 def _pcm16(samples: list[int], *, width: int = 2) -> bytes:
     data = array.array("h", samples)
     if sys.byteorder == "big":

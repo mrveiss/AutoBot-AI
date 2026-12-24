@@ -148,16 +148,6 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_TRANSCRIBER_WORD_TIMES",
-        type=bool,
-        default=True,
-        description=("Ask the local engine for word times on recorded files (#23662)."),
-        component="voice",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_TRANSCRIBER_SHORT_TURN_SECONDS",
         type=float,
         default=2.0,
@@ -193,32 +183,6 @@ register_env_var(
         ),
         component="voice",
         range=(1, 5),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_TRANSCRIBER_RECORDED_MODEL",
-        type=str,
-        default="",
-        description=(
-            "Speech model for recorded files, one of ssot_hf_models.RECORDED_SPEECH_MODELS; empty: the "
-            "live-speech model. Live speech is not affected (#23664)."
-        ),
-        component="voice",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_TRANSCRIBER_RECORDED_MODEL_MIN_FREE_MB",
-        type=int,
-        default=0,
-        description=(
-            "Free memory required before loading the recorded-file model; 0: the model's own estimate " "(#23664)."
-        ),
-        component="voice",
-        range=(0, 1000000),
     )
 )
 
@@ -312,6 +276,43 @@ register_env_var(
         range=(2000, 1_000_000),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_WORD_TIMES",
+        type=bool,
+        default=True,
+        description=("Ask the local engine for word times on recorded files (#23662)."),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_RECORDED_MODEL",
+        type=str,
+        default="",
+        description=(
+            "Speech model for recorded files, one of ssot_hf_models.RECORDED_SPEECH_MODELS; empty: the "
+            "live-speech model. Live speech is not affected (#23664)."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_RECORDED_MODEL_MIN_FREE_MB",
+        type=int,
+        default=0,
+        description=(
+            "Free memory required before loading the recorded-file model; 0: the model's own estimate " "(#23664)."
+        ),
+        component="voice",
+        range=(0, 1000000),
+    )
+)
+
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_WORD_SEGMENT_MAX_GAP_SECONDS",
@@ -322,6 +323,7 @@ register_env_var(
         range=(0.1, 60.0),
     )
 )
+
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_WORD_SEGMENT_MAX_SECONDS",
@@ -332,6 +334,7 @@ register_env_var(
         range=(1.0, 600.0),
     )
 )
+
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_WHISPER_BUDGET_BASE_SECONDS",
@@ -359,8 +362,36 @@ register_env_var(
         name="AUTOBOT_WHISPER_BUDGET_UNKNOWN_SECONDS",
         type=float,
         default=14400.0,
-        description=("The inference budget for a file whose length is not read before decoding (#23121)."),
+        description=("The inference budget when neither length nor file size can be read (#23121)."),
         component="voice",
         range=(0.01, 86400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_BUDGET_MAX_SECONDS",
+        type=float,
+        default=172800.0,
+        description=(
+            "The longest budget any one inference gets, whatever length its file claims; raise it for very long "
+            "recordings on a slow computer (#23121)."
+        ),
+        component="voice",
+        range=(0.01, 2592000.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_CONTAINER_MIN_BITS_PER_SECOND",
+        type=float,
+        default=16000.0,
+        description=(
+            "Lowest bit rate a compressed file is assumed to have: its size over this is the audio length its "
+            "inference budget is taken from (#23121)."
+        ),
+        component="voice",
+        range=(500.0, 10000000.0),
     )
 )

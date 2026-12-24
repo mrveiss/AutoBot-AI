@@ -5,7 +5,10 @@
 """An inference is hung only past its own budget, which grows with the audio; a busy engine is waited for (#23121)."""
 
 import asyncio
+import io
 import threading
+import time
+import wave
 from unittest.mock import AsyncMock
 
 import pytest
@@ -48,6 +51,48 @@ def test_the_budget_grows_with_the_audio_and_unknown_lengths_get_their_own(monke
 
     assert pipeline.inference_budget_seconds(60.0) == 280.0
     assert pipeline.inference_budget_seconds(None) == 999.0
+
+
+def test_no_budget_is_longer_than_the_maximum(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_WHISPER_BUDGET_MAX_SECONDS", "500")
+    assert pipeline.inference_budget_seconds(1e9) == 500.0
+    assert pipeline.inference_budget_seconds(None) == 500.0
+
+
+def _wav(rate: int, claimed_bytes: int | None = None) -> bytes:
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(bytes(32000))
+    payload = bytearray(buffer.getvalue())
+    if claimed_bytes is not None:
+        payload[40:44] = claimed_bytes.to_bytes(4, "little")
+    return bytes(payload)
+
+
+@pytest.mark.parametrize(
+    ("audio", "mime", "at_most"),
+    [
+        (bytes(20000), "audio/webm", 111.0),  # 10 s at the lowest bit rate
+        (_wav(16000, 0xFFFFFFFE), "audio/wav", 102.0),  # 1 s, whatever the header claims
+        (_wav(1), "audio/wav", 5000.0),  # a false sample rate meets the maximum
+    ],
+)
+def test_the_budget_of_an_upload_follows_its_size_not_the_unknown_length(engine, monkeypatch, audio, mime, at_most):
+    monkeypatch.setenv("AUTOBOT_WHISPER_BUDGET_BASE_SECONDS", "100")
+    monkeypatch.setenv("AUTOBOT_WHISPER_BUDGET_PER_AUDIO_SECOND", "1")
+    monkeypatch.setenv("AUTOBOT_WHISPER_BUDGET_MAX_SECONDS", "5000")
+    monkeypatch.setenv("AUTOBOT_WHISPER_CONTAINER_MIN_BITS_PER_SECOND", "16000")
+    budgets = []
+
+    def model(*_args, **_kwargs):
+        budgets.append(engine._holder_deadline - time.monotonic())
+        return {"text": "ok"}
+
+    assert engine.transcribe_bytes(model, audio, mime=mime).text == "ok"
+    assert 90.0 < budgets[0] <= at_most
 
 
 @pytest.mark.asyncio
