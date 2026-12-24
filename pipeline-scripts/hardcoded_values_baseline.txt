@@ -606,7 +606,6 @@
 1|other|autobot-frontend/src/utils/urlUtils.ts|https://duckduckgo.com/?q=${encodeURIComponent(input
 2|other|autobot-frontend/src/views/SharedChatView.vue|'user'
 1|other|autobot-frontend/src/views/llc/ProjectBrowserView.vue|https://github.com/${p.code_source.repo}
-3|ssot|autobot-frontend/start-frontend-dev.sh|:5173
 3|ssot|autobot-frontend/tests/e2e/config.ts|:5173
 4|ssot|autobot-frontend/tests/e2e/config.ts|:8001
 4|ssot|autobot-frontend/tests/setup.ts|:8001

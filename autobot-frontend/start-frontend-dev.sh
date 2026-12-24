@@ -54,7 +54,7 @@ fi
 echo -e "${BLUE}📋 Configuration:${NC}"
 echo -e "   Backend Host: ${VITE_BACKEND_HOST:-$DEFAULT_BACKEND_HOST}"
 echo -e "   Backend Port: ${VITE_BACKEND_PORT:-$DEFAULT_BACKEND_PORT}"
-echo -e "   Frontend Port: 5173"
+echo -e "   Frontend Port: ${AUTOBOT_FRONTEND_PORT}"
 echo -e "   Environment: ${VITE_ENV:-development}"
 
 # Check if backend is accessible
@@ -69,21 +69,21 @@ else
     echo -e "${YELLOW}   Frontend will still start but API calls may fail${NC}"
 fi
 
-# Kill any existing processes on port 5173
-if lsof -ti:5173 > /dev/null 2>&1; then
-    echo -e "${YELLOW}🔄 Stopping existing processes on port 5173...${NC}"
-    kill -9 $(lsof -ti:5173) 2>/dev/null || true
+# Kill any existing processes on port ${AUTOBOT_FRONTEND_PORT}
+if lsof -ti:${AUTOBOT_FRONTEND_PORT} > /dev/null 2>&1; then
+    echo -e "${YELLOW}🔄 Stopping existing processes on port ${AUTOBOT_FRONTEND_PORT}...${NC}"
+    kill -9 $(lsof -ti:${AUTOBOT_FRONTEND_PORT}) 2>/dev/null || true
 fi
 
 echo -e "${GREEN}🚀 Starting Vue.js development server...${NC}"
 echo -e "${GREEN}   Available at:${NC}"
-echo -e "${GREEN}   - http://localhost:5173/${NC}"
-echo -e "${GREEN}   - http://${AUTOBOT_BACKEND_HOST}:5173/${NC}"
+echo -e "${GREEN}   - http://localhost:${AUTOBOT_FRONTEND_PORT}/${NC}"
+echo -e "${GREEN}   - http://${DEFAULT_BACKEND_HOST}:${AUTOBOT_FRONTEND_PORT}/${NC}"
 echo ""
 echo -e "${BLUE}The desktop interface will be available at:${NC}"
-echo -e "${BLUE}   http://${AUTOBOT_BACKEND_HOST}:5173/desktop${NC}"
+echo -e "${BLUE}   http://${DEFAULT_BACKEND_HOST}:${AUTOBOT_FRONTEND_PORT}/desktop${NC}"
 echo ""
 echo -e "${YELLOW}Press Ctrl+C to stop the server${NC}"
 
 # Start the development server
-npm run dev -- --host 0.0.0.0 --port 5173
+npm run dev -- --host 0.0.0.0 --port ${AUTOBOT_FRONTEND_PORT}

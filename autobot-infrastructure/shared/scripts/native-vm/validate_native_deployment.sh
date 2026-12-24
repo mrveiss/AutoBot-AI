@@ -94,10 +94,7 @@ echo ""
 # Load native configuration
 if [ -f ".env.base" ] && [ -f ".env.native-vm" ]; then
     echo -e "${YELLOW}📁 Loading native VM configuration...${NC}"
-    set -a
-    source ".env.base"       # shared keys (#18555)
-    source ".env.native-vm"  # this environment's overlay
-    set +a
+    ssot_load_env_files ".env.base" ".env.native-vm"  # shared keys, then this environment's overlay (#18555)
     echo -e "${GREEN}✅ Configuration loaded${NC}"
 else
     echo -e "${RED}❌ Native VM configuration not found (.env.base + .env.native-vm)${NC}"

@@ -39,8 +39,7 @@ cd ${PROJECT_ROOT}
 # Load environment variables for distributed mode
 echo -e "${CYAN}📋 Loading distributed environment configuration...${NC}"
 if [ -f ".env" ]; then
-    export $(grep -v '^#' .env | xargs)
-    echo "✅ Environment loaded from .env"
+    echo "✅ Environment loaded from .env"  # by ssot-config.sh above; a second load would blank its hosts
 else
     echo -e "${YELLOW}⚠️  .env file not found, using defaults${NC}"
 fi

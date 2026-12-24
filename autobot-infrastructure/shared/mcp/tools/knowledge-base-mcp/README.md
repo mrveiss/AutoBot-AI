@@ -42,8 +42,8 @@ Add to your Claude configuration (`~/.claude.json` or project `.claude/settings.
 ### As Standalone Server
 
 ```bash
-# Set environment variables
-export AUTOBOT_BACKEND_HOST=<backend-host>
+# Set environment variables; put your backend's address in place of the placeholder
+export AUTOBOT_BACKEND_HOST="<backend-host>"
 export AUTOBOT_BACKEND_PORT=8001
 
 # Run the server

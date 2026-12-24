@@ -527,6 +527,21 @@ for _fam_var in AUTOBOT_SSH_KEY AUTOBOT_SSH_USER AUTOBOT_SLM_NODE_ID \
     fi
 done
 
+# --- #19316: an env file loaded after the library may leave a host blank, or set it -------
+_envdir="$(mktemp -d)"
+printf 'AUTOBOT_REDIS_HOST=\nAUTOBOT_FRONTEND_HOST=\nAUTOBOT_BACKEND_PORT=9999\n' > "$_envdir/base"
+printf 'AUTOBOT_FRONTEND_HOST=frontend.example\n' > "$_envdir/overlay"
+_loaded() {
+    env -i PATH="$PATH" HOME="$_envdir" "$@" bash -c "set -euo pipefail; source '$LIB'
+        ssot_load_env_files '$_envdir/base' '$_envdir/overlay'
+        echo \"\$AUTOBOT_REDIS_HOST \$AUTOBOT_FRONTEND_HOST \$AUTOBOT_BACKEND_PORT\""
+}
+check "19316: a blank host keeps the default, a set one wins" "$(_loaded PROJECT_ROOT="$_envdir")" \
+    "127.0.0.1 frontend.example 9999"
+check "19316: a blank host keeps the configured address" \
+    "$(_loaded PROJECT_ROOT="$_envdir" AUTOBOT_REDIS_HOST=redis.example)" "redis.example frontend.example 9999"
+rm -r "$_envdir"
+
 # --- #19232: Redis DB numbers come from redis-databases.yaml, overrides vetted like Python --
 _db() { env -i PATH="$PATH" "$@" bash -c "source '$LIB'; autobot_redis_db \"\$_DB_NAME\"" 2>&1; }
 out=$(_db _DB_NAME=celery_broker)
