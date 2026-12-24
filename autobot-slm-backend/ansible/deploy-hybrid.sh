@@ -128,7 +128,7 @@ AUTOBOT_FRONTEND_PORT=5173
 AUTOBOT_FRONTEND_SERVED_BY=vite
 
 # Deployment mode
-AUTOBOT_DEPLOYMENT_MODE=hybrid
+AUTOBOT_DEPLOYMENT_MODE=distributed
 
 # Redis database numbers: redis-databases.yaml (#19232). Set AUTOBOT_REDIS_DB_<NAME> only
 # where this deployment differs; a copy of the whole table here is a second source.

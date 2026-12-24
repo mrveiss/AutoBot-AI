@@ -722,9 +722,6 @@
 1|ssot|autobot-infrastructure/shared/scripts/debug/debug_frontend_browser.py|:5173
 3|other|autobot-infrastructure/shared/scripts/debug/debug_frontend_browser_headless.py|http://10.0.0.2:5173
 2|ssot|autobot-infrastructure/shared/scripts/debug/debug_frontend_browser_headless.py|:5173
-1|ssot|autobot-infrastructure/shared/scripts/deployment/deploy_hybrid.sh|:5173
-1|ssot|autobot-infrastructure/shared/scripts/deployment/deploy_hybrid.sh|:8001
-3|ssot|autobot-infrastructure/shared/scripts/deployment/deploy_hybrid.sh|:8080
 1|ssot|autobot-infrastructure/shared/scripts/deployment/start_all_containers.sh|:6379
 2|ssot|autobot-infrastructure/shared/scripts/deployment/start_all_containers.sh|:8080
 2|ssot|autobot-infrastructure/shared/scripts/deployment/start_all_containers.sh|:8081

@@ -196,7 +196,7 @@ configure_backend() {
     log "INFO" "Configuring environment for native VM deployment..."
     cat > ../.env.native << EOF
 # Native VM Deployment Configuration
-AUTOBOT_DEPLOYMENT_MODE=native
+AUTOBOT_DEPLOYMENT_MODE=distributed
 AUTOBOT_BACKEND_HOST=${AUTOBOT_BACKEND_HOST:-localhost}
 AUTOBOT_REDIS_HOST=${AUTOBOT_REDIS_HOST:-localhost}
 AUTOBOT_AI_STACK_HOST=${AUTOBOT_AI_STACK_HOST:-localhost}
