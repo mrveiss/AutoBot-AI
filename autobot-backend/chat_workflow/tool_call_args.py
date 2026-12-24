@@ -282,7 +282,23 @@ def _strip_tags(segment: str) -> str:
     return TOOL_CALL_COMPLETE_RE.sub(_REMOVED_MARK, call_opening_re(segment).sub(_REMOVED_MARK, segment))
 
 
-_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+_THINK_TAG_RE = re.compile(r"<(/?)think>", re.IGNORECASE)
+
+
+def _drop_think_blocks(text: str) -> str:
+    """*text* without each ``<think>...</think>`` block, in one pass over its tags.
+
+    A block runs from an opener to the first closer after it; an opener never closed stays in the text.
+    """
+    out, pos, start = [], 0, None
+    for tag in _THINK_TAG_RE.finditer(text):
+        if not tag.group(1):
+            start = tag.start() if start is None else start
+        elif start is not None:
+            out.append(text[pos:start])
+            pos, start = tag.end(), None
+    out.append(text[pos:])
+    return "".join(out)
 
 
 def mark_tool_calls(text: str, mark: str) -> str:
@@ -314,7 +330,7 @@ def _drop_call_only_fences(text: str, mark: str) -> str:
 
 def visible_answer(text: str) -> str:
     """The part of a no-tool-call reply a user can read: no markup, no reasoning block, no call (#23296)."""
-    unthought = _THINK_BLOCK_RE.sub("", mark_tool_calls(text, TOOL_CALL_MARK))
+    unthought = _drop_think_blocks(mark_tool_calls(text, TOOL_CALL_MARK))
     marked = marks_off_fence_lines(unthought, TOOL_CALL_MARK)  # a removed block can leave a mark beside a fence
     # Closed reasoning goes first, so a tag it only mentions cannot cut off the answer written after it.
     prose = split_reasoning_blocks(marked)[1]

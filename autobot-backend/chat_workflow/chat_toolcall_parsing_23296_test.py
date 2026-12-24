@@ -519,6 +519,35 @@ def test_prose_after_a_fence_run_on_a_call_line_is_kept(call):  # #23174
 
 
 @pytest.mark.parametrize(
+    "shape",
+    [
+        "``` All tests passed. {call}",
+        "``` All tests passed. {call}\n```",
+        "``` All tests passed.\n{call}",
+        "``` All tests passed.\n{call}\n```",
+        "{call}``` All tests passed. {call}",
+    ],
+    ids=["same-line-unclosed", "same-line-closed", "next-line-unclosed", "next-line-closed", "calls-both-sides"],
+)
+@pytest.mark.parametrize("call", [CALL, UNDECODABLE_CALL], ids=["parsed", "failed"])
+def test_prose_on_the_opener_of_a_call_only_fence_is_kept(shape, call):  # #23174
+    reply = shape.format(call=call)
+    assert reply_prose_text(reply) == "All tests passed."
+    assert visible_answer(reply) == "All tests passed."
+
+
+def test_text_after_a_call_only_fence_with_opener_prose_stays_outside_code():  # #23174
+    reply = f"``` All tests passed.\n{CALL}\n```\nBye."
+    assert reply_prose_text(reply) == "All tests passed.\n\nBye."
+
+
+def test_thousands_of_unclosed_think_openers_stay_in_the_answer():  # #23296
+    openers = "<think>" * 20000
+    assert visible_answer(f"{openers}Done.") == f"{openers}Done."
+    assert visible_answer(f"{openers}hidden</think> Done.") == "Done."
+
+
+@pytest.mark.parametrize(
     "text",
     [
         f"```\n{UNMATCHED_CALL}",

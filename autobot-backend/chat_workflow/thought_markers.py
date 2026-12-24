@@ -245,6 +245,7 @@ def replace_fenced_blocks(text: str, replacement: Callable[[str], Optional[str]]
     Fences are paired line by line by ``scan_code_regions``' rules, so one block's closer is never read as the next
     block's opener. A fence the text never closes is a block too, running to the end. *replacement* gets the body.
     An unclosed fence with a blank body and prose on its opener line is kept as written: the prose is not an empty box.
+    A block that is swapped keeps the prose on its opener line, as plain text ahead of the answer (``_swapped_block``).
     """
     out: List[str] = []
     block: List[str] = []
@@ -266,10 +267,17 @@ def replace_fenced_blocks(text: str, replacement: Callable[[str], Optional[str]]
 
 
 def _swapped_block(block: List[str], body: List[str], replacement: Callable[[str], Optional[str]]) -> str:
-    """The lines of *block* as written, or what *replacement* gives for its *body*, ending as the block ended."""
+    """The lines of *block* as written, or what *replacement* gives for its *body*, ending as the block ended.
+
+    Prose on the opener line is never part of the box: it stays, without the fence run, which left unclosed would
+    turn the text after it into code (#23174).
+    """
     new = replacement("".join(body))
     if new is None:
         return "".join(block)
+    if not _is_bare_opener(block[0]):
+        prose = _FENCE_OPEN_RE.match(block[0]).group(2).strip()
+        new = f"{prose}\n{new}" if new else prose
     return new + ("\n" if block[-1].endswith("\n") else "")
 
 
