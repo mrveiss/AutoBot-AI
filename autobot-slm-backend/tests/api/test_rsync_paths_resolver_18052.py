@@ -46,7 +46,6 @@ def test_restore_component_snapshot_returns_false_on_timeout(tmp_path) -> None:
         # this fails instead of passing vacuously.
         patch("api._rsync_paths.get_release_component_dir", return_value=str(deployed)),
         patch("asyncio.create_subprocess_exec", side_effect=_fake_exec),
-        patch("asyncio.wait_for", side_effect=__import__("asyncio").TimeoutError),
     ):
         steps: list[str] = []
         result = _run(_restore_component_snapshot("autobot-backend", str(tmp_path / "snap"), steps))

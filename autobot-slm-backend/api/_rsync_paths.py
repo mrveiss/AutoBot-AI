@@ -74,6 +74,7 @@ async def communicate_or_leave_running(proc: asyncio.subprocess.Process, what: s
 
     For an rsync that writes a live component tree: killed halfway it leaves files of two versions, left
     running it completes. Its output is still read after the timeout, because a full pipe would stall it.
+    A restart of this service ends it early, and nothing yet refuses a second copy meanwhile: #23746.
     """
     late = False
 
