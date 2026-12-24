@@ -181,14 +181,25 @@ def _prune_old_snapshots(snap_base: Path, component: str, max_keep: int) -> None
             logger.warning("snapshot prune: failed to remove %s: %s", old, exc)
 
 
+def _discard_partial(path: Path) -> None:
+    """Remove the unfinished file or directory *path*; one that cannot be removed is logged, not raised (#23741)."""
+    try:
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("unfinished %s could not be removed: %s", path, exc)
+
+
 def _discard_snapshot(snap_base: Path, name: str) -> None:
     """Remove the unfinished snapshot *name*, so that pruning never keeps it over a complete one (#23741)."""
     try:
         for entry in snap_base.iterdir():
             if entry.name == name:
-                shutil.rmtree(entry, ignore_errors=True)
+                _discard_partial(entry)
     except OSError as exc:
-        logger.warning("snapshot: unfinished %s could not be removed: %s", name, exc)
+        logger.warning("snapshot: unfinished %s could not be looked up: %s", name, exc)
 
 
 async def _restore_component_snapshot(component: str, snapshot: str, steps: List[str]) -> bool:

@@ -34,6 +34,7 @@ from typing_extensions import Annotated
 
 from api._pricing_post_sync import _load_env_file, run_pricing_refresh_post_sync
 from api._rsync_paths import (  # noqa: F401 -- re-exported: callers and tests reach these via api.code_sync
+    _discard_partial,
     _discard_snapshot,
     _ensure_dist_writable,
     _parse_rsync_deletions,
@@ -1895,7 +1896,7 @@ async def _recreate_venv(component: str, python_bin: str, pip_bin: str, steps: L
     """Create a fresh venv using the target python interpreter (#11323)."""
     venv_dir = str(Path(pip_bin).parents[1])
     steps.append(f"venv: creating with {python_bin} at {venv_dir}")
-    keep = Path(venv_dir).exists()  # only a venv this call started is removed below
+    existed, done = Path(venv_dir).exists(), False
     try:
         proc = await asyncio.create_subprocess_exec(
             *(python_bin, "-m", "venv", venv_dir),
@@ -1904,7 +1905,7 @@ async def _recreate_venv(component: str, python_bin: str, pip_bin: str, steps: L
         )
         stdout, _ = await communicate_or_kill(proc, timeout=120.0)
         if proc.returncode == 0:
-            keep = True
+            done = True
             logger.info("drift resolve: recreated venv for %s with %s", component, python_bin)
             steps.append(f"venv: recreated ok ({python_bin})")
         else:
@@ -1915,8 +1916,8 @@ async def _recreate_venv(component: str, python_bin: str, pip_bin: str, steps: L
         logger.error("drift resolve: venv create error for %s: %s", component, exc)
         steps.append(f"venv: create error: {exc}")
     finally:
-        if not keep:  # half a venv passes the next run's version check; a missing one is created again (#23741)
-            shutil.rmtree(venv_dir, ignore_errors=True)
+        if not done:  # no bin/python: the next run creates the venv again; an older directory keeps its packages
+            _discard_partial(Path(pip_bin).with_name("python") if existed else Path(venv_dir))
 
 
 # Components whose deployed tree ships Alembic migrations, keyed to the
@@ -2076,11 +2077,10 @@ async def _pg_dump_before_migration(component: str, deployed_dir: str, steps: Li
         steps.append(f"pg_dump: cannot create backup dir {backup_dir}: {exc}")
         return None
 
-    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     dump_path = backup_dir / f"{component}_{ts}.dump"
-    # CodeQL py/path-injection (#16713): inlined here, in the same scope as the
-    # .exists()/.unlink() sinks below — a guard raised by a helper elsewhere is
-    # not recognised as a sanitiser for this value (#16229 review).
+    # CodeQL py/path-injection (#16713): inlined here, in the same scope as the .unlink() sink below —
+    # a guard raised by a helper elsewhere is not recognised as a sanitiser for this value (#16229 review).
     resolved_dump = os.path.realpath(str(dump_path))
     resolved_backup_dir = os.path.realpath(str(backup_dir))
     if not resolved_dump.startswith(resolved_backup_dir + os.sep):
@@ -2090,7 +2090,7 @@ async def _pg_dump_before_migration(component: str, deployed_dir: str, steps: Li
     cmd, env = _build_pg_dump_command(parsed, dump_path, env_vars)
 
     steps.append(f"pg_dump: backing up {component} DB to {dump_path}")
-    keep = dump_path.exists()
+    keep = False
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env
@@ -2116,7 +2116,10 @@ async def _pg_dump_before_migration(component: str, deployed_dir: str, steps: Li
         return None
     finally:
         if not keep:  # a truncated dump must not pass for a backup, or push out a good one (#23741)
-            dump_path.unlink(missing_ok=True)
+            try:
+                dump_path.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("pg_dump: unfinished %s could not be removed: %s", dump_path, exc)
 
 
 async def _run_alembic_migrations(component: str, deployed_dir: str, steps: List[str]) -> bool:
@@ -2331,10 +2334,7 @@ async def _snapshot_component(component: str) -> Optional[str]:
     Deployed dirs are rsync copies — not git repos — so `git rev-parse HEAD`
     always fails, leaving snapshot=None and rollback restarting onto the
     post-sync tree unrevertable (#15323). Instead: rsync the deployed dir to
-    a snapshot under _SNAPSHOT_BASE_DIR, prune old snapshots, and return the
-    backup path.
-
-    Returns the backup dir path string on success, None on failure.
+    a snapshot under _SNAPSHOT_BASE_DIR, prune old snapshots, and return its path (None on failure).
     """
     deployed_dir = get_live_dir(component)
     snap_base = Path(_SNAPSHOT_BASE_DIR)
@@ -2344,9 +2344,9 @@ async def _snapshot_component(component: str) -> Optional[str]:
         logger.warning("snapshot: cannot create %s: %s", snap_base, exc)
         return None
 
-    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     backup_dir = snap_base / f"{component}_{ts}"
-    keep = backup_dir.exists()
+    keep = False
     try:
         proc = await asyncio.create_subprocess_exec(
             *("rsync", *RSYNC_ARCHIVE_ARGS, "--delete", f"{deployed_dir}/", f"{backup_dir}/"),

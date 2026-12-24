@@ -92,9 +92,22 @@ def test_only_a_complete_venv_is_kept(tmp_path, returncode, kept):
     assert venv.exists() is kept
 
 
-def test_a_venv_directory_that_was_already_there_is_not_removed(tmp_path):
+@pytest.mark.parametrize("returncode", [None, 1])
+def test_a_venv_directory_that_was_already_there_keeps_its_packages_but_not_the_half_built_python(tmp_path, returncode):
     installed = tmp_path / "venv" / "lib" / "package"
     installed.mkdir(parents=True)
-    with _spawns(1, lambda argv: Path(argv[-1]) / "bin" / "python"):
+    with _spawns(returncode, lambda argv: Path(argv[-1]) / "bin" / "python"):
         _run(_recreate_venv("autobot-backend", "python3", str(tmp_path / "venv" / "bin" / "pip"), []))
     assert installed.is_dir()
+    assert not (tmp_path / "venv" / "bin" / "python").exists(), "the next run would call this venv complete"
+
+
+def test_a_dump_that_cannot_be_removed_does_not_replace_the_failed_step(tmp_path, monkeypatch):
+    patch_real_deployed_root(monkeypatch, tmp_path)
+    (tmp_path / ".env").write_text("AUTOBOT_DATABASE_URL=postgresql://user@localhost:5432/mydb\n", encoding="utf-8")
+    with (
+        patch("api.code_sync._DB_BACKUP_DIR", str(tmp_path / "backups")),
+        _spawns(1, lambda _argv: tmp_path / "partial"),
+        patch.object(Path, "unlink", side_effect=PermissionError("read-only")),
+    ):
+        assert _run(_pg_dump_before_migration("autobot-backend", str(tmp_path), [])) is None

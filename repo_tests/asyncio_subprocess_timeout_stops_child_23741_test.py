@@ -11,13 +11,16 @@ and ``wait_or_kill`` are the bounded waits that stop it.
 
 **What this detects:** in non-test source, every ``<anything>.communicate(...)`` or ``<anything>.wait(...)`` inside
 the first argument of a ``wait_for(...)`` or the body of an ``async with ... timeout(...)`` / ``timeout_at(...)``,
-unless a ``finally``, or an ``except`` that catches the timeout, of an enclosing ``try`` in the same function reaches one of ``_STOPPERS``,
-directly or through functions of the same file. The receiver's type is not known, so an ``Event.wait()`` is a hit
-too and is allow-listed with its reason; the count per entry is exact.
+unless a ``finally``, or the first ``except`` that catches the timeout, of an enclosing ``try`` in the same function
+reaches one of ``_STOPPERS``, directly or through functions of the same file. Inside a ``timeout(...)`` block the wait
+ends with ``CancelledError``, so a ``try`` in the block counts only by its ``finally`` or a handler for that.
+The receiver's type is not known, so an ``Event.wait()`` is a hit too and is allow-listed with its reason; the count per entry is exact.
 
 **What it does not detect:** a wait inside a function that is itself passed to ``wait_for``
 (``wait_for(self._collect(proc), ...)``), a coroutine stored in a variable first, ``asyncio.wait({...}, timeout=...)``,
-a timeout on reading a child's stream, and a handler that names a stopper but does not reach it at run time.
+a timeout on reading a child's stream, and a handler that names a stopper but does not reach it at run time. A helper
+is matched by its bare name, so another object's method with the name of a function here counts as that function. An
+``except`` that names a constant (``except _TIMEOUT_ERRORS:``) is not read as catching a timeout, so it is reported.
 
 The population is derived twice, from the syntax tree and from the token text, and compared (RATCHET_BASELINES.md).
 """
@@ -45,6 +48,7 @@ _DEADLINES = frozenset({"timeout", "timeout_at"})
 _STOPPERS = frozenset({"kill_and_reap", "kill_reap_and_drain", "communicate_or_kill", "wait_or_kill"})
 _TEXT_WAIT = re.compile(r"\bwait_for \( (?:[\w. ]+ \( )?[\w.\[\] ]+ \. (?:communicate|wait) \(")
 _CATCHES_TIMEOUT = frozenset({"TimeoutError", "Exception", "BaseException"})
+_CATCHES_CANCEL = frozenset({"CancelledError", "BaseException"})
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _SKIP_TOKENS = {tokenize.COMMENT, tokenize.STRING, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT}
 
@@ -191,14 +195,14 @@ def _ancestry(node: ast.AST, parents: dict) -> list[tuple[ast.AST, ast.AST]]:
     return steps
 
 
-def _on_timeout(node: ast.Try) -> list:
-    """The parts of *node* that run when its body times out: a handler that catches it, and ``finally``."""
+def _on_timeout(node: ast.Try, caught_as: frozenset[str]) -> list:
+    """The parts of *node* that run when its body times out: the first handler that catches it, and ``finally``."""
 
     def catches(handler: ast.ExceptHandler) -> bool:
         kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
-        return any(k is None or getattr(k, "attr", getattr(k, "id", "")) in _CATCHES_TIMEOUT for k in kinds)
+        return any(k is None or getattr(k, "attr", getattr(k, "id", "")) in caught_as for k in kinds)
 
-    return [h for h in node.handlers if catches(h)] + node.finalbody
+    return [h for h in node.handlers if catches(h)][:1] + node.finalbody
 
 
 def _in_wait_for(child: ast.AST, parent: ast.AST) -> bool:
@@ -216,11 +220,30 @@ def _has_deadline(child: ast.AST, parent: ast.AST) -> bool:
     return False
 
 
+def _guards(steps: list[tuple[ast.AST, ast.AST]]) -> list[list]:
+    """What each enclosing ``try`` runs on the timeout, which is a cancellation until the deadline's own block ends."""
+    guards, expired = [], False
+    for child, parent in steps:
+        expired = expired or _has_deadline(child, parent)
+        if isinstance(parent, ast.Try) and child in parent.body:
+            guards.append(_on_timeout(parent, _CATCHES_TIMEOUT if expired else _CATCHES_CANCEL))
+    return guards
+
+
+def _calls_by_function(tree: ast.AST) -> dict[str, set[str]]:
+    """{function: what it calls}; functions that share a name keep only the calls they all make."""
+    calls: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, _FUNCTIONS):
+            calls[node.name] = _called([node]) & calls.get(node.name, _called([node]))
+    return calls
+
+
 def timed_waits(source: str, bounds=_has_deadline) -> list[tuple[str, str, bool]]:
     """(enclosing function, stripped line, whether its timeout path stops the child) of each bounded wait."""
     tree, lines = parse_cache.parse(source), source.splitlines()
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
-    functions = {n.name: _called([n]) for n in ast.walk(tree) if isinstance(n, _FUNCTIONS)}
+    functions = _calls_by_function(tree)
     found = []
     for call in ast.walk(tree):
         if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr in _WAITS):
@@ -228,8 +251,7 @@ def timed_waits(source: str, bounds=_has_deadline) -> list[tuple[str, str, bool]
         steps = _ancestry(call, parents)
         if not any(bounds(child, parent) for child, parent in steps):
             continue
-        guards = [_on_timeout(p) for c, p in steps if isinstance(p, ast.Try) and c in p.body]
-        stopped = any(_reaches_a_stopper(_called(g), functions) for g in guards)
+        stopped = any(_reaches_a_stopper(_called(g), functions) for g in _guards(steps))
         owner = next((p.name for _, p in steps if isinstance(p, _FUNCTIONS)), "<module>")
         found.append((owner, lines[call.lineno - 1].strip(), stopped))
     return found
@@ -316,6 +338,20 @@ def test_other_deadline_forms_are_caught_and_an_unbounded_wait_is_not():
     assert timed_waits(after)[0][2] is False, "a stop outside the handler does not run when the timeout propagates"
     for fine in ("await p.wait()", "await communicate_or_kill(p, timeout=5)"):
         assert timed_waits(f"async def f(p):\n    {fine}\n") == []
+
+
+def test_only_a_handler_that_runs_on_the_timeout_counts():
+    stop = "await kill_and_reap(p)"
+    inside = "async def f(p):\n  async with timeout(5):\n    try:\n      await p.wait()\n    except {}:\n"
+    for kind, stopped in (("TimeoutError", False), ("Exception", False), ("asyncio.CancelledError", True)):
+        assert timed_waits(inside.format(kind) + f"      {stop}\n")[0][2] is stopped, kind
+    outside = "async def f(p):\n    try:\n        async with timeout(5):\n            await p.wait()\n"
+    assert timed_waits(outside + f"    except TimeoutError:\n        {stop}\n")[0][2] is True
+    waited = "async def f(p):\n    try:\n        await wait_for(p.wait(), 5)\n    except TimeoutError:\n        {}\n"
+    later = f"    except Exception:\n        {stop}\n"
+    assert timed_waits(waited.format("return None") + later)[0][2] is False, "the first handler takes the timeout"
+    twins = f"class A:\n  async def stop(self, p):\n    pass\nclass B:\n  async def stop(self, p):\n    {stop}\n"
+    assert timed_waits(waited.format("await self.stop(p)") + twins)[0][2] is False, "one of the two does not stop it"
 
 
 def test_the_text_derivation_ignores_prose_and_spans_lines():
