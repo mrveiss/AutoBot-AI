@@ -14,6 +14,10 @@ ARCHITECTURE:
 - Lazy Redis connection (only when first accessed)
 - Local cache with TTL (default 60s, AUTOBOT_CONFIG_REGISTRY_CACHE_TTL_SECONDS),
   including a negative cache for keys Redis holds nothing for (#18998)
+- Never waits for Redis on an event loop: ``get`` answers from memory there and a background
+  thread refreshes the key (#18998)
+- A clear reaches every process: ``invalidate_all_processes`` replaces a shared epoch that each
+  process compares every AUTOBOT_CONFIG_REGISTRY_EPOCH_CHECK_SECONDS (#22488)
 - Five-tier fallback: Cache -> Redis -> Environment -> Registry Defaults -> Caller Default
 
 USAGE:
@@ -35,10 +39,12 @@ import os
 import sys
 import threading
 import time
+import uuid
 from typing import Any, Dict
 
 from autobot_shared.env_utils import env_float, env_float_clamped
 from autobot_shared.redis_utils import decode_redis_value
+from config.background_refresher import BackgroundRefresher
 
 # stdlib logging avoids circular import: network_constants → config.registry → get_logger
 # → logging_manager → from config import config_manager (partially initialized) GH#7765
@@ -63,6 +69,16 @@ REDIS_ACQUIRE_TIMEOUT_SECONDS = env_float_clamped(
 # through another process becomes visible here within this many seconds.
 CACHE_TTL_SECONDS = env_float_clamped("AUTOBOT_CONFIG_REGISTRY_CACHE_TTL_SECONDS", 60.0, 0.0, 3600.0)
 
+# Issue #22488: how often a process that is serving cached values compares the shared epoch, so how
+# long another process may keep serving what a config cache clear dropped.
+EPOCH_CHECK_SECONDS = env_float_clamped("AUTOBOT_CONFIG_REGISTRY_EPOCH_CHECK_SECONDS", 5.0, 0.0, 3600.0)
+
+# Registry key of the epoch. An opaque random token, never a counter, for the reason given in
+# autobot_shared.membership_epoch.new_epoch_token. Missing until the first clear.
+EPOCH_KEY = "_registry.epoch"
+
+_CLIENT_MODULE = "autobot_shared.redis_client"
+
 
 # Returned by _fetch_from_redis when Redis could not answer (the GET raised), as opposed to
 # None, which means Redis answered and holds nothing. Only the latter may be remembered.
@@ -72,6 +88,15 @@ _FETCH_FAILED = object()
 def _now() -> float:
     """Wall clock for cache ageing; a seam so tests can advance time."""
     return time.time()
+
+
+def _on_event_loop() -> bool:
+    """True when the calling thread is running an event loop, which a sync Redis call would block."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
 
 
 class ConfigRegistry:
@@ -88,6 +113,9 @@ class ConfigRegistry:
     _cache: Dict[str, Any] = {}
     _cache_timestamps: Dict[str, float] = {}
     _lock = threading.RLock()
+    # Held while dialling Redis. Not ``_lock``: a background dial must not make a cache read on the
+    # event loop wait. Re-entrant, because a dial can read config through this registry (#12647).
+    _connect_lock = threading.RLock()
     _ttl_seconds = CACHE_TTL_SECONDS
     # Issue #18998: negative cache. key -> time Redis was last found to hold
     # nothing for it. Only the Redis miss is remembered; env and registry
@@ -98,14 +126,23 @@ class ConfigRegistry:
     # Issue #12674: monotonic deadline before which _get_redis() skips dialling
     # Redis because the previous connect attempt failed.
     _redis_retry_after: float = 0.0
+    # Issue #22488: the epoch the cached values belong to, and when it was last compared.
+    _seen_epoch: "str | None" = None
+    _epoch_checked_at: "float | None" = None
+    # Bumped whenever the cached values are dropped, so a read that began before is not cached after.
+    _generation: int = 0
+    # Issue #18998: reads keys off the event loop for ``get`` calls made on it.
+    _refresher = BackgroundRefresher(lambda key: ConfigRegistry._read_in_background(key), "config-registry-refresh")
 
     @classmethod
     def get(cls, key: str, default: Any = None) -> Any:
         """
         Get configuration value with fallback chain.
 
-        Blocking: a cache refresh does a sync Redis GET. Code running on the
-        event loop uses :meth:`aget` instead (#18998).
+        Off the event loop a refresh does a sync Redis GET. On the event loop it never waits
+        for Redis (#18998): it answers from memory, env or the defaults, and a background thread
+        reads the key, so a value only Redis holds is seen from the next read on. Code that needs
+        the Redis value on its first read there uses :meth:`aget`.
 
         Args:
             key: Config key in dot notation (e.g., "redis.host")
@@ -115,12 +152,18 @@ class ConfigRegistry:
             Configuration value from Redis, env, or default
         """
         try:
+            on_loop = _on_event_loop()
             hit, cached, redis_missed = cls._lookup_cache(key)
+            if (hit or redis_missed) and cls._epoch_check_due():
+                if on_loop:
+                    cls._refresher.request(EPOCH_KEY)
+                elif cls._compare_epoch(cls._fetch_epoch()):
+                    hit, cached, redis_missed = cls._lookup_cache(key)
             if hit:
                 return cached
             # Try Redis, unless it was recently found to hold nothing for key
             if not redis_missed:
-                value = cls._absorb_fetch(key, cls._fetch_from_redis(key), remember_miss=cls._remember_miss)
+                value = cls._expired_while_refreshing(key) if on_loop else cls._fetch_and_absorb(key)
                 if value is not None:
                     return value
             return cls._resolve_without_redis(key, default)
@@ -138,11 +181,15 @@ class ConfigRegistry:
         """
         try:
             hit, cached, redis_missed = cls._lookup_cache(key)
+            if (hit or redis_missed) and cls._epoch_check_due():
+                if cls._compare_epoch(await cls._afetch_from_redis(EPOCH_KEY)):
+                    hit, cached, redis_missed = cls._lookup_cache(key)
             if hit:
                 return cached
             if not redis_missed:
+                generation = cls._generation
                 fetched = await cls._afetch_from_redis(key)
-                value = cls._absorb_fetch(key, fetched, remember_miss=cls._store_miss)
+                value = cls._absorb_fetch(key, fetched, cls._store_miss, generation)
                 if value is not None:
                     return value
             return cls._resolve_without_redis(key, default)
@@ -159,14 +206,88 @@ class ConfigRegistry:
             return False, None, cls._is_miss_valid(key)
 
     @classmethod
-    def _absorb_fetch(cls, key: str, fetched: Any, remember_miss) -> Any:
+    def _epoch_check_due(cls) -> bool:
+        """True once per ``EPOCH_CHECK_SECONDS`` while cached values are served (#22488)."""
+        with cls._lock:
+            now = _now()
+            if cls._epoch_checked_at is None:
+                cls._epoch_checked_at = now
+                return False
+            if now - cls._epoch_checked_at < EPOCH_CHECK_SECONDS:
+                return False
+            cls._epoch_checked_at = now
+            return True
+
+    @classmethod
+    def _fetch_epoch(cls) -> "str | None | object":
+        """The shared epoch through the sync client; no client is a failure, not a missing epoch."""
+        fetched = cls._fetch_from_redis(EPOCH_KEY)
+        return _FETCH_FAILED if fetched is None and cls._redis_client is None else fetched
+
+    @classmethod
+    def _compare_epoch(cls, epoch: Any) -> bool:
+        """Drop the cached values and return True when *epoch* is not the one they belong to.
+
+        An epoch that could not be read changes nothing: the values stay until their TTL.
+        """
+        with cls._lock:
+            if epoch is _FETCH_FAILED or epoch == cls._seen_epoch:
+                return False
+            cls._drop_values()
+            cls._seen_epoch = epoch
+            return True
+
+    @classmethod
+    def _expired_while_refreshing(cls, key: str) -> Any:
+        """Queue a background read of *key*; its expired value meanwhile, None when there is none.
+
+        With no client yet and none to be had (the failed-connect backoff, or the client module still
+        importing, which another thread must not wait on), nothing is queued and nothing expired is
+        served: the answer is the same env or default that ``get`` gives off the event loop.
+        """
+        if time.monotonic() < cls._redis_retry_after:
+            return None
+        if cls._redis_client is None and not hasattr(sys.modules.get(_CLIENT_MODULE), "get_redis_client"):
+            return None
+        with cls._lock:
+            expired = cls._cache.get(key)
+        cls._refresher.request(key)
+        return expired
+
+    @classmethod
+    def _read_in_background(cls, key: str) -> None:
+        """What the background thread does with one requested key."""
+        if key == EPOCH_KEY:
+            cls._compare_epoch(cls._fetch_epoch())
+        elif cls._fetch_and_absorb(key) is None:
+            cls._drop_expired(key)
+
+    @classmethod
+    def _drop_expired(cls, key: str) -> None:
+        """Forget an expired value Redis did not confirm, so it is not served again."""
+        with cls._lock:
+            if not cls._is_cache_valid(key):
+                cls._cache.pop(key, None)
+                cls._cache_timestamps.pop(key, None)
+
+    @classmethod
+    def _fetch_and_absorb(cls, key: str) -> Any:
+        """Read *key* through the sync client and cache the answer; None when there is none to use."""
+        generation = cls._generation
+        return cls._absorb_fetch(key, cls._fetch_from_redis(key), cls._remember_miss, generation)
+
+    @classmethod
+    def _absorb_fetch(cls, key: str, fetched: Any, remember_miss, generation: int) -> Any:
         """Cache a Redis answer; return the value, or None when there is none to use.
 
         ``_FETCH_FAILED`` (Redis could not answer) is never remembered; ``None``
-        (Redis answered, holds nothing) is, through *remember_miss*.
+        (Redis answered, holds nothing) is, through *remember_miss*. An answer to a read
+        that began before the cache was last dropped (*generation*) is used, not cached.
         """
         if fetched is _FETCH_FAILED:
             return None
+        if generation != cls._generation:
+            return fetched
         if fetched is None:
             remember_miss(key)
             return None
@@ -307,7 +428,7 @@ class ConfigRegistry:
         if cls._redis_client is not None:
             return cls._redis_client
 
-        with cls._lock:
+        with cls._connect_lock:
             if cls._redis_client is not None:
                 return cls._redis_client
             if time.monotonic() < cls._redis_retry_after:
@@ -315,7 +436,7 @@ class ConfigRegistry:
 
             # #20008: reached while redis_client is itself importing (its loggers load this package), so
             # importing it here would fail partway. Same outcome as below, without the loop.
-            loading = sys.modules.get("autobot_shared.redis_client")
+            loading = sys.modules.get(_CLIENT_MODULE)
             if loading is not None and not hasattr(loading, "get_redis_client"):
                 return None
 
@@ -346,15 +467,50 @@ class ConfigRegistry:
 
     @classmethod
     def clear_cache(cls) -> None:
-        """Clear all cached values. Useful for testing."""
+        """Clear this process's cached values; :meth:`invalidate_all_processes` reaches the others."""
         with cls._lock:
-            cls._cache.clear()
-            cls._cache_timestamps.clear()
-            cls._miss_timestamps.clear()
+            cls._drop_values()
+            cls._seen_epoch = None
+            cls._epoch_checked_at = None
             cls._redis_client = None
             # Issue #12674: also drop the failed-connect backoff so a cleared
             # registry re-probes Redis immediately instead of staying degraded.
             cls._redis_retry_after = 0.0
+
+    @classmethod
+    def _drop_values(cls) -> None:
+        """Forget every cached value and miss. Hold ``_lock``."""
+        cls._generation += 1
+        cls._cache.clear()
+        cls._cache_timestamps.clear()
+        cls._miss_timestamps.clear()
+
+    @classmethod
+    async def invalidate_all_processes(cls) -> bool:
+        """Clear this process's cache and make every other process drop its own (#22488).
+
+        Replaces the shared epoch; a process serving cached values compares it at most
+        ``EPOCH_CHECK_SECONDS`` later. False when Redis did not take the new epoch: then only this
+        process was cleared, and the others keep their values until the TTL.
+        """
+        cls.clear_cache()
+        epoch = uuid.uuid4().hex
+        try:
+            client = await cls._aget_redis()
+            if client is None:
+                return False
+            await client.set(f"{REDIS_CONFIG_PREFIX}{EPOCH_KEY}", epoch)
+        except Exception as e:
+            logger.warning("Config cache clear did not reach the other processes: %s", e)
+            return False
+        cls._compare_epoch(epoch)
+        return True
+
+    @classmethod
+    def cache_size(cls) -> int:
+        """How many resolved values this process has cached."""
+        with cls._lock:
+            return len(cls._cache)
 
     @classmethod
     def get_section(cls, prefix: str) -> Dict[str, Any]:
@@ -408,7 +564,8 @@ class ConfigRegistry:
     @classmethod
     def refresh(cls, key: str) -> Any:
         """
-        Force refresh a key from Redis, bypassing cache.
+        Force refresh a key from Redis, bypassing cache. Call it off the event loop: there
+        :meth:`get` does not wait for Redis.
 
         Args:
             key: Config key to refresh

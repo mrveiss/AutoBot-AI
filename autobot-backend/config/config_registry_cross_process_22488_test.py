@@ -1,0 +1,208 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A config clear reaches every process, and ``get`` never waits for Redis on an event loop (#22488, #18998).
+
+A second process is a second module object of ``config/registry.py`` over the same fake Redis: it has
+its own class, cache and epoch, which is what a worker has.
+"""
+
+import asyncio
+import importlib.util
+import os
+import threading
+from unittest.mock import patch
+
+import pytest
+
+from autobot_shared import redis_client
+from config import registry as registry_module
+
+_EPOCH = f"{registry_module.REDIS_CONFIG_PREFIX}{registry_module.EPOCH_KEY}"
+_WAIT = 5.0
+
+
+class _Redis:
+    """A sync client that records which thread each GET ran on, and an async view of the same store."""
+
+    def __init__(self):
+        self.store: dict = {}
+        self.threads: list = []
+        self.down = False
+
+    def get(self, key):
+        self.threads.append(threading.current_thread())
+        if self.down:
+            raise ConnectionError("down")
+        return self.store.get(key)
+
+    async def aget(self, key):
+        return self.store.get(key)
+
+    async def aset(self, key, value):
+        if self.down:
+            raise ConnectionError("down")
+        self.store[key] = value
+
+
+class _AsyncView:
+    def __init__(self, backing):
+        self.get = backing.aget
+        self.set = backing.aset
+
+
+class _Clock:
+    t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def _process(backing, clock):
+    spec = importlib.util.spec_from_file_location("_registry_process", registry_module.__file__)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module._now = clock
+    module.ConfigRegistry._redis_client = backing
+    return module
+
+
+@pytest.fixture
+def world(monkeypatch):
+    """``(redis, clock, this process, another process)``."""
+    backing, clock = _Redis(), _Clock()
+
+    async def _client(database="main", decode_responses=None):
+        return _AsyncView(backing)
+
+    monkeypatch.setattr(redis_client, "get_async_redis_client", _client)
+    monkeypatch.setattr(redis_client, "get_redis_client", lambda database="main": backing)
+    with patch.dict(os.environ, {}, clear=True):
+        yield backing, clock, _process(backing, clock), _process(backing, clock)
+
+
+def _past_the_check(clock, module):
+    clock.t += module.EPOCH_CHECK_SECONDS + 0.1
+    assert module.EPOCH_CHECK_SECONDS + 0.1 < module.CACHE_TTL_SECONDS, "the TTL would hide what is tested"
+
+
+def _put(backing, key, value):
+    backing.store[f"{registry_module.REDIS_CONFIG_PREFIX}{key}"] = value
+
+
+async def _aget(module, key):
+    return await module.ConfigRegistry.aget(key)
+
+
+@pytest.mark.parametrize("cached", ["old", None], ids=["value", "miss"])
+def test_a_clear_in_one_process_is_observed_by_another(world, cached):
+    backing, clock, here, there = world
+    if cached is not None:
+        _put(backing, "a.key", cached)
+    assert there.ConfigRegistry.get("a.key") == cached
+    _put(backing, "a.key", "new")
+    _past_the_check(clock, there)
+    assert there.ConfigRegistry.get("a.key") == cached, "nothing was cleared, so the TTL still holds"
+
+    assert asyncio.run(here.ConfigRegistry.invalidate_all_processes()) is True
+    _past_the_check(clock, there)
+    assert there.ConfigRegistry.get("a.key") == "new"
+
+
+def test_aget_observes_the_clear_too(world):
+    backing, clock, here, there = world
+    _put(backing, "a.key", "old")
+    assert asyncio.run(_aget(there, "a.key")) == "old"
+    asyncio.run(_aget(there, "a.key"))
+    _put(backing, "a.key", "new")
+    asyncio.run(here.ConfigRegistry.invalidate_all_processes())
+    _past_the_check(clock, there)
+    assert asyncio.run(_aget(there, "a.key")) == "new"
+
+
+def test_a_clear_redis_did_not_take_is_reported_and_still_clears_this_process(world):
+    backing, _clock, here, _there = world
+    _put(backing, "a.key", "old")
+    here.ConfigRegistry.get("a.key")
+    backing.down = True
+    assert asyncio.run(here.ConfigRegistry.invalidate_all_processes()) is False
+    assert here.ConfigRegistry.cache_size() == 0 and _EPOCH not in backing.store
+
+
+def test_an_unreadable_epoch_keeps_the_cached_values(world):
+    backing, clock, _here, there = world
+    _put(backing, "a.key", "v")
+    there.ConfigRegistry.get("a.key")
+    there.ConfigRegistry.get("a.key")
+    backing.down = True
+    _past_the_check(clock, there)
+    assert there.ConfigRegistry.get("a.key") == "v"
+
+
+def test_get_on_an_event_loop_reads_redis_on_another_thread(world):
+    """The first read answers with the default at once; the value Redis holds is there on the next."""
+    backing, _clock, here, _there = world
+    _put(backing, "a.key", "from-redis")
+
+    async def read():
+        return here.ConfigRegistry.get("a.key", "default")
+
+    assert asyncio.run(read()) == "default"
+    assert here.ConfigRegistry._refresher.wait_idle(_WAIT)
+    assert asyncio.run(read()) == "from-redis"
+    assert backing.threads and threading.current_thread() not in backing.threads
+
+
+def test_an_expired_value_is_served_on_the_loop_while_it_is_refreshed(world):
+    backing, clock, here, _there = world
+    _put(backing, "a.key", "old")
+    here.ConfigRegistry.get("a.key")
+    _put(backing, "a.key", "new")
+    clock.t += here.CACHE_TTL_SECONDS + 1
+
+    async def read():
+        return here.ConfigRegistry.get("a.key", "default")
+
+    assert asyncio.run(read()) == "old"
+    assert here.ConfigRegistry._refresher.wait_idle(_WAIT)
+    assert asyncio.run(read()) == "new"
+
+
+def test_the_loop_does_not_wait_for_a_background_connect(world, monkeypatch):
+    """The dial holds its own lock: under the cache lock, this read would wait for it."""
+    backing, _clock, here, _there = world
+    here.ConfigRegistry._redis_client = None
+    dialling, release = threading.Event(), threading.Event()
+
+    def slow_dial(database="main"):
+        dialling.set()
+        release.wait(_WAIT)
+        return backing
+
+    monkeypatch.setattr(redis_client, "get_redis_client", slow_dial)
+
+    async def read():
+        here.ConfigRegistry.get("a.key", "d")
+        assert dialling.wait(_WAIT)
+        value = here.ConfigRegistry.get("b.key", "d")
+        return value, release.is_set()
+
+    try:
+        assert asyncio.run(read()) == ("d", False)
+        assert here.ConfigRegistry._refresher._thread.is_alive(), "the dial ended, so nothing was tested"
+    finally:
+        release.set()
+    assert here.ConfigRegistry._refresher.wait_idle(_WAIT)
+
+
+def test_a_read_that_began_before_a_clear_is_not_cached_after_it(world):
+    _backing, _clock, here, _there = world
+
+    def cleared_meanwhile(key):
+        here.ConfigRegistry.clear_cache()
+        return "old"
+
+    with patch.object(here.ConfigRegistry, "_fetch_from_redis", side_effect=cleared_meanwhile):
+        assert here.ConfigRegistry.get("a.key") == "old"
+    assert here.ConfigRegistry.cache_size() == 0

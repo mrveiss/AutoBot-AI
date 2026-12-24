@@ -72,10 +72,39 @@ def test_a_rejected_epoch_bump_is_a_503_and_an_audited_failure_not_a_success(mon
     assert _AUDITED[-1]["result"] == "failure"
 
 
-def test_config_drops_the_registry_cache_and_counts_it():
+def _epoch_client(monkeypatch, accepts: bool) -> list:
+    """The registry's async client; returns the keys it was asked to SET."""
+    written: list = []
+
+    class _Client:
+        async def set(self, key, value):
+            if not accepts:
+                raise ConnectionError("read only")
+            written.append(key)
+
+    async def client(cls):
+        return _Client()
+
+    monkeypatch.setattr(ConfigRegistry, "_aget_redis", classmethod(client))
+    return written
+
+
+def test_config_drops_the_registry_cache_counts_it_and_tells_the_other_processes(monkeypatch):
+    written = _epoch_client(monkeypatch, accepts=True)
     ConfigRegistry._cache.clear()
     ConfigRegistry._cache.update({"a.b": 1, "c.d": 2})
     assert _clear("config")["cleared"] == {"config_entries_cleared": 2}
+    assert ConfigRegistry._cache == {}
+    assert written == ["autobot:config:_registry.epoch"]
+
+
+def test_a_config_clear_that_reached_only_this_process_is_a_503_and_an_audited_failure(monkeypatch):
+    _epoch_client(monkeypatch, accepts=False)
+    ConfigRegistry._cache.update({"a.b": 1})
+    with pytest.raises(HTTPException) as raised:
+        _clear("config")
+    assert raised.value.status_code == 503 and "Only the serving API process" in raised.value.detail
+    assert _AUDITED[-1]["result"] == "failure"
     assert ConfigRegistry._cache == {}
 
 
@@ -160,9 +189,10 @@ def test_clear_l2_returns_the_deleted_count_and_zero_for_an_empty_cache(monkeypa
     assert asyncio.run(_llm_cache_with_redis(monkeypatch, _Redis([])).clear_l2()) == 0
 
 
-def test_the_config_clear_states_that_it_covers_the_serving_process_only():
+def test_the_config_clear_states_the_scope_it_covers(monkeypatch):
+    _epoch_client(monkeypatch, accepts=True)
     message = _clear("config")["message"]
-    assert "serving API process only" in message and "#" not in message
+    assert "every other API and worker process within about 5 seconds" in message and "#" not in message
     assert cache_type_clear.clear_message("llm") == "Cleared llm cache"
 
 
