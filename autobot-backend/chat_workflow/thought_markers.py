@@ -86,6 +86,9 @@ _FENCE_OPEN_RE = re.compile(r"[ \t]*(`{3,}|~{3,})([^\n]*)")
 
 _BACKTICK_RUN_RE = re.compile(r"`+")
 
+#: What may follow a bare opener's fence run: nothing, or one language word. Prose holds a space or ends in a stop.
+_BARE_INFO_RE = re.compile(r"[ \t\r]*(?:[\w+#-]+(?:\.[\w+#-]+)*)?[ \t\r]*")
+
 
 def _blank(line: str) -> str:
     """Spaces of the same width, so positions survive masking."""
@@ -101,6 +104,11 @@ def _fence_opener(line: str) -> Optional[str]:
     if not opened or (opened.group(1)[0] == "`" and "`" in opened.group(2)):
         return None
     return opened.group(1)
+
+
+def _is_bare_opener(line: str) -> bool:
+    """True for a fence opener with no prose after its run: ``` ``` All tests passed. ``` is text to keep."""
+    return bool(_fence_opener(line)) and bool(_BARE_INFO_RE.fullmatch(_FENCE_OPEN_RE.match(line).group(2)))
 
 
 def _closes_fence(line: str, fence: str) -> bool:
@@ -236,6 +244,7 @@ def replace_fenced_blocks(text: str, replacement: Callable[[str], Optional[str]]
 
     Fences are paired line by line by ``scan_code_regions``' rules, so one block's closer is never read as the next
     block's opener. A fence the text never closes is a block too, running to the end. *replacement* gets the body.
+    An unclosed fence with a blank body and prose on its opener line is kept as written: the prose is not an empty box.
     """
     out: List[str] = []
     block: List[str] = []
@@ -251,7 +260,8 @@ def replace_fenced_blocks(text: str, replacement: Callable[[str], Optional[str]]
             out.append(_swapped_block(block, block[1:-1], replacement))
             block, fence = [], None
     if block:
-        out.append(_swapped_block(block, block[1:], replacement))
+        prose = not "".join(block[1:]).strip() and not _is_bare_opener(block[0])
+        out.append("".join(block) if prose else _swapped_block(block, block[1:], replacement))
     return "".join(out)
 
 
@@ -269,7 +279,7 @@ def drop_bare_opener_after(text: str, mark: str) -> str:
     That is what ``<call>```` leaves: moving the call off the line made it an opener with nothing after it.
     """
     head, _, last = text.rstrip().rpartition("\n")
-    bare = head.endswith(mark) and _fence_opener(last) and scan_code_regions(head)[1] is None
+    bare = head.endswith(mark) and _is_bare_opener(last) and scan_code_regions(head)[1] is None
     return head if bare else text
 
 

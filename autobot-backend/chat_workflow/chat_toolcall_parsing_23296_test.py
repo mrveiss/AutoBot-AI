@@ -511,6 +511,13 @@ def test_a_call_in_a_fence_never_closed_leaves_no_opener(opener, call):  # #2317
     assert visible_answer(f"{opener}\n{call}") == ""
 
 
+@pytest.mark.parametrize("call", [CALL, UNDECODABLE_CALL], ids=["parsed", "failed"])
+def test_prose_after_a_fence_run_on_a_call_line_is_kept(call):  # #23174
+    reply = f"{call}``` All 12 tests passed."
+    assert reply_prose_text(f"Done.\n{reply}").endswith("``` All 12 tests passed.")
+    assert visible_answer(reply) == "``` All 12 tests passed."
+
+
 @pytest.mark.parametrize(
     "text",
     [
