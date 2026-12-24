@@ -27,7 +27,7 @@ import time
 import weakref
 from contextlib import asynccontextmanager
 from datetime import datetime
-from threading import Lock
+from threading import Lock, local
 from typing import Any, Dict, List
 
 import redis
@@ -126,6 +126,7 @@ class RedisConnectionManager(PoolParamsMixin):
 
     _instance = None
     _lock = Lock()
+    _building = local()  # the instance this thread is building, for its re-entrant calls (#12647)
 
     def __new__(cls):
         """Singleton pattern for connection manager.
@@ -135,12 +136,25 @@ class RedisConnectionManager(PoolParamsMixin):
         public singleton accessor (``RedisConnectionManager()`` call sites
         across redis_client.py, celery prefork setup, and identity tests rely
         on it), so a factory seam would break the constructor contract.
+
+        #23742: an instance is shared only once it is complete, so no other thread sees a half-built
+        one. No lock is held while building: the build reads ``ConfigRegistry``, which holds its own
+        lock while it asks for this manager, so waiting here could deadlock. Threads that race each
+        build one (no connection is opened by that) and all get the first one finished.
         """
-        if cls._instance is None:
-            with cls._lock:
-                if cls._instance is None:
-                    cls._instance = super().__new__(cls)
-        return cls._instance
+        existing = cls._instance or getattr(cls._building, "instance", None)
+        if existing is not None:
+            return existing
+        instance = super().__new__(cls)
+        cls._building.instance = instance
+        try:
+            RedisConnectionManager.__init__(instance)
+        finally:
+            cls._building.instance = None
+        with cls._lock:
+            if cls._instance is None:
+                cls._instance = instance
+            return cls._instance
 
     @classmethod
     def reset_instance(cls) -> None:
@@ -157,33 +171,17 @@ class RedisConnectionManager(PoolParamsMixin):
         """
         Initialize connection manager (only once due to singleton).
 
-        Features:
-        - WeakSet tracking
-        - Loading dataset handling
-        - Tenacity retry
-        - TCP keepalive
-        - Idle cleanup
-        - Comprehensive statistics
+        Features: WeakSet tracking, loading dataset handling, Tenacity retry, TCP keepalive, idle
+        cleanup and comprehensive statistics.
 
         Refactored for Issue #620.
 
-        #12647: ``_init_configurations`` resolves the Redis host via
-        ``NetworkConstants.REDIS_VM_IP``, which — when no env value
-        is set — goes through ``ConfigRegistry.get()``'s Redis-backed
-        cache tier, which constructs a Redis client, which constructs *this
-        same singleton* to look up its own host. ``__new__`` correctly returns
-        the same (not-yet-initialized) instance, but Python still calls
-        ``__init__`` again on it — and the OLD ``_initialized`` guard is set
-        only at the very end, so the re-entrant call saw no guard and reran
-        every init step from scratch, recursing without bound (confirmed via a
-        captured traceback: RedisConnectionManager() -> _load_redis_config ->
-        NetworkConstants.REDIS_VM_IP -> ConfigRegistry.get -> _get_redis ->
-        get_redis_client -> RedisConnectionManager() again). Marking
-        "initializing" BEFORE running any init step lets the re-entrant call
-        return immediately instead; its caller (ConfigRegistry._get_redis,
-        already wrapped in a broad except) then degrades to the env/registry-
-        defaults tier exactly as the "graceful fallback chain" docstring
-        promises, rather than blowing the stack.
+        #12647: ``_init_configurations`` can re-enter this constructor on the same thread
+        (RedisConnectionManager() -> _load_redis_config -> NetworkConstants.REDIS_VM_IP ->
+        ConfigRegistry.get -> _get_redis -> get_redis_client -> RedisConnectionManager()), and Python
+        calls ``__init__`` again on the instance ``__new__`` returns. Marking "initializing" BEFORE any
+        init step makes that call return at once instead of recursing without bound; its caller
+        (ConfigRegistry._get_redis) then degrades to the env/registry-defaults tier.
         """
         if hasattr(self, "_initialized") or getattr(self, "_initializing", False):
             return
