@@ -19,8 +19,8 @@ is no longer serialised across workers. The local lock is per event loop (an
 
 **Cancellation (#23778).** Once ``refresh`` starts, it and the record of its
 failure run to their end even if the caller is cancelled: a rotated pair that is
-not saved cannot be asked for again. The lock, the lease and the caller's session
-are held until then. The token POST has its own time limit
+not saved cannot be asked for again. The lock and the caller's session are held
+until then, and the lease is not released before (it can still lapse, see above). The token POST has its own time limit
 (``oauth_flow._TOKEN_REQUEST_TIMEOUT``).
 
 **Backoff.** A (provider, subject) whose refresh failed is skipped for

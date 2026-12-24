@@ -224,10 +224,12 @@ async def test_a_cancel_between_the_post_and_the_commit_still_saves_the_pair(wor
     task = asyncio.create_task(creds.first_usable_token(session, "openai", "u-1", ""))
     await asyncio.wait_for(at_commit.wait(), 5)
     posts.assert_awaited_once()
+    (lock,) = refresh_mod._local_locks.values()
     for _ in range(cancels):
         task.cancel()
         await _turns()
     assert not task.done(), "the caller left before the new pair was committed"
+    assert lock.locked()
     refresh_mod._release.assert_not_awaited()
     release.set()
     with pytest.raises(asyncio.CancelledError):
@@ -235,7 +237,7 @@ async def test_a_cancel_between_the_post_and_the_commit_still_saves_the_pair(wor
     assert committed == [True]
     assert vault.tokens[_USER]["refresh_token"] == "rt-2"
     refresh_mod._release.assert_awaited_once()
-    assert not any(lock.locked() for lock in refresh_mod._local_locks.values())
+    assert not lock.locked()
 
 
 @pytest.mark.asyncio
@@ -318,7 +320,8 @@ async def test_waiting_too_long_for_another_worker_is_not_backed_off(world, monk
 
 
 @pytest.mark.asyncio
-async def test_a_failed_read_before_the_post_is_not_backed_off(world, monkeypatch):
+@pytest.mark.parametrize("rollback_error", [None, RuntimeError("connection gone")])
+async def test_a_failed_read_before_the_post_is_not_backed_off(world, monkeypatch, rollback_error):
     vault, posts = world
     reads = []
 
@@ -330,7 +333,7 @@ async def test_a_failed_read_before_the_post_is_not_backed_off(world, monkeypatc
 
     monkeypatch.setattr(creds, "_vault_read", _read)
     session = _session()
-    session.rollback = AsyncMock()
+    session.rollback = AsyncMock(side_effect=rollback_error)
     assert await creds.first_usable_token(session, "openai", "u-1", "") == "system-at"
     posts.assert_not_awaited()
     session.rollback.assert_awaited_once()

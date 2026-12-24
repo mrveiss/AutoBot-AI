@@ -147,6 +147,14 @@ async def _mark_needs_reauth(session: Any, provider_name: str, subject: str) -> 
         await session.rollback()
 
 
+async def _rollback_quietly(session: Any) -> None:
+    """Roll back; a failure to do so is logged, so it cannot replace the error being reported."""
+    try:
+        await session.rollback()
+    except Exception as exc:  # the connection is gone: the next read on this session reports it
+        logger.warning("sign-in lookup: rollback failed (%s)", type(exc).__name__)
+
+
 def _refresher(session: Any, auth: OAuthAuth, provider_name: str, subject: str):
     """The (read_fresh, refresh, on_revoked) calls :func:`single_flight_refresh` runs for one subject."""
 
@@ -158,7 +166,7 @@ def _refresher(session: Any, auth: OAuthAuth, provider_name: str, subject: str):
         try:
             data = await _read(session, provider_name, subject)  # the latest pair: it may have rotated
         except Exception as exc:  # nothing has been sent: the sign-in is not at fault
-            await session.rollback()
+            await _rollback_quietly(session)
             raise RefreshNotSent(f"sign-in for {provider_name!r} could not be read ({type(exc).__name__})") from exc
         if not _usable(data) or not data.get("refresh_token"):
             raise TokenExpiredError(f"OAuth token for {provider_name!r} expired and cannot be refreshed")
@@ -168,7 +176,7 @@ def _refresher(session: Any, auth: OAuthAuth, provider_name: str, subject: str):
         except ProviderAuthError:
             raise
         except Exception as exc:  # as a sign-in failure, the next source is tried
-            await session.rollback()  # the next source is read on this session
+            await _rollback_quietly(session)  # the next source is read on this session
             raise ProviderAuthError(
                 f"sign-in for {provider_name!r}: refresh or save failed ({type(exc).__name__})"
             ) from exc
