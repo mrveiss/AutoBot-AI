@@ -174,11 +174,14 @@ class SyncOperationsMixin:
 
         Without it a stale-cache reload between the two replaces the config and the set value is lost.
         Both locks are re-entrant on one thread. File lock first, as in :meth:`save_config_to_yaml` (#18482).
-        When the block fails, the values and the record of what was set go back to what they were, so a
-        later save of something else cannot write what failed here.
+        When the block fails, the config and the record of what was set are the objects they were before, never
+        touched, so a later save of something else cannot write what failed here.
         """
         with exclusive_file_lock(self.settings_file), self._get_sync_lock():
-            before = deepcopy((self._config, getattr(self, "_set_paths", set()), getattr(self, "_loaded", {})))
+            before = (self._config, getattr(self, "_set_paths", set()), getattr(self, "_loaded", {}))
+            # The block works on a copy: whoever holds a section of the config (the auth middleware does)
+            # never sees a value that then fails to save (#23755).
+            self._config, self._set_paths, self._loaded = deepcopy(before)
             try:
                 yield
             except BaseException:
