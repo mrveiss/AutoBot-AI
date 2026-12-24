@@ -37,6 +37,7 @@ from models.post_sync_action_run import PostSyncActionRun
 from models.post_sync_schemas import NodePostSyncResponse, NodeRoleSyncResult, PostSyncRunResponse
 from services.auth import get_current_user
 from services.database import db_service, get_db
+from services.deploy_artifacts import NODE_BASE_DIR, OPTIONAL_POST_SYNC
 from services.post_sync_plan_runner import NodeConn, PlanResult, execute_plan, issue_deferred, record_issued
 from services.post_sync_recorder import RunContext
 from services.service_restart import wait_for_response_flush
@@ -77,7 +78,22 @@ def build_node_actions(roles: List[Role], restart: bool) -> List[PostSyncAction]
                 ),
             )
         actions.extend(a for a in found if restart or a.category != "restart")
+        actions.extend(_optional_actions(role))
     return actions
+
+
+def _optional_actions(role: Role) -> List[PostSyncAction]:
+    """The role's optional step, if it has one (#23661)."""
+    build = OPTIONAL_POST_SYNC.get(role.name)
+    if build is None:
+        return []
+    display = role.display_name or role.name
+    label = f"Optional libraries ({display})"
+    return [
+        PostSyncAction(
+            role_name=role.name, display_name=display, category="optional", label=label, command=build(NODE_BASE_DIR)
+        )
+    ]
 
 
 async def _load_roles(names: List[str]) -> List[Role]:

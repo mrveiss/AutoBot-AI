@@ -330,3 +330,16 @@ async def test_a_secret_in_post_sync_output_is_redacted_in_the_stored_row_and_th
     assert "migrating" in row.output_tail and "done" in row.output_tail  # only the secret is masked
     response = _client(_db([[row]])).get("/api/code-sync/post-sync-runs/run1", headers=_SIGNED_IN)
     assert response.status_code == 200 and secret not in response.text
+
+
+async def test_a_failed_optional_step_is_recorded_and_changes_nothing_else_23661(monkeypatch):
+    backend = _role("backend", ["autobot-backend"], "pip install -r requirements.txt")
+    actions = node_post_sync.ordered_post_sync_plan(node_post_sync.build_node_actions([backend], True))
+    assert [a.category for a in actions] == ["install", "optional", "restart"]
+    _World(monkeypatch, fail=("optional",))
+    conn = plan_runner.NodeConn("n1", "node.example.test", "svc", 22)
+
+    result = await plan_runner.execute_plan(actions, conn, recorder.RunContext("run1", "n1", ""))
+
+    assert result.aborted is False and result.skipped == []
+    assert [row["success"] for row in result.rows] == [True, False, True]

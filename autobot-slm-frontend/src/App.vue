@@ -22,6 +22,7 @@ import { useSlmWebSocket } from '@/composables/useSlmWebSocket'
 import { useSlmTheme } from '@/composables/useSlmTheme'
 import { ensureTimezone } from '@/composables/useTimezone'
 import FleetIncompleteNotice from '@/components/FleetIncompleteNotice.vue'
+import OptionalStepWarnings from '@/components/OptionalStepWarnings.vue'
 
 provideToast()
 
@@ -81,6 +82,7 @@ onMounted(async () => {
   <!-- Issue #754: Skip link for keyboard navigation -->
   <SkipLink :label="t('common.skipLink.mainContent')" />
   <FleetIncompleteNotice />
+  <OptionalStepWarnings />
   <!-- Canonical toast notification container (GH#7449) -->
   <ToastContainer
     :label="$t('common.toastContainer.notifications')"

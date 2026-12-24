@@ -1062,6 +1062,47 @@
     timeout: 600  # Issue #2835: prevent indefinite hang on dependency resolution conflicts
     register: pip_install_result
 
+  # #23661: optional media libraries, on their own step so they never gate the deploy. Same generate-on-the-
+  # controller path as the manifest above (#17242).
+  - name: "Backend | Optional media libraries (#23661)"
+    block:
+      - name: "Backend | Filter requirements-media.txt on the controller (#23661)"
+        ansible.builtin.shell:
+          cmd: >-
+            bash {{ code_source_dir }}/scripts/build-filtered-requirements.sh
+            {{ code_source_dir }}/autobot-backend/requirements-media.txt
+            {{ code_source_dir }}
+            {{ autobot.base_dir }}
+            > /tmp/filtered-requirements-media.{{ inventory_hostname }}.{{ _req_run_id }}.txt
+        changed_when: false
+        delegate_to: localhost
+        become: false
+
+      - name: "Backend | Stage filtered requirements-media.txt onto the target (#23661)"
+        ansible.builtin.copy:
+          src: "/tmp/filtered-requirements-media.{{ inventory_hostname }}.{{ _req_run_id }}.txt"
+          dest: "{{ backend_code_dir }}/filtered-requirements-media.txt"
+          owner: "{{ backend_user }}"
+          mode: "0644"
+        become: true
+
+      - name: "Backend | Install media libraries (#23661)"
+        ansible.builtin.pip:
+          requirements: "{{ backend_code_dir }}/filtered-requirements-media.txt"
+          virtualenv: "{{ backend_code_dir }}/venv"
+          virtualenv_command: "{{ python_interpreter_binary }} -m venv"
+        become_user: "{{ backend_user }}"
+        environment:
+          PIP_DEFAULT_TIMEOUT: "120"
+        timeout: 600
+    rescue:
+      - name: "Backend | Warn that the media libraries are missing (#23661)"
+        ansible.builtin.set_fact:
+          media_install_warning: "{{ inventory_hostname }}: not installed, retried by the next update"
+      - name: "Backend | Show the media warning (#23661)"
+        ansible.builtin.debug:
+          msg: "WARNING: optional media libraries: {{ media_install_warning }}"
+
   # GPU / CUDA-torch / vLLM extras (#10288, #15162): the GPU probe and the
   # CUDA-torch install answer "does this host have an NVIDIA GPU", which is
   # independent of "does this host run in-process vLLM". Coupling them meant a

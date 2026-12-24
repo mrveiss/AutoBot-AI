@@ -22,6 +22,9 @@ from services.self_update_log_reader import TASK_LINE, _read_log_text, read_self
 
 _FAILURE_LINE = re.compile(r"^(?:fatal|failed): \[[^\]]+\]: FAILED! => (?P<detail>.*)$", re.MULTILINE)
 _ERROR_LIMIT = 2000
+#: A step that could not be done but did not fail the update prints its message with this prefix.
+_WARNING_MESSAGE = re.compile(r'"msg": "(WARNING: (?:[^"\\]|\\.)*)"')
+_WARNING_LIMIT = 20
 
 
 def _safe(text: str) -> str:
@@ -80,5 +83,6 @@ def build_update_report(
         "summary": _safe(verdict.reason or ""),
         "failed_task": failure["task"] if failure else None,
         "error": failure["error"] if failure else None,
+        "warnings": [_safe(found) for found in _WARNING_MESSAGE.findall(source.text or "")[:_WARNING_LIMIT]],
         "deploy_runs": [_deploy_run(run) for run in deploy_runs],
     }
