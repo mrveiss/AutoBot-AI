@@ -49,15 +49,22 @@ so it is never raised by deciding protobuf N is fine. Raise it when, and only
 when, those consumers publish a higher ceiling; check their metadata rather than
 this sentence, because this sentence is what went stale last time.
 
-The floor moves for a different reason: `>=7.36.0` is where it sits because the
-OTLP exporter regenerated its protos (#3973) and `googleapis-common-protos`
-1.75.1 requires `>=6.33.5`. Floor and ceiling are independent.
+The floor moves for a different reason. Dependabot walks it up, and it must stay
+inside both consumers' declared ranges (`opentelemetry-proto` 1.45.2 requires
+`>=5.0`; `googleapis-common-protos` 1.75.1 and 1.76.0 require `>=6.33.5`) and
+above the floors set for the JSON recursion-depth fix (5.29.6, #3933) and the
+OTLP exporter's regenerated protos (#3973). Floor and ceiling are independent.
 
-`requirements.txt`, `autobot-backend/requirements.txt` and the ai-stack
-`requirements-ai.txt` all declare the same `protobuf>=7.36.0,<8.0.0`; the first
-two are held identical by `tools/lint/check_requirements_pin_parity.py`, and
-`.github/dependabot.yml` mirrors the ceiling as `versions: [">=8.0.0"]`. A cap
-change touches all of them.
+The constraint has one home, `constraints/shared.txt` (#18060). `requirements.txt`,
+`autobot-backend/requirements.txt` and the ai-stack `requirements-ai.txt` each
+declare a bare `protobuf` and take the version from it through `-c`. The first
+two lines are held identical by `tools/lint/check_requirements_pin_parity.py`,
+and `.github/dependabot.yml` mirrors the ceiling as `versions: [">=8.0.0"]`. A
+cap change touches the constraint and that mirror.
+`repo_tests/requirements_pin_parity_test.py` asserts the full specifier, so any
+bump, floor or cap, updates that literal after re-reading both consumers'
+metadata. This prose names no protobuf floor number, so a bump cannot leave it
+stale.
 
 ## Transitive note
 `pip list --outdated` reported ~166 outdated packages in the resolved env at
