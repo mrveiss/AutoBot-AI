@@ -59,6 +59,7 @@ from autobot_shared.ssot_chat_graph_settings import ChatGraphSettings
 from autobot_shared.ssot_company_os_flags import CompanyOsFeatureFlags
 from autobot_shared.ssot_llm_oauth_config import LlmOAuthConfig
 from autobot_shared.ssot_misc_settings import MiscSplitSettings
+from autobot_shared.ssot_positive_seconds import PositiveSecondsSettings
 from autobot_shared.ssot_reachable_host import HostOrDefault
 from autobot_shared.ssot_role_mirrors import (  # #19319: SSOT defaults an Ansible role mirrors
     NOVNC_PATH_DEFAULT,
@@ -541,7 +542,7 @@ class LLMConfig(RedactedSettings, ChatGraphSettings):
         return self.get_endpoint_for_provider(provider)
 
 
-class TimeoutConfig(RedactedSettings):
+class TimeoutConfig(RedactedSettings, PositiveSecondsSettings):
     """
     Timeout configuration — all values in seconds unless noted.
 

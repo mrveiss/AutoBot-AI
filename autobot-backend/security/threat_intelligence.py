@@ -431,8 +431,8 @@ class ThreatIntelligenceService:
         virustotal_api_key: str | None = None,
         urlvoid_api_key: str | None = None,
         cache_ttl: int = THREAT_INTEL_CACHE_TTL,
-        virustotal_rate_limit: int = config.misc.virustotal_rate_limit,
-        urlvoid_rate_limit: int = config.misc.urlvoid_rate_limit,
+        virustotal_rate_limit: int | None = None,
+        urlvoid_rate_limit: int | None = None,
     ):
         """
         Initialize threat intelligence service.
@@ -441,18 +441,18 @@ class ThreatIntelligenceService:
             virustotal_api_key: Explicit VirusTotal key; None reads the Secrets-page key on every call (#22614)
             urlvoid_api_key: Explicit APIVoid key; None reads the Secrets-page key on every call (#22614)
             cache_ttl: Cache TTL in seconds (default: THREAT_INTEL_CACHE_TTL)
-            virustotal_rate_limit: VirusTotal requests per minute
-            urlvoid_rate_limit: URLVoid requests per minute
+            virustotal_rate_limit: VirusTotal requests per minute; None reads the setting now
+            urlvoid_rate_limit: URLVoid requests per minute; None reads the setting now
         """
         self._cache = ThreatIntelligenceCache(default_ttl=cache_ttl)
 
         self._virustotal = VirusTotalClient(
             api_key=virustotal_api_key,
-            rate_limit=virustotal_rate_limit,
+            rate_limit=config.misc.virustotal_rate_limit if virustotal_rate_limit is None else virustotal_rate_limit,
         )
         self._urlvoid = URLVoidClient(
             api_key=urlvoid_api_key,
-            rate_limit=urlvoid_rate_limit,
+            rate_limit=config.misc.urlvoid_rate_limit if urlvoid_rate_limit is None else urlvoid_rate_limit,
         )
 
         logger.info(

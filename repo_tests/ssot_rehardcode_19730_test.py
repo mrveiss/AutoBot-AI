@@ -96,6 +96,7 @@ DISTINCT_ARGUMENTS: dict[str, tuple[int, str]] = {
     "autobot-backend/agents/web_researcher.py::timeout=120": (1, "how long a CAPTCHA solver may take, not an LLM call"),
     "autobot-backend/api/analytics.py::timeout=10.0": (1, "how often an idle analytics socket wakes, not a call limit"),
     "autobot-backend/api/llm.py::provider='ollama'": (1, "the vendor of a local model, not the configured provider"),
+    "autobot-backend/background_vectorization.py::provider='ollama'": (1, "what embedded the batch, not the setting"),
     "autobot-backend/chat_history/message_schema.py::default='default'": (1, "a message type, not a permission mode"),
     "autobot-backend/integrations/database_integration.py::timeout=10.0": (3, _DATABASE),
     "autobot-backend/integrations/database_integration.py::timeout=30.0": (1, _DATABASE),

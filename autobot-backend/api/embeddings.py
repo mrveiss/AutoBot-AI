@@ -62,7 +62,7 @@ async def get_embedding_settings(
             from autobot_shared.ssot_config import config
 
             embedding_config = {
-                "provider": "ollama",
+                "provider": config.llm.llamaindex_embedding_provider,  # what /status reports too
                 "providers": {
                     "ollama": {
                         "endpoint": ollama_embeddings_url(config.ollama_url),

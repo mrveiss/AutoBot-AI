@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from autobot_shared.monotonic_clock import FakeClock
+from autobot_shared.ssot_config import get_config
 from autobot_shared.ssot_constants import TTL_1_HOUR
 from security.threat_intelligence import (
     ThreatIntelligenceCache,
@@ -438,6 +439,12 @@ class TestThreatIntelligenceService:
             urlvoid_api_key="uv-key",
         )
         assert service.is_any_service_configured is True
+
+    def test_an_omitted_rate_limit_is_read_when_the_service_is_built(self, monkeypatch):
+        """Not when the module was imported; an explicit limit still wins (#19730)."""
+        monkeypatch.setattr(get_config().misc, "virustotal_rate_limit", 2)
+        service = ThreatIntelligenceService(urlvoid_rate_limit=7)
+        assert (service._virustotal._rate_limit, service._urlvoid._rate_limit) == (2, 7)
 
     def test_calculate_threat_level(self):
         """Test threat level calculation from score."""

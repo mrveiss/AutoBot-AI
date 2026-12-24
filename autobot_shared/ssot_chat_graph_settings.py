@@ -60,6 +60,12 @@ class ChatGraphSettings(BaseSettings):
             raise ValueError(f"{field.alias} must be one of {', '.join(allowed)}; got {value!r}")
         return value
 
+    @field_validator("llamaindex_embedding_provider", mode="before", check_fields=False)
+    @classmethod
+    def _embedding_provider_is_lowercase(cls, value):
+        """Every reader compares it with a lowercase name, so ``Ollama`` means ``ollama`` everywhere (#19730)."""
+        return str(value).strip().lower()
+
     @field_validator("provider", mode="before", check_fields=False)
     @classmethod
     def _provider_is_known(cls, value):
