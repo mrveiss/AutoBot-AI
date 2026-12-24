@@ -212,24 +212,25 @@ start_wsl_backend() {
     # Load native VM configuration
     ssot_load_env_files ".env.base" ".env.native-vm"  # shared keys, then this environment's overlay (#18555)
 
-    # Start backend
-    if [ -f "backend/main.py" ]; then
-        echo "Using optimized backend startup..."
-        cd backend && python3 main.py &
-    else
-        echo "Using standard backend startup..."
-        cd backend && python3 -m uvicorn api.main:app --host 0.0.0.0 --port 8001 --reload &
-    fi
+    # The backend reads REDIS_HOST before AUTOBOT_REDIS_HOST, so the short names must follow what was just loaded.
+    if declare -F export_infrastructure_vars >/dev/null; then export_infrastructure_vars; fi
+    # The VMs dial AUTOBOT_BACKEND_HOST, so the backend listens there unless told otherwise.
+    export AUTOBOT_BACKEND_BIND_HOST="${AUTOBOT_BACKEND_BIND_HOST:-${AUTOBOT_BACKEND_HOST}}"
 
+    # Start backend
+    local backend_dir="${PROJECT_ROOT}/autobot-backend"
+    (
+        cd "$backend_dir"
+        PYTHONPATH="${PROJECT_ROOT}:${PYTHONPATH:-}" exec python3 "${backend_dir}/main.py"
+    ) &
     BACKEND_PID=$!
-    cd ..
 
     echo -e "${GREEN}✅ WSL Backend started (PID: $BACKEND_PID)${NC}"
 
     # Wait for backend to be ready
     echo -n "Waiting for backend to be ready"
     for i in {1..30}; do
-        if curl -s http://127.0.0.1:8001/api/health >/dev/null 2>&1; then
+        if curl -s "http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT}/api/health" >/dev/null 2>&1; then
             echo -e " ${GREEN}✅ Ready!${NC}"
             return 0
         fi
@@ -270,7 +271,7 @@ show_final_status() {
 
         # Test backend
         echo -n "  WSL Backend health check... "
-        if curl -s http://127.0.0.1:8001/api/health >/dev/null 2>&1; then
+        if curl -s "http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT}/api/health" >/dev/null 2>&1; then
             echo -e "${GREEN}✅ Healthy${NC}"
         else
             echo -e "${RED}❌ Unhealthy${NC}"

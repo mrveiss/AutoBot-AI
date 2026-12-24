@@ -47,6 +47,8 @@ fi
 # Set distributed mode environment variables (SSOT provides defaults)
 export AUTOBOT_DEPLOYMENT_MODE=distributed
 export AUTOBOT_BACKEND_HOST="${AUTOBOT_BACKEND_HOST}"
+# The other nodes dial AUTOBOT_BACKEND_HOST, so the backend listens there unless told otherwise.
+export AUTOBOT_BACKEND_BIND_HOST="${AUTOBOT_BACKEND_BIND_HOST:-${AUTOBOT_BACKEND_HOST}}"
 export AUTOBOT_REDIS_HOST="${AUTOBOT_REDIS_HOST}"
 export AUTOBOT_FRONTEND_HOST="${AUTOBOT_FRONTEND_HOST}"
 export AUTOBOT_AI_STACK_HOST="${AUTOBOT_AI_STACK_HOST}"
@@ -166,7 +168,7 @@ echo "  Ollama: http://${AUTOBOT_OLLAMA_HOST}:${AUTOBOT_OLLAMA_PORT:-11434}"
 echo "  VNC Desktop: http://127.0.0.1:${AUTOBOT_VNC_PORT:-6080}"
 echo ""
 echo -e "${CYAN}📋 Management Commands:${NC}"
-echo "  Health Check: bash scripts/distributed/check-health.sh"
+echo "  Health Check: bash ${SCRIPT_DIR}/check-health.sh"
 echo "  View Logs: tail -f logs/backend-coordinator.log"
 echo "  Stop Backend: pkill -f 'python.*backend/main.py'"
 echo ""

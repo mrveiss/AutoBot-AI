@@ -748,7 +748,6 @@
 7|other|autobot-infrastructure/shared/scripts/logging/collect-application-logs.sh|/home/autobot
 1|other|autobot-infrastructure/shared/scripts/migrations/migrate_config_users.py|"user"
 1|other|autobot-infrastructure/shared/scripts/monitoring_dashboard.py|30
-2|ssot|autobot-infrastructure/shared/scripts/native-vm/start_autobot_native.sh|:8001
 1|ssot|autobot-infrastructure/shared/scripts/native-vm/status_autobot_native.sh|:8001
 1|ssot|autobot-infrastructure/shared/scripts/network/network-health-monitor.sh|:6080
 1|other|autobot-infrastructure/shared/scripts/network/show-dns-entries.sh|http://frontend.autobot:5173/

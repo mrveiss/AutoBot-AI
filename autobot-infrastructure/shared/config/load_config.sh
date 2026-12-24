@@ -18,37 +18,30 @@ CONFIG_FILE="${SCRIPT_DIR}/complete.yaml"
 if ! command -v yq &> /dev/null; then
     echo "Warning: yq not found. Install with: sudo apt-get install yq" >&2
     echo "Note: yq should be installed by setup_agent.sh automatically" >&2
-    echo "Falling back to hardcoded values for critical services" >&2
+    echo "Only hosts and ports are available without it" >&2
     YQ_AVAILABLE=false
 else
     YQ_AVAILABLE=true
 fi
 
-# Function to get configuration value from complete.yaml
+# Function to get a configuration value.
+# Hosts and ports come from ssot-config.sh: complete.yaml leaves its hosts blank, and a second copy of
+# the ports would ignore AUTOBOT_*_PORT. Everything else comes from complete.yaml, "null" when absent.
 # Usage: get_config "infrastructure.hosts.backend"
 get_config() {
-    local key="$1"
+    local key="$1" name=""
 
-    if [[ "$YQ_AVAILABLE" == "true" && -f "$CONFIG_FILE" ]]; then
+    case "$key" in
+        infrastructure.ports.websocket) name="AUTOBOT_BACKEND_PORT" ;;  # the backend serves it
+        infrastructure.hosts.*) name="${key##*.}"; name="AUTOBOT_${name^^}_HOST" ;;
+        infrastructure.ports.*) name="${key##*.}"; name="AUTOBOT_${name^^}_PORT" ;;
+    esac
+    if [[ -n "$name" && -n "${!name:-}" ]]; then
+        echo "${!name}"
+    elif [[ "$YQ_AVAILABLE" == "true" && -f "$CONFIG_FILE" ]]; then
         yq eval ".${key}" "$CONFIG_FILE" 2>/dev/null
     else
-        # Fallback to hardcoded critical values if yq unavailable
-        case "$key" in
-            "infrastructure.hosts.backend") echo "${AUTOBOT_BACKEND_HOST}" ;;
-            "infrastructure.hosts.frontend") echo "${AUTOBOT_FRONTEND_HOST}" ;;
-            "infrastructure.hosts.redis") echo "${AUTOBOT_REDIS_HOST}" ;;
-            "infrastructure.hosts.ollama") echo "${AUTOBOT_OLLAMA_HOST}" ;;
-            "infrastructure.hosts.ai_stack") echo "${AUTOBOT_AI_STACK_HOST}" ;;
-            "infrastructure.hosts.npu_worker") echo "${AUTOBOT_NPU_WORKER_HOST}" ;;
-            "infrastructure.hosts.browser_service") echo "${AUTOBOT_BROWSER_SERVICE_HOST}" ;;
-            "infrastructure.ports.backend") echo "8001" ;;
-            "infrastructure.ports.frontend") echo "5173" ;;
-            "infrastructure.ports.redis") echo "6379" ;;
-            "infrastructure.ports.ollama") echo "11434" ;;
-            "infrastructure.ports.vnc") echo "6080" ;;
-            "infrastructure.ports.websocket") echo "8001" ;;
-            *) echo "null" ;;
-        esac
+        echo "null"
     fi
 }
 

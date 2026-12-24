@@ -156,7 +156,7 @@ test_health_endpoint() {
 check_wsl_backend() {
     echo -e "${CYAN}WSL Backend (${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT:-8001}):${NC}"
 
-    local backend_pids=$(pgrep -f "main.py\|uvicorn.*api.main:app" 2>/dev/null || true)
+    local backend_pids=$(pgrep -f "python.*autobot-backend/main.py" 2>/dev/null || true)
 
     if [ -n "$backend_pids" ]; then
         echo -e "  Process Status: ${GREEN}Running (PIDs: $backend_pids)${NC}"

@@ -542,6 +542,25 @@ check "19316: a blank host keeps the configured address" \
     "$(_loaded PROJECT_ROOT="$_envdir" AUTOBOT_REDIS_HOST=redis.example)" "redis.example frontend.example 9999"
 rm -r "$_envdir"
 
+# --- #19316: load_config.sh answers hosts and ports from this library, with or without yq ---
+_fakebin="$(mktemp -d)"
+printf '#!/bin/bash\necho ""\n' > "$_fakebin/yq"  # complete.yaml ships its hosts blank
+chmod +x "$_fakebin/yq"
+_endpoints() {
+    env -i PATH="$_fakebin:$PATH" HOME="$_fakebin" PROJECT_ROOT="$_fakebin" AUTOBOT_REDIS_HOST=redis.example \
+        AUTOBOT_AI_STACK_PORT=9999 AUTOBOT_BACKEND_PORT=7777 bash -c "set -euo pipefail
+        source '${REPO_ROOT}/autobot-infrastructure/shared/config/load_config.sh' 2>/dev/null
+        YQ_AVAILABLE=$1
+        for _key in hosts.redis hosts.ai_stack ports.ai_stack ports.websocket; do
+            printf '%s ' \"\$(get_config infrastructure.\$_key)\"
+        done"
+}
+for _yq in true false; do
+    check "19316: load_config.sh uses the configured hosts and ports (yq: $_yq)" "$(_endpoints "$_yq")" \
+        "redis.example 127.0.0.1 9999 7777 "
+done
+rm -r "$_fakebin"
+
 # --- #19232: Redis DB numbers come from redis-databases.yaml, overrides vetted like Python --
 _db() { env -i PATH="$PATH" "$@" bash -c "source '$LIB'; autobot_redis_db \"\$_DB_NAME\"" 2>&1; }
 out=$(_db _DB_NAME=celery_broker)
