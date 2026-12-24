@@ -95,7 +95,8 @@ def _on_clock(segments: List[TranscriptSegment], start: float, end: float) -> Li
         words = None
         if segment.words:
             words = [{**w, "start": w["start"] + start, "end": w["end"] + start} for w in segment.words]
-        open_ended = segment is segments[-1] and segment.end_time <= segment.start_time
+        final = segment.words[-1] if segment.words else {"start": segment.start_time, "end": segment.end_time}
+        open_ended = segment is segments[-1] and final["end"] <= final["start"]
         moved.append(
             dataclasses.replace(
                 segment,

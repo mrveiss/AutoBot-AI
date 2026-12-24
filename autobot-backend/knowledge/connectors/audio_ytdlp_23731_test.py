@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from knowledge.connectors.audio_connector import _download_audio_yt_dlp
+from knowledge.connectors.audio_connector import _download_audio_yt_dlp, _extract_yt_metadata
 from media.audio import disk_reserve
 
 _URL = "https://media.example.com/watch"
@@ -66,6 +66,12 @@ async def test_the_loop_stays_free_while_yt_dlp_downloads(tmp_path, yt_dlp):
 
     assert os.path.basename(path) == "clip.webm"
     assert yt_dlp.options["socket_timeout"] > 0 and "postprocessors" not in yt_dlp.options
+    assert yt_dlp.options["noplaylist"] is True
+
+
+def test_the_title_is_looked_up_for_the_one_video_too(yt_dlp):
+    yt_dlp.finish.set()
+    _extract_yt_metadata(_URL)
     assert yt_dlp.options["noplaylist"] is True
 
 

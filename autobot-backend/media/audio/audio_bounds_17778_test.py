@@ -67,6 +67,7 @@ async def test_max_duration_becomes_a_t_flag_and_is_absent_otherwise(webm_file, 
         assert spawn.call_args.args[spawn.call_args.args.index("-t") + 1] == "601"
         await FFmpegService().extract_audio(str(src), str(tmp_path / "o.wav"))
         assert "-t" not in spawn.call_args.args
+        assert {"-nostats", "-loglevel"} <= set(spawn.call_args.args)  # stderr is kept in memory (#23731)
 
 
 class _Upload:

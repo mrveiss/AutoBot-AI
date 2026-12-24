@@ -208,7 +208,7 @@ def _extract_yt_metadata(url: str) -> dict:
     try:
         import yt_dlp  # type: ignore[import-untyped]
 
-        ydl_opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+        ydl_opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True}
         ydl_opts["socket_timeout"] = _download_stall_seconds()
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)

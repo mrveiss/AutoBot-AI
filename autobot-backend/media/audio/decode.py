@@ -60,9 +60,9 @@ _MAGIC = (
 #: RIFF form type at offset 8 -> suffix.
 _RIFF_FORMS = {b"WAVE": ".wav", b"AVI ": ".avi"}
 
-#: The lowest rate the speech codecs in use go down to (Opus, 6 kbit/s): a container is only taken for a short clip
-#: when it would be one even at this rate. Decoding a clip once too often is cheap; missing a long one is not.
-_LOWEST_CODEC_BITS_PER_SECOND = 6000
+#: Opus' lowest rate: a container is only taken for a short clip when it would be one even at this rate. Decoding a
+#: clip once too often is cheap. A rarer codec, or long silence, can go lower; such a small file is taken whole.
+_LOWEST_OPUS_BITS_PER_SECOND = 6000
 
 _INT_DTYPES = {1: (np.uint8, 128.0, 128.0), 2: (np.int16, 0.0, 32768.0), 4: (np.int32, 0.0, 2147483648.0)}
 
@@ -102,10 +102,10 @@ def _pcm_wav_seconds(data: bytes) -> float | None:
 
 
 def may_exceed_clip_limit(data: bytes) -> bool:
-    """False when *data* is taken to be a short clip: by its WAV header, else by its size at the lowest bit rate."""
+    """False when *data* is taken to be a short clip: by its WAV header, else by its size at Opus' lowest rate."""
     seconds = _pcm_wav_seconds(data)
     if seconds is None:
-        seconds = len(data) * 8 / _LOWEST_CODEC_BITS_PER_SECOND
+        seconds = len(data) * 8 / _LOWEST_OPUS_BITS_PER_SECOND
     return seconds > float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS"))
 
 

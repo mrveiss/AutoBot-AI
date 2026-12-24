@@ -173,6 +173,15 @@ def test_a_segment_without_an_end_keeps_its_start_and_ends_with_its_piece():
     assert [(s.start_time, s.end_time) for s in moved] == [(601.0, 604.0), (625.0, 630.0)]
 
 
+def test_a_last_word_without_an_end_lets_its_segment_end_with_the_piece():
+    from voice_processing.providers import whisper_provider
+
+    chunks = [{"text": " last", "timestamp": (27.0, 28.0)}, {"text": " word", "timestamp": (28.0, None)}]
+    heard = whisper_provider._word_segments(SimpleNamespace(chunks=chunks, language="en", text="last word"), "en")
+    (moved,) = whisper_provider._on_clock(heard, 600.0, 630.0)
+    assert (moved.start_time, moved.end_time, len(moved.words)) == (627.0, 630.0, 2)
+
+
 class _WritingProcess:
     """An ffmpeg stand-in that grows its output *steps* times, then exits (or hangs)."""
 
@@ -227,7 +236,7 @@ async def test_a_cancelled_decode_leaves_no_file_behind(tmp_path):
     out = tmp_path / "out.wav"
     process = _WritingProcess(str(out), steps=1, hangs=True)
     decoding = asyncio.ensure_future(_extract(tmp_path, process))
-    while not out.exists():
+    while not out.exists() and not decoding.done():
         await asyncio.sleep(0.01)
     decoding.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -325,7 +334,7 @@ async def test_a_stalled_decode_on_voice_transcribe_is_not_handed_to_the_model_w
 
 def test_a_quiet_codec_does_not_pass_a_long_recording_as_a_clip():
     header = b"\x1a\x45\xdf\xa3"
-    assert decode.may_exceed_clip_limit(header + bytes(27 * 60 * 6000 // 8))  # 27 minutes at 6 kbit/s
+    assert decode.may_exceed_clip_limit(header + bytes(20 * 60 * 6000 // 8))  # 20 minutes at 6 kbit/s
     assert not decode.may_exceed_clip_limit(header + bytes(30 * 32000 // 8))  # half a minute at 32 kbit/s
 
 
