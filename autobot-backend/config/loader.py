@@ -111,8 +111,27 @@ def load_yaml_config(config_file: Path) -> Dict[str, Any]:
         return defaults
 
 
+def _check_settings(settings: Any, settings_file: Path) -> None:
+    """Raise ValueError naming *settings_file* when its content cannot be merged (#18843).
+
+    Raised, not skipped: a load that went on without the user's settings would let the next
+    settings save overwrite the file with defaults.
+    """
+    try:
+        if not isinstance(settings, dict):
+            raise ValueError(f"the top level is a {type(settings).__name__}, not a mapping")
+        _validate_depth(settings, MAX_CONFIG_DEPTH, 0)
+    except ValueError as e:
+        _LAYER_FAILURES[str(settings_file)] = type(e).__name__
+        raise ValueError(f"User settings file {settings_file} cannot be used: {e}") from e
+
+
 def load_json_settings(settings_file: Path) -> Dict[str, Any]:
-    """Load user settings from JSON file"""
+    """Load user settings from JSON file.
+
+    Raises:
+        ValueError: valid JSON that cannot be merged (not a mapping, or nested too deeply)
+    """
     if not settings_file.exists():
         logger.debug("Settings file not found: %s", settings_file)
         _LAYER_FAILURES.pop(str(settings_file), None)
@@ -121,14 +140,14 @@ def load_json_settings(settings_file: Path) -> Dict[str, Any]:
     try:
         with open(settings_file, "r", encoding="utf-8") as f:
             settings = json.load(f)
-        _validate_depth(settings, MAX_CONFIG_DEPTH, 0)  # here, where the file is known (#18843)
-        _LAYER_FAILURES.pop(str(settings_file), None)
-        logger.info("User settings loaded from %s", settings_file)
-        return settings
     except Exception as e:
         _LAYER_FAILURES[str(settings_file)] = type(e).__name__
         logger.error("Failed to load JSON settings %s, they are NOT applied: %s", settings_file, e)
         return {}
+    _check_settings(settings, settings_file)
+    _LAYER_FAILURES.pop(str(settings_file), None)
+    logger.info("User settings loaded from %s", settings_file)
+    return settings
 
 
 #: Nesting a config layer may have (#3931 DoS guard).
