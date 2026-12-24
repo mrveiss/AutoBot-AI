@@ -49,6 +49,7 @@ from autobot_shared.logging_manager import get_logger
 
 # Import canonical Redis client pattern
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import TTL_1_MINUTE
 
@@ -191,7 +192,7 @@ class TestAsyncBaseline:
             await redis_client.set(key, value, ex=TTL_1_MINUTE)
             retrieved = await redis_client.get(key)
             latency = (time.perf_counter() - start) * 1000
-            decoded = retrieved.decode("utf-8") if isinstance(retrieved, bytes) else retrieved
+            decoded = decode_redis_value(retrieved)
             return decoded == value, latency
 
         try:
@@ -238,7 +239,7 @@ class TestAsyncBaseline:
             cached = await redis_client.get(cache_key)
             latency = (time.perf_counter() - start) * 1000
 
-            decoded = cached.decode("utf-8") if isinstance(cached, bytes) else cached
+            decoded = decode_redis_value(cached)
             return file_content == payload and decoded == payload, latency
 
         try:

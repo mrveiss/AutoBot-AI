@@ -68,6 +68,10 @@ name: Verify Generated Types (reusable body)
 on:
   workflow_call:
     inputs:
+      trusted:
+        description: "ci.yml's `changes` verdict; true lets the venv setup take the host build lock and publish (#23660)"
+        type: boolean
+        default: false
       runner:
         description: "JSON runner label(s) ci.yml passes: the self-hosted pool on a trusted run (#22975)"
         type: string
@@ -120,6 +124,7 @@ jobs:
       - name: Set up the Python suite environment (cached virtualenv, #22924)
         uses: ./.github/actions/setup-python-suite
         with:
+          trusted: ${{ inputs.trusted }}
           system-packages: 'false'
 
       # #16568: workflow.ts is generated from Python sources (the Permission and
@@ -158,8 +163,9 @@ jobs:
           # so it matches exactly what the live server serves to `npm run gen:types` (and what the offline
           # `npm run gen:types:openapi` writes locally) (#12363).
           if ! python scripts/audit_api_wiring.py --dump-openapi openapi.json --no-websocket-paths; then
-            echo "::error::Backend app.openapi() build failed — cannot verify generated types."
-            echo "This usually means the backend does not import cleanly in CI (see startup-import-smoke)."
+            echo "::error::Backend OpenAPI dump failed — cannot verify generated types."
+            echo "Two causes exit here (#23076): the backend does not import cleanly in CI (see startup-import-smoke),"
+            echo "or publishable_spec refused a spec pattern; the stderr lines above name which defect it was."
             exit 1
           fi
 
@@ -259,8 +265,9 @@ jobs:
           mkdir -p data logs static config autobot-slm-backend/data
           export PYTHONPATH="$PWD:$PWD/autobot-slm-backend:${PYTHONPATH:-}"
           if ! python scripts/audit_api_wiring.py --dump-slm-openapi slm_openapi.raw.json; then
-            echo "::error::SLM backend app.openapi() build failed — cannot verify generated types."
-            echo "This usually means the SLM backend does not import cleanly in CI (see startup-import-smoke)."
+            echo "::error::SLM backend OpenAPI dump failed — cannot verify generated types."
+            echo "Two causes exit here (#23076): the SLM backend does not import cleanly in CI (see startup-import-smoke),"
+            echo "or publishable_spec refused a spec pattern; the stderr lines above name which defect it was."
             exit 1
           fi
           # --dump-slm-openapi adds an audit-only x-websocket-paths extension

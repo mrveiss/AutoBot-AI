@@ -22,6 +22,7 @@ import yaml
 from autobot_shared.env_utils import env_flag, env_float, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.token_count import estimate_fast
 from constants.threshold_constants import CategoryDefaults
 from constants.ttl_constants import TTL_5_MINUTES
@@ -389,7 +390,7 @@ class EssentialStoryGenerator:
             value = await redis.get(key)
             if value is None:
                 return None
-            return value.decode("utf-8") if isinstance(value, bytes) else value
+            return decode_redis_value(value)
         except Exception:
             logger.debug("Essential story cache get failed", exc_info=True)
             return None

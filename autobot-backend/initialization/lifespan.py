@@ -555,23 +555,9 @@ async def _init_transcriber_db(app: FastAPI) -> None:
     if not enabled:
         logger.info("Transcriber DB init skipped (TRANSCRIBER_ENABLED != true)")
         return
-    try:
-        from transcriber.database import Database
-        from transcriber.upload_security import get_upload_base_dir, transcriber_data_dir, transcriber_db_path
+    from transcriber.store_startup import init_transcriber_store
 
-        data_dir = transcriber_data_dir()
-        data_dir.mkdir(parents=True, exist_ok=True)
-        upload_dir = get_upload_base_dir()  # the one the path guard allows (#19823)
-        (data_dir / "processed").mkdir(exist_ok=True)
-        (data_dir / "exports").mkdir(exist_ok=True)
-        db = Database(str(transcriber_db_path()))  # the one file Celery opens too (#23454)
-        await db.connect()
-        app.state.transcriber_db = db
-        app.state.transcriber_upload_dir = str(upload_dir)
-        app.state.transcriber_export_dir = str(data_dir / "exports")
-        logger.info("Transcriber DB initialized")
-    except Exception as _tc_err:
-        logger.warning("Transcriber DB init failed (non-critical): %s", _tc_err)
+    await init_transcriber_store(app)  # opens the store, then proposes relocating an old one (#23526)
 
     # Register speech providers (GH#10128 F3). Non-critical — a single bad provider must not abort startup.
     try:
@@ -1367,10 +1353,11 @@ async def _init_llm_adapters() -> None:
             OpenAIAdapter,
         )
         from llm_shared.adapters.registry import get_adapter_registry
+        from services.provider_key_process_init import hydrate_this_process
         from services.provider_key_vault import registration_refusal, resolve_provider_key
 
+        await asyncio.to_thread(hydrate_this_process)  # settle the vault off the loop: skips below are permanent
         registry = get_adapter_registry()
-
         # Ollama — always registered (local provider, no key required)
         try:
             ollama_url = _cfg.ollama_url  # equivalent to get_ollama_url(); avoids a second ssot_config import (#15276)
@@ -1380,7 +1367,6 @@ async def _init_llm_adapters() -> None:
             registry.register(ollama)
         except Exception as exc:
             logger.debug("Ollama adapter registration skipped: %s", exc)
-
         # OpenAI, Anthropic, Groq — registered when the key resolves (vault first; env fallback, #15276);
         # a vault refusal skips that adapter with the reason logged, never the others (#18094).
         for name, field, adapter_cls in (
@@ -2119,6 +2105,8 @@ async def _stop_request_and_scheduled_work(app: FastAPI, report: _ShutdownReport
     await shutdown_steps.stop_state_services(app, report)
     await shutdown_steps.stop_connector_and_skill_schedulers(app, report)
     await shutdown_steps.stop_vector_store_workers(app, report)
+    # After the vector flush, which it must not delay (cleanups run meanwhile); stage 3 closes the pool and DB they use.
+    await shutdown_steps.drain_source_delete_cleanups(report)
     await shutdown_steps.stop_documentation_watchers(report)
     await shutdown_steps.stop_doc_sync_queue_worker(app, report)
 
@@ -2131,9 +2119,7 @@ async def _stop_request_and_scheduled_work(app: FastAPI, report: _ShutdownReport
 
     await shutdown_steps.stop_gateway(app, report)
     await shutdown_steps.stop_event_client_senders(report)
-    # Issue #726: Stop SLM reconciler
-    # REMOVED as part of Issue #729 - SLM moved to slm-server
-    # SLM server manages its own reconciler lifecycle
+    # The SLM reconciler (#726) is not stopped here: it moved to slm-server, which manages its lifecycle (#729).
 
 
 async def _drain_background_work(app: FastAPI, report: _ShutdownReport) -> None:

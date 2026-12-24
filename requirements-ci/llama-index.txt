@@ -11,4 +11,6 @@ llama-index-vector-stores-chroma
 # (>=0.5.0 all declare Requires-Python <3.14). Unused in production — Chroma is the
 # vector store; the only reference is a stubbed import in a test. Re-add (current
 # version) once it publishes py3.14 support.
-llama-index-readers-file>=0.7.0,<1.0.0
+# llama-index-readers-file removed (#23619): every release requires pypdf<7, below the
+# 7.2.0 that fixes CVE-2026-150312. Nothing imports it (PDFs go through
+# media/document/extraction.py). Re-add only once a release accepts pypdf 7.

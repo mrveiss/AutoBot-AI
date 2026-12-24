@@ -82,6 +82,18 @@ if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
 fi
 
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  printf '%s\\n' "$*" >> "$STATE/gh_view_args"
+  if [ "${GH_PR_VIEW_MODE:-none}" = "closed" ]; then
+    # The branch has only a CLOSED PR: real gh answers exit 0, and the hook's
+    # `--jq 'select(.state == "OPEN")'` filter turns that into an empty line (#23078).
+    exit 0
+  fi
+  if [ "${GH_PR_VIEW_MODE:-none}" = "open_with_debug" ]; then
+    # GH_DEBUG=api: request diagnostics go to stderr; stdout stays the bare PR number (#23538 review).
+    echo "* Request at 2026-01-01 --> GET api" >&2
+    echo 4242
+    exit 0
+  fi
   # Real gh's message for a branch with no open PR yet -- Phase 7 (#16859).
   echo "no pull requests found for branch \\"$3\\"" >&2
   exit 1
@@ -145,7 +157,13 @@ def _seed_repo(tmp_path: Path, env: dict, branch: str) -> tuple[Path, str, str]:
 
 
 def _run_hook(
-    tmp_path: Path, *, include_gh: bool = True, open_prs: int = 0, gh_fail: bool = False, new_branch: bool = True
+    tmp_path: Path,
+    *,
+    include_gh: bool = True,
+    open_prs: int = 0,
+    gh_fail: bool = False,
+    new_branch: bool = True,
+    pr_view_mode: str = "none",
 ) -> tuple[subprocess.CompletedProcess, list[str]]:
     bin_dir = _make_sandbox(tmp_path, include_gh=include_gh)
     state = tmp_path / "state"
@@ -160,6 +178,7 @@ def _run_hook(
             # The retired knob: setting it to 1 must change nothing.
             "AUTOBOT_OPEN_PR_CAP": "1",
             "GH_FAIL": "1" if gh_fail else "0",
+            "GH_PR_VIEW_MODE": pr_view_mode,
             # #19472: the default fast gate needs the repo's guard tests and a pytest-capable
             # interpreter, which this synthetic repo and sandbox PATH do not have; this file
             # tests that no open-PR cap remains. prepush_stages_19472_test drives the fast gate.
@@ -207,3 +226,21 @@ def test_existing_branch_push_still_passes(tmp_path: Path) -> None:
     result, calls = _run_hook(tmp_path, open_prs=1000, new_branch=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "pr list" not in calls, calls
+
+
+def test_a_closed_pr_is_not_the_branchs_pr(tmp_path: Path) -> None:
+    """#23078/#23513: a branch whose only PR is CLOSED has no open PR, so its body is never judged."""
+    result, _ = _run_hook(tmp_path, pr_view_mode="closed")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "no open PR yet" in result.stdout + result.stderr
+    assert "exists for" not in result.stdout + result.stderr
+    view_args = (tmp_path / "state" / "gh_view_args").read_text(encoding="utf-8")
+    assert "state" in view_args and "OPEN" in view_args, f"the lookup must ask for the state, got: {view_args}"
+
+
+def test_gh_diagnostics_on_stderr_never_enter_the_pr_number(tmp_path: Path) -> None:
+    """#23538 review: stderr noise (GH_DEBUG=api) must not be passed to the body validator as part of the number."""
+    result, _ = _run_hook(tmp_path, pr_view_mode="open_with_debug")
+    text = result.stdout + result.stderr
+    assert "PR #4242 exists for" in text, text
+    assert "Request at" not in text.split("PR #", 1)[1].split("exists for", 1)[0], text

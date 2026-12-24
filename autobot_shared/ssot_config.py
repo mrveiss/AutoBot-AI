@@ -1469,7 +1469,6 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     # documents for a guaranteed CPU ceiling.
     document_ocr_enabled: str = Field(default="", alias="AUTOBOT_DOCUMENT_OCR_ENABLED")
     chat_ssot_strict: str = Field(default="", alias="AUTOBOT_CHAT_SSOT_STRICT")
-    chat_timeout: int = Field(default=30, alias="AUTOBOT_CHAT_TIMEOUT")
     chromadb_auth_token: str = Field(
         default="",
         alias="AUTOBOT_CHROMADB_AUTH_TOKEN",
@@ -2008,7 +2007,6 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     virustotal_rate_limit: int = Field(default=4, alias="VIRUSTOTAL_RATE_LIMIT")
     vertex_ai_location: str = Field(default="us-central1", alias="VERTEX_AI_LOCATION")
     vertex_ai_project: str = Field(default="", alias="VERTEX_AI_PROJECT")
-    vertex_ai_service_account_json: str = Field(default="", alias="VERTEX_AI_SERVICE_ACCOUNT_JSON")
     vllm_dtype: str = Field(default="auto", alias="VLLM_DTYPE")
     vllm_gpu_memory_utilization: str = Field(default="0.9", alias="VLLM_GPU_MEMORY_UTILIZATION")
     vllm_host: str = Field(default="http://127.0.0.1:8000", alias="VLLM_HOST")

@@ -46,7 +46,6 @@ UNCOVERED_READS: frozenset[str] = frozenset(
         ".github/workflows/sync-branches-with-main.yml",
         ".mcp/autobot-mcp-server.js",
         ".pre-commit-config.yaml",
-        "autobot-frontend/scripts/check-ts-delta.sh",
         # #17329: hardcoded_values_scope_agreement_test.py passes these three as
         # PARAMETERS to hv_path_in_scan_dirs, a pure string predicate -- it never
         # opens them, and its verdict cannot change when their content does.
@@ -146,7 +145,9 @@ UNCOVERED_READS: frozenset[str] = frozenset(
 #: LOWERED 27 -> 26 by #22745: the SLM `openapi.json` is no longer committed (gitignored) and no guard reads it.
 #: LOWERED 26 -> 24 by #19368: the filter now covers `docker/**/*.sh`, so `docker/secrets-init.sh` and
 #: `docker/with-secrets.sh` are covered rather than recorded.
-MAX_UNCOVERED_READS = 24
+#: LOWERED 24 -> 23 by #23520: `autobot-frontend/scripts/check-ts-delta.sh` is retired (vue-tsc has one gate at 0), and
+#: with it the only guard that read it.
+MAX_UNCOVERED_READS = 23
 
 #: A deliberate raise of ``MAX_UNCOVERED_READS`` is recorded here, as
 #: ``(value, "#issue")``. #17650's criterion is that raising is **justified**, not

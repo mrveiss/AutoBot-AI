@@ -144,7 +144,22 @@ register_env_var(
         type=float,
         default=60.0,
         description=(
-            "Seconds one summariser LLM call may take before it is abandoned and counted as a " "summarisation failure."
+            "Seconds one summariser LLM call a request waits on may take before it is abandoned. The background "
+            "rolling refresh adds its output cap divided by AUTOBOT_SUMMARIZER_MIN_TOKENS_PER_SECOND to it."
+        ),
+        component="chat",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SUMMARIZER_MIN_TOKENS_PER_SECOND",
+        type=float,
+        default=1.0,
+        description=(
+            "Slowest generation rate, in tokens per second, the background rolling refresh still waits for: its "
+            "deadline is AUTOBOT_SUMMARIZER_TIMEOUT_SECONDS plus max_tokens / this, and the rolling-summary lock "
+            "is sized from it."
         ),
         component="chat",
     )
@@ -359,6 +374,19 @@ register_env_var(
             "Seconds a chat handler that found no Redis client (disabled, or down) waits before asking for one "
             "again, so the conversation cache comes back without a connect attempt on every request (#23287). "
             "Clamped to 1-3600."
+        ),
+        component="chat",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CHAT_TIMEOUT",
+        type=int,
+        default=120,
+        description=(
+            "Seconds POST /api/chat waits for one whole turn (api/chat.py, #1907). Unset, it "
+            "follows AUTOBOT_TIMEOUT_LLM_LONG (#23503): the old fixed 30 s cut a local-model turn."
         ),
         component="chat",
     )

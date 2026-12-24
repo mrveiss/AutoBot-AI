@@ -509,16 +509,6 @@ class LLMService(LLMResponseCacheMixin):
             span.set_attribute("llm.request_id", request_id)
             span.set_attribute("llm.agent_type", agent_type)
 
-            if not llm_params.get("stream", False):
-                cached, cache_key = await self._optimized_check_cache(
-                    messages, model_name, "vllm", request_id, start_time, top_p=llm_params.get("top_p")
-                )
-                if cached is not None:
-                    self._calculate_cache_hit_rate(cached)
-                    span.set_attribute("llm.cached", True)
-                    return cached
-
-            self._request_count += 1
             request = LLMRequest(
                 messages=messages,
                 provider="vllm",  # type: ignore[arg-type]
@@ -526,6 +516,13 @@ class LLMService(LLMResponseCacheMixin):
                 request_id=request_id,
                 **llm_params,
             )
+            cached, cache_key = await self._optimized_lookup(request, messages, start_time)
+            if cached is not None:
+                self._calculate_cache_hit_rate(cached)
+                span.set_attribute("llm.cached", True)
+                return cached
+
+            self._request_count += 1
             if (refusal := await chat_budget_refusal(request)) is not None:  # budget gate (#16845)
                 return refusal
 

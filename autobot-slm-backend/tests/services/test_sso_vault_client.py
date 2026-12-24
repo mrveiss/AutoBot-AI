@@ -10,7 +10,6 @@ The conftest pre-stubs user_management.services.*, so the modules are loaded by 
 from __future__ import annotations
 
 import base64
-import importlib.util
 import os
 import sys
 import types
@@ -22,6 +21,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.testkit.module_loader import load_module_from_path
 from autobot_shared.time_utils import utc_timestamp
 
 # Directory of the autobot-slm-backend package root
@@ -29,15 +29,6 @@ _BACKEND = Path(__file__).parent.parent.parent
 import test_slm_vault_double as _slm_double  # noqa: E402  (#22630: the SLM vault over in-memory rows)
 
 _TYPE_SSO = "sso-credential"
-
-
-def _load_module(rel_path: str, mod_name: str):
-    """Load a real .py file bypassing sys.modules stubs."""
-    spec = importlib.util.spec_from_file_location(mod_name, _BACKEND / rel_path)
-    mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
-    # Inject lightweight stubs for any imports the module needs at load time.
-    spec.loader.exec_module(mod)  # type: ignore[union-attr]
-    return mod
 
 
 # Pre-stub aiohttp (not installed in test env) before loading vault client
@@ -85,16 +76,17 @@ _uvc_stub.is_configured = lambda: False  # type: ignore[attr-defined]
 sys.modules["user_management.services.vault_client"] = _uvc_stub
 
 # Load vault_client directly (reads real module code)
-_vault_client_mod = _load_module(
-    "user_management/services/vault_client.py",
-    "_vault_client_under_test",
+_vault_client_mod = load_module_from_path(
+    "_vault_client_under_test", _BACKEND / "user_management/services/vault_client.py", register=False
 )
 
 
 def _load_rotation():
     """Load sso_rotation by path under the double's import seams (attribute patches only)."""
     with _slm_double.import_seams():
-        return _load_module("user_management/services/sso_rotation.py", "_sso_rotation_under_test")
+        return load_module_from_path(
+            "_sso_rotation_under_test", _BACKEND / "user_management/services/sso_rotation.py", register=False
+        )
 
 
 # Load sso_rotation directly (needs minimal stubs)
@@ -147,27 +139,27 @@ class TestUnifiedVaultClientConfig:
 
     def test_check_configured_raises_when_both_keys_missing(self, monkeypatch):
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_KEY", "")
-        monkeypatch.setattr(_vault_client_mod, "_INTERNAL_API_KEY", "")
+        monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "")
         with pytest.raises(_vault_client_mod.VaultClientError, match="AUTOBOT_INTERNAL_API_KEY"):
             _vault_client_mod._check_configured()
 
     def test_check_configured_passes_with_service_key(self, monkeypatch):
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_KEY", "aabbcc" * 10)
-        monkeypatch.setattr(_vault_client_mod, "_INTERNAL_API_KEY", "")
+        monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "")
         _vault_client_mod._check_configured()  # must not raise
 
     def test_is_configured_false_without_either_key(self, monkeypatch):
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_KEY", "")
-        monkeypatch.setattr(_vault_client_mod, "_INTERNAL_API_KEY", "")
+        monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "")
         assert _vault_client_mod.is_configured() is False
 
     def test_is_configured_true_with_service_key(self, monkeypatch):
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_KEY", "aabbcc" * 10)
-        monkeypatch.setattr(_vault_client_mod, "_INTERNAL_API_KEY", "")
+        monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "")
         assert _vault_client_mod.is_configured() is True
 
     def test_auth_headers_returns_hmac_three_keys_when_no_internal_key(self, monkeypatch):
-        monkeypatch.setattr(_vault_client_mod, "_INTERNAL_API_KEY", "")
+        monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "")
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_KEY", "aabbcc" * 10)
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_ID", "test-slm")
         headers = _vault_client_mod._auth_headers("POST", "/api/v2/secrets/system")
@@ -178,24 +170,24 @@ class TestUnifiedVaultClientConfig:
 
     def test_is_configured_true_with_internal_api_key(self, monkeypatch):
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_KEY", "")
-        monkeypatch.setattr(_vault_client_mod, "_INTERNAL_API_KEY", "shared-secret-key")
+        monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "shared-secret-key")
         assert _vault_client_mod.is_configured() is True
 
     def test_check_configured_passes_with_internal_api_key(self, monkeypatch):
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_KEY", "")
-        monkeypatch.setattr(_vault_client_mod, "_INTERNAL_API_KEY", "shared-secret-key")
+        monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "shared-secret-key")
         _vault_client_mod._check_configured()  # must not raise
 
     def test_auth_headers_prefers_internal_api_key_over_hmac(self, monkeypatch):
         """When AUTOBOT_INTERNAL_API_KEY is set it wins over SLM_SERVICE_KEY (Option A)."""
-        monkeypatch.setattr(_vault_client_mod, "_INTERNAL_API_KEY", "my-shared-key")
+        monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "my-shared-key")
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_KEY", "aabbcc" * 10)
         headers = _vault_client_mod._auth_headers("GET", "/api/v2/secrets/system")
         assert set(headers.keys()) == {"X-Internal-API-Key"}
         assert headers["X-Internal-API-Key"] == "my-shared-key"
 
     def test_auth_headers_only_internal_key_no_hmac_fields(self, monkeypatch):
-        monkeypatch.setattr(_vault_client_mod, "_INTERNAL_API_KEY", "only-this-key")
+        monkeypatch.setenv("AUTOBOT_INTERNAL_API_KEY", "only-this-key")
         monkeypatch.setattr(_vault_client_mod, "_SERVICE_KEY", "")
         headers = _vault_client_mod._auth_headers("POST", "/api/v2/secrets/system")
         assert "X-Service-Signature" not in headers

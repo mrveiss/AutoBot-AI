@@ -245,7 +245,6 @@ jobs:
       run_python_suite: ${{ steps.gp.outputs.self == 'true' || steps.suite.outputs.python == 'true' }}
       # #22584: only frontend paths changed (PR into main, no `ci:full`). Empty (step failed) means the full suite.
       frontend_only: ${{ steps.guard_subjects.outputs.frontend_only }}
-      run_frontend_tests: ${{ steps.gp.outputs.self == 'true' || steps.fe.outputs.frontend == 'true' }}
       run_code_quality: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.cq.outputs.backend == 'true' }}
       run_startup_smoke: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.startup_smoke == 'true' }}
       run_unit_tests: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.fe.outputs.frontend == 'true' }}
@@ -272,14 +271,17 @@ jobs:
       run_slm_types: ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.slm_types != 'false' }}
       # verify-precommit-config is never filtered; only its repo-wide sweep is scoped.
       run_precommit_sweep: ${{ steps.docs.outputs.precommit_sweep == 'true' }}
+      # #23520: the frontend Security Scan this check absorbed ran on merge_group; a merge_group has no PR-sized diff.
       run_security: >-
         ${{ steps.pr.outputs.is-stack == 'true'
+            || github.event_name == 'merge_group'
+            || steps.fe.outputs.frontend == 'true'
             || (steps.pr.outputs.is-pr == 'true'
                 && (steps.gp.outputs.self == 'true' || steps.gp.outputs.security_scope == 'true')) }}
-      run_deps_scan: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' }}
+      # #23520: the frontend npm audit moved into this scan from the frontend suite, which ran it on frontend source.
+      run_deps_scan: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.bp.outputs.deps == 'true' || steps.fe.outputs.frontend == 'true' }}
       run_static_analysis: ${{ steps.gp.outputs.self == 'true' || steps.bp.outputs.static_analysis == 'true' }}
       codeql_languages: ${{ steps.langs.outputs.languages }}
-      run_ai_review: ${{ steps.pr.outputs.is-pr == 'true' && (steps.gp.outputs.self == 'true' || steps.bp.outputs.reviewable == 'true') }}
       run_npm: >-
         ${{ steps.gp.outputs.self == 'true' || steps.gp.outputs.npm_browser_worker == 'true'
             || steps.gp.outputs.npm_mcp == 'true' || steps.gp.outputs.npm_sdk_ts == 'true'
@@ -1439,7 +1441,12 @@ jobs:
         else
           git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
         fi
-        out=$(python -m pytest scripts/lint_conventions_test.py repo_tests/python_filter_covers_its_guards_test.py -q -rs) || { echo "$out"; exit 1; }
+        # #23520: only the two tests that skip in a shallow checkout (the allowlist's two history entries); the
+        # rest of both files already ran once in the shards.
+        out=$(python -m pytest \
+          scripts/lint_conventions_test.py::test_every_sha_exemption_names_a_commit_that_exists \
+          repo_tests/python_filter_covers_its_guards_test.py::test_the_ceiling_may_not_rise_above_the_base_revision \
+          -q -rs) || { echo "$out"; exit 1; }
         echo "$out"
         if grep -q SKIPPED <<< "$out"; then
           echo "::error::a git-history guard was skipped"
@@ -1452,8 +1459,12 @@ jobs:
     - name: Record this shard's evidence
       timeout-minutes: 35
       run: |
+        # #23588: a stack run that selected tests collected only repo_tests/ plus the selection, so the required files
+        # and the floor are over that scope; STACK_SELECTION is already false after the whole-suite fallback above.
+        selection=""
+        [ "${STACK_SELECTION:-false}" = "true" ] && selection="$RUNNER_TEMP/stack-selection.txt"
         python3 pipeline-scripts/suite_evidence.py meta --shard "$SHARD" --splits "$SPLITS" \
-          --out "$RUNNER_TEMP/python-suite-evidence/shard-meta.json"
+          --selection "$selection" --out "$RUNNER_TEMP/python-suite-evidence/shard-meta.json"
       env:
         SHARD: ${{ matrix.shard }}
         SPLITS: ${{ strategy.job-total }}
@@ -1504,6 +1515,7 @@ jobs:
     uses: ./.github/workflows/_python-frontend-guards.yml
     with:
       base_sha: "${{ needs.changes.outputs.base_sha }}"
+      trusted: ${{ needs.changes.outputs.trusted == 'true' }}
       runner: ${{ needs.changes.outputs.runner }}
     permissions: {contents: read}
 
@@ -1668,61 +1680,6 @@ jobs:
           done
           exit "$rc"
 
-  frontend-tests:
-    needs: [changes, short-check]
-    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_frontend_tests == 'true' }}
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
-    steps:
-    - uses: actions/checkout@v7
-
-    - name: Set up the frontend toolchain
-      uses: ./.github/actions/setup-frontend
-      with:
-        package-dirs: autobot-frontend
-        cache-dependency-path: autobot-frontend/package-lock.json
-
-    - name: Run frontend linting
-      run: |
-        cd autobot-frontend
-        npm run lint
-
-    - name: Check i18n keys
-      run: |
-        cd autobot-frontend
-        npm run check:i18n
-
-    - name: Run frontend type checking
-      env:
-        # Baseline from #7227: known type-debt. Same gate as frontend-typecheck-regression.yml.
-        BASELINE: 240
-      run: |
-        cd autobot-frontend
-        set +e
-        ERRORS=$(npx vue-tsc --noEmit -p tsconfig.app.json 2>&1 | grep -cE "error TS")
-        echo "Type error baseline: $BASELINE  current: $ERRORS"
-        if [ "$ERRORS" -gt "$BASELINE" ]; then
-          echo "Regression: $ERRORS > $BASELINE type errors"
-          exit 1
-        fi
-        echo "Type check passed ($ERRORS errors within baseline of $BASELINE)"
-
-    - name: Build frontend
-      run: |
-        cd autobot-frontend
-        npm run build
-
-    - name: Run frontend unit tests with coverage gate
-      run: |
-        cd autobot-frontend
-        # test:coverage enforces the floors in autobot-frontend/vitest.config.ts
-        # (source of truth, #17324); 70% is the long-term target, not the enforced value.
-        npm run test:coverage
-
-    - name: Cleanup
-      if: always()
-      run: |
-        rm -rf autobot-frontend/node_modules autobot-frontend/dist || true
-
   # Work behind the `code-quality` gate. Only the body's one secret is passed, by name (never `secrets: inherit`).
   run-code-quality:
     needs: [changes, short-check]
@@ -1775,6 +1732,7 @@ jobs:
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_startup_smoke == 'true' }}
     uses: ./.github/workflows/_gate-startup-import-smoke.yml
     with:
+      trusted: ${{ needs.changes.outputs.trusted == 'true' }}
       runner: ${{ needs.changes.outputs.runner }}
     permissions:
       contents: read
@@ -1898,6 +1856,7 @@ jobs:
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_api_wiring == 'true' }}
     uses: ./.github/workflows/_gate-api-wiring.yml
     with:
+      trusted: ${{ needs.changes.outputs.trusted == 'true' }}
       runner: ${{ needs.changes.outputs.runner }}
     permissions:
       contents: read
@@ -1983,6 +1942,7 @@ jobs:
     permissions:
       contents: read
     with:
+      trusted: ${{ needs.changes.outputs.trusted == 'true' }}
       runner: ${{ needs.changes.outputs.runner }}
       run_types: ${{ needs.changes.outputs.run_types }}
       run_slm_types: ${{ needs.changes.outputs.run_slm_types }}
@@ -2114,21 +2074,6 @@ jobs:
       draft: ${{ needs.changes.outputs.draft }}
       runner: ${{ needs.changes.outputs.runner }}
 
-  run-ai-security-review:
-    needs: [changes, short-check]
-    if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.trusted == 'true' && needs.changes.outputs.run_ai_review == 'true' }}
-    uses: ./.github/workflows/_gate-ai-security-review.yml
-    with:
-      runner: ${{ needs.changes.outputs.runner }}
-      pr_number: ${{ needs.changes.outputs.pr_number }}
-      base_sha: ${{ needs.changes.outputs.base_sha }}
-      head_sha: ${{ needs.changes.outputs.head_sha }}
-    secrets:
-      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-    permissions:
-      contents: read
-      pull-requests: write
-
   run-npm-package-tests:
     needs: [changes, short-check]
     if: ${{ needs.changes.outputs.ready == 'true' && needs.changes.outputs.run_npm == 'true' }}
@@ -2160,13 +2105,13 @@ jobs:
 
   deployment-check:
     runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
-    needs: [changes, short-check, python-suite, frontend-tests]
+    needs: [changes, short-check, python-suite, run-frontend-test]
     # The ref test that limited this to a push to main or release is gone with the push trigger (that run never
     # exists now); it runs after the suites on every run that has them.
     if: |
       needs.changes.outputs.ready == 'true' &&
       (needs.python-suite.result == 'success' || needs.python-suite.result == 'skipped') &&
-      (needs.frontend-tests.result == 'success' || needs.frontend-tests.result == 'skipped')
+      (needs.run-frontend-test.result == 'success' || needs.run-frontend-test.result == 'skipped')
 
     steps:
     - uses: actions/checkout@v7
@@ -2177,6 +2122,7 @@ jobs:
     - name: Set up the Python suite environment (cached virtualenv, #22924)
       uses: ./.github/actions/setup-python-suite
       with:
+        trusted: ${{ needs.changes.outputs.trusted == 'true' }}
         system-packages: 'false'
 
     - name: Create necessary directories and config files

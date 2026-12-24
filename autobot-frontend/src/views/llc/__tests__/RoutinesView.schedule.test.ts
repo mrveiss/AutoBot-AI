@@ -31,7 +31,7 @@ function routeGets() {
 }
 
 async function mountView() {
-  const wrapper = mount(RoutinesView, { props: { companyId: 'c1' }, global: { plugins: [i18n] } })
+  const wrapper = mount(RoutinesView, { props: { companyId: 'c1' }, global: { plugins: [i18n], stubs: { Teleport: true } } })
   await flushPromises()
   return wrapper
 }
