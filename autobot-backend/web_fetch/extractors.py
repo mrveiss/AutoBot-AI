@@ -23,6 +23,7 @@ from typing import Any, Dict, Tuple
 
 from autobot_shared.logging_manager import get_logger
 from media.document.html_extraction import CHROME_TAGS, INERT_TAGS
+from web_fetch.ingest import _prepend_title
 
 logger = get_logger(__name__)
 
@@ -100,19 +101,23 @@ class InspectedPage:
     """The fetched page as the firewall saw it. Never part of :func:`extract_url`'s result (#17855)."""
 
     url: str
-    title: str  # inspected on its own, as ingest stores it; "" unless it and the body passed
+    title: str  # ingest stores it as a heading above markdown; "" unless that composed text passed
     markdown: str | None  # inspected text without the firewall's framing; None unless the verdict was PASS
 
 
-async def _passed_title(title: str, url: str) -> str:
-    """*title* when the firewall passes it, else "": it is page-controlled and ingest stores it (#17855)."""
+async def _passed_title(title: str, body: str, url: str) -> str:
+    """*title* when the firewall passes the document ingest builds from it and *body*, else "" (#17855).
+
+    Inspected composed, not alone: a phrase split across the two would pass each half.
+    """
     from security.content_firewall import ContentSource, FirewallAction, get_content_firewall
 
-    if not title:
-        return ""
-    verdict = await get_content_firewall().inspect(title, source=ContentSource.WEB, context_label=url)
+    document = _prepend_title(body, title)
+    if document == body:
+        return ""  # no title, or the body opens with its own heading: ingest stores the body alone
+    verdict = await get_content_firewall().inspect(document, source=ContentSource.WEB, context_label=url)
     if verdict.blocked or verdict.escalated or verdict.action != FirewallAction.PASS:
-        logger.warning("title of %s left out of the stored page: the firewall did not pass it", url)
+        logger.warning("title of %s left out of the stored page: the firewall did not pass it with the body", url)
         return ""
     return title
 
@@ -133,7 +138,7 @@ async def _fetch_inspected(url: str, render: str) -> Tuple[InspectedPage, str]:
     if fw_verdict.blocked or fw_verdict.escalated:
         raise RuntimeError(f"web_content_withheld_by_firewall: risk={fw_verdict.risk.value}")
     stored = safe_markdown if fw_verdict.action == FirewallAction.PASS else None
-    title = await _passed_title(result.title, url) if stored is not None else ""
+    title = await _passed_title(result.title, stored, url) if stored is not None else ""
     return InspectedPage(url=result.url, title=title, markdown=stored), fw_verdict.content
 
 

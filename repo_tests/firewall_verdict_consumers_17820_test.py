@@ -40,8 +40,8 @@ _ROOTS = ("autobot-backend", "autobot-slm-backend", "autobot_shared")
 _FIREWALL_MODULE = "autobot-backend/security/content_firewall.py"
 _CONSTRUCTORS = frozenset({"get_content_firewall", "ContentFirewall"})
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
-#: Consumers outside the firewall module when the guard landed; fewer means the scan lost sight of them.
-_MIN_CONSUMERS = 8
+#: Consumer functions outside the firewall module today; fewer means the scan lost sight of one.
+_MIN_CONSUMERS = 9
 
 
 def _dotted(node: ast.AST | None) -> str:
