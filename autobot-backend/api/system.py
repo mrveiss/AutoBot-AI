@@ -215,8 +215,10 @@ def _build_frontend_services_config(ollama_url: str, redis_config: dict) -> dict
     return {
         "ollama": {
             "url": ollama_url,
-            "endpoint": config.get("backend.llm.local.providers.ollama.endpoint", ollama_generate_url(ollama_url)),
-            "embedding_endpoint": config.get(
+            "endpoint": config.get_nested(
+                "backend.llm.local.providers.ollama.endpoint", ollama_generate_url(ollama_url)
+            ),
+            "embedding_endpoint": config.get_nested(
                 "backend.llm.embedding.providers.ollama.endpoint",
                 ollama_embeddings_url(ollama_url),
             ),
@@ -231,10 +233,7 @@ def _build_frontend_services_config(ollama_url: str, redis_config: dict) -> dict
             "enabled": redis_config.get("enabled", True),
         },
         "lmstudio": {
-            "url": config.get(
-                "backend.llm.local.providers.lmstudio.endpoint",
-                ssot_config.llm.lmstudio_host,
-            ),
+            "url": config.get_nested("backend.llm.local.providers.lmstudio.endpoint", ssot_config.llm.lmstudio_host),
         },
         # Issue #6232: Expose canonical WebSocket base URL so the frontend
         # can validate/override the build-time ssot-config value at runtime.
@@ -248,27 +247,27 @@ def _build_frontend_meta_config() -> dict:
     """Helper for get_frontend_config. Build api/features/ui/defaults sections. Ref: #1088."""
     return {
         "api": {
-            "timeout": config.get("backend.timeout", 60) * 1000,  # milliseconds
-            "retry_attempts": config.get("backend.max_retries", 3),
-            "streaming": config.get("backend.streaming", False),
+            "timeout": config.get_nested("backend.timeout", 60) * 1000,  # milliseconds
+            "retry_attempts": config.get_nested("backend.max_retries", 3),
+            "streaming": config.get_nested("backend.streaming", False),
         },
         "features": {
-            "voice_enabled": config.get("voice_interface.enabled", False),
-            "knowledge_base_enabled": config.get("knowledge_base.enabled", True),
-            "developer_mode": config.get("developer.enabled", True),
+            "voice_enabled": config.get_nested("voice_interface.enabled", False),
+            "knowledge_base_enabled": config.get_nested("knowledge_base.enabled", True),
+            "developer_mode": config.get_nested("developer.enabled", True),
         },
         "ui": {
-            "theme": config.get("ui.theme", "light"),
-            "animations": config.get("ui.animations", True),
-            "font_size": config.get("ui.font_size", "medium"),
+            "theme": config.get_nested("ui.theme", "light"),
+            "animations": config.get_nested("ui.animations", True),
+            "font_size": config.get_nested("ui.font_size", "medium"),
         },
         "defaults": {
-            "welcome_message": config.get("chat.default_welcome_message", "Hello! How can I assist you today?"),
-            "model_name": config.get(
+            "welcome_message": config.get_nested("chat.default_welcome_message", "Hello! How can I assist you today?"),
+            "model_name": config.get_nested(
                 "backend.llm.local.providers.ollama.selected_model",
                 ModelConsts.DEFAULT_OLLAMA_MODEL,
             ),
-            "max_chat_messages": config.get("chat.max_messages", 100),
+            "max_chat_messages": config.get_nested("chat.max_messages", 100),
         },
     }
 

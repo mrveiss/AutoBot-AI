@@ -21,7 +21,7 @@ def vllm_default_model() -> str:
     try:
         from config.manager import get_config_manager
 
-        return get_config_manager().get("llm.vllm.default_model", _VLLM_FALLBACK_MODEL)
+        return get_config_manager().get_nested("llm.vllm.default_model", _VLLM_FALLBACK_MODEL)
     except Exception:
         logger.warning("vLLM default model unreadable from config; using %s", _VLLM_FALLBACK_MODEL, exc_info=True)
         return _VLLM_FALLBACK_MODEL
