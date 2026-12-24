@@ -18,6 +18,7 @@ afterwards would read a state the wipe had already changed.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Awaitable, Callable
 
 from autobot_shared.embedding_model import read_embedding_space_strict
@@ -68,10 +69,11 @@ async def default_chroma_client():
     """
     from config.manager import get_config_manager
     from knowledge.backends import get_async_default_client
-    from knowledge.chroma_settings import configured_path, refuse_if_default_store_holds_data
+    from knowledge.chroma_settings import configured_path, is_another_store, refuse_if_default_store_holds_data
 
     path = configured_path(get_config_manager())
-    await refuse_if_default_store_holds_data(path, kb_collection_names())
+    if await asyncio.to_thread(is_another_store, path):  # the names cost a Redis read; the default path needs none
+        await refuse_if_default_store_holds_data(path, await asyncio.to_thread(kb_collection_names))
     return await get_async_default_client(db_path=path)
 
 

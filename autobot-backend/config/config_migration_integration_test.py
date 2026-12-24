@@ -54,6 +54,8 @@ class TestConfigurationMigration:
         import desktop_streaming_manager as dsm
 
         monkeypatch.setenv("CUSTOM_VAR", "from-the-process")
+        for reader in ("get", "get_nested"):
+            monkeypatch.setattr(ConfigManager, reader, lambda _self, _key, _default=None: {"CUSTOM_VAR": "configured"})
         process = SimpleNamespace(wait=AsyncMock(), returncode=0)
         with patch.object(dsm.asyncio, "create_subprocess_exec", AsyncMock(return_value=process)) as spawn:
             assert await dsm._run_xdotool_command(99, "key", "a")

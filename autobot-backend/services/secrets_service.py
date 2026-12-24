@@ -38,8 +38,6 @@ from utils.secrets_store_migration import (
 
 logger = get_logger(__name__)
 
-# Canonical singleton; avoids routing through config/__init__ lazy alias (Issue #3829)
-
 _INSERT_SECRET_SQL = (  # nosec B105  # parameterized SQL constant for INSERT; all values bound via ? placeholders
     "INSERT INTO secrets ("
     "id, name, description, secret_type, encrypted_value, "

@@ -271,10 +271,7 @@ class TestConfigManager:
         """Test system configuration sections"""
         cm = ConfigManager()
 
-        # Test system environment
-        sys_env = cm.get_nested("system.environment")
-        assert isinstance(sys_env, dict)
-        assert sys_env["DISPLAY"] == ":0"
+        assert cm.get_nested("system.environment") is None  # programs get the process environment (#23767)
 
         # Test desktop streaming settings
         desktop = cm.get_nested("system.desktop_streaming")

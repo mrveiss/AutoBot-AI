@@ -6,8 +6,8 @@
 
 The knowledge base and the approved wipe both read them here, so a wipe always acts on the store
 the knowledge base uses. Until #23767 these settings were ignored and every installation used the
-defaults, so a configured path may point away from a store that holds the vectors.
-:func:`refuse_if_default_store_holds_data` stops there, rather than showing an empty knowledge base.
+defaults, so a configured path or name may point away from the vectors.
+:func:`refuse_if_vectors_would_be_hidden` stops there, rather than showing an empty knowledge base.
 
 Only the knowledge base's own collections follow ``memory.chromadb.path``. Company knowledge bases
 and the document index are opened at the default store by their own code.
@@ -19,12 +19,16 @@ import asyncio
 from pathlib import Path
 from typing import Any, Iterable
 
+from autobot_shared.logging_manager import get_logger
+
+logger = get_logger(__name__)
+
 DEFAULT_PATH = "data/chromadb"
 DEFAULT_COLLECTION = "autobot_memory"
 
 
-class DefaultStoreHoldsData(RuntimeError):
-    """A new store path is configured while the default store still holds the knowledge base's vectors."""
+class VectorsWouldBeHidden(RuntimeError):
+    """The configured path or collection name would leave the knowledge base's vectors behind."""
 
 
 def configured_path(manager: Any) -> str:
@@ -47,7 +51,7 @@ def hnsw_settings(manager: Any) -> tuple[str, int, int, int]:
     return str(read("space", "cosine")), int(construction_ef), int(search_ef), int(m)
 
 
-def _is_another_store(path: str) -> bool:
+def is_another_store(path: str) -> bool:
     """Whether *path* opens a store other than an existing default one. Never creates either."""
     from utils.chromadb_client import chromadb_endpoint
 
@@ -60,10 +64,11 @@ def _is_another_store(path: str) -> bool:
 async def refuse_if_default_store_holds_data(path: str, collections: Iterable[str]) -> None:
     """Raise when *path* is not the default store and that one still holds the knowledge base's vectors.
 
-    Read only. *collections* are the names the knowledge base uses now; the default name is always checked
-    too. A default store that cannot be read raises as well: unknown is not empty.
+    Deletes and moves nothing. *collections* are the names the knowledge base uses now; the default name is
+    always checked too. A copy at the new path does not lift the refusal, because the two could differ. A
+    default store that cannot be read raises as well: unknown is not empty.
     """
-    if not await asyncio.to_thread(_is_another_store, path):
+    if not await asyncio.to_thread(is_another_store, path):
         return
     from knowledge.backends import get_async_default_client
 
@@ -74,8 +79,51 @@ async def refuse_if_default_store_holds_data(path: str, collections: Iterable[st
         if collection is not None and (count := int(await collection.count())):
             held.append(f"{name} ({count} vectors)")
     if held:
-        raise DefaultStoreHoldsData(
+        raise VectorsWouldBeHidden(
             f"memory.chromadb.path is {path!r}, but the default store {DEFAULT_PATH!r} still holds "
             f"{', '.join(held)}. The knowledge base will not start on the new path, because it would look "
-            "empty. Set the path back to the default, or move these collections first. Nothing was changed."
+            "empty. Set the path back to the default, or move these collections first (a copy is not enough). "
+            "Nothing was changed."
         )
+
+
+async def _check_renamed_collection(path: str, name: str) -> None:
+    """Raise when *name* does not exist while the default collection holds vectors; warn when it holds fewer.
+
+    An existing collection is accepted, even an empty one: the index migration fills a new name and keeps the
+    old collection, and the approved wipe empties the named one.
+    """
+    from knowledge.backends import get_async_default_client
+
+    client = await get_async_default_client(db_path=path)
+    default = await client.get_collection_or_none(DEFAULT_COLLECTION)
+    left = int(await default.count()) if default is not None else 0
+    if not left:
+        return
+    named = await client.get_collection_or_none(name)
+    if named is None:
+        raise VectorsWouldBeHidden(
+            f"memory.chromadb.collection_name is {name!r}, which does not exist, while {DEFAULT_COLLECTION!r} "
+            f"holds {left} vectors. The knowledge base will not start, because it would look empty. Correct the "
+            "name, or migrate the index to it first. Nothing was changed."
+        )
+    count = int(await named.count())
+    if count < left:
+        logger.warning(
+            "Knowledge base collection %s holds %d vectors, but %s holds %d: entries added after a migration may "
+            "be missing from it",
+            name,
+            count,
+            DEFAULT_COLLECTION,
+            left,
+        )
+
+
+async def refuse_if_vectors_would_be_hidden(path: str, configured: str, bound: str) -> None:
+    """The knowledge base's check before it opens its store.
+
+    *bound* is the collection it will use: the active embedding space's when one was switched to, else *configured*.
+    """
+    await refuse_if_default_store_holds_data(path, [bound, configured])
+    if bound == configured != DEFAULT_COLLECTION:
+        await _check_renamed_collection(path, configured)

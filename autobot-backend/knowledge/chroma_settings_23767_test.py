@@ -5,7 +5,7 @@
 """The ``memory.chromadb`` settings take effect, and a new path never hides existing vectors (#23767)."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -53,7 +53,7 @@ def test_unset_or_blank_means_the_defaults(manager):
 @pytest.mark.parametrize("held", ["autobot_memory", "mine", "space_b"])
 async def test_a_new_path_is_refused_while_the_default_store_holds_vectors(default_store, held):
     default_store.vectors[held] = 7
-    with pytest.raises(chroma_settings.DefaultStoreHoldsData, match=rf"{held} \(7 vectors\)"):
+    with pytest.raises(chroma_settings.VectorsWouldBeHidden, match=rf"{held} \(7 vectors\)"):
         await chroma_settings.refuse_if_default_store_holds_data("elsewhere", ["space_b", "mine"])
 
 
@@ -94,6 +94,37 @@ async def test_an_unreadable_default_store_is_refused(default_store):
 
 
 @pytest.mark.asyncio
+async def test_a_name_that_does_not_exist_is_refused_while_the_default_collection_holds_vectors(default_store):
+    default_store.vectors["autobot_memory"] = 7
+    with pytest.raises(chroma_settings.VectorsWouldBeHidden, match="'typo', which does not exist"):
+        await chroma_settings.refuse_if_vectors_would_be_hidden("data/chromadb", "typo", "typo")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("count", "warned"), [(0, True), (5, True), (7, False)])
+async def test_an_existing_name_opens_and_warns_when_it_holds_fewer(default_store, monkeypatch, count, warned):
+    warning = Mock()
+    monkeypatch.setattr(chroma_settings.logger, "warning", warning)
+    default_store.vectors.update({"autobot_memory": 7, "migrated": count})
+    await chroma_settings.refuse_if_vectors_would_be_hidden("data/chromadb", "migrated", "migrated")
+    assert warning.called is warned
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("vectors", "configured", "bound"),
+    [
+        ({}, "fresh", "fresh"),  # a new installation with its own name
+        ({"autobot_memory": 7}, "typo", "space_b"),  # a switched embedding space wins over the configured name
+        ({"autobot_memory": 7}, "autobot_memory", "autobot_memory"),
+    ],
+)
+async def test_a_name_that_hides_nothing_is_accepted(default_store, vectors, configured, bound):
+    default_store.vectors.update(vectors)
+    await chroma_settings.refuse_if_vectors_would_be_hidden("data/chromadb", configured, bound)
+
+
+@pytest.mark.asyncio
 async def test_the_wipe_opens_the_configured_store_and_refuses_where_the_knowledge_base_does(
     default_store, monkeypatch
 ):
@@ -105,5 +136,5 @@ async def test_the_wipe_opens_the_configured_store_and_refuses_where_the_knowled
     assert default_store.opened.await_args.kwargs == {"db_path": "elsewhere"}
 
     default_store.vectors["autobot_memory"] = 7
-    with pytest.raises(chroma_settings.DefaultStoreHoldsData):
+    with pytest.raises(chroma_settings.VectorsWouldBeHidden):
         await kb_wipe_chroma.default_chroma_client()

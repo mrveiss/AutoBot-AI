@@ -402,8 +402,8 @@ class KnowledgeBaseCore:
         try:
             chroma_path = Path(self.chromadb_path)
             logger.info("Initializing ChromaDB at path: %s", chroma_path)
-            names = [self.chromadb_collection, chroma_settings.configured_collection(self.config_manager)]
-            await chroma_settings.refuse_if_default_store_holds_data(self.chromadb_path, names)
+            named = chroma_settings.configured_collection(self.config_manager)
+            await chroma_settings.refuse_if_vectors_would_be_hidden(self.chromadb_path, named, self.chromadb_collection)
             chroma_client = get_default_client(db_path=str(chroma_path), allow_reset=False, anonymized_telemetry=False)
 
             hnsw_metadata = self._build_hnsw_metadata()
