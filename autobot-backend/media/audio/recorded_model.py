@@ -16,7 +16,12 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError, get_pinned_revision, load_verified
 from autobot_shared.ssot_hf_models import RECORDED_SPEECH_MODELS
 from llm_shared.torch_loader import lazy_torch
-from media.audio.pipeline import WHISPER_LOAD_RETRY_SECONDS, WHISPER_MODEL, hf_pipeline, whisper_device_kwargs
+from media.audio.pipeline import (
+    WHISPER_LOAD_RETRY_SECONDS,
+    WHISPER_MODEL,
+    build_speech_pipeline,
+    whisper_device_kwargs,
+)
 
 logger = get_logger(__name__)
 
@@ -84,13 +89,7 @@ def load_recorded(model_id: str) -> Any | None:
         if model_id not in _loaded:
             try:
                 (_loaded[model_id],) = load_verified(
-                    model_id,
-                    lambda revision: hf_pipeline(
-                        "automatic-speech-recognition",
-                        model=model_id,
-                        revision=revision,
-                        **whisper_device_kwargs(),
-                    ),
+                    model_id, lambda revision: build_speech_pipeline(model_id, revision)
                 )
             except ModelIntegrityError as exc:
                 _integrity_errors[model_id] = exc
