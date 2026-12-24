@@ -16,7 +16,6 @@ run, since ``forbidden_work`` is deny-only).
 """
 
 import json
-import os
 from typing import List, Optional
 
 from autobot_shared.ai_lines import (
@@ -25,7 +24,7 @@ from autobot_shared.ai_lines import (
     VERIFIED_COMPANY_KEY,
     VERIFIED_USER_KEY,
 )
-from autobot_shared.env_utils import env_int
+from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
 from orchestration.agent_registry import get_default_agents
@@ -40,13 +39,16 @@ SESSION_ROLE_TTL_SECONDS: int = env_int("AUTOBOT_SESSION_ROLE_TTL_SECONDS", 24 *
 # approval categories are read and the SLM baseline categories are mixed in (``with_baseline_categories``), so a call in
 # a gated category is held. It no longer picks the path: chat always takes the plan-only graph path, where a held call
 # is a card the person answers in chat (``POST /chats/{id}/resume``).
-# ``AUTOBOT_CHAT_APPROVAL_GATE=0`` turns the overlay off.
-def approval_gate_enabled(raw: Optional[str]) -> bool:
-    """The gate's setting from ``AUTOBOT_CHAT_APPROVAL_GATE``: unset means on, only 1/true/yes is on otherwise."""
-    return (raw if raw is not None else "1").strip().lower() in ("1", "true", "yes")
+# Only ``AUTOBOT_CHAT_APPROVAL_GATE=0/false/no/off`` turns the overlay off; a blank value or a typo keeps it on.
+CHAT_APPROVAL_GATE_ENV = "AUTOBOT_CHAT_APPROVAL_GATE"
 
 
-CHAT_APPROVAL_GATE_ENABLED: bool = approval_gate_enabled(os.environ.get("AUTOBOT_CHAT_APPROVAL_GATE"))
+def approval_gate_enabled() -> bool:
+    """The gate's setting: on when unset, blank, truthy or unrecognised; off only for 0/false/no/off."""
+    return env_flag(CHAT_APPROVAL_GATE_ENV, True)
+
+
+CHAT_APPROVAL_GATE_ENABLED: bool = approval_gate_enabled()
 
 _KEY = "autobot:session:{session_id}:role"
 _APPROVAL_KEY = "autobot:session:{session_id}:approval_categories"
