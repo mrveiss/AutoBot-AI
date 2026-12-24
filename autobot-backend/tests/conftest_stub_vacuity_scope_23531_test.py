@@ -218,3 +218,24 @@ def test_a_chained_fixture_and_a_class_pytestmark_configure_only_their_tests() -
     marked = _def("class TestA", "pytestmark = [pytest.mark.usefixtures('_scripted')]\n" + _METHOD)
     assert not _flagged(fixture + marked)
     assert _flagged(fixture + marked + _def("class TestB", _METHOD))
+
+
+def test_a_global_in_a_nested_scope_does_not_unbind_the_enclosing_import() -> None:
+    local, check = "from stubpkg.reg import Registry\n", "assert Registry().ok\n"
+    for header in ("def unrelated()", "class Unrelated"):
+        nested = _def(header, "global Registry")
+        assert _flagged(_def("def test_x()", local + nested + check)), header
+        real = _def("def test_x()", "from real.mod import Registry\n" + nested + check)
+        assert not _flagged(local + real), header
+    load = _def("def load()", "nonlocal Registry\n" + local)
+    assert _flagged(_def("def test_x(Registry)", load + "load()\n" + check))
+
+
+def test_a_class_name_means_the_definition_above_the_line_that_names_it() -> None:
+    hooked, plain = _def("class Base", _HOOK), _def("class Base", "pass")
+    test = _def("class TestA(Base)", _TEST_A)
+    assert _flagged(plain + test + hooked)
+    assert not _flagged(hooked + test + plain)
+    racer = _def("class Racer", _def("def race(self, factory)", "assert factory()"))
+    run = _def("def test_x()", "Racer().race(Registry)")
+    assert _flagged("from stubpkg.reg import Registry\n" + run + racer)

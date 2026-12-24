@@ -74,24 +74,27 @@ def _declared_names(node: ast.AST) -> set[str]:
     return set()
 
 
-def _local_stores(fn: FuncNode) -> set[str]:
-    """Names *fn* itself binds (assignment, ``import``, ``def``, ``class``), so local to it: not those of nested
-    scopes, comprehensions or ``global``."""
+def _own_scope(fn: FuncNode) -> tuple[set[str], set[str], set[str]]:
+    """``(bound, global, nonlocal)`` names of *fn*'s own body: assignment, ``import``, ``def``, ``class`` and the
+    declarations made there, not those of nested function, lambda or class scopes or of comprehensions."""
     found: set[str] = set()
-    outer: set[str] = set()
+    declared_global: set[str] = set()
+    declared_nonlocal: set[str] = set()
     pending: list[ast.AST] = list(fn.body)
     while pending:
         node = pending.pop()
         found |= _declared_names(node)
         if isinstance(node, (*_FUNCS, ast.ClassDef, ast.Lambda)):
             continue
-        if isinstance(node, (ast.Global, ast.Nonlocal)):
-            outer.update(node.names)
+        if isinstance(node, ast.Global):
+            declared_global.update(node.names)
+        elif isinstance(node, ast.Nonlocal):
+            declared_nonlocal.update(node.names)
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
             found.add(node.id)
         is_loop = isinstance(node, ast.comprehension)
         pending += [node.iter, *node.ifs] if is_loop else ast.iter_child_nodes(node)
-    return found - outer
+    return found, declared_global, declared_nonlocal
 
 
 def _autouse(fn: FuncNode) -> bool | None:
@@ -137,10 +140,10 @@ class Scopes:
         for node in nodes:
             if isinstance(node, ast.Call):
                 self.calls.setdefault(_name_of(node.func), []).append(node)
-        self.globals = {
-            fn: {x for n in ast.walk(fn) if isinstance(n, ast.Global) for x in n.names} for fn in self.funcs
-        }
-        self.locals = {fn: _local_stores(fn) for fn in self.funcs}
+        own = {fn: _own_scope(fn) for fn in self.funcs}
+        self.locals = {fn: bound - outer - enclosing for fn, (bound, outer, enclosing) in own.items()}
+        self.globals = {fn: names for fn, (_, names, _) in own.items()}
+        self.nonlocals = {fn: names for fn, (_, _, names) in own.items()}
         self.inner = _inner_names(nodes)
         self._index_assignments(nodes)
         self.method_of = {s: c for c in self.classes for s in c.body if isinstance(s, _FUNCS)}
@@ -190,14 +193,20 @@ class Scopes:
                 if body is here:
                     in_class.append((len(chain), at))
                 continue
-            owners = [fn for fn in self.chain(at) if not (fn.name == name and fn.lineno == at)]
-            owner = owners[-1] if owners and name not in self.globals[owners[-1]] else None
+            owner = self._owner(name, at)
             if owner is not None and owner not in chain:
                 continue
             depth = -1 if owner is None else chain.index(owner)
             if depth >= floor:
                 seen.append((depth, at))
         return in_class or seen
+
+    def _owner(self, name: str, at: int) -> FuncNode | None:
+        """The function in whose scope the binding of *name* at line *at* lands, None for the module's."""
+        owners = [fn for fn in self.chain(at) if not (fn.name == name and fn.lineno == at)]
+        while owners and name in self.nonlocals[owners[-1]]:
+            owners.pop()
+        return owners[-1] if owners and name not in self.globals[owners[-1]] else None
 
     def _class_body(self, line: int) -> ast.ClassDef | None:
         """The class whose body, not one of its methods, holds *line*."""
@@ -245,9 +254,14 @@ class Scopes:
         return self._method(cls, name, set()) if cls else []
 
     def _class_named(self, name: str, line: int, but: ast.ClassDef | None = None) -> ast.ClassDef | None:
-        """The same-file class that *name* means at *line*, never *but* itself."""
+        """The same-file class that *name* means at *line*, never *but* itself: the latest definition at or above it.
+        With none above, a function body still reaches a definition from outside it, which exists by the time it runs.
+        """
         classes = {c.lineno: c for c in self.classes if c.name == name and c is not but}
-        seen = self.visible(name, line, classes)
+        seen = self.visible(name, line, [at for at in classes if at <= line])
+        if not seen:
+            innermost = len(self.chain(line)) - 1
+            seen = [(depth, at) for depth, at in self.visible(name, line, classes) if depth < innermost]
         return classes[max(seen)[1]] if seen else None
 
     def _bases(self, cls: ast.ClassDef) -> list[ast.ClassDef]:
