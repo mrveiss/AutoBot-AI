@@ -34,9 +34,11 @@ def test_an_unreadable_env_logs_an_error_and_keeps_the_process_environment(root,
     assert [m for m in _errors(caplog) if "cannot be read" in m and "NOT applied" in m]
 
 
-def test_an_unreadable_env_sets_nothing_itself(root) -> None:
+def test_an_env_that_is_a_directory_is_an_error_not_no_overrides(root, caplog) -> None:
     (root / ".env").mkdir()
-    assert _VAR not in overrides.override_source()
+    with caplog.at_level(logging.ERROR, logger=overrides.__name__):
+        assert _VAR not in overrides.override_source()
+    assert [m for m in _errors(caplog) if "cannot be read" in m]
 
 
 def test_a_missing_env_is_no_overrides_and_no_error(root, caplog) -> None:

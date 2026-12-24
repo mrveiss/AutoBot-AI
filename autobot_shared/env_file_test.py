@@ -62,3 +62,4 @@ def test_a_non_utf8_file_is_unreadable_and_its_content_is_not_quoted(tmp_path: P
         parse_env_file(env)
     assert caught.value.reason == "not UTF-8 (byte 7)"
     assert "SECRET" not in str(caught.value)
+    assert caught.value.__context__ is None, "a chained decode error carries the file's bytes"

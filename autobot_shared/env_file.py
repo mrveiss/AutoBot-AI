@@ -84,13 +84,14 @@ def parse_env_file(env_path: Path) -> Dict[str, str]:
             caller decides what unknown values mean for it.
     """
     try:
-        text = env_path.read_text(encoding="utf-8")
+        return parse_env_text(env_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except PermissionError as exc:
-        raise EnvFileUnreadable(env_path, "permission denied") from exc
+    except PermissionError:
+        reason = "permission denied"
     except OSError as exc:
-        raise EnvFileUnreadable(env_path, exc.strerror or type(exc).__name__) from exc
+        reason = exc.strerror or type(exc).__name__
     except UnicodeDecodeError as exc:
-        raise EnvFileUnreadable(env_path, f"not UTF-8 (byte {exc.start})") from exc
-    return parse_env_text(text)
+        reason = f"not UTF-8 (byte {exc.start})"
+    # Raised outside the handlers: a chained UnicodeDecodeError would carry the whole file's bytes.
+    raise EnvFileUnreadable(env_path, reason)

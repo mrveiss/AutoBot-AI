@@ -224,6 +224,14 @@ def test_the_validator_reports_an_unreadable_file_by_name(tmp_path: Path, unread
     assert f"cannot be read: {tmp_path / unreadable}: not UTF-8" in results["errors"][0]
 
 
+def test_the_validator_does_not_read_a_directory_base_as_empty(tmp_path: Path) -> None:
+    validator = _script("validate-env-files.py")
+    (tmp_path / ".env.base").mkdir()
+    (tmp_path / ".env.localhost").write_text("AUTOBOT_X=1\n", encoding="utf-8")
+    results = validator.validate_environment_file(tmp_path / ".env.localhost", "localhost", {})
+    assert len(results["errors"]) == 1 and str(tmp_path / ".env.base") in results["errors"][0], results["errors"]
+
+
 def test_the_generator_writes_overlay_only_output() -> None:
     """27's review: a regenerated overlay must not repeat the base and trip the guard."""
     generator = _script("generate-env-files.py")
