@@ -14,8 +14,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api import files as files_api
-from api import files_admin_raw
+from api import files_admin_paths, files_admin_raw
 
 PAYLOAD = bytes([0xFF, 0xD8, 0x00, 0x80, 0x89, 0x50, 0x4E, 0x47])
 
@@ -24,7 +23,7 @@ PAYLOAD = bytes([0xFF, 0xD8, 0x00, 0x80, 0x89, 0x50, 0x4E, 0x47])
 def root(tmp_path, monkeypatch):
     allowed = tmp_path / "allowed"
     allowed.mkdir()
-    monkeypatch.setattr(files_api, "_ADMIN_ALLOWED_DIRS", (str(allowed),))
+    monkeypatch.setattr(files_admin_paths, "_admin_roots", lambda: [str(allowed)])
     return allowed
 
 
