@@ -3,6 +3,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useNameDrafts } from '@/composables/transcriber/useNameDrafts'
 import { useTranscriberApi, type ProjectSpeaker } from '@/composables/transcriber/useTranscriberApi'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -14,15 +15,18 @@ const logger = createLogger('ProjectSpeakers')
 const people = ref<ProjectSpeaker[]>([])
 const list = ref('')
 const error = ref('')
+const { shownName, typeName, commitName } = useNameDrafts()
 
-async function attempt(action: () => Promise<unknown>) {
+async function attempt(action: () => Promise<unknown>): Promise<boolean> {
   error.value = ''
   try {
     await action()
     people.value = (await api.listProjectSpeakers(props.projectId)) ?? []
+    return true
   } catch (err) {
     logger.error('Project speaker request failed', err)
     error.value = t('transcriber.people.failed')
+    return false
   }
 }
 
@@ -38,8 +42,7 @@ function add() {
 }
 
 function rename(person: ProjectSpeaker, event: Event) {
-  const name = (event.target as HTMLInputElement).value.trim()
-  if (name && name !== person.name) attempt(() => api.renameProjectSpeaker(person.id, name))
+  return commitName(person.id, person.name, event, (name) => attempt(() => api.renameProjectSpeaker(person.id, name)))
 }
 
 watch(() => [props.projectId, props.revision], load)
@@ -52,12 +55,18 @@ onMounted(load)
     <ul>
       <li v-for="person in people" :key="person.id">
         <input
-          :value="person.name"
+          :value="shownName(person.id, person.name)"
           maxlength="100"
-          :aria-label="t('transcriber.people.name')"
+          :aria-label="`${t('transcriber.people.name')}: ${person.name}`"
+          @input="typeName(person.id, $event)"
           @change="rename(person, $event)"
         />
-        <button type="button" class="btn btn-sm" @click="attempt(() => api.removeProjectSpeaker(person.id))">
+        <button
+          type="button"
+          class="btn btn-sm"
+          :aria-label="`${t('transcriber.people.remove')}: ${person.name}`"
+          @click="attempt(() => api.removeProjectSpeaker(person.id))"
+        >
           {{ t('transcriber.people.remove') }}
         </button>
       </li>

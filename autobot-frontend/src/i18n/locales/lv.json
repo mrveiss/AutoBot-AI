@@ -4843,8 +4843,8 @@
         "model_integrity": "Modeļa faili neatbilst fiksētajām kontrolsummām; nekas netika ielādēts.",
         "error": "Cēloni skatiet servera žurnālos."
       },
-      "failedTurns": "{count} runas posmus neizdevās transkribēt.",
-      "noiseTurns": "{count} posmi atmesti, jo tajos bija tikai troksnis.",
+      "failedTurns": "Netranskribēti runas posmi: {count}.",
+      "noiseTurns": "Posmi, kas atmesti kā troksnis: {count}.",
       "smallerModel": "Izmantots mazākais modelis {model}, jo konfigurēto nevarēja izmantot."
     },
     "expectedSpeakers": "Paredzamais runātāju skaits (neobligāti)",
@@ -4875,7 +4875,10 @@
       "join": "Apvienot ar nākamo",
       "failed": "Labojumu neizdevās piemērot.",
       "invalidPosition": "Novietojiet kursoru starp diviem vārdiem tā, lai abās pusēs būtu teksts.",
-      "cancel": "Atcelt"
+      "cancel": "Atcelt",
+      "edit": "Veiciet dubultklikšķi vai nospiediet Enter, lai labotu",
+      "notSaved": "Nav saglabāts. Teksts ir paturēts: atveriet to, lai mēģinātu vēlreiz, vai nospiediet Escape, lai to atmestu.",
+      "refreshFailed": "Atšifrējumu neizdevās nolasīt vēlreiz. Pārlādējiet lapu, lai redzētu pašreizējo stāvokli."
     },
     "filter": {
       "search": "Meklēt transkriptā",
@@ -4928,7 +4931,8 @@
       "refused": "Atskaņošana tika atteikta. Piesakieties vēlreiz vai pārlādējiet lapu."
     },
     "upload": {
-      "failed": "Augšupielāde neizdevās. Mēģiniet vēlreiz."
+      "failed": "Augšupielāde neizdevās. Mēģiniet vēlreiz.",
+      "speakerRange": "Ievadiet veselu skaitli no 1 līdz {max}."
     },
     "asr": {
       "heading": "Runas pārvēršanas tekstā nodrošinātājs",

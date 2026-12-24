@@ -3,9 +3,10 @@
 <script setup lang="ts">
 import type { Segment, Speaker } from '@/composables/transcriber/useTranscriberApi'
 import { useTranscriberApi } from '@/composables/transcriber/useTranscriberApi'
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SegmentActions from '@/components/transcriber/SegmentActions.vue'
+import SegmentWords from '@/components/transcriber/SegmentWords.vue'
 import { useInlineEdit } from '@/composables/useInlineEdit'
 import { useTranscriberStore } from '@/stores/transcriber/useTranscriberStore'
 
@@ -50,24 +51,57 @@ async function onSplit(seg: Segment) {
     return
   }
   cancelSplit()
-  emit('split', seg.id, position)
+  // The server counts characters, the browser UTF-16 units.
+  emit('split', seg.id, Array.from(seg.text.slice(0, position)).length)
 }
 
-function nextId(seg: Segment): number | null {
+/** The segment each row can be joined with: the next one, and only while it is the next row shown too. */
+const joinable = computed(() => {
   const order = props.order ?? props.segments.map((s) => s.id)
-  return order[order.indexOf(seg.id) + 1] ?? null
-}
+  const following = new Map(order.map((id, index) => [id, order[index + 1]]))
+  const partners = new Map<number, number>()
+  props.segments.forEach((seg, index) => {
+    const next = props.segments[index + 1]?.id
+    if (next !== undefined && following.get(seg.id) === next) partners.set(seg.id, next)
+  })
+  return partners
+})
 
 const { t } = useI18n()
 const api = useTranscriberApi()
 const store = useTranscriberStore()
-const { editingId, editText, startEdit, saveEdit } = useInlineEdit<Segment>(
+const { editingId, editText, unsaved, startEdit, cancelEdit, saveEdit } = useInlineEdit<Segment>(
   (seg) => seg.text,
   async (seg, value) => {
     await api.updateSegment(seg.id, value)
     store.updateSegmentText(seg.id, value)
   }
 )
+
+const table = ref<HTMLElement | null>(null)
+const editBox = ref<HTMLTextAreaElement[]>([])
+
+async function openEditor(seg: Segment) {
+  startEdit(seg)
+  await nextTick()
+  editBox.value[0]?.focus()
+}
+
+// Closing with a key puts the focus back on the text instead of dropping it to the page.
+async function focusText(id: number) {
+  await nextTick()
+  table.value?.querySelector<HTMLElement>(`[data-segment-text="${id}"]`)?.focus()
+}
+
+async function saveByKey(seg: Segment) {
+  await saveEdit(seg)
+  if (editingId.value === null) await focusText(seg.id)
+}
+
+function cancelByKey(seg: Segment) {
+  cancelEdit()
+  return focusText(seg.id)
+}
 
 function fmt(s: number) {
   const m = Math.floor(s / 60), sec = Math.floor(s % 60)
@@ -79,15 +113,14 @@ function speakerName(speakerId: number | null) {
 }
 
 // Words are highlighted only while they still spell the segment: a correction drops back to plain text.
-function timedWords(seg: Segment) {
-  const words = seg.words
-  return words && words.map((w) => w.word).join(' ') === seg.text ? words : null
-}
-
-function isCurrent(start: number, end: number) {
-  const t = props.currentTime ?? 0
-  return t >= start && t < end
-}
+const timedWords = computed(
+  () =>
+    new Map(
+      props.segments.flatMap((seg) =>
+        seg.words && seg.words.map((w) => w.word).join(' ') === seg.text ? [[seg.id, seg.words] as const] : [],
+      ),
+    ),
+)
 
 function isActive(seg: Segment) {
   const t = props.currentTime ?? 0
@@ -96,7 +129,7 @@ function isActive(seg: Segment) {
 </script>
 
 <template>
-  <div class="segment-table">
+  <div ref="table" class="segment-table">
     <div
       v-for="seg in segments"
       :key="seg.id"
@@ -121,32 +154,35 @@ function isActive(seg: Segment) {
         />
         <textarea
           v-else-if="editingId === seg.id"
+          ref="editBox"
           v-model="editText"
+          :aria-label="t('transcriber.correct.edit')"
           class="segment-edit-input"
           rows="2"
           @blur="saveEdit(seg)"
-          @keydown.enter.exact.prevent="saveEdit(seg)"
-          @keydown.escape="editingId = null"
-          autofocus
+          @keydown.enter.exact.prevent="saveByKey(seg)"
+          @keydown.escape="cancelByKey(seg)"
         />
         <span
           v-else
           class="segment-text"
-          @dblclick="startEdit(seg)"
-          :title="'Double-click to edit'"
+          :data-segment-text="seg.id"
+          role="button"
           tabindex="0"
-          @keydown.enter="startEdit(seg)"
+          :title="t('transcriber.correct.edit')"
+          @dblclick="openEditor(seg)"
+          @keydown.enter.prevent="openEditor(seg)"
         >
-          <template v-if="timedWords(seg)">
-            <span
-              v-for="(word, index) in timedWords(seg)"
-              :key="index"
-              class="segment-word"
-              :class="{ 'segment-word-active': isCurrent(word.start, word.end) }"
-            >{{ word.word }}{{ ' ' }}</span>
-          </template>
+          <SegmentWords
+            v-if="timedWords.has(seg.id)"
+            :words="timedWords.get(seg.id)!"
+            :time="isActive(seg) ? (currentTime ?? 0) : null"
+          />
           <template v-else>{{ seg.text }}</template>
         </span>
+        <p v-if="unsaved[seg.id] !== undefined" class="segment-unsaved" role="alert">
+          {{ t('transcriber.correct.notSaved') }}
+        </p>
         <template v-if="splittingId === seg.id">
           <p v-if="invalidSplit" class="segment-split-error" role="alert">{{ t('transcriber.correct.invalidPosition') }}</p>
           <button type="button" class="btn btn-sm segment-split-cancel" @click="cancelSplit">
@@ -156,11 +192,11 @@ function isActive(seg: Segment) {
         <SegmentActions
           :segment="seg"
           :speakers="speakers"
-          :can-join="nextId(seg) !== null"
+          :can-join="joinable.has(seg.id)"
           :splitting="splittingId === seg.id"
           @reassign="(speakerId) => emit('reassign', seg.id, speakerId)"
           @split="onSplit(seg)"
-          @join="emit('join', seg.id, nextId(seg)!)"
+          @join="emit('join', seg.id, joinable.get(seg.id)!)"
         />
       </div>
     </div>
@@ -168,9 +204,8 @@ function isActive(seg: Segment) {
 </template>
 
 <style scoped>
-.segment-word-active {
-  background: var(--color-primary-light);
-  border-radius: 0.2rem;
+.segment-unsaved {
+  color: var(--color-danger);
 }
 
 @media (max-width: 640px) {

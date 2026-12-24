@@ -4826,8 +4826,8 @@
         "model_integrity": "Pliki modelu nie zgadzają się z przypiętymi sumami; nic nie załadowano.",
         "error": "Przyczynę sprawdź w dziennikach serwera."
       },
-      "failedTurns": "Nie udało się przepisać {count} wypowiedzi.",
-      "noiseTurns": "Pominięto {count} wypowiedzi zawierających tylko szum.",
+      "failedTurns": "Nieprzepisane wypowiedzi: {count}.",
+      "noiseTurns": "Wypowiedzi pominięte jako sam szum: {count}.",
       "smallerModel": "Użyto mniejszego modelu {model}, ponieważ skonfigurowanego nie można było użyć."
     },
     "expectedSpeakers": "Oczekiwana liczba mówców (opcjonalnie)",
@@ -4858,7 +4858,10 @@
       "join": "Połącz z następnym",
       "failed": "Nie udało się zastosować poprawki.",
       "invalidPosition": "Umieść kursor między dwoma wyrazami, tak aby po obu stronach był tekst.",
-      "cancel": "Anuluj"
+      "cancel": "Anuluj",
+      "edit": "Kliknij dwukrotnie lub naciśnij Enter, aby edytować",
+      "notSaved": "Nie zapisano. Tekst został zachowany: otwórz go, aby spróbować ponownie, lub naciśnij Escape, aby go odrzucić.",
+      "refreshFailed": "Nie udało się ponownie odczytać transkrypcji. Odśwież stronę, aby zobaczyć jej aktualny stan."
     },
     "filter": {
       "search": "Szukaj w transkrypcji",
@@ -4911,7 +4914,8 @@
       "refused": "Odmówiono odtwarzania. Zaloguj się ponownie lub odśwież stronę."
     },
     "upload": {
-      "failed": "Przesyłanie nie powiodło się. Spróbuj ponownie."
+      "failed": "Przesyłanie nie powiodło się. Spróbuj ponownie.",
+      "speakerRange": "Wpisz liczbę całkowitą od 1 do {max}."
     },
     "asr": {
       "heading": "Dostawca zamiany mowy na tekst",

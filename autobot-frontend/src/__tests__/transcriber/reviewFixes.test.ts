@@ -98,7 +98,7 @@ describe('stored analyses', () => {
   })
 
   it('saves nothing when the export is refused', async () => {
-    api.exportRecording.mockResolvedValue(new Response('{"detail":"no"}', { status: 404 }))
+    api.exportRecording.mockRejectedValue(new HttpError(404))
     const wrapper = panel()
     await showKeyFacts(wrapper)
 

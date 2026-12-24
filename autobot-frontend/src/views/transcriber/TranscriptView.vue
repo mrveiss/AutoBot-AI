@@ -53,25 +53,40 @@ const filtered = computed(() => {
 })
 const segmentOrder = computed(() => segments.value.map((s) => s.id))
 const correctionError = ref(false)
+const refreshError = ref(false)
 const showAi = ref(false)
 
 // Re-read the transcript in place: a full load would remount the player.
-async function refresh() {
+// Only the latest request may answer: an older one would bring back what has since been corrected.
+let latestRead = 0
+async function readTranscript() {
+  const read = ++latestRead
   const transcript = await api.getTranscript(recordingId.value)
+  if (read !== latestRead) return
   store.setTranscript(transcript)
   segments.value = transcript.segments
   speakers.value = transcript.speakers
+}
+
+async function refresh() {
+  try {
+    await readTranscript()
+    refreshError.value = false
+  } catch (err) {
+    logger.error('Failed to read the transcript again', err)
+    refreshError.value = true
+  }
 }
 
 async function correct(change: () => Promise<unknown>) {
   correctionError.value = false
   try {
     await change()
-    await refresh()
   } catch (err) {
     logger.error('Failed to correct the transcript', err)
     correctionError.value = true
   }
+  await refresh() // after a refusal too: it often means that what is shown is out of date
 }
 
 const status = computed(() => recording.value?.status ?? null)
@@ -108,10 +123,7 @@ async function load() {
     recording.value = await api.getRecording(recordingId.value)
     // A failed re-run still has the earlier transcript (#23666).
     if (recording.value.status === 'complete' || recording.value.has_transcript) {
-      const transcript = await api.getTranscript(recordingId.value)
-      store.setTranscript(transcript)
-      segments.value = transcript.segments
-      speakers.value = transcript.speakers
+      await readTranscript()
       try {
         const waveform = await api.getWaveform(recordingId.value)
         waveformPeaks.value = waveform.peaks ?? []
@@ -201,6 +213,7 @@ onMounted(load)
         :recording-id="recordingId"
         :filename="recording?.filename ?? ''"
         :segments="segments"
+        :speakers="speakers"
         :open="showAi"
         @close="showAi = false"
         @seek="onSegmentSeek"
@@ -213,6 +226,7 @@ onMounted(load)
         </select>
       </div>
       <p v-if="correctionError" class="transcript-error" role="alert">{{ t('transcriber.correct.failed') }}</p>
+      <p v-if="refreshError" class="transcript-error" role="alert">{{ t('transcriber.correct.refreshFailed') }}</p>
       <SegmentTable
         v-if="filtered.length"
         :segments="filtered"

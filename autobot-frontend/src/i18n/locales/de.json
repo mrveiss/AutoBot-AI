@@ -6014,8 +6014,8 @@
         "model_integrity": "Die Modelldateien stimmen nicht mit den festgelegten Prüfsummen überein; nichts wurde geladen.",
         "error": "Die Ursache steht in den Serverprotokollen."
       },
-      "failedTurns": "{count} Redebeiträge konnten nicht transkribiert werden.",
-      "noiseTurns": "{count} Beiträge wurden als reines Geräusch verworfen.",
+      "failedTurns": "Nicht transkribierte Redebeiträge: {count}.",
+      "noiseTurns": "Als reines Geräusch verworfene Beiträge: {count}.",
       "smallerModel": "Das kleinere Modell {model} wurde verwendet, weil das konfigurierte nicht nutzbar war."
     },
     "expectedSpeakers": "Erwartete Anzahl Sprecher (optional)",
@@ -6045,7 +6045,10 @@
       "join": "Mit nächstem verbinden",
       "failed": "Die Korrektur konnte nicht angewendet werden.",
       "invalidPosition": "Setzen Sie den Cursor zwischen zwei Wörter, mit Text auf beiden Seiten.",
-      "cancel": "Abbrechen"
+      "cancel": "Abbrechen",
+      "edit": "Zum Bearbeiten doppelklicken oder Enter drücken",
+      "notSaved": "Nicht gespeichert. Ihr Text bleibt erhalten: Öffnen Sie ihn für einen neuen Versuch oder verwerfen Sie ihn mit Escape.",
+      "refreshFailed": "Das Transkript konnte nicht erneut gelesen werden. Laden Sie die Seite neu, um den aktuellen Stand zu sehen."
     },
     "filter": {
       "search": "Transkript durchsuchen",
@@ -6098,7 +6101,8 @@
       "refused": "Die Wiedergabe wurde abgelehnt. Melden Sie sich erneut an oder laden Sie die Seite neu."
     },
     "upload": {
-      "failed": "Das Hochladen ist fehlgeschlagen. Bitte versuchen Sie es erneut."
+      "failed": "Das Hochladen ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
+      "speakerRange": "Geben Sie eine ganze Zahl von 1 bis {max} ein."
     },
     "asr": {
       "heading": "Anbieter für Spracherkennung",

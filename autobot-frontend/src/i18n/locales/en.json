@@ -11400,8 +11400,8 @@
         "model_integrity": "The model files do not match their pinned digests; nothing was loaded.",
         "error": "See the server logs for the cause."
       },
-      "failedTurns": "{count} speaker turns could not be transcribed.",
-      "noiseTurns": "{count} turns were dropped as noise only.",
+      "failedTurns": "Speaker turns that could not be transcribed: {count}.",
+      "noiseTurns": "Turns dropped as noise only: {count}.",
       "smallerModel": "The smaller model {model} was used because the configured one could not be."
     },
     "expectedSpeakers": "Expected number of speakers (optional)",
@@ -11432,7 +11432,10 @@
       "join": "Join with next",
       "failed": "The correction could not be applied.",
       "invalidPosition": "Place the cursor between two words, with text on both sides.",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "edit": "Double-click or press Enter to edit",
+      "notSaved": "Not saved. Your text is kept: open it to try again, or press Escape to discard it.",
+      "refreshFailed": "The transcript could not be read again. Reload the page to see its current state."
     },
     "filter": {
       "search": "Search the transcript",
@@ -11485,7 +11488,8 @@
       "refused": "Playback was refused. Sign in again or reload the page."
     },
     "upload": {
-      "failed": "The upload failed. Please try again."
+      "failed": "The upload failed. Please try again.",
+      "speakerRange": "Enter a whole number from 1 to {max}."
     }
   },
   "systemStatus": {

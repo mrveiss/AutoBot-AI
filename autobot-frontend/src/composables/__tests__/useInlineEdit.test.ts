@@ -86,7 +86,7 @@ describe('useInlineEdit', () => {
     expect(editingId.value).toBeNull()
   })
 
-  it('logs save failures and still resets editingId without rethrowing', async () => {
+  it('keeps the editor open with the typed text when the save fails', async () => {
     const failure = new Error('boom')
     save.mockRejectedValue(failure)
     const { editingId, editText, startEdit, saveEdit } = setup()
@@ -95,7 +95,39 @@ describe('useInlineEdit', () => {
     editText.value = 'new'
     await expect(saveEdit(item)).resolves.toBeUndefined()
     expect(mockLoggerError).toHaveBeenCalledWith('Failed to save inline edit', failure)
-    expect(editingId.value).toBeNull()
+    expect(editingId.value).toBe(4)
+    expect(editText.value).toBe('new')
+  })
+
+  it('leaves an editor opened during a save alone and gives failed text back later', async () => {
+    let rejectSave!: (reason: Error) => void
+    save.mockImplementation(() => new Promise<void>((_resolve, reject) => { rejectSave = reject }))
+    const { editingId, editText, unsaved, startEdit, saveEdit } = setup()
+    const first = { id: 6, text: 'old' }
+    startEdit(first)
+    editText.value = 'typed'
+    const pending = saveEdit(first)
+    startEdit({ id: 7, text: 'other' })
+    rejectSave(new Error('busy'))
+    await pending
+    expect(editingId.value).toBe(7)
+    expect(unsaved.value[6]).toBe('typed')
+    startEdit(first)
+    expect(editText.value).toBe('typed')
+  })
+
+  it('saves once for Enter and the blur after it, and never after a cancel', async () => {
+    const { editText, startEdit, saveEdit, cancelEdit } = setup()
+    const item = { id: 8, text: 'old' }
+    startEdit(item)
+    editText.value = 'new'
+    await Promise.all([saveEdit(item), saveEdit(item)])
+    expect(save).toHaveBeenCalledTimes(1)
+    startEdit(item)
+    editText.value = 'unwanted'
+    cancelEdit()
+    await saveEdit(item)
+    expect(save).toHaveBeenCalledTimes(1)
   })
 
   it('allows cancelling by resetting editingId externally (escape key pattern)', () => {

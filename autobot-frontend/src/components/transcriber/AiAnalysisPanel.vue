@@ -6,10 +6,16 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { SUPPORTED_LOCALES } from '@/i18n'
 import { useAiAnalysis, type AiAnalysisAction } from '@/composables/transcriber/useAiAnalysis'
-import { useTranscriberApi, type Segment, type StoredAnalysis } from '@/composables/transcriber/useTranscriberApi'
+import { useTranscriberApi, type Segment, type Speaker, type StoredAnalysis } from '@/composables/transcriber/useTranscriberApi'
 import { createLogger } from '@/utils/debugUtils'
 
-const props = defineProps<{ recordingId: number; filename: string; segments: Segment[]; open: boolean }>()
+const props = defineProps<{
+  recordingId: number
+  filename: string
+  segments: Segment[]
+  speakers?: Speaker[]
+  open: boolean
+}>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'seek', seconds: number): void }>()
 
 const logger = createLogger('AiAnalysisPanel')
@@ -65,6 +71,10 @@ async function handleAsk(action: AiAnalysisAction) {
   await loadStored()
 }
 
+function askQuestion() {
+  if (!streaming.value && customQuestion.value.trim()) return handleAsk('custom')
+}
+
 async function exportSaved(format: 'docx' | 'pdf', includeTranscript: boolean) {
   if (!saved.value) return
   exportFailed.value = false
@@ -79,8 +89,14 @@ async function exportSaved(format: 'docx' | 'pdf', includeTranscript: boolean) {
   }
 }
 
-// A correction changes what a stored result says about itself (outdated).
-watch(() => props.segments.map((s) => `${s.speaker_id}:${s.text}`).join('\n'), loadStored)
+// A correction or a new speaker name changes what a stored result says about itself (outdated).
+watch(
+  () => [
+    ...props.segments.map((s) => `${s.speaker_id}:${s.text}`),
+    ...(props.speakers ?? []).map((s) => `${s.id}=${s.display_name}`),
+  ].join('\n'),
+  loadStored,
+)
 onMounted(loadStored)
 onUnmounted(abort)
 </script>
@@ -101,8 +117,14 @@ onUnmounted(abort)
       </select>
     </div>
     <div class="ai-panel-row">
-      <input v-model="customQuestion" :placeholder="t('transcriber.ai.question')" class="input" />
-      <button type="button" class="btn btn-sm" :disabled="streaming || !customQuestion.trim()" @click="handleAsk('custom')">
+      <input
+        v-model="customQuestion"
+        class="input"
+        :placeholder="t('transcriber.ai.question')"
+        :aria-label="t('transcriber.ai.question')"
+        @keydown.enter="askQuestion"
+      />
+      <button type="button" class="btn btn-sm" :disabled="streaming || !customQuestion.trim()" @click="askQuestion">
         {{ t('transcriber.ai.ask') }}
       </button>
     </div>
@@ -116,7 +138,7 @@ onUnmounted(abort)
       {{ failure.reason ? t('transcriber.ai.failedWithReason', { reason: failure.reason }) : t('transcriber.ai.failed') }}
     </p>
     <p v-if="exportFailed" class="ai-warning" role="alert">{{ t('transcriber.ai.exportFailed') }}</p>
-    <p v-if="streaming && progress" role="status">{{ t('transcriber.ai.progress', progress) }}</p>
+    <p v-if="streaming && progress" role="status">{{ t('transcriber.ai.progress', { done: Math.min(progress.done + 1, progress.total), total: progress.total }) }}</p>
     <p v-if="gaps.length" class="ai-warning" role="alert">{{ t('transcriber.ai.missing', { ranges: gapText }) }}</p>
     <p v-if="saved?.outdated && !streaming" class="ai-warning" role="status">{{ t('transcriber.ai.outdated') }}</p>
     <span v-if="streaming" class="ai-streaming-cursor">▌</span>

@@ -5216,8 +5216,8 @@
         "model_integrity": "Os ficheiros do modelo não correspondem aos resumos fixados; nada foi carregado.",
         "error": "Consulte os registos do servidor para saber a causa."
       },
-      "failedTurns": "Não foi possível transcrever {count} intervenções.",
-      "noiseTurns": "{count} intervenções foram descartadas por serem apenas ruído.",
+      "failedTurns": "Intervenções não transcritas: {count}.",
+      "noiseTurns": "Intervenções descartadas por serem apenas ruído: {count}.",
       "smallerModel": "Foi usado o modelo menor {model} porque o configurado não pôde ser usado."
     },
     "expectedSpeakers": "Número esperado de falantes (opcional)",
@@ -5248,7 +5248,10 @@
       "join": "Unir ao seguinte",
       "failed": "Não foi possível aplicar a correção.",
       "invalidPosition": "Coloque o cursor entre duas palavras, com texto de ambos os lados.",
-      "cancel": "Cancelar"
+      "cancel": "Cancelar",
+      "edit": "Faça duplo clique ou prima Enter para editar",
+      "notSaved": "Não guardado. O seu texto é mantido: abra-o para tentar de novo ou prima Escape para o descartar.",
+      "refreshFailed": "Não foi possível ler novamente a transcrição. Recarregue a página para ver o estado atual."
     },
     "filter": {
       "search": "Pesquisar na transcrição",
@@ -5301,7 +5304,8 @@
       "refused": "A reprodução foi recusada. Inicie sessão novamente ou recarregue a página."
     },
     "upload": {
-      "failed": "O carregamento falhou. Tente novamente."
+      "failed": "O carregamento falhou. Tente novamente.",
+      "speakerRange": "Introduza um número inteiro de 1 a {max}."
     },
     "asr": {
       "heading": "Fornecedor de voz para texto",

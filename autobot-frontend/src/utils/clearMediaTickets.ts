@@ -10,6 +10,12 @@ const logger = createLogger('clearMediaTickets')
 
 export function clearMediaTickets(): void {
   Promise.resolve()
-    .then(() => fetch(`${getBackendUrl()}/api/transcriber/media-tickets`, { method: 'DELETE', credentials: 'include' }))
+    .then(() =>
+      fetch(`${getBackendUrl()}/api/transcriber/media-tickets`, {
+        method: 'DELETE',
+        credentials: 'include',
+        keepalive: true, // a sign-out redirects at once, which would cancel the request
+      }),
+    )
     .catch((error: unknown) => logger.warn('Could not drop the playback cookies', error))
 }

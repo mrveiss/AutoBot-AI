@@ -5,7 +5,8 @@
 import { ref, onUnmounted } from 'vue'
 import type { Ref } from 'vue'
 
-export function useWaveform(container: Ref<HTMLElement | null>) {
+/** `onError` hears a failure that `load` does not report: with precomputed peaks it may wait for ever. */
+export function useWaveform(container: Ref<HTMLElement | null>, onError?: () => void) {
   const currentTime = ref(0)
   const duration = ref(0)
   const isPlaying = ref(false)
@@ -15,7 +16,7 @@ export function useWaveform(container: Ref<HTMLElement | null>) {
     const WaveSurfer = (await import('wavesurfer.js')).default
     if (!container.value) return
     ws?.destroy()
-    ws = WaveSurfer.create({
+    const created = WaveSurfer.create({
       container: container.value,
       waveColor: 'var(--color-primary-300, #93c5fd)',
       progressColor: 'var(--color-primary-600, #2563eb)',
@@ -24,6 +25,10 @@ export function useWaveform(container: Ref<HTMLElement | null>) {
       fetchParams: { credentials: 'include' }, // the playback ticket is a cookie (#23668)
       // Precomputed peaks (#9466 /audio/waveform) skip client-side decoding.
       ...(peaks && peaks.length ? { peaks: [peaks] } : {}),
+    })
+    ws = created
+    ws.on('error', (err: Error) => {
+      if (ws === created && err?.name !== 'AbortError') onError?.()
     })
     ws.on('timeupdate', (t: number) => { currentTime.value = t })
     ws.on('ready', () => { duration.value = ws!.getDuration() })

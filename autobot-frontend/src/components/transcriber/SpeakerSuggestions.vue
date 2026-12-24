@@ -13,12 +13,19 @@ const api = useTranscriberApi()
 const logger = createLogger('SpeakerSuggestions')
 const suggestions = ref<SpeakerSuggestion[]>([])
 const failed = ref(false)
+const loadFailed = ref(false)
 
+let latestLoad = 0
 async function load() {
+  const turn = ++latestLoad // an older answer would offer again what has just been confirmed
   try {
-    suggestions.value = (await api.speakerSuggestions(props.recordingId)) ?? []
+    const found = (await api.speakerSuggestions(props.recordingId)) ?? []
+    if (turn !== latestLoad) return
+    suggestions.value = found
+    loadFailed.value = false
   } catch (err) {
-    failed.value = true
+    if (turn !== latestLoad) return
+    loadFailed.value = true
     logger.warn('Failed to load speaker suggestions', err)
   }
 }
@@ -51,7 +58,7 @@ onMounted(load)
 </script>
 
 <template>
-  <p v-if="failed" role="alert">{{ t('transcriber.suggestions.failed') }}</p>
+  <p v-if="failed || loadFailed" role="alert">{{ t('transcriber.suggestions.failed') }}</p>
   <section v-if="suggestions.length" class="speaker-suggestions">
     <h2>{{ t('transcriber.suggestions.title') }}</h2>
     <ul>
@@ -65,7 +72,12 @@ onMounted(load)
             <button type="button" class="btn-link" @click="emit('seek', turn.start_time)">{{ turn.text }}</button>
           </li>
         </ul>
-        <button type="button" class="btn btn-sm suggestion-confirm" @click="confirm(item)">
+        <button
+          type="button"
+          class="btn btn-sm suggestion-confirm"
+          :aria-label="`${t('transcriber.suggestions.confirm')}: ${item.name}`"
+          @click="confirm(item)"
+        >
           {{ t('transcriber.suggestions.confirm') }}
         </button>
       </li>

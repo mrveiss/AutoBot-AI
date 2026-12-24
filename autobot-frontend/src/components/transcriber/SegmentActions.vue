@@ -4,7 +4,7 @@
 import { useI18n } from 'vue-i18n'
 import type { Segment, Speaker } from '@/composables/transcriber/useTranscriberApi'
 
-defineProps<{ segment: Segment; speakers: Speaker[]; canJoin: boolean; splitting: boolean }>()
+const props = defineProps<{ segment: Segment; speakers: Speaker[]; canJoin: boolean; splitting: boolean }>()
 const emit = defineEmits<{
   (e: 'reassign', speakerId: number): void
   (e: 'split'): void
@@ -13,7 +13,10 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 function onReassign(event: Event) {
-  emit('reassign', Number((event.target as HTMLSelectElement).value))
+  const select = event.target as HTMLSelectElement
+  const speakerId = Number(select.value)
+  select.value = String(props.segment.speaker_id) // the saved speaker, until the new one is saved too
+  emit('reassign', speakerId)
 }
 </script>
 

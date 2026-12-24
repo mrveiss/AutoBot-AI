@@ -27,22 +27,29 @@ watch(
     language.value = ''
     needsConfirm.value = false
     message.value = ''
+    busy.value = false
   },
 )
 
 async function run() {
   if (!props.recording) return
+  const id = props.recording.id
+  const isShown = () => props.recording?.id === id // the dialog may be open for another recording by now
   busy.value = true
   message.value = ''
   try {
-    const queued = await api.rerunRecording(props.recording.id, {
+    const queued = await api.rerunRecording(id, {
       expected_speakers: speakers.value || null,
       language: language.value.trim().toLowerCase() || null,
       confirm: needsConfirm.value,
     })
     emit('queued', queued)
-    emit('close')
+    if (isShown()) emit('close')
   } catch (err) {
+    if (!isShown()) {
+      logger.error('Failed to run the recording again', err)
+      return
+    }
     const code = isHttpError(err) ? err.code : null
     needsConfirm.value = code === 'confirm_corrections'
     if (!needsConfirm.value) {
@@ -50,7 +57,7 @@ async function run() {
       message.value = t(code === 'already_running' ? 'transcriber.rerun.busy' : 'transcriber.rerun.failed')
     }
   } finally {
-    busy.value = false
+    if (isShown() || !props.recording) busy.value = false
   }
 }
 </script>

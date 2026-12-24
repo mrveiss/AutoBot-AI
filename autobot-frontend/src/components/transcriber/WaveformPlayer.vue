@@ -8,9 +8,20 @@ const props = defineProps<{ audioUrl: string; peaks?: number[] }>()
 const emit = defineEmits<{ (e: 'seek', seconds: number): void; (e: 'failed'): void }>()
 
 const container = ref<HTMLElement | null>(null)
-const { currentTime, duration, isPlaying, init, seekTo, togglePlay } = useWaveform(container)
+const { currentTime, duration, isPlaying, init, seekTo, togglePlay } = useWaveform(container, onFailed)
 
-const load = (url: string) => init(url, props.peaks).catch(() => emit('failed'))
+// One load reports one failure, whether it comes as an event, a rejection or both.
+let reported = false
+function onFailed() {
+  if (reported) return
+  reported = true
+  emit('failed')
+}
+
+function load(url: string) {
+  reported = false
+  return init(url, props.peaks).catch(onFailed)
+}
 onMounted(() => load(props.audioUrl))
 watch(() => props.audioUrl, load)
 
