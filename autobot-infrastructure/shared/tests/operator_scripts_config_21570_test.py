@@ -7,9 +7,13 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
 
 from autobot_shared.testkit.module_loader import load_module_from_path
 
@@ -56,11 +60,53 @@ def _migrate_one(tmp_path, monkeypatch, encrypted: str):
     return migrator.migrate_file(str(chat)), migrator.stats, chat
 
 
-def test_the_encryption_migration_replaces_the_file_and_keeps_its_mode(tmp_path, monkeypatch):
+def _record_inode_before(monkeypatch, tmp_path) -> dict[str, int]:
+    """The chat's inode as it is when the owner is set, that is before the replace."""
+    seen: dict[str, int] = {}
+    monkeypatch.setattr(
+        os, "chown", MagicMock(side_effect=lambda *_: seen.update(inode=(tmp_path / "s1_chat.json").stat().st_ino))
+    )
+    return seen
+
+
+def test_the_encryption_migration_replaces_the_file_and_keeps_its_owner_and_mode(tmp_path, monkeypatch):
+    before = _record_inode_before(monkeypatch, tmp_path)
     done, stats, chat = _migrate_one(tmp_path, monkeypatch, "ciphertext")
+    assert chat.stat().st_ino != before["inode"], "replaced, not written in place"
+    ((target, uid, gid),) = [call.args for call in os.chown.call_args_list]
+    assert Path(target) != chat, "the owner is set on the new file before it takes the chat's place"
+    assert (uid, gid) == (tmp_path.stat().st_uid, chat.stat().st_gid)
     assert (done, stats["migrated"], chat.read_text(encoding="utf-8")) == (True, 1, "ciphertext")
     assert chat.stat().st_mode & 0o777 == 0o640
     assert [p.name for p in tmp_path.iterdir()] == ["s1_chat.json"]
+
+
+def test_a_chat_whose_owner_cannot_be_kept_is_left_unchanged(tmp_path, monkeypatch):
+    seen = _record_inode_before(monkeypatch, tmp_path)
+    record = os.chown.side_effect
+
+    def refuse(*args):
+        record(*args)
+        raise PermissionError
+
+    os.chown.side_effect = refuse
+    done, stats, chat = _migrate_one(tmp_path, monkeypatch, "ciphertext")
+    assert (done, stats["migrated"], stats["errors"]) == (False, 0, 1)
+    assert (chat.read_text(encoding="utf-8"), chat.stat().st_ino) == ('{"messages": []}', seen["inode"])
+    assert [p.name for p in tmp_path.iterdir()] == ["s1_chat.json"], "no temp file is left behind"
+
+
+@pytest.mark.parametrize("options", [[], ["--dry-run"]])
+def test_the_migration_stops_before_any_file_when_encryption_is_disabled(monkeypatch, options):
+    script = _load("utilities/migrate_encryption.py")
+    migrator = MagicMock()
+    monkeypatch.setattr(script, "is_encryption_enabled", lambda: False)
+    monkeypatch.setattr(script, "ChatEncryptionMigrator", migrator)
+    monkeypatch.setattr(sys, "argv", ["migrate_encryption.py", *options])
+    with pytest.raises(SystemExit) as stopped:
+        script.main()
+    assert stopped.value.code == 1
+    migrator.assert_not_called()
 
 
 def test_a_chat_that_was_not_encrypted_is_an_error_and_is_left_unchanged(tmp_path, monkeypatch):

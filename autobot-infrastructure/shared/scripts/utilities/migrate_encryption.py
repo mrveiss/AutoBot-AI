@@ -11,7 +11,7 @@ when the encryption feature is enabled. Files are replaced without the session l
 backend's own writers take, so stop the backend before a real (non --dry-run) run.
 
 Usage:
-    python scripts/utilities/migrate_encryption.py [--dry-run] [--backup]
+    python scripts/utilities/migrate_encryption.py [--dry-run] [--no-backup]
 """
 
 import argparse
@@ -98,13 +98,6 @@ class ChatEncryptionMigrator:
         except json.JSONDecodeError:
             return get_encryption_service().is_encrypted(content)
 
-    @staticmethod
-    def _replace_file(file_path: str, content: str) -> None:
-        """Replace *file_path* atomically, keeping its owner so the backend can still read it."""
-        before = os.stat(file_path)
-        write_atomically(Path(file_path), content)
-        os.chown(file_path, before.st_uid, before.st_gid)
-
     def is_file_encrypted(self, file_path: str) -> bool:
         """Check if a file is already encrypted.
 
@@ -161,7 +154,8 @@ class ChatEncryptionMigrator:
                 backup_path = self.backup_file(file_path)
                 logger.info("Created backup: %s", backup_path)
 
-            self._replace_file(file_path, encrypted_data)
+            # The owner is kept so that the backend can still read the file
+            write_atomically(Path(file_path), encrypted_data, keep_owner=True)
 
             logger.info("Successfully encrypted %s", file_path)
             self.stats["migrated"] += 1
@@ -238,21 +232,12 @@ def main():
         help="Simulate migration without making changes",
     )
     parser.add_argument("--no-backup", action="store_true", help="Skip creating backup files")
-    parser.add_argument(
-        "--force",
-        action="store_true",
-        help="Force migration even if encryption is disabled",
-    )
-
     args = parser.parse_args()
 
-    # Check if encryption is enabled
-    if not is_encryption_enabled() and not args.force:
-        logger.error("❌ Encryption is not enabled in configuration")
-        logger.info("To enable encryption:")
-        logger.info("1. Set AUTOBOT_ENCRYPTION_KEY environment variable")
-        logger.info("2. Set security.enable_encryption to true in config")
-        logger.info("3. Or use --force to migrate anyway")
+    # Without encryption there is nothing to migrate to, in a dry run as much as in a real one
+    if not is_encryption_enabled():
+        logger.error("❌ Encryption is not enabled, so no chat can be migrated")
+        logger.info("Set the AUTOBOT_ENCRYPTION_KEY environment variable to enable it")
         sys.exit(1)
 
     # Check if encryption key is available
@@ -262,9 +247,7 @@ def main():
         logger.info(f"✅ Encryption service available: {key_info['algorithm']}")
     except Exception as e:
         logger.error(f"❌ Encryption service not available: {e}")
-        if not args.force:
-            logger.info("Use --force to proceed anyway (not recommended)")
-            sys.exit(1)
+        sys.exit(1)
 
     # Initialize migrator
     migrator = ChatEncryptionMigrator(dry_run=args.dry_run, create_backup=not args.no_backup)

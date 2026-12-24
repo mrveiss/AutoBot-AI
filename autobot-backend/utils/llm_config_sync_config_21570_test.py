@@ -59,6 +59,40 @@ def test_the_model_listing_tells_a_failed_lookup_from_an_empty_one(fetched, reac
     assert (result["status"], result["ollama_reachable"]) == ("success", reachable)
 
 
+class _Ollama:
+    """An HTTP client whose one request answers with *status* and *body*, or raises *error*."""
+
+    def __init__(self, status: int = 200, body: dict | None = None, error: Exception | None = None):
+        self.status, self._body, self._error = status, body, error
+
+    def tracked_request(self, *_args, **_kwargs):
+        return self
+
+    async def __aenter__(self):
+        if self._error:
+            raise self._error
+        return self
+
+    async def __aexit__(self, *_exc):
+        return False
+
+    async def json(self) -> dict:
+        return self._body
+
+
+@pytest.mark.parametrize(
+    ("client", "expected"),
+    [
+        (_Ollama(status=503, body={"models": []}), None),
+        (_Ollama(error=OSError("connection refused")), None),
+        (_Ollama(body={"models": []}), []),
+    ],
+)
+def test_a_failed_ollama_request_is_none_and_an_empty_answer_is_a_list(client, expected):
+    with patch("utils.connection_utils.get_http_client", lambda: client):
+        assert asyncio.run(ModelManager._fetch_ollama_models()) == expected
+
+
 class _Manager:
     """Holds a global model and the per-agent models; records what is saved."""
 
