@@ -4855,6 +4855,7 @@
       "split": "Podziel",
       "splitHere": "Podziel w miejscu kursora",
       "placeCursor": "Ustaw kursor na początku drugiej części",
+      "text": "Tekst fragmentu",
       "join": "Połącz z następnym",
       "failed": "Nie udało się zastosować poprawki.",
       "invalidPosition": "Umieść kursor między dwoma wyrazami, tak aby po obu stronach był tekst.",

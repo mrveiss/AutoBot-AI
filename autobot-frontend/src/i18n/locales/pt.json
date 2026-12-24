@@ -5245,6 +5245,7 @@
       "split": "Dividir",
       "splitHere": "Dividir no cursor",
       "placeCursor": "Coloque o cursor onde começa a segunda parte",
+      "text": "Texto do segmento",
       "join": "Unir ao seguinte",
       "failed": "Não foi possível aplicar a correção.",
       "invalidPosition": "Coloque o cursor entre duas palavras, com texto de ambos os lados.",

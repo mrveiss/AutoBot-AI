@@ -59,9 +59,11 @@ const showAi = ref(false)
 // Re-read the transcript in place: a full load would remount the player.
 // Only the latest request may answer: an older one would bring back what has since been corrected.
 let latestRead = 0
+let readsUnderWay = 0
 async function readTranscript() {
   const read = ++latestRead
-  const transcript = await api.getTranscript(recordingId.value)
+  readsUnderWay++
+  const transcript = await api.getTranscript(recordingId.value).finally(() => readsUnderWay--)
   if (read !== latestRead) return
   store.setTranscript(transcript)
   segments.value = transcript.segments
@@ -69,13 +71,19 @@ async function readTranscript() {
 }
 
 async function refresh() {
+  const read = latestRead + 1
   try {
     await readTranscript()
-    refreshError.value = false
+    if (read === latestRead) refreshError.value = false
   } catch (err) {
     logger.error('Failed to read the transcript again', err)
-    refreshError.value = true
+    if (read === latestRead) refreshError.value = true
   }
+}
+
+// A read that began before the save may still bring the old text: ask again.
+async function onTextSaved() {
+  if (readsUnderWay > 0) await refresh()
 }
 
 async function correct(change: () => Promise<unknown>) {
@@ -228,18 +236,19 @@ onMounted(load)
       <p v-if="correctionError" class="transcript-error" role="alert">{{ t('transcriber.correct.failed') }}</p>
       <p v-if="refreshError" class="transcript-error" role="alert">{{ t('transcriber.correct.refreshFailed') }}</p>
       <SegmentTable
-        v-if="filtered.length"
+        v-if="segments.length"
         :segments="filtered"
         :order="segmentOrder"
         :speakers="speakers"
         :current-time="currentTime"
         @seek="onSegmentSeek"
+        @saved="onTextSaved"
         @reassign="(id, speaker) => correct(() => api.setSegmentSpeaker(id, speaker))"
         @split="(id, position) => correct(() => api.splitSegment(id, position))"
         @join="(first, second) => correct(() => api.joinSegments(first, second))"
       />
-      <div v-else-if="segments.length" class="transcript-state">{{ t('transcriber.filter.noMatch') }}</div>
-      <div v-else class="transcript-state">No transcript segments were produced for this recording.</div>
+      <div v-if="segments.length && !filtered.length" class="transcript-state">{{ t('transcriber.filter.noMatch') }}</div>
+      <div v-if="!segments.length" class="transcript-state">No transcript segments were produced for this recording.</div>
     </template>
   </div>
 </template>

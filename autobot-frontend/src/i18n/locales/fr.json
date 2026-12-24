@@ -5544,6 +5544,7 @@
       "split": "Scinder",
       "splitHere": "Scinder au curseur",
       "placeCursor": "Placez le curseur au début de la seconde partie",
+      "text": "Texte du segment",
       "join": "Fusionner avec le suivant",
       "failed": "La correction n’a pas pu être appliquée.",
       "invalidPosition": "Placez le curseur entre deux mots, avec du texte des deux côtés.",

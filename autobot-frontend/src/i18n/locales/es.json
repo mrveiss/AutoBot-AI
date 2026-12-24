@@ -6052,6 +6052,7 @@
       "split": "Dividir",
       "splitHere": "Dividir en el cursor",
       "placeCursor": "Coloque el cursor donde empieza la segunda parte",
+      "text": "Texto del segmento",
       "join": "Unir con el siguiente",
       "failed": "No se pudo aplicar la corrección.",
       "invalidPosition": "Coloque el cursor entre dos palabras, con texto a ambos lados.",

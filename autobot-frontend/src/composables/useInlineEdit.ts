@@ -29,11 +29,13 @@ export function useInlineEdit<T extends { id: number }>(
   const editText = ref('')
   /** Text that could not be saved, by item id. */
   const unsaved = ref<Record<number, string>>({})
-  const saving = new Set<number>()
+  /** The text of each save under way, and what was typed over it before the answer came. */
+  const saving = new Map<number, string>()
+  const queued = new Map<number, string>()
 
   function startEdit(item: T) {
     editingId.value = item.id
-    editText.value = unsaved.value[item.id] ?? getValue(item)
+    editText.value = queued.get(item.id) ?? saving.get(item.id) ?? unsaved.value[item.id] ?? getValue(item)
   }
 
   function close(id: number) {
@@ -42,28 +44,45 @@ export function useInlineEdit<T extends { id: number }>(
   }
 
   function cancelEdit() {
-    if (editingId.value !== null) close(editingId.value)
+    if (editingId.value === null) return
+    queued.delete(editingId.value)
+    close(editingId.value)
   }
 
   async function saveEdit(item: T) {
-    // Enter is followed by a blur, and closing an editor blurs it too: neither may save again.
-    if (editingId.value !== item.id || saving.has(item.id)) return
-    const value = editText.value
-    if (value === getValue(item)) {
+    // Closing an editor blurs it, which must not save again.
+    if (editingId.value !== item.id) return
+    if (saving.has(item.id)) {
+      queued.set(item.id, editText.value) // Enter is followed by a blur; newer text is saved after this one
+      return
+    }
+    if (editText.value === getValue(item)) {
       close(item.id)
       return
     }
-    saving.add(item.id)
+    await persist(item, editText.value)
+  }
+
+  async function persist(item: T, value: string) {
+    let text = value
     try {
-      await save(item, value)
-      delete unsaved.value[item.id]
-      // Typed on while the save was under way: keep the editor open with the newer text.
-      if (editingId.value !== item.id || editText.value === value) close(item.id)
+      for (;;) {
+        saving.set(item.id, text)
+        await save(item, text)
+        const newer = queued.get(item.id)
+        queued.delete(item.id)
+        if (newer === undefined || newer === text) break
+        text = newer
+      }
+      // Typed on without leaving the editor: keep it open with the newer text.
+      if (editingId.value !== item.id || editText.value === text) close(item.id)
+      else delete unsaved.value[item.id]
     } catch (err) {
       logger.error('Failed to save inline edit', err)
-      unsaved.value[item.id] = value
+      unsaved.value[item.id] = queued.get(item.id) ?? text
     } finally {
       saving.delete(item.id)
+      queued.delete(item.id)
     }
   }
 

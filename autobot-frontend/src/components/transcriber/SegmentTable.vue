@@ -22,6 +22,7 @@ const emit = defineEmits<{
   (e: 'reassign', segmentId: number, speakerId: number): void
   (e: 'split', segmentId: number, position: number): void
   (e: 'join', firstId: number, secondId: number): void
+  (e: 'saved'): void
 }>()
 
 const splittingId = ref<number | null>(null)
@@ -75,6 +76,7 @@ const { editingId, editText, unsaved, startEdit, cancelEdit, saveEdit } = useInl
   async (seg, value) => {
     await api.updateSegment(seg.id, value)
     store.updateSegmentText(seg.id, value)
+    emit('saved')
   }
 )
 
@@ -95,12 +97,25 @@ async function focusText(id: number) {
 
 async function saveByKey(seg: Segment) {
   await saveEdit(seg)
+  // Moved on while the save was under way: leave the focus where it is now.
+  const focused = document.activeElement
+  if (focused && focused !== document.body && !focused.classList.contains('segment-edit-input')) return
   if (editingId.value === null) await focusText(seg.id)
 }
 
 function cancelByKey(seg: Segment) {
   cancelEdit()
   return focusText(seg.id)
+}
+
+function cancelSplitOf(seg: Segment) {
+  cancelSplit()
+  return focusText(seg.id)
+}
+
+// A screen reader activates a button with a click that has no pointer behind it; one mouse click does not edit.
+function onTextClick(event: MouseEvent, seg: Segment) {
+  if (event.detail === 0) void openEditor(seg)
 }
 
 function fmt(s: number) {
@@ -150,13 +165,13 @@ function isActive(seg: Segment) {
           readonly
           :value="seg.text"
           :aria-label="t('transcriber.correct.placeCursor')"
-          @keydown.escape="cancelSplit"
+          @keydown.escape="cancelSplitOf(seg)"
         />
         <textarea
           v-else-if="editingId === seg.id"
           ref="editBox"
           v-model="editText"
-          :aria-label="t('transcriber.correct.edit')"
+          :aria-label="t('transcriber.correct.text')"
           class="segment-edit-input"
           rows="2"
           @blur="saveEdit(seg)"
@@ -171,7 +186,9 @@ function isActive(seg: Segment) {
           tabindex="0"
           :title="t('transcriber.correct.edit')"
           @dblclick="openEditor(seg)"
+          @click="onTextClick($event, seg)"
           @keydown.enter.prevent="openEditor(seg)"
+          @keydown.space.prevent="openEditor(seg)"
         >
           <SegmentWords
             v-if="timedWords.has(seg.id)"
@@ -185,7 +202,7 @@ function isActive(seg: Segment) {
         </p>
         <template v-if="splittingId === seg.id">
           <p v-if="invalidSplit" class="segment-split-error" role="alert">{{ t('transcriber.correct.invalidPosition') }}</p>
-          <button type="button" class="btn btn-sm segment-split-cancel" @click="cancelSplit">
+          <button type="button" class="btn btn-sm segment-split-cancel" @click="cancelSplitOf(seg)">
             {{ t('transcriber.correct.cancel') }}
           </button>
         </template>

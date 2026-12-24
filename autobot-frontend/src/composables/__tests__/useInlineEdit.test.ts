@@ -130,6 +130,41 @@ describe('useInlineEdit', () => {
     expect(save).toHaveBeenCalledTimes(1)
   })
 
+  it('shows the text being saved when its item is opened again before the answer', async () => {
+    let resolveSave!: () => void
+    save.mockImplementation(() => new Promise<void>((resolve) => { resolveSave = resolve }))
+    const { editText, startEdit, saveEdit } = setup()
+    const first = { id: 9, text: 'old' }
+    startEdit(first)
+    editText.value = 'typed'
+    const pending = saveEdit(first)
+    startEdit({ id: 10, text: 'other' })
+    startEdit(first)
+    expect(editText.value).toBe('typed')
+    resolveSave()
+    await pending
+  })
+
+  it('saves text typed during a save once that one is answered, also when another item is open by then', async () => {
+    const answers: Array<() => void> = []
+    save.mockImplementation(() => new Promise<void>((resolve) => { answers.push(resolve) }))
+    const { editingId, editText, startEdit, saveEdit } = setup()
+    const item = { id: 11, text: 'old' }
+    startEdit(item)
+    editText.value = 'new'
+    const pending = saveEdit(item)
+    editText.value = 'newer'
+    await saveEdit(item)
+    startEdit({ id: 12, text: 'other' })
+    answers[0]()
+    await vi.waitFor(() => expect(answers).toHaveLength(2))
+    answers[1]()
+    await pending
+    expect(save.mock.calls.map((call) => call[1])).toEqual(['new', 'newer'])
+    expect(editingId.value).toBe(12)
+    expect(editText.value).toBe('other')
+  })
+
   it('allows cancelling by resetting editingId externally (escape key pattern)', () => {
     const { editingId, startEdit } = setup()
     startEdit({ id: 5, text: 'x' })

@@ -78,6 +78,21 @@ describe('SegmentTable', () => {
     wrapper.unmount()
   })
 
+  it('opens the editor for Space and for a click without a pointer, not for one mouse click', async () => {
+    const wrapper = table()
+    const text = () => wrapper.find('[data-segment-text="1"]')
+    await text().trigger('click', { detail: 1 })
+    expect(wrapper.find('.segment-edit-input').exists()).toBe(false)
+    await text().trigger('click', { detail: 0 })
+    const box = wrapper.find('.segment-edit-input')
+    expect(box.attributes('aria-label')).toBe(en.transcriber.correct.text)
+    await box.trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    await text().trigger('keydown', { key: ' ' })
+    expect(wrapper.find('.segment-edit-input').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('offers no join across a segment the filter hides', () => {
     const all = table()
     expect(all.findAll('.segment-join')).toHaveLength(2)
@@ -97,8 +112,9 @@ describe('SpeakersPanel', () => {
     })
     const [first, second] = wrapper.findAll<HTMLInputElement>('input')
     await first.setValue('Ada New')
-    await first.trigger('change')
-    await second.setValue('Benj')
+    // Typed, not committed: setValue would also send the change event.
+    second.element.value = 'Benj'
+    await second.trigger('input')
     await flushPromises()
     await wrapper.setProps({ speakers: [speaker(1, 'Ada New'), speaker(2, 'Ben')] as never })
 

@@ -11429,6 +11429,7 @@
       "split": "Split",
       "splitHere": "Split at cursor",
       "placeCursor": "Place the cursor where the second part begins",
+      "text": "Segment text",
       "join": "Join with next",
       "failed": "The correction could not be applied.",
       "invalidPosition": "Place the cursor between two words, with text on both sides.",

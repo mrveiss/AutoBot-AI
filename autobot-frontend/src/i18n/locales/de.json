@@ -6042,6 +6042,7 @@
       "split": "Teilen",
       "splitHere": "An der Cursorposition teilen",
       "placeCursor": "Setzen Sie den Cursor an den Beginn des zweiten Teils",
+      "text": "Text des Abschnitts",
       "join": "Mit nächstem verbinden",
       "failed": "Die Korrektur konnte nicht angewendet werden.",
       "invalidPosition": "Setzen Sie den Cursor zwischen zwei Wörter, mit Text auf beiden Seiten.",
