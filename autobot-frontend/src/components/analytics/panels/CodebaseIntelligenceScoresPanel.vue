@@ -1085,7 +1085,7 @@ function getHealthGrade(score: number): string {
 
 .findings-empty .icon {
   color: var(--chart-green);
-  font-size: 1.2em;
+  width: 1.2em; height: 1.2em;
 }
 
 .findings-list {
