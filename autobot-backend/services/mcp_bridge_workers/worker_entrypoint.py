@@ -112,11 +112,11 @@ async def _validate_run_jwt_param(params: Dict[str, Any]) -> Dict[str, Any] | No
         raise PermissionError("run_jwt: no token provided and MCP_RUN_JWT is unset")
 
     # Import lazily — keeps the module importable even when the service layer
-    # is not on PYTHONPATH (e.g. unit tests that mock validate_run_jwt).
-    from services.run_jwt import validate_run_jwt
+    # is not on PYTHONPATH (e.g. unit tests that mock validate_unbound_run_jwt).
+    from services.run_jwt import validate_unbound_run_jwt
 
     try:
-        return await validate_run_jwt(token)
+        return await validate_unbound_run_jwt(token)
     except JWTExpiredError as exc:
         raise PermissionError(f"run_jwt: token expired — {exc}") from exc
     except JWTDecodeError as exc:
