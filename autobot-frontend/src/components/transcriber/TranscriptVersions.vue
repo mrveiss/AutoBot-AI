@@ -22,6 +22,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const api = useTranscriberApi()
 const logger = createLogger('TranscriptVersions')
+/** Newest first. Runs that never finished leave gaps in the stored numbers, so a label counts the list instead. */
 const versions = ref<TranscriptVersion[]>([])
 const failed = ref(false)
 
@@ -59,8 +60,8 @@ onMounted(load)
   <details v-if="versions.length > 1" class="transcript-versions">
     <summary>{{ t('transcriber.versions.title') }}</summary>
     <ul>
-      <li v-for="item in versions" :key="item.version">
-        <span>{{ t('transcriber.versions.item', { version: item.version }) }}</span>
+      <li v-for="(item, index) in versions" :key="item.version">
+        <span>{{ t('transcriber.versions.item', { version: versions.length - index }) }}</span>
         <span v-if="item.engine_used">{{ item.engine_used }}</span>
         <span v-if="item.is_current">{{ t('transcriber.versions.current') }}</span>
         <button v-else type="button" class="btn btn-sm restore-version" @click="restore(item.version)">

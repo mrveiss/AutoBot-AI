@@ -316,6 +316,9 @@ describe('typed text on the page', () => {
 
   it('is given up for another version only after a question', async () => {
     const { wrapper, dialog, answer } = await pageWithRefusedText()
+    // stored as 3 and 2, shown as the second and the first one there is
+    const labels = wrapper.findAll('.transcript-versions li').map((item) => item.find('span').text())
+    expect(labels).toEqual(['Version 2', 'Version 1'])
     await wrapper.find('.restore-version').trigger('click')
     await flushPromises()
     expect(dialog.props('texts')).toEqual(['mine'])
