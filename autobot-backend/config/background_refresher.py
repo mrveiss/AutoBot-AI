@@ -16,8 +16,7 @@ logger = logging.getLogger(__name__)
 class BackgroundRefresher:
     """Calls *read* for every requested key on one thread that ends when nothing is left to read.
 
-    Requesting a key that is already waiting adds nothing. A thread started before a fork is not
-    alive in the child, so the child's first request starts its own.
+    Requesting a key that is already waiting adds nothing.
     """
 
     def __init__(self, read: Callable[[str], None], name: str) -> None:
@@ -35,6 +34,12 @@ class BackgroundRefresher:
                 return
             self._thread = threading.Thread(target=self._drain, name=self._name, daemon=True)
             self._thread.start()
+
+    def reset_after_fork(self) -> None:
+        """Forget the parent's thread, and its lock, which that thread may have held at the fork."""
+        self._lock = threading.Lock()
+        self._pending = set()
+        self._thread = None
 
     def wait_idle(self, timeout: float) -> bool:
         """Wait until every requested key was read; False when that took longer than *timeout*."""

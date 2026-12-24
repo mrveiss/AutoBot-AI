@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import pytest
 
-from autobot_shared import redis_client
+from autobot_shared import redis_client, ssot_config
 from config import registry as registry_module
 
 _EPOCH = f"{registry_module.REDIS_CONFIG_PREFIX}{registry_module.EPOCH_KEY}"
@@ -80,6 +80,7 @@ def world(monkeypatch):
     monkeypatch.setattr(redis_client, "get_redis_client", lambda database="main": backing)
     with patch.dict(os.environ, {}, clear=True):
         yield backing, clock, _process(backing, clock), _process(backing, clock)
+    ssot_config.get_config.cache_clear()  # what the emptied environment may have cached (#19326)
 
 
 def _past_the_check(clock, module):
@@ -89,6 +90,16 @@ def _past_the_check(clock, module):
 
 def _put(backing, key, value):
     backing.store[f"{registry_module.REDIS_CONFIG_PREFIX}{key}"] = value
+
+
+def _get_on_loop(module, key, default="default"):
+    """What a request handler of a started server gets from the sync accessor."""
+
+    async def read():
+        return module.ConfigRegistry.get(key, default)
+
+    module.ConfigRegistry._serving = True
+    return asyncio.run(read())
 
 
 async def _aget(module, key):
@@ -145,12 +156,9 @@ def test_get_on_an_event_loop_reads_redis_on_another_thread(world):
     backing, _clock, here, _there = world
     _put(backing, "a.key", "from-redis")
 
-    async def read():
-        return here.ConfigRegistry.get("a.key", "default")
-
-    assert asyncio.run(read()) == "default"
+    assert _get_on_loop(here, "a.key") == "default"
     assert here.ConfigRegistry._refresher.wait_idle(_WAIT)
-    assert asyncio.run(read()) == "from-redis"
+    assert _get_on_loop(here, "a.key") == "from-redis"
     assert backing.threads and threading.current_thread() not in backing.threads
 
 
@@ -161,23 +169,83 @@ def test_an_expired_value_is_served_on_the_loop_while_it_is_refreshed(world):
     _put(backing, "a.key", "new")
     clock.t += here.CACHE_TTL_SECONDS + 1
 
-    async def read():
-        return here.ConfigRegistry.get("a.key", "default")
-
-    assert asyncio.run(read()) == "old"
+    assert _get_on_loop(here, "a.key") == "old"
     assert here.ConfigRegistry._refresher.wait_idle(_WAIT)
-    assert asyncio.run(read()) == "new"
+    assert _get_on_loop(here, "a.key") == "new"
+
+
+def test_a_deleted_key_does_not_come_back_on_the_loop(world):
+    """A miss forgets the old value; kept, the loop would serve it again once the miss expired."""
+    backing, clock, here, _there = world
+    _put(backing, "a.key", "old")
+    here.ConfigRegistry.get("a.key")
+    backing.store.clear()
+    for _ in range(2):
+        clock.t += here.CACHE_TTL_SECONDS + 1
+        assert here.ConfigRegistry.get("a.key", "default") == "default"
+    clock.t += here.CACHE_TTL_SECONDS + 1
+    assert _get_on_loop(here, "a.key") == "default"
+
+
+def test_the_loop_goes_from_the_old_value_to_the_new_one_after_a_clear(world):
+    backing, clock, here, there = world
+    _put(backing, "a.key", "old")
+    there.ConfigRegistry.get("a.key")
+    there.ConfigRegistry.get("a.key")
+    _put(backing, "a.key", "new")
+    asyncio.run(here.ConfigRegistry.invalidate_all_processes())
+    _past_the_check(clock, there)
+    assert _get_on_loop(there, "a.key") == "old", "the read that notices the clear does not wait for Redis"
+    assert there.ConfigRegistry._refresher.wait_idle(_WAIT)
+    assert _get_on_loop(there, "a.key") == "new"
+
+
+def test_the_clearing_process_has_the_new_value_at_once(world):
+    backing, _clock, here, _there = world
+    _put(backing, "a.key", "old")
+    here.ConfigRegistry.get("a.key")
+    _put(backing, "a.key", "new")
+    asyncio.run(here.ConfigRegistry.invalidate_all_processes())
+    assert _get_on_loop(here, "a.key") == "new"
+
+
+def test_until_the_server_starts_a_read_on_the_loop_gets_the_redis_value(world):
+    """A module-level constant, or a router built once, keeps what it first reads."""
+    backing, _clock, here, _there = world
+    _put(backing, "port.browser", "4711")
+    _put(backing, "llm.tiered_routing", "{}")
+
+    async def start():
+        before = here.ConfigRegistry.get("port.browser")
+        here.ConfigRegistry.clear_cache()
+        await here.ConfigRegistry.start_serving()
+        return before, here.ConfigRegistry.get("port.browser"), here.ConfigRegistry.get("llm.tiered_routing")
+
+    assert asyncio.run(start()) == ("4711", "4711", "{}")
+    assert here.ConfigRegistry._serving is True
+
+
+def test_a_forked_child_does_not_inherit_a_held_lock(world):
+    _backing, _clock, here, _there = world
+    held = here.ConfigRegistry._lock, here.ConfigRegistry._connect_lock, here.ConfigRegistry._refresher._lock
+    here.ConfigRegistry._serving = True
+    here.ConfigRegistry._reset_after_fork()
+    now = here.ConfigRegistry._lock, here.ConfigRegistry._connect_lock, here.ConfigRegistry._refresher._lock
+    assert all(new is not old for new, old in zip(now, held, strict=True))
+    assert here.ConfigRegistry._serving is False
 
 
 def test_the_loop_does_not_wait_for_a_background_connect(world, monkeypatch):
     """The dial holds its own lock: under the cache lock, this read would wait for it."""
     backing, _clock, here, _there = world
     here.ConfigRegistry._redis_client = None
-    dialling, release = threading.Event(), threading.Event()
+    here.ConfigRegistry._serving = True
+    dialling, release, dialled = threading.Event(), threading.Event(), threading.Event()
 
     def slow_dial(database="main"):
         dialling.set()
         release.wait(_WAIT)
+        dialled.set()
         return backing
 
     monkeypatch.setattr(redis_client, "get_redis_client", slow_dial)
@@ -186,11 +254,10 @@ def test_the_loop_does_not_wait_for_a_background_connect(world, monkeypatch):
         here.ConfigRegistry.get("a.key", "d")
         assert dialling.wait(_WAIT)
         value = here.ConfigRegistry.get("b.key", "d")
-        return value, release.is_set()
+        return value, dialled.is_set()
 
     try:
-        assert asyncio.run(read()) == ("d", False)
-        assert here.ConfigRegistry._refresher._thread.is_alive(), "the dial ended, so nothing was tested"
+        assert asyncio.run(read()) == ("d", False), "the read came back only after the dial had ended"
     finally:
         release.set()
     assert here.ConfigRegistry._refresher.wait_idle(_WAIT)

@@ -408,10 +408,10 @@ register_env_var(
         default=5.0,
         description=(
             "How often a process serving cached config values checks whether an admin cleared the config "
-            "cache in another process (#22488). Clamped to 0-3600; 0 checks on every cached read."
+            "cache in another process (#22488). Clamped to 1-3600."
         ),
         component="redis",
-        range=(0, 3600),
+        range=(1, 3600),
     )
 )
 
