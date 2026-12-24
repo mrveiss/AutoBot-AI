@@ -137,7 +137,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/api/vnc_mcp.py": 759,
     "autobot-backend/api/websockets.py": 1117,  # #16457: accepts routed through websocket_subprotocol.accept_websocket
     "autobot-backend/api/workflow.py": 912,
-    "autobot-backend/auth_middleware.py": 1044,  # #16457: bearer parsing moved to websocket_subprotocol.py; #19061
+    "autobot-backend/auth_middleware.py": 1036,  # #16457: bearer parsing moved to websocket_subprotocol.py; #19061
     "autobot-backend/autobot_memory_graph/property_graph.py": 628,
     "autobot-backend/autobot_memory_graph/semantic_search.py": 700,
     "autobot-backend/benchmarks/benchmark_belief_state.py": 725,
@@ -145,7 +145,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/chat_history/session.py": 758,
     "autobot-backend/chat_workflow/graph.py": 1285,  # #19715; #21023
     "autobot-backend/chat_workflow/llm_handler.py": 1139,  # #20852: model reaches the refresh
-    "autobot-backend/chat_workflow/manager.py": 3670,  # #17273: turn_control; #19753: reasoning_kwargs
+    "autobot-backend/chat_workflow/manager.py": 3666,  # #17273: turn_control; #19753: reasoning_kwargs
     "autobot-backend/chat_workflow/tool_handler.py": 3438,  # #11542 dispatch merge + #14068 mirror + #19950
     "autobot-backend/chat_workflow/wired_hooks_test.py": 653,
     "autobot-backend/chat_workflow/workflow_plan_approval_test.py": 624,
@@ -183,7 +183,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/code_intelligence/typescript_analyzer.py": 609,
     "autobot-backend/command_manual_manager.py": 906,
     "autobot-backend/computer_vision/screen_analyzer.py": 662,
-    "autobot-backend/conftest.py": 1370,  # #16483, #19582, #23531: stubs moved to testkit/
+    "autobot-backend/conftest.py": 1231,  # #16483, #19582, #23531: stubs moved to testkit/
     "autobot-backend/context_aware_decision/decision_engine.py": 815,
     "autobot-backend/context_aware_decision/tests/test_counterfactual_reasoner.py": 654,
     "autobot-backend/context_window_manager.py": 619,
@@ -320,7 +320,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/services/graph_rag_service.py": 647,
     "autobot-backend/services/graph_rag_service_test.py": 890,
     "autobot-backend/services/knowledge/autonomous_loop.py": 798,
-    "autobot-backend/services/knowledge/code_indexer.py": 1060,
+    "autobot-backend/services/knowledge/code_indexer.py": 1029,
     "autobot-backend/services/knowledge/doc_indexer.py": 1098,
     "autobot-backend/services/knowledge/service.py": 849,  # train 48: #18935 merged onto #18945
     "autobot-backend/services/knowledge/test_autonomous_loop.py": 708,
@@ -423,13 +423,13 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/updates.py": 1107,
     "autobot-slm-backend/main.py": 723,  # #22946: startup reconcile -> services/startup_reconcile.py (was 772, #19368)
     "autobot-slm-backend/models/database.py": 1137,
-    "autobot-slm-backend/models/schemas.py": 2108,
+    "autobot-slm-backend/models/schemas.py": 1976,
     "autobot-slm-backend/monitoring/business_intelligence_dashboard.py": 1159,
     "autobot-slm-backend/monitoring/performance_benchmark.py": 1071,
     "autobot-slm-backend/monitoring/performance_monitor.py": 719,
     "autobot-slm-backend/monitoring/performance_optimizer.py": 771,
     "autobot-slm-backend/services/backup.py": 769,
-    "autobot-slm-backend/services/blue_green.py": 1239,
+    "autobot-slm-backend/services/blue_green.py": 1235,
     "autobot-slm-backend/services/deployment.py": 698,
     "autobot-slm-backend/services/drift_checker.py": 838,
     "autobot-slm-backend/services/drift_checker_test.py": 1351,
@@ -464,7 +464,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot_shared/redis_client.py": 674,
     "autobot_shared/redis_management/connection_manager.py": 1288,
     "autobot_shared/security/ssrf_guard_test.py": 633,
-    "autobot_shared/ssot_config.py": 3154,  # splits: #19319, #15501, #19934, #18057
+    "autobot_shared/ssot_config.py": 3153,  # splits: #19319, #15501, #19934, #18057
     "autobot_shared/ssot_config_test.py": 747,
     "autobot_shared/ssot_constants.py": 855,
     "autobot_shared/user_management/team_service.py": 659,
