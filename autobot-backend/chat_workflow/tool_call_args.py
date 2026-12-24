@@ -25,21 +25,23 @@ from autobot_shared.logging_manager import get_logger
 from chat_workflow.thought_markers import (
     TOOL_CALL_MARK,
     drop_bare_opener_after,
+    drop_call_only_spans,
     drop_mark_lines_in_fences,
     marks_off_fence_lines,
+    mask_code_regions,
     replace_fenced_blocks,
     scan_code_regions,
     split_reasoning_blocks,
     unwrap_invented_tags,
 )
 from chat_workflow.tool_call_grammar import (
-    TOOL_CALL_COMPLETE_RE,
     TOOL_CALL_PATTERN,
     TOOL_CALL_TRUNCATED_OPENING_RE,
     call_opening_re,
     normalize_tool_call_brackets,
     strip_unparsed_tool_tags,
 )
+from chat_workflow.unparsed_calls import mark_unparsed_calls, unparsed_call_spans
 
 logger = get_logger(__name__)
 
@@ -250,7 +252,8 @@ def drop_marks(text: str, mark: str) -> str:
     if mark not in text:
         return text.strip()
     collapsed = _drop_call_only_fences(marks_off_fence_lines(text, mark), mark)
-    return drop_mark_lines_in_fences(collapsed, mark).replace(mark, "").strip()
+    unboxed = drop_call_only_spans(drop_mark_lines_in_fences(collapsed, mark), mark)
+    return unboxed.replace(mark, "").strip()
 
 
 def _unwrap_outside_calls(text: str) -> str:
@@ -265,21 +268,15 @@ def _unwrap_outside_calls(text: str) -> str:
 
 
 def _drop_unmatched_fragments(text: str) -> str:
-    """*text* without opening/closing tag fragments that sit outside every complete call (kept calls untouched)."""
+    """*text* without the unparsed calls and tag fragments outside every complete call (kept calls untouched)."""
     out, pos = [], 0
     for match in TOOL_CALL_PATTERN.finditer(text):
-        out.append(_strip_tags(text[pos : match.start()]))
+        out.append(mark_unparsed_calls(text[pos : match.start()], _REMOVED_MARK))
         out.append(match.group(0))
         pos = match.end()
-    out.append(
-        TOOL_CALL_TRUNCATED_OPENING_RE.sub(_REMOVED_MARK, _strip_tags(text[pos:]))
-    )  # a tag cut off before `>` (#21843)
+    tail = mark_unparsed_calls(text[pos:], _REMOVED_MARK)
+    out.append(TOOL_CALL_TRUNCATED_OPENING_RE.sub(_REMOVED_MARK, tail))  # a tag cut off before `>` (#21843)
     return "".join(out)
-
-
-def _strip_tags(segment: str) -> str:
-    """*segment* without its call openings and closers; openings are judged before the closers go (#23295)."""
-    return TOOL_CALL_COMPLETE_RE.sub(_REMOVED_MARK, call_opening_re(segment).sub(_REMOVED_MARK, segment))
 
 
 _THINK_TAG_RE = re.compile(r"<(/?)think>", re.IGNORECASE)
@@ -288,12 +285,15 @@ _THINK_TAG_RE = re.compile(r"<(/?)think>", re.IGNORECASE)
 def _drop_think_blocks(text: str) -> str:
     """*text* without each ``<think>...</think>`` block, in one pass over its tags.
 
-    A block runs from an opener to the first closer after it; an opener never closed stays in the text.
+    A block runs from an opener to the first closer after it; an opener never closed stays in the text. An opener in
+    a code region is an example, not a block.
     """
+    masked = mask_code_regions(text)
     out, pos, start = [], 0, None
     for tag in _THINK_TAG_RE.finditer(text):
         if not tag.group(1):
-            start = tag.start() if start is None else start
+            if start is None and masked[tag.start()] == "<":
+                start = tag.start()
         elif start is not None:
             out.append(text[pos:start])
             pos, start = tag.end(), None
@@ -336,26 +336,23 @@ def visible_answer(text: str) -> str:
     prose = split_reasoning_blocks(marked)[1]
     spoken = clean_reply_text(_mark_failed_calls(prose))
     # A block left open with no call after it stays: the answer may follow it, and storage keeps the text (#23296).
-    return split_reasoning_blocks(_drop_empty_fences(spoken))[1].replace(TOOL_CALL_MARK, "").strip()
+    rest = split_reasoning_blocks(_drop_empty_fences(spoken))[1]
+    return drop_call_only_spans(rest, TOOL_CALL_MARK).replace(TOOL_CALL_MARK, "").strip()
 
 
 def _mark_failed_calls(text: str) -> str:
     """*text*, its complete calls already marked, with each call that did not parse marked too (#23296).
 
-    Such a call runs from its opening tag through its closer, or to the end of *text* when it has none. None of it
-    is an answer, and the mark ends a reasoning block left open before it.
+    Such a call runs through its closer, or else to the next call or the end of *text* (``unparsed_call_spans``).
+    None of it is an answer, and the mark ends a reasoning block left open before it.
     """
-    opening_re = call_opening_re(text)
     out, pos = [], 0
-    while opening := opening_re.search(text, pos) or TOOL_CALL_TRUNCATED_OPENING_RE.search(text, pos):
-        head = text[pos : opening.start()]
-        if opening.group().endswith("/>"):
-            pos = opening.end()
-        elif closer := TOOL_CALL_COMPLETE_RE.search(text, opening.end()):  # a failed search ends the loop
-            pos = closer.end()
-        else:
-            head, pos = _close_open_fence("".join(out), head), len(text)
+    for start, end, closed in unparsed_call_spans(text):
+        head = text[pos:start]
+        if not closed:
+            head = _close_open_fence("".join(out), head)
         out += [head, TOOL_CALL_MARK]
+        pos = end
     return marks_off_fence_lines("".join([*out, text[pos:]]), TOOL_CALL_MARK)
 
 

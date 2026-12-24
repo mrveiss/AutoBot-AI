@@ -239,6 +239,32 @@ def drop_mark_lines_in_fences(text: str, mark: str) -> str:
     return "".join(out)
 
 
+def drop_call_only_spans(text: str, mark: str) -> str:
+    """*text* with each inline code span holding only call *mark*s replaced by one *mark* (#23296)."""
+    out: List[str] = []
+    fence: Optional[str] = None
+    for match in _LINE_RE.finditer(text):
+        line = match.group()
+        after = scan_code_regions(line, fence)[1]
+        if fence is None and after is None and mark in line:
+            line = _collapse_call_spans(line, mark)
+        out.append(line)
+        fence = after
+    return "".join(out)
+
+
+def _collapse_call_spans(line: str, mark: str) -> str:
+    """One prose *line* with its mark-only spans collapsed, last first so the earlier positions hold."""
+    runs = backtick_runs(line)
+    for opener, partner in reversed(pair_backtick_runs(runs)):
+        if partner is None:
+            continue
+        body = line[runs[opener][1] : runs[partner][0]]
+        if mark in body and not body.replace(mark, "").strip():
+            line = line[: runs[opener][0]] + mark + line[runs[partner][1] :]
+    return line
+
+
 def replace_fenced_blocks(text: str, replacement: Callable[[str], Optional[str]]) -> str:
     """*text* with each fenced block that *replacement* answers for swapped for its answer; ``None`` keeps it (#23174).
 

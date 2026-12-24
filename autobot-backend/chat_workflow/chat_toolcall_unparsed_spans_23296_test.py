@@ -1,0 +1,99 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Unparsed call spans: stored and visible text agree, mentions and code examples stay (#23296, #23626 review)."""
+
+from __future__ import annotations
+
+import pytest
+
+from chat_workflow.graph_parse_feedback import apply_parse_feedback
+from chat_workflow.reply_persistence import reply_prose_text
+from chat_workflow.tool_call_args import clean_reply_text, lacks_answer, visible_answer
+
+PARSED = "<tool_call name=\"x\" params='{}'>x</tool_call>"
+UNMATCHED = '<TOOL_CALL tool="web_search">Search for weather</TOOL_CALL>'
+UNDECODABLE = '<TOOL_CALL name="web_search" params=\'{"query": }\'>search</TOOL_CALL>'
+
+
+def test_an_unmatched_call_leaves_its_body_in_neither_stored_nor_visible_text():
+    assert reply_prose_text(UNMATCHED) == visible_answer(UNMATCHED) == ""
+    reply = f"Let me look.\n{UNMATCHED}\nDone."
+    assert reply_prose_text(reply) == visible_answer(reply) == "Let me look.\n\nDone."
+
+
+def test_prose_after_an_unclosed_call_is_not_taken_by_a_later_calls_closer():
+    reply = f'<TOOL_CALL tool="a"> Keep this.\n{UNMATCHED}'
+    assert clean_reply_text(reply) == "Keep this."
+
+
+def test_tags_quoted_alone_do_not_take_the_prose_between_them():
+    reply = 'Open with `<TOOL_CALL tool="x">` and close with `</TOOL_CALL>` here.'
+    assert "and close with" in clean_reply_text(reply) and "and close with" in visible_answer(reply)
+
+
+def test_a_line_of_backticks_and_tildes_does_not_close_a_backtick_fence():
+    reply = f"```\n{UNDECODABLE}\n```~~~\n[THOUGHT]literal[/THOUGHT]\n```"
+    assert clean_reply_text(reply) == "```\n```~~~\n[THOUGHT]literal[/THOUGHT]\n```"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["```xml\n<think>example</think>\n```", "Write `<think>example</think>` like that."],
+    ids=["fence", "span"],
+)
+def test_a_think_example_in_code_is_kept_and_is_an_answer(text):
+    assert visible_answer(text) == text
+    update = {
+        "llm_response": text,
+        "iteration_count": 2,
+        "all_llm_responses": [text],
+        "workflow_messages": [],
+        "tool_calls": [],
+    }
+    out = apply_parse_feedback({}, update)
+    assert out["llm_response"] == text and not out["workflow_messages"]
+
+
+def test_a_think_block_holding_an_unclosed_fence_is_still_reasoning():
+    assert visible_answer("<think>\n```\nls\n</think>") == ""
+
+
+@pytest.mark.parametrize("fence", ["`", "``", "```"])
+@pytest.mark.parametrize("call", [PARSED, UNDECODABLE, UNMATCHED], ids=["parsed", "undecodable", "unmatched"])
+def test_an_inline_span_holding_only_a_call_is_no_answer(fence, call):
+    text = f"{fence}{call}{fence}"
+    assert reply_prose_text(text) == "" and visible_answer(text) == "" and lacks_answer(text, 2)
+
+
+def test_a_span_with_code_beside_its_call_and_an_empty_pair_of_backticks_stay():
+    assert reply_prose_text(f"Run `ls {PARSED}` now.") == "Run `ls ` now."
+    assert reply_prose_text("Type `` to start.") == "Type `` to start."
+
+
+QUOTED_SLASH = '<TOOL_CALL name="web_search" params=\'{"html": "a/>b"}\'>x'
+
+
+def test_a_slash_bracket_inside_quoted_params_does_not_close_the_tag():
+    assert visible_answer(QUOTED_SLASH) == "" and lacks_answer(QUOTED_SLASH, 2)
+    assert clean_reply_text(QUOTED_SLASH) == "x"  # an unclosed call loses its tag, not what follows
+    closed = '<TOOL_CALL tool="web_search" params=\'{"html": "a/>b"}\'>x</TOOL_CALL>'
+    assert reply_prose_text(closed) == visible_answer(closed) == ""
+
+
+def test_a_real_self_closing_call_still_ends_at_its_tag():
+    reply = "<TOOL_CALL tool='x' params='{\"q\": \"it's\"}' /> Done."
+    assert reply_prose_text(reply) == visible_answer(reply) == "Done."
+
+
+@pytest.mark.parametrize("mention", ["`<TOOL_CALL>`", "<TOOL_CALL>"], ids=["quoted", "bare"])
+def test_a_bare_mention_stays_beside_another_calls_closer(mention):
+    text = f"I use the {mention} tag."
+    reply = f'{text}\n<TOOL_CALL tool="x">x</TOOL_CALL>'
+    assert clean_reply_text(reply) == reply_prose_text(reply) == visible_answer(reply) == text
+
+
+def test_a_quoted_mention_stays_beside_a_stray_closer():
+    reply = "I use the `<TOOL_CALL>` tag.\n</TOOL_CALL>"
+    assert clean_reply_text(reply) == "I use the `<TOOL_CALL>` tag."
