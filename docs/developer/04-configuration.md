@@ -223,7 +223,7 @@ test:
 
 ## ConfigManager Class
 
-The `ConfigManager` class in `src/config.py` provides the core configuration functionality:
+The `ConfigManager` class in `autobot-backend/config/manager.py` provides the core configuration functionality:
 
 ### Key Features
 
@@ -236,7 +236,7 @@ The `ConfigManager` class in `src/config.py` provides the core configuration fun
 ### Main Methods
 
 ```python
-from src.config import config
+from config import config_manager as config
 
 # Get configuration values
 config.get('backend')                     # Get top-level section
@@ -562,7 +562,7 @@ When upgrading AutoBot versions:
 
 4. **Test configuration:**
    ```bash
-   python -c "from src.config import config; print('Config loaded successfully')"
+   PYTHONPATH=.:autobot-backend python -c "from config import config_manager; config_manager.to_dict(); print('Config loaded successfully')"
    ```
 
 ---
