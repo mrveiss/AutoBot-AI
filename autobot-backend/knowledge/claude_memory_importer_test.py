@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from autobot_shared.fake_credentials import aws_access_key_id
 from autobot_shared.scoping import ScopeLevel
 from knowledge.claude_memory_importer import (
     MemoryParseError,
@@ -41,11 +42,11 @@ Always do the thing.
 """
 
 # #16642 security review fixtures — real detector-shaped values, never a
-# genuine secret. Assembled at runtime (not a literal in this file) so
+# genuine secret. Built at run time (autobot_shared.fake_credentials) so
 # static secret scanners don't flag the fixture itself; the pii_pipeline's
 # AWS_ACCESS_KEY detector (BLOCK-tier) still matches it at test time. The
 # email fixture exercises the EMAIL detector (REDACT-tier, not blocked).
-_FAKE_AWS_KEY = "AKIA" + "ABCDEFGHIJKLMNOP"
+_FAKE_AWS_KEY = aws_access_key_id()
 
 _MEMORY_WITH_SECRET = f"""---
 name: leaky-example
