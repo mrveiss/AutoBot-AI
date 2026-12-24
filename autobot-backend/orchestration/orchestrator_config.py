@@ -27,11 +27,11 @@ class OrchestratorConfig:
         self.ollama_models = llm_config.get("ollama", {}).get("models", {})
         self.phi2_enabled = False
 
-        self.max_parallel_tasks = self.config_manager.get_nested("orchestrator.max_parallel_tasks", 3)
-        self.task_timeout = self.config_manager.get_nested("orchestrator.task_timeout", 300)
-        self.retry_attempts = self.config_manager.get_nested("orchestrator.retry_attempts", 3)
-        self.agent_timeout = self.config_manager.get_nested("orchestrator.agent_timeout", 120)
-        self.max_agents = self.config_manager.get_nested("orchestrator.max_agents", 5)
+        self.max_parallel_tasks = int(self.config_manager.get_nested("orchestrator.max_parallel_tasks") or 3)
+        self.task_timeout = int(self.config_manager.get_nested("orchestrator.task_timeout") or 300)
+        self.retry_attempts = int(self.config_manager.get_nested("orchestrator.retry_attempts") or 3)
+        self.agent_timeout = int(self.config_manager.get_nested("orchestrator.agent_timeout") or 120)
+        self.max_agents = int(self.config_manager.get_nested("orchestrator.max_agents") or 5)
         self.enable_caching = self.config_manager.get_nested("orchestrator.enable_caching", True)
         self.enable_streaming = self.config_manager.get_nested("orchestrator.enable_streaming", True)
 

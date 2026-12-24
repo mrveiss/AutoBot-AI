@@ -78,7 +78,7 @@ def _manager_names(tree: ast.AST) -> tuple[set[str], set[str]]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
             value = node.value.values[-1] if isinstance(node.value, ast.BoolOp) else node.value
-            if isinstance(value, ast.Call) and _name(value.func) in getters:
+            if (isinstance(value, ast.Call) and _name(value.func) in getters) or _name(value) == "config_manager":
                 managers.update(_name(target) for target in node.targets)
     return managers, getters
 
@@ -118,6 +118,7 @@ def test_no_dotted_key_is_passed_to_the_flat_get() -> None:
 def test_every_way_of_holding_the_manager_is_seen() -> None:
     source = """
 from config import config_manager
+from config import config_manager as cfg
 from config.manager import get_config_manager as _manager
 
 config = _manager()
@@ -132,8 +133,11 @@ class Service:
 b = config_manager.get("a.b")
 c = config.get("a.b")
 d = _manager().get(f"services.{b}.host")
+e = cfg.get("a.b")
+plain = config_manager
+f = plain.get("a.b")
 """
-    assert len(dotted_gets(source)) == 4
+    assert len(dotted_gets(source)) == 6
 
 
 def test_a_flat_key_a_nested_read_and_another_mapping_pass() -> None:

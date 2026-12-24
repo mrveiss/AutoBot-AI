@@ -215,13 +215,8 @@ def _build_frontend_services_config(ollama_url: str, redis_config: dict) -> dict
     return {
         "ollama": {
             "url": ollama_url,
-            "endpoint": config.get_nested(
-                "backend.llm.local.providers.ollama.endpoint", ollama_generate_url(ollama_url)
-            ),
-            "embedding_endpoint": config.get_nested(
-                "backend.llm.embedding.providers.ollama.endpoint",
-                ollama_embeddings_url(ollama_url),
-            ),
+            "endpoint": ollama_generate_url(ollama_url),
+            "embedding_endpoint": ollama_embeddings_url(ollama_url),
         },
         "playwright": {
             "vnc_url": ssot_config.browser_service_url,
@@ -247,7 +242,7 @@ def _build_frontend_meta_config() -> dict:
     """Helper for get_frontend_config. Build api/features/ui/defaults sections. Ref: #1088."""
     return {
         "api": {
-            "timeout": config.get_nested("backend.timeout", 60) * 1000,  # milliseconds
+            "timeout": int(float(config.get_nested("backend.timeout") or 60) * 1000),  # milliseconds
             "retry_attempts": config.get_nested("backend.max_retries", 3),
             "streaming": config.get_nested("backend.streaming", False),
         },
