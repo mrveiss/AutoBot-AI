@@ -4,6 +4,11 @@
 # Author: mrveiss
 """Every reader of a firewall verdict's ``.blocked`` reads ``.escalated`` in the same condition (#17820).
 
+It also turns the verdict into a value through ``apply_verdict``, so that no caller keeps the original after
+QUARANTINE (#23706): it never reads ``.content`` itself, it passes each verdict to ``apply_verdict`` (or
+withholds everything but PASS), and that call is neither discarded nor run for only some types of result.
+It does not follow where the applied value goes afterwards.
+
 An escalated verdict has ``blocked=False``, so a caller testing ``blocked`` alone carries on with content
 the firewall withheld. Scanned: tracked Python under ``autobot-backend``, ``autobot-slm-backend`` and
 ``autobot_shared``, without test files (``is_test_filename``, or a ``/tests/`` directory).
@@ -27,7 +32,7 @@ from __future__ import annotations
 import ast
 import functools
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 import pytest
 from repo_tests._paths import repo_root
@@ -38,6 +43,7 @@ from tools.lint._scan_helpers import tracked_paths
 
 _ROOTS = ("autobot-backend", "autobot-slm-backend", "autobot_shared")
 _FIREWALL_MODULE = "autobot-backend/security/content_firewall.py"
+_APPLY = "apply_verdict"
 _CONSTRUCTORS = frozenset({"get_content_firewall", "ContentFirewall"})
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 #: Consumer functions outside the firewall module today; fewer means the scan lost sight of one.
@@ -138,30 +144,85 @@ def _own_nodes(tree: ast.Module) -> list[ast.AST]:
     return found
 
 
-def scan(source: str, producers: set[str]) -> tuple[set[str], set[tuple[str, int]]]:
-    """``(consumers, violations)``: scopes reading a verdict's ``.blocked``, and those without ``.escalated``."""
-    tree = parse_cache.parse(source)
+def _scopes(tree: ast.Module, producers: set[str]) -> Iterator[tuple[str, list[ast.AST], set[str], Callable]]:
+    """``(name, nodes, verdict names, is_verdict_call)`` for module-level code and every function."""
     handles, methods = _firewall_handles(tree), verdict_methods(tree)
+
+    def is_call(node: ast.AST) -> bool:
+        return _returns_verdict(node, handles, producers, methods)
+
     scopes = [("<module>", _own_nodes(tree), [])]
     scopes += [(f.name, list(ast.walk(f)), ast.walk(f.args)) for f in ast.walk(tree) if isinstance(f, _FUNCTIONS)]
+    for scope, nodes, params in scopes:
+        verdicts = {n for n, value in _assignments(nodes) if is_call(value)}
+        verdicts |= {a.arg for a in params if isinstance(a, ast.arg) and _annotated(a.annotation, "FirewallVerdict")}
+        yield scope, nodes, verdicts, is_call
+
+
+def scan(source: str, producers: set[str]) -> tuple[set[str], set[tuple[str, int]]]:
+    """``(consumers, violations)``: scopes reading a verdict's ``.blocked``, and those without ``.escalated``."""
     consumers: set[str] = set()
     violations: set[tuple[str, int]] = set()
-    for scope, nodes, params in scopes:
-        verdicts = {n for n, value in _assignments(nodes) if _returns_verdict(value, handles, producers, methods)}
-        verdicts |= {a.arg for a in params if isinstance(a, ast.arg) and _annotated(a.annotation, "FirewallVerdict")}
+    for scope, nodes, verdicts, is_call in _scopes(parse_cache.parse(source), producers):
         covered = _covered(nodes)
         for node in nodes:
             if not (isinstance(node, ast.Attribute) and node.attr == "blocked"):
                 continue
-            if _dotted(node.value) in verdicts or _returns_verdict(node.value, handles, producers, methods):
+            if _dotted(node.value) in verdicts or is_call(node.value):
                 consumers.add(scope)
                 if id(node) not in covered:
                     violations.add((scope, node.lineno))
     return consumers, violations
 
 
+def _applications(nodes: list[ast.AST], verdict: str) -> list[ast.Call]:
+    """The ``apply_verdict(verdict, ...)`` calls in *nodes*."""
+    calls = (n for n in nodes if isinstance(n, ast.Call) and _call_name(n) == _APPLY)
+    return [c for c in calls if c.args and _dotted(c.args[0]) == verdict]
+
+
+def _withholds_unpassed(nodes: list[ast.AST], verdict: str) -> bool:
+    """Whether *verdict* is gated on ``.action != ...PASS``, which keeps nothing but a passed original."""
+    return any(
+        isinstance(n, ast.Compare)
+        and _dotted(n.left) == f"{verdict}.action"
+        and isinstance(n.ops[0], ast.NotEq)
+        and _dotted(n.comparators[0]).endswith(".PASS")
+        for n in nodes
+    )
+
+
+def _type_gated(nodes: list[ast.AST]) -> set[int]:
+    """Nodes that run only under an ``isinstance`` test: a structured result would skip them."""
+    gated: set[int] = set()
+    for node in (n for n in nodes if isinstance(n, (ast.If, ast.IfExp))):
+        if any(_call_name(n) == "isinstance" for n in ast.walk(node.test)):
+            branches = node.body if isinstance(node.body, list) else [node.body]
+            gated |= {id(n) for branch in branches for n in ast.walk(branch)}
+    return gated
+
+
+def scan_application(source: str, producers: set[str]) -> set[tuple[str, int, str]]:
+    """``(scope, line, why)`` for each way a scope can let the original through after QUARANTINE (#23706)."""
+    found: set[tuple[str, int, str]] = set()
+    for scope, nodes, verdicts, is_call in _scopes(parse_cache.parse(source), producers):
+        discarded = {id(n.value) for n in nodes if isinstance(n, ast.Expr)}
+        gated = _type_gated(nodes)
+        for node in nodes:
+            if isinstance(node, ast.Attribute) and node.attr == "content":
+                if _dotted(node.value) in verdicts or is_call(node.value):
+                    found.add((scope, node.lineno, "reads .content itself"))
+        for name in verdicts:
+            calls = _applications(nodes, name)
+            if not calls and not _withholds_unpassed(nodes, name):
+                found.add((scope, 0, f"never applies {name}"))
+            found |= {(scope, c.lineno, "discards the applied value") for c in calls if id(c) in discarded}
+            found |= {(scope, c.lineno, "applies only for some types") for c in calls if id(c) in gated}
+    return found
+
+
 @functools.lru_cache(maxsize=1)
-def _tree_scan() -> tuple[tuple[str, ...], tuple[str, ...]]:
+def _tree_scan() -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     root: Path = repo_root()
     sources = {
         rel: (root / rel).read_text(encoding="utf-8")
@@ -173,13 +234,16 @@ def _tree_scan() -> tuple[tuple[str, ...], tuple[str, ...]]:
         if "FirewallVerdict" in source:
             producers |= verdict_functions(source)
     markers = {"FirewallVerdict", "ContentFirewall", "ContentSource", "content_firewall", *producers}
-    consumers, violations = [], []
+    consumers, violations, unapplied = [], [], []
     for rel, source in sources.items():
         if any(marker in source for marker in markers):
             found, bad = scan(source, producers)
             consumers += [f"{rel}::{name}" for name in found]
             violations += [f"{rel}:{line} ({name})" for name, line in bad]
-    return tuple(sorted(consumers)), tuple(sorted(violations))
+            if rel != _FIREWALL_MODULE:  # it is what applies a verdict
+                kept = scan_application(source, producers)
+                unapplied += [f"{rel}:{line} ({name}: {why})" for name, line, why in kept]
+    return tuple(sorted(consumers)), tuple(sorted(violations)), tuple(sorted(unapplied))
 
 
 _CALL = "async def f(t):\n    v = await get_content_firewall().inspect(t)\n"
@@ -237,14 +301,49 @@ def test_the_firewall_module_declares_the_shared_inspection_function() -> None:
 
 
 def test_the_scan_sees_the_real_consumers() -> None:
-    consumers, _ = _tree_scan()
+    consumers, _, _ = _tree_scan()
     outside = [c for c in consumers if not c.startswith(_FIREWALL_MODULE)]
     assert len(outside) >= _MIN_CONSUMERS, f"#17820: found only {outside}"
 
 
 def test_no_consumer_reads_blocked_without_escalated() -> None:
-    _, violations = _tree_scan()
+    _, violations, _ = _tree_scan()
     assert not violations, (
         f"#17820: {list(violations)} read a firewall verdict's `.blocked` without `.escalated` in the same "
         "condition; an escalated verdict has blocked=False, so withheld content would be used."
     )
+
+
+_GUARDED = f"{_CALL}    if v.blocked or v.escalated:\n        return ''\n"
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ("    return t\n", "never applies v"),
+        ("    return v.content if isinstance(t, str) else t\n", "reads .content itself"),
+        ("    apply_verdict(v, t)\n    return t\n", "discards the applied value"),
+        ("    if isinstance(t, str):\n        t = apply_verdict(v, t)\n    return t\n", "applies only for some types"),
+        ("    return apply_verdict(v, t) if isinstance(t, str) else t\n", "applies only for some types"),
+        ("    if v.action == FirewallAction.PASS:\n        return t\n    return t\n", "never applies v"),
+    ],
+)
+def test_a_caller_that_can_keep_the_original_fails(body: str, reason: str) -> None:
+    assert reason in {why for _, _, why in scan_application(_GUARDED + body, set())}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "    t = apply_verdict(v, t)\n    return t\n",
+        "    return apply_verdict(v, t)\n",
+        "    if v.action != FirewallAction.PASS:\n        return ''\n    return t\n",
+    ],
+)
+def test_a_caller_that_applies_the_verdict_passes(body: str) -> None:
+    assert scan_application(_GUARDED + body, set()) == set()
+
+
+def test_no_caller_keeps_the_original_after_quarantine() -> None:
+    _, _, unapplied = _tree_scan()
+    assert not unapplied, f"#23706: {list(unapplied)}; take the value from `apply_verdict(verdict, result)`."

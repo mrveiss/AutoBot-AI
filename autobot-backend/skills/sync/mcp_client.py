@@ -24,7 +24,7 @@ from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.redaction import redact_provider_error
-from security.content_firewall import ContentSource, get_content_firewall
+from security.content_firewall import ContentSource, apply_verdict, get_content_firewall, result_text
 from services.mcp_isolation_config import BridgePolicy
 from skills.sync.mcp_transport import MCPTransport, create_transport
 from type_defs.mcp import (
@@ -252,13 +252,14 @@ class MCPClient:
         logger.debug("MCPClient: tool %s returned %s", name, type(result).__name__)
         # #10552: inspect MCP tool output through the content firewall
         if result is not None:
-            raw_str = result if isinstance(result, str) else str(result)
-            verdict = await get_content_firewall().inspect(raw_str, source=ContentSource.MCP, context_label=name)
+            verdict = await get_content_firewall().inspect(
+                result_text(result), source=ContentSource.MCP, context_label=name
+            )
             if verdict.blocked or verdict.escalated:
                 raise MCPError(
                     code=-32603, message=f"MCP tool output withheld by content firewall (risk={verdict.risk.value})"
                 )
-            result = verdict.content if isinstance(result, str) else result
+            result = apply_verdict(verdict, result)
         return result
 
     # ------------------------------------------------------------------
@@ -311,15 +312,14 @@ class MCPClient:
         logger.debug("MCPClient: read resource %s", uri)
         # #10552: inspect MCP resource content through the content firewall
         if result is not None:
-            raw_str = result if isinstance(result, str) else str(result)
             verdict = await get_content_firewall().inspect(
-                raw_str, source=ContentSource.MCP, context_label=f"resource:{uri}"
+                result_text(result), source=ContentSource.MCP, context_label=f"resource:{uri}"
             )
             if verdict.blocked or verdict.escalated:
                 raise MCPError(
                     code=-32603, message=f"MCP resource withheld by content firewall (risk={verdict.risk.value})"
                 )
-            result = verdict.content if isinstance(result, str) else result
+            result = apply_verdict(verdict, result)
         return result
 
     # ------------------------------------------------------------------
