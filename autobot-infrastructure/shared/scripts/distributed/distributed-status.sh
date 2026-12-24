@@ -33,7 +33,7 @@ echo -e "${BLUE}Daily Operations:${NC}"
 echo "  bash ${SCRIPT_DIR}/check-health.sh          # Health check all services"
 echo "  bash ${SCRIPT_DIR}/start-coordinator.sh     # Start backend coordinator"
 echo "  tail -f logs/backend-coordinator.log              # View coordinator logs"
-echo "  pkill -f 'python.*backend/main.py'               # Stop backend coordinator"
+echo "  pkill -f 'python.*autobot-backend/main.py'               # Stop backend coordinator"
 
 echo ""
 echo -e "${BLUE}Setup & Configuration:${NC}"

@@ -116,9 +116,9 @@ echo ""
 echo -e "${CYAN}🔥 Starting Backend Coordinator...${NC}"
 
 # Kill any existing backend process
-if pgrep -f "python.*backend/main.py" > /dev/null; then
+if pgrep -f "python.*autobot-backend/main.py" > /dev/null; then
     echo "Stopping existing backend process..."
-    pkill -f "python.*backend/main.py"
+    pkill -f "python.*autobot-backend/main.py"
     sleep 2
 fi
 
@@ -170,6 +170,6 @@ echo ""
 echo -e "${CYAN}📋 Management Commands:${NC}"
 echo "  Health Check: bash ${SCRIPT_DIR}/check-health.sh"
 echo "  View Logs: tail -f logs/backend-coordinator.log"
-echo "  Stop Backend: pkill -f 'python.*backend/main.py'"
+echo "  Stop Backend: pkill -f 'python.*autobot-backend/main.py'"
 echo ""
 echo -e "${BLUE}Backend coordinator is now running in distributed mode!${NC}"

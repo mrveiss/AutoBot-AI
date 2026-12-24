@@ -96,7 +96,7 @@ check_prerequisites() {
     fi
 
     # Check native configuration
-    if [ ! -f ".env.base" ] || [ ! -f ".env.native-vm" ]; then
+    if [ ! -f "${PROJECT_ROOT}/.env.base" ] || [ ! -f "${PROJECT_ROOT}/.env.native-vm" ]; then
         echo -e "${RED}❌ Native VM configuration not found: .env.base + .env.native-vm (#18555)${NC}"
         echo "Please run the deployment script first."
         exit 1
@@ -210,7 +210,7 @@ start_wsl_backend() {
     echo -e "${CYAN}🔧 Starting WSL Backend...${NC}"
 
     # Load native VM configuration
-    ssot_load_env_files ".env.base" ".env.native-vm"  # shared keys, then this environment's overlay (#18555)
+    ssot_load_env_files "${PROJECT_ROOT}/.env.base" "${PROJECT_ROOT}/.env.native-vm"  # shared keys, then this environment's overlay (#18555)
 
     # The backend reads REDIS_HOST before AUTOBOT_REDIS_HOST, so the short names must follow what was just loaded.
     if declare -F export_infrastructure_vars >/dev/null; then export_infrastructure_vars; fi
