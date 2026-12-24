@@ -29,7 +29,7 @@ CYAN='\033[0;36m'
 NC='\033[0m'
 
 echo -e "${GREEN}🚀 Starting AutoBot Backend Coordinator${NC}"
-echo -e "${BLUE}Coordinator Node: ${AUTOBOT_BACKEND_HOST:-localhost}${NC}"
+echo -e "${BLUE}Coordinator Node: ${AUTOBOT_BACKEND_HOST}${NC}"
 echo -e "${CYAN}Architecture: Distributed, Role-Based System${NC}"
 echo ""
 
@@ -47,12 +47,12 @@ fi
 
 # Set distributed mode environment variables (SSOT provides defaults)
 export AUTOBOT_DEPLOYMENT_MODE=distributed
-export AUTOBOT_BACKEND_HOST="${AUTOBOT_BACKEND_HOST:-localhost}"
-export AUTOBOT_REDIS_HOST="${AUTOBOT_REDIS_HOST:-localhost}"
-export AUTOBOT_FRONTEND_HOST="${AUTOBOT_FRONTEND_HOST:-localhost}"
-export AUTOBOT_AI_STACK_HOST="${AUTOBOT_AI_STACK_HOST:-localhost}"
-export AUTOBOT_NPU_WORKER_HOST="${AUTOBOT_NPU_WORKER_HOST:-localhost}"
-export AUTOBOT_BROWSER_SERVICE_HOST="${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}"
+export AUTOBOT_BACKEND_HOST="${AUTOBOT_BACKEND_HOST}"
+export AUTOBOT_REDIS_HOST="${AUTOBOT_REDIS_HOST}"
+export AUTOBOT_FRONTEND_HOST="${AUTOBOT_FRONTEND_HOST}"
+export AUTOBOT_AI_STACK_HOST="${AUTOBOT_AI_STACK_HOST}"
+export AUTOBOT_NPU_WORKER_HOST="${AUTOBOT_NPU_WORKER_HOST}"
+export AUTOBOT_BROWSER_SERVICE_HOST="${AUTOBOT_BROWSER_SERVICE_HOST}"
 
 echo -e "${CYAN}🔧 Distributed Configuration:${NC}"
 echo "  Backend Coordinator: ${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT:-8001}"
@@ -93,7 +93,7 @@ done
 
 # Test local Ollama
 echo -n "  Ollama (Local): "
-if nc -z -w3 "${AUTOBOT_OLLAMA_HOST:-127.0.0.1}" "${AUTOBOT_OLLAMA_PORT:-11434}"; then
+if nc -z -w3 "${AUTOBOT_OLLAMA_HOST}" "${AUTOBOT_OLLAMA_PORT:-11434}"; then
     echo -e "${GREEN}✅ Connected${NC}"
 else
     echo -e "${YELLOW}⚠️  Not running${NC}"
@@ -162,7 +162,7 @@ echo "  Redis Insight: http://${AUTOBOT_REDIS_HOST}:8002"
 echo "  NPU Worker: http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT:-8081}"
 echo "  AI Stack: http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT:-8080}"
 echo "  Browser Service: http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}"
-echo "  Ollama: http://${AUTOBOT_OLLAMA_HOST:-127.0.0.1}:${AUTOBOT_OLLAMA_PORT:-11434}"
+echo "  Ollama: http://${AUTOBOT_OLLAMA_HOST}:${AUTOBOT_OLLAMA_PORT:-11434}"
 echo "  VNC Desktop: http://127.0.0.1:${AUTOBOT_VNC_PORT:-6080}"
 echo ""
 echo -e "${CYAN}📋 Management Commands:${NC}"

@@ -14,6 +14,6 @@ source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh"
 
 echo "Running AutoBot MCP Tracker in development mode..."
 export NODE_ENV=development
-export REDIS_HOST="${AUTOBOT_REDIS_HOST:-localhost}"
+export REDIS_HOST="${AUTOBOT_REDIS_HOST}"
 export REDIS_PORT="${AUTOBOT_REDIS_PORT:-6379}"
 npm run dev

@@ -48,8 +48,8 @@ echo ""
 
 # Check connections to dependencies
 echo "Dependency Connections:"
-echo -n "  Redis (${AUTOBOT_REDIS_HOST:-localhost}:${AUTOBOT_REDIS_PORT:-6379}): "
-if timeout 2 bash -c "echo > /dev/tcp/${AUTOBOT_REDIS_HOST:-localhost}/${AUTOBOT_REDIS_PORT:-6379}" 2>/dev/null; then
+echo -n "  Redis (${AUTOBOT_REDIS_HOST}:${AUTOBOT_REDIS_PORT:-6379}): "
+if timeout 2 bash -c "echo > /dev/tcp/${AUTOBOT_REDIS_HOST}/${AUTOBOT_REDIS_PORT:-6379}" 2>/dev/null; then
     echo "OK"
 else
     echo "UNREACHABLE"

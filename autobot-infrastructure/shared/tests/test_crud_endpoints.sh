@@ -18,7 +18,7 @@ source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh"
 }
 
 # Source environment variables if available, otherwise use defaults from NetworkConstants
-BACKEND_HOST="${AUTOBOT_BACKEND_HOST:-localhost}"
+BACKEND_HOST="${AUTOBOT_BACKEND_HOST}"
 BACKEND_PORT="${AUTOBOT_BACKEND_PORT:-8001}"
 BACKEND_URL="http://${BACKEND_HOST}:${BACKEND_PORT}/api/knowledge_base"
 

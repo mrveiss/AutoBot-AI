@@ -14,7 +14,10 @@ _PROJECT_ROOT="$SCRIPT_DIR"
 while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
     _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
 done
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" 2>/dev/null || true
+source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 ANSIBLE_DIR="$(dirname "$SCRIPT_DIR")"
 INVENTORY_FILE="$ANSIBLE_DIR/inventory/production.yml"
 # The install root's one definition, autobot.base_dir (#18587, #18882); backups live under it.
@@ -25,12 +28,12 @@ BACKUP_BASE_DIR="$_INSTALL_ROOT/backups"
 LOG_DIR="/var/log/autobot/backup"
 LOG_FILE="$LOG_DIR/backup-$(date +%Y%m%d-%H%M%S).log"
 
-# VM endpoints (from SSOT config with fallbacks)
-DATABASE_HOST="${AUTOBOT_REDIS_HOST:-localhost}"
-BACKEND_HOST="${AUTOBOT_BACKEND_HOST:-localhost}"
-AIML_HOST="${AUTOBOT_AI_STACK_HOST:-localhost}"
-FRONTEND_HOST="${AUTOBOT_FRONTEND_HOST:-localhost}"
-BROWSER_HOST="${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}"
+# VM endpoints (from SSOT config)
+DATABASE_HOST="${AUTOBOT_REDIS_HOST}"
+BACKEND_HOST="${AUTOBOT_BACKEND_HOST}"
+AIML_HOST="${AUTOBOT_AI_STACK_HOST}"
+FRONTEND_HOST="${AUTOBOT_FRONTEND_HOST}"
+BROWSER_HOST="${AUTOBOT_BROWSER_SERVICE_HOST}"
 
 # Colors for output
 RED='\033[0;31m'

@@ -23,7 +23,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../../../scripts/lib/project_root.sh"
 LOCAL_FRONTEND_DIR="${PROJECT_ROOT}/autobot-slm-frontend"
 
 # Remote Configuration
-FRONTEND_VM="${AUTOBOT_FRONTEND_HOST:-localhost}"
+FRONTEND_VM="${AUTOBOT_FRONTEND_HOST}"
 FRONTEND_USER="${AUTOBOT_SSH_USER:-autobot}"
 SSH_KEY="${AUTOBOT_SSH_KEY:-$HOME/.ssh/autobot_key}"
 
@@ -197,7 +197,7 @@ start_staging_service() {
         sleep 2
 
         # Set environment for staging
-        export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST:-localhost}
+        export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST}
         export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT:-8001}
         export NODE_ENV=development
 
@@ -355,7 +355,7 @@ perform_zero_downtime_swap() {
         sleep 3
 
         # Start new primary service
-        export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST:-localhost}
+        export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST}
         export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT:-8001}
         export NODE_ENV=development
 
@@ -469,7 +469,7 @@ rollback_deployment() {
 
                 # Restart service
                 cd "/opt/autobot/src/autobot-slm-frontend"
-                export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST:-localhost}
+                export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST}
                 export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT:-8001}
                 export NODE_ENV=development
 

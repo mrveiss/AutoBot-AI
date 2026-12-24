@@ -72,7 +72,7 @@ SyslogIdentifier=autobot-mcp-tracker
 
 # Environment variables
 Environment=NODE_ENV=production
-Environment=REDIS_HOST=${AUTOBOT_REDIS_HOST:-localhost}
+Environment=REDIS_HOST=${AUTOBOT_REDIS_HOST}
 Environment=REDIS_PORT=6379
 
 [Install]
@@ -132,7 +132,7 @@ if [[ -f "$CONFIG_FILE" ]]; then
             "command": "$(which node)",
             "args": ["$INSTALL_DIR/dist/index.js"],
             "env": {
-                "REDIS_HOST": "${AUTOBOT_REDIS_HOST:-localhost}",
+                "REDIS_HOST": "${AUTOBOT_REDIS_HOST}",
                 "REDIS_PORT": "${AUTOBOT_REDIS_PORT:-6379}"
             }
         }
@@ -149,7 +149,7 @@ else
             "command": "$(which node)",
             "args": ["$INSTALL_DIR/dist/index.js"],
             "env": {
-                "REDIS_HOST": "${AUTOBOT_REDIS_HOST:-localhost}",
+                "REDIS_HOST": "${AUTOBOT_REDIS_HOST}",
                 "REDIS_PORT": "${AUTOBOT_REDIS_PORT:-6379}"
             }
         }

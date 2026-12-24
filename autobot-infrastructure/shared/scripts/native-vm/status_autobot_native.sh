@@ -133,7 +133,7 @@ test_health_endpoint() {
 
     if [ "$vm_name" = "redis" ]; then
         # Special case for Redis
-        if timeout 3 bash -c "echo 'PING' | nc -w 2 ${AUTOBOT_REDIS_HOST:-localhost} ${AUTOBOT_REDIS_PORT:-6379}" | grep -q "PONG" 2>/dev/null; then
+        if timeout 3 bash -c "echo 'PING' | nc -w 2 ${AUTOBOT_REDIS_HOST} ${AUTOBOT_REDIS_PORT:-6379}" | grep -q "PONG" 2>/dev/null; then
             echo -e "${GREEN}Healthy${NC}"
             return 0
         else
@@ -154,7 +154,7 @@ test_health_endpoint() {
 }
 
 check_wsl_backend() {
-    echo -e "${CYAN}WSL Backend (${AUTOBOT_BACKEND_HOST:-localhost}:${AUTOBOT_BACKEND_PORT:-8001}):${NC}"
+    echo -e "${CYAN}WSL Backend (${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT:-8001}):${NC}"
 
     local backend_pids=$(pgrep -f "main.py\|uvicorn.*api.main:app" 2>/dev/null || true)
 

@@ -11,7 +11,10 @@ _PROJECT_ROOT="$SCRIPT_DIR"
 while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
     _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
 done
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" 2>/dev/null || true
+source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 
 # Colors for output
 RED='\033[0;31m'
@@ -37,7 +40,7 @@ fi
 
 # Check for .env file
 # Define centralized defaults (should match defaults.js)
-DEFAULT_BACKEND_HOST="${AUTOBOT_BACKEND_HOST:-localhost}"
+DEFAULT_BACKEND_HOST="${AUTOBOT_BACKEND_HOST}"
 DEFAULT_BACKEND_PORT="${AUTOBOT_BACKEND_PORT:-8001}"
 
 if [ ! -f ".env" ]; then
@@ -79,10 +82,10 @@ fi
 echo -e "${GREEN}🚀 Starting Vue.js development server...${NC}"
 echo -e "${GREEN}   Available at:${NC}"
 echo -e "${GREEN}   - http://localhost:5173/${NC}"
-echo -e "${GREEN}   - http://${AUTOBOT_BACKEND_HOST:-localhost}:5173/${NC}"
+echo -e "${GREEN}   - http://${AUTOBOT_BACKEND_HOST}:5173/${NC}"
 echo ""
 echo -e "${BLUE}The desktop interface will be available at:${NC}"
-echo -e "${BLUE}   http://${AUTOBOT_BACKEND_HOST:-localhost}:5173/desktop${NC}"
+echo -e "${BLUE}   http://${AUTOBOT_BACKEND_HOST}:5173/desktop${NC}"
 echo ""
 echo -e "${YELLOW}Press Ctrl+C to stop the server${NC}"
 

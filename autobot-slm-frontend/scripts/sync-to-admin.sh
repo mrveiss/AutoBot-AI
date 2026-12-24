@@ -14,9 +14,12 @@ _PROJECT_ROOT="$SCRIPT_DIR"
 while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
     _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
 done
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" 2>/dev/null || true
+source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-REMOTE_HOST="${AUTOBOT_SLM_HOST:-localhost}"
+REMOTE_HOST="${AUTOBOT_SLM_HOST}"
 REMOTE_USER="${AUTOBOT_SSH_USER:-autobot}"
 # The deploy path ON THE REMOTE HOST, overridable without editing this script
 # (#17329). Same shape as emergency-rollback.sh's REMOTE_BASE_DIR: a remote

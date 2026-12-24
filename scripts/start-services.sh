@@ -13,6 +13,13 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
+
 # Colors
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -169,7 +176,7 @@ show_logs() {
 }
 
 open_gui() {
-    local url="https://${AUTOBOT_SLM_HOST:-localhost}/orchestration"
+    local url="https://${AUTOBOT_SLM_HOST}/orchestration"
     echo -e "${GREEN}Opening SLM Orchestration GUI...${NC}"
     echo -e "${BLUE}URL: $url${NC}"
 

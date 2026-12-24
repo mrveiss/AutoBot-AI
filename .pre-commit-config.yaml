@@ -313,9 +313,9 @@ repos:
       # Grafana's port, not the browser service's 9001 (#4052). Dead while
       # lib/ssot-config.sh loads (it assigns the SSOT value with := first), and
       # live the moment it does not, because every source line is `|| true`.
-      # Bans divergence, not the shape: 145 other fallbacks agree with the SSOT.
+      # For ports it bans divergence, not the shape; a literal host fallback is banned outright (#19316).
       - id: port-fallbacks-match-ssot
-        name: Shell port fallbacks must agree with the SSOT (#14198)
+        name: Shell port fallbacks agree with the SSOT, and hosts have none (#14198, #19316)
         entry: tools/lint/check_port_fallbacks_match_ssot.py
         language: python
         files: (\.sh|ssot_config\.py)$
