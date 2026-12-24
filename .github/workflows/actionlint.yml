@@ -132,13 +132,13 @@ jobs:
         run: python3 -m pytest repo_tests/release_promotion_base_wiring_21713_test.py -q
 
       # #22195: the pipefail-grep guard reads every workflow and script, so it runs here on a change to either
-      # (the workflow half is GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py; the
+      # for fast feedback (the workflow half: the python suite covers these trees too since #23643; the
       # script half is the `**/*.sh` trigger in .github/filters/satellite-paths.yml).
       - name: No producer is piped into grep -q under pipefail
         run: python3 -m pytest repo_tests/test_pr_issue_validation_14241.py -k pipes_a_producer_into_quiet_grep -q
 
       # #20825: the dispatch-only guards read every workflow and satellite filter, so they run here on a change to
-      # either (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py). `_pr_dispatch.py` is their
+      # either, for fast feedback (the python suite covers these trees too since #23643). `_pr_dispatch.py` is their
       # shared reader and the one file that declares the globs, so it is named with them.
       - name: Pull requests are dispatch-only and the dispatch contract holds
         run: >-
@@ -171,16 +171,16 @@ jobs:
         run: python3 -m pytest repo_tests/python_gh_calls_go_through_retry_test.py -q
 
       # #22943/#22944: the venv guards read the setup-python-suite action and every workflow (the trust expression each
-      # caller passes, the pip installs after the suite setup), so they run here on a change to any of them rather than
-      # spending the python suite on each (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      # caller passes, the pip installs after the suite setup), so they run here on a change to any of them, for fast
+      # feedback (the python suite covers these trees too since #23643).
       - name: The shared suite venv is never mutated and its cache trust boundary holds
         run: >-
           python3 -m pytest repo_tests/ci_shared_suite_venv_is_never_mutated_test.py
           repo_tests/ci_venv_cache_trust_boundary_test.py -q
 
       # #22924/#22948: the download-cache guard reads every workflow and composite action (and the host cache script),
-      # so it runs here on a change to any of them rather than spending the python suite on each
-      # (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      # so it runs here on a change to any of them, for fast feedback
+      # (the python suite covers these trees too since #23643).
       - name: Every CI download is cached by content
         run: python3 -m pytest repo_tests/ci_download_caches_22924_test.py -q
 
@@ -190,27 +190,28 @@ jobs:
         run: python3 -m pytest repo_tests/cache_saves_only_on_default_branch_test.py -q
 
       # #22975: every ci.yml job reaches the self-hosted runners only through the trust gate; the guard reads every
-      # workflow, so it runs here (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      # workflow, so it runs here (for fast feedback; the python suite covers these trees too since #23643).
       - name: Self-hosted runners are reached only through the trust gate
         run: python3 -m pytest repo_tests/ci_sidepiece_every_job_22975_test.py -q
 
       # #22975: the trusted-sidepiece guard reads every workflow and composite action, so it runs here
-      # (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      # (for fast feedback; the python suite covers these trees too since #23643).
       - name: Every workflow job reaches the self-hosted pool only on a trusted run
         run: python3 -m pytest repo_tests/ci_trusted_sidepiece_all_workflows_test.py -q
 
       # #23391: every smoke `wget` is bounded by lib.sh's fe(); the guard reads every workflow and lib.sh (a `*.sh`
-      # path this workflow fires on), so it runs here (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in _glob_declared_uncovered.py).
+      # path this workflow fires on), so it runs here
+      # (for fast feedback; the python suite covers these trees too since #23643).
       - name: Every smoke wget is bounded
         run: python3 -m pytest repo_tests/ci_smoke_http_timeout_23391_test.py -q
 
       # #23391: every smoke docker exec/run/wait/cp, curl and wait loop is bounded; the guard reads every workflow and
-      # lib.sh, so it runs here (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      # lib.sh, so it runs here (for fast feedback; the python suite covers these trees too since #23643).
       - name: Every smoke command and wait loop is bounded
         run: python3 -m pytest repo_tests/ci_smoke_exec_timeout_23391_test.py -q
 
       # #23424: every workflow job that commits as a bot installs pre-commit first; the guard reads every workflow,
-      # so it runs here (GLOB_RUN_BY_A_DEDICATED_WORKFLOW in repo_tests/_glob_declared_uncovered.py).
+      # so it runs here (for fast feedback; the python suite covers these trees too since #23643).
       - name: Every bot-commit job installs pre-commit
         run: python3 -m pytest repo_tests/bot_commit_installs_pre_commit_23424_test.py -q
 
