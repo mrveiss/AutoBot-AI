@@ -348,9 +348,10 @@ def test_the_start_reads_each_key_once_and_the_ones_that_need_it_first(world, mo
     here.ConfigRegistry.get("old.key")
     clock.t += here.CACHE_TTL_SECONDS + 1
     here.ConfigRegistry.get("fresh.key")
+    here.ConfigRegistry.get("absent.key")  # a miss that is still remembered
     monkeypatch.setattr(
         "config.registry_defaults.REGISTRY_DEFAULTS",
-        dict.fromkeys(("fresh.key", "unread.key", "old.key", *here._ROUTING_KEYS), "default"),
+        dict.fromkeys(("fresh.key", "absent.key", "unread.key", "old.key", *here._ROUTING_KEYS), "default"),
     )
     read, answer = [], backing.get
 
@@ -360,7 +361,7 @@ def test_the_start_reads_each_key_once_and_the_ones_that_need_it_first(world, mo
 
     monkeypatch.setattr(backing, "get", record)
     asyncio.run(here.ConfigRegistry.start_serving())
-    assert read == [here.EPOCH_KEY, *here._ROUTING_KEYS, "old.key", "unread.key", "fresh.key"]
+    assert read == [here.EPOCH_KEY, *here._ROUTING_KEYS, "old.key", "unread.key", "fresh.key", "absent.key"]
 
 
 def test_a_value_the_start_did_not_reach_is_served_until_it_is_read(world, monkeypatch):

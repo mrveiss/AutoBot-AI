@@ -271,7 +271,7 @@ class ConfigRegistry(RegistryRedis):
 
     @classmethod
     def _startup_order(cls, keys: Iterable[str]) -> "list[str]":
-        """The cached keys and *keys* without the routing keys, those a time limit should cut off last first.
+        """The cached keys and *keys*, without the routing keys, in the order the start reads them.
 
         First the expired values, then what has not been read, then what Redis answered within the TTL.
         """
