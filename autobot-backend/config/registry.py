@@ -207,8 +207,8 @@ class ConfigRegistry(RegistryRedis):
         """End the use of the cached values and return True when *epoch* is not the one they belong to.
 
         An epoch that could not be read changes nothing: the values stay until their TTL. Whoever
-        notices the change handles all of them. They expire and are not dropped: an expired value is
-        answered only on the event loop of a started server while the background thread reads the key,
+        notices the change handles all of them. They expire and are not dropped: ``get`` answers an
+        expired value only on the event loop of a started server, while the background thread reads it,
         so the loop goes from the old values to the new ones and not through the defaults.
         """
         with cls._lock:
