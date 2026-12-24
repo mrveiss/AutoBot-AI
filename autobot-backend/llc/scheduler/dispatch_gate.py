@@ -51,9 +51,9 @@ def clamp_claim_ttl(claim_seconds: int, dedup_seconds: int) -> int:
 
 
 #: A claim outlives only a crash between the claim and the commit, so it is short (a lost record is
-#: re-written once it expires); the commit then extends the mark to the full dedup TTL. It MUST exceed the
-#: worst-case commit time: a commit that outlasts it lets a concurrent wake claim and write a duplicate row,
-#: and lowering the value widens that window.
+#: re-written once it expires); the commit then extends the claim to the full dedup TTL. The claim is only
+#: the cheap first filter: a commit that outlasts it lets a concurrent wake claim and reach the episode's
+#: database mark, which refuses it (#22521), so a lower value costs database round trips, never a duplicate.
 BUDGET_REFUSAL_CLAIM_TTL_SECONDS = clamp_claim_ttl(
     env_int("AUTOBOT_LLC_BUDGET_REFUSAL_CLAIM_TTL_SECONDS", 60), BUDGET_REFUSAL_DEDUP_TTL_SECONDS
 )
@@ -244,13 +244,13 @@ def budget_refusal_key(company_id: Any, node_id: Any, remaining: Any) -> str:
 async def _claim(key: str, token: str) -> bool:
     """Atomically claim the episode with a SHORT-lived ``SET NX`` holding *token*; True when won (#21304).
 
-    Two concurrent wakes cannot both win, so one billing row is written per episode. A crash between the
-    claim and the commit loses the record only until the claim expires
-    (``AUTOBOT_LLC_BUDGET_REFUSAL_CLAIM_TTL_SECONDS``), not for the whole dedup TTL. The token lets the
-    later release and extend touch only this caller's own claim.
+    Two concurrent wakes cannot both win, so the loser skips the database; the episode's database mark, not
+    this claim, decides that one row is written (#22521). A crash between the claim and the commit delays the
+    record only until the claim expires (``AUTOBOT_LLC_BUDGET_REFUSAL_CLAIM_TTL_SECONDS``), not for the whole
+    dedup TTL. The token lets the later release and extend touch only this caller's own claim.
 
-    Fails OPEN: a dedup store that is down or errors means "won", so the record is still written, only
-    without de-duplication. Losing the record is worse than a duplicate.
+    Fails OPEN: a dedup store that is down or errors means "won", so the record is still written; the
+    database mark still de-duplicates it, and only the fast path is lost.
     """
     try:
         redis = await get_async_redis_client()
@@ -268,7 +268,7 @@ async def _mark_recorded(key: str, token: str) -> None:
 
     Compare-and-set on *token*: a claim that expired and was re-taken is left alone. A crash between the
     commit and this call, or a failed call (logged, never raised), lets the short claim expire, so a later
-    wake may write one more row; a duplicate is preferred to losing the record.
+    wake reaches the committed database mark, which refuses it: no second row is written (#22521).
     """
     try:
         redis = await get_async_redis_client()
@@ -398,16 +398,17 @@ async def note_refused_wake(session: AsyncSession, company_id: Any, agent_ref: A
     * ``agent has no company ...``: there is no company to scope a record to.
     * ``assigned agent was not found ...``: a routine's own configuration fault, not the refusal of a known agent.
 
-    De-duplication is one record per exhaustion episode, not per wake. A short Redis key per agent and
-    remaining amount marks the episode: a short ``SET NX`` claim is taken before the write (so concurrent
-    wakes write one row), extended to the full TTL after the commit and released if the write fails. A crash
-    before the commit loses the record only for the short claim TTL; a crash after it, or a failed extend, lets
-    the claim expire so one more row may follow. The claim TTL must exceed the worst-case commit time: a commit
-    that outlasts it lets a concurrent wake claim and write a duplicate, and a lower value widens that window.
-    A later refusal is written only when the amount differs (the limit was raised and spent again, so a
-    new key) or the key expired
-    (``AUTOBOT_LLC_BUDGET_REFUSAL_DEDUP_TTL_SECONDS``, default one day, so a long episode is restated
-    daily). No schema change, and a budget that stays exhausted writes nothing further.
+    De-duplication is one record per exhaustion episode, not per wake. The episode's database mark
+    (``llc_budget_refusal_marks``, one row per company, agent and remaining amount) is the authority: one
+    upsert writes it in the same savepoint as the activity row, so the row exists only with its mark, and a
+    concurrent wake that loses the mark writes nothing (#22521). A short Redis ``SET NX`` claim per agent and
+    remaining amount is the cheap first filter: taken before the write, extended to the full TTL after the
+    commit and released if the write fails. A crash before the commit delays the record only for the short
+    claim TTL; a crash after it, a failed extend, or a commit that outlasts the claim lets a later wake
+    through to the mark, which refuses it. A later refusal is written only when the amount differs (the limit
+    was raised and spent again, so a new episode) or the episode's mark is older than
+    ``AUTOBOT_LLC_BUDGET_REFUSAL_DEDUP_TTL_SECONDS`` (default one day, so a long episode is restated daily);
+    a budget that stays exhausted writes nothing further.
     """
     logger.info("Heartbeat skipped for agent %s: %s", agent_ref, reason)
     await record_budget_refusal(session, company_id, agent_ref, reason)
