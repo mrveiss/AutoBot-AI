@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from api.realtime_session import router
 from api.user_management.dependencies import get_current_user
+from services.voice_realtime_access import may_write_session
 from tests.helpers._voice_realtime_fakes import FakeRedis, bare_telemetry, make_record
 
 _BASE = "/api/voice/realtime"
@@ -185,6 +186,56 @@ def test_a_failed_owner_lookup_refuses_without_failing_the_request(monkeypatch):
 
     assert response.status_code == 200 and fake.failed
     assert _untouched(fake, "b1", before)
+
+
+class _ReadsFail(_ScanRedis):
+    async def get(self, key):
+        raise ConnectionError("redis down")
+
+
+def _service(monkeypatch, redis, *, enabled: bool = True):
+    """The real service over *redis*, holding alice's running session in this worker's memory."""
+    telemetry = bare_telemetry(redis)
+    telemetry._in_memory_sessions["a1"] = make_record(session_id="a1", user_id="alice")
+    monkeypatch.setattr("services.voice_realtime_telemetry.get_telemetry_settings", lambda: {"enabled": enabled})
+    monkeypatch.setattr("services.voice_realtime_telemetry.get_voice_realtime_telemetry", lambda: telemetry)
+    return telemetry
+
+
+async def _assert_the_local_owner_decides():
+    assert await may_write_session("a1", "alice")
+    assert not await may_write_session("a1", "bob")  # the local record was used, not treated as "no record"
+
+
+def test_the_owners_write_lands_after_a_failed_read_when_this_worker_holds_the_session(monkeypatch):
+    fake = _FirstReadFails()
+    telemetry = _service(monkeypatch, fake)
+    _store(fake, "a1", "alice", started_at=telemetry._in_memory_sessions["a1"].started_at)
+
+    assert _write(_ALICE, "a1", "end").status_code == 200
+
+    assert fake.failed and _load(fake, "a1")["ended_at"]
+
+
+@pytest.mark.asyncio
+async def test_a_failing_read_falls_back_to_the_local_record(monkeypatch):
+    _service(monkeypatch, _ReadsFail())
+    await _assert_the_local_owner_decides()
+
+
+@pytest.mark.asyncio
+async def test_with_telemetry_off_redis_is_not_read(monkeypatch):
+    _service(monkeypatch, _ReadsFail(), enabled=False)
+    await _assert_the_local_owner_decides()
+    assert await may_write_session("elsewhere", "alice")
+
+
+@pytest.mark.asyncio
+async def test_without_a_redis_client_the_local_record_decides_and_an_unknown_session_is_allowed(monkeypatch):
+    telemetry = _service(monkeypatch, None)
+    telemetry._get_redis = AsyncMock(return_value=None)
+    await _assert_the_local_owner_decides()
+    assert await may_write_session("elsewhere", "alice")
 
 
 def test_one_unreadable_start_time_does_not_break_the_listing(redis):

@@ -278,17 +278,6 @@ describe('useRealtimeVoice', () => {
     expect(mockPlay).toHaveBeenCalledOnce()
   })
 
-  it('reports blocked playback and retries on the next gesture', async () => {
-    mockPlay.mockRejectedValueOnce(new DOMException('blocked', 'NotAllowedError'))
-    await rtv.connect()
-    receiveRemoteTrack()
-    await new Promise((r) => setTimeout(r, 20))
-
-    expect(mockShowToast).toHaveBeenCalledWith('voice.tapToEnableAudio', 'info')
-    document.dispatchEvent(new Event('pointerdown'))
-    expect(mockPlay).toHaveBeenCalledTimes(2)
-  })
-
   it.each([
     ['disconnect', () => rtv.disconnect()],
     ['a failed ICE connection', () => {
@@ -484,21 +473,45 @@ describe('useRealtimeVoice', () => {
     })
   })
 
-  it('answers the model with an error when the tool arguments are not JSON', async () => {
-    await rtv.connect()
+  function receiveUnreadableCall(): void {
     mockDC.onmessage?.({ data: JSON.stringify({
       type: 'response.function_call_arguments.done',
+      response_id: 'resp_1',
       call_id: 'call_bad',
       name: 'search',
-      arguments: '{not json',
+      arguments: '{"query":"hel',
     }) })
-    await new Promise((r) => setTimeout(r, 20))
+  }
 
-    expect(mockFetchWithAuth.mock.calls.some(([url]) => String(url).includes('/tools/call'))).toBe(false)
-    const [output, next] = sentMessages.map((m) => JSON.parse(m) as { type: string; item?: { output: string } })
-    expect(output.type).toBe('conversation.item.create')
-    expect(JSON.parse(output.item!.output)).toHaveProperty('error')
-    expect(next.type).toBe('response.create')
+  function finishResponse(status: string): void {
+    mockDC.onmessage?.({ data: JSON.stringify({ type: 'response.done', response: { id: 'resp_1', status } }) })
+  }
+
+  function sent() {
+    return sentMessages.map((m) => JSON.parse(m) as { type: string; item?: { output: string } })
+  }
+
+  it.each(['completed', 'incomplete'])(
+    'answers unreadable tool arguments with an error and continues once the response is %s',
+    async (status) => {
+      await rtv.connect()
+      receiveUnreadableCall()
+
+      expect(sent().map((m) => m.type)).toEqual(['conversation.item.create'])
+      expect(JSON.parse(sent()[0].item!.output)).toHaveProperty('error')
+      finishResponse(status)
+      expect(sent().map((m) => m.type)).toEqual(['conversation.item.create', 'response.create'])
+      expect(postsTo('/tools/call')).toBe(0)
+    },
+  )
+
+  it('starts no reply when the response holding the truncated arguments was cancelled', async () => {
+    await rtv.connect()
+    receiveUnreadableCall()
+
+    finishResponse('cancelled')
+
+    expect(sent().map((m) => m.type)).toEqual(['conversation.item.create'])
   })
 
   it('drops a tool-list failure that belongs to an earlier call', async () => {

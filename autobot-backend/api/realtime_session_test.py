@@ -525,6 +525,7 @@ class TestHandshakeFormat:
         tracked.assert_not_called()
 
     def test_the_server_alone_builds_the_upstream_session(self, client: TestClient):
+        from autobot_shared.http_egress_guard import EGRESS_POLICY
         from autobot_shared.ssot_config import get_config
 
         _, tracked = self._negotiate(client, files=_form(session=self._BROWSER_SESSION))
@@ -533,6 +534,7 @@ class TestHandshakeFormat:
         assert method == "POST"
         assert url == get_config().llm.openai_endpoint.rstrip("/") + "/realtime/calls"
         assert set(fields) == {"sdp", "session"} and "OpenAI-Beta" not in kwargs["headers"]
+        assert kwargs["guard_egress"] is EGRESS_POLICY and kwargs["allow_redirects"] is False
         sent = json.loads(fields["session"])
         assert set(sent) == {"type", "model"} and sent["type"] == "realtime"
         assert sent["model"] != "browser-choice"
@@ -546,3 +548,14 @@ class TestHandshakeFormat:
         with key, upstream:
             response = client.post("/api/voice/realtime/session", files=_form())
         assert response.json()["detail"]["message"] == message
+
+    def test_a_4xx_logs_the_providers_code_and_message_redacted(self, client: TestClient, caplog):
+        echoed = "sk-" + "a1B2" * 12
+        body = json.dumps({"error": {"code": "invalid_value", "message": f"bad key {echoed}\r\nforged line"}})
+        upstream = _patch_http_client(_mock_upstream(400, body.encode()))
+        key = patch("voice_processing.realtime.openai_provider.OpenAIRealtimeProvider._api_key", return_value="sk-test")
+        with key, upstream:
+            response = client.post("/api/voice/realtime/session", files=_form())
+        assert "code=invalid_value message=bad key" in caplog.text
+        assert echoed not in caplog.text and "\r\nforged line" not in caplog.text
+        assert response.json()["detail"]["message"] == "Could not reach the voice service"

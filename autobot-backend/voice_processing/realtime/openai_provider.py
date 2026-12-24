@@ -20,7 +20,9 @@ import json
 
 import aiohttp
 
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.ssot_config import get_config
 from voice_processing.realtime.base import (
     RealtimeCapabilities,
@@ -34,6 +36,16 @@ logger = get_logger(__name__)
 
 _OPENAI_REALTIME_PATH = "/realtime/calls"  # under the configured OpenAI endpoint
 _DEFAULT_MODEL = "gpt-realtime-2"
+
+
+def _provider_error_text(body: bytes) -> str:
+    """The provider's error code and message for a log line: redacted, control characters escaped, truncated."""
+    try:
+        error = json.loads(body)["error"]
+        text = f"code={error.get('code') or error.get('type')} message={error.get('message')}"
+    except (ValueError, KeyError, TypeError, AttributeError):
+        text = body.decode("utf-8", errors="replace")
+    return safe_log_text(text)
 
 
 class OpenAIRealtimeProvider(RealtimeVoiceProvider):
@@ -129,8 +141,15 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
         try:
             from autobot_shared.http_client import get_http_client
 
+            # The endpoint is configurable and the request carries the API key: egress policy, and no redirects.
             async with get_http_client().tracked_request(
-                "POST", self._url(), data=form, headers=headers, timeout=timeout
+                "POST",
+                self._url(),
+                data=form,
+                headers=headers,
+                timeout=timeout,
+                guard_egress=EGRESS_POLICY,
+                allow_redirects=False,
             ) as upstream:
                 body = await upstream.read()
                 self._raise_for_status(upstream.status, body)
@@ -144,12 +163,11 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
     @staticmethod
     def _raise_for_status(status: int, body: bytes) -> None:
         """Map upstream HTTP status to a RealtimeProviderError (502 on failure)."""
+        if status in (200, 201):
+            return
+        logger.warning("OpenAI Realtime API returned %s: %s", status, _provider_error_text(body))
         if status == 401:
-            logger.warning("OpenAI Realtime API returned 401 Unauthorized")
             raise RealtimeProviderError("Upstream authentication failed", status=502)
         if status >= 500:
-            logger.error("OpenAI Realtime API returned %s: %s", status, body[:256])
             raise RealtimeProviderError(f"Upstream error: {status}", status=502)
-        if status not in (200, 201):
-            logger.warning("OpenAI Realtime API returned unexpected status %s", status)
-            raise RealtimeProviderError(f"Unexpected upstream status: {status}", status=502)
+        raise RealtimeProviderError(f"Unexpected upstream status: {status}", status=502)

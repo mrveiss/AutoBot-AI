@@ -38,6 +38,7 @@ interface OaiToolCall {
   call_id: string
   name: string
   arguments: string
+  response_id?: string
 }
 
 // ─── Module-level state (singleton) ─────────────────────
@@ -54,6 +55,8 @@ let _localStream: MediaStream | null = null
 let _sessionId: string | null = null
 // Bumped by every connect() and teardown: an attempt that no longer matches is stale (#23697)
 let _attempt = 0
+// Responses whose tool call had unreadable arguments: answered once their final status is known
+const _awaitingResponseDone = new Set<string>()
 // In-flight tool calls keyed by call_id — aborted on disconnect
 const _pendingToolCalls = new Map<string, AbortController>()
 
@@ -73,6 +76,7 @@ function _cleanup(reason = 'normal'): void {
   releaseRemoteAudio()
   _pendingToolCalls.forEach((ctrl) => ctrl.abort())
   _pendingToolCalls.clear()
+  _awaitingResponseDone.clear()
 
   if (_sessionId) {
     const sid = _sessionId
@@ -155,11 +159,36 @@ function _sendToolOutput(callId: string, output: unknown): void {
     type: 'conversation.item.create',
     item: { type: 'function_call_output', call_id: callId, output: JSON.stringify(output) },
   })
-  // Ask the model to generate a response after tool output, a failed one included
+}
+
+// Ask the model to generate a response after tool output, a failed one included
+function _continueResponse(): void {
   _sendDataChannelEvent({ type: 'response.create' })
 }
 
+// An interrupted response also delivers its arguments, cut short, and only its
+// `response.done` says it was cancelled: then nothing more may be asked of the model.
+function _answerUnreadableCall(call: OaiToolCall): void {
+  _sendToolOutput(call.call_id, { error: 'The tool arguments were not valid JSON' })
+  if (call.response_id) _awaitingResponseDone.add(call.response_id)
+  else _continueResponse()
+}
+
+function _finishUnreadableCall(response?: { id?: string; status?: string }): void {
+  if (!response?.id || !_awaitingResponseDone.delete(response.id)) return
+  if (response.status !== 'cancelled') _continueResponse()
+}
+
 async function _dispatchToolCall(call: OaiToolCall): Promise<void> {
+  let args: Record<string, unknown>
+  try {
+    // The model sends a JSON string; the route takes an object.
+    args = JSON.parse(call.arguments || '{}') as Record<string, unknown>
+  } catch {
+    logger.warn('Tool call %s has unreadable arguments', call.call_id)
+    _answerUnreadableCall(call)
+    return
+  }
   const ctrl = new AbortController()
   _pendingToolCalls.set(call.call_id, ctrl)
 
@@ -170,8 +199,7 @@ async function _dispatchToolCall(call: OaiToolCall): Promise<void> {
       body: JSON.stringify({
         call_id: call.call_id,
         name: call.name,
-        // The model sends a JSON string; the route takes an object.
-        arguments: JSON.parse(call.arguments || '{}') as Record<string, unknown>,
+        arguments: args,
         // Attributes the call to this session in the audit record and telemetry (#17736).
         session_id: _sessionId,
       }),
@@ -181,15 +209,18 @@ async function _dispatchToolCall(call: OaiToolCall): Promise<void> {
     if (!res.ok) {
       logger.warn('Tool call %s failed: %s', call.call_id, res.status)
       _sendToolOutput(call.call_id, { error: `Backend returned ${res.status}` })
+      _continueResponse()
       return
     }
 
     _sendToolOutput(call.call_id, await res.json() as unknown)
+    _continueResponse()
     logger.debug('Tool call %s dispatched and result sent', call.call_id)
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') return
     logger.error('Tool call dispatch error:', e)
     _sendToolOutput(call.call_id, { error: 'The tool call could not be made' })
+    _continueResponse()
   } finally {
     _pendingToolCalls.delete(call.call_id)
   }
@@ -212,17 +243,19 @@ function _handleDataChannelMessage(raw: string): void {
       break
     case 'response.function_call_arguments.done': {
       const call = event as unknown as {
-        type: string; call_id: string; name: string; arguments: string
+        type: string; call_id: string; name: string; arguments: string; response_id?: string
       }
       void _dispatchToolCall({
         call_id: call.call_id,
         name: call.name,
         arguments: call.arguments,
+        response_id: call.response_id,
       })
       break
     }
     // Issue #7421: forward response.done usage to backend telemetry
     case 'response.done': {
+      _finishUnreadableCall((event as { response?: { id?: string; status?: string } }).response)
       if (_sessionId) {
         const usage = (event as {
           response?: {
