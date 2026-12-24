@@ -63,7 +63,7 @@ from mcp_server.code_graph_tools import CODE_TOOLS, CodeGraphToolsMixin
 from mcp_server.memory_session_tools import SESSION_TOOLS, MemorySessionToolsMixin
 from mcp_server.memory_tools import MemoryToolsMixin
 from mcp_server.principal import STDIO_CLIENT, bind_owner, mcp_owner_scope, unbind_owner
-from services.run_jwt import validate_run_jwt
+from services.run_jwt import validate_unbound_run_jwt
 
 logger = get_logger(__name__)
 
@@ -327,7 +327,7 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
         Callers should map None prefixes to a -32001 auth error.
         """
         try:
-            claims = await validate_run_jwt(token)
+            claims = await validate_unbound_run_jwt(token)
         except JWTExpiredError:
             return None, "Forbidden: run JWT has expired", None
         except JWTDecodeError as exc:

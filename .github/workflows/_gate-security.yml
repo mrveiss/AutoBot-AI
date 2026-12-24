@@ -140,7 +140,7 @@ jobs:
     # sub-issue of #23595). langsmith and langgraph-sdk no longer pull it in themselves.
     #
     # #23520 — fixed rather than allowed: pillow CVE-2026-137940 (requirements pin the upstream fix
-    # commit until the 13.1.0 release, #23594; unaudited by pip-audit until #23596 lands) and the lupa test dependency (left out of the
+    # commit until the 13.1.0 release, #23594; audited through the OSV pass, #23596) and the lupa test dependency (left out of the
     # audited environment, requirements-ci/utilities.txt).
     #
     # #15520 — the PYSEC-2026-3740 (nltk) allowance is retired: nltk 3.10.4 is no longer reported.
@@ -153,6 +153,14 @@ jobs:
         # #19426: audit the PROJECT interpreter, never the scanner venv.
         PIPAPI_PYTHON_LOCATION="$PROJECT_PYTHON" \
           "$SCANNER_BIN/pip-audit" --format=json --output=python-audit.json || true
+        # #23596: the default service cannot resolve a direct-URL or non-PyPI version, so such a
+        # dependency is reported as skipped. A second pass against OSV resolves it; the gate clears a
+        # skip only on a clean OSV row for the same package and version, and fails on any other.
+        PIPAPI_PYTHON_LOCATION="$PROJECT_PYTHON" \
+          "$SCANNER_BIN/pip-audit" -s osv --format=json --output=python-audit-osv.json || true
+        # pip-audit writes a skipped dependency as {name, skip_reason} with NO version, so the version
+        # the gate reconciles against OSV comes from the audited interpreter itself, not from pip-audit.
+        PYTHONPATH=. "$PROJECT_PYTHON" pipeline-scripts/pip_audit_osv.py python-installed-versions.json
         # Control: the report must describe the project interpreter. If
         # PIPAPI_PYTHON_LOCATION were ignored, pip-audit would audit the scanner
         # venv and the gate below would judge the wrong set without an error.
@@ -160,6 +168,8 @@ jobs:
         python3 pipeline-scripts/security_scan_gate.py \
           --format pip-audit \
           --report python-audit.json \
+          --osv-report python-audit-osv.json \
+          --installed-versions python-installed-versions.json \
           --title "Python dependency audit (pip-audit)" \
           --fail-on any \
           --allow-id PYSEC-2026-311 \
@@ -346,6 +356,8 @@ jobs:
         name: dependency-security-reports
         path: |
           python-audit.json
+          python-audit-osv.json
+          python-installed-versions.json
           safety-report.json
           autobot-frontend/npm-audit.json
           **/npm-audit.json

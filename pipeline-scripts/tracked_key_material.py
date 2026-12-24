@@ -70,11 +70,6 @@ EXEMPT: dict[str, tuple[str, int, str]] = {
         "test fixture: proves the pre-commit analyzer blocks a private-key header;"
         " the key body is truncated to a few characters",
     ),
-    "autobot-frontend/src/components/security/SecretsManager.vue": (
-        PEM,
-        2,
-        "input placeholder showing the expected SSH-key format; the body is '...'",
-    ),
     "docs/design/CHAT_INFRASTRUCTURE_ACCESS_DESIGN.md": (
         PEM,
         1,
