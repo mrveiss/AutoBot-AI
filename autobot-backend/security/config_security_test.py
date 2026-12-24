@@ -387,8 +387,8 @@ section_b:
             config_manager = ConfigManager(config_dir=tmp_dir)
 
             # Set some sensitive configuration
-            config_manager.set("sensitive.api_key", "very_secret_key")
-            config_manager.set("sensitive.database_password", "super_secret_db_pass")
+            config_manager.set_nested("sensitive.api_key", "very_secret_key")
+            config_manager.set_nested("sensitive.database_password", "super_secret_db_pass")
 
             # Persist it
             config_manager.save_settings()
@@ -402,8 +402,8 @@ section_b:
             backup_config_manager = ConfigManager(config_dir=tmp_dir)
 
             # Verify sensitive data was preserved
-            assert backup_config_manager.get("sensitive.api_key") == "very_secret_key"
-            assert backup_config_manager.get("sensitive.database_password") == "super_secret_db_pass"
+            assert backup_config_manager.get_nested("sensitive.api_key") == "very_secret_key"
+            assert backup_config_manager.get_nested("sensitive.database_password") == "super_secret_db_pass"
 
 
 class TestSecretsHandlingInConfig:
@@ -425,8 +425,8 @@ class TestSecretsHandlingInConfig:
 
         try:
             config_manager = ConfigManager()
-            config_manager.set("secret.api_key", "sk-very-secret-key-12345")
-            config_manager.set("secret.password", "super_secret_password")
+            config_manager.set_nested("secret.api_key", "sk-very-secret-key-12345")
+            config_manager.set_nested("secret.password", "super_secret_password")
 
             # Get the log output
             log_output = log_capture.getvalue()

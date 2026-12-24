@@ -99,7 +99,12 @@ class SyncOperationsMixin:
                 return default
 
     def set(self, key: str, value: Any) -> None:
-        """Set a configuration value (synchronous)"""
+        """Set a top-level configuration value (synchronous).
+
+        A dotted key is refused: it would be stored flat, where no nested read finds it (#23728).
+        """
+        if "." in key:
+            raise ValueError(f"'{key}' is a path, not a top-level key: use set_nested")
         with self._get_sync_lock():
             self._config[key] = value
             self._note_set((key,))

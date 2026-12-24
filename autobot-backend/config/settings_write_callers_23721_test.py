@@ -4,7 +4,8 @@
 # Author: mrveiss
 """Settings writers set and save in one ``settings_write()``.
 
-Web research, agent rollback and the selected model (#23721); inference optimization settings (#23724).
+Web research, agent rollback and the selected model (#23721); inference optimization settings (#23724);
+the cloud provider selection (#23728).
 """
 
 import asyncio
@@ -159,3 +160,15 @@ def test_inference_settings_whose_save_fails_are_not_written_later(live_manager,
     manager.save_settings()
 
     assert _value_on_disk(tmp_path, "optimization.cloud.max_batch_size") == 5
+
+
+def test_a_cloud_provider_choice_is_saved_where_the_active_model_is_resolved(live_manager, tmp_path, monkeypatch):
+    from api import llm
+    from config.model_config import resolve_active_llm
+
+    manager = live_manager({"ui": {"theme": "a"}})
+    monkeypatch.setattr(llm, "config", manager)
+    llm._update_cloud_provider("anthropic", "some-model")
+
+    assert _value_on_disk(tmp_path, "backend.llm.cloud.provider") == "anthropic"
+    assert resolve_active_llm(manager.get_llm_config()) == ("anthropic", "some-model")
