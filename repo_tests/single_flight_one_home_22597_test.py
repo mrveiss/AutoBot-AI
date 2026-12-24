@@ -19,9 +19,11 @@ function in one is reported when it does any of these:
 
 A task that only one caller awaits and a background task nobody waits on are not reported.
 
-NOT seen, stated: a bare or ``wait`` form in a function other than the one that spawns; ``asyncio.gather`` or
-``as_completed``; a slot filled in one module and awaited in another; a task kept in a list or a set; a
-per-key ``asyncio.Lock`` with a re-check (a different mechanism: each waiter runs its own code).
+NOT seen, stated: a future from ``run_in_executor`` or ``create_future`` (mostly one caller's own work, or a
+reply that one caller waits for); a bare or ``wait`` form in a function other than the one that spawns;
+``asyncio.gather`` or ``as_completed``; a slot filled in one module and awaited in another; a task kept in a
+list or a set; a per-key ``asyncio.Lock`` with a re-check (a different mechanism: each waiter runs its own
+code).
 
 ``_DEFERRED`` lists copies not migrated yet, exact in both directions, so its rows are also the live positive
 control. ``_JUDGED_DIFFERENT`` records sites that look alike and are not copies, so the next reader does not
@@ -59,11 +61,14 @@ _ANCHORS = frozenset(
 
 #: Copies still to migrate: (file, function) -> what blocks it. This table only shrinks.
 _DEFERRED = {
-    ("autobot-backend/media/audio/chunked_transcription.py", "_load_model"): "file owned by the voice work (M7)",
+    (
+        "autobot-backend/media/audio/chunked_transcription.py",
+        "_load_model",
+    ): "#22597: file owned by the voice work (M7)",
     (
         "autobot_shared/redis_management/connection_manager.py",
         "_ensure_async_pool_exists",
-    ): "open PR #23749 held the file",
+    ): "#23777, after open PR #23749",
 }
 
 #: Looks like single flight, judged a different thing: (file, name defined there) -> why.
