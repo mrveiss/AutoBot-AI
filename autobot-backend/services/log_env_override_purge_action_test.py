@@ -194,11 +194,9 @@ async def test_cancellation_waits_for_the_worker_and_records_its_real_outcome(lo
         return PurgeReport(files=[FileMatch("backend.log.1", 2)])
 
     monkeypatch.setattr(action, "purge_all", slow_purge)
-    waiting = _waiting_on_the_worker(monkeypatch)
     task = asyncio.ensure_future(action.execute_log_env_override_purge(_approval(), FakeAsyncSession()))
     await asyncio.to_thread(started.wait, 5)
-    task.cancel()
-    await asyncio.wait_for(waiting.wait(), 5)
+    await _cancel_and_deliver(task)
     assert not task.done() and len(audit) == 1  # still waiting for the worker; no outcome yet
     release.set()
     with pytest.raises(asyncio.CancelledError):
@@ -206,18 +204,11 @@ async def test_cancellation_waits_for_the_worker_and_records_its_real_outcome(lo
     assert audit[1][1] == "success" and audit[1][3]["files"] == [{"name": "backend.log.1", "dropped": 2}]
 
 
-def _waiting_on_the_worker(monkeypatch) -> asyncio.Event:
-    """Set once the handler, cancelled, has started waiting for the worker thread: the observable a test awaits
-    instead of sleeping a fixed interval (#16255)."""
-    entered = asyncio.Event()
-    real = action._record_real_outcome
-
-    async def spy(*args, **kwargs):
-        entered.set()
-        return await real(*args, **kwargs)
-
-    monkeypatch.setattr(action, "_record_real_outcome", spy)
-    return entered
+async def _cancel_and_deliver(task) -> None:
+    """Cancel *task* and give the loop the turns it needs to deliver it (#16255): no fixed interval."""
+    task.cancel()
+    for _ in range(3):
+        await asyncio.sleep(0)
 
 
 async def test_a_cancelled_outcome_write_still_lands(logs, audit, monkeypatch):
@@ -230,7 +221,7 @@ async def test_a_cancelled_outcome_write_still_lands(logs, audit, monkeypatch):
 
     monkeypatch.setattr(action, "record_control_outcome", slow_outcome)
     task = asyncio.ensure_future(action._record_outcome(SimpleNamespace(id="a1"), "success"))
-    await asyncio.sleep(0)  # one loop step: the outcome task is created and awaited behind the shield
+    await asyncio.sleep(0)  # one loop step: the outcome write is started and awaited
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -259,13 +250,10 @@ async def test_a_second_cancellation_still_records_the_real_outcome(logs, audit,
         return PurgeReport(files=[FileMatch("backend.log.1", 3)])
 
     monkeypatch.setattr(action, "purge_all", slow_purge)
-    waiting = _waiting_on_the_worker(monkeypatch)
     task = asyncio.ensure_future(action.execute_log_env_override_purge(_approval(), FakeAsyncSession()))
     await asyncio.to_thread(started.wait, 5)
-    task.cancel()
-    await asyncio.wait_for(waiting.wait(), 5)
-    task.cancel()  # cancelled a second time while it waits for the worker
-    await asyncio.sleep(0)  # one loop step: the task's wakeup is queued ahead of ours, so the cancel is delivered
+    await _cancel_and_deliver(task)
+    await _cancel_and_deliver(task)  # cancelled a second time while it waits for the worker
     assert not task.done() and len(audit) == 1
     release.set()
     with pytest.raises(asyncio.CancelledError):
@@ -280,7 +268,6 @@ async def test_a_cancelled_worker_task_is_recorded_as_outcome_unknown(logs, audi
     # A stub namespace, not the global module: only this action's to_thread is replaced.
     stub = SimpleNamespace(
         ensure_future=asyncio.ensure_future,
-        shield=asyncio.shield,
         CancelledError=asyncio.CancelledError,
         to_thread=cancelled_worker,
     )
