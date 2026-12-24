@@ -6,7 +6,8 @@
 
 A long turn decides its own language from the audio. A short one never does: it takes its speaker's
 language from that speaker's longer turns, else the recording's. A doubtful long turn is tried in the
-likeliest languages on this host and the better-scoring one is kept; it is never sent to another party.
+likeliest languages on this host and the better-scoring one is kept; that turn is not sent to another party
+(a provider that names speakers has had the whole file before any turn is judged).
 No decoder prompt is used anywhere, so no prompt text can be transcribed as speech.
 """
 
@@ -26,7 +27,7 @@ from media.audio.pipeline import (
 )
 from media.audio.recorded_model import recorded_pipeline
 from media.audio.wav_slices import turn_slice
-from voice_processing.providers import AUTO_LANGUAGE
+from voice_processing.providers import AUTO_LANGUAGE, TranscriptionUnavailableError
 
 logger = get_logger(__name__)
 
@@ -125,9 +126,23 @@ class TurnLanguageRoute:
 
     async def transcribe(self, registry, path: str, turn, session):
         language = self._plan[(turn.start_time, turn.end_time)]
-        if language.decided and await asyncio.to_thread(registry.get_all_providers, language.code):
+        chain = await asyncio.to_thread(registry.get_all_providers, language.code) if language.decided else []
+        if not chain:
+            return await registry.transcribe_local(path, language.code or AUTO_LANGUAGE)
+        try:
             return await registry.transcribe_with_fallback(path, language.code, session)
-        return await registry.transcribe_local(path, language.code or AUTO_LANGUAGE)
+        except TranscriptionUnavailableError as exc:
+            if any(not provider.is_external for provider in chain):
+                raise  # an engine on this host has tried the turn already
+            return await self._on_this_host(registry, path, language.code, exc.reasons)
+
+    @staticmethod
+    async def _on_this_host(registry, path: str, code: str, reasons: list[str]):
+        """Only the chosen provider covers *code*, and it failed: the general local engine takes the turn."""
+        try:
+            return await registry.transcribe_local(path, code)
+        except TranscriptionUnavailableError as exc:
+            raise TranscriptionUnavailableError(code, [*reasons, *exc.reasons]) from exc
 
     def language_of(self, turn) -> str | None:
         return self._plan[(turn.start_time, turn.end_time)].code
