@@ -5,6 +5,9 @@
 import { ref, onUnmounted } from 'vue'
 import type { Ref } from 'vue'
 
+/** The smallest step of the reported playback position, in seconds: fine enough to follow single words. */
+const TIME_STEP_S = 0.1
+
 /** `onError` hears a failure that `load` does not report: with precomputed peaks it may wait for ever. */
 export function useWaveform(container: Ref<HTMLElement | null>, onError?: () => void) {
   const currentTime = ref(0)
@@ -27,10 +30,14 @@ export function useWaveform(container: Ref<HTMLElement | null>, onError?: () => 
       ...(peaks && peaks.length ? { peaks: [peaks] } : {}),
     })
     ws = created
+    isPlaying.value = false
     ws.on('error', (err: Error) => {
       if (ws === created && err?.name !== 'AbortError') onError?.()
     })
-    ws.on('timeupdate', (t: number) => { currentTime.value = t })
+    ws.on('timeupdate', (t: number) => {
+      // It comes with every frame while playing; a seek while paused is always passed on.
+      if (!isPlaying.value || Math.abs(t - currentTime.value) >= TIME_STEP_S) currentTime.value = t
+    })
     ws.on('ready', () => { duration.value = ws!.getDuration() })
     ws.on('play', () => { isPlaying.value = true })
     ws.on('pause', () => { isPlaying.value = false })

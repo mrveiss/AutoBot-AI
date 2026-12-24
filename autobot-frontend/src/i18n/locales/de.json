@@ -6037,7 +6037,8 @@
       "title": "Frühere Versionen",
       "current": "Aktuell angezeigt",
       "restore": "Diese Version anzeigen",
-      "failed": "Die früheren Transkripte konnten nicht geladen oder wiederhergestellt werden."
+      "failed": "Die früheren Transkripte konnten nicht geladen oder wiederhergestellt werden.",
+      "item": "Fassung {version}"
     },
     "correct": {
       "speaker": "Sprecher dieses Segments",
@@ -6051,7 +6052,10 @@
       "cancel": "Abbrechen",
       "edit": "Zum Bearbeiten doppelklicken oder Enter drücken",
       "notSaved": "Nicht gespeichert. Ihr Text bleibt erhalten: Öffnen Sie ihn für einen neuen Versuch oder verwerfen Sie ihn mit Escape.",
-      "refreshFailed": "Das Transkript konnte nicht erneut gelesen werden. Laden Sie die Seite neu, um den aktuellen Stand zu sehen."
+      "refreshFailed": "Das Transkript konnte nicht erneut gelesen werden. Laden Sie die Seite neu, um den aktuellen Stand zu sehen.",
+      "conflict": "Nicht gespeichert: Jemand anderes hat diesen Text inzwischen geändert. Ihr Text bleibt erhalten. Um den anderen zu ersetzen, öffnen Sie ihn und drücken Sie Enter; mit Escape verwerfen Sie Ihren. Jetzt steht dort:",
+      "changedElsewhere": "Nichts wurde geändert: Jemand anderes hat diesen Text inzwischen korrigiert. Er wird jetzt in seinem aktuellen Stand angezeigt.",
+      "saveFirst": "Speichern oder verwerfen Sie zuerst den eingegebenen Text"
     },
     "filter": {
       "search": "Transkript durchsuchen",
@@ -6068,7 +6072,8 @@
       "remove": "Entfernen",
       "addList": "Namen hinzufügen, einer pro Zeile",
       "add": "Hinzufügen",
-      "failed": "Die Änderung konnte nicht gespeichert werden."
+      "failed": "Die Änderung konnte nicht gespeichert werden.",
+      "confirmRemove": "{name} entfernen? Die Verknüpfung wird in allen Aufnahmen dieses Projekts aufgehoben."
     },
     "video": "Video der Aufnahme",
     "suggestions": {
@@ -6101,7 +6106,9 @@
       "exportFailed": "Der Export ist fehlgeschlagen. Bitte versuchen Sie es erneut."
     },
     "player": {
-      "refused": "Die Wiedergabe wurde abgelehnt. Melden Sie sich erneut an oder laden Sie die Seite neu."
+      "refused": "Die Wiedergabe wurde abgelehnt. Melden Sie sich erneut an oder laden Sie die Seite neu.",
+      "play": "Abspielen",
+      "pause": "Anhalten"
     },
     "upload": {
       "failed": "Das Hochladen ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
@@ -6118,6 +6125,41 @@
       "saving": "Wird gespeichert…",
       "notConfigured": "nicht konfiguriert",
       "notConfiguredHelp": "Als „nicht konfiguriert“ markierte Anbieter benötigen einen API-Schlüssel auf dem Server, bevor sie wählbar sind."
+    },
+    "unsaved": {
+      "title": "Nicht gespeicherter Text",
+      "explain": "Wenn Sie fortfahren, geht dieser Text verloren. Kopieren Sie ihn, falls Sie ihn noch brauchen.",
+      "keep": "Zurück",
+      "discard": "Text verwerfen",
+      "gone": "Diese Korrekturen wurden nicht gespeichert, und ihre Abschnitte sind nicht mehr im Transkript. Kopieren Sie, was Sie noch brauchen."
+    },
+    "view": {
+      "loading": "Transkript wird geladen…",
+      "loadFailed": "Diese Aufnahme konnte nicht geladen werden.",
+      "inProgress": "Transkription läuft… Der Text erscheint hier, sobald sie fertig ist.",
+      "runningAgain": "Diese Aufnahme wird erneut verarbeitet. Bis dahin wird das frühere Transkript angezeigt und kann nicht korrigiert werden.",
+      "failed": "Die Transkription ist fehlgeschlagen.",
+      "failedWithReason": "Die Transkription ist fehlgeschlagen: {reason}",
+      "noSegments": "Für diese Aufnahme wurden keine Abschnitte erzeugt."
+    },
+    "project": {
+      "loadFailed": "Dieses Projekt konnte nicht geladen werden.",
+      "deleteFailed": "Die Aufnahme konnte nicht gelöscht werden.",
+      "confirmDelete": "Aufnahme „{name}“ löschen?",
+      "delete": "Aufnahme {name} löschen",
+      "back": "Projekte",
+      "fallbackName": "Projekt",
+      "upload": "Aufnahme hochladen",
+      "loading": "Aufnahmen werden geladen…",
+      "empty": "Noch keine Aufnahmen.",
+      "emptyHint": "Laden Sie eine Audio- oder Videodatei hoch, um mit der Transkription zu beginnen.",
+      "viewTranscript": "Transkript ansehen",
+      "status": {
+        "pending": "wartend",
+        "processing": "in Bearbeitung",
+        "complete": "abgeschlossen",
+        "error": "Fehler"
+      }
     }
   },
   "systemStatus": {

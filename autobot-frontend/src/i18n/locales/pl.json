@@ -4864,7 +4864,10 @@
       "cancel": "Anuluj",
       "edit": "Kliknij dwukrotnie lub naciśnij Enter, aby edytować",
       "notSaved": "Nie zapisano. Tekst został zachowany: otwórz go, aby spróbować ponownie, lub naciśnij Escape, aby go odrzucić.",
-      "refreshFailed": "Nie udało się ponownie odczytać transkrypcji. Odśwież stronę, aby zobaczyć jej aktualny stan."
+      "refreshFailed": "Nie udało się ponownie odczytać transkrypcji. Odśwież stronę, aby zobaczyć jej aktualny stan.",
+      "conflict": "Nie zapisano: ktoś inny zmienił w międzyczasie ten tekst. Twój tekst został zachowany. Aby zastąpić tamten, otwórz go i naciśnij Enter; aby odrzucić swój, naciśnij Escape. Obecna treść:",
+      "changedElsewhere": "Nic nie zmieniono: ktoś inny poprawił w międzyczasie ten tekst. Jest teraz pokazany w aktualnej postaci.",
+      "saveFirst": "Najpierw zapisz lub odrzuć wpisany tekst"
     },
     "filter": {
       "search": "Szukaj w transkrypcji",
@@ -4881,7 +4884,8 @@
       "remove": "Usuń",
       "addList": "Dodaj nazwiska, po jednym w wierszu",
       "add": "Dodaj",
-      "failed": "Nie udało się zapisać zmiany."
+      "failed": "Nie udało się zapisać zmiany.",
+      "confirmRemove": "Usunąć: {name}? Powiązanie zniknie ze wszystkich nagrań tego projektu."
     },
     "video": "Wideo z nagrania",
     "suggestions": {
@@ -4914,7 +4918,9 @@
       "exportFailed": "Eksport nie powiódł się. Spróbuj ponownie."
     },
     "player": {
-      "refused": "Odmówiono odtwarzania. Zaloguj się ponownie lub odśwież stronę."
+      "refused": "Odmówiono odtwarzania. Zaloguj się ponownie lub odśwież stronę.",
+      "play": "Odtwórz",
+      "pause": "Wstrzymaj"
     },
     "upload": {
       "failed": "Przesyłanie nie powiodło się. Spróbuj ponownie.",
@@ -4931,6 +4937,41 @@
       "saving": "Zapisywanie…",
       "notConfigured": "nieskonfigurowany",
       "notConfiguredHelp": "Dostawcy oznaczeni jako „nieskonfigurowany” wymagają klucza API na serwerze, zanim będzie można ich wybrać."
+    },
+    "unsaved": {
+      "title": "Niezapisany tekst",
+      "explain": "Jeśli przejdziesz dalej, ten tekst zostanie utracony. Skopiuj go, jeśli jest jeszcze potrzebny.",
+      "keep": "Wróć",
+      "discard": "Odrzuć tekst",
+      "gone": "Te poprawki nie zostały zapisane, a ich fragmentów nie ma już w transkrypcji. Skopiuj to, co jest jeszcze potrzebne."
+    },
+    "view": {
+      "loading": "Wczytywanie transkrypcji…",
+      "loadFailed": "Nie udało się wczytać tego nagrania.",
+      "inProgress": "Trwa transkrypcja… Tekst pojawi się tutaj po jej zakończeniu.",
+      "runningAgain": "To nagranie jest przetwarzane ponownie. Do tego czasu widoczna jest wcześniejsza transkrypcja, której nie można poprawiać.",
+      "failed": "Transkrypcja nie powiodła się.",
+      "failedWithReason": "Transkrypcja nie powiodła się: {reason}",
+      "noSegments": "Dla tego nagrania nie powstały żadne fragmenty."
+    },
+    "project": {
+      "loadFailed": "Nie udało się wczytać tego projektu.",
+      "deleteFailed": "Nie udało się usunąć nagrania.",
+      "confirmDelete": "Usunąć nagranie „{name}”?",
+      "delete": "Usuń nagranie {name}",
+      "back": "Projekty",
+      "fallbackName": "Projekt",
+      "upload": "Prześlij nagranie",
+      "loading": "Wczytywanie nagrań…",
+      "empty": "Nie ma jeszcze nagrań.",
+      "emptyHint": "Prześlij plik audio lub wideo, aby rozpocząć transkrypcję.",
+      "viewTranscript": "Zobacz transkrypcję",
+      "status": {
+        "pending": "oczekuje",
+        "processing": "w toku",
+        "complete": "ukończone",
+        "error": "błąd"
+      }
     }
   },
   "systemStatus": {

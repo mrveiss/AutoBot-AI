@@ -1,14 +1,14 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2025-2026 mrveiss -->
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { formatDuration, createDateFormatter } from '@/utils/formatHelpers'
 import { useRoute, useRouter } from 'vue-router'
-import { getEnvPositiveInt } from '@autobot/ui'
 import UploadModal from '@/components/transcriber/UploadModal.vue'
 import ProcessingProgress from '@/components/transcriber/ProcessingProgress.vue'
 import RerunDialog from '@/components/transcriber/RerunDialog.vue'
 import ProjectSpeakers from '@/components/transcriber/ProjectSpeakers.vue'
+import { useRunPolling } from '@/composables/transcriber/useRunPolling'
 import { useI18n } from 'vue-i18n'
 import {
   useTranscriberApi,
@@ -22,11 +22,6 @@ const logger = createLogger('TranscriberProjectDetailView')
 
 // Live progress returns with its route (#18746): the SSE /recordings/{id}/progress route is not served.
 const LIVE_PROGRESS_ENABLED = false
-
-// While live progress is off, a pending/processing recording is refreshed by polling its served GET.
-const POLL_MS_RAW = getEnvPositiveInt(import.meta.env, 'VITE_TRANSCRIBER_POLL_MS', 4000)
-// Empty, malformed or non-positive values fall back in the reader; under 1s would poll near-continuously, so fall back too.
-const RECORDING_POLL_MS = POLL_MS_RAW >= 1000 ? POLL_MS_RAW : 4000
 
 const route = useRoute()
 const router = useRouter()
@@ -60,7 +55,7 @@ async function load() {
     await loadRecordings()
   } catch (err) {
     logger.error('Failed to load project', err)
-    error.value = 'Failed to load this project.'
+    error.value = t('transcriber.project.loadFailed')
   } finally {
     loading.value = false
   }
@@ -100,14 +95,14 @@ async function onProcessingSettled(recordingId: number) {
 }
 
 async function deleteRecording(recording: Recording) {
-  if (!window.confirm(`Delete recording "${recording.filename}"?`)) return
+  if (!window.confirm(t('transcriber.project.confirmDelete', { name: recording.filename }))) return
   try {
     await api.deleteRecording(recording.id)
     recordings.value = recordings.value.filter((r) => r.id !== recording.id)
     store.setRecordings(recordings.value)
   } catch (err) {
     logger.error('Failed to delete recording', err)
-    error.value = 'Failed to delete recording.'
+    error.value = t('transcriber.project.deleteFailed')
   }
 }
 
@@ -128,43 +123,11 @@ function isInProgress(r: Recording): boolean {
 
 const formatDate = createDateFormatter({ emptyText: '—', invalidText: '—' })
 
-let pollTimer: ReturnType<typeof setInterval> | null = null
-
-function stopPolling() {
-  if (pollTimer === null) return
-  clearInterval(pollTimer)
-  pollTimer = null
-}
-
-let pollBusy = false
-
-// One batch at a time: a slow service must not stack requests or let an older reply win.
-async function pollInProgress() {
-  if (pollBusy) return
-  pollBusy = true
-  try {
-    await Promise.all(recordings.value.filter(isInProgress).map((r) => onProcessingSettled(r.id)))
-  } finally {
-    pollBusy = false
-  }
-}
-
-const hasInProgress = computed(() => recordings.value.some(isInProgress))
-
-// Poll only while something is pending/processing and live progress is off.
-watch(
-  hasInProgress,
-  (active) => {
-    if (active && !LIVE_PROGRESS_ENABLED && pollTimer === null) {
-      pollTimer = setInterval(pollInProgress, RECORDING_POLL_MS)
-    } else if (!active) {
-      stopPolling()
-    }
-  },
-  { immediate: true },
+// While live progress is off, a pending/processing recording is refreshed by polling its served GET.
+const hasInProgress = computed(() => !LIVE_PROGRESS_ENABLED && recordings.value.some(isInProgress))
+useRunPolling(hasInProgress, () =>
+  Promise.all(recordings.value.filter(isInProgress).map((r) => onProcessingSettled(r.id))),
 )
-
-onBeforeUnmount(stopPolling)
 
 // Re-load when navigating directly between sibling project routes.
 watch(projectId, (next, prev) => {
@@ -178,26 +141,26 @@ onMounted(load)
   <div class="project-detail-view">
     <header class="project-detail-header">
       <div class="project-detail-heading">
-        <button type="button" class="btn btn-sm" @click="backToProjects">← Projects</button>
-        <h1 class="project-detail-title">{{ project?.name ?? 'Project' }}</h1>
+        <button type="button" class="btn btn-sm" @click="backToProjects">← {{ t('transcriber.project.back') }}</button>
+        <h1 class="project-detail-title">{{ project?.name ?? t('transcriber.project.fallbackName') }}</h1>
       </div>
       <button type="button" class="btn btn-primary" :disabled="!project" @click="uploadOpen = true">
-        Upload recording
+        {{ t('transcriber.project.upload') }}
       </button>
     </header>
 
     <p v-if="project?.description" class="project-detail-desc">{{ project.description }}</p>
 
-    <div v-if="loading" class="recordings-state">Loading recordings…</div>
+    <div v-if="loading" class="recordings-state">{{ t('transcriber.project.loading') }}</div>
 
     <div v-else-if="error" class="recordings-state recordings-error">
       <p>{{ error }}</p>
-      <button type="button" class="btn btn-sm" @click="load">Retry</button>
+      <button type="button" class="btn btn-sm" @click="load">{{ t('common.retry') }}</button>
     </div>
 
     <div v-else-if="!recordings.length" class="recordings-state">
-      <p>No recordings yet.</p>
-      <p>Upload an audio or video file to start transcribing.</p>
+      <p>{{ t('transcriber.project.empty') }}</p>
+      <p>{{ t('transcriber.project.emptyHint') }}</p>
     </div>
 
     <ul v-else class="recordings-list">
@@ -206,7 +169,7 @@ onMounted(load)
           <span class="recording-filename">{{ recording.filename }}</span>
           <span class="recording-meta">
             <span class="recording-status" :class="`recording-status-${recording.status}`">
-              {{ recording.status }}
+              {{ t(`transcriber.project.status.${recording.status}`) }}
             </span>
             <span>{{ formatDuration(recording.duration, { style: 'clock', nullText: '—' }) }}</span>
             <span>{{ formatDate(recording.uploaded_at) }}</span>
@@ -229,7 +192,7 @@ onMounted(load)
                 ? t('transcriber.rerun.queueUnavailable')
                 : recording.failure_stage === 'Cancelled'
                   ? t('transcriber.rerun.cancelled')
-                  : recording.failure_reason || 'Transcription failed.'
+                  : recording.failure_reason || t('transcriber.view.failed')
             }}
           </span>
         </div>
@@ -241,7 +204,7 @@ onMounted(load)
             :disabled="recording.status !== 'complete' && !recording.has_transcript"
             @click="openTranscript(recording)"
           >
-            View transcript
+            {{ t('transcriber.project.viewTranscript') }}
           </button>
           <button
             v-if="recording.status === 'pending'"
@@ -262,7 +225,7 @@ onMounted(load)
           <button
             type="button"
             class="btn-icon"
-            :aria-label="`Delete recording ${recording.filename}`"
+            :aria-label="t('transcriber.project.delete', { name: recording.filename })"
             @click="deleteRecording(recording)"
           >
             ✕

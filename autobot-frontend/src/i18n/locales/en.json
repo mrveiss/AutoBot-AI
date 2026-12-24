@@ -11438,7 +11438,10 @@
       "cancel": "Cancel",
       "edit": "Double-click or press Enter to edit",
       "notSaved": "Not saved. Your text is kept: open it to try again, or press Escape to discard it.",
-      "refreshFailed": "The transcript could not be read again. Reload the page to see its current state."
+      "refreshFailed": "The transcript could not be read again. Reload the page to see its current state.",
+      "conflict": "Not saved: somebody else changed this text meanwhile. Your text is kept. To replace theirs, open it and press Enter; to discard yours, press Escape. It now reads:",
+      "changedElsewhere": "Nothing was changed: somebody else has corrected this text meanwhile. It is shown again as it is now.",
+      "saveFirst": "Save or discard the typed text first"
     },
     "filter": {
       "search": "Search the transcript",
@@ -11455,7 +11458,8 @@
       "remove": "Remove",
       "addList": "Add names, one per line",
       "add": "Add",
-      "failed": "The change could not be saved."
+      "failed": "The change could not be saved.",
+      "confirmRemove": "Remove {name}? They will be unlinked from every recording of this project."
     },
     "video": "Recording video",
     "suggestions": {
@@ -11488,11 +11492,48 @@
       "exportFailed": "The export failed. Please try again."
     },
     "player": {
-      "refused": "Playback was refused. Sign in again or reload the page."
+      "refused": "Playback was refused. Sign in again or reload the page.",
+      "play": "Play",
+      "pause": "Pause"
     },
     "upload": {
       "failed": "The upload failed. Please try again.",
       "speakerRange": "Enter a whole number from 1 to {max}."
+    },
+    "unsaved": {
+      "title": "Text that is not saved",
+      "explain": "This text will be lost if you go on. Copy it if you still need it.",
+      "keep": "Go back",
+      "discard": "Discard the text",
+      "gone": "These corrections were not saved, and their segments are no longer in the transcript. Copy what you still need."
+    },
+    "view": {
+      "loading": "Loading transcript…",
+      "loadFailed": "Failed to load this recording.",
+      "inProgress": "Transcription in progress… The transcript appears here when it is done.",
+      "runningAgain": "This recording is being run again. Until that ends, the earlier transcript is shown and cannot be corrected.",
+      "failed": "Transcription failed.",
+      "failedWithReason": "Transcription failed: {reason}",
+      "noSegments": "No transcript segments were produced for this recording."
+    },
+    "project": {
+      "loadFailed": "Failed to load this project.",
+      "deleteFailed": "Failed to delete recording.",
+      "confirmDelete": "Delete recording \"{name}\"?",
+      "delete": "Delete recording {name}",
+      "back": "Projects",
+      "fallbackName": "Project",
+      "upload": "Upload recording",
+      "loading": "Loading recordings…",
+      "empty": "No recordings yet.",
+      "emptyHint": "Upload an audio or video file to start transcribing.",
+      "viewTranscript": "View transcript",
+      "status": {
+        "pending": "pending",
+        "processing": "processing",
+        "complete": "complete",
+        "error": "error"
+      }
     }
   },
   "systemStatus": {

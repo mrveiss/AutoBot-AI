@@ -209,14 +209,15 @@ export function useTranscriberApi() {
     // Transcripts
     getTranscript: (recordingId: number) =>
       api.get<TranscriptResponse>(`${base}/recordings/${recordingId}/transcript`),
-    updateSegment: (segmentId: number, text: string) =>
-      api.patch<Segment>(`${base}/segments/${segmentId}`, { text }),
+    // `expectedText` is the text the change was made from: the server refuses (409 `changed`) when it is no longer that.
+    updateSegment: (segmentId: number, text: string, expectedText: string) =>
+      api.patch<Segment>(`${base}/segments/${segmentId}`, { text, expected_text: expectedText }),
     updateSpeaker: (speakerId: number, displayName: string) =>
       api.patch<Speaker>(`${base}/speakers/${speakerId}`, { display_name: displayName }),
     setSegmentSpeaker: (segmentId: number, speakerId: number) =>
       api.patch<Segment>(`${base}/segments/${segmentId}/speaker`, { speaker_id: speakerId }),
-    splitSegment: (segmentId: number, position: number) =>
-      api.post<Segment[]>(`${base}/segments/${segmentId}/split`, { position }),
+    splitSegment: (segmentId: number, position: number, expectedText: string) =>
+      api.post<Segment[]>(`${base}/segments/${segmentId}/split`, { position, expected_text: expectedText }),
     joinSegments: (firstId: number, secondId: number) =>
       api.post<Segment>(`${base}/segments/join`, { segment_ids: [firstId, secondId] }),
     createNote: (segmentId: number, content: string) =>

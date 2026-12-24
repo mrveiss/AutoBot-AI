@@ -4881,7 +4881,10 @@
       "cancel": "Atcelt",
       "edit": "Veiciet dubultklikšķi vai nospiediet Enter, lai labotu",
       "notSaved": "Nav saglabāts. Teksts ir paturēts: atveriet to, lai mēģinātu vēlreiz, vai nospiediet Escape, lai to atmestu.",
-      "refreshFailed": "Atšifrējumu neizdevās nolasīt vēlreiz. Pārlādējiet lapu, lai redzētu pašreizējo stāvokli."
+      "refreshFailed": "Atšifrējumu neizdevās nolasīt vēlreiz. Pārlādējiet lapu, lai redzētu pašreizējo stāvokli.",
+      "conflict": "Nav saglabāts: kāds cits pa šo laiku mainīja šo tekstu. Jūsu teksts ir paturēts. Lai aizstātu citu labojumu, atveriet to un nospiediet Enter; lai atmestu savējo, nospiediet Escape. Tagad tur ir:",
+      "changedElsewhere": "Nekas netika mainīts: kāds cits pa šo laiku izlaboja šo tekstu. Tas atkal ir parādīts pašreizējā veidā.",
+      "saveFirst": "Vispirms saglabājiet vai atmetiet ierakstīto tekstu"
     },
     "filter": {
       "search": "Meklēt transkriptā",
@@ -4898,7 +4901,8 @@
       "remove": "Noņemt",
       "addList": "Pievienot vārdus, pa vienam rindā",
       "add": "Pievienot",
-      "failed": "Izmaiņu neizdevās saglabāt."
+      "failed": "Izmaiņu neizdevās saglabāt.",
+      "confirmRemove": "Vai noņemt {name}? Saite tiks dzēsta visos šī projekta ierakstos."
     },
     "video": "Ieraksta video",
     "suggestions": {
@@ -4931,7 +4935,9 @@
       "exportFailed": "Eksportēšana neizdevās. Mēģiniet vēlreiz."
     },
     "player": {
-      "refused": "Atskaņošana tika atteikta. Piesakieties vēlreiz vai pārlādējiet lapu."
+      "refused": "Atskaņošana tika atteikta. Piesakieties vēlreiz vai pārlādējiet lapu.",
+      "play": "Atskaņot",
+      "pause": "Pauzēt"
     },
     "upload": {
       "failed": "Augšupielāde neizdevās. Mēģiniet vēlreiz.",
@@ -4948,6 +4954,41 @@
       "saving": "Saglabā…",
       "notConfigured": "nav iestatīts",
       "notConfiguredHelp": "Nodrošinātājiem ar atzīmi «nav iestatīts» vispirms serverī jāiestata API atslēga."
+    },
+    "unsaved": {
+      "title": "Nesaglabāts teksts",
+      "explain": "Ja turpināsiet, šis teksts tiks zaudēts. Nokopējiet to, ja tas vēl ir vajadzīgs.",
+      "keep": "Atgriezties",
+      "discard": "Atmest tekstu",
+      "gone": "Šie labojumi nav saglabāti, un to fragmentu atšifrējumā vairs nav. Nokopējiet to, kas vēl ir vajadzīgs."
+    },
+    "view": {
+      "loading": "Ielādē atšifrējumu…",
+      "loadFailed": "Šo ierakstu neizdevās ielādēt.",
+      "inProgress": "Notiek atšifrēšana… Kad tā būs pabeigta, teksts parādīsies šeit.",
+      "runningAgain": "Šis ieraksts tiek apstrādāts vēlreiz. Līdz tas beigsies, ir redzams iepriekšējais atšifrējums, un to nevar labot.",
+      "failed": "Atšifrēšana neizdevās.",
+      "failedWithReason": "Atšifrēšana neizdevās: {reason}",
+      "noSegments": "Šim ierakstam netika izveidots neviens fragments."
+    },
+    "project": {
+      "loadFailed": "Šo projektu neizdevās ielādēt.",
+      "deleteFailed": "Ierakstu neizdevās dzēst.",
+      "confirmDelete": "Vai dzēst ierakstu “{name}”?",
+      "delete": "Dzēst ierakstu {name}",
+      "back": "Projekti",
+      "fallbackName": "Projekts",
+      "upload": "Augšupielādēt ierakstu",
+      "loading": "Ielādē ierakstus…",
+      "empty": "Ierakstu vēl nav.",
+      "emptyHint": "Augšupielādējiet audio vai video failu, lai sāktu atšifrēšanu.",
+      "viewTranscript": "Skatīt atšifrējumu",
+      "status": {
+        "pending": "gaida",
+        "processing": "apstrādā",
+        "complete": "pabeigts",
+        "error": "kļūda"
+      }
     }
   },
   "systemStatus": {

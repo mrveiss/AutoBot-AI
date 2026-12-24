@@ -5254,7 +5254,10 @@
       "cancel": "Cancelar",
       "edit": "Faça duplo clique ou prima Enter para editar",
       "notSaved": "Não guardado. O seu texto é mantido: abra-o para tentar de novo ou prima Escape para o descartar.",
-      "refreshFailed": "Não foi possível ler novamente a transcrição. Recarregue a página para ver o estado atual."
+      "refreshFailed": "Não foi possível ler novamente a transcrição. Recarregue a página para ver o estado atual.",
+      "conflict": "Não guardado: outra pessoa alterou este texto entretanto. O seu texto é mantido. Para substituir o outro, abra-o e prima Enter; para descartar o seu, prima Escape. Agora diz:",
+      "changedElsewhere": "Nada foi alterado: outra pessoa corrigiu este texto entretanto. É mostrado novamente no estado atual.",
+      "saveFirst": "Primeiro guarde ou descarte o texto escrito"
     },
     "filter": {
       "search": "Pesquisar na transcrição",
@@ -5271,7 +5274,8 @@
       "remove": "Remover",
       "addList": "Adicionar nomes, um por linha",
       "add": "Adicionar",
-      "failed": "Não foi possível guardar a alteração."
+      "failed": "Não foi possível guardar a alteração.",
+      "confirmRemove": "Remover {name}? A ligação será desfeita em todas as gravações deste projeto."
     },
     "video": "Vídeo da gravação",
     "suggestions": {
@@ -5304,7 +5308,9 @@
       "exportFailed": "A exportação falhou. Tente novamente."
     },
     "player": {
-      "refused": "A reprodução foi recusada. Inicie sessão novamente ou recarregue a página."
+      "refused": "A reprodução foi recusada. Inicie sessão novamente ou recarregue a página.",
+      "play": "Reproduzir",
+      "pause": "Pausar"
     },
     "upload": {
       "failed": "O carregamento falhou. Tente novamente.",
@@ -5321,6 +5327,41 @@
       "saving": "A guardar…",
       "notConfigured": "não configurado",
       "notConfiguredHelp": "Os fornecedores marcados «não configurado» precisam de uma chave API no servidor antes de poderem ser selecionados."
+    },
+    "unsaved": {
+      "title": "Texto não guardado",
+      "explain": "Este texto perder-se-á se continuar. Copie-o se ainda precisar dele.",
+      "keep": "Voltar",
+      "discard": "Descartar o texto",
+      "gone": "Estas correções não foram guardadas e os seus segmentos já não estão na transcrição. Copie o que ainda precisar."
+    },
+    "view": {
+      "loading": "A carregar a transcrição…",
+      "loadFailed": "Não foi possível carregar esta gravação.",
+      "inProgress": "Transcrição em curso… O texto aparece aqui quando terminar.",
+      "runningAgain": "Esta gravação está a ser processada de novo. Até terminar, é mostrada a transcrição anterior, que não pode ser corrigida.",
+      "failed": "A transcrição falhou.",
+      "failedWithReason": "A transcrição falhou: {reason}",
+      "noSegments": "Não foi produzido nenhum segmento para esta gravação."
+    },
+    "project": {
+      "loadFailed": "Não foi possível carregar este projeto.",
+      "deleteFailed": "Não foi possível eliminar a gravação.",
+      "confirmDelete": "Eliminar a gravação “{name}”?",
+      "delete": "Eliminar a gravação {name}",
+      "back": "Projetos",
+      "fallbackName": "Projeto",
+      "upload": "Carregar gravação",
+      "loading": "A carregar gravações…",
+      "empty": "Ainda não há gravações.",
+      "emptyHint": "Carregue um ficheiro de áudio ou vídeo para começar a transcrever.",
+      "viewTranscript": "Ver transcrição",
+      "status": {
+        "pending": "pendente",
+        "processing": "a processar",
+        "complete": "concluída",
+        "error": "erro"
+      }
     }
   },
   "systemStatus": {

@@ -37,7 +37,7 @@ describe('useInlineEdit', () => {
   })
 
   function setup() {
-    return useInlineEdit<Item>((item) => item.text, save as (item: Item, value: string) => Promise<void>)
+    return useInlineEdit<Item>((item) => item.text, save as (item: Item, value: string, base: string) => Promise<void>)
   }
 
   it('initialises with no item being edited', () => {
@@ -68,7 +68,7 @@ describe('useInlineEdit', () => {
     startEdit(item)
     editText.value = 'new'
     await saveEdit(item)
-    expect(save).toHaveBeenCalledExactlyOnceWith(item, 'new')
+    expect(save).toHaveBeenCalledExactlyOnceWith(item, 'new', 'old')
     expect(editingId.value).toBeNull()
   })
 
@@ -160,9 +160,54 @@ describe('useInlineEdit', () => {
     await vi.waitFor(() => expect(answers).toHaveLength(2))
     answers[1]()
     await pending
-    expect(save.mock.calls.map((call) => call[1])).toEqual(['new', 'newer'])
+    // The second save is made from the text the first one stored.
+    expect(save.mock.calls.map((call) => call.slice(1))).toEqual([['new', 'old'], ['newer', 'new']])
     expect(editingId.value).toBe(12)
     expect(editText.value).toBe('other')
+  })
+
+  it('saves from the text the edit began with, and after a rebase from the text its item has now', async () => {
+    save.mockRejectedValueOnce(new Error('changed'))
+    const { editText, startEdit, saveEdit, rebase } = setup()
+    const item = { id: 13, text: 'old' }
+    startEdit(item)
+    editText.value = 'mine'
+    item.text = 'theirs'
+    await saveEdit(item)
+    expect(save).toHaveBeenLastCalledWith(item, 'mine', 'old')
+    rebase(item.id)
+    await saveEdit(item)
+    expect(save).toHaveBeenLastCalledWith(item, 'mine', 'theirs')
+  })
+
+  it('counts typed text as a draft until it is saved, set aside included, and drops it only on discard', async () => {
+    const { editingId, editText, drafts, startEdit, setAside, discard } = setup()
+    const item = { id: 14, text: 'old' }
+    startEdit(item)
+    expect(drafts.value).toEqual([])
+    editText.value = 'typed'
+    expect(drafts.value).toEqual([{ id: 14, text: 'typed' }])
+    setAside()
+    expect(editingId.value).toBeNull()
+    expect(drafts.value).toEqual([{ id: 14, text: 'typed' }])
+    expect(save).not.toHaveBeenCalled()
+    discard(14)
+    expect(drafts.value).toEqual([])
+  })
+
+  it('settles only when the saves under way have been answered', async () => {
+    let resolveSave!: () => void
+    save.mockImplementation(() => new Promise<void>((resolve) => { resolveSave = resolve }))
+    const { editText, drafts, startEdit, saveEdit, settle } = setup()
+    const item = { id: 15, text: 'old' }
+    startEdit(item)
+    editText.value = 'new'
+    void saveEdit(item)
+    const settled = settle()
+    expect(drafts.value).toEqual([{ id: 15, text: 'new' }])
+    resolveSave()
+    await settled
+    expect(drafts.value).toEqual([])
   })
 
   it('allows cancelling by resetting editingId externally (escape key pattern)', () => {

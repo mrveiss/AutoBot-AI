@@ -45,6 +45,12 @@ function rename(person: ProjectSpeaker, event: Event) {
   return commitName(person.id, person.name, event, (name) => attempt(() => api.renameProjectSpeaker(person.id, name)))
 }
 
+// Removing a person unlinks them from every recording, and nothing brings the links back.
+function remove(person: ProjectSpeaker) {
+  if (!window.confirm(t('transcriber.people.confirmRemove', { name: person.name }))) return
+  return attempt(() => api.removeProjectSpeaker(person.id))
+}
+
 watch(() => [props.projectId, props.revision], load)
 onMounted(load)
 </script>
@@ -63,9 +69,9 @@ onMounted(load)
         />
         <button
           type="button"
-          class="btn btn-sm"
+          class="btn btn-sm remove-person"
           :aria-label="`${t('transcriber.people.remove')}: ${person.name}`"
-          @click="attempt(() => api.removeProjectSpeaker(person.id))"
+          @click="remove(person)"
         >
           {{ t('transcriber.people.remove') }}
         </button>

@@ -2,9 +2,17 @@
 <!-- Copyright (c) 2026 mrveiss -->
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import CommitSelect from '@/components/transcriber/CommitSelect.vue'
 import type { Segment, Speaker } from '@/composables/transcriber/useTranscriberApi'
 
-const props = defineProps<{ segment: Segment; speakers: Speaker[]; canJoin: boolean; splitting: boolean }>()
+defineProps<{
+  segment: Segment
+  speakers: Speaker[]
+  canJoin: boolean
+  splitting: boolean
+  /** Typed text of this segment, or of the one it would be joined with, is not saved yet. */
+  hasDraft?: boolean
+}>()
 const emit = defineEmits<{
   (e: 'reassign', speakerId: number): void
   (e: 'split'): void
@@ -12,23 +20,29 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n()
 
-function onReassign(event: Event) {
-  const select = event.target as HTMLSelectElement
-  const speakerId = Number(select.value)
-  select.value = String(props.segment.speaker_id) // the saved speaker, until the new one is saved too
-  emit('reassign', speakerId)
-}
+const hint = (blocked?: boolean) => (blocked ? t('transcriber.correct.saveFirst') : undefined)
 </script>
 
 <template>
   <div class="segment-actions">
-    <select :value="segment.speaker_id" :aria-label="t('transcriber.correct.speaker')" @change="onReassign">
+    <CommitSelect
+      :value="String(segment.speaker_id ?? '')"
+      :aria-label="t('transcriber.correct.speaker')"
+      @commit="(speakerId) => emit('reassign', Number(speakerId))"
+    >
       <option v-for="speaker in speakers" :key="speaker.id" :value="speaker.id">{{ speaker.display_name }}</option>
-    </select>
-    <button type="button" class="btn btn-sm segment-split" @click="emit('split')">
+    </CommitSelect>
+    <button type="button" class="btn btn-sm segment-split" :disabled="hasDraft" :title="hint(hasDraft)" @click="emit('split')">
       {{ t(splitting ? 'transcriber.correct.splitHere' : 'transcriber.correct.split') }}
     </button>
-    <button v-if="canJoin" type="button" class="btn btn-sm segment-join" @click="emit('join')">
+    <button
+      v-if="canJoin"
+      type="button"
+      class="btn btn-sm segment-join"
+      :disabled="hasDraft"
+      :title="hint(hasDraft)"
+      @click="emit('join')"
+    >
       {{ t('transcriber.correct.join') }}
     </button>
   </div>

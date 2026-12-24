@@ -25,7 +25,10 @@ const api = {
   mediaUrl: (id: number) => `/media/${id}`,
 }
 vi.mock('@/composables/transcriber/useTranscriberApi', () => ({ useTranscriberApi: () => api }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ params: { recordingId: '7' } }) }))
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ params: { recordingId: '7' } }),
+  onBeforeRouteLeave: () => undefined,
+}))
 
 const handlers: Record<string, (value?: unknown) => void> = {}
 vi.mock('wavesurfer.js', () => ({
@@ -125,7 +128,10 @@ describe('SpeakersPanel', () => {
 
 describe('WaveformPlayer', () => {
   it('reports one failure for media that is refused while load never settles', async () => {
-    const wrapper = mount(WaveformPlayer, { props: { audioUrl: '/media/7', peaks: [0.1] } })
+    const wrapper = mount(WaveformPlayer, {
+      props: { audioUrl: '/media/7', peaks: [0.1] },
+      global: { plugins: [i18n] },
+    })
     await vi.waitFor(() => expect(handlers.error).toBeDefined())
     handlers.error(new Error('403'))
     handlers.error(new Error('403'))

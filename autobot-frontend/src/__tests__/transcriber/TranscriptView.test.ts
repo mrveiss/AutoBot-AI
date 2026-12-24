@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { h } from 'vue'
 import { createI18n } from 'vue-i18n'
@@ -33,6 +33,7 @@ vi.mock('@/composables/transcriber/useTranscriberApi', () => ({
 // Stub the route so recordingId resolves to 7.
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { recordingId: '7' } }),
+  onBeforeRouteLeave: () => undefined,
 }))
 
 // Stub WaveformPlayer (it dynamically imports wavesurfer.js in jsdom).
@@ -49,9 +50,9 @@ const WaveformPlayerStub = {
 
 const SegmentTableStub = {
   name: 'SegmentTable',
-  props: ['segments', 'speakers', 'currentTime'],
+  props: ['segments', 'speakers', 'playback', 'locked'],
   emits: ['seek'],
-  template: '<div class="segment-table-stub" :data-current-time="currentTime" />',
+  template: '<div class="segment-table-stub" />',
 }
 
 function mountView() {
@@ -124,14 +125,14 @@ describe('TranscriptView.vue', () => {
     expect(wrapper.findComponent(SegmentTableStub).exists()).toBe(false)
   })
 
-  it('updates currentTime passed to SegmentTable when the player reports progress', async () => {
+  it('updates the playback clock passed to SegmentTable when the player reports progress', async () => {
     const wrapper = mountView()
     await flushPromises()
 
     await wrapper.findComponent(WaveformPlayerStub).vm.$emit('seek', 6)
     await flushPromises()
 
-    expect(wrapper.findComponent(SegmentTableStub).props('currentTime')).toBe(6)
+    expect(wrapper.findComponent(SegmentTableStub).props('playback').time.value).toBe(6)
   })
 
   it('seeks the player when a segment requests a seek', async () => {
@@ -142,6 +143,39 @@ describe('TranscriptView.vue', () => {
     await flushPromises()
 
     expect(seekTo).toHaveBeenCalledWith(5)
-    expect(wrapper.findComponent(SegmentTableStub).props('currentTime')).toBe(5)
+    expect(wrapper.findComponent(SegmentTableStub).props('playback').time.value).toBe(5)
+  })
+
+  describe('while the recording is run again', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('keeps the earlier transcript readable, locks corrections, and shows the new one in place', async () => {
+      const running = { ...completeRecording(), status: 'processing', has_transcript: true }
+      getRecording.mockResolvedValue(running)
+      getTranscript.mockResolvedValue({ recording: running, speakers: SPEAKERS, segments: SEGMENTS })
+      const wrapper = mountView()
+      await flushPromises()
+      const table = wrapper.findComponent(SegmentTableStub)
+      expect(wrapper.text()).toContain(en.transcriber.view.runningAgain)
+      expect(table.props('locked')).toBe(true)
+
+      const done = { ...completeRecording(), has_transcript: true }
+      getRecording.mockResolvedValue(done)
+      getTranscript.mockResolvedValue({ recording: done, speakers: SPEAKERS, segments: [SEGMENTS[0]] })
+      await vi.advanceTimersByTimeAsync(4000)
+      await flushPromises()
+
+      expect(wrapper.text()).not.toContain(en.transcriber.view.runningAgain)
+      // The same table, not a new one: what was typed in it stays.
+      expect(wrapper.findComponent(SegmentTableStub).element).toBe(table.element)
+      expect(table.props('locked')).toBe(false)
+      expect(table.props('segments')).toHaveLength(1)
+      wrapper.unmount()
+    })
   })
 })

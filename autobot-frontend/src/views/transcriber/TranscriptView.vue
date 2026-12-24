@@ -1,7 +1,7 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2025 mrveiss -->
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, watch } from 'vue'
+import { ref, computed, markRaw, nextTick, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AiAnalysisPanel from '@/components/transcriber/AiAnalysisPanel.vue'
 import WaveformPlayer from '@/components/transcriber/WaveformPlayer.vue'
@@ -11,6 +11,8 @@ import RecordingNotices from '@/components/transcriber/RecordingNotices.vue'
 import TranscriptVersions from '@/components/transcriber/TranscriptVersions.vue'
 import SpeakersPanel from '@/components/transcriber/SpeakersPanel.vue'
 import SpeakerSuggestions from '@/components/transcriber/SpeakerSuggestions.vue'
+import UnsavedTextDialog from '@/components/transcriber/UnsavedTextDialog.vue'
+import { isHttpError } from '@autobot/ui'
 import { useI18n } from 'vue-i18n'
 import {
   useTranscriberApi,
@@ -18,7 +20,10 @@ import {
   type Segment,
   type Speaker,
 } from '@/composables/transcriber/useTranscriberApi'
+import type { PlaybackClock } from '@/composables/transcriber/segmentEditing'
 import { useMediaPlayback } from '@/composables/transcriber/useMediaPlayback'
+import { useRunPolling } from '@/composables/transcriber/useRunPolling'
+import { useUnsavedGuard } from '@/composables/transcriber/useUnsavedGuard'
 import { useTranscriberStore } from '@/stores/transcriber/useTranscriberStore'
 import { createLogger } from '@/utils/debugUtils'
 
@@ -36,6 +41,8 @@ const segments = ref<Segment[]>([])
 const speakers = ref<Speaker[]>([])
 const waveformPeaks = ref<number[]>([])
 const currentTime = ref(0)
+// One object for good: the page and the table are not rendered again at every step of the player.
+const playback: PlaybackClock = markRaw({ time: currentTime })
 const loading = ref(true)
 const error = ref<string | null>(null)
 
@@ -52,7 +59,9 @@ const filtered = computed(() => {
   )
 })
 const segmentOrder = computed(() => segments.value.map((s) => s.id))
-const correctionError = ref(false)
+const table = ref<InstanceType<typeof SegmentTable> | null>(null)
+const { asking, answer, mayDiscard } = useUnsavedGuard(table)
+const correctionError = ref('')
 const refreshError = ref(false)
 const showAi = ref(false)
 
@@ -66,6 +75,7 @@ async function readTranscript() {
   const transcript = await api.getTranscript(recordingId.value).finally(() => readsUnderWay--)
   if (read !== latestRead) return
   store.setTranscript(transcript)
+  recording.value = transcript.recording
   segments.value = transcript.segments
   speakers.value = transcript.speakers
 }
@@ -87,12 +97,13 @@ async function onTextSaved() {
 }
 
 async function correct(change: () => Promise<unknown>) {
-  correctionError.value = false
+  correctionError.value = ''
   try {
     await change()
   } catch (err) {
     logger.error('Failed to correct the transcript', err)
-    correctionError.value = true
+    const changed = isHttpError(err) && err.code === 'changed'
+    correctionError.value = t(changed ? 'transcriber.correct.changedElsewhere' : 'transcriber.correct.failed')
   }
   await refresh() // after a refusal too: it often means that what is shown is out of date
 }
@@ -101,6 +112,8 @@ const status = computed(() => recording.value?.status ?? null)
 const isInProgress = computed(
   () => status.value === 'pending' || status.value === 'processing'
 )
+// A run over a recording that has a transcript: the earlier one stays readable until the new one is there (#23666).
+const isRunningAgain = computed(() => isInProgress.value && !!recording.value?.has_transcript)
 const isFailed = computed(() => status.value === 'error')
 const isComplete = computed(() => status.value === 'complete')
 const { mediaUrl, refused: playbackRefused, renew } = useMediaPlayback(recordingId)
@@ -124,6 +137,30 @@ watch(speakers, (list) => {
   if (!list.some((s) => s.id === speakerFilter.value)) speakerFilter.value = null
 })
 
+// The text the user chose to give up belongs to the version that is no longer shown.
+async function onRestored() {
+  table.value?.discardAll()
+  await refresh()
+}
+
+const endedRuns = ref(0)
+async function pollRun() {
+  try {
+    const fresh = await api.getRecording(recordingId.value)
+    if (fresh.status === 'pending' || fresh.status === 'processing') {
+      recording.value = fresh
+      return
+    }
+    // In place when a transcript is on the page, so that the player and anything typed stay.
+    if (isRunningAgain.value) await refresh()
+    else await load()
+    endedRuns.value += 1
+  } catch (err) {
+    logger.warn('Failed to ask how the run is going', err)
+  }
+}
+useRunPolling(isInProgress, pollRun)
+
 async function load() {
   loading.value = true
   error.value = null
@@ -142,7 +179,7 @@ async function load() {
     }
   } catch (err) {
     logger.error('Failed to load transcript', err)
-    error.value = 'Failed to load this recording.'
+    error.value = t('transcriber.view.loadFailed')
   } finally {
     loading.value = false
   }
@@ -164,22 +201,36 @@ onMounted(load)
 
 <template>
   <div class="transcript-view">
-    <div v-if="loading" class="transcript-state">Loading transcript…</div>
+    <div v-if="loading" class="transcript-state">{{ t('transcriber.view.loading') }}</div>
 
     <div v-else-if="error" class="transcript-state transcript-error">{{ error }}</div>
 
-    <div v-else-if="isInProgress" class="transcript-state transcript-progress">
+    <div v-else-if="isInProgress && !isRunningAgain" class="transcript-state transcript-progress">
       <span class="transcript-spinner" aria-hidden="true" />
-      <p>Transcription in progress… this view will populate once processing completes.</p>
+      <p>{{ t('transcriber.view.inProgress') }}</p>
     </div>
 
     <div v-else-if="isFailed && !recording?.has_transcript" class="transcript-state transcript-error">
-      <p>Transcription failed{{ recording?.failure_reason ? `: ${recording.failure_reason}` : '.' }}</p>
+      <p>
+        {{
+          recording?.failure_reason
+            ? t('transcriber.view.failedWithReason', { reason: recording.failure_reason })
+            : t('transcriber.view.failed')
+        }}
+      </p>
     </div>
 
     <template v-else-if="isComplete || recording?.has_transcript">
       <p v-if="isFailed" class="transcript-error" role="alert">{{ t('transcriber.rerun.lastRunFailed') }}</p>
-      <TranscriptVersions :recording-id="recordingId" @restored="load" />
+      <p v-if="isRunningAgain" class="transcript-running" role="status">{{ t('transcriber.view.runningAgain') }}</p>
+      <fieldset class="transcript-controls" :disabled="isRunningAgain">
+        <TranscriptVersions
+          :recording-id="recordingId"
+          :revision="endedRuns"
+          :may-replace="mayDiscard"
+          @restored="onRestored"
+        />
+      </fieldset>
       <RecordingNotices v-if="recording" :recording="recording" />
       <p v-if="playbackRefused" class="transcript-error" role="alert">{{ t('transcriber.player.refused') }}</p>
       <VideoPlayer
@@ -199,20 +250,17 @@ onMounted(load)
         :peaks="waveformPeaks"
         @seek="onPlaybackProgress"
       />
-      <SpeakersPanel
-        v-if="recording && speakers.length"
-        :project-id="recording.project_id"
-        :speakers="speakers"
-        @changed="refresh"
-      />
-      <SpeakerSuggestions
-        v-if="speakers.length"
-        :recording-id="recordingId"
-        :speakers="speakers"
-        :segments="segments"
-        @changed="refresh"
-        @seek="onSegmentSeek"
-      />
+      <!-- A disabled fieldset keeps a name that is being typed, where taking the panel away would drop it. -->
+      <fieldset v-if="recording && speakers.length" class="transcript-controls" :disabled="isRunningAgain">
+        <SpeakersPanel :project-id="recording.project_id" :speakers="speakers" @changed="refresh" />
+        <SpeakerSuggestions
+          :recording-id="recordingId"
+          :speakers="speakers"
+          :segments="segments"
+          @changed="refresh"
+          @seek="onSegmentSeek"
+        />
+      </fieldset>
       <button v-if="segments.length && !showAi" type="button" class="btn btn-sm" @click="showAi = true">
         {{ t('transcriber.ai.title') }}
       </button>
@@ -233,23 +281,26 @@ onMounted(load)
           <option v-for="speaker in speakers" :key="speaker.id" :value="speaker.id">{{ speaker.display_name }}</option>
         </select>
       </div>
-      <p v-if="correctionError" class="transcript-error" role="alert">{{ t('transcriber.correct.failed') }}</p>
+      <p v-if="correctionError" class="transcript-error" role="alert">{{ correctionError }}</p>
       <p v-if="refreshError" class="transcript-error" role="alert">{{ t('transcriber.correct.refreshFailed') }}</p>
       <SegmentTable
-        v-if="segments.length"
+        ref="table"
         :segments="filtered"
         :order="segmentOrder"
         :speakers="speakers"
-        :current-time="currentTime"
+        :playback="playback"
+        :locked="isRunningAgain"
         @seek="onSegmentSeek"
         @saved="onTextSaved"
+        @outdated="refresh"
         @reassign="(id, speaker) => correct(() => api.setSegmentSpeaker(id, speaker))"
-        @split="(id, position) => correct(() => api.splitSegment(id, position))"
+        @split="(id, position, text) => correct(() => api.splitSegment(id, position, text))"
         @join="(first, second) => correct(() => api.joinSegments(first, second))"
       />
       <div v-if="segments.length && !filtered.length" class="transcript-state">{{ t('transcriber.filter.noMatch') }}</div>
-      <div v-if="!segments.length" class="transcript-state">No transcript segments were produced for this recording.</div>
+      <div v-if="!segments.length" class="transcript-state">{{ t('transcriber.view.noSegments') }}</div>
     </template>
+    <UnsavedTextDialog :texts="asking" @answer="answer" />
   </div>
 </template>
 
@@ -265,6 +316,13 @@ onMounted(load)
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+.transcript-controls {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .transcript-player {

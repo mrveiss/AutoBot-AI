@@ -1,12 +1,18 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2026 mrveiss -->
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTranscriberApi, type TranscriptVersion } from '@/composables/transcriber/useTranscriberApi'
 import { createLogger } from '@/utils/debugUtils'
 
-const props = defineProps<{ recordingId: number }>()
+const props = defineProps<{
+  recordingId: number
+  /** Bumped by the parent when a run has ended: it may have added a version. */
+  revision?: number
+  /** Asked before the transcript is replaced; false keeps it. */
+  mayReplace?: () => Promise<boolean>
+}>()
 const emit = defineEmits<{ (e: 'restored'): void }>()
 
 const { t } = useI18n()
@@ -25,6 +31,7 @@ async function load() {
 }
 
 async function restore(version: number) {
+  if (props.mayReplace && !(await props.mayReplace())) return
   failed.value = false
   try {
     await api.restoreVersion(props.recordingId, version)
@@ -36,6 +43,7 @@ async function restore(version: number) {
   }
 }
 
+watch(() => props.revision, load)
 onMounted(load)
 </script>
 
@@ -48,7 +56,7 @@ onMounted(load)
         <span>{{ t('transcriber.versions.item', { version: item.version }) }}</span>
         <span v-if="item.engine_used">{{ item.engine_used }}</span>
         <span v-if="item.is_current">{{ t('transcriber.versions.current') }}</span>
-        <button v-else type="button" class="btn btn-sm" @click="restore(item.version)">
+        <button v-else type="button" class="btn btn-sm restore-version" @click="restore(item.version)">
           {{ t('transcriber.versions.restore') }}
         </button>
       </li>

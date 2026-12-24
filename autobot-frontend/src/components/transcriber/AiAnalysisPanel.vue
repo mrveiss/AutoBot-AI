@@ -49,6 +49,12 @@ const shown = computed(() => content.value || (activeAction.value === 'custom' ?
 const gaps = computed(() => (content.value ? missing.value : (saved.value?.missing ?? [])))
 const gapText = computed(() => gaps.value.map(([a, b]) => `${formatClock(a)}-${formatClock(b)}`).join(', '))
 
+// An export writes the stored result, so it is offered only while that is what the panel shows.
+const storedIsCurrent = ref(true)
+const canExport = computed(
+  () => !!saved.value && !streaming.value && !(content.value && (failure.value || !storedIsCurrent.value)),
+)
+
 const storedActions = computed(() => ACTIONS.filter((a) => stored.value.some((row) => row.action === a.key)))
 
 // A time that is the start of a segment becomes a link to it; anything else stays text.
@@ -60,6 +66,7 @@ const pieces = computed(() => {
 async function loadStored() {
   try {
     stored.value = await api.getAnalyses(props.recordingId)
+    storedIsCurrent.value = true
   } catch (err) {
     logger.error('Failed to load stored analyses', err)
   }
@@ -67,6 +74,7 @@ async function loadStored() {
 
 async function handleAsk(action: AiAnalysisAction) {
   const question = action === 'custom' ? customQuestion.value : undefined
+  storedIsCurrent.value = false
   await ask({ action, customQuestion: question, language: language.value || undefined })
   await loadStored()
 }
@@ -146,7 +154,7 @@ onUnmounted(abort)
       v-if="piece.start !== undefined" type="button" class="btn-link"
       @click="emit('seek', piece.start)">{{ piece.value }}</button><template v-else>{{ piece.value }}</template></template></pre>
     <span v-else-if="!streaming" class="ai-empty">{{ t('transcriber.ai.empty') }}</span>
-    <div v-if="saved && !streaming" class="ai-panel-row">
+    <div v-if="canExport" class="ai-panel-row">
       <button type="button" class="btn btn-sm" @click="exportSaved('docx', false)">{{ t('transcriber.ai.exportDocx') }}</button>
       <button type="button" class="btn btn-sm" @click="exportSaved('pdf', false)">{{ t('transcriber.ai.exportPdf') }}</button>
       <button type="button" class="btn btn-sm" @click="exportSaved('docx', true)">{{ t('transcriber.ai.exportWithTranscript') }}</button>
