@@ -22,6 +22,7 @@ from typing_extensions import Annotated
 
 from api._post_sync_plan import ordered_post_sync_plan
 from api._role_procedure_vars import role_procedure_extra_vars
+from autobot_shared.subprocess_reap import communicate_or_kill
 from models.database import Node, NodeRole, Role, RoleStatus, SyncType
 from services.auth import get_current_user, get_current_user_or_registry_service
 from services.database import get_db
@@ -629,13 +630,7 @@ async def execute_node_action(
             )
         success, output = await _run_ssh_cmd(node, cmd)
 
-    logger.info(
-        "Executed %s action for role %s on %s: success=%s",
-        req.category,
-        req.role_name,
-        node_id,
-        success,
-    )
+    logger.info("Executed %s action for role %s on %s: success=%s", req.category, req.role_name, node_id, success)
     return {
         "success": success,
         "node_id": node_id,
@@ -655,8 +650,8 @@ async def _spawn_ssh(ssh_cmd: list) -> tuple:
     process = await asyncio.create_subprocess_exec(
         *ssh_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
-    stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=_SSH_ACTION_TIMEOUT_S)
-    return process.returncode, stdout, stderr
+    out = await communicate_or_kill(process, timeout=_SSH_ACTION_TIMEOUT_S)
+    return process.returncode, *out
 
 
 async def _restart_over_ssh(ssh_base_cmd: list, units: List[str]) -> tuple:

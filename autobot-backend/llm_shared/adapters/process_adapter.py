@@ -15,6 +15,7 @@ import time
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.subprocess_reap import communicate_or_kill
 
 from ..models import LLMRequest, LLMResponse
 from .base import (
@@ -83,10 +84,7 @@ class ProcessAdapter(AdapterBase):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await asyncio.wait_for(
-                proc.communicate(input=prompt.encode("utf-8")),
-                timeout=self._timeout,
-            )
+            stdout, stderr = await communicate_or_kill(proc, timeout=self._timeout, input=prompt.encode("utf-8"))
             content = stdout.decode("utf-8").strip()
             elapsed = time.time() - start
             if proc.returncode != 0:

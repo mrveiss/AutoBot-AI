@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.subprocess_reap import communicate_or_kill
 from services.deploy_artifacts import RSYNC_NEVER_WORLD_WRITABLE, rsync_artifact_excludes, rsync_host_state_args
 from services.deployed_dir_resolver import get_release_component_dir
 from services.drift_checker import deploy_only_entries, owned_subtrees
@@ -135,7 +136,7 @@ async def _chown_dist(dist_dir: Path, owner_spec: str) -> int:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
-    await asyncio.wait_for(proc.communicate(), timeout=_CHOWN_TIMEOUT_S)
+    await communicate_or_kill(proc, timeout=_CHOWN_TIMEOUT_S)
     return proc.returncode
 
 
@@ -180,6 +181,13 @@ def _prune_old_snapshots(snap_base: Path, component: str, max_keep: int) -> None
             logger.warning("snapshot prune: failed to remove %s: %s", old, exc)
 
 
+def _discard_snapshot(snap_base: Path, name: str) -> None:
+    """Remove the unfinished snapshot *name*, so that pruning never keeps it over a complete one (#23741)."""
+    for entry in snap_base.iterdir():
+        if entry.name == name:
+            shutil.rmtree(entry, ignore_errors=True)
+
+
 async def _restore_component_snapshot(component: str, snapshot: str, steps: List[str]) -> bool:
     """Rsync *snapshot* back over the deployed dir for *component* (#11404).
 
@@ -203,6 +211,7 @@ async def _restore_component_snapshot(component: str, snapshot: str, steps: List
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
+        # Not stopped on a timeout: a restore killed halfway leaves a mixed tree, one left running completes (#23741)
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_SNAPSHOT_RESTORE_TIMEOUT_S)
         out = stdout.decode(errors="replace") if stdout else ""
         if proc.returncode == 0:
@@ -213,7 +222,7 @@ async def _restore_component_snapshot(component: str, snapshot: str, steps: List
         logger.error("rollback: rsync restore failed for %s: %s", component, out[-300:])
         return False
     except asyncio.TimeoutError:
-        steps.append(f"rollback: rsync restore timed out after {_SNAPSHOT_RESTORE_TIMEOUT_S:g}s")
+        steps.append(f"rollback: rsync restore timed out after {_SNAPSHOT_RESTORE_TIMEOUT_S:g}s; still running")
         logger.error("rollback: rsync restore timed out for %s", component)
         return False
     except Exception as exc:

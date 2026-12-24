@@ -34,6 +34,7 @@ from typing_extensions import Annotated
 
 from api._pricing_post_sync import _load_env_file, run_pricing_refresh_post_sync
 from api._rsync_paths import (  # noqa: F401 -- re-exported: callers and tests reach these via api.code_sync
+    _discard_snapshot,
     _ensure_dist_writable,
     _parse_rsync_deletions,
     _prune_old_snapshots,
@@ -75,6 +76,7 @@ from autobot_shared.release_info import read_release
 from autobot_shared.secret_redaction import redact_mapping
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
+from autobot_shared.subprocess_reap import communicate_or_kill
 from autobot_shared.time_utils import utc_timestamp
 from config import settings
 from models.database import CodeStatus
@@ -1380,11 +1382,9 @@ async def _preview_rsync_deletions(cmd: List[str]) -> Tuple[bool, List[str], str
     dry_cmd = [cmd[0], "--dry-run", "--itemize-changes", *cmd[1:]]
     try:
         proc = await asyncio.create_subprocess_exec(
-            *dry_cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
+            *dry_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120.0)
+        stdout, _ = await communicate_or_kill(proc, timeout=120.0)
         output = stdout.decode("utf-8", errors="replace")
         if proc.returncode != 0:
             return False, [], output
@@ -1422,11 +1422,9 @@ async def _rsync_component(
 
     try:
         proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120.0)
+        stdout, _ = await communicate_or_kill(proc, timeout=120.0)
         output = stdout.decode("utf-8", errors="replace")
         if proc.returncode != 0:
             logger.error("rsync failed for %s: %s", component, output[:500])
@@ -1525,7 +1523,7 @@ async def _rsync_component_local(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120.0)
+        stdout, _ = await communicate_or_kill(proc, timeout=120.0)
         output = stdout.decode("utf-8", errors="replace")
         if proc.returncode != 0:
             logger.error("local rsync failed for %s: %s", component, output[:500])
@@ -1770,8 +1768,9 @@ async def _run_python_provision_playbook(target: str, steps: List[str]) -> bool:
             stderr=asyncio.subprocess.STDOUT,
             cwd=str(_ANSIBLE_DIR),
             env={**os.environ, "ANSIBLE_CONFIG": str(_ANSIBLE_CONFIG)},
+            start_new_session=True,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_PYTHON_PROVISION_TIMEOUT)
+        stdout, _ = await communicate_or_kill(proc, timeout=_PYTHON_PROVISION_TIMEOUT, process_group=True)
         out = stdout.decode(errors="replace") if stdout else ""
         failure = ansible_run_failure(out, "localhost", proc.returncode)  # #19475: exit 0 is not proof
         if not failure:
@@ -1861,7 +1860,7 @@ async def _ensure_venv_python(component: str, steps: List[str]) -> bool:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=10.0)
+        stdout, _ = await communicate_or_kill(proc, timeout=10.0)
         version_out = stdout.decode(errors="replace").strip() if stdout else ""
         expected_fragment = target.replace("python", "")  # "3.14" or "3.11"
         if expected_fragment not in version_out:
@@ -1896,17 +1895,16 @@ async def _recreate_venv(component: str, python_bin: str, pip_bin: str, steps: L
     """Create a fresh venv using the target python interpreter (#11323)."""
     venv_dir = str(Path(pip_bin).parents[1])
     steps.append(f"venv: creating with {python_bin} at {venv_dir}")
+    complete = False
     try:
         proc = await asyncio.create_subprocess_exec(
-            python_bin,
-            "-m",
-            "venv",
-            venv_dir,
+            *(python_bin, "-m", "venv", venv_dir),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120.0)
+        stdout, _ = await communicate_or_kill(proc, timeout=120.0)
         if proc.returncode == 0:
+            complete = True
             logger.info("drift resolve: recreated venv for %s with %s", component, python_bin)
             steps.append(f"venv: recreated ok ({python_bin})")
         else:
@@ -1916,6 +1914,9 @@ async def _recreate_venv(component: str, python_bin: str, pip_bin: str, steps: L
     except Exception as exc:
         logger.error("drift resolve: venv create error for %s: %s", component, exc)
         steps.append(f"venv: create error: {exc}")
+    finally:
+        if not complete:  # half a venv passes the next run's version check; a missing one is created again (#23741)
+            shutil.rmtree(venv_dir, ignore_errors=True)
 
 
 # Components whose deployed tree ships Alembic migrations, keyed to the
@@ -2089,21 +2090,18 @@ async def _pg_dump_before_migration(component: str, deployed_dir: str, steps: Li
     cmd, env = _build_pg_dump_command(parsed, dump_path, env_vars)
 
     steps.append(f"pg_dump: backing up {component} DB to {dump_path}")
+    complete = False
     try:
         proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            env=env,
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_PG_DUMP_TIMEOUT)
+        stdout, _ = await communicate_or_kill(proc, timeout=_PG_DUMP_TIMEOUT)
         out = stdout.decode(errors="replace") if stdout else ""
         if proc.returncode != 0:
             logger.error("pg_dump FAILED (rc=%d) for %s: %s", proc.returncode, component, out[-400:])
             steps.append(f"pg_dump: FAILED (rc={proc.returncode}): {out[-200:]}")
-            if dump_path.exists():
-                dump_path.unlink(missing_ok=True)
             return None
+        complete = True
         logger.info("pg_dump: backup ok for %s at %s", component, dump_path)
         steps.append(f"pg_dump: backup ok → {dump_path}")
         _prune_old_backups(backup_dir, component, _DB_BACKUP_KEEP)
@@ -2116,6 +2114,9 @@ async def _pg_dump_before_migration(component: str, deployed_dir: str, steps: Li
         logger.error("pg_dump: error for %s: %s", component, exc)
         steps.append(f"pg_dump: error: {exc}")
         return None
+    finally:
+        if not complete:  # a truncated dump must not pass for a backup, or push out a good one (#23741)
+            dump_path.unlink(missing_ok=True)
 
 
 async def _run_alembic_migrations(component: str, deployed_dir: str, steps: List[str]) -> bool:
@@ -2213,14 +2214,12 @@ async def _npm_install_if_needed(frontend_dir: str, component: str, steps: List[
     steps.append(f"npm ci: installing deps in {frontend_dir}")
     try:
         proc = await asyncio.create_subprocess_exec(
-            "npm",
-            "ci",
-            "--prefix",
-            frontend_dir,
+            *("npm", "ci", "--prefix", frontend_dir),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
+            start_new_session=True,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_NPM_INSTALL_TIMEOUT)
+        stdout, _ = await communicate_or_kill(proc, timeout=_NPM_INSTALL_TIMEOUT, process_group=True)
         if proc.returncode != 0:
             out = stdout.decode(errors="replace")[:300] if stdout else ""
             logger.warning("drift resolve: npm ci failed (%d) for %s: %s", proc.returncode, component, out)
@@ -2296,7 +2295,7 @@ async def _restart_component_services(component: str, steps: List[str], services
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )
-            await asyncio.wait_for(proc.communicate(), timeout=60.0)
+            await communicate_or_kill(proc, timeout=60.0)
             if proc.returncode == 0:
                 logger.info("drift resolve: restarted %s", service)
                 steps.append(f"restart {service}: ok")
@@ -2347,21 +2346,19 @@ async def _snapshot_component(component: str) -> Optional[str]:
 
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     backup_dir = snap_base / f"{component}_{ts}"
+    complete = False
     try:
         proc = await asyncio.create_subprocess_exec(
-            "rsync",
-            *RSYNC_ARCHIVE_ARGS,
-            "--delete",
-            f"{deployed_dir}/",
-            f"{backup_dir}/",
+            *("rsync", *RSYNC_ARCHIVE_ARGS, "--delete", f"{deployed_dir}/", f"{backup_dir}/"),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120.0)
+        stdout, _ = await communicate_or_kill(proc, timeout=120.0)
         if proc.returncode != 0:
             out = stdout.decode(errors="replace") if stdout else ""
             logger.warning("snapshot: rsync failed for %s (rc=%d): %s", component, proc.returncode, out[-200:])
             return None
+        complete = True
         logger.info("snapshot: %s backed up to %s", component, backup_dir)
         _prune_old_snapshots(snap_base, component, _SNAPSHOT_KEEP)
         return str(backup_dir)
@@ -2371,6 +2368,9 @@ async def _snapshot_component(component: str) -> Optional[str]:
     except Exception as exc:
         logger.warning("snapshot: error for %s: %s", component, exc)
         return None
+    finally:
+        if not complete:
+            _discard_snapshot(snap_base, backup_dir.name)
 
 
 async def _rollback_component(
@@ -2426,7 +2426,7 @@ async def _is_systemd_unit_failed(service: str) -> bool:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+        stdout, _ = await communicate_or_kill(proc, timeout=5.0)
         state = (stdout.decode(errors="replace") if stdout else "").strip()
         return state == "failed"
     except Exception:
@@ -2881,7 +2881,7 @@ async def _restart_slm_service(service: str) -> None:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        await asyncio.wait_for(proc.communicate(), timeout=60.0)
+        await communicate_or_kill(proc, timeout=60.0)
         logger.info("Restarted service: %s", service)
     except Exception as exc:
         logger.warning("Failed to restart %s: %s", service, exc)
