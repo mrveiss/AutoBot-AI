@@ -517,9 +517,8 @@ async def _generate_response_planned(
 
     await _emit_planned_agent_complete_hook(session_id, iteration, llm_response or "")
 
-    # Issue #13295 (review B3): append unconditionally — iteration_count below increments every pass regardless of
-    # whether llm_response was falsy, so a skipped append here would desync all_responses[idx] from iteration=idx+1
-    # and misfile every later iteration's tool output under the wrong prose.
+    # Issue #13295 (review B3): append unconditionally. iteration_count increments every pass, so a skipped append
+    # would desync all_responses[idx] from iteration=idx+1 and misfile later tool output under the wrong prose.
     # (_build_final_response_entry already no-ops on empty content.)
     all_responses = list(state.get("all_llm_responses", []))
     all_responses.append(llm_response or "")
@@ -555,6 +554,7 @@ async def _generate_response_planned(
             "verifier_verdicts": ctx.verifier_verdicts,  # #21843: one reading per call, planned and dispatched
         },
         stream_cb,
+        answered=llm_response is not None,
     )
 
 
