@@ -453,7 +453,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/tests/test_cleanup_never_destroys_data_14856.py": 981,
     "autobot-slm-backend/user_management/services/sso_service.py": 773,
     "autobot_shared/circuit_breaker.py": 687,
-    "autobot_shared/env_registry.py": 862,  # #23255: events specs moved out (was 959; #22030: 1049)
+    "autobot_shared/env_registry.py": 790,  # #17920: code-execution specs moved out (was 862; #23255: 959)
     "autobot_shared/monitoring/prometheus_metrics.py": 949,
     "autobot_shared/npu/integration.py": 929,
     "autobot_shared/plugin_sdk/loader.py": 675,
