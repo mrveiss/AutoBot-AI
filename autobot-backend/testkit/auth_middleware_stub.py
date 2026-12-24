@@ -49,6 +49,8 @@ from unittest.mock import MagicMock
 # defined" -- which took out repo_tests/conftest.py's SDK request oracle.
 from fastapi import Request as _FastAPIRequest
 
+from testkit.module_stub_loaders import mark_catch_all
+
 
 def _current_user_payload() -> dict:
     """The dict shape ``get_current_user`` and ``get_user_from_request`` both hand back.
@@ -198,7 +200,7 @@ def build_auth_middleware_stub() -> types.ModuleType:
 
     auth_stub.AuthenticationMiddleware = _AuthenticationMiddlewareStub  # type: ignore[attr-defined]
 
-    auth_stub.__getattr__ = _auth_stub_getattr  # type: ignore[attr-defined]
+    mark_catch_all(auth_stub, _auth_stub_getattr)  # the #23531 vacuity guard reads the marker
     return auth_stub
 
 

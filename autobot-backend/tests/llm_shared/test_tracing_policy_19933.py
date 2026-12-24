@@ -36,6 +36,15 @@ class Resp:
     tool_calls: list = field(default_factory=list)
 
 
+@pytest.fixture(autouse=True)
+def _vaulted_langsmith_key(monkeypatch):
+    """The observer resolves its key from the vault (#23412): hold a fake one for the tests that build it."""
+    import services.provider_key_vault as vault_mod
+
+    monkeypatch.setattr(vault_mod, "_vault_state", vault_mod.VAULT_REACHABLE, raising=False)
+    monkeypatch.setitem(vault_mod._hydrated_keys, "LANGSMITH_API_KEY", "fake-vault-value")
+
+
 def _sent(mock) -> str:
     return repr(mock.mock_calls)
 
@@ -46,7 +55,7 @@ def _langsmith():
 
     client = MagicMock()
     with patch.dict("sys.modules", {"langsmith": MagicMock(Client=MagicMock(return_value=client))}):
-        obs = LangSmithObserver(LangSmithTracingConfig(api_url="http://x", api_key="k"))
+        obs = LangSmithObserver(LangSmithTracingConfig(api_url="http://x"))
     return obs, client
 
 
@@ -358,5 +367,5 @@ class TestGuardedSendTime:
 
         client_cls = MagicMock()
         with patch.dict("sys.modules", {"langsmith": MagicMock(Client=client_cls)}):
-            LangSmithObserver(LangSmithTracingConfig(api_url="http://x", api_key="k"))
+            LangSmithObserver(LangSmithTracingConfig(api_url="http://x"))
         assert isinstance(client_cls.call_args.kwargs["session"], GuardedTracingSession)
