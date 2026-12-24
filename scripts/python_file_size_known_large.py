@@ -409,7 +409,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/infrastructure.py": 700,
     "autobot-slm-backend/api/monitoring.py": 1081,
     "autobot-slm-backend/api/nodes.py": 2838,
-    "autobot-slm-backend/api/nodes_execution.py": 698,
+    "autobot-slm-backend/api/nodes_execution.py": 659,
     "autobot-slm-backend/api/nodes_execution_test.py": 756,
     "autobot-slm-backend/api/orchestration.py": 769,
     "autobot-slm-backend/api/performance.py": 894,

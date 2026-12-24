@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.network_utils import is_local_ip
+from autobot_shared.secret_file_names import is_secret_file_name
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from autobot_shared.subprocess_reap import kill_reap_and_drain
@@ -195,104 +196,64 @@ _SENSITIVE_PATH_PREFIXES: tuple[str, ...] = (
     "/snap/",
 )
 
-# Filename patterns (basename only) that are always blocked regardless of
-# directory, because they commonly hold secrets or credentials.
-_SENSITIVE_FILENAME_SUFFIXES: tuple[str, ...] = (
-    ".env",
-    ".key",
-    ".pem",
-    ".crt",
-    ".cert",
-    ".pfx",
-    ".p12",
-    ".secret",
-    ".passwd",
-    ".password",
-    ".credentials",
-    ".token",
-    ".htpasswd",
-    ".netrc",
-    "id_rsa",
-    "id_ecdsa",
-    "id_ed25519",
-    "id_dsa",
-    "authorized_keys",
-    "known_hosts",
-)
+
+def _file_operands(args: list[str]) -> list[str]:
+    """The arguments cat/head/tail would open: the non-options, and everything after ``--``.
+
+    None of the three has an option whose value is a file, so an option is never judged.
+    """
+    end = args.index("--") if "--" in args else len(args)
+    return [arg for arg in args[:end] if not arg.startswith("-")] + args[end + 1 :]
+
+
+def _refuse_file_read(executable: str, arg: str, reason: str) -> HTTPException:
+    """Log a refused file read and build the HTTP 400 that reports it."""
+    logger.warning("Command rejected — %r may not read %r: %s", executable, arg, reason)
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=f"Command rejected: {executable!r} is not permitted to read {arg!r} — {reason}.",
+    )
+
+
+def _check_restricted_location(executable: str, path: str) -> None:
+    """Refuse a relative path, or one under *_SENSITIVE_PATH_PREFIXES*."""
+    # Require absolute paths — relative paths bypass the prefix denylist
+    # because the working directory on the remote host is unpredictable.
+    if not os.path.isabs(path):
+        logger.warning("Command rejected — %r argument %r is not an absolute path", executable, path)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Command rejected: file-read commands must use absolute paths, got {path!r}",
+        )
+
+    # Normalise to collapse ../ traversal attempts.  normpath keeps a leading "//",
+    # which Linux opens as "/", so it is collapsed before the prefix match.
+    normalised = "/" + os.path.normpath(path).lstrip("/")
+    for prefix in _SENSITIVE_PATH_PREFIXES:
+        root = prefix.rstrip("/")
+        if normalised == root or normalised.startswith(root + "/"):
+            raise _refuse_file_read(executable, path, "path is restricted")
 
 
 def _check_sensitive_path(executable: str, tokens: list[str]) -> None:
     """Validate that file-read commands do not target sensitive paths.
 
-    Applies only to executables in *_FILE_READ_EXECUTABLES*.  Each argument
-    that looks like a file path (does not start with '-') is normalised with
-    os.path.normpath and then checked against *_SENSITIVE_PATH_PREFIXES* and
-    *_SENSITIVE_FILENAME_SUFFIXES*.
+    Applies only to executables in *_FILE_READ_EXECUTABLES*.  An argument with a
+    '/' must be absolute and outside *_SENSITIVE_PATH_PREFIXES*.  Every file
+    argument, a bare name such as ``.env`` included, is also judged by the shared
+    ``is_secret_file_name``, part by part, so ``.kube/config`` counts (#23659).
+    A number such as the 100 in ``tail -n 100`` is not a secret name.
 
     Raises HTTPException 400 if any argument references a sensitive path.
     """
     if executable not in _FILE_READ_EXECUTABLES:
         return
 
-    for arg in tokens[1:]:
-        # Skip option flags (e.g. -n, --lines=10) and non-path tokens such as
-        # numeric option values (100 in "tail -n 100") or bare words produced
-        # by shlex splitting metachar sequences.  Tokens without any '/' cannot
-        # be file paths, so the absolute-path guard below does not apply.
-        if arg.startswith("-") or "/" not in arg:
-            continue  # skip flags and non-path tokens (option values, metachar-split words)
-
-        # Require absolute paths — relative paths bypass the prefix denylist
-        # because the working directory on the remote host is unpredictable.
-        if not os.path.isabs(arg):
-            logger.warning(
-                "Command rejected — %r argument %r is not an absolute path",
-                executable,
-                arg,
-            )
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(f"Command rejected: file-read commands must use absolute " f"paths, got {arg!r}"),
-            )
-
-        # Normalise to collapse ../ traversal attempts
-        normalised = os.path.normpath(arg)
-
-        # Check prefix denylist
-        for prefix in _SENSITIVE_PATH_PREFIXES:
-            if normalised == prefix.rstrip("/") or normalised.startswith(
-                prefix if prefix.endswith("/") else prefix + "/"
-            ):
-                logger.warning(
-                    "Command rejected — %r targets sensitive path %r (prefix %r)",
-                    executable,
-                    normalised,
-                    prefix,
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        f"Command rejected: {executable!r} is not permitted to " f"read {arg!r} — path is restricted."
-                    ),
-                )
-
-        # Check filename denylist (basename match)
-        basename = os.path.basename(normalised).lower()
-        for suffix in _SENSITIVE_FILENAME_SUFFIXES:
-            if basename == suffix or basename.endswith(suffix):
-                logger.warning(
-                    "Command rejected — %r targets sensitive filename %r (rule %r)",
-                    executable,
-                    normalised,
-                    suffix,
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        f"Command rejected: {executable!r} is not permitted to "
-                        f"read {arg!r} — filename matches a restricted pattern."
-                    ),
-                )
+    for arg in _file_operands(tokens[1:]):
+        if "/" in arg:
+            _check_restricted_location(executable, arg)
+        if any(is_secret_file_name(part) for part in os.path.normpath(arg).split("/") if part):
+            raise _refuse_file_read(executable, arg, "filename matches a restricted pattern")
 
 
 def _validate_command(script: str) -> str:
