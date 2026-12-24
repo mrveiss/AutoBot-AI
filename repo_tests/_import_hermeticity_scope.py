@@ -7,7 +7,8 @@
 Split out of ``import_hermeticity_test.py`` so the workflow can choose a pull
 request's mode before the dependency install: this module needs only the standard
 library. The sweep and the workflow both read the population from :func:`entries`,
-so there is one definition of "a swept module", not a second list in YAML.
+so there is one definition of "a swept module", not a second list in YAML. :func:`probe_all` runs a
+caller's probe over that population, a bounded number at once, and reports the timings (#23614).
 
 :func:`plan` picks the mode from a pull request's changed files:
 
@@ -50,15 +51,19 @@ run sees them: the daily scheduled full run, or a manual dispatch, is the first 
 from __future__ import annotations
 
 import ast
+import math
 import os
 import sys
-from collections.abc import Iterable, Sequence
+import time
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
 from repo_tests._paths import repo_root
 
 from autobot_shared.api_routing.mount_graph import module_name
+from autobot_shared.env_utils import env_int
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
@@ -102,6 +107,11 @@ ENVIRONMENT_FILES: frozenset[str] = frozenset(
     }
 )
 ENVIRONMENT_DIRS: tuple[str, ...] = ("requirements-ci/",)
+
+#: Probe interpreters run at once (#23614). Low on purpose: a probe that outlasts its timeout under
+#: contention is recorded as a failure, and the self-hosted hosts run other jobs beside this one.
+PROBE_WORKERS = max(1, env_int("AUTOBOT_IMPORT_HERMETICITY_WORKERS", 3))
+_SLOWEST_SHOWN = 10
 
 
 def reaches_environment(path: str) -> bool:
@@ -236,6 +246,46 @@ def with_direct_importers(root: Path, population: Sequence[Entry], changed: Sequ
     """*changed* plus every module that imports one of them directly, in probe order."""
     selected = set(changed) | direct_importers(root, population, changed)
     return [entry for entry in population if entry in selected]
+
+
+def _timing_summary(
+    label: str, population: int, entries: Sequence[Entry], seconds: Sequence[float], workers: int
+) -> str:
+    """Population size and per-probe wall time (nearest-rank percentiles), for the sweep's output (#23614)."""
+    head = f"\n{label} probes: population {population}, probed {len(entries)}, workers {workers}\n"
+    if not seconds:
+        return head
+    ordered = sorted(seconds)
+    p50, p95 = (ordered[math.ceil(share * len(ordered)) - 1] for share in (0.50, 0.95))
+    slowest = sorted(zip(seconds, entries, strict=True), key=lambda pair: pair[0], reverse=True)[:_SLOWEST_SHOWN]
+    lines = "".join(f"  {took:.2f}s  {entry.tree}  {entry.module}\n" for took, entry in slowest)
+    stats = f"count {len(ordered)}, p50 {p50:.2f}s, p95 {p95:.2f}s, max {ordered[-1]:.2f}s\n"
+    return f"{head}{stats}slowest {len(slowest)}:\n{lines}"
+
+
+def probe_all(
+    label: str,
+    entries: Sequence[Entry],
+    probe: Callable[[Entry], tuple[bool, str]],
+    *,
+    population: int,
+    workers: int = PROBE_WORKERS,
+) -> tuple[list[tuple[bool, str]], str]:
+    """``(results in the order of *entries*, timing summary)``, at most *workers* probes at once.
+
+    *probe* starts its own interpreter per call, so the threads only wait on subprocesses and each
+    module is still imported alone.
+    """
+
+    def timed(entry: Entry) -> tuple[tuple[bool, str], float]:
+        started = time.monotonic()
+        result = probe(entry)
+        return result, time.monotonic() - started
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        done = list(pool.map(timed, entries))
+    seconds = [took for _, took in done]
+    return [result for result, _ in done], _timing_summary(label, population, entries, seconds, workers)
 
 
 def plan(changed: Iterable[str], population: Sequence[Entry]) -> tuple[str, list[str]]:
