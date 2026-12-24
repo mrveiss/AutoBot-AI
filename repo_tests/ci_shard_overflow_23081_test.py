@@ -230,4 +230,4 @@ def test_changes_survives_a_failed_live_job_and_runs_hosted() -> None:
     """#22945: `changes` still runs when `live` fails (its outputs are empty, which every reader treats as hosted)."""
     changes = ci_document()["jobs"]["changes"]
     assert changes["if"] == "${{ !cancelled() }}"
-    assert "pool_online != ''" in " ".join(str(changes["runs-on"]).split())
+    assert "light_online != ''" in " ".join(str(changes["runs-on"]).split())  # #23723: the light tier's count

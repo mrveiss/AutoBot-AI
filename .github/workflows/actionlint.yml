@@ -194,6 +194,11 @@ jobs:
       - name: Self-hosted runners are reached only through the trust gate
         run: python3 -m pytest repo_tests/ci_sidepiece_every_job_22975_test.py -q
 
+      # #23723: no job that every later ci.yml job needs asks for a heavy runner; the guard reads ci.yml, so it runs
+      # here (for fast feedback; the python suite covers these trees too since #23643).
+      - name: No first-wave ci.yml job waits for a heavy runner
+        run: python3 -m pytest repo_tests/ci_first_wave_light_runner_23723_test.py -q
+
       # #22975: the trusted-sidepiece guard reads every workflow and composite action, so it runs here
       # (for fast feedback; the python suite covers these trees too since #23643).
       - name: Every workflow job reaches the self-hosted pool only on a trusted run

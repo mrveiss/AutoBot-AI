@@ -91,7 +91,7 @@ A changed drop-in takes effect when the unit restarts; `--apply` runs `daemon-re
 
 ## Runner pools: heavy work and summary gates (#23074)
 
-A trusted run routes every job through one decision in `ci.yml` (`changes` → `route` step), and the decision has two outputs:
+A trusted run routes every job after `changes` through one decision in `ci.yml` (the `route` step of `changes`), and the decision has two outputs:
 
 | Output | Label | Jobs |
 |---|---|---|
@@ -100,11 +100,15 @@ A trusted run routes every job through one decision in `ci.yml` (`changes` → `
 
 Both outputs are `ubuntu-latest` on an untrusted run. A summary gate only queues once all its upstream jobs are done. When several landing stacks run at once, the oldest job queued for the heavy pool wins, so a finished stack's gates used to wait behind sibling stacks' shards.
 
-- **Dedicated runners:** each host has 4 small `autobot-light` runners of its own, so up to 8 gates run in parallel and each starts in seconds.
+`changes` ("Detect changed paths") runs before that decision, so it picks its own runner (#23723). On a trusted stack (the #22975 conditions) it asks for `autobot-light` while the `live` job counts at least one such runner online (`light_online`), and runs hosted otherwise. Every later job needs it, and a running stack fills the heavy runners, so on the heavy label a second stack's whole run waited for them.
+
+- **Dedicated runners:** each host has 4 small `autobot-light` runners of its own, so up to 8 gates or `changes` jobs run in parallel and each starts in seconds.
 - **Fallback:** the heavy runners also carry `autobot-light`, so a gate still runs if the light runner is offline.
-- **Same provisioning as the heavy runners:** the light runners share the host tool cache, `jq` and `python3.14`, and the gates need all three (`setup-gh`, `setup-python`).
+- **Same provisioning as the heavy runners:** the light runners share the host tool cache, `jq` and `python3.14`. The gates need all three (`setup-gh`, `setup-python`), and so does `changes`: `gh` (`setup-gh`, through `pr-context`), `jq` (without it the satellite step fails `changes`, and every gate then fails closed), and `setup-python` for its advisory guard report.
+- **Full history on a light runner:** `changes` checks out with `fetch-depth: 0`, so a light runner needs the disk and the fetch time of a full clone, inside the job's 10-minute timeout. The gates use sparse checkouts.
+- **The second wave still waits (#23723):** `short-check` and `run-precommit`, the jobs that start once `changes` ends, run on `runner`. `live` counts a busy runner as online, so while another stack holds every heavy runner, a second stack's `changes` starts on a light runner but its short-check waits for a heavy one, and nearly every later job needs short-check.
 - **The light runner must never carry `autobot-heavy`.** Shard memory budgets assume only heavy runners take shards.
-- **Guard:** `repo_tests/ci_sidepiece_every_job_22975_test.py` keeps both routes in step and finds the gate set from the workflow itself.
+- **Guards:** `repo_tests/ci_sidepiece_every_job_22975_test.py` keeps both routes in step and finds the gate set from the workflow itself. `repo_tests/ci_first_wave_light_runner_23723_test.py` fails when a job that every later job needs (`changes`) asks for `autobot-heavy`; its docstring names what it cannot see, the second wave included.
 
 ### Shard overflow (#23081)
 

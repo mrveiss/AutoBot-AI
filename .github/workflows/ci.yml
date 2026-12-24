@@ -200,8 +200,9 @@ jobs:
     # step, so it cannot read that step's verdict. It admits only a dispatch the coordinator marked `ours` on a
     # stack, and refuses every `ci/pr-*` ref (a mirrored fork head). An unknown or external run is hosted. The
     # route step below re-checks a pull request's live author, so this pre-filter is never looser than it.
-    # #22945: it also needs an online `autobot-heavy` runner (`live`; empty or 0 = hosted), else this job would
-    # queue for ever on an offline pool before any route is decided.
+    # #22945: it also needs an online `autobot-light` runner (`live`; empty or 0 = hosted), else this job would
+    # queue for ever on an offline pool before any route is decided. #23723: light, not heavy: every later job needs
+    # this one, and a running stack fills the scarce heavy runners, so a second stack would wait for all of them.
     needs: [live]
     # A failed or cancelled-around `live` leaves its outputs empty, which `runs-on` and the route step read as hosted,
     # so the run degrades to hosted instead of ending red. `!cancelled()` still stops a cancelled run.
@@ -211,8 +212,8 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.ours == 'true' &&
       startsWith(github.ref, 'refs/heads/stack/')) &&
       !startsWith(github.ref, 'refs/heads/ci/pr-') &&
-      needs.live.outputs.pool_online != '' && needs.live.outputs.pool_online != '0' &&
-      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+      needs.live.outputs.light_online != '' && needs.live.outputs.light_online != '0' &&
+      fromJSON('["self-hosted","autobot-light"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -654,6 +655,8 @@ jobs:
     name: short-check
     needs: changes
     # #22912: the self-hosted pool on a trusted run (the same gate output as the shards); it uses no secret.
+    # #23723: that is the heavy label. While another stack holds every heavy runner, a second stack's `changes` starts
+    # on a light runner, but this job, which nearly every later job needs, waits here for a heavy one.
     runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     timeout-minutes: 15
     steps:

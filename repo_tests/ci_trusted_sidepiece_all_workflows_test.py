@@ -30,6 +30,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from repo_tests._ci_shards import one_line
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
@@ -114,10 +115,6 @@ _HOSTED_JOBS = {
 }
 
 
-def _norm(text: object) -> str:
-    return re.sub(r"\s+", " ", str(text)).strip()
-
-
 def _doc(path: Path) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
@@ -139,7 +136,7 @@ WORKFLOW_REACH = declare(
 
 
 def _runs_on(job: dict) -> str:
-    return _norm(job["runs-on"]) if "runs-on" in job else ""
+    return one_line(job["runs-on"]) if "runs-on" in job else ""
 
 
 @pytest.mark.parametrize("path", _files(), ids=lambda p: p.name)
@@ -153,9 +150,9 @@ def test_every_job_routes_through_the_shared_expression_or_is_listed_hosted(path
         elif path.name in _HOSTED_ONLY:
             assert runs_on in {"ubuntu-latest", "ubuntu-24.04"}, f"{path.name}:{name} is hosted-only but says otherwise"
         elif path.name in _LIGHT_WORKFLOWS:
-            assert runs_on == _norm(_RUNS_ON_LIGHT), f"{path.name}:{name} is not the light trust expression"
+            assert runs_on == one_line(_RUNS_ON_LIGHT), f"{path.name}:{name} is not the light trust expression"
         else:
-            assert runs_on in {_norm(_RUNS_ON), _CALLED}, f"{path.name}:{name} is not the shared trust expression"
+            assert runs_on in {one_line(_RUNS_ON), _CALLED}, f"{path.name}:{name} is not the shared trust expression"
 
 
 def test_hosted_only_list_is_current_and_every_reason_is_declared() -> None:
