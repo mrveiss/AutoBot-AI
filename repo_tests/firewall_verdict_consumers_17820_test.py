@@ -305,6 +305,22 @@ _GUARDED = f"{_CALL}    if v.blocked or v.escalated:\n        return ''\n"
         ("    await llm.chat(t)\n    return apply_verdict(v, t)\n", "hands out the original"),
         ("    if v.action != FirewallAction.PASS:\n        return {'x': t}\n    return t\n", "never applies v"),
         ("    if v.action != FirewallAction.PASS:\n        return wrap(t)\n    return t\n", "never applies v"),
+        ("    if v.action is not FirewallAction.PASS:\n        return t\n    return ''\n", "never applies v"),
+        ("    if v.action is FirewallAction.PASS:\n        return t\n    return t\n", "never applies v"),
+        ("    if v.blocked:\n        t = apply_verdict(v, t)\n    return t\n", "hands out the original"),
+        ("    if flag:\n        t = apply_verdict(v, t)\n    return t\n", "hands out the original"),
+        (
+            "    if v.action == FirewallAction.PASS:\n        t = apply_verdict(v, t)\n    return t\n",
+            "hands out the original",
+        ),
+        (
+            "    if v.action != FirewallAction.PASS and flag:\n        t = apply_verdict(v, t)\n    return t\n",
+            "hands out the original",
+        ),
+        (
+            "    if flag:\n        t = apply_verdict(v, t)\n    else:\n        log(t)\n        t = ''\n    return t\n",
+            "hands out the original",
+        ),
     ],
 )
 def test_a_caller_that_can_keep_the_original_fails(body: str, reason: str) -> None:
@@ -329,10 +345,28 @@ def test_a_caller_that_can_keep_the_original_fails(body: str, reason: str) -> No
         "    return {'a': apply_verdict(v, t['a']), 'b': apply_verdict(v, t['b'])}\n",
         "    out = {}\n    for f in FIELDS:\n        out[f] = apply_verdict(v, t[f])\n    return out\n",
         "    kept_text = t if v.action == FirewallAction.PASS else None\n    return kept_text, apply_verdict(v, t)\n",
+        "    if v.action is not FirewallAction.PASS:\n        return ''\n    return t\n",
+        "    u = t if v.action is FirewallAction.PASS else None\n    return u, apply_verdict(v, t)\n",
+        "    if v.action != FirewallAction.PASS:\n        t = apply_verdict(v, t)\n    return t\n",
+        "    if v.action is not FirewallAction.PASS:\n        t = apply_verdict(v, t)\n    return t\n",
+        "    if v.action == FirewallAction.PASS:\n        log(len(t))\n    else:\n        t = apply_verdict(v, t)\n    return t\n",
+        "    if flag:\n        t = apply_verdict(v, t)\n    else:\n        t = apply_verdict(v, t)\n    return t\n",
+        "    if flag:\n        t = apply_verdict(v, t)\n    else:\n        return ''\n    return t\n",
+        "    if flag:\n        t = apply_verdict(v, t)\n        return t\n    return ''\n",
     ],
 )
 def test_a_caller_that_applies_the_verdict_passes(body: str) -> None:
     assert scan_application(_GUARDED + body, set()) == set()
+
+
+@pytest.mark.parametrize("inspected", ['t.get("content")', 't.get("content", "")', 't.decode("utf-8")'])
+def test_the_receiver_of_a_method_call_is_the_original(inspected: str) -> None:
+    source = (
+        f"async def f(t):\n    v = await get_content_firewall().inspect({inspected})\n"
+        "    if v.blocked or v.escalated:\n        return ''\n"
+        f"    log(apply_verdict(v, {inspected}))\n    return t\n"
+    )
+    assert "hands out the original" in {why for _, _, why in scan_application(source, set())}
 
 
 def test_no_caller_keeps_the_original_after_quarantine() -> None:
