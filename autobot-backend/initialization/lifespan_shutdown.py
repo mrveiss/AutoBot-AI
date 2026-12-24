@@ -129,6 +129,13 @@ async def stop_connector_and_skill_schedulers(app: FastAPI, report: "_ShutdownRe
             report.failed("Self-model producer task drain", _sm_err)
 
 
+async def drain_source_delete_cleanups(report: "_ShutdownReport") -> None:
+    """Let deleted code sources' cleanups finish while their stores are still up (#23514)."""
+    from api.codebase_analytics.source_service import drain_source_cleanups
+
+    await report.run("Source delete cleanup drain", drain_source_cleanups())
+
+
 async def stop_vector_store_workers(app: FastAPI, report: "_ShutdownReport") -> None:
     """Stop the vector write buffer (flushing it) and the collection tier reaper."""
     # Issue #8391: Stop VectorWriteBuffer (flushes pending writes).

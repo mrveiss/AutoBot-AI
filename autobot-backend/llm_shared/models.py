@@ -175,6 +175,9 @@ class LLMChatMessage:
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
+#: ``LLMRequest.metadata`` key: turn thinking off if the model the provider resolves supports it (#23532).
+THINK_OFF_IF_CAPABLE = "think_off_if_capable"
+
 #: What an OpenAI-compatible API gets when the request supplied no ``top_p`` (the old ``LLMRequest`` default).
 UNSET_TOP_P = 1.0
 
@@ -229,6 +232,7 @@ class LLMRequest:
 
 
 __all__ = [
+    "THINK_OFF_IF_CAPABLE",
     "LLMSettings",
     "ToolDefinition",
     "ToolCall",
