@@ -353,7 +353,8 @@ def test_a_parenthesised_multi_line_import_is_caught_on_the_markdown_and_unparsa
     assert not hits_in(md.replace("cfg", "config_manager as cm"), "x.md")
     assert hits_in("from config import (\n    cfg as c,\n)\nbroken(:\n", "x.py") == [(2, "cfg")]
     assert hits_in("from config import (  # note\n    # why\n    cfg\n)\n", "x.md") == [(3, "cfg")]
-    assert not hits_in("from config import (\n    config,\n)\n", "x.md")
+    assert hits_in("from config import (\n    config,\n)\n", "x.md") == [(2, "config")]  # #21570
+    assert not hits_in("from config import (\n    config_manager,\n)\n", "x.md")
 
 
 def test_a_closing_paren_inside_a_comment_does_not_end_the_import_block() -> None:

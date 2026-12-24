@@ -22,7 +22,8 @@ def test_populating_models_saves_through_the_config_manager():
     manager, saved = object(), []
     found = {"status": "success", "models": [{"name": "model-a"}, "model-b"]}
     with (
-        patch.dict(config_pkg._lazy_cache, {"config_manager": manager}),
+        # The module's own dict: it wins over the lazy lookup, and nothing is left behind afterwards.
+        patch.dict(vars(config_pkg), {"config_manager": manager}),
         patch.object(ModelManager, "get_available_models", AsyncMock(return_value=found)),
         patch.object(sync_module, "set_nested_and_save", lambda *args: saved.append(args)),
     ):
