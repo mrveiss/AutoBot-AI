@@ -181,7 +181,8 @@ class ModelConfigMixin:
     def get_llm_config(self) -> Dict[str, Any]:
         """Get LLM configuration with correct model reading"""
         # A copy: filling in defaults below must not become a change the next save writes (#23725)
-        backend_llm = deepcopy(self.get_nested("backend.llm", {}))
+        with self._get_sync_lock():  # no writer may change the section while it is being copied
+            backend_llm = deepcopy(self.get_nested("backend.llm", {}))
 
         # Ensure we have proper structure
         if not backend_llm:

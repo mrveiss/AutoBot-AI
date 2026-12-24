@@ -111,8 +111,8 @@ class AuthenticationMiddleware:
         # 4. Generate one for this process only. Never a settings change: a later, unrelated save would
         # write it to settings.json (#23725). The durable home is the secrets manager (#23699).
         logger.warning(
-            "No JWT signing secret is configured: using a generated one that is not stored and is lost on restart. "
-            "Set the backend's signing secret through the secrets manager."
+            "No usable JWT signing secret is configured: using a generated one that is not stored and is lost on "
+            "restart. Supply AUTOBOT_JWT_SECRET from the secrets manager."
         )
         return secrets.token_urlsafe(64)  # 512-bit secret
 
