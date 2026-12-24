@@ -13,6 +13,7 @@ apply removes them, so the call still works.
 
 import asyncio
 import fcntl
+import importlib.util
 import os
 import subprocess
 import threading
@@ -25,10 +26,27 @@ import services.task_workspace as task_workspace
 from api.analytics_precommit import get_file_content, get_staged_files
 from autobot_shared.isolated_git import isolated_git_env
 from autobot_shared.paths import GIT_IDENTITY_VARS
-from code_intelligence.code_evolution_miner import _run_git as miner_run_git
 from services.task_workspace import release_workspace
 from skills.promoter import _run_git_must_succeed
 from utils.branch_metrics import BranchMetricsCollector
+
+
+def _real_miner():
+    """The real ``code_evolution_miner``, loaded under its own name (#23531).
+
+    ``conftest.py`` stubs ``code_intelligence.code_evolution_miner``; a plain import binds a MagicMock whenever
+    ``code_intelligence/conftest.py`` (which real-loads it) is not collected with this file. Loading it by path
+    leaves the shared stub alone and gives these tests the code they claim to run.
+    """
+    path = Path(__file__).resolve().parents[1] / "code_intelligence" / "code_evolution_miner.py"
+    spec = importlib.util.spec_from_file_location("code_evolution_miner_real_23531", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_MINER = _real_miner()
+miner_run_git = _MINER._run_git
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -316,7 +334,8 @@ def test_the_miners_run_git_hands_git_exactly_its_git_env_rule(monkeypatch, tmp_
     ``co_change_test`` pins the rule on ``git_env()``; this pins that the call really gets it.
     """
     import autobot_shared.git_probe as git_probe
-    from code_intelligence.code_evolution_miner import git_env
+
+    git_env = _MINER.git_env
 
     seen: list[dict] = []
 
