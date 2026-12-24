@@ -1528,7 +1528,15 @@
         "analysisCompareFirst": "First file",
         "analysisCompareSecond": "Second file",
         "analysisCompareAction": "Compare",
-        "analysisCompareResult": "Similarity {similarity}%, quality change {change}"
+        "analysisCompareResult": "Similarity {similarity}%, quality change {change}",
+        "criticalCount": "{count} critical",
+        "highCount": "{count} high",
+        "issuesCount": "{count} issue | {count} issues",
+        "findingsCount": "{count} finding | {count} findings",
+        "suggestionsCount": "{count} suggestion | {count} suggestions",
+        "technicalDebtHours": "{hours}h debt",
+        "owaspCategory": "OWASP: {category}",
+        "metricTesting": "Testing"
       },
       "duplicates": {
         "title": "Duplicate Code Detection",

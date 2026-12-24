@@ -998,7 +998,15 @@
         "redisOptimizations": "Sugerencias de optimización de Redis",
         "loadingRedisOptimizations": "Cargando optimizaciones de Redis...",
         "noRedisOptimizations": "No hay sugerencias de optimización de Redis.",
-        "noScoresData": "No hay puntuaciones de inteligencia de código disponibles. Ejecute análisis para generar puntuaciones."
+        "noScoresData": "No hay puntuaciones de inteligencia de código disponibles. Ejecute análisis para generar puntuaciones.",
+        "criticalCount": "Críticos: {count}",
+        "highCount": "Altos: {count}",
+        "issuesCount": "{count} problema | {count} problemas",
+        "findingsCount": "{count} hallazgo | {count} hallazgos",
+        "suggestionsCount": "{count} sugerencia | {count} sugerencias",
+        "technicalDebtHours": "{hours} h de deuda técnica",
+        "owaspCategory": "Categoría OWASP: {category}",
+        "metricTesting": "Pruebas"
       },
       "duplicates": {
         "title": "Detección de código duplicado",
@@ -1293,6 +1301,9 @@
         "noCallersTitle": "No se encontraron llamadores",
         "noCallersBody": "Nada en el grafo indexado llama a este nodo.",
         "skippedHeading": "Mostrar {count} arista(s) sin resolver"
+      },
+      "shared": {
+        "files": "{count} archivo | {count} archivos"
       }
     },
     "patterns": {
@@ -1417,7 +1428,9 @@
       "noDataHint": "Analiza un repositorio para ver datos de evolución",
       "metrics": {
         "complexity": "Complejidad",
-        "security": "Seguridad"
+        "security": "Seguridad",
+        "maintainability": "Mantenibilidad",
+        "documentation": "Documentación"
       },
       "table": {
         "trend": "Tendencia"

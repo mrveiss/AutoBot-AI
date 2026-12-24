@@ -1000,7 +1000,15 @@
         "redisOptimizations": "Redis optimizācijas ieteikumi",
         "loadingRedisOptimizations": "Notiek Redis optimizācijas ielāde...",
         "noRedisOptimizations": "Nav Redis optimizācijas ieteikumu.",
-        "noScoresData": "Nav pieejami koda izlūkošanas rādītāji. Palaidiet analīzi, lai iegūtu punktu skaitu."
+        "noScoresData": "Nav pieejami koda izlūkošanas rādītāji. Palaidiet analīzi, lai iegūtu punktu skaitu.",
+        "criticalCount": "Kritiski: {count}",
+        "highCount": "Augsti: {count}",
+        "issuesCount": "{count} problēma | Problēmas: {count}",
+        "findingsCount": "{count} konstatējums | Konstatējumi: {count}",
+        "suggestionsCount": "{count} ieteikums | Ieteikumi: {count}",
+        "technicalDebtHours": "Tehniskais parāds: {hours} h",
+        "owaspCategory": "OWASP kategorija: {category}",
+        "metricTesting": "Testēšana"
       },
       "duplicates": {
         "title": "Dublikāta koda noteikšana",
@@ -1241,6 +1249,9 @@
         "noCallersTitle": "Izsaucēji nav atrasti",
         "noCallersBody": "Nekas indeksētajā grafā neizsauc šo mezglu.",
         "skippedHeading": "Rādīt {count} neatrisinātās šķautnes"
+      },
+      "shared": {
+        "files": "{count} fails | Faili: {count}"
       }
     },
     "views": {
@@ -1310,6 +1321,13 @@
     },
     "truncation": {
       "showingOf": "Rāda {shown} no {total}"
+    },
+    "evolution": {
+      "metrics": {
+        "complexity": "Sarežģītība",
+        "maintainability": "Uzturamība",
+        "documentation": "Dokumentācija"
+      }
     }
   },
   "knowledge": {

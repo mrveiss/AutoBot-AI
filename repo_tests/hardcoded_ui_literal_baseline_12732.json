@@ -119,28 +119,6 @@
  "autobot-frontend/src/components/analytics/panels/CodebaseCrossLanguagePanel.vue": [
   "750034f6"
  ],
- "autobot-frontend/src/components/analytics/panels/CodebaseIntelligenceScoresPanel.vue": [
-  "0dcc9bf3",
-  "216f6640",
-  "216f6640",
-  "24b0a425",
-  "29fb2b68",
-  "29fb2b68",
-  "3f2c30e2",
-  "4e76e699",
-  "4e76e699",
-  "4e76e699",
-  "8ae12753",
-  "8b0d9ee0",
-  "a07fb30c",
-  "ab154f71",
-  "ab154f71",
-  "ab154f71",
-  "ab154f71",
-  "bc280a30",
-  "d3d24eb3",
-  "fbede0e4"
- ],
  "autobot-frontend/src/components/artifact-cells/ChartCell.vue": [
   "14901835",
   "31b78f20",

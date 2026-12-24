@@ -55,13 +55,13 @@
           />
           <div class="score-details">
             <span class="detail-item critical" v-if="securityScore.critical_issues > 0">
-              <Icon name="times-circle" /> {{ securityScore.critical_issues }} critical
+              <Icon name="times-circle" /> {{ $t('analytics.codebase.intelligence.criticalCount', { count: securityScore.critical_issues }) }}
             </span>
             <span class="detail-item warning" v-if="securityScore.high_issues > 0">
-              <Icon name="exclamation-circle" /> {{ securityScore.high_issues }} high
+              <Icon name="exclamation-circle" /> {{ $t('analytics.codebase.intelligence.highCount', { count: securityScore.high_issues }) }}
             </span>
             <span class="detail-item info">
-              <Icon name="file-code" /> {{ securityScore.files_analyzed }} files
+              <Icon name="file-code" /> {{ $t('analytics.codebase.shared.files', { count: securityScore.files_analyzed }, securityScore.files_analyzed) }}
             </span>
           </div>
           <button
@@ -120,10 +120,10 @@
           />
           <div class="score-details">
             <span class="detail-item warning" v-if="performanceScore.total_issues > 0">
-              <Icon name="exclamation-triangle" /> {{ performanceScore.total_issues }} issues
+              <Icon name="exclamation-triangle" /> {{ $t('analytics.codebase.intelligence.issuesCount', { count: performanceScore.total_issues }, performanceScore.total_issues) }}
             </span>
             <span class="detail-item info">
-              <Icon name="file-code" /> {{ performanceScore.files_analyzed }} files
+              <Icon name="file-code" /> {{ $t('analytics.codebase.shared.files', { count: performanceScore.files_analyzed }, performanceScore.files_analyzed) }}
             </span>
           </div>
           <button
@@ -182,10 +182,10 @@
           />
           <div class="score-details">
             <span class="detail-item warning" v-if="redisHealth.total_issues > 0">
-              <Icon name="exclamation-triangle" /> {{ redisHealth.total_issues }} issues
+              <Icon name="exclamation-triangle" /> {{ $t('analytics.codebase.intelligence.issuesCount', { count: redisHealth.total_issues }, redisHealth.total_issues) }}
             </span>
             <span v-if="redisHealth.total_files !== undefined" class="detail-item info">
-              <Icon name="file-code" /> {{ redisHealth.total_files }} files
+              <Icon name="file-code" /> {{ $t('analytics.codebase.shared.files', { count: redisHealth.total_files }, redisHealth.total_files) }}
             </span>
           </div>
           <button
@@ -235,16 +235,16 @@
           />
           <div class="score-details">
             <span class="detail-item critical" v-if="healthScore.issues_count.critical > 0">
-              <Icon name="times-circle" /> {{ healthScore.issues_count.critical }} critical
+              <Icon name="times-circle" /> {{ $t('analytics.codebase.intelligence.criticalCount', { count: healthScore.issues_count.critical }) }}
             </span>
             <span class="detail-item warning" v-if="healthScore.issues_count.high > 0">
-              <Icon name="exclamation-circle" /> {{ healthScore.issues_count.high }} high
+              <Icon name="exclamation-circle" /> {{ $t('analytics.codebase.intelligence.highCount', { count: healthScore.issues_count.high }) }}
             </span>
             <span class="detail-item info">
-              <Icon name="file-code" /> {{ healthScore.total_files }} files
+              <Icon name="file-code" /> {{ $t('analytics.codebase.shared.files', { count: healthScore.total_files }, healthScore.total_files) }}
             </span>
             <span v-if="healthScore.technical_debt_hours !== undefined" class="detail-item info">
-              <Icon name="clock" /> {{ healthScore.technical_debt_hours }}h debt
+              <Icon name="clock" /> {{ $t('analytics.codebase.intelligence.technicalDebtHours', { hours: healthScore.technical_debt_hours }) }}
             </span>
           </div>
         </div>
@@ -274,7 +274,7 @@
           />
           <div class="quality-metrics">
             <div class="quality-metric">
-              <span class="metric-label">Complexity</span>
+              <span class="metric-label">{{ $t('analytics.evolution.metrics.complexity') }}</span>
               <div class="metric-bar">
                 <div
                   class="metric-fill"
@@ -285,7 +285,7 @@
               <span class="metric-value">{{ qualityScore.metrics.complexity }}</span>
             </div>
             <div class="quality-metric">
-              <span class="metric-label">Maintainability</span>
+              <span class="metric-label">{{ $t('analytics.evolution.metrics.maintainability') }}</span>
               <div class="metric-bar">
                 <div
                   class="metric-fill"
@@ -296,7 +296,7 @@
               <span class="metric-value">{{ qualityScore.metrics.maintainability }}</span>
             </div>
             <div class="quality-metric">
-              <span class="metric-label">Documentation</span>
+              <span class="metric-label">{{ $t('analytics.evolution.metrics.documentation') }}</span>
               <div class="metric-bar">
                 <div
                   class="metric-fill"
@@ -307,7 +307,7 @@
               <span class="metric-value">{{ qualityScore.metrics.documentation }}</span>
             </div>
             <div class="quality-metric">
-              <span class="metric-label">Testing</span>
+              <span class="metric-label">{{ $t('analytics.codebase.intelligence.metricTesting') }}</span>
               <div class="metric-bar">
                 <div
                   class="metric-fill"
@@ -318,7 +318,7 @@
               <span class="metric-value">{{ qualityScore.metrics.testing }}</span>
             </div>
             <div class="quality-metric">
-              <span class="metric-label">Security</span>
+              <span class="metric-label">{{ $t('analytics.codebase.intelligence.security') }}</span>
               <div class="metric-bar">
                 <div
                   class="metric-fill"
@@ -355,7 +355,7 @@
           <Icon name="shield-alt" />
           {{ $t('analytics.codebase.intelligence.securityFindings') }}
         </h4>
-        <span class="findings-count">{{ securityFindings?.length ?? 0 }} findings</span>
+        <span class="findings-count">{{ $t('analytics.codebase.intelligence.findingsCount', { count: securityFindings?.length ?? 0 }, securityFindings?.length ?? 0) }}</span>
       </div>
       <div v-if="securityFindingsLoading" class="findings-loading">
         <Icon name="spinner" class="animate-spin" />
@@ -388,7 +388,7 @@
             <Icon name="lightbulb" /> {{ finding.recommendation }}
           </div>
           <div v-if="finding.owasp_category" class="finding-owasp">
-            <Icon name="tag" /> OWASP: {{ finding.owasp_category }}
+            <Icon name="tag" /> {{ $t('analytics.codebase.intelligence.owaspCategory', { category: finding.owasp_category }) }}
           </div>
         </div>
       </div>
@@ -401,7 +401,7 @@
           <Icon name="tachometer-alt" />
           {{ $t('analytics.codebase.intelligence.performanceIssues') }}
         </h4>
-        <span class="findings-count">{{ performanceFindings?.length ?? 0 }} issues</span>
+        <span class="findings-count">{{ $t('analytics.codebase.intelligence.issuesCount', { count: performanceFindings?.length ?? 0 }, performanceFindings?.length ?? 0) }}</span>
       </div>
       <div v-if="performanceFindingsLoading" class="findings-loading">
         <Icon name="spinner" class="animate-spin" />
@@ -444,7 +444,7 @@
           <Icon name="database" />
           {{ $t('analytics.codebase.intelligence.redisOptimizations') }}
         </h4>
-        <span class="findings-count">{{ redisOptimizations?.length ?? 0 }} suggestions</span>
+        <span class="findings-count">{{ $t('analytics.codebase.intelligence.suggestionsCount', { count: redisOptimizations?.length ?? 0 }, redisOptimizations?.length ?? 0) }}</span>
       </div>
       <div v-if="redisOptimizationsLoading" class="findings-loading">
         <Icon name="spinner" class="animate-spin" />

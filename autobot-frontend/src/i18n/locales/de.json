@@ -985,7 +985,15 @@
         "redisOptimizations": "Vorschläge zur Redis-Optimierung",
         "loadingRedisOptimizations": "Redis-Optimierungen werden geladen...",
         "noRedisOptimizations": "Keine Redis-Optimierungsvorschläge.",
-        "noScoresData": "Es sind keine Code-Intelligence-Scores verfügbar. Führen Sie eine Analyse durch, um Ergebnisse zu generieren."
+        "noScoresData": "Es sind keine Code-Intelligence-Scores verfügbar. Führen Sie eine Analyse durch, um Ergebnisse zu generieren.",
+        "criticalCount": "{count} kritisch",
+        "highCount": "{count} hoch",
+        "issuesCount": "{count} Problem | {count} Probleme",
+        "findingsCount": "{count} Befund | {count} Befunde",
+        "suggestionsCount": "{count} Vorschlag | {count} Vorschläge",
+        "technicalDebtHours": "{hours} h technische Schulden",
+        "owaspCategory": "OWASP-Kategorie: {category}",
+        "metricTesting": "Tests"
       },
       "duplicates": {
         "title": "Erkennung doppelter Codes",
@@ -1281,6 +1289,9 @@
         "noCallersTitle": "Keine Aufrufer gefunden",
         "noCallersBody": "Nichts im indexierten Graphen ruft diesen Knoten auf.",
         "skippedHeading": "{count} nicht aufgelöste Kante(n) anzeigen"
+      },
+      "shared": {
+        "files": "{count} Datei | {count} Dateien"
       }
     },
     "patterns": {
@@ -1405,7 +1416,9 @@
       "noDataHint": "Analysiere ein Repository, um Evolutionsdaten zu sehen",
       "metrics": {
         "complexity": "Komplexität",
-        "security": "Sicherheit"
+        "security": "Sicherheit",
+        "maintainability": "Wartbarkeit",
+        "documentation": "Dokumentation"
       }
     },
     "bi": {
