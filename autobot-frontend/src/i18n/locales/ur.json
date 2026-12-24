@@ -619,7 +619,14 @@
       "interrupted": "^C (صارف نے عمل روک دیا)",
       "error": "خرابی: {error}"
     },
-    "urlCopied": "ٹرمینل URL کلپ بورڈ پر کاپی ہو گیا!"
+    "urlCopied": "ٹرمینل URL کلپ بورڈ پر کاپی ہو گیا!",
+    "connectionError": "کنکشن کی خرابی",
+    "reconnect": "دوبارہ جڑیں",
+    "connecting": "میزبان سے رابطہ ہو رہا ہے...",
+    "connected": "منسلک",
+    "disconnected": "منقطع",
+    "statusError": "خرابی: {message}",
+    "notAuthenticated": "تصدیق شدہ نہیں"
   },
   "desktop": {
     "interface": {

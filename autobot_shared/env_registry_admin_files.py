@@ -14,3 +14,13 @@ register_env_var(
         range=(1024, 16 * 1024 * 1024),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_SYSTEM_CONFIG_DIR",
+        type=str,
+        default="/etc/autobot",
+        description="Directory of the service env files; the admin file browser refuses it under every root.",
+        component="backend",
+    )
+)
