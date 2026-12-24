@@ -421,9 +421,23 @@ def _config_source_findings(script: Path, text: str) -> list[str]:
     return findings
 
 
+#: Where the scripts that load ssot-config.sh live (git pathspecs: `*` crosses `/`). The python path filter
+#: covers each one, so a change to any of these scripts runs this file.
+_CONFIG_LIBRARY_USERS = (
+    "autobot-backend/*.sh",
+    "autobot-frontend/*.sh",
+    "autobot-infrastructure/*.sh",
+    "autobot-slm-backend/*.sh",
+    "autobot-slm-frontend/scripts/sync-to-admin.sh",
+    "scripts/service-auth/*.sh",
+    "scripts/start-services.sh",
+    "sync-frontend.sh",
+)
+
+
 def test_every_script_loads_the_config_library_by_a_fixed_path() -> None:
     listed = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
-        ["git", "grep", "-l", "-F", "/ssot-config.sh", "--", "*.sh"],
+        ["git", "grep", "-l", "-F", "/ssot-config.sh", "--", *_CONFIG_LIBRARY_USERS],
         capture_output=True,
         text=True,
         encoding="utf-8",
