@@ -17,6 +17,7 @@ from media.audio import diarization_service
 
 REPO = "pyannote/speaker-diarization-community-1"
 TOKEN = "vault-token"  # nosec B105 - a made-up value
+_LOG_LEVELS = ("debug", "info", "warning", "error", "exception", "critical")
 
 
 class _HubRefusal(Exception):
@@ -30,7 +31,9 @@ def hub(monkeypatch):
     """The vault, the Hub and the library, each replaced; ``steps`` records the order they are used in."""
     from services import provider_key_vault
 
-    fake = SimpleNamespace(steps=[], token=TOKEN, refusal=None, integrity=None, pipeline=object(), telemetry=[])
+    fake = SimpleNamespace(
+        steps=[], token=TOKEN, refusal=None, integrity=None, pipeline=object(), telemetry=[], logged=[]
+    )
 
     def token(_name, _config):
         if isinstance(fake.token, Exception):
@@ -63,14 +66,21 @@ def hub(monkeypatch):
     monkeypatch.setitem(sys.modules, "huggingface_hub", hub_module)
     monkeypatch.setattr(provider_key_vault, "resolve_provider_key", token)
     monkeypatch.setattr(loader, "verify_cached_model", verify)
+    recorder = SimpleNamespace(
+        **{level: lambda *args, **kwargs: fake.logged.append((args, kwargs)) for level in _LOG_LEVELS}
+    )
+    monkeypatch.setattr(loader, "logger", recorder)
     return fake
 
 
-def _refused(reason: str) -> loader.SeparationError:
+def _refused(hub, reason: str) -> loader.SeparationError:
     with pytest.raises(loader.SeparationError) as refused:
         loader.load_pipeline(REPO)
     assert refused.value.reason == reason
     assert TOKEN not in str(refused.value)
+    for args, kwargs in hub.logged:
+        assert TOKEN not in " ".join(map(str, args))
+        assert not kwargs.get("exc_info")  # a traceback would carry the Hub's own text
     return refused.value
 
 
@@ -86,7 +96,7 @@ def test_the_pinned_files_are_fetched_and_verified_before_the_model_is_loaded(hu
 
 def test_without_a_token_nothing_is_fetched(hub):
     hub.token = ""
-    _refused(loader.REASON_TOKEN_MISSING)
+    _refused(hub, loader.REASON_TOKEN_MISSING)
     assert hub.steps == []
 
 
@@ -94,7 +104,7 @@ def test_a_token_that_cannot_be_read_is_not_reported_as_missing(hub):
     from services.provider_key_vault import VaultKeyUnavailableError
 
     hub.token = VaultKeyUnavailableError("locked")
-    _refused(loader.REASON_TOKEN_UNREADABLE)
+    _refused(hub, loader.REASON_TOKEN_UNREADABLE)
     assert hub.steps == []
 
 
@@ -104,26 +114,27 @@ def test_a_token_that_cannot_be_read_is_not_reported_as_missing(hub):
 )
 def test_the_hubs_refusal_is_named(hub, status, reason):
     hub.refusal = _HubRefusal(status)
-    _refused(reason)
+    _refused(hub, reason)
     assert hub.steps == []
+    assert hub.logged  # the refusal is logged, without the token
 
 
 def test_files_that_fail_their_digest_are_never_loaded(hub):
     hub.integrity = loader.ModelIntegrityError("digest")
-    _refused(loader.REASON_INTEGRITY)
+    _refused(hub, loader.REASON_INTEGRITY)
     assert not [step for step in hub.steps if step[0] == "load"]
 
 
 def test_a_local_directory_with_the_models_name_is_refused(hub, monkeypatch, tmp_path):
     (tmp_path / REPO).mkdir(parents=True)
     monkeypatch.chdir(tmp_path)
-    _refused(loader.REASON_INTEGRITY)
+    _refused(hub, loader.REASON_INTEGRITY)
     assert hub.steps == []
 
 
 def test_a_library_that_returns_nothing_is_an_error(hub):
     hub.pipeline = None
-    _refused(loader.REASON_ERROR)
+    _refused(hub, loader.REASON_ERROR)
 
 
 def _turns(*turns):

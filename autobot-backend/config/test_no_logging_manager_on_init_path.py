@@ -37,6 +37,8 @@ INIT_PATH_MODULES: list[Path] = [
     CONFIG_ROOT / "model_drift.py",
     CONFIG_ROOT / "defaults.py",
     CONFIG_ROOT / "registry.py",
+    CONFIG_ROOT / "registry_redis.py",
+    CONFIG_ROOT / "background_refresher.py",
     BACKEND_ROOT / "constants" / "path_constants.py",
     BACKEND_ROOT / "constants" / "threshold_constants.py",
     BACKEND_ROOT / "constants" / "network_constants.py",

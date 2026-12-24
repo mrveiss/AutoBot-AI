@@ -77,6 +77,7 @@ def _wav(rate: int, claimed_bytes: int | None = None) -> bytes:
     [
         (bytes(20000), "audio/webm", 111.0),  # 10 s at the lowest bit rate
         (_wav(16000, 0xFFFFFFFE), "audio/wav", 102.0),  # 1 s, whatever the header claims
+        (_wav(16000, 0), "audio/wav", 117.0),  # a header that states no data: the file size counts
         (_wav(1), "audio/wav", 5000.0),  # a false sample rate meets the maximum
     ],
 )
