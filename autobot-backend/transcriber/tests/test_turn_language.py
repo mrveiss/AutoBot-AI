@@ -1,0 +1,143 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Language per speaker turn (#23663). Invented speech, generated tones; no model runs."""
+
+import math
+import struct
+import wave
+from unittest.mock import AsyncMock, create_autospec
+
+import pytest
+
+from media.audio.diarization_service import SpeakerSegment
+from media.audio.pipeline import LanguageGuess, transcribe_path
+from transcriber.draft import SeparationResult
+from transcriber.per_turn import draft_per_turn
+from transcriber.turn_language import TurnLanguageRoute
+from voice_processing.providers import (
+    AUTO_LANGUAGE,
+    SpeechProvider,
+    SpeechProviderRegistry,
+    TranscriptSegment,
+)
+
+
+def _audio(path, parts, rate=16_000):
+    """A WAV of ``(seconds, amplitude)`` parts."""
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        for seconds, amplitude in parts:
+            count = int(rate * seconds)
+            out.writeframes(b"".join(struct.pack("<h", int(amplitude * math.sin(i / 6))) for i in range(count)))
+    return str(path)
+
+
+class _Ear:
+    """Ranks by call order: one entry per long turn."""
+
+    def __init__(self, *rankings, scores=None):
+        self._rankings = list(rankings)
+        self._scores = scores or {}
+
+    def rank(self, path):
+        return [LanguageGuess(code, confidence) for code, confidence in self._rankings.pop(0)]
+
+    def score(self, path, code):
+        return self._scores.get(code)
+
+
+def _provider(name, *, external=False, text=None):
+    provider = create_autospec(SpeechProvider, instance=True, spec_set=True)
+    type(provider).provider_name = name
+    provider.is_available.return_value = True
+    provider.is_external = external
+
+    async def said(path, language=None):
+        return [TranscriptSegment(text or f"words in {language}", 0.0, 0.0, 0.9)]
+
+    provider.transcribe = AsyncMock(side_effect=said)
+    return provider
+
+
+def _registry(*codes, external=None):
+    registry = SpeechProviderRegistry()
+    local = _provider("local")
+    registry.register(AUTO_LANGUAGE, local)
+    for code in codes:
+        if external is not None:
+            registry.register(code, external, priority=10)
+            registry.declare_opt_in(external, lambda: True)
+        registry.register(code, local, priority=1)
+    return registry, local
+
+
+async def _draft(registry, wav, turns, ear, language=None):
+    separation = SeparationResult("ran", turns=[SpeakerSegment(*t) for t in turns])
+    route = TurnLanguageRoute(wav, language or AUTO_LANGUAGE, language, ear)
+    return await draft_per_turn(registry, wav, separation, route)
+
+
+@pytest.mark.asyncio
+async def test_two_languages_each_in_their_own_and_speakers_keep_their_own(tmp_path):
+    registry, _ = _registry("lv", "ru")
+    wav = _audio(tmp_path / "a.wav", [(6, 9000)])
+    ear = _Ear([("lv", 0.9)], [("ru", 0.9)])
+    draft = await _draft(registry, wav, [("A", 0, 3), ("B", 3, 6)], ear)
+    assert [s.text for s in draft.segments] == ["words in lv", "words in ru"]
+    assert draft.speaker_languages == {"A": "lv", "B": "ru"}
+
+
+@pytest.mark.asyncio
+async def test_a_short_turn_takes_its_speakers_language_and_is_never_heard(tmp_path):
+    registry, _ = _registry("lv", "ko")
+    wav = _audio(tmp_path / "a.wav", [(5, 9000)])
+    ear = _Ear([("lv", 0.9)])  # a second ranking would raise: the short turn is not asked
+    draft = await _draft(registry, wav, [("A", 0, 3), ("B", 3, 3.5), ("A", 4, 5)], ear, language="en")
+    assert [s.text for s in draft.segments] == ["words in lv", "words in en", "words in lv"]
+
+
+@pytest.mark.asyncio
+async def test_a_turn_of_undecided_language_stays_on_this_host(tmp_path):
+    external = _provider("cloud", external=True)
+    registry, local = _registry("lv", "de", external=external)
+    wav = _audio(tmp_path / "a.wav", [(4, 9000)])
+    ear = _Ear([("de", 0.3), ("lv", 0.2)], scores={"de": -1.4, "lv": -0.2})
+    draft = await _draft(registry, wav, [("A", 0, 3), ("B", 3, 4)], ear)
+    external.transcribe.assert_not_called()
+    assert [s.text for s in draft.segments] == ["words in lv", f"words in {AUTO_LANGUAGE}"]
+    assert local.transcribe.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_the_languages_tried_are_configuration(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_TURN_LANGUAGES", "lv,ru")
+    registry, _ = _registry("lv", "ru", "de")
+    wav = _audio(tmp_path / "a.wav", [(3, 9000)])
+    draft = await _draft(registry, wav, [("A", 0, 3)], _Ear([("de", 0.8), ("ru", 0.7)]))
+    assert [s.text for s in draft.segments] == ["words in ru"]
+
+
+@pytest.mark.asyncio
+async def test_noise_is_dropped_and_counted_and_short_answers_are_kept(tmp_path, caplog):
+    registry = SpeechProviderRegistry()
+    registry.register("en", _provider("local", text="yes"))
+    wav = _audio(tmp_path / "a.wav", [(1, 0), (1, 9000)])
+    draft = await _draft(registry, wav, [("A", 0, 1), ("B", 1, 2)], _Ear(), language="en")
+    assert [s.text for s in draft.segments] == ["yes"]
+    assert draft.noise_turns == 1
+    assert "dropped as noise" in caplog.text
+
+
+def test_no_decoder_prompt_is_passed_so_none_can_come_back_as_speech(tmp_path):
+    calls = []
+
+    def pipe(inputs, *, return_timestamps, generate_kwargs):
+        calls.append(generate_kwargs)
+        return {"text": "ok"}
+
+    transcribe_path(pipe, _audio(tmp_path / "a.wav", [(1, 9000)]), language="lv")
+    assert calls == [{"language": "lv"}]

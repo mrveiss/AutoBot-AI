@@ -9,6 +9,7 @@ import array
 import asyncio
 import json
 import mimetypes
+import re
 import time
 import uuid
 import wave
@@ -21,6 +22,7 @@ from fastapi import (
     APIRouter,
     Depends,
     File,
+    Form,
     HTTPException,
     Query,
     Request,
@@ -29,6 +31,7 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 
+from autobot_shared.env_registry import env
 from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_path
@@ -36,8 +39,10 @@ from autobot_shared.ssot_constants import SecurityConstants
 from security.upload_filename_policy import require_safe_upload
 from transcriber.database import Database
 from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_transcriber_db_from_request
-from transcriber.models import RecordingOut, RecordingStatus
+from transcriber.models import MAX_EXPECTED_SPEAKERS, RecordingOut, RecordingStatus
+from transcriber.routes.runs import enqueue_transcription
 from transcriber.upload_security import MAX_FILE_SIZE
+from transcriber.video_probe import with_video_probed
 
 logger = get_logger(__name__)
 
@@ -71,6 +76,7 @@ async def upload_recording(
     project_id: int,
     request: Request,
     file: UploadFile = File(...),
+    expected_speakers: int | None = Form(None, ge=1, le=MAX_EXPECTED_SPEAKERS),
     db: Database = Depends(get_transcriber_db_from_request),
 ):
     project = await db.get_project(project_id)
@@ -111,6 +117,8 @@ async def upload_recording(
     except Exception:
         dest.unlink(missing_ok=True)
         raise
+    if expected_speakers:
+        await db.update_recording_fields(rid, expected_speakers=expected_speakers)
     logger.info(
         "Recording uploaded: recording_id=%s project_id=%s filename=%s",
         rid,
@@ -118,19 +126,8 @@ async def upload_recording(
         file.filename,
     )
 
-    # GH#10128 F5: enqueue transcription pipeline via Celery.
-    # Guard against broker unavailability — a broken broker must not 500 the upload.
-    try:
-        from tasks.transcriber_tasks import transcribe_recording
-
-        transcribe_recording.delay(rid)
-        logger.info("Transcription task enqueued for recording_id=%s", rid)
-    except Exception as _enqueue_err:
-        logger.warning(
-            "Failed to enqueue transcription task for recording_id=%s (broker unavailable?): %s",
-            rid,
-            _enqueue_err,
-        )
+    # GH#10128 F5: a broken broker must not 500 the upload; the recording shows it instead (#23666).
+    await enqueue_transcription(db, rid)
 
     rec = await db.get_recording(rid)
     return RecordingOut(**rec)
@@ -156,7 +153,7 @@ async def get_recording(recording_id: int, request: Request, db: Database = Depe
     rec = await db.get_recording(recording_id)
     if not rec or not caller_can_access(rec, request):
         raise HTTPException(404, "Recording not found")
-    return RecordingOut(**rec)
+    return RecordingOut(**await with_video_probed(db, rec))
 
 
 def _progress_event(status: str) -> dict:
@@ -328,6 +325,11 @@ async def audio_chunks(recording_id: int, request: Request, db: Database = Depen
     if not rec or not caller_can_access(rec, request):
         raise HTTPException(404, "Recording not found")
 
+    return stream_recording(rec, request)
+
+
+def stream_recording(rec: dict, request: Request) -> Response:
+    """The recording's file, whole or the asked range, after the same path checks for every caller."""
     audio_path = _resolve_audio_path(rec["filepath"], _upload_dir(request))
     file_size = audio_path.stat().st_size
     content_type, _ = mimetypes.guess_type(str(audio_path))
@@ -335,33 +337,44 @@ async def audio_chunks(recording_id: int, request: Request, db: Database = Depen
 
     range_header = request.headers.get("Range")
     if not range_header:
-        return StreamingResponse(
-            _file_iterator(audio_path),
-            media_type=content_type,
-            headers={"Accept-Ranges": "bytes", "Content-Length": str(file_size)},
-        )
-
+        return _whole_file(audio_path, file_size, content_type)
     return _handle_range_request(audio_path, range_header, file_size, content_type)
 
 
-def _handle_range_request(audio_path: Path, range_header: str, file_size: int, content_type: str) -> Response:
-    """Parse Range header and return 206 Partial Content or 416 on error."""
-    try:
-        unit, rng = range_header.split("=", 1)
-        if unit.strip() != "bytes":
-            raise ValueError("non-bytes range")
-        start_str, end_str = rng.split("-", 1)
-        start = int(start_str) if start_str.strip() else 0
-        end = int(end_str) if end_str.strip() else file_size - 1
-    except (ValueError, AttributeError):
-        raise HTTPException(416, "Invalid Range header")
+def _parse_range(range_header: str, file_size: int) -> tuple[int, int] | None:
+    """``(start, end)`` of one byte range with the end clamped to the file; ``None`` for a header to ignore.
 
-    if start < 0 or end >= file_size or start > end:
-        raise HTTPException(
-            416,
-            "Range Not Satisfiable",
-            headers={"Content-Range": f"bytes */{file_size}"},
-        )
+    ``bytes=-N`` is the last N bytes. A start past the end of the file, or an empty suffix, raises 416.
+    """
+    match = re.fullmatch(r"\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*", range_header)
+    if not match or match.groups() == ("", ""):
+        return None
+    first, last = match.groups()
+    if first and last and int(last) < int(first):
+        return None
+    start = int(first) if first else max(0, file_size - int(last))
+    end = min(int(last), file_size - 1) if first and last else file_size - 1
+    if start >= file_size or (not first and int(last) == 0):
+        raise HTTPException(416, "Range Not Satisfiable", headers={"Content-Range": f"bytes */{file_size}"})
+    return start, end
+
+
+def _whole_file(audio_path: Path, file_size: int, content_type: str) -> StreamingResponse:
+    return StreamingResponse(
+        _file_iterator(audio_path),
+        media_type=content_type,
+        headers={"Accept-Ranges": "bytes", "Content-Length": str(file_size)},
+    )
+
+
+def _handle_range_request(audio_path: Path, range_header: str, file_size: int, content_type: str) -> Response:
+    """206 Partial Content for one byte range (RFC 7233); a malformed header is ignored."""
+    parsed = _parse_range(range_header, file_size)
+    if parsed is None:
+        return _whole_file(audio_path, file_size, content_type)
+    start, end = parsed
+    # An open-ended request on a video must not read the whole file into memory (#23668).
+    end = min(end, start + env("AUTOBOT_TRANSCRIBER_MEDIA_RANGE_MAX_BYTES") - 1)
 
     length = end - start + 1
     with audio_path.open("rb") as fh:

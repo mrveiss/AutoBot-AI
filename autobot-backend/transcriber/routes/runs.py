@@ -1,0 +1,97 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Run a recording again, and return to an earlier transcript (#23666)."""
+
+import time
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+
+from autobot_shared.env_registry import env
+from autobot_shared.logging_manager import get_logger
+from transcriber.database import Database
+from transcriber.deps import authenticate, caller_can_access, get_transcriber_db_from_request
+from transcriber.models import RecordingOut, RecordingStatus, RerunRequest, TranscriptVersionOut
+
+logger = get_logger(__name__)
+router = APIRouter(tags=["transcriber-runs"], dependencies=[Depends(authenticate)])
+
+
+QUEUE_FAILURE_STAGE = "QueueUnavailable"
+
+
+async def enqueue_transcription(db: Database, recording_id: int) -> bool:
+    """True when the task was queued; False leaves the recording in error, ready to run again."""
+    try:
+        from tasks.transcriber_tasks import transcribe_recording
+
+        transcribe_recording.delay(recording_id)
+    except Exception as exc:
+        logger.warning("Could not queue recording_id=%s: %s", recording_id, type(exc).__name__)
+        await db.update_recording_status(
+            recording_id,
+            RecordingStatus.ERROR.value,
+            failure_stage=QUEUE_FAILURE_STAGE,
+            failure_reason="The task queue is unavailable; run the recording again once it is back.",
+        )
+        return False
+    logger.info("Transcription task enqueued for recording_id=%s", recording_id)
+    await db.update_recording_fields(recording_id, run_requested_at=time.time())
+    return True
+
+
+async def _owned_recording(recording_id: int, request: Request, db: Database) -> dict:
+    recording = await db.get_recording(recording_id)
+    if not recording or not caller_can_access(recording, request):
+        raise HTTPException(404, "Recording not found")
+    return recording
+
+
+def _busy() -> HTTPException:
+    return HTTPException(409, {"code": "already_running", "message": "This recording is already being processed."})
+
+
+@router.post("/recordings/{recording_id}/rerun", response_model=RecordingOut, status_code=202)
+async def rerun_recording(
+    recording_id: int,
+    body: RerunRequest,
+    request: Request,
+    db: Database = Depends(get_transcriber_db_from_request),
+):
+    await _owned_recording(recording_id, request, db)
+    corrections = await db.corrections(recording_id)
+    if any(corrections.values()) and not body.confirm:
+        raise HTTPException(409, {"code": "confirm_corrections", **corrections})
+    await db.keep_current_version(recording_id)
+    queued = await db.queue_run(
+        recording_id,
+        now=time.time(),
+        stale_after=env("AUTOBOT_TRANSCRIBER_STALE_AFTER_SECONDS"),
+        stuck_after=env("AUTOBOT_TRANSCRIBER_PENDING_STUCK_SECONDS"),
+        expected_speakers=body.expected_speakers,
+        language=body.language,
+    )
+    if not queued:
+        raise _busy()
+    await enqueue_transcription(db, recording_id)
+    return RecordingOut(**await db.get_recording(recording_id))
+
+
+@router.get("/recordings/{recording_id}/versions", response_model=list[TranscriptVersionOut])
+async def list_versions(recording_id: int, request: Request, db: Database = Depends(get_transcriber_db_from_request)):
+    await _owned_recording(recording_id, request, db)
+    return [TranscriptVersionOut(**v) for v in await db.list_versions(recording_id)]
+
+
+@router.post("/recordings/{recording_id}/versions/{version}/restore", response_model=RecordingOut)
+async def restore_version(
+    recording_id: int, version: int, request: Request, db: Database = Depends(get_transcriber_db_from_request)
+):
+    await _owned_recording(recording_id, request, db)
+    await db.keep_current_version(recording_id)
+    if not await db.restore_version(recording_id, version):
+        if not any(v["version"] == version for v in await db.list_versions(recording_id)):
+            raise HTTPException(404, "Version not found")
+        raise _busy()
+    return RecordingOut(**await db.get_recording(recording_id))

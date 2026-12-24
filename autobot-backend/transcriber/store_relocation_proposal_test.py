@@ -87,6 +87,17 @@ async def test_the_dedup_query_matches_the_pair_and_both_statuses(monkeypatch):
     assert "rejected" in sql and "pending" in sql and "/old" in sql and "/new" in sql
 
 
+@pytest.mark.asyncio
+async def test_a_refused_copy_does_not_silence_the_notice_about_data_in_two_places(monkeypatch):
+    session = FakeAsyncSession(results=[FakeResult([])])
+    created = _wire(monkeypatch, session)
+    monkeypatch.setattr(proposal, "pending_relocation", lambda: None)
+    monkeypatch.setattr(proposal, "split_stores", lambda: (pathlib.Path("/old"), pathlib.Path("/new")))
+    await proposal.propose_store_relocation()
+    sql = str(session.statements[0].compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert "'split'" in sql and created[0]["context"]["kind"] == "split"
+
+
 class _Scope:
     def __init__(self, session):
         self._session = session

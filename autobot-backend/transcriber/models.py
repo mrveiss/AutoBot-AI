@@ -7,9 +7,12 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints, field_validator
+
+#: A name to show: a blank one is refused, since it would leave a speaker without any.
+ShownName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
 
 class RecordingStatus(str, Enum):
@@ -60,6 +63,36 @@ class RecordingOut(BaseModel):
     uploaded_at: datetime
     failure_stage: str | None
     failure_reason: str | None
+    separation_status: Literal["ran", "unavailable", "failed", "provider"] | None = None
+    separation_reason: str | None = None
+    expected_speakers: int | None = None
+    failed_turns: int = 0
+    noise_turns: int = 0
+    speech_model: str | None = None
+    speech_model_revision: str | None = None
+    speech_model_note: str | None = None
+    has_transcript: bool = False
+    has_video: bool = False
+
+    @field_validator("has_video", mode="before")
+    @classmethod
+    def _not_probed_yet(cls, value: object) -> object:
+        return False if value is None else value
+
+
+class RerunRequest(BaseModel):
+    """Options for running a recording again (#23666)."""
+
+    expected_speakers: int | None = Field(default=None, ge=1, le=50)
+    language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}$")
+    confirm: bool = False  # required when the current transcript holds corrections or notes
+
+
+class TranscriptVersionOut(BaseModel):
+    version: int
+    created_at: datetime
+    engine_used: str | None
+    is_current: bool
 
 
 class SpeakerOut(BaseModel):
@@ -68,15 +101,63 @@ class SpeakerOut(BaseModel):
     label: str
     display_name: str
     language: str | None
+    project_speaker_id: int | None = None
 
 
 class SpeakerUpdate(BaseModel):
-    display_name: str = Field(min_length=1, max_length=100)
+    display_name: ShownName
 
 
 class SpeakerMerge(BaseModel):
     source_speaker_id: int = Field(gt=0, description="Speaker ID to merge from (will be deleted)")
     target_speaker_id: int = Field(gt=0, description="Speaker ID to merge into (will remain)")
+
+
+#: The most speakers a user may ask separation to find.
+MAX_EXPECTED_SPEAKERS = 50
+
+
+class WordOut(BaseModel):
+    word: str
+    start: float
+    end: float
+
+
+class ProjectSpeakerOut(BaseModel):
+    id: int
+    project_id: int
+    name: str
+    is_placeholder: bool
+
+
+class ProjectSpeakersAdd(BaseModel):
+    names: list[Annotated[str, Field(max_length=100)]] = Field(min_length=1, max_length=500)
+
+
+class ProjectSpeakerRename(BaseModel):
+    name: ShownName
+
+
+class SpeakerLink(BaseModel):
+    project_speaker_id: int | None = Field(default=None, gt=0)
+    from_suggestion: bool = False  # refused if the user has already named this speaker (#23672)
+
+
+class SuggestionTurn(BaseModel):
+    segment_id: int
+    start_time: float
+    text: str
+    next_segment_id: int
+    next_start_time: float
+
+
+class SpeakerSuggestion(BaseModel):
+    speaker_id: int
+    project_speaker_id: int
+    name: str
+    confidence: float
+    shared_with: list[int]  # other speakers offered the same person
+    turns: list[SuggestionTurn]
 
 
 class SegmentOut(BaseModel):
@@ -89,10 +170,23 @@ class SegmentOut(BaseModel):
     original_text: str
     is_edited: bool
     is_overlap: bool
+    words: list[WordOut] | None = None
 
 
 class SegmentUpdate(BaseModel):
     text: str = Field(min_length=0, max_length=5000)
+
+
+class SegmentSpeaker(BaseModel):
+    speaker_id: int = Field(gt=0)
+
+
+class SegmentSplit(BaseModel):
+    position: int = Field(gt=0, description="Character position in the segment's text to split before")
+
+
+class SegmentJoin(BaseModel):
+    segment_ids: list[int] = Field(min_length=2, max_length=2)
 
 
 class NoteCreate(BaseModel):
@@ -122,11 +216,16 @@ class TranscriberExportRequest(BaseModel):
     include_timestamps: bool = True
     include_notes: bool = True
     include_speaker_names: bool = True
+    #: A stored analysis to put into a DOCX or PDF, with the transcript or on its own (#23676).
+    summary: Literal["summarize", "key_facts", "protocol"] | None = None
+    include_transcript: bool = True
 
 
 class AiAskRequest(BaseModel):
     action: Literal["summarize", "key_facts", "protocol", "custom"]
     custom_question: str | None = None
+    #: Answer language; the meeting's main language when not given.
+    language: str | None = Field(default=None, pattern=r"^[a-z]{2,3}$")
 
 
 class KbPushRequest(BaseModel):

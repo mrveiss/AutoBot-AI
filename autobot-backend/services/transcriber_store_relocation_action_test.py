@@ -356,3 +356,11 @@ def test_a_refused_overlap_creates_no_directory_and_no_lock_file(tmp_path):
     with pytest.raises(StoreRelocationRefused, match="overlap"):
         stage_store(old, new)
     assert sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*")) == before
+
+
+def test_a_staged_file_changed_after_staging_is_not_put_in_place(stores):
+    stage_store(stores.old, stores.new)
+    (_staging(stores) / "uploads" / "a.wav").write_bytes(b"other")  # same file count, same rows
+    with pytest.raises(StoreRelocationRefused, match="hashes"):
+        apply_staged_store(stores.new)
+    assert not stores.new.exists() and _read(stores.old / "uploads" / "a.wav") == b"audio"

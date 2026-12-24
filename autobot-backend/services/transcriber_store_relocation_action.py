@@ -87,7 +87,7 @@ def _plan_for(approval: "Approval") -> tuple[Path, Path]:
     return plan
 
 
-async def _record(approval: "Approval", session: "AsyncSession", *, ok: bool, body: str) -> None:
+async def record_on_approval(approval: "Approval", session: "AsyncSession", *, ok: bool, body: str) -> None:
     """The comment on the approval and the audit entry, written for every run (a failed comment keeps the audit)."""
     try:
         session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
@@ -110,14 +110,16 @@ async def execute_transcriber_store_relocate(approval: "Approval", session: "Asy
         outcome = await asyncio.to_thread(stage_store, old, new)
     except Exception as exc:  # any failure is recorded, then re-raised for the dispatcher
         reason = exc if isinstance(exc, (StoreRelocationRefused, OSError, sqlite3.Error)) else type(exc).__name__
-        await _record(approval, session, ok=False, body=f"Transcriber store relocation did NOT run: {reason}")
+        await record_on_approval(
+            approval, session, ok=False, body=f"Transcriber store relocation did NOT run: {reason}"
+        )
         raise  # #17141: the dispatcher records the failure durably too
     body = (
         f"Staged {outcome.files_copied} files of the transcriber store and rewrote {outcome.recordings_rewritten} "
         "recording paths; the copy is verified. It takes effect at the next backend start, and only while the new "
         "location is still unused. The old store is untouched."
     )
-    await _record(approval, session, ok=True, body=body)
+    await record_on_approval(approval, session, ok=True, body=body)
 
 
 def register_transcriber_store_relocation() -> None:
@@ -132,5 +134,6 @@ __all__ = [
     "PROPOSED_BY",
     "execute_transcriber_store_relocate",
     "pending_relocation",
+    "record_on_approval",
     "register_transcriber_store_relocation",
 ]

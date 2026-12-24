@@ -173,3 +173,51 @@ def test_the_claim_waits_a_bounded_time_and_never_sleeps_past_the_deadline(tmp_p
         os.close(swapper)
         if store_startup._held_fd is not None:
             os.close(store_startup._held_fd)
+
+
+@pytest.mark.asyncio
+async def test_the_copy_taken_again_at_startup_is_recorded_on_its_approval(monkeypatch):
+    recorded = []
+
+    def _swap():
+        store_startup._recopies.append((True, "copied again"))
+        return True
+
+    async def _record(*, ok, body):
+        recorded.append((ok, body))
+
+    async def _open(_app):
+        return None
+
+    monkeypatch.setattr(store_startup, "_recopies", [])
+    monkeypatch.setattr(store_startup, "_apply_staged_relocation", _swap)
+    monkeypatch.setattr(store_startup, "_open_store", _open)
+    monkeypatch.setattr("transcriber.store_relocation_proposal.record_recopy", _record)
+    monkeypatch.setattr("transcriber.store_relocation_proposal.propose_store_relocation", _noop)
+    await store_startup.init_transcriber_store(types.SimpleNamespace())
+    assert recorded == [(True, "copied again")]
+
+
+@pytest.mark.asyncio
+async def test_a_copy_is_recorded_even_when_the_store_is_then_not_opened_and_kept_until_it_is(monkeypatch):
+    recorded, fail = [], [True]
+
+    def _swap():
+        store_startup._recopies.append((True, "copied again"))
+        raise TimeoutError("busy")
+
+    async def _record(*, ok, body):
+        if fail:
+            fail.pop()
+            raise OSError("database down")
+        recorded.append((ok, body))
+
+    monkeypatch.setattr(store_startup, "_recopies", [])
+    monkeypatch.setattr(store_startup, "_apply_staged_relocation", _swap)
+    monkeypatch.setattr("transcriber.store_relocation_proposal.record_recopy", _record)
+
+    await store_startup.init_transcriber_store(types.SimpleNamespace())
+    assert store_startup._recopies == [(True, "copied again")] and not recorded  # not lost by a failed write
+
+    await store_startup._record_recopies()
+    assert recorded == [(True, "copied again")] and not store_startup._recopies

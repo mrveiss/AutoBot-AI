@@ -12,13 +12,31 @@ import asyncio
 import tempfile
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import List, Optional
 
+from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio.diarization_service import SpeakerSegment, get_diarization_service, is_diarization_available
 from media.audio.ffmpeg_service import get_ffmpeg_service
+from media.audio.recorded_model import tracking_models
 from transcriber.database import Database, get_transcriber_db
+from transcriber.draft import (
+    SEPARATION_BY_PROVIDER,
+    SEPARATION_RAN,
+    SINGLE_SPEAKER_LABEL,
+    Draft,
+    SeparationResult,
+    draft_from_provider,
+    draft_from_whole_file,
+    library_missing,
+    provider_diarizes,
+    run_separation,
+    store_draft,
+)
 from transcriber.models import RecordingStatus
+from transcriber.per_turn import RecordingRoute, draft_per_turn
+from transcriber.turn_language import TurnLanguageRoute
+from transcriber.turns import speaker_of
 from voice_processing.language_detection import detect_audio_language
 from voice_processing.providers import (
     AUTO_LANGUAGE,
@@ -28,8 +46,6 @@ from voice_processing.providers import (
 )
 
 logger = get_logger(__name__)
-
-_SINGLE_SPEAKER_LABEL = "SPEAKER_00"
 
 
 class TranscriberOrchestrator:
@@ -52,8 +68,7 @@ class TranscriberOrchestrator:
         detected = await detect_audio_language(audio_path=wav_path, filename_hint=filename)
         if detected is None:
             raise FileNotFoundError(f"Recording {recording_id}: extracted audio is missing: {wav_path}")
-        providers = await asyncio.to_thread(self.provider_registry.get_all_providers, detected.code)  # disk read
-        routing = detected.code if providers else AUTO_LANGUAGE
+        routing = detected.code if await self._providers_for(detected.code) else AUTO_LANGUAGE
         recorded = None if detected.uncertain else detected.code
         logger.info(
             "Recording %d: language=%s routed=%s source=%s confidence=%s",
@@ -66,89 +81,111 @@ class TranscriberOrchestrator:
         return routing, recorded
 
     async def process_recording(self, recording_id: int) -> dict:
-        """Process a recording through the full pipeline.
+        """Run a pending recording through the pipeline and publish the result as a new version.
 
-        Pipeline stages:
-        1. Validate + guard status
-        2. Extract and normalize audio (FFmpeg)
-        3. Detect language
-        4. Speaker diarization (Pyannote, or single-speaker fallback)
-        5. Transcribe audio
-        6. Merge transcription segments with speakers by time-overlap
-        7. Persist speakers + segments to database
+        Extract audio, decide the language, separate speakers, transcribe, then store. Nothing the user
+        can see changes until the whole run has succeeded (#23666).
         """
         if self.db is None:
             self.db = await get_transcriber_db()
-
         recording = await self.db.get_recording(recording_id)
         if recording is None:
             raise ValueError(f"Recording {recording_id} not found")
-
+        refusal = f"Recording {recording_id} is not pending (current: {recording['status']})"
         if recording["status"] != RecordingStatus.PENDING.value:
-            raise ValueError(f"Recording {recording_id} is not pending (current: {recording['status']})")
-
-        _validate_file_path(recording["filepath"])
-
-        await self.db.update_recording_status(recording_id, RecordingStatus.PROCESSING.value)
-
-        start_ts = time.monotonic()
-        tmp_wav_path: Optional[str] = None
+            raise ValueError(refusal)
+        run_id = await self.db.claim_run(recording_id, time.time())
+        if run_id is None:  # another worker claimed it between the read and the claim
+            raise ValueError(refusal)
+        beat = asyncio.create_task(self._heartbeats(recording_id, run_id))
         try:
-            tmp_wav_path = await self._extract_audio(recording_id, recording["filepath"])
-            duration = await self.ffmpeg_service.get_audio_duration(tmp_wav_path)
-            await self.db.update_recording_duration(recording_id, duration)
-            logger.info("Recording %d: audio duration=%.2fs", recording_id, duration)
+            return await self._run(recording, run_id)
+        finally:
+            beat.cancel()
 
-            routing, language = await self._route_language(recording_id, tmp_wav_path, recording["filename"])
+    async def _heartbeats(self, recording_id: int, run_id: int) -> None:
+        while True:
+            await asyncio.sleep(env("AUTOBOT_TRANSCRIBER_HEARTBEAT_SECONDS"))
+            try:
+                await self.db.heartbeat(recording_id, run_id, time.time())
+            except Exception:  # one failed write must not end the beat: the run would then look dead
+                logger.warning("Heartbeat for recording %d was not written", recording_id, exc_info=True)
 
-            transcribed = await self.provider_registry.transcribe_with_fallback(tmp_wav_path, routing)
-            provider, transcript_segments = transcribed.provider, transcribed.segments
-
-            speaker_ids = await self._persist_transcript(
-                recording_id, tmp_wav_path, language, provider, transcript_segments
-            )
-
-            speaker_count = len(speaker_ids)
-            process_seconds = time.monotonic() - start_ts
-            engine_name = provider.provider_name if provider else None
-            await self.db.update_recording_status(
-                recording_id,
-                RecordingStatus.COMPLETE.value,
-                language_detected=language,
-                speaker_count=speaker_count,
-                process_seconds=process_seconds,
-                engine_used=engine_name,
-            )
-            logger.info(
-                "Recording %d complete: speakers=%d segments=%d engine=%s",
-                recording_id,
-                speaker_count,
-                len(transcript_segments),
-                engine_name,
-            )
-            return {
-                "recording_id": recording_id,
-                "status": RecordingStatus.COMPLETE.value,
-                "segments_count": len(transcript_segments),
-                "language": language,
-                "duration": duration,
-            }
-
+    async def _run(self, recording: dict, run_id: int) -> dict:
+        recording_id, start_ts, wav_path = recording["id"], time.monotonic(), None
+        try:
+            _validate_file_path(recording["filepath"])  # after the claim, so a refusal is recorded
+            wav_path = await self._extract_audio(recording_id, recording["filepath"])
+            return await self._process_audio(recording, run_id, wav_path, start_ts)
+        except asyncio.CancelledError:
+            await asyncio.shield(self._record_cancelled(recording_id, run_id, time.monotonic() - start_ts))
+            raise
         except Exception as exc:
-            process_seconds = time.monotonic() - start_ts
             failure_stage = type(exc).__name__
             logger.error("Recording %d failed at %s", recording_id, failure_stage)
-            await self.db.update_recording_status(
-                recording_id,
-                RecordingStatus.ERROR.value,
-                process_seconds=process_seconds,
-                failure_stage=failure_stage,
-                failure_reason=_failure_reason(exc),
+            await self.db.fail_run(
+                recording_id, run_id, failure_stage, _failure_reason(exc), time.monotonic() - start_ts
             )
             raise
         finally:
-            if tmp_wav_path:
-                Path(tmp_wav_path).unlink(missing_ok=True)
+            if wav_path:
+                Path(wav_path).unlink(missing_ok=True)
+
+    async def _process_audio(self, recording: dict, run_id: int, wav_path: str, start_ts: float) -> dict:
+        recording_id = recording["id"]
+        duration = await self.ffmpeg_service.get_audio_duration(wav_path)
+        await self.db.update_recording_duration(recording_id, duration)
+        logger.info("Recording %d: audio duration=%.2fs", recording_id, duration)
+        has_video = await self.ffmpeg_service.has_video_stream(recording["filepath"])
+        await self.db.update_recording_fields(recording_id, has_video=None if has_video is None else int(has_video))
+        routing, language = await self._language_for(recording, wav_path)
+        with tracking_models() as models:
+            draft = await self._build_draft(recording, wav_path, routing, language)
+        await self._publish(recording_id, run_id, draft, models, language, start_ts)
+        return {
+            "recording_id": recording_id,
+            "status": RecordingStatus.COMPLETE.value,
+            "segments_count": len(draft.segments),
+            "language": language,
+            "duration": duration,
+        }
+
+    async def _record_cancelled(self, recording_id: int, run_id: int, seconds: float) -> None:
+        await self.db.fail_run(recording_id, run_id, "Cancelled", "Processing was cancelled; run it again.", seconds)
+
+    async def _language_for(self, recording: dict, wav_path: str) -> tuple[str, str | None]:
+        """The language the user named for this run, else the one heard in the audio."""
+        requested = recording.get("requested_language")
+        if not requested:
+            return await self._route_language(recording["id"], wav_path, recording["filename"])
+        routing = requested if await self._providers_for(requested) else AUTO_LANGUAGE
+        return routing, requested
+
+    async def _publish(
+        self, recording_id: int, run_id: int, draft: Draft, models: list, language: str | None, start_ts: float
+    ) -> None:
+        """Store the draft as a new version, then point the recording at it in one update."""
+        await self.db.keep_current_version(recording_id)
+        version, speaker_count = await store_draft(self.db, recording_id, draft, language)
+        done = {
+            "language": language,
+            "speaker_count": speaker_count,
+            "process_seconds": time.monotonic() - start_ts,
+            "engine": draft.engine,
+            **_run_metadata(draft, models),
+        }
+        if not await self.db.publish_run(recording_id, run_id, version, done):
+            logger.warning("Recording %d: run %d was superseded; its result is not shown", recording_id, run_id)
+            return
+        if draft.separation.status in (SEPARATION_RAN, SEPARATION_BY_PROVIDER):
+            await self.db.seed_project_speakers(recording_id)
+        logger.info(
+            "Recording %d complete: speakers=%d segments=%d engine=%s",
+            recording_id,
+            speaker_count,
+            len(draft.segments),
+            draft.engine,
+        )
 
     # ── private helpers ───────────────────────────────────────────────────────
 
@@ -160,113 +197,62 @@ class TranscriberOrchestrator:
         await self.ffmpeg_service.extract_audio(input_path=filepath, output_path=tmp_path)
         return tmp_path
 
-    async def _diarize(self, wav_path: str) -> List[SpeakerSegment]:
-        """Diarize audio; return single-speaker fallback if Pyannote unavailable."""
+    async def _diarize(self, wav_path: str, expected_speakers: int | None = None) -> SeparationResult:
+        """Separate speakers; the result says whether it ran (#23661)."""
         if not is_diarization_available():
-            logger.info("Pyannote unavailable — using single-speaker fallback")
-            return []
-        try:
-            segments = await self.diarization_service.diarize(wav_path)
-            logger.info("Diarization: %d segments", len(segments))
-            return segments
-        except Exception as exc:
-            logger.warning("Diarization failed (%s) — using single-speaker fallback", exc)
-            return []
+            return library_missing()
+        return await run_separation(self.diarization_service, wav_path, expected_speakers)
 
-    async def _persist_transcript(
-        self,
-        recording_id: int,
-        wav_path: str,
-        language: str | None,
-        provider: Optional[object],
-        transcript_segments: List[TranscriptSegment],
-    ) -> Dict[str, int]:
-        """Persist speakers and segments, diarizing unless the provider already did (#17778)."""
-        if _provider_diarizes(provider, transcript_segments):
-            logger.info(
-                "Recording %d: provider %r supplies diarization — skipping Pyannote",
-                recording_id,
-                getattr(provider, "provider_name", "?"),
-            )
-            speaker_ids = await self._persist_speakers_from_segments(recording_id, transcript_segments, language)
-            await self._persist_segments_diarized(recording_id, transcript_segments, speaker_ids)
-            return speaker_ids
-        speaker_segments = await self._diarize(wav_path)
-        speaker_ids = await self._persist_speakers(recording_id, speaker_segments, language)
-        await self._persist_segments(recording_id, transcript_segments, speaker_segments, speaker_ids)
-        return speaker_ids
+    async def _providers_for(self, language: str) -> list:
+        """The registry's chain for *language*, off the loop: it reads the saved provider choice from disk."""
+        return await asyncio.to_thread(self.provider_registry.get_all_providers, language)
 
-    async def _persist_speakers_from_segments(
-        self,
-        recording_id: int,
-        transcript_segments: List[TranscriptSegment],
-        language: str | None,
-    ) -> Dict[str, int]:
-        """Create speaker rows from provider-supplied speaker labels on segments.
+    async def _provider_separates(self, routing: str) -> bool:
+        """True when the provider that would take this audio names the speakers itself (#23662)."""
+        for provider in await self._providers_for(routing):
+            if await asyncio.to_thread(provider.is_available):
+                return getattr(provider, "diarizes", False) is True
+        return False
 
-        Used by the diarizing-provider F4 branch (Issue #10147).
-        """
-        labels = sorted({s.speaker for s in transcript_segments if s.speaker} or [_SINGLE_SPEAKER_LABEL])
-        label_to_id: Dict[str, int] = {}
-        for label in labels:
-            sid = await self.db.create_speaker(recording_id, label=label, display_name=label, language=language)
-            label_to_id[label] = sid
-        return label_to_id
+    async def _build_draft(self, recording: dict, wav_path: str, routing: str, language: str | None) -> Draft:
+        """Per speaker turn when separation ran; the whole file otherwise, or when configured (#23662)."""
+        expected = recording.get("expected_speakers")
+        if await self._provider_separates(routing):
+            return await self._whole_file_draft(wav_path, routing, expected, None)
+        separation = await self._diarize(wav_path, expected)
+        if env("AUTOBOT_TRANSCRIBER_SEGMENTATION") != "whole_file" and separation.turns:
+            route = self._turn_route(recording, wav_path, routing, language)
+            return await draft_per_turn(self.provider_registry, wav_path, separation, route)
+        return await self._whole_file_draft(wav_path, routing, expected, separation)
 
-    async def _persist_segments_diarized(
-        self,
-        recording_id: int,
-        transcript_segments: List[TranscriptSegment],
-        speaker_ids: Dict[str, int],
-    ) -> None:
-        """Persist segments where speaker is already set by the provider (F4 path)."""
-        for seg in transcript_segments:
-            label = seg.speaker or _SINGLE_SPEAKER_LABEL
-            speaker_id = speaker_ids.get(label, speaker_ids.get(_SINGLE_SPEAKER_LABEL))
-            await self.db.create_segment(
-                recording_id,
-                speaker_id=speaker_id,
-                start_time=seg.start_time,
-                end_time=seg.end_time,
-                text=seg.text,
-            )
+    def _turn_route(self, recording: dict, wav_path: str, routing: str, language: str | None):
+        """A language the user asked for holds for every turn; otherwise each turn is heard (#23663)."""
+        if recording.get("requested_language"):
+            return RecordingRoute(routing, language)
+        return TurnLanguageRoute(wav_path, routing, language)
 
-    async def _persist_speakers(
-        self,
-        recording_id: int,
-        diar_segments: List[SpeakerSegment],
-        language: str | None,
-    ) -> Dict[str, int]:
-        """Create speaker rows; return {label: speaker_id}."""
-        if diar_segments:
-            labels = sorted({s.speaker_label for s in diar_segments})
-        else:
-            labels = [_SINGLE_SPEAKER_LABEL]
+    async def _whole_file_draft(
+        self, wav_path: str, routing: str, expected: int | None, separation: SeparationResult | None
+    ) -> Draft:
+        transcribed = await self.provider_registry.transcribe_with_fallback(wav_path, routing)
+        if provider_diarizes(transcribed.provider, transcribed.segments):
+            return draft_from_provider(transcribed.provider, transcribed.segments)
+        separation = separation or await self._diarize(wav_path, expected)
+        return draft_from_whole_file(transcribed.provider, transcribed.segments, separation)
 
-        label_to_id: Dict[str, int] = {}
-        for label in labels:
-            sid = await self.db.create_speaker(recording_id, label=label, display_name=label, language=language)
-            label_to_id[label] = sid
-        return label_to_id
 
-    async def _persist_segments(
-        self,
-        recording_id: int,
-        transcript_segments: List[TranscriptSegment],
-        diar_segments: List[SpeakerSegment],
-        speaker_ids: Dict[str, int],
-    ) -> None:
-        """Write transcript segments with speaker assignment to the database."""
-        for seg in transcript_segments:
-            label = _assign_speaker(seg, diar_segments)
-            speaker_id = speaker_ids.get(label, speaker_ids.get(_SINGLE_SPEAKER_LABEL))
-            await self.db.create_segment(
-                recording_id,
-                speaker_id=speaker_id,
-                start_time=seg.start_time,
-                end_time=seg.end_time,
-                text=seg.text,
-            )
+def _run_metadata(draft: Draft, models: list) -> dict:
+    """What is stored with this run's version: separation outcome and the local model used (#23664)."""
+    choice = models[-1] if models else None
+    return {
+        "separation_status": draft.separation.status,
+        "separation_reason": draft.separation.reason,
+        "failed_turns": draft.failed_turns,
+        "noise_turns": draft.noise_turns,
+        "speech_model": choice.model_id if choice else None,
+        "speech_model_revision": choice.revision if choice else None,
+        "speech_model_note": choice.note if choice else None,
+    }
 
 
 def _failure_reason(exc: Exception) -> str:
@@ -274,19 +260,6 @@ def _failure_reason(exc: Exception) -> str:
     if isinstance(exc, TranscriptionUnavailableError):
         return "No speech provider could transcribe this recording — " + "; ".join(exc.reasons)
     return "Processing failed — see backend logs"
-
-
-def _provider_diarizes(provider: Optional[object], segments: List[TranscriptSegment]) -> bool:
-    """Return True if the provider declares it diarizes AND produced speaker-labeled segments.
-
-    Checks the provider's `diarizes` attribute (set to True on CloudSpeechProvider)
-    and confirms at least one segment carries a .speaker label.
-    """
-    if provider is None:
-        return False
-    if not getattr(provider, "diarizes", False):
-        return False
-    return any(s.speaker for s in segments)
 
 
 def _validate_file_path(filepath: str) -> None:
@@ -307,20 +280,8 @@ def _validate_file_path(filepath: str) -> None:
 
 
 def _assign_speaker(seg: TranscriptSegment, diar_segments: List[SpeakerSegment]) -> str:
-    """Return the speaker label with maximum time-overlap with the transcript segment.
-
-    Falls back to SPEAKER_00 when diarization produced no segments.
-    """
-    if not diar_segments:
-        return _SINGLE_SPEAKER_LABEL
-    best_label = _SINGLE_SPEAKER_LABEL
-    best_overlap = 0.0
-    for ds in diar_segments:
-        overlap = max(0.0, min(seg.end_time, ds.end_time) - max(seg.start_time, ds.start_time))
-        if overlap > best_overlap:
-            best_overlap = overlap
-            best_label = ds.speaker_label
-    return best_label
+    """The speaker label with the most time-overlap with *seg*; SPEAKER_00 when separation gave none."""
+    return speaker_of(seg.start_time, seg.end_time, diar_segments, SINGLE_SPEAKER_LABEL)
 
 
 # ── Singleton ──────────────────────────────────────────────────────────────────

@@ -15,48 +15,98 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from autobot_shared.logging_manager import get_logger
 from services.transcriber_store_relocation_action import (
     ACTION,
     pending_relocation,
+    record_on_approval,
     register_transcriber_store_relocation,
 )
+from transcriber.upload_security import split_stores
 
 logger = get_logger(__name__)
 
 register_transcriber_store_relocation()
 
+KIND_COPY, KIND_SPLIT = "copy", "split"
 
-async def _prior_proposal(db, old: Path, new: Path) -> tuple[str, str] | None:
-    """``(id, status)`` of a pending or REJECTED proposal for this old/new pair; a human's "no" is not re-asked."""
+
+async def _prior_proposal(db, old: Path, new: Path, kind: str) -> tuple[str, str] | None:
+    """``(id, status)`` of a proposal for this old/new pair that is pending, or that a human rejected.
+
+    A "no" is not re-asked, but only for the same *kind*: refusing the copy says nothing about data now in both
+    places. A pending one of either kind is reused, since the unique index allows one per pair.
+    """
     from models.approval import Approval, ApprovalStatus
 
     query = select(Approval.id, Approval.status).where(
-        Approval.status.in_([ApprovalStatus.PENDING.value, ApprovalStatus.REJECTED.value]),
+        or_(
+            Approval.status == ApprovalStatus.PENDING.value,
+            and_(
+                Approval.status == ApprovalStatus.REJECTED.value,
+                func.coalesce(Approval.context["kind"].astext, KIND_COPY) == kind,  # a copy request names no kind
+            ),
+        ),
         Approval.context["action"].astext == ACTION,
         Approval.context["old"].astext == str(old),
         Approval.context["new"].astext == str(new),
     )
-    found = (await db.execute(query)).first()
+    found = (await db.execute(query.order_by(Approval.status))).first()  # "pending" sorts before "rejected"
     return (str(found[0]), str(found[1])) if found else None
 
 
-async def _create_proposal(db, old: Path, new: Path) -> str:
+_COPY_TEXT = (
+    "Copy the transcriber store into the data directory",
+    "The transcriber store default moved under the data directory (#23511). Approving COPIES the old "
+    "store, verified, beside the new location and rewrites the recording paths; the copy takes effect "
+    "at the next backend start, only while the new location is still unused. The old store stays in place "
+    "and stays in use until then.",
+)
+_SPLIT_TEXT = (
+    "Transcriber data exists in two places",
+    "Both the old and the new transcriber store hold projects or recordings. The new one is in use; the old "
+    "one is not read. Nothing is merged or deleted. Approving changes nothing and records a refusal: decide "
+    "which store to keep, resolve the two directories by hand, then reject this request (#23459).",
+)
+
+
+async def _approved_proposal(db):
+    """The newest approved relocation request, the one whose staged copy is being refreshed."""
+    from models.approval import Approval, ApprovalStatus
+
+    query = (
+        select(Approval)
+        .where(Approval.status == ApprovalStatus.APPROVED.value, Approval.context["action"].astext == ACTION)
+        .order_by(Approval.created_at.desc())
+    )
+    return (await db.execute(query)).scalars().first()
+
+
+async def record_recopy(*, ok: bool, body: str) -> None:
+    """Comment and audit entry on the approval for the copy taken again at startup (#23459)."""
+    from user_management.database import get_async_session_factory
+
+    async with get_async_session_factory()() as db:
+        approval = await _approved_proposal(db)
+        if approval is None:
+            logger.error("No approved relocation request to record the startup copy on: %s", body)
+            return
+        await record_on_approval(approval, db, ok=ok, body=body)
+
+
+async def _create_proposal(db, old: Path, new: Path, kind: str) -> str:
     from models.approval import ApprovalType
     from services.approval_gate_service import ApprovalGateService
 
+    text = _SPLIT_TEXT if kind == KIND_SPLIT else _COPY_TEXT
     approval = await ApprovalGateService(db).create_approval(
-        title="Copy the transcriber store into the data directory",
+        title=text[0],
         approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
-        description=(
-            "The transcriber store default moved under the data directory (#23511). Approving COPIES the old "
-            "store, verified, beside the new location and rewrites the recording paths; the copy takes effect "
-            "at the next backend start, only while the new location is still unused. The old store stays in place."
-        ),
-        context={"action": ACTION, "old": str(old), "new": str(new)},
+        description=text[1],
+        context={"action": ACTION, "old": str(old), "new": str(new), **({} if kind == KIND_COPY else {"kind": kind})},
     )
     return str(approval.id)
 
@@ -67,21 +117,23 @@ async def propose_store_relocation() -> str | None:
     Also ``None`` when a human already rejected this pair. A relocation that succeeded leaves a used store at
     the destination, so :func:`pending_relocation` is already ``None`` and nothing is proposed.
     """
-    plan = pending_relocation()
+    plan, kind = pending_relocation(), KIND_COPY
+    if plan is None:
+        plan, kind = split_stores(), KIND_SPLIT
     if plan is None:
         return None
     from models.approval import ApprovalStatus
     from user_management.database import get_async_session_factory
 
     async with get_async_session_factory()() as db:
-        if prior := await _prior_proposal(db, *plan):
+        if prior := await _prior_proposal(db, *plan, kind):
             gate_id, status = prior
             return gate_id if status == ApprovalStatus.PENDING.value else None
         try:
-            gate_id = await _create_proposal(db, *plan)
+            gate_id = await _create_proposal(db, *plan, kind)
         except IntegrityError:
             await db.rollback()  # uq_approvals_pending_transcriber_store_relocate: another worker's proposal won
-            winner = await _prior_proposal(db, *plan)
+            winner = await _prior_proposal(db, *plan, kind)
             if winner is None:
                 raise  # nothing won the index, so this is not that race: the error is real
             return winner[0] if winner[1] == ApprovalStatus.PENDING.value else None
