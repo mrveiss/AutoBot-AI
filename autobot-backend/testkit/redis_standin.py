@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import functools
 import importlib
+import inspect
 import sys
 import types
 from collections.abc import Callable
@@ -39,11 +40,15 @@ def import_real_redis_client() -> types.ModuleType | None:
     Importing it opens no socket — that only happens when something *calls* a factory. Having it loaded gives
     the stand-in something to delegate to, and gives each window the module the rest of the session expects
     to find rather than an empty key.
+
+    Inside a window the key holds a stand-in (a conftest re-executed by path asks then), so answer what that
+    stand-in delegates to, never the stand-in itself.
     """
     try:
-        return importlib.import_module(REDIS_CLIENT_KEY)
+        mod = importlib.import_module(REDIS_CLIENT_KEY)
     except Exception:  # bare env without the redis package — stand-in only
         return None
+    return vars(mod).get("__stub_delegate__", mod)
 
 
 class _SocketFreeManager:
@@ -75,6 +80,25 @@ def _standin_get_redis_client(async_client: bool = False, *_a: Any, **_k: Any) -
     return _standin_get_async_redis_client() if async_client else None
 
 
+def _fresh_factory(template: Callable[..., Any], genuine: Callable[..., Any] | None) -> Callable[..., Any]:
+    """A new function answering as *template*, of the same sync or async kind, described as *genuine*.
+
+    New on every call: ``update_wrapper`` mutates what it is given, and a shared function handed to a second
+    stand-in would end up as its own ``__wrapped__``.
+    """
+    if inspect.iscoroutinefunction(template):
+
+        async def factory(*args: Any, **kwargs: Any) -> Any:
+            return await template(*args, **kwargs)
+
+    else:
+
+        def factory(*args: Any, **kwargs: Any) -> Any:
+            return template(*args, **kwargs)
+
+    return factory if genuine is None else functools.update_wrapper(factory, genuine)
+
+
 def make_redis_client_standin(real: types.ModuleType | None) -> types.ModuleType:
     """Build the socket-free ``autobot_shared.redis_client`` stand-in.
 
@@ -101,14 +125,14 @@ def make_redis_client_standin(real: types.ModuleType | None) -> types.ModuleType
 
     # Carry the genuine signature and docstring across, so introspection keeps working:
     # utils/redis_consolidation_test.py asserts get_redis_client's parameter defaults and the "CANONICAL"
-    # line in its docstring. ``update_wrapper`` also sets ``__wrapped__``, which is what makes
+    # line in its docstring. ``update_wrapper`` (in ``_fresh_factory``) also sets ``__wrapped__``, which is what makes
     # ``inspect.signature`` report the real one.
     for name, fn in (
         ("get_async_redis_client", _standin_get_async_redis_client),
         ("get_redis_client", _standin_get_redis_client),
     ):
         genuine = getattr(real, name, None) if real is not None else None
-        setattr(mod, name, fn if genuine is None else functools.update_wrapper(fn, genuine))
+        setattr(mod, name, _fresh_factory(fn, genuine))
     mark_catch_all(mod, _delegate, delegate=real)
     return mod
 
