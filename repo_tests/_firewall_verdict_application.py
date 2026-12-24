@@ -46,6 +46,7 @@ that returns on every path; the ``else`` of a gate; a name read only earlier in 
 from __future__ import annotations
 
 import ast
+import copy
 import sys
 from typing import Callable, Iterator
 
@@ -108,9 +109,9 @@ def _comprehension_roots(expr: ast.AST, modules: frozenset[str]) -> set[str]:
     return _roots(first.iter, modules) | {root for root in inner if root.split(".")[0] not in targets}
 
 
-def _call_roots(call: ast.Call, modules: frozenset[str], arguments: bool = True) -> set[str]:
+def _call_roots(call: ast.Call, modules: frozenset[str]) -> set[str]:
     """What a call's result is made from: its arguments, and the value whose method it is."""
-    parts = [*call.args, *(k.value for k in call.keywords)] if arguments else []
+    parts = [*call.args, *(k.value for k in call.keywords)]
     if isinstance(call.func, ast.Attribute):
         receiver = chain_name(call.func.value)
         if receiver not in ("self", "cls") and receiver.split(".")[0] not in modules:
@@ -132,6 +133,15 @@ def _roots(expr: ast.AST, modules: frozenset[str]) -> set[str]:
     return {root for part in parts for root in _roots(part, modules)}
 
 
+def _without_awaited_inputs(value: ast.expr) -> ast.expr:
+    """A copy of *value* in which no awaited call has arguments: ``url`` in ``(await fetch(url)).text``."""
+    copied = copy.deepcopy(value)
+    for node in ast.walk(copied):
+        if isinstance(node, ast.Await) and isinstance(node.value, ast.Call):
+            node.value.args, node.value.keywords = [], []
+    return copied
+
+
 def _carried(nodes: list[ast.AST], originals: set[str], modules: frozenset[str]) -> set[str]:
     """The originals, what they were built from, and the objects holding any of those."""
     names = set(originals)
@@ -142,10 +152,7 @@ def _carried(nodes: list[ast.AST], originals: set[str], modules: frozenset[str])
         for targets, value, _ in _bindings(nodes):
             if not any((_names(target) | {chain_name(target)}) & grown for target in targets):
                 continue
-            if isinstance(value, ast.Await) and isinstance(value.value, ast.Call):
-                grown |= _call_roots(value.value, modules, arguments=False)  # ``await fetch(url)``: not url
-            else:
-                grown |= _roots(value, modules)
+            grown |= _roots(_without_awaited_inputs(value), modules)
         if grown == names:
             return names
         names = grown
@@ -264,20 +271,25 @@ def _keeps(call: ast.AST, is_call: Callable) -> bool:
     return call_name(call) in _HARMLESS or is_call(call)
 
 
-def _looked_at(nodes: list[ast.AST], is_call: Callable) -> set[int]:
-    """What a condition only looks at: its test, less the arguments it hands to another call."""
-    seen: set[int] = set()
-    for test in (n.test for n in nodes if isinstance(n, (ast.If, ast.IfExp, ast.While, ast.Assert))):
-        calls = [n for n in ast.walk(test) if isinstance(n, ast.Call) and not _keeps(n, is_call)]
-        seen |= _ids(test) - _ids(*(a for c in calls for a in [*c.args, *(k.value for k in c.keywords)]))
-    return seen
+def _handed_in_conditions(tests: list[ast.expr], is_call: Callable) -> set[int]:
+    """What a condition hands to another call: the innermost call taking a value as an argument decides."""
+    handed: set[int] = set()
+    for test in tests:
+        own: set[int] = set()
+        for call in (n for n in ast.walk(test) if isinstance(n, ast.Call)):  # outer calls come first
+            arguments = _ids(*call.args, *(k.value for k in call.keywords))
+            own = own - arguments if _keeps(call, is_call) else own | arguments
+        handed |= own
+    return handed
 
 
 def _handed_out(nodes: list[ast.AST], verdict: str, is_call: Callable, modules: frozenset[str]) -> Iterator[int]:
     """Lines where the original goes on after the inspection."""
     originals, inspected_at = _originals(nodes, verdict, is_call, modules)
-    allowed = _pass_only(nodes, verdict, originals, modules) | _looked_at(nodes, is_call)
-    allowed |= _ids(*(n for n in nodes if isinstance(n, ast.Call) and _keeps(n, is_call)))
+    tests = [n.test for n in nodes if isinstance(n, (ast.If, ast.IfExp, ast.While, ast.Assert))]
+    allowed = _ids(*tests, *(n for n in nodes if isinstance(n, ast.Call) and _keeps(n, is_call)))
+    allowed -= _handed_in_conditions(tests, is_call)
+    allowed |= _pass_only(nodes, verdict, originals, modules)
     rebound = _rebound(nodes, verdict, originals, allowed, inspected_at)
     for node in nodes:
         if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load):

@@ -308,6 +308,10 @@ _GUARDED = f"{_CALL}    if v.blocked or v.escalated:\n        return ''\n"
         ("    log(apply_verdict(v, t))\n    u = t\n    return u\n", "hands out the original"),
         ("    log(apply_verdict(v, t))\n    u = wrap(t)\n    return u\n", "hands out the original"),
         ("    if await llm.chat(t):\n        return ''\n    return apply_verdict(v, t)\n", "hands out the original"),
+        (
+            "    if len(await llm.chat(t)):\n        return ''\n    return apply_verdict(v, t)\n",
+            "hands out the original",
+        ),
         ("    log(apply_verdict(v, t['a']))\n    return t\n", "hands out the original"),
         ("    await llm.chat(t)\n    return apply_verdict(v, t)\n", "hands out the original"),
         ("    if v.action != FirewallAction.PASS:\n        return {'x': t}\n    return t\n", "never applies v"),
@@ -363,6 +367,7 @@ def test_a_caller_that_can_keep_the_original_fails(body: str, reason: str) -> No
         "    if flag:\n        t = apply_verdict(v, t)\n    else:\n        t = apply_verdict(v, t)\n    return t\n",
         "    if flag:\n        t = apply_verdict(v, t)\n    else:\n        return ''\n    return t\n",
         "    if flag:\n        t = apply_verdict(v, t)\n        return t\n    return ''\n",
+        "    if await llm.chat(apply_verdict(v, t)):\n        return ''\n    return apply_verdict(v, t)\n",
     ],
 )
 def test_a_caller_that_applies_the_verdict_passes(body: str) -> None:
@@ -389,6 +394,18 @@ def test_what_the_inspected_value_is_made_from_is_the_original(inspected: str) -
         f"async def f(t, field, fmt, key, default):\n    v = await get_content_firewall().inspect({inspected})\n"
         "    if v.blocked or v.escalated:\n        return ''\n"
         f"    log(apply_verdict(v, {inspected}))\n    return t\n"
+    )
+    assert "hands out the original" in {why for _, _, why in scan_application(source, set())}
+
+
+@pytest.mark.parametrize(
+    "inspected", ['"".join(prefix + c for c in t)', "{prefix: c for c in t}", "[c for a in t for c in prefix]"]
+)
+def test_what_a_comprehension_also_reads_is_the_original(inspected: str) -> None:
+    source = (
+        f"async def f(t, prefix):\n    v = await get_content_firewall().inspect({inspected})\n"
+        "    if v.blocked or v.escalated:\n        return ''\n"
+        f"    log(apply_verdict(v, {inspected}))\n    return prefix\n"
     )
     assert "hands out the original" in {why for _, _, why in scan_application(source, set())}
 
@@ -426,6 +443,8 @@ _GATE = (
     [
         ("    resp = await fetch(url)\n    t = resp.text\n", "{'url': url, 'error': 'withheld'}"),
         ("    resp = await self.client.get(url)\n    t = clean(resp.text)\n", "{'url': url, 'by': self.name}"),
+        ("    t = (await fetch(url)).text\n", "{'url': url}"),
+        ("    t = clean(await fetch(url))\n", "{'url': url}"),
     ],
 )
 def test_a_gate_may_return_what_the_content_was_not_built_from(built: str, returned: str) -> None:
@@ -440,6 +459,7 @@ def test_a_gate_may_return_what_the_content_was_not_built_from(built: str, retur
         ("    t = result.markdown or ''\n", "result"),
         ("    raw = await fetch(url)\n    parts = [p for p in raw]\n    t = ''.join(parts)\n", "raw"),
         ("    resp = await fetch(url)\n    t = resp.text.strip()\n", "resp.text"),
+        ("    raw = load()\n    self.page = raw\n    t = self.page\n", "raw"),
         ("    t = self.page.text\n", "self.page"),
     ],
 )
