@@ -192,7 +192,13 @@ def install_real_resolution(real_auth_middleware, monkeypatch) -> SimpleNamespac
     monkeypatch.setattr(real_auth_middleware, "verify_internal_api_key", lambda provided: provided == INTERNAL_KEY)
     # resolve_human_user_via (auth_revocation) owns the gate since #19061.
     monkeypatch.setattr("auth_revocation.reject_if_revoked_by_password_change", AsyncMock())
-    run_jwt = SimpleNamespace(validate_run_jwt=token_validator(lambda: state.run_secret, RUN_AUD))
+    from services.run_jwt import run_jwt_path_allowed, run_jwt_principal  # the real gate, #23347
+
+    run_jwt = SimpleNamespace(
+        validate_run_jwt=token_validator(lambda: state.run_secret, RUN_AUD),
+        run_jwt_principal=run_jwt_principal,
+        run_jwt_path_allowed=run_jwt_path_allowed,
+    )
     device_jwt = SimpleNamespace(validate_device_jwt=token_validator(lambda: state.device_secret, DEVICE_AUD))
     monkeypatch.setitem(sys.modules, "services.run_jwt", run_jwt)
     monkeypatch.setitem(sys.modules, "services.device_jwt", device_jwt)
