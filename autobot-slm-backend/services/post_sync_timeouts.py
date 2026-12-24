@@ -16,7 +16,7 @@ POST_SYNC_TIMEOUT_S = env_int("AUTOBOT_SYNC_POST_CMD_TIMEOUT_S", 300)
 
 # Seconds an optional step (#23661: the media libraries) may run. Longer than the required ceiling,
 # because nothing waits on its success: a slow first install finishes instead of being retried forever.
-# At least 1: to timeout(1) a 0 means no limit, to the SSH connection and the component sync it means none left.
+# At least 1: to the `timeout` command a 0 means no limit, to the SSH connection and the component sync none left.
 OPTIONAL_POST_SYNC_TIMEOUT_S = env_int_clamped("AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S", 900, min_v=1)
 # The connection waits longer than the node's own limit, so the step has ended before a restart follows it.
 OPTIONAL_POST_SYNC_SSH_TIMEOUT_S = OPTIONAL_POST_SYNC_TIMEOUT_S + 60

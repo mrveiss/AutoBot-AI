@@ -13,6 +13,8 @@ import re
 from repo_tests._compose_files import load_yaml_mapping
 from repo_tests._paths import repo_root
 
+from tools.lint._comment_syntax import code_lines
+
 _ROOT = repo_root()
 _BACKEND_IMAGE = "autobot/backend"
 
@@ -57,8 +59,8 @@ def test_the_hardened_overlay_does_not_keep_the_settings_in_memory() -> None:
 
 
 def test_the_image_creates_the_settings_directory_for_its_own_user() -> None:
-    dockerfile = (_ROOT / "docker/backend/Dockerfile").read_text(encoding="utf-8")
-    step = re.search(r"^RUN mkdir -p ([^\\\n]*)(?:.*\\\n|\s*#.*\n)*.*", dockerfile, re.M)
+    dockerfile = "\n".join(line.text for line in code_lines(_ROOT / "docker/backend/Dockerfile"))
+    step = re.search(r"^RUN mkdir -p ([^\\\n]*)(?:.*\\\n)*.*", dockerfile, re.M)
     assert step and _settings_dir() in step[1].split(), "the image does not create the settings directory"
     owned = re.search(r"chown -R autobot:autobot ([^\\\n]*)", step[0])
     root = _settings_dir().rsplit("/", 1)[0]

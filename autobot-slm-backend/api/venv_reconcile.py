@@ -505,8 +505,9 @@ async def _install_optional_media(component: str, req_path: str, pip_bin: str, s
 
 
 async def _run_pip_install(
-    component: str, req_path: str, pip_bin: str, steps: List[str], *, timeout: float = _PIP_INSTALL_TIMEOUT
+    component: str, req_path: str, pip_bin: str, steps: List[str], *, timeout: float | None = None
 ) -> bool:
+    timeout = _PIP_INSTALL_TIMEOUT if timeout is None else timeout
     # #17332: a dist-info husk left by this tool's own previously-unrecorded
     # marker makes pip abort with `uninstall-no-record-file` the moment it has
     # to upgrade that package -- so the repair has to happen BEFORE the install,
