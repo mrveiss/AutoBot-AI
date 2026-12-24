@@ -74,7 +74,7 @@ reportlab  # PDF export for transcripts
 # AI/ML
 openai
 anthropic  # Issue #15016: call sites fixed for the 1.x messages.create()/.stream() signature (temperature/top_p/top_k removed, routed via extra_body); capped so the next major requires a deliberate bump, not a silent break
-boto3>=1.44.19                       # GH#9010: AWS Bedrock provider
+boto3>=1.45.5                       # GH#9010: AWS Bedrock provider
 chromadb                           # version from constraints/shared.txt (#19478)
 protobuf  # cap/floor rationale lives in ../requirements.txt (#15070, #4061); this file `-r`-includes it and pip resolves the intersection, so the two lines MUST stay identical — enforced by tools/lint/check_requirements_pin_parity.py
 sentence-transformers
@@ -117,9 +117,9 @@ langchain  # Issue #1572 + #10386: bumped from 1.3.1 — unblocked by websockets
 langchain-core  # Issue #1572 + #10386: bumped from 1.3.3 — langchain 1.3.10 requires >=1.4.7
 langchain-community  # Issue #1572 + #10386: bumped from 0.4.1 — aligned with ai-stack canonical (#2808)
 langchain-ollama>=1.2.0,<2.0.0        # Issue #1572: ChatOllama for QA chain
-langgraph>=1.2.25,<2.0.0               # Issue #1043 + #10386: langchain 1.3.10 requires >=1.2.5
+langgraph>=1.3.5,<2.0.0               # Issue #1043 + #10386: langchain 1.3.10 requires >=1.2.5
 langgraph-sdk  # version from constraints/shared.txt (#23520)
-langgraph-checkpoint-redis>=0.6.0,<1.0.0  # Issue #1043: Redis checkpointer for thread persistence
+langgraph-checkpoint-redis>=0.7.0,<1.0.0  # Issue #1043: Redis checkpointer for thread persistence
 markdownify  # HTML to Markdown conversion
 mcp  # MCP protocol for skill subprocesses (Issue #731)
 PyYAML  # SKILL.md frontmatter parsing (Phase 3 sync engine)
