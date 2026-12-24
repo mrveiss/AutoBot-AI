@@ -401,6 +401,20 @@ register_env_var(
     )
 )
 
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_CONFIG_REGISTRY_EPOCH_CHECK_SECONDS",
+        type=float,
+        default=5.0,
+        description=(
+            "How often a process serving cached config values checks whether an admin cleared the config "
+            "cache in another process (#22488). Clamped to 1-3600."
+        ),
+        component="redis",
+        range=(1, 3600),
+    )
+)
+
 # --- LLM provider sign-in (#19241) -------------------------------------------
 
 register_env_var(
