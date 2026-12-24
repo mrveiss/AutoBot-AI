@@ -241,7 +241,7 @@ class BedrockProvider(BaseProvider):
             "textGenerationConfig": {
                 "maxTokenCount": request.max_tokens or 4096,
                 "temperature": request.temperature if request.temperature is not None else config.llm_temperature,
-                "topP": 0.9,
+                "topP": config.llm_top_p,
             },
         }
 

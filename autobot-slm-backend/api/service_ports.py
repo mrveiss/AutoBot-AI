@@ -28,9 +28,12 @@ provisioned that way must still be identified.
 """
 
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_value import declared_default
 
+# A restart kills whatever holds the unit's port on the node. An older playbook run wrote 443 into this host's
+# AUTOBOT_FRONTEND_PORT (#19326), and that value would kill nginx there, so the frontend uses the declared default.
 SERVICE_PORT_MAP = {
-    "autobot-frontend": config.port.frontend,
+    "autobot-frontend": declared_default("port.frontend"),
     "autobot-backend": config.port.backend,
     "slm-backend": config.port.slm,
     "slm-admin-ui": 5174,

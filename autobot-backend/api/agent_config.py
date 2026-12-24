@@ -1223,11 +1223,8 @@ async def disable_agent(
 async def _check_provider_availability(agent_id: str) -> tuple:
     """Helper for check_agent_health. Ref: #1088.
 
-    Checks whether the provider configured for the given agent is reachable
-    via ProviderHealthManager.
-
-    Returns:
-        Tuple of (provider_available: bool, response_time: float)
+    Returns (provider_available, response_time) from ProviderHealthManager; available is None
+    when no checker exists for the agent's provider (#23747).
     """
     provider_available = False
     start_time = datetime.now(tz=timezone.utc)
@@ -1236,6 +1233,8 @@ async def _check_provider_availability(agent_id: str) -> tuple:
         from services.provider_health import ProviderHealthManager
 
         provider_config = DEFAULT_AGENT_CONFIGS[agent_id].get("provider", config.llm.provider)
+        if not ProviderHealthManager.has_checker(provider_config):
+            return None, 0.0
         health_result = await ProviderHealthManager.check_provider_health(
             provider=provider_config,
             timeout=3.0,
@@ -1274,12 +1273,12 @@ async def check_agent_health(agent_id: str, admin_check: bool = Depends(check_ad
 
     provider_available, response_time = await _check_provider_availability(agent_id)
 
-    is_healthy = enabled and bool(model) and provider_available
+    checked = "unknown" if provider_available is None else "healthy" if provider_available else "unhealthy"
 
     health_status = {
         "agent_id": agent_id,
         "agent_name": DEFAULT_AGENT_CONFIGS[agent_id]["name"],
-        "status": "healthy" if is_healthy else "unhealthy",
+        "status": checked if enabled and model else "unhealthy",
         "enabled": enabled,
         "model": model,
         "checks": {

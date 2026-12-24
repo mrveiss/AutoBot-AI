@@ -132,7 +132,6 @@ DISTINCT_ARGUMENTS: dict[str, tuple[int, str]] = {
     "autobot-backend/api/ws_security.py::http='http'": (1, "maps a URL scheme to its family (ws to http)"),
     "autobot-backend/api/ws_security.py::https='https'": (1, "maps a URL scheme to its family (wss to https)"),
     "autobot-backend/npu_semantic_search.py::similarity_threshold=0.7": (2, "search result relevance, not vision"),
-    "autobot-backend/security/domain_security.py::timeout=10.0": (1, "one feed download; no SSOT setting names it"),
     "autobot-backend/utils/degradation_cache.py::similarity_threshold=0.7": (1, "request text similarity, not vision"),
     "autobot-backend/utils/monitoring_alerts.py::check_interval=30": (1, "alert rule evaluation, not cache pressure"),
     "autobot-backend/utils/service_registry.py::domain='autobot.local'": (1, "a host domain, not the email domain"),
@@ -212,9 +211,10 @@ def _keyed_read(call: ast.Call) -> tuple[str, ast.AST | None]:
 
 
 def _name_of(node: ast.AST) -> str:
-    """The name a value is read from or stored under: ``x``, ``a.x``, ``a["x"]``, ``a.get("x")``; else ``""``."""
+    """The name behind ``x``, ``a.x``, ``a["x"]``, ``a.get("x")`` or ``int(x)``; else ``""``."""
     if isinstance(node, ast.Call):
-        return _keyed_read(node)[0]
+        cast = getattr(node.func, "id", "") in {"int", "float", "str"} and len(node.args) == 1
+        return _name_of(node.args[0]) if cast else _keyed_read(node)[0]
     return getattr(node, "id", "") or getattr(node, "attr", "") or _key(getattr(node, "slice", None))
 
 
@@ -365,7 +365,8 @@ def test_a_planted_stored_or_fallback_copy_is_caught() -> None:
     sources = {
         "autobot_shared/ssot_constants.py": "class Q:\n    DEFAULT_TOP_K: int = 10\n",
         "autobot-backend/dict.py": "a = {'top_k': 10, 'other': 10, **b}\nc = {name: 10, 'llm.top_k': 10}\n",
-        "autobot-backend/blank.py": "a = cfg.rag.top_k or 10\nb = args.get('top_k') or 10\nc = cfg.other or 10\n",
+        "autobot-backend/blank.py": "a = cfg.rag.top_k or 10\nb = args.get('top_k') or 10\nc = cfg.other or 10\n"
+        "d = int(cfg.top_k) or 10\n",
         "autobot-backend/ternary.py": (
             "a = r.top_k if r.top_k is not None else 10\nb = 10 if top_k is None else top_k\n"
         ),
@@ -377,7 +378,7 @@ def test_a_planted_stored_or_fallback_copy_is_caught() -> None:
     }
     assert argument_copies(sources) == {
         "autobot-backend/dict.py::top_k=10": 2,
-        "autobot-backend/blank.py::top_k=10": 2,
+        "autobot-backend/blank.py::top_k=10": 3,
         "autobot-backend/ternary.py::top_k=10": 2,
         "autobot-backend/store.py::top_k=10": 3,
         "autobot-backend/read.py::top_k=10": 3,
