@@ -70,6 +70,13 @@ def test_authenticate_ws_admin_requires_auth_unless_explicitly_off(raw):
         assert asyncio.run(authenticate_ws_admin(_ws())) is False
 
 
+def test_authenticate_ws_admin_requires_auth_when_the_flag_is_unset(monkeypatch):
+    """#17855: the shipped default, no variable at all, refuses an unauthenticated socket."""
+    monkeypatch.delenv("AUTOBOT_REQUIRE_WS_AUTH", raising=False)
+    with patch("auth_middleware.resolve_human_user", new=AsyncMock(return_value=None)):
+        assert asyncio.run(authenticate_ws_admin(_ws())) is False
+
+
 @pytest.mark.parametrize("raw", ["0", "false", "no", " OFF "])
 def test_authenticate_ws_admin_allows_only_the_explicit_off_values(raw):
     with patch.dict("os.environ", {"AUTOBOT_REQUIRE_WS_AUTH": raw}):
