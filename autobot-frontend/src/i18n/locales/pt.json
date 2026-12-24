@@ -5339,7 +5339,7 @@
       "loading": "A carregar a transcrição…",
       "loadFailed": "Não foi possível carregar esta gravação.",
       "inProgress": "Transcrição em curso… O texto aparece aqui quando terminar.",
-      "runningAgain": "Esta gravação está a ser processada de novo. Até terminar, é mostrada a transcrição anterior, que não pode ser corrigida.",
+      "runningAgain": "Esta gravação está a ser processada de novo. Até terminar, é mostrada a transcrição anterior, que não pode ser corrigida. Se ficar parada, inicie-a de novo na página do projeto.",
       "failed": "A transcrição falhou.",
       "failedWithReason": "A transcrição falhou: {reason}",
       "noSegments": "Não foi produzido nenhum segmento para esta gravação."

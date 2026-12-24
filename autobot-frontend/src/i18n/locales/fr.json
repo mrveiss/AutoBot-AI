@@ -5639,7 +5639,7 @@
       "loading": "Chargement de la transcription…",
       "loadFailed": "Impossible de charger cet enregistrement.",
       "inProgress": "Transcription en cours… Le texte s’affichera ici une fois terminée.",
-      "runningAgain": "Cet enregistrement est retraité. D’ici la fin, la transcription précédente est affichée et ne peut pas être corrigée.",
+      "runningAgain": "Cet enregistrement est retraité. D’ici la fin, la transcription précédente est affichée et ne peut pas être corrigée. S’il reste bloqué, relancez-le depuis la page du projet.",
       "failed": "La transcription a échoué.",
       "failedWithReason": "La transcription a échoué : {reason}",
       "noSegments": "Aucun segment n’a été produit pour cet enregistrement."

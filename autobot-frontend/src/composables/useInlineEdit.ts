@@ -44,9 +44,9 @@ export function useInlineEdit<T extends { id: number }>(
   const running = new Set<Promise<void>>()
 
   const drafts = computed<UnsavedText[]>(() => {
-    const texts = new Map(Object.entries(unsaved.value).map(([id, text]) => [Number(id), text]))
-    saving.forEach((text, id) => texts.set(id, text))
-    queued.forEach((text, id) => texts.set(id, text))
+    // Oldest first: text set aside while a save is under way is the newest one.
+    const texts = new Map([...saving, ...queued])
+    for (const [id, text] of Object.entries(unsaved.value)) texts.set(Number(id), text)
     const open = editingId.value
     if (open !== null && editText.value !== (texts.get(open) ?? bases.get(open))) texts.set(open, editText.value)
     return [...texts].map(([id, text]) => ({ id, text }))
@@ -56,7 +56,7 @@ export function useInlineEdit<T extends { id: number }>(
   function startEdit(item: T) {
     if (!bases.has(item.id)) bases.set(item.id, getValue(item))
     editingId.value = item.id
-    editText.value = queued.get(item.id) ?? saving.get(item.id) ?? unsaved.value[item.id] ?? getValue(item)
+    editText.value = unsaved.value[item.id] ?? queued.get(item.id) ?? saving.get(item.id) ?? getValue(item)
   }
 
   function close(id: number) {
@@ -106,6 +106,7 @@ export function useInlineEdit<T extends { id: number }>(
     if (editingId.value !== item.id) return
     if (saving.has(item.id)) {
       queued.set(item.id, editText.value) // Enter is followed by a blur; newer text is saved after this one
+      delete unsaved.value[item.id]
       return
     }
     const untouched = editText.value === bases.get(item.id) && unsaved.value[item.id] === undefined
@@ -122,6 +123,8 @@ export function useInlineEdit<T extends { id: number }>(
   async function persist(item: T, value: string) {
     let text = value
     let base = bases.get(item.id) ?? getValue(item)
+    bases.set(item.id, base) // a failed save is tried again from this text, not from one nobody has seen
+    delete unsaved.value[item.id]
     try {
       for (;;) {
         saving.set(item.id, text)
@@ -133,12 +136,12 @@ export function useInlineEdit<T extends { id: number }>(
         if (newer === undefined || newer === text) break
         text = newer
       }
-      // Typed on without leaving the editor: keep it open with the newer text.
-      if (editingId.value !== item.id || editText.value === text) close(item.id)
-      else delete unsaved.value[item.id]
+      // Newer text, still in the open editor or set aside during the save, stays.
+      const typed = editingId.value === item.id ? editText.value : (unsaved.value[item.id] ?? text)
+      if (typed === text) close(item.id)
     } catch (err) {
       logger.error('Failed to save inline edit', err)
-      unsaved.value[item.id] = queued.get(item.id) ?? text
+      unsaved.value[item.id] ??= queued.get(item.id) ?? text
     } finally {
       saving.delete(item.id)
       queued.delete(item.id)

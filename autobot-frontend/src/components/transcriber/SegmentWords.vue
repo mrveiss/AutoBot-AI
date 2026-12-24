@@ -2,10 +2,9 @@
 <!-- Copyright (c) 2026 mrveiss -->
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { PlaybackClock } from '@/composables/transcriber/segmentEditing'
-import type { Segment } from '@/composables/transcriber/useTranscriberApi'
+import type { PlaybackClock, TimedPiece } from '@/composables/transcriber/segmentEditing'
 
-const props = defineProps<{ words: NonNullable<Segment['words']>; active: boolean; playback?: PlaybackClock }>()
+const props = defineProps<{ words: TimedPiece[]; active: boolean; playback?: PlaybackClock }>()
 
 // Only the words of the active segment follow the player, and only when the spoken word changes.
 const spoken = computed(() => {
@@ -20,7 +19,7 @@ const spoken = computed(() => {
     :key="index"
     class="segment-word"
     :class="{ 'segment-word-active': index === spoken }"
-  >{{ word.word }}{{ ' ' }}</span>
+  >{{ word.text }}</span>
 </template>
 
 <style scoped>

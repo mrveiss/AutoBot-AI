@@ -195,6 +195,35 @@ describe('useInlineEdit', () => {
     expect(drafts.value).toEqual([])
   })
 
+  it('keeps text that was set aside during a save and is newer than what the save stored', async () => {
+    let resolveSave!: () => void
+    save.mockImplementation(() => new Promise<void>((resolve) => { resolveSave = resolve }))
+    const { editText, drafts, startEdit, saveEdit, setAside } = setup()
+    const item = { id: 16, text: 'old' }
+    startEdit(item)
+    editText.value = 'new'
+    const pending = saveEdit(item)
+    editText.value = 'newer'
+    setAside()
+    expect(drafts.value).toEqual([{ id: 16, text: 'newer' }])
+    resolveSave()
+    await pending
+    expect(drafts.value).toEqual([{ id: 16, text: 'newer' }])
+  })
+
+  it('tries a failed save again from the same text, whatever its item has become', async () => {
+    save.mockRejectedValue(new Error('offline'))
+    const { editText, startEdit, saveEdit, rebase } = setup()
+    const item = { id: 17, text: 'theirs' }
+    startEdit(item)
+    editText.value = 'mine'
+    rebase(item.id)
+    await saveEdit(item)
+    item.text = 'a third text'
+    await saveEdit(item)
+    expect(save.mock.calls.map((call) => call[2])).toEqual(['theirs', 'theirs'])
+  })
+
   it('settles only when the saves under way have been answered', async () => {
     let resolveSave!: () => void
     save.mockImplementation(() => new Promise<void>((resolve) => { resolveSave = resolve }))

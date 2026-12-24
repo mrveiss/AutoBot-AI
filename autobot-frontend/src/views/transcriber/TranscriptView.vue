@@ -138,9 +138,14 @@ watch(speakers, (list) => {
 })
 
 // The text the user chose to give up belongs to the version that is no longer shown.
+const replacing = ref(false)
+const readingRestored = ref(false)
+const isLocked = computed(() => isRunningAgain.value || replacing.value || readingRestored.value)
 async function onRestored() {
+  readingRestored.value = true
   table.value?.discardAll()
-  await refresh()
+  await refresh() // reports its own failure
+  readingRestored.value = false
 }
 
 const endedRuns = ref(0)
@@ -223,12 +228,13 @@ onMounted(load)
     <template v-else-if="isComplete || recording?.has_transcript">
       <p v-if="isFailed" class="transcript-error" role="alert">{{ t('transcriber.rerun.lastRunFailed') }}</p>
       <p v-if="isRunningAgain" class="transcript-running" role="status">{{ t('transcriber.view.runningAgain') }}</p>
-      <fieldset class="transcript-controls" :disabled="isRunningAgain">
+      <fieldset class="transcript-controls" :disabled="isLocked">
         <TranscriptVersions
           :recording-id="recordingId"
           :revision="endedRuns"
           :may-replace="mayDiscard"
           @restored="onRestored"
+          @replacing="replacing = $event"
         />
       </fieldset>
       <RecordingNotices v-if="recording" :recording="recording" />
@@ -251,7 +257,7 @@ onMounted(load)
         @seek="onPlaybackProgress"
       />
       <!-- A disabled fieldset keeps a name that is being typed, where taking the panel away would drop it. -->
-      <fieldset v-if="recording && speakers.length" class="transcript-controls" :disabled="isRunningAgain">
+      <fieldset v-if="recording && speakers.length" class="transcript-controls" :disabled="isLocked">
         <SpeakersPanel :project-id="recording.project_id" :speakers="speakers" @changed="refresh" />
         <SpeakerSuggestions
           :recording-id="recordingId"
@@ -289,7 +295,7 @@ onMounted(load)
         :order="segmentOrder"
         :speakers="speakers"
         :playback="playback"
-        :locked="isRunningAgain"
+        :locked="isLocked"
         @seek="onSegmentSeek"
         @saved="onTextSaved"
         @outdated="refresh"

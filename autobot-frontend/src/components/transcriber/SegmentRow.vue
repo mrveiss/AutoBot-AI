@@ -5,7 +5,12 @@ import { computed, inject, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SegmentActions from '@/components/transcriber/SegmentActions.vue'
 import SegmentWords from '@/components/transcriber/SegmentWords.vue'
-import { MAX_SEGMENT_TEXT, SEGMENT_EDITING, type PlaybackClock } from '@/composables/transcriber/segmentEditing'
+import {
+  MAX_SEGMENT_TEXT,
+  SEGMENT_EDITING,
+  timedPieces,
+  type PlaybackClock,
+} from '@/composables/transcriber/segmentEditing'
 import type { Segment, Speaker } from '@/composables/transcriber/useTranscriberApi'
 import { useTranscriberStore } from '@/stores/transcriber/useTranscriberStore'
 
@@ -40,10 +45,7 @@ const hasDraft = computed(
 )
 const speakerName = computed(() => store.speakerName(props.segment.speaker_id))
 // Words are highlighted only while they still spell the segment: a correction drops back to plain text.
-const timedWords = computed(() => {
-  const { words, text } = props.segment
-  return words && words.map((w) => w.word).join(' ') === text ? words : null
-})
+const timedWords = computed(() => timedPieces(props.segment.text, props.segment.words))
 
 const editBox = ref<HTMLTextAreaElement | null>(null)
 const splitBox = ref<HTMLTextAreaElement | null>(null)
@@ -64,6 +66,7 @@ async function focusText() {
 }
 
 async function saveByKey() {
+  if (props.locked) return
   await edit.saveEdit(props.segment)
   // Moved on while the save was under way: leave the focus where it is now.
   const focused = document.activeElement
@@ -76,10 +79,11 @@ function cancelByKey() {
   return focusText()
 }
 
-// Writing over somebody else's change takes a deliberate Enter; leaving the editor only keeps the text.
+// Writing over somebody else's change takes a deliberate Enter, and a locked transcript takes no text at all:
+// leaving the editor then only keeps what was typed.
 function onEditorBlur() {
   if (!isEditing.value) return
-  if (conflict.value) edit.setAside()
+  if (conflict.value || props.locked) edit.setAside()
   else void edit.saveEdit(props.segment)
 }
 
@@ -147,6 +151,7 @@ function fmt(s: number) {
         v-model="editText"
         :aria-label="t('transcriber.correct.text')"
         :maxlength="MAX_SEGMENT_TEXT"
+        :readonly="locked"
         class="segment-edit-input"
         rows="2"
         @blur="onEditorBlur"

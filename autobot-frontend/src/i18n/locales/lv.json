@@ -4966,7 +4966,7 @@
       "loading": "Ielādē atšifrējumu…",
       "loadFailed": "Šo ierakstu neizdevās ielādēt.",
       "inProgress": "Notiek atšifrēšana… Kad tā būs pabeigta, teksts parādīsies šeit.",
-      "runningAgain": "Šis ieraksts tiek apstrādāts vēlreiz. Līdz tas beigsies, ir redzams iepriekšējais atšifrējums, un to nevar labot.",
+      "runningAgain": "Šis ieraksts tiek apstrādāts vēlreiz. Līdz tas beigsies, ir redzams iepriekšējais atšifrējums, un to nevar labot. Ja apstrāde ir iestrēgusi, palaidiet to vēlreiz projekta lapā.",
       "failed": "Atšifrēšana neizdevās.",
       "failedWithReason": "Atšifrēšana neizdevās: {reason}",
       "noSegments": "Šim ierakstam netika izveidots neviens fragments."

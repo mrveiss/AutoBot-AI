@@ -43,7 +43,8 @@ async function saveText(seg: Segment, value: string, base: string) {
   try {
     await api.updateSegment(seg.id, value, base)
   } catch (err) {
-    if (isHttpError(err) && err.status === 409) {
+    // 404: joined into another segment, or a new run has replaced it.
+    if (isHttpError(err) && (err.status === 409 || err.status === 404)) {
       if (err.code === 'changed') {
         conflicts.value[seg.id] = true
         edit.rebase(seg.id)

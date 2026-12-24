@@ -6137,7 +6137,7 @@
       "loading": "Transkript wird geladen…",
       "loadFailed": "Diese Aufnahme konnte nicht geladen werden.",
       "inProgress": "Transkription läuft… Der Text erscheint hier, sobald sie fertig ist.",
-      "runningAgain": "Diese Aufnahme wird erneut verarbeitet. Bis dahin wird das frühere Transkript angezeigt und kann nicht korrigiert werden.",
+      "runningAgain": "Diese Aufnahme wird erneut verarbeitet. Bis dahin wird das frühere Transkript angezeigt und kann nicht korrigiert werden. Hängt die Verarbeitung, starten Sie sie auf der Projektseite erneut.",
       "failed": "Die Transkription ist fehlgeschlagen.",
       "failedWithReason": "Die Transkription ist fehlgeschlagen: {reason}",
       "noSegments": "Für diese Aufnahme wurden keine Abschnitte erzeugt."

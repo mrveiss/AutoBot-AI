@@ -4949,7 +4949,7 @@
       "loading": "Wczytywanie transkrypcji…",
       "loadFailed": "Nie udało się wczytać tego nagrania.",
       "inProgress": "Trwa transkrypcja… Tekst pojawi się tutaj po jej zakończeniu.",
-      "runningAgain": "To nagranie jest przetwarzane ponownie. Do tego czasu widoczna jest wcześniejsza transkrypcja, której nie można poprawiać.",
+      "runningAgain": "To nagranie jest przetwarzane ponownie. Do tego czasu widoczna jest wcześniejsza transkrypcja, której nie można poprawiać. Jeśli przetwarzanie utknęło, uruchom je ponownie na stronie projektu.",
       "failed": "Transkrypcja nie powiodła się.",
       "failedWithReason": "Transkrypcja nie powiodła się: {reason}",
       "noSegments": "Dla tego nagrania nie powstały żadne fragmenty."

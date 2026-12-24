@@ -13,7 +13,11 @@ const props = defineProps<{
   /** Asked before the transcript is replaced; false keeps it. */
   mayReplace?: () => Promise<boolean>
 }>()
-const emit = defineEmits<{ (e: 'restored'): void }>()
+const emit = defineEmits<{
+  (e: 'restored'): void
+  /** True while the shown transcript is being replaced. */
+  (e: 'replacing', active: boolean): void
+}>()
 
 const { t } = useI18n()
 const api = useTranscriberApi()
@@ -33,6 +37,7 @@ async function load() {
 async function restore(version: number) {
   if (props.mayReplace && !(await props.mayReplace())) return
   failed.value = false
+  emit('replacing', true)
   try {
     await api.restoreVersion(props.recordingId, version)
     emit('restored')
@@ -40,6 +45,8 @@ async function restore(version: number) {
   } catch (err) {
     failed.value = true
     logger.error('Failed to restore a transcript version', err)
+  } finally {
+    emit('replacing', false)
   }
 }
 

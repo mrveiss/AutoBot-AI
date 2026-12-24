@@ -5,7 +5,7 @@
 // Correcting a transcript: conflicts, splitting, versions, people, and leaving with unsaved text.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { h } from 'vue'
+import { h, markRaw, ref } from 'vue'
 import { createI18n } from 'vue-i18n'
 import { createPinia, setActivePinia } from 'pinia'
 import { HttpError } from '@autobot/ui'
@@ -16,6 +16,7 @@ import ProjectSpeakers from '@/components/transcriber/ProjectSpeakers.vue'
 import SegmentTable from '@/components/transcriber/SegmentTable.vue'
 import SpeakerSuggestions from '@/components/transcriber/SpeakerSuggestions.vue'
 import UnsavedTextDialog from '@/components/transcriber/UnsavedTextDialog.vue'
+import VideoPlayer from '@/components/transcriber/VideoPlayer.vue'
 import WaveformPlayer from '@/components/transcriber/WaveformPlayer.vue'
 import TranscriptView from '@/views/transcriber/TranscriptView.vue'
 
@@ -129,6 +130,37 @@ describe('a text that somebody else has changed', () => {
 
     await wrapper.find('.segment-orphans button').trigger('click')
     expect(wrapper.find('.segment-orphans').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+describe('a segment that no longer exists on the server', () => {
+  it('has the page read the transcript again', async () => {
+    api.updateSegment.mockRejectedValue(new HttpError(404, 'Not Found'))
+    const wrapper = table()
+    await type(wrapper as Page, 'mine')
+    expect(wrapper.emitted('outdated')).toHaveLength(1)
+    wrapper.unmount()
+  })
+})
+
+describe('the words being spoken', () => {
+  const word = (text: string, start: number) => ({ word: text, start, end: start + 1 })
+
+  it.each([
+    ['one  two', ['one', 'two'], 'two'],
+    ['\u4F60\u597D\u5417', ['\u4F60\u597D', '\u5417'], '\u5417'],
+  ])('are marked in the spacing the text has: %s', (text, words, spoken) => {
+    const row = { ...segment(0, text), end_time: 5, words: words.map((value, index) => word(value, index)) }
+    const wrapper = table({ segments: [row], playback: markRaw({ time: ref(1.5) }) })
+    expect(wrapper.find('.segment-text').element.textContent).toBe(text)
+    expect(wrapper.find('.segment-word-active').text()).toBe(spoken)
+    wrapper.unmount()
+  })
+
+  it('are not marked once a correction has changed the text', () => {
+    const wrapper = table({ segments: [{ ...segment(0, 'one three'), words: [word('one', 0), word('two', 1)] }] })
+    expect(wrapper.find('.segment-word').exists()).toBe(false)
     wrapper.unmount()
   })
 })
@@ -300,6 +332,23 @@ describe('typed text on the page', () => {
     wrapper.unmount()
   })
 
+  it('cannot be typed while another version is being put in its place', async () => {
+    const { wrapper, answer } = await pageWithRefusedText()
+    const locked = () => wrapper.findComponent(SegmentTable).props('locked')
+    let refuse!: (reason: Error) => void
+    api.restoreVersion.mockReturnValue(new Promise((_resolve, reject) => { refuse = reject }))
+    await wrapper.find('.restore-version').trigger('click')
+    await flushPromises()
+    await answer(true)
+    expect(locked()).toBe(true)
+
+    refuse(new Error('offline'))
+    await flushPromises()
+    expect(locked()).toBe(false)
+    expect(wrapper.text()).toContain(en.transcriber.versions.failed)
+    wrapper.unmount()
+  })
+
   it('holds the user on the page until they decide', async () => {
     const { wrapper, answer } = await pageWithRefusedText()
     const closing = new Event('beforeunload', { cancelable: true })
@@ -315,6 +364,17 @@ describe('typed text on the page', () => {
     await answer(true)
     expect(await leave).toBe(true)
     wrapper.unmount()
+  })
+})
+
+describe('UnsavedTextDialog', () => {
+  it('shows the text and answers what its two buttons say', async () => {
+    const BaseModal = { template: '<div><slot /><slot name="actions" /></div>' }
+    const wrapper = mount(UnsavedTextDialog, { props: { texts: ['mine'] }, global: { plugins, stubs: { BaseModal } } })
+    expect(wrapper.find('textarea').element.value).toBe('mine')
+    await wrapper.find('.unsaved-keep').trigger('click')
+    await wrapper.find('.unsaved-discard').trigger('click')
+    expect(wrapper.emitted('answer')).toEqual([[false], [true]])
   })
 })
 
@@ -337,6 +397,18 @@ describe('what is shown is what is used', () => {
 
     expect(wrapper.find('.ai-result').text()).toBe('partial')
     expect(button(en.transcriber.ai.exportDocx)).toBeUndefined()
+  })
+
+  it('goes back to the position when the player has to load the video again', () => {
+    const wrapper = mount(VideoPlayer, { props: { videoUrl: '/media/7' }, global: { plugins } })
+    const video = wrapper.find('video').element
+    Object.defineProperty(video, 'currentTime', { value: 40, writable: true })
+    const load = vi.fn(() => { video.currentTime = 0 }) // what a browser does
+    video.load = load
+    ;(wrapper.vm as unknown as { reload: () => void }).reload()
+    expect(load).toHaveBeenCalledOnce()
+    expect(video.currentTime).toBe(40)
+    wrapper.unmount()
   })
 
   it('goes back to the position when the player has to load the audio again', async () => {

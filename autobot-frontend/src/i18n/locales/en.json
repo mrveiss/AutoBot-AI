@@ -11511,7 +11511,7 @@
       "loading": "Loading transcript…",
       "loadFailed": "Failed to load this recording.",
       "inProgress": "Transcription in progress… The transcript appears here when it is done.",
-      "runningAgain": "This recording is being run again. Until that ends, the earlier transcript is shown and cannot be corrected.",
+      "runningAgain": "This recording is being run again. Until that ends, the earlier transcript is shown and cannot be corrected. If it is stuck, start it again from the project page.",
       "failed": "Transcription failed.",
       "failedWithReason": "Transcription failed: {reason}",
       "noSegments": "No transcript segments were produced for this recording."
