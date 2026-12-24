@@ -6,9 +6,13 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
 
+from chat_workflow import final_pass
 from chat_workflow.graph_parse_feedback import apply_parse_feedback
+from chat_workflow.reflection_gate import NO_ANSWER_FALLBACK
 from chat_workflow.reply_persistence import reply_prose_text
 from chat_workflow.tool_call_args import clean_reply_text, lacks_answer, visible_answer
 
@@ -131,3 +135,50 @@ def test_a_bare_mention_stays_beside_another_calls_closer(mention):
 def test_a_quoted_mention_stays_beside_a_stray_closer():
     reply = "I use the `<TOOL_CALL>` tag.\n</TOOL_CALL>"
     assert clean_reply_text(reply) == "I use the `<TOOL_CALL>` tag."
+
+
+# The decision table of ``unparsed_calls._self_closes``, one group of rows per cell.
+SELF_CLOSING = {
+    "1-readable": "<TOOL_CALL tool='x' params='{}'/>",
+    "2-quote": "<TOOL_CALL tool='x' params='{\"q\": \"the users' files\"}' />",
+    "2-quote-no-blank": "<TOOL_CALL tool='x' params='{\"q\": \"the users' files\"}'/>",
+    "2-brace": '<TOOL_CALL tool="x" params={"a": 1} />',
+    "2-brace-no-blank": '<TOOL_CALL tool="x" params={"a": 1}/>',
+    "2-no-params": "<TOOL_CALL tool='the users' files' />",
+}
+NOT_SELF_CLOSING = {
+    "3-element": '<TOOL_CALL name="execute_command" params=\'{"command":"echo <br/> >> index.html',
+    "3-other-quote": '<TOOL_CALL name="execute_command" params=\'{"command":"echo <a href="x"/> >> index.html',
+    "3-brace-in-quoted": '<TOOL_CALL name="execute_command" params=\'{"command":"echo ${HOME}/> index.html',
+    "3-unquoted": '<TOOL_CALL name="execute_command" params={"command":"echo <a href="x"/> >> index.html',
+    "4-closes-later": "<TOOL_CALL tool='x' params='{\"q\": \"the users' a/>b\"}'>x",
+    "4-closes-later-after-quote": "<TOOL_CALL tool='x' params='{\"h\": \"the users' <a b='1'/> link\"}'>x",
+    "5-readable": "<TOOL_CALL tool='x' params='{}'> The answer is 4.",
+    "5-unreadable": "<TOOL_CALL tool='x' params='{\"q\": \"the users' files\"}'> The answer is 4.",
+}
+
+
+@pytest.mark.parametrize("call", SELF_CLOSING.values(), ids=SELF_CLOSING.keys())
+def test_a_self_closing_cell_keeps_the_text_after_its_tag(call):
+    reply = f"{call} The answer is 4."
+    assert reply_prose_text(reply) == visible_answer(reply) == "The answer is 4."
+    assert not lacks_answer(reply, 2)
+
+
+@pytest.mark.parametrize("reply", NOT_SELF_CLOSING.values(), ids=NOT_SELF_CLOSING.keys())
+def test_a_cell_that_does_not_self_close_runs_to_the_end(reply):
+    assert visible_answer(reply) == "" and lacks_answer(reply, 2)
+
+
+@pytest.mark.asyncio
+async def test_a_call_cut_off_after_an_element_gets_one_fallback():
+    streamed: list = []
+    text = NOT_SELF_CLOSING["3-element"]
+    held = AsyncMock(return_value=(0, [{"type": "response", "content": text}], text, ("step", 0.0)))
+    with (
+        patch.object(final_pass, "_run_held", held),
+        patch("chat_workflow.graph_hooks._emit_planned_agent_complete_hook", AsyncMock()),
+    ):
+        out = await final_pass.run_final_pass({}, {"configurable": {"stream_callback": streamed.append}})
+    assert [m["content"] for m in out["workflow_messages"]] == [NO_ANSWER_FALLBACK]
+    assert [m["content"] for m in streamed if m.get("content") == NO_ANSWER_FALLBACK] == [NO_ANSWER_FALLBACK]

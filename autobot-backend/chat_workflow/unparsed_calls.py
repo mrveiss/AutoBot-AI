@@ -39,6 +39,8 @@ _WHOLE_TAG_RE = re.compile(
 #: and ``>`` ahead of any element.
 _BLOB_END_RE = re.compile(r"\}\s*[\"']\s*/?>")
 _QUOTE_END_RE = re.compile(r"(?:[^<]|<(?![A-Za-z/]))*?[\"']\s*/?>")
+#: The quote that opens ``params``; empty when the value is unquoted.
+_PARAMS_QUOTE_RE = re.compile(r"\sparams\s*=\s*([\"']?)", re.IGNORECASE)
 
 
 def _tag_end(text: str, opening: re.Match) -> int:
@@ -65,15 +67,37 @@ def _code_region(bounds: list[int], pos: int) -> int:
     return index if index % 2 else 0
 
 
-def _self_closes(text: str, start: int, end: int, stop: int) -> bool:
-    """True when the tag from *start* to *end* closes itself.
+def _value_ended(tag: str) -> bool:
+    """True when a value visibly ends before the ``/>`` of *tag*: the quote that opened ``params``, or ``}`` when
+    ``params`` is unquoted; any quote or ``}`` when there is no ``params``. Blanks before the ``/>`` are skipped."""
+    params = _PARAMS_QUOTE_RE.search(tag)
+    ends = (params.group(1) or "}") if params else ('"', "'", "}")
+    return tag[:-2].rstrip().endswith(ends)
 
-    A tag whose attributes cannot be read ends at its first ``>``, which closes it only if no quoted value goes on.
+
+def _self_closes(text: str, start: int, end: int, stop: int) -> bool:
+    """True when the tag from *start* to *end* closes itself. A readable tag is one ``_WHOLE_TAG_RE`` matches; an
+    unreadable one ends at its first ``>``. A value closes later when its end still follows, before *stop*.
+
+    ====  ==========  ========  ====================  ==================  ============
+    cell  tag         ends in   before the ``/>``     value closes later  self-closing
+    ====  ==========  ========  ====================  ==================  ============
+    1     readable    ``/>``    anything              not asked           yes
+    2     unreadable  ``/>``    a value's end         no                  yes
+    3     unreadable  ``/>``    no value's end        no                  no
+    4     unreadable  ``/>``    anything              yes                 no
+    5     either      ``>``     anything              not asked           no
+    ====  ==========  ========  ====================  ==================  ============
+
+    "A value's end" is ``_value_ended``. Cell 3 is a generation cut off inside a value (``echo <br/>``). Known
+    limit: a cut-off value whose own quote stands right before an inner ``/>`` reads as cell 1 or 2.
     """
     if not text.endswith("/>", 0, end):
         return False
     if _WHOLE_TAG_RE.match(text, start):
         return True
+    if not _value_ended(text[start:end]):
+        return False
     return not (_BLOB_END_RE.search(text, end, stop) or _QUOTE_END_RE.match(text, end, stop))
 
 
