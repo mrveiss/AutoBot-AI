@@ -59,3 +59,33 @@ async def test_a_parallel_tool_dict_result_is_withheld():
 @pytest.mark.asyncio
 async def test_an_escalated_knowledge_context_returns_no_results():
     assert await budget_grounded_context([{"content": FLAGGED}]) == ("", [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("escalate", [False, True], ids=["blocked", "escalated"])
+async def test_a_withheld_result_runs_the_tool_exactly_once(monkeypatch, escalate):
+    monkeypatch.setattr(firewall, "_ESCALATE_INSTEAD_OF_BLOCK", escalate)
+    dispatch = AsyncMock(return_value=RAW)
+    call = ParallelToolCall(tool_name="read", arguments={})
+    results = await ParallelToolExecutor(tool_dispatcher=dispatch).execute_batch([call])
+    assert dispatch.await_count == 1
+    assert "withheld by content firewall" in results[call.call_id]["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_retry_whose_output_is_withheld_stops_there():
+    dispatch = AsyncMock(side_effect=[ValueError("boom"), RAW, RAW])
+    call = ParallelToolCall(tool_name="read", arguments={})
+    results = await ParallelToolExecutor(tool_dispatcher=dispatch).execute_batch([call])
+    assert dispatch.await_count == 2
+    assert "withheld by content firewall" in results[call.call_id]["error"]
+    assert "withheld by content firewall" in call.error
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [ValueError("boom"), TimeoutError()], ids=["error", "timeout"])
+async def test_an_ordinary_failure_is_still_retried(failure):
+    dispatch = AsyncMock(side_effect=failure)
+    executor = ParallelToolExecutor(tool_dispatcher=dispatch)
+    await executor.execute_batch([ParallelToolCall(tool_name="read", arguments={})])
+    assert dispatch.await_count == 1 + executor.config.max_retries
