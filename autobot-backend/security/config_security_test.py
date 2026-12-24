@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from autobot_shared.logging_manager import get_logger
 from config.loader import _convert_env_value, load_yaml_config
 from config.manager import ConfigManager as ConfigManager
@@ -425,14 +426,15 @@ class TestSecretsHandlingInConfig:
 
         try:
             config_manager = ConfigManager()
-            config_manager.set_nested("secret.api_key", "sk-very-secret-key-12345")
+            api_key = openai_api_key(body="very-secret-key-12345")
+            config_manager.set_nested("secret.api_key", api_key)
             config_manager.set_nested("secret.password", "super_secret_password")
 
             # Get the log output
             log_output = log_capture.getvalue()
 
             # Secrets should not appear in logs
-            assert "sk-very-secret-key-12345" not in log_output
+            assert api_key not in log_output
             assert "super_secret_password" not in log_output
 
         finally:

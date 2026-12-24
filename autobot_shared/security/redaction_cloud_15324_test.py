@@ -13,6 +13,7 @@ people route around, which is how the disclosure returns.
 
 from __future__ import annotations
 
+from autobot_shared.fake_credentials import aws_access_key_id
 from autobot_shared.security.redaction import redact_cloud_identifiers, redact_provider_error
 
 # The shape boto3 actually produces, from an AccessDenied on InvokeModel.
@@ -71,5 +72,5 @@ class TestProviderErrorRendering:
 
     def test_secret_patterns_still_apply(self) -> None:
         """It composes with the existing redactor rather than replacing it."""
-        out = redact_provider_error(RuntimeError("failed: api_key=AKIAIOSFODNN7EXAMPLE"))
-        assert "AKIAIOSFODNN7EXAMPLE" not in out
+        out = redact_provider_error(RuntimeError(f"failed: api_key={aws_access_key_id()}"))
+        assert aws_access_key_id() not in out

@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from autobot_shared.fake_credentials import openai_api_key
 from services.llm_api_key_service import (
     LLMApiKeyRecord,
     LLMApiKeyService,
@@ -45,7 +46,7 @@ def _make_record(**kwargs) -> LLMApiKeyRecord:
 
 
 def test_parse_key_id_from_bearer_valid():
-    assert _parse_key_id_from_bearer("sk-abcd1234-" + "a" * 32) == "abcd1234"
+    assert _parse_key_id_from_bearer(openai_api_key(body="abcd1234-" + "a" * 32)) == "abcd1234"
 
 
 def test_parse_key_id_from_bearer_invalid():
@@ -55,7 +56,7 @@ def test_parse_key_id_from_bearer_invalid():
 
 
 def test_hash_determinism():
-    raw = "sk-abcd1234-" + "b" * 32
+    raw = openai_api_key(body="abcd1234-" + "b" * 32)
     assert _hash_raw_key(raw) == _hash_raw_key(raw)
     assert _hash_raw_key(raw) == hashlib.sha256(raw.encode()).hexdigest()
 
@@ -211,7 +212,7 @@ async def test_authenticate_key_wrong_hash():
     rec = _make_record(key_id="abcd1234", key_hash="wronghash" * 7 + "wronghas")
     svc._redis = make_async_redis(hgetall_returns=rec.to_redis_hash())
 
-    result = await svc.authenticate_key("sk-abcd1234-" + "z" * 32)
+    result = await svc.authenticate_key(openai_api_key(body="abcd1234-" + "z" * 32))
     assert result is None
 
 

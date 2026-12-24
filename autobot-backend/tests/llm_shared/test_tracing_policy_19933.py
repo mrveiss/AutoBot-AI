@@ -12,7 +12,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-KEY = "sk-" + "Zq7" * 14  # built at runtime: a literal key trips the secret scanner
+from autobot_shared.fake_credentials import openai_api_key
+
+KEY = openai_api_key(body="Zq7" * 14)
 PRIVATE_TEXT = "quarterly payroll for ACME"
 
 

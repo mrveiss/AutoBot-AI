@@ -33,7 +33,7 @@ if _BACKEND_DIR not in sys.path:
 
 from knowledge.connectors.audio_connector import (
     AudioConnector,
-    TranscriptionUnavailableError,
+    SpeechModelUnavailableError,
     _is_youtube_url,
     _source_id_for,
     _validate_local_path,
@@ -235,9 +235,9 @@ async def test_fetch_content_raises_when_the_pipeline_cannot_transcribe():
 
     try:
         connector = AudioConnector(_make_config(sources=[tmp_path]))
-        pipeline = AsyncMock(side_effect=TranscriptionUnavailableError("model missing"))
+        pipeline = AsyncMock(side_effect=SpeechModelUnavailableError("model missing"))
         with patch("knowledge.connectors.audio_connector._transcribe_with_pipeline", new=pipeline):
-            with pytest.raises(TranscriptionUnavailableError):
+            with pytest.raises(SpeechModelUnavailableError):
                 await connector.fetch_content(_source_id_for(tmp_path))
     finally:
         os.unlink(tmp_path)

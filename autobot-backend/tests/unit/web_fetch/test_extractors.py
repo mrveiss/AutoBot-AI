@@ -239,6 +239,7 @@ def _make_firewall_verdict(blocked: bool = False, content: str = "# Hello") -> M
     """Return a mock firewall verdict that passes through by default."""
     v = MagicMock()
     v.blocked = blocked
+    v.escalated = False
     v.content = content
     v.risk = MagicMock()
     v.risk.value = "none"

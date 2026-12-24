@@ -453,13 +453,16 @@ class ModelManager:
 
     @staticmethod
     async def get_available_models() -> Metadata:
-        """Get list of available LLM models from all configured providers"""
+        """Get list of available LLM models from all configured providers.
+
+        ``ollama_reachable`` is False when the Ollama lookup failed, so a caller can tell that from an empty list.
+        """
         models = []
 
         try:
             # Get Ollama models
-            ollama_models = await ModelManager._get_ollama_models()
-            models.extend(ollama_models)
+            ollama_models = await ModelManager._fetch_ollama_models()
+            models.extend(ollama_models or [])
 
             # Add configured models from config
             llm_config = config_manager.get("llm_config", {})
@@ -475,7 +478,12 @@ class ModelManager:
                         }
                     )
 
-            return {"status": "success", "models": models, "total_count": len(models)}
+            return {
+                "status": "success",
+                "models": models,
+                "total_count": len(models),
+                "ollama_reachable": ollama_models is not None,
+            }
         except Exception as e:
             logger.error("Error getting available models: %s", str(e))
             return {
@@ -483,6 +491,7 @@ class ModelManager:
                 "error": "Internal server error",
                 "models": [],
                 "total_count": 0,
+                "ollama_reachable": False,
             }
 
     @staticmethod
@@ -507,7 +516,12 @@ class ModelManager:
 
     @staticmethod
     async def _get_ollama_models() -> list:
-        """Get models from Ollama service"""
+        """Get models from Ollama service; [] when there are none or the lookup failed."""
+        return await ModelManager._fetch_ollama_models() or []
+
+    @staticmethod
+    async def _fetch_ollama_models() -> list | None:
+        """Get models from Ollama service; None when the lookup failed."""
         try:
             ollama_config = config_manager.get_nested("llm_config.ollama", {})
             ollama_host = ollama_config.get("host", get_ollama_url())
@@ -524,10 +538,10 @@ class ModelManager:
                 suppress_error_log=True,
             ) as response:
                 if response.status != 200:
-                    return []
+                    return None
                 ollama_data = await response.json()
                 raw_models = ollama_data.get("models", [])
                 return [ModelManager._parse_ollama_model(model) for model in raw_models]
         except Exception as e:
             ModelManager._log_ollama_warning_if_needed(e)
-            return []
+            return None

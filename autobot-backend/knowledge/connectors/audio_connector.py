@@ -82,7 +82,7 @@ def _source_id_for(path_or_url: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-class TranscriptionUnavailableError(RuntimeError):
+class SpeechModelUnavailableError(RuntimeError):
     """The pinned pipeline could not transcribe; nothing is ingested."""
 
 
@@ -108,7 +108,7 @@ async def _transcribe_with_pipeline(audio_path: str, language: str | None, timeo
             keep=lambda piece, rms: _reject_hallucinated_transcript(piece, language, rms),
         )
     if transcript is None:
-        raise TranscriptionUnavailableError("The speech recognition model could not be loaded; see the backend log")
+        raise SpeechModelUnavailableError("The speech recognition model could not be loaded; see the backend log")
     return transcript
 
 

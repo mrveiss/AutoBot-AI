@@ -15,7 +15,7 @@ from api.knowledge import upload_audio_file
 from api.knowledge_audio import audio_ingest_message, audio_ingest_result, fetch_transcript
 from api.schemas_knowledge_audio import AudioIngestRequest
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_SIZE
-from knowledge.connectors.audio_connector import TranscriptionUnavailableError
+from knowledge.connectors.audio_connector import SpeechModelUnavailableError
 from knowledge.schemas import AudioIngestResponse
 from media.audio.recording_energy import UnmeasurableAudioError
 
@@ -56,7 +56,7 @@ def test_the_message_names_the_model_that_transcribed():
     ("failure", "status"),
     [
         (UnmeasurableAudioError("/srv/internal/path"), 422),
-        (TranscriptionUnavailableError("/srv/internal/path"), 503),
+        (SpeechModelUnavailableError("/srv/internal/path"), 503),
         (asyncio.TimeoutError("/srv/internal/path"), 504),
     ],
 )

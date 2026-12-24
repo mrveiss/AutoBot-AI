@@ -22,7 +22,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-_SECRET = "sk-" + "abcdefghijklmnopqrstuvwxyz123456"
+from autobot_shared.fake_credentials import openai_api_key
+
+_SECRET = openai_api_key()
 
 
 @pytest.mark.asyncio
