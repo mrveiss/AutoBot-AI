@@ -2,28 +2,29 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""A shared, shielded in-flight task has ONE home: ``autobot_shared.single_flight`` (#22597).
+"""A shared in-flight task has ONE home: ``autobot_shared.single_flight`` (#22597).
 
-The copied shape: a task is created, kept in a slot that outlives the call, and later callers await it
-through ``asyncio.shield``. Each copy had its own slot clearing, exception retrieval and loop check, so a
-fix to one never reached the rest.
+The copied shape: a task is created, kept in a slot that outlives the call, and later callers await it. Each
+copy had its own slot clearing, exception retrieval and loop check, so a fix to one never reached the rest.
 
-A function is reported when BOTH hold:
+A slot is an attribute, a subscript, a ``global`` name or a ``setattr`` target; a spawn is ``create_task``,
+``ensure_future`` or ``fire_and_forget``. Only modules that put a spawned task in a slot are judged, and a
+function in one is reported when it does any of these:
 
-* its module stores a spawned task (``create_task`` / ``ensure_future`` / ``fire_and_forget``) in a slot:
-  an attribute, a subscript, a ``global`` name or ``setattr``; and
-* the function calls ``shield`` on a slot, or on a local it put into or read out of one.
+* calls ``shield`` on a slot, on a local it put into or read out of one, or on a call to a plain (not async)
+  function of the module that returns such a task;
+* itself puts a spawned task in a slot and then waits on that slot's task: a bare ``await``, ``asyncio.wait``
+  or ``asyncio.wait_for``. A task it also ``.cancel()``s is left out (cancel, await, respawn).
 
-A task that only one caller awaits (spawned into a local and shielded from that caller's cancel) and a
-background task that is never shielded are not reported.
+A task that only one caller awaits and a background task nobody waits on are not reported.
 
-NOT seen, stated: a shared task awaited without ``shield``; one handed back by a helper and shielded at
-the call (``shield(self._live())``); a slot filled in one module and shielded in another; a per-key
-``asyncio.Lock`` with a re-check (a different mechanism: each waiter runs its own code); ``asyncio.wait``.
+NOT seen, stated: a bare or ``wait`` form in a function other than the one that spawns; ``asyncio.gather`` or
+``as_completed``; a slot filled in one module and awaited in another; a task kept in a list or a set; a
+per-key ``asyncio.Lock`` with a re-check (a different mechanism: each waiter runs its own code).
 
-``_DEFERRED`` lists the copies not migrated yet and ``_OTHER_SEMANTICS`` reviewed non-copies. Both are
-exact: a stale or a missing entry fails, so while ``_DEFERRED`` has rows they are also the live positive
-control; the planted copies below stay when it is empty.
+``_DEFERRED`` lists copies not migrated yet, exact in both directions, so its rows are also the live positive
+control. ``_JUDGED_DIFFERENT`` records sites that look alike and are not copies, so the next reader does not
+re-open them; a row whose file or name is gone fails.
 """
 
 from __future__ import annotations
@@ -40,8 +41,20 @@ from tools.lint._scan_helpers import tracked_paths
 _HOME = "autobot_shared/single_flight.py"
 _SPAWNERS = {"create_task", "ensure_future", "fire_and_forget"}
 _SKIP = re.compile(r"(^|/)(repo_tests|tests|testkit|node_modules|e2e)/|(_test\.py|/test_[^/]*\.py|conftest\.py)$")
-#: Floor on non-test Python files examined: finding nothing is also what a broken sweep reports.
-MIN_FILES = 3500
+
+#: Proof of reach: the home and one file of each large Python tree must be among the files swept.
+_ANCHORS = frozenset(
+    {
+        _HOME,
+        "autobot-backend/main.py",
+        "autobot-slm-backend/main.py",
+        "autobot-npu-worker/resources/windows-npu-worker/app/async_compat.py",
+        "autobot-infrastructure/shared/scripts/startup_coordinator.py",
+        "pipeline-scripts/check_workflow_path_filters.py",
+        "scripts/python_file_size_known_large.py",
+        "tools/lint/_scan_helpers.py",
+    }
+)
 
 #: Copies still to migrate: (file, function) -> what blocks it. This table only shrinks.
 _DEFERRED = {
@@ -52,8 +65,26 @@ _DEFERRED = {
     ): "open PR #23749 held the file",
 }
 
-#: Matched by shape but a different concept: (file, function) -> why.
-_OTHER_SEMANTICS: dict[tuple[str, str], str] = {}
+#: Looks like single flight, judged a different thing: (file, name defined there) -> why.
+_JUDGED_DIFFERENT = {
+    ("autobot-backend/chat_history/rolling_summary.py", "_RefreshLock"): (
+        "cross-process Redis lock; the loser returns False and shares no result"
+    ),
+    ("autobot-backend/llm_shared/provider_token_refresh.py", "single_flight_refresh"): (
+        "each caller's read/refresh uses its own DB session, so a shared task could outlive it; waiters re-read"
+    ),
+    ("autobot-backend/knowledge/connectors/credential_store.py", "refresh_lease"): "cross-worker Redis lease",
+    ("autobot-backend/plugin_enable_state.py", "cached_decisions"): (
+        "lock and re-check: a waiter re-reads after a write, a shared task would hand it the stale read"
+    ),
+    ("autobot-backend/api/codebase_analytics/endpoints/shared.py", "_auto_index_inflight"): (
+        "dedupe set; later callers return at once"
+    ),
+    ("autobot-backend/knowledge/retrieval_invalidation.py", "invalidation_pending"): (
+        "a flag; callers that lose do not wait"
+    ),
+    ("autobot_shared/redis_scan.py", "cached_count"): "lock and re-check that serves the stale count on failure",
+}
 
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -70,73 +101,154 @@ def _is_slot(node: ast.AST, global_names: set[str]) -> bool:
     return isinstance(node, ast.Name) and node.id in global_names
 
 
-def _is_slot_read(node: ast.AST, global_names: set[str]) -> bool:
-    if _call_name(node) == "getattr":
-        return True
-    if _call_name(node) == "get" and isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-        return isinstance(node.func.value, (ast.Name, ast.Attribute))
-    return _is_slot(node, global_names)
+def _slot_key(node: ast.AST, global_names: set[str]) -> str | None:
+    """Which slot *node* reads or writes: ``self._task``, or the container of ``d[k]`` / ``d.get(k)``."""
+    if _call_name(node) == "getattr" and len(node.args) > 1:
+        return f"{ast.unparse(node.args[0])}.@{ast.unparse(node.args[1])}"
+    if _call_name(node) == "get" and isinstance(node.func, ast.Attribute):
+        return ast.unparse(node.func.value)
+    if not _is_slot(node, global_names):
+        return None
+    return ast.unparse(node.value if isinstance(node, ast.Subscript) else node)
 
 
-def _scan_function(fn: ast.AST) -> tuple[bool, bool]:
-    """(stores a spawned task in a slot, shields a slot or a slot-linked local)."""
-    nodes = list(ast.walk(fn))
-    global_names = {name for n in nodes if isinstance(n, ast.Global) for name in n.names}
-    spawned: set[str] = set()
-    linked: set[str] = set()
-    stored: set[str] = set()
-    stores = False
-    for node in (n for n in nodes if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None):
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        names = {t.id for t in targets if isinstance(t, ast.Name)}
-        into_slot = any(_is_slot(t, global_names) for t in targets)
-        if _call_name(node.value) in _SPAWNERS:
-            spawned |= names
-            stores |= into_slot
-        if into_slot and isinstance(node.value, ast.Name):
-            stored.add(node.value.id)
-        if into_slot or _is_slot_read(node.value, global_names):
-            linked |= names
-    for call in (n for n in nodes if _call_name(n) == "setattr" and len(n.args) == 3):
-        if isinstance(call.args[2], ast.Name):
-            stored.add(call.args[2].id)
-    linked |= stored
-    shields = any(
-        _is_slot(arg, global_names) or (isinstance(arg, ast.Name) and arg.id in linked)
-        for n in nodes
-        if _call_name(n) == "shield"
-        for arg in n.args[:1]
-    )
-    return stores or bool(stored & spawned), shields
+class _Function:
+    """What one function does with spawned tasks and slots."""
+
+    def __init__(self, fn: ast.AST) -> None:
+        self.fn = fn
+        self.nodes = list(ast.walk(fn))
+        self.globals = {name for n in self.nodes if isinstance(n, ast.Global) for name in n.names}
+        assigns = [n for n in self.nodes if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None]
+        self.assigns = [(n.targets if isinstance(n, ast.Assign) else [n.target], n.value) for n in assigns]
+        self.spawned = {
+            t.id for ts, v in self.assigns if _call_name(v) in _SPAWNERS for t in ts if isinstance(t, ast.Name)
+        }
+        self.into: set[str] = set()  # slots that receive a spawned task here
+        self.stored: set[str] = set()  # locals written to a slot here
+        self._collect_writes()
+
+    def _collect_writes(self) -> None:
+        for targets, value in self.assigns:
+            spawns = _call_name(value) in _SPAWNERS or getattr(value, "id", None) in self.spawned
+            for target in (t for t in targets if _is_slot(t, self.globals)):
+                if isinstance(value, ast.Name):
+                    self.stored.add(value.id)
+                if spawns:
+                    self.into.add(_slot_key(target, self.globals))
+                    self.stored |= {t.id for t in targets if isinstance(t, ast.Name)}  # d[k] = task = spawn()
+        for call in (n for n in self.nodes if _call_name(n) == "setattr" and len(n.args) == 3):
+            if isinstance(call.args[2], ast.Name):
+                self.stored.add(call.args[2].id)
+                if call.args[2].id in self.spawned:
+                    self.into.add(f"{ast.unparse(call.args[0])}.@{ast.unparse(call.args[1])}")
+
+    def read_from(self, slots: set[str] | None) -> set[str]:
+        """Locals assigned from a slot: any slot, or one of *slots*."""
+        names: set[str] = set()
+        for targets, value in self.assigns:
+            key = _slot_key(value, self.globals)
+            if key is not None and (slots is None or key in slots):
+                names |= {t.id for t in targets if isinstance(t, ast.Name)}
+        return names
+
+    def shields(self, returners: set[str]) -> bool:
+        linked = self.read_from(None) | self.stored
+        return any(
+            _is_slot(arg, self.globals) or getattr(arg, "id", None) in linked or _call_name(arg) in returners
+            for n in self.nodes
+            if _call_name(n) == "shield"
+            for arg in n.args[:1]
+        )
+
+    def _awaited(self):
+        """Expressions waited on by a bare ``await``, ``asyncio.wait`` or ``asyncio.wait_for``."""
+        for node in self.nodes:
+            if isinstance(node, ast.Await) and not isinstance(node.value, ast.Call):
+                yield node.value
+            elif _call_name(node) in {"wait", "wait_for"} and node.args:
+                if ast.unparse(node.func).startswith("asyncio.") or isinstance(node.func, ast.Name):
+                    first = node.args[0]
+                    yield from first.elts if isinstance(first, (ast.Set, ast.List, ast.Tuple)) else [first]
+
+    def waits_on_own_slot(self) -> bool:
+        if not self.into:
+            return False
+        held = (self.spawned & self.stored) | self.read_from(self.into)
+        cancelled = {ast.unparse(n.func.value) for n in self.nodes if _call_name(n) == "cancel" and not n.args}
+        return any(
+            (getattr(e, "id", None) in held or _slot_key(e, self.globals) in self.into)
+            and ast.unparse(e) not in cancelled
+            for e in self._awaited()
+        )
+
+    def returns_slot_task(self, module_slots: set[str]) -> bool:
+        """A plain function handing a slot-held task to its caller."""
+        if not isinstance(self.fn, ast.FunctionDef):
+            return False
+        linked = self.read_from(module_slots) | self.stored
+        return any(
+            getattr(n.value, "id", None) in linked or _slot_key(n.value, self.globals) in module_slots
+            for n in self.nodes
+            if isinstance(n, ast.Return) and n.value is not None
+        )
 
 
 def copies_in(source: str) -> list[str]:
-    """Names of the functions in *source* that hand-roll a shared shielded task."""
+    """Names of the functions in *source* that hand-roll a shared task."""
     tree = parse_cache.parse(source)
-    scans = [(fn.name, *_scan_function(fn)) for fn in ast.walk(tree) if isinstance(fn, _FUNCTIONS)]
-    if not any(stores for _, stores, _ in scans):
+    functions = [_Function(n) for n in ast.walk(tree) if isinstance(n, _FUNCTIONS)]
+    slots = set().union(*(f.into for f in functions))
+    if not slots:
         return []
-    return sorted({name for name, _, shields in scans if shields})
+    returners = {f.fn.name for f in functions if f.returns_slot_task(slots)}
+    return sorted({f.fn.name for f in functions if f.shields(returners) or f.waits_on_own_slot()})
+
+
+def defines(source: str, name: str) -> bool:
+    """True when *source* defines or assigns *name* (function, class or variable)."""
+    return any(
+        (isinstance(n, (*_FUNCTIONS, ast.ClassDef)) and n.name == name)
+        or (isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and n.id == name)
+        for n in ast.walk(parse_cache.parse(source))
+    )
 
 
 @functools.lru_cache(maxsize=1)
-def _sweep() -> tuple[set[tuple[str, str]], list[str]]:
+def _sweep() -> tuple[set[tuple[str, str]], frozenset[str]]:
     root = repo_root()
-    files = [rel for rel in tracked_paths(root, "*.py") if rel != _HOME and not _SKIP.search(rel)]
+    files = frozenset(rel for rel in tracked_paths(root, "*.py") if not _SKIP.search(rel))
     found: set[tuple[str, str]] = set()
     for rel in files:
         text = (root / rel).read_text(encoding="utf-8", errors="replace")
-        if "shield" in text:
+        if any(spawner in text for spawner in _SPAWNERS):
             found |= {(rel, name) for name in copies_in(text)}
     return found, files
 
 
 def test_no_hand_rolled_single_flight_outside_the_home() -> None:
     found, files = _sweep()
-    assert len(files) >= MIN_FILES, f"the sweep reached only {len(files)} files"
-    known = set(_DEFERRED) | set(_OTHER_SEMANTICS)
-    assert not found - known, f"use SingleFlight from {_HOME} (#22597): {sorted(found - known)}"
-    assert not known - found, f"table entries that match nothing; delete them: {sorted(known - found)}"
+    reached = _ANCHORS & files
+    assert len(reached) == len(_ANCHORS), f"the sweep did not reach: {sorted(_ANCHORS - files)}"
+    assert not found - set(_DEFERRED), f"use SingleFlight from {_HOME} (#22597): {sorted(found - set(_DEFERRED))}"
+    assert not set(_DEFERRED) - found, f"migrated or gone; delete the rows: {sorted(set(_DEFERRED) - found)}"
+
+
+def test_every_judged_site_still_exists() -> None:
+    root = repo_root()
+    gone = sorted(
+        (rel, name)
+        for rel, name in _JUDGED_DIFFERENT
+        if not (root / rel).is_file() or not defines((root / rel).read_text(encoding="utf-8"), name)
+    )
+    assert not gone, f"_JUDGED_DIFFERENT rows whose site is gone; delete or move them: {gone}"
+
+
+def test_a_row_whose_name_is_gone_is_noticed() -> None:
+    source = "class _Lock:\n    pass\nasync def refresh():\n    pass\n_inflight: set = set()\n"
+    for name in ("_Lock", "refresh", "_inflight"):
+        assert defines(source, name), name
+    assert not defines(source, "gone")
 
 
 _DICT = (
@@ -163,8 +275,27 @@ _SPLIT = (
 )
 
 
+_WAIT = (
+    "async def get(key):\n    task = D.get(key)\n    if task is None:\n"
+    "        task = D[key] = asyncio.create_task(build())\n    await asyncio.wait((task,))\n"
+    "    return task.result()\n"
+)
+_WAIT_FOR = (
+    "class C:\n    async def get(self):\n        if self._task is None:\n"
+    "            self._task = asyncio.create_task(build())\n        return await asyncio.wait_for(self._task, 5)\n"
+)
+_BARE = (
+    "async def get(key):\n    task = _PENDING.get(key)\n    if task is None:\n"
+    "        task = _PENDING[key] = asyncio.create_task(build())\n    return await task\n"
+)
+_HANDED_BACK = (
+    "def live():\n    global _p\n    if _p is None:\n        _p = fire_and_forget(run(), name='x')\n"
+    "    return _p\nasync def get():\n    await asyncio.wait_for(asyncio.shield(live()), 5)\n"
+)
+
+
 def test_the_detector_flags_each_planted_copy() -> None:
-    for source in (_DICT, _ATTRIBUTE, _SETATTR, _GLOBAL, _SPLIT):
+    for source in (_DICT, _ATTRIBUTE, _SETATTR, _GLOBAL, _SPLIT, _WAIT, _WAIT_FOR, _BARE, _HANDED_BACK):
         assert copies_in(source) == ["get"], source
 
 
@@ -176,10 +307,19 @@ def test_the_detector_leaves_ordinary_tasks_alone() -> None:
         "class C:\n    async def start(self):\n        self._loop = asyncio.create_task(self._run())\n"
         "    async def flush(self):\n        cleanup = asyncio.ensure_future(self._unmark())\n"
         "        await asyncio.shield(cleanup)\n",
-        # A background task kept in a registry and never shielded.
+        # A background task kept in a registry and never waited on.
         "async def f(key):\n    _TASKS[key] = asyncio.create_task(work(key))\n",
         # A shield of a fresh coroutine.
         "async def f(lease):\n    await asyncio.shield(lease.release())\n",
+        # Cancel the old worker, wait for it to end, start another.
+        "async def f(ctx):\n    worker = ctx.get('w')\n    worker.cancel()\n    await worker\n"
+        "    ctx['w'] = asyncio.create_task(run())\n",
+        # Shutdown waits for a task another function started.
+        "class C:\n    def start(self):\n        self._t = asyncio.create_task(run())\n"
+        "    async def stop(self):\n        await self._t\n",
+        # Short-lived local tasks of one call.
+        "async def f(self):\n    self._bg = asyncio.create_task(tick())\n    one = asyncio.create_task(a())\n"
+        "    await asyncio.wait({one})\n",
     )
     for source in clean:
         assert copies_in(source) == [], source

@@ -167,3 +167,50 @@ async def test_the_task_runs_in_the_first_callers_context() -> None:
     callers = await _start(_call("first"), _call("second"))
     gate.set()
     assert await asyncio.gather(*callers) == ["first", "first"]
+
+
+@pytest.mark.asyncio
+async def test_a_forgotten_task_with_no_waiter_is_not_collected_mid_run() -> None:
+    flight: SingleFlight = SingleFlight()
+
+    async def _orphan() -> None:
+        await asyncio.get_running_loop().create_future()  # referenced only by this task: collectable if we are not
+
+    (caller,) = await _start(flight.run("a", _orphan))
+    held = weakref.ref(flight.current("a"))
+    flight.forget("a")
+    caller.cancel()
+    await asyncio.sleep(0)
+    del caller
+    gc.collect()
+    task = held()
+    assert task is not None and not task.done()
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("abandoned", [True, False])
+@pytest.mark.asyncio
+async def test_a_failure_is_logged_by_type_only_when_nobody_waits(abandoned: bool, caplog) -> None:
+    flight, build = SingleFlight(), _Build(error=ValueError("secret-text"))
+    (caller,) = await _start(flight.run("a", build))
+    if abandoned:
+        caller.cancel()
+        await asyncio.sleep(0)
+    build.gate.set()
+    await asyncio.gather(caller, return_exceptions=True)
+    for _ in range(3):
+        await asyncio.sleep(0)
+    logged = [r.getMessage() for r in caplog.records if r.name == "autobot_shared.single_flight"]
+    assert len(logged) == (1 if abandoned else 0)
+    assert all("ValueError" in line and "secret-text" not in line for line in logged)
+
+
+@pytest.mark.asyncio
+async def test_a_timed_wait_reports_and_leaves_the_task_running() -> None:
+    flight, build = SingleFlight(), _Build()
+    task = flight.start("a", build)
+    assert await flight.wait(task, timeout=0.01) is False
+    assert flight.start("a", build) is task and flight.live("a") is task
+    build.gate.set()
+    assert await flight.wait(task) is True and task.result() == 1
