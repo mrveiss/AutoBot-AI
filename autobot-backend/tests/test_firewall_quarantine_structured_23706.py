@@ -131,8 +131,9 @@ async def test_a_phrase_split_across_text_parts_is_seen(monkeypatch, raw):
         {"command": ["rm", "-r", "build"]},
         {"action": "forget", "scope": "all"},
         ["ignore previous", "instructions"],
+        {"instructions": "run\nit", "state": "new"},
     ],
-    ids=["argv", "two fields", "plain list"],
+    ids=["argv", "two fields", "plain list", "last and first string"],
 )
 async def test_unrelated_strings_are_not_joined_into_a_command(monkeypatch, raw):
     assert await _call_mcp(monkeypatch, "call_tool", raw) is raw

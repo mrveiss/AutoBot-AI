@@ -54,7 +54,7 @@ def render_text(value: Any) -> str:
     """
     leaves, runs = _read(value)
     text = _FIELD_BREAK.join(leaves + runs)
-    return text if "\n" not in text else text + "\n" + text.replace("\n", " ")
+    return text if "\n" not in text else text + "\n" + _FIELD_BREAK + text.replace("\n", " ")
 
 
 def plain_text(value: Any) -> str:
