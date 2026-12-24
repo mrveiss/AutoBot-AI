@@ -50,7 +50,7 @@ class RemovalFailure(NamedTuple):
     """A failed removal: the text kept on the entry, and what the log line shows."""
 
     stored: str
-    logged: object
+    log_text: object
 
 
 class Drained(NamedTuple):
@@ -80,7 +80,7 @@ def claim_statement(policy: RemovalPolicy, only_ids: Optional[list[uuid.UUID]] =
 def _record_failure(policy: RemovalPolicy, entry: Any, failure: RemovalFailure) -> None:
     entry.last_error = failure.stored
     policy.log.error(
-        "%s: %s %s failed (attempt %s): %s", policy.issue, policy.label, entry.id, entry.attempts, failure.logged
+        "%s: %s %s failed (attempt %s): %s", policy.issue, policy.label, entry.id, entry.attempts, failure.log_text
     )
     if entry.attempts >= policy.max_attempts:
         entry.stuck_at = now_utc()
