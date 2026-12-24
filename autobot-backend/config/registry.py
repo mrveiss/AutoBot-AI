@@ -207,20 +207,18 @@ class ConfigRegistry(RegistryRedis):
         """End the use of the cached values and return True when *epoch* is not the one they belong to.
 
         An epoch that could not be read changes nothing: the values stay until their TTL. Whoever
-        notices the change handles all of them. In a started server the background thread reads each
-        again, so the event loop goes from the old values to the new ones and not through the
-        defaults; anywhere else, and when that thread cannot read, they are dropped.
+        notices the change handles all of them. They expire and are not dropped: an expired value is
+        answered only on the event loop of a started server while the background thread reads the key,
+        so the loop goes from the old values to the new ones and not through the defaults.
         """
         with cls._lock:
             if epoch is FETCH_FAILED or epoch == cls._seen_epoch:
                 return False
             cls._expire_values()
             cls._seen_epoch = epoch
-            if cls._serving and cls._can_read_in_background():
+            if cls._serving:
                 for key in cls._cache:
-                    cls._refresher.request(key)
-            else:
-                cls._cache.clear()
+                    cls._request_read(key)
             return True
 
     @classmethod
@@ -281,16 +279,19 @@ class ConfigRegistry(RegistryRedis):
         The epoch and the routing keys are always waited for: until Redis answered or failed, which the
         Redis client's own timeouts and retries bound, not a limit here. If it failed a router keeps
         the defaults, as it did before. The epoch comes first, so an old clear is not taken for a new
-        one that ends the use of these values. The other keys get ``REDIS_ACQUIRE_TIMEOUT_SECONDS``;
-        one not read by then is read on first use, which gets env or the defaults.
+        one that ends the use of these values. The other keys, first those already read in this
+        process, get ``REDIS_ACQUIRE_TIMEOUT_SECONDS``. One not read by then is read on first use,
+        which gets the value read before, env or the defaults.
         """
         from config.registry_defaults import REGISTRY_DEFAULTS
 
         stop = threading.Event()
         try:
             if await asyncio.to_thread(cls._read_from_redis, (EPOCH_KEY, *_ROUTING_KEYS), stop):
-                rest = asyncio.to_thread(cls._read_from_redis, tuple(REGISTRY_DEFAULTS), stop)
-                await asyncio.wait_for(rest, REDIS_ACQUIRE_TIMEOUT_SECONDS)
+                with cls._lock:
+                    rest = tuple(dict.fromkeys((*cls._cache, *REGISTRY_DEFAULTS)))
+                reading = asyncio.to_thread(cls._read_from_redis, rest, stop)
+                await asyncio.wait_for(reading, REDIS_ACQUIRE_TIMEOUT_SECONDS)
         except TimeoutError:
             logger.warning("Redis is slow: the server starts before every default config key was read from it")
         finally:

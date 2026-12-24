@@ -330,6 +330,45 @@ def test_a_clear_from_before_the_start_does_not_end_the_use_of_the_startup_value
     assert len(backing.threads) == reads + 1, "only the epoch is read again"
 
 
+def test_the_start_reads_again_what_was_cached_before_a_clear(world):
+    """Also a key without a registry default, which only this process knows."""
+    backing, _clock, here, _there = world
+    _put(backing, "a.key", "old")
+    assert here.ConfigRegistry.get("a.key") == "old"
+    _put(backing, "a.key", "new")
+    backing.store[_EPOCH] = "a-clear"
+    asyncio.run(here.ConfigRegistry.start_serving())
+    assert _get_on_loop(here, "a.key") == "new"
+
+
+def test_a_value_the_start_did_not_reach_is_served_until_it_is_read(world, monkeypatch):
+    """Any earlier clear left an epoch in Redis: seeing it for the first time must not cost the values."""
+    backing, _clock, here, _there = world
+    _put(backing, "a.key", "old")
+    assert here.ConfigRegistry.get("a.key") == "old"
+    _put(backing, "a.key", "new")
+    backing.store[_EPOCH] = "a-clear"
+    release, answer = threading.Event(), backing.get
+
+    def slow(key):
+        if key.removeprefix(registry_module.REDIS_CONFIG_PREFIX) not in (here.EPOCH_KEY, *here._ROUTING_KEYS):
+            release.wait(_WAIT)
+        return answer(key)
+
+    monkeypatch.setattr(here, "REDIS_ACQUIRE_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(backing, "get", slow)
+
+    async def start():
+        await here.ConfigRegistry.start_serving()
+        first = here.ConfigRegistry.get("a.key", "default")
+        release.set()  # before the loop closes: closing waits for the worker thread
+        return first
+
+    assert asyncio.run(start()) == "old"
+    assert here.ConfigRegistry._refresher.wait_idle(_WAIT)
+    assert _get_on_loop(here, "a.key") == "new"
+
+
 def test_a_forked_child_does_not_inherit_a_held_lock(world):
     _backing, _clock, here, _there = world
     held = here.ConfigRegistry._lock, here.ConfigRegistry._connect_lock, here.ConfigRegistry._refresher._lock
