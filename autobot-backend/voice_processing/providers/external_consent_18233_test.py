@@ -236,12 +236,14 @@ async def test_a_choice_withdrawn_before_the_request_leaves_stops_the_send(
     client, log = get_http_client(), MagicMock()
     monkeypatch.setattr(client, "get_session", open_session)
     monkeypatch.setattr(http_client_manager, "logger", log)
-    before = (client._error_count, client._active_requests)
+    monkeypatch.setattr(client, "_active_requests", 1)  # another request: the count stops at 0, hiding a second release
+    errors = client._error_count
 
     await _transcribe_through_the_registry(provider, choice, language, tmp_path)
 
     session.request.assert_not_awaited()
-    assert (client._error_count, client._active_requests) == before, "a refusal is not a failed request"
+    assert client._active_requests == 1, "the slot is released exactly once"
+    assert client._error_count == errors, "a refusal is not a failed request"
     log.error.assert_not_called()
 
 
@@ -260,6 +262,22 @@ async def test_audio_is_not_sent_again_to_where_a_redirect_points(saved, monkeyp
 
     session.request.assert_awaited_once()
     assert session.request.await_args.kwargs["allow_redirects"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_request_without_a_body_does_not_follow_a_redirect_either(saved, monkeypatch, tmp_path):
+    saved("assemblyai")
+    uploaded = MagicMock(status=200, json=AsyncMock(return_value={"upload_url": "https://upload.invalid/a"}))
+    submitted = MagicMock(status=200, json=AsyncMock(return_value={"id": "t1"}))
+    session = MagicMock(request=AsyncMock(side_effect=[uploaded, submitted, MagicMock(status=307)]))
+    monkeypatch.setattr(AssemblyAIProvider, "is_available", lambda self: True)
+    monkeypatch.setattr(AssemblyAIProvider, "_resolve_key", lambda self: "k")
+    monkeypatch.setattr(get_http_client(), "get_session", AsyncMock(return_value=session))
+
+    await _transcribe_through_the_registry(AssemblyAIProvider(), "assemblyai", "en", tmp_path)
+
+    polls = [call for call in session.request.await_args_list if call.args[0] == "GET"]
+    assert [call.kwargs["allow_redirects"] for call in polls] == [False]
 
 
 @pytest.mark.asyncio
