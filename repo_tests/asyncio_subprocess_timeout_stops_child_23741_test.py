@@ -6,7 +6,7 @@
 
 ``asyncio.wait_for(process.communicate(), timeout=...)`` cancels the wait, not the child. The sibling guard
 (#20924) finds a hand-rolled ``.kill()`` in a timeout handler, so it cannot see a handler with no kill at all:
-53 sites reported the timeout and left the child running. `autobot_shared.subprocess_reap.communicate_or_kill`
+54 sites reported the timeout and left the child running. `autobot_shared.subprocess_reap.communicate_or_kill`
 and ``wait_or_kill`` are the bounded waits that stop it.
 
 **What this detects:** in non-test source, every ``<anything>.communicate(...)`` or ``<anything>.wait(...)`` inside
@@ -332,7 +332,7 @@ async def f(proc):
 
 
 def test_a_timeout_that_does_not_stop_the_child_is_caught():
-    """Control: the shape of the 53 sites is found for both waits, and stopping the child clears it."""
+    """Control: the shape of the 54 sites is found for both waits, and stopping the child clears it."""
     for wait in _WAITS:
         source = _TIMEOUT_WITHOUT_A_STOP.format(wait=wait)
         line = f"await asyncio.wait_for(proc.{wait}(), timeout=5)"

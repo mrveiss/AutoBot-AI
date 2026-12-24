@@ -60,6 +60,9 @@ _SNAPSHOT_RESTORE_TIMEOUT_S: float = 120.0
 #: Reads that outlive their caller. The event loop keeps only a weak reference to a task.
 _READING: set = set()
 
+#: How many of the last bytes of a late child's output to log when it failed.
+_LATE_OUTPUT_TAIL: int = 500
+
 
 def _shielded(output: Awaitable, finished: Callable[[asyncio.Future], None]) -> asyncio.Future:
     """Read *output* in a task of its own, which a cancelled wait does not stop, and call *finished* after it."""
@@ -69,6 +72,19 @@ def _shielded(output: Awaitable, finished: Callable[[asyncio.Future], None]) -> 
     return asyncio.shield(task)
 
 
+def _log_late_end(task: asyncio.Future, what: str, returncode: int | None) -> None:
+    """Record how a child ended after its caller gave up on it: nothing else reports that."""
+    if task.cancelled():
+        return
+    if error := task.exception():
+        logger.error("%s: its output was lost after its caller stopped waiting: %s", what, error)
+    elif returncode:
+        tail = (task.result()[0] or b"")[-_LATE_OUTPUT_TAIL:].decode(errors="replace")
+        logger.error("%s failed after its caller stopped waiting: rc=%s: %s", what, returncode, tail)
+    else:
+        logger.warning("%s completed after its caller stopped waiting", what)
+
+
 async def communicate_or_leave_running(proc: asyncio.subprocess.Process, what: str, *, timeout: float) -> bytes:
     """The output of *proc*; on a timeout the error propagates and *proc* runs on to its end (#23741).
 
@@ -76,19 +92,22 @@ async def communicate_or_leave_running(proc: asyncio.subprocess.Process, what: s
     running it completes. Its output is still read after the timeout, because a full pipe would stall it.
     A restart of this service ends it early, and nothing yet refuses a second copy meanwhile: #23746.
     """
-    late = False
+    late, ended = False, None
 
     def finished(task: asyncio.Future) -> None:
+        nonlocal ended
         _READING.discard(task)
-        if late and not task.cancelled():
-            error = task.exception()
-            logger.warning("%s ended after its caller stopped waiting: rc=%s %s", what, proc.returncode, error or "")
+        ended = task
+        if late:
+            _log_late_end(task, what, proc.returncode)
 
     try:
         stdout, _ = await asyncio.wait_for(_shielded(proc.communicate(), finished), timeout=timeout)
         return stdout or b""
     except (asyncio.TimeoutError, asyncio.CancelledError):
         late = True
+        if ended is not None:  # it finished in the same step in which the wait gave up
+            _log_late_end(ended, what, proc.returncode)
         raise
 
 

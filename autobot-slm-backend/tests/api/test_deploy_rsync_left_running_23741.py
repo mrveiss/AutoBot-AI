@@ -67,6 +67,45 @@ def test_a_child_that_ends_in_time_returns_its_output(tmp_path):
     assert _run(scenario()) == b"x" * 1_000_000
 
 
+_FAILING_CHILD = "import sys; sys.stdin.read(); print('x' * 9000 + 'disk full'); sys.exit(23)"
+
+
+def test_a_late_failure_is_logged_with_the_end_of_its_output():
+    async def scenario() -> None:
+        pipe = asyncio.subprocess.PIPE
+        proc = await _REAL_SUBPROCESS_EXEC(sys.executable, "-c", _FAILING_CHILD, stdin=pipe, stdout=pipe)
+        earlier = set(_rsync_paths._READING)
+        stdin, proc.stdin = proc.stdin, None
+        with pytest.raises(asyncio.TimeoutError):
+            await communicate_or_leave_running(proc, "rsync of x", timeout=0.05)
+        (reading,) = _rsync_paths._READING - earlier
+        stdin.close()
+        await asyncio.wait_for(reading, timeout=30)
+
+    with patch.object(_rsync_paths, "logger") as logger:
+        _run(scenario())
+    (_text, what, returncode, tail), _ = logger.error.call_args
+    assert (what, returncode) == ("rsync of x", 23)
+    assert tail.strip().endswith("disk full") and len(tail) == _rsync_paths._LATE_OUTPUT_TAIL
+
+
+def test_an_end_in_the_same_step_as_the_timeout_is_logged_once():
+    async def finish_then_time_out(waited, timeout):
+        await waited
+        raise asyncio.TimeoutError
+
+    proc = AsyncMock(returncode=12)
+    proc.communicate.return_value = (b"connection lost", None)
+    with (
+        patch.object(_rsync_paths, "logger") as logger,
+        patch("asyncio.wait_for", finish_then_time_out),
+        pytest.raises(asyncio.TimeoutError),
+    ):
+        _run(communicate_or_leave_running(proc, "rsync of x", timeout=1))
+    logger.error.assert_called_once()
+    assert logger.error.call_args.args[1:] == ("rsync of x", 12, "connection lost")
+
+
 @pytest.mark.parametrize(
     "sync",
     [
