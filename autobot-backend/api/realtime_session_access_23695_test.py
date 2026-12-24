@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from api.realtime_session import router
 from api.user_management.dependencies import get_current_user
 from services.voice_realtime_access import may_write_session
+from services.voice_realtime_usage import EndedSession, UsageDelta
 from tests.helpers._voice_realtime_fakes import FakeRedis, bare_telemetry, make_record
 
 _BASE = "/api/voice/realtime"
@@ -231,11 +232,22 @@ async def test_with_telemetry_off_redis_is_not_read(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_without_a_redis_client_the_local_record_decides_and_an_unknown_session_is_allowed(monkeypatch):
+async def test_without_a_redis_client_the_local_record_decides_and_any_other_session_is_refused(monkeypatch):
     telemetry = _service(monkeypatch, None)
     telemetry._get_redis = AsyncMock(return_value=None)
     await _assert_the_local_owner_decides()
-    assert await may_write_session("elsewhere", "alice")
+    assert not await may_write_session("elsewhere", "alice")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("redis", [_ScanRedis(), None], ids=["redis is back", "no client"])
+async def test_a_session_whose_end_is_still_queued_keeps_its_owner(monkeypatch, redis):
+    telemetry = _service(monkeypatch, redis)
+    telemetry._get_redis = AsyncMock(return_value=redis)
+    base = telemetry._in_memory_sessions.pop("a1")
+    ended = make_record(session_id="a1", user_id="alice", ended_at=base.started_at)
+    telemetry._ended_unflushed["a1"] = EndedSession(base, UsageDelta(), ended)
+    await _assert_the_local_owner_decides()
 
 
 def test_one_unreadable_start_time_does_not_break_the_listing(redis):

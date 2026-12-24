@@ -41,9 +41,9 @@ async def newest_sessions(
 async def may_write_session(session_id: str, caller: str | None) -> bool:
     """Whether *caller* may end, or add usage to, the session. Never raises: telemetry must not end a call.
 
-    A session with no record here (telemetry off, Redis down, a failed start) is allowed: there is nothing of
-    anyone's to change, and the cap checks of the worker that holds it must still run. A failed Redis read with
-    no local record is refused: unknown is not unowned. Callers answer a refusal exactly like an unknown session.
+    A session with no record (telemetry off, a failed start) is allowed: there is nothing of anyone's to change.
+    When Redis cannot be asked, only a session this worker holds is decided, by its local record; any other is
+    refused: unknown is not unowned. Callers answer a refusal exactly like an unknown session.
     """
     try:
         from services.voice_realtime_telemetry import get_voice_realtime_telemetry

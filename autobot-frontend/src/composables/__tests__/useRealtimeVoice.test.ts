@@ -207,7 +207,7 @@ describe('useRealtimeVoice', () => {
     )
     expect(mockCallRaw).toHaveBeenCalledWith(
       '/api/voice/realtime/session',
-      expect.objectContaining({ method: 'post' }),
+      expect.objectContaining({ method: 'post', timeout: 120000 }),
     )
     expect(mockPC.setRemoteDescription).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'answer', sdp: ANSWER_SDP }),

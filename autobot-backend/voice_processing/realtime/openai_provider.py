@@ -17,6 +17,7 @@ Format: the provider's "Realtime API with WebRTC" guide, unified interface.
 from __future__ import annotations
 
 import json
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -107,7 +108,12 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
 
     @staticmethod
     def _url() -> str:
-        return get_config().llm.openai_endpoint.rstrip("/") + _OPENAI_REALTIME_PATH
+        """The upstream address. The request carries the API key, so an endpoint that is not https is refused."""
+        endpoint = get_config().llm.openai_endpoint
+        if urlsplit(endpoint).scheme.lower() != "https":
+            logger.error("AUTOBOT_OPENAI_ENDPOINT is not an https address; realtime voice was not started")
+            raise RealtimeProviderError("Voice service not available: its endpoint must use HTTPS", status=503)
+        return endpoint.rstrip("/") + _OPENAI_REALTIME_PATH
 
     async def negotiate(
         self,
@@ -126,16 +132,17 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
             logger.error("OPENAI_API_KEY not configured — cannot proxy SDP offer")
             raise RealtimeProviderError("Voice service not available: API key not configured", status=503)
 
+        url = self._url()  # before the key is put on anything
         form = aiohttp.FormData()
         form.add_field("sdp", offer, content_type="application/sdp")
         session = json.dumps({"type": "realtime", "model": self._model()})
         form.add_field("session", session, content_type="application/json")
         headers = {"Authorization": f"Bearer {api_key}"}
 
-        body = await self._post(form, headers)
+        body = await self._post(url, form, headers)
         return RealtimeNegotiation(answer=body, media_type="application/sdp")
 
-    async def _post(self, form: aiohttp.FormData, headers: dict[str, str]) -> bytes:
+    async def _post(self, url: str, form: aiohttp.FormData, headers: dict[str, str]) -> bytes:
         """POST the offer upstream and map upstream failures to provider errors."""
         timeout = aiohttp.ClientTimeout(connect=30, total=60)
         try:
@@ -144,7 +151,7 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
             # The endpoint is configurable and the request carries the API key: egress policy, and no redirects.
             async with get_http_client().tracked_request(
                 "POST",
-                self._url(),
+                url,
                 data=form,
                 headers=headers,
                 timeout=timeout,

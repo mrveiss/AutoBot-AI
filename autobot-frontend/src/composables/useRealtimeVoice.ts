@@ -342,7 +342,10 @@ async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promis
   const form = new FormData()
   form.append('sdp', offer.sdp ?? '')
   form.append('session', '{}') // required by the route; the server decides the session configuration
-  const res = await apiClient.callRaw('post', '/api/voice/realtime/session', { body: form })
+  const res = await apiClient.callRaw('post', '/api/voice/realtime/session', {
+    body: form,
+    timeout: appConfig.getTimeout('long'), // the default is no longer than the backend's own wait for the provider
+  })
   const sessionId = res.headers.get('X-Realtime-Session-Id')
   if (stale()) {
     if (sessionId) _endSession(sessionId, 'normal') // the server opened it for a call that is gone

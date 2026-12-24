@@ -533,6 +533,15 @@ class TestHandshakeFormat:
         assert response.status_code == 422
         tracked.assert_not_called()
 
+    @pytest.mark.parametrize("endpoint,sent", [("http://voice.example/v1", 0), ("https://voice.example/v1", 1)])
+    def test_the_key_goes_to_an_https_endpoint_only(self, client: TestClient, monkeypatch, endpoint, sent):
+        from autobot_shared.ssot_config import get_config
+
+        monkeypatch.setattr(get_config().llm, "openai_endpoint", endpoint, raising=False)
+        response, tracked = self._negotiate(client, files=_form(session="{}"))
+        assert tracked.call_count == sent
+        assert response.status_code == (200 if sent else 503)
+
     def test_the_server_alone_builds_the_upstream_session(self, client: TestClient):
         from autobot_shared.http_egress_guard import EGRESS_POLICY
         from autobot_shared.ssot_config import get_config

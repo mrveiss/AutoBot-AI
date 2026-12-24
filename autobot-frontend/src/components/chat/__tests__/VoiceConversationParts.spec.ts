@@ -10,8 +10,13 @@ vi.mock('vue-i18n', async (importOriginal) => ({
   useI18n: () => ({ t: (k: string) => k, locale: { value: 'en' } }),
 }))
 
-const providers = vi.hoisted(() => ({ body: { selected: '', providers: [] as unknown[] } }))
-vi.mock('@/utils/ApiClient', () => ({ default: { call: async () => providers.body } }))
+const providers = vi.hoisted(() => ({ body: { selected: '', providers: [] as unknown[] }, down: false }))
+vi.mock('@/utils/ApiClient', () => ({ default: {
+  call: async () => {
+    if (providers.down) throw new Error('offline')
+    return providers.body
+  },
+} }))
 
 import VoiceStateRing from '../VoiceStateRing.vue'
 import VoiceMicButton from '../VoiceMicButton.vue'
@@ -137,6 +142,23 @@ describe('VoiceModeControls (#22349)', () => {
     const usable = label === 'the provider is chosen and configured'
     expect(options[3].label.includes('OpenAI Realtime')).toBe(usable)
     expect(Boolean(options[3].disabled)).toBe(!usable)
+  })
+
+  it('says that the provider lookup failed, and offers realtime after a retry', async () => {
+    providers.body = { selected: 'openai', providers: [{ id: 'openai', name: 'OpenAI Realtime', configured: true, transport: 'webrtc' }] }
+    providers.down = true
+    const wrapper = mountModes()
+    await flushPromises()
+    const notice = wrapper.get('[data-testid="voice-provider-failed"]')
+    expect(notice.text()).toContain('common.errorBoundary.fetchError')
+
+    providers.down = false
+    await notice.get('button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="voice-provider-failed"]').exists()).toBe(false)
+    const options = wrapper.findComponent(BaseSelectMenu).props('options') as { label: string }[]
+    expect(options[3].label).toContain('OpenAI Realtime')
   })
 
   it('shows the language upper-cased', () => {

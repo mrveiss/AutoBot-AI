@@ -297,11 +297,17 @@ class VoiceRealtimeTelemetry(AsyncRedisClientMixin):
         return await self._load_record(session_id)
 
     async def get_session_strict(self, session_id: str) -> RealtimeSessionRecord | None:
-        """The stored record for an ownership check: a failed Redis read raises unless a local copy answers."""
-        local = self._in_memory_sessions.get(session_id)
+        """The record for an ownership check: with telemetry on, an unreadable Redis raises unless a local copy (or
+        the queued end of a session that ended during an outage) answers."""
+        queued = self._ended_unflushed.get(session_id)
+        local = self._in_memory_sessions.get(session_id) or (queued.ended if queued else None)
+        if not get_telemetry_settings()["enabled"]:
+            return local
         try:
-            redis = await self._authoritative_redis()
-            raw = None if redis is None else await redis.get(_session_key(session_id))
+            redis = await self._get_redis()
+            if redis is None:
+                raise ConnectionError("no Redis client")
+            raw = await redis.get(_session_key(session_id))
         except Exception:
             if local is None:
                 raise
