@@ -17,12 +17,14 @@ Format: the provider's "Realtime API with WebRTC" guide, unified interface.
 from __future__ import annotations
 
 import json
+import logging
 from urllib.parse import urlsplit
 
 import aiohttp
 
 from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.ssot_config import get_config
 from voice_processing.realtime.base import (
@@ -63,7 +65,7 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
         from services.provider_key_vault import VaultKeyUnavailableError
 
         try:
-            return bool(self._api_key())
+            return bool(self._api_key()) and self._endpoint_is_https()
         except VaultKeyUnavailableError as exc:  # #18094: reported unconfigured here; negotiate() raises the reason
             logger.error("OpenAI Realtime unavailable: %s", exc)
             return False
@@ -107,13 +109,25 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
         return cfg.misc.voice_realtime_model or _DEFAULT_MODEL
 
     @staticmethod
-    def _url() -> str:
+    def _endpoint_is_https() -> bool:
+        """Whether the endpoint may be sent the API key; one that may not is reported as not configured."""
+        if urlsplit(get_config().llm.openai_endpoint).scheme.lower() == "https":
+            return True
+        # Once: every provider listing asks.
+        log_once(
+            logger,
+            logging.ERROR,
+            "realtime-endpoint-not-https",
+            "AUTOBOT_OPENAI_ENDPOINT is not an https address; realtime voice is unavailable",
+        )
+        return False
+
+    @classmethod
+    def _url(cls) -> str:
         """The upstream address. The request carries the API key, so an endpoint that is not https is refused."""
-        endpoint = get_config().llm.openai_endpoint
-        if urlsplit(endpoint).scheme.lower() != "https":
-            logger.error("AUTOBOT_OPENAI_ENDPOINT is not an https address; realtime voice was not started")
+        if not cls._endpoint_is_https():
             raise RealtimeProviderError("Voice service not available: its endpoint must use HTTPS", status=503)
-        return endpoint.rstrip("/") + _OPENAI_REALTIME_PATH
+        return get_config().llm.openai_endpoint.rstrip("/") + _OPENAI_REALTIME_PATH
 
     async def negotiate(
         self,

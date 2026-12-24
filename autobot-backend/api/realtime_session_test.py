@@ -542,6 +542,19 @@ class TestHandshakeFormat:
         assert tracked.call_count == sent
         assert response.status_code == (200 if sent else 503)
 
+    @pytest.mark.parametrize(
+        "endpoint,configured", [("http://voice.example/v1", False), ("HTTPS://voice.example/v1", True)]
+    )
+    def test_a_provider_whose_endpoint_would_be_refused_is_listed_as_not_configured(
+        self, client: TestClient, monkeypatch, endpoint, configured
+    ):
+        from autobot_shared.ssot_config import get_config
+
+        monkeypatch.setattr(get_config().llm, "openai_endpoint", endpoint, raising=False)
+        with patch("voice_processing.realtime.openai_provider.OpenAIRealtimeProvider._api_key", return_value="sk-test"):
+            listed = client.get("/api/voice/realtime/providers").json()["providers"]
+        assert [p["configured"] for p in listed if p["id"] == "openai"] == [configured]
+
     def test_the_server_alone_builds_the_upstream_session(self, client: TestClient):
         from autobot_shared.http_egress_guard import EGRESS_POLICY
         from autobot_shared.ssot_config import get_config
