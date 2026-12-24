@@ -41,7 +41,6 @@ from typing import Any
 
 from testkit.stub_table import is_mock_symbol
 from testkit.stub_vacuity_scope import Scopes, target_names
-from tools.lint import _parse_cache as parse_cache
 
 Key = tuple[str, str]
 Table = dict[str, dict[str, Any]]
@@ -159,7 +158,7 @@ class _FileInfo:
             self.cache[chain, line] = found
         return self.cache[chain, line]
 
-    def keys(self, chain: str | None, line: int) -> set[Key]:
+    def symbols(self, chain: str | None, line: int) -> set[Key]:
         return {key for key, _ in self.resolve(chain, line)}
 
 
@@ -172,7 +171,7 @@ def _scan_keys(tree: ast.AST, info: _FileInfo) -> set[Key]:
     found: set[Key] = set()
     for node in _walk(tree):
         if isinstance(node, (ast.Name, ast.Attribute)):
-            found |= info.keys(dotted(node), node.lineno)
+            found |= info.symbols(dotted(node), node.lineno)
     return found
 
 
@@ -204,7 +203,7 @@ def _patch_targets(call: ast.Call) -> list[ast.AST]:
 def _patched_keys(call: ast.Call, info: _FileInfo, keys: set[Key]) -> set[Key]:
     out: set[Key] = set()
     for arg in _patch_targets(call):
-        out |= info.keys(dotted(arg), call.lineno)
+        out |= info.symbols(dotted(arg), call.lineno)
         for sub in _walk(arg):
             if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
                 out |= {k for k in keys if sub.value == k[0] or sub.value.startswith(k[0] + ".")}
@@ -214,13 +213,13 @@ def _patched_keys(call: ast.Call, info: _FileInfo, keys: set[Key]) -> set[Key]:
 def _configured_by(node: ast.AST, info: _FileInfo, keys: set[Key]) -> set[Key]:
     """The symbols *node* replaces or scripts."""
     if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Store):
-        return info.keys(dotted(node), node.lineno)
+        return info.symbols(dotted(node), node.lineno)
     if not isinstance(node, ast.Call):
         return set()
     if _is_patch_call(node):
         return _patched_keys(node, info, keys)
     if isinstance(node.func, ast.Attribute) and node.func.attr == "configure_mock":
-        return info.keys(dotted(node.func.value), node.lineno)  # reading ``.return_value`` configures nothing
+        return info.symbols(dotted(node.func.value), node.lineno)  # reading ``.return_value`` configures nothing
     return set()
 
 
@@ -463,7 +462,7 @@ def _all_hits(tree: ast.AST, info: _FileInfo, keys: set[Key]) -> set[tuple[Key, 
 def stub_symbols_named(source: str, table: Table) -> set[Key]:
     """Stand-in ``(module, symbol)`` pairs *source* imports and names, by the scanner's own resolve path."""
     _walk.cache_clear()
-    tree = parse_cache.parse(source)
+    tree = ast.parse(source)
     aliases = _collect_aliases(tree)
     if not _touches_table(aliases, table):
         return set()
@@ -479,7 +478,7 @@ def _is_displaced(module: str, import_line: int, displaced, scopes: Scopes) -> b
 def find_vacuous_usage(source: str, table: Table) -> list[tuple[int, str, str]]:
     """``(line, module, symbol)`` per stand-in symbol whose results *source* asserts over; see module docstring."""
     _walk.cache_clear()  # never hold more than one file's trees
-    tree = parse_cache.parse(source)
+    tree = ast.parse(source)
     aliases = _collect_aliases(tree)
     if not _touches_table(aliases, table):
         return []

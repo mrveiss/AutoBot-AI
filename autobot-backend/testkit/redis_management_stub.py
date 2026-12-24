@@ -26,14 +26,24 @@ _REDIS_MANAGEMENT_STUBS = (
 )
 
 
+def _canonical_mapping() -> dict[str, int]:
+    """The one name -> number table, from the module that owns it; empty where the real package cannot import."""
+    try:
+        from autobot_shared.redis_management.types import DATABASE_MAPPING
+    except ImportError:  # bare env without the redis package: stubs only, and no table to copy
+        return {}
+    return DATABASE_MAPPING
+
+
 def install_redis_management_stubs() -> None:
-    """Install each stub not already in ``sys.modules``."""
+    """Install each stub not already in ``sys.modules``; a genuine package that imports leaves none to install."""
+    mapping = _canonical_mapping()
     for name in _REDIS_MANAGEMENT_STUBS:
         if name in sys.modules:
             continue
         stub = types.ModuleType(name)
         stub.__path__ = []
         stub.__package__ = name.rpartition(".")[0]
-        stub.DATABASE_MAPPING = {"celery_broker": 0, "celery_results": 1}  # type: ignore[attr-defined]
+        stub.DATABASE_MAPPING = mapping  # type: ignore[attr-defined]
         mark_catch_all(stub, lambda attr: MagicMock())
         sys.modules[name] = stub

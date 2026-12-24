@@ -15,7 +15,6 @@ which would change the very state under measurement.
 
 from __future__ import annotations
 
-import contextlib
 import gc
 import json
 import os
@@ -31,6 +30,7 @@ from typing import Any
 from unittest.mock import NonCallableMock
 
 from autobot_shared.env_utils import env_int_clamped
+from autobot_shared.process_group import stop_process_group
 from testkit.isolated_child import DATA_DIR_ENV, isolated_child_env, redirect_child_data_roots
 
 _TIMEOUT_SECONDS = env_int_clamped("AUTOBOT_STUB_TABLE_TIMEOUT", 600, min_v=10, max_v=3600)  # registered range
@@ -131,16 +131,12 @@ def _fork_table(scope_conftests: list[str], out: Path) -> int:
     return pid
 
 
-def _kill_and_reap(running: deque[tuple[int, list[str]]]) -> None:
-    """Kill and wait every fork still running: each one holds the captured pipes until it is gone."""
-    for pid, _scope in running:
-        with contextlib.suppress(ProcessLookupError, ChildProcessError):  # already reaped
-            os.kill(pid, signal.SIGKILL)
-            os.waitpid(pid, 0)
-
-
 def _forked_tables(scopes: list[list[str]], outdir: Path) -> list[dict[str, dict[str, Any]]]:
-    """One table per scope, in order, at most ``_FORKS`` at a time."""
+    """One table per scope, in order, at most ``_FORKS`` at a time.
+
+    A failed fork raises at once. Forks still running share this interpreter's process group, which
+    :func:`_run_in_own_group` stops as a whole, so nothing is signalled from here.
+    """
     outs = [outdir / f"table_{i}.json" for i in range(len(scopes))]
     running: deque[tuple[int, list[str]]] = deque()
 
@@ -150,15 +146,12 @@ def _forked_tables(scopes: list[list[str]], outdir: Path) -> list[dict[str, dict
         if code != 0:
             raise RuntimeError(f"stub table fork failed ({code}) for scope {scope}")
 
-    try:
-        for scope, out in zip(scopes, outs, strict=True):
-            if len(running) == _FORKS:
-                reap()
-            running.append((_fork_table(scope, out), scope))
-        while running:
+    for scope, out in zip(scopes, outs, strict=True):
+        if len(running) == _FORKS:
             reap()
-    finally:
-        _kill_and_reap(running)
+        running.append((_fork_table(scope, out), scope))
+    while running:
+        reap()
     return [json.loads(out.read_text(encoding="utf-8")) for out in outs]
 
 
@@ -175,24 +168,25 @@ def _write_tables(request: Path) -> None:
 
 
 def _run_in_own_group(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int, str]:
-    """Run *argv* as a process-group leader; a timeout or interrupt kills the whole group, its forks included."""
-    with subprocess.Popen(  # nosec B603  # fixed argv from the caller, no user input
-        argv,
-        cwd=cwd,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        start_new_session=True,
-    ) as proc:
-        try:
-            _stdout, stderr = proc.communicate(timeout=_TIMEOUT_SECONDS)
-        except BaseException:
-            with contextlib.suppress(ProcessLookupError):  # the group is already gone
-                os.killpg(proc.pid, signal.SIGKILL)
-            raise
-    return proc.returncode, stderr
+    """Run *argv* as a process-group leader and stop the whole group afterwards: its forks never outlive a
+    failure, a timeout or an interrupt. stderr goes to a file, so a surviving fork cannot hold the wait open."""
+    log = cwd / "stderr.log"
+    with log.open("wb") as sink:
+        with subprocess.Popen(  # nosec B603  # fixed argv from the caller, no user input
+            argv, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=sink, start_new_session=True
+        ) as proc:
+            try:
+                proc.wait(timeout=_TIMEOUT_SECONDS)
+            finally:
+                stop_process_group(proc)
+    return proc.returncode, log.read_text(encoding="utf-8", errors="replace")
+
+
+def _child_launch(backend: Path, scratch: Path) -> tuple[list[str], dict[str, str]]:
+    """Interpreter and environment for the table child: only the two roots it imports from, and ``-P`` so the
+    cwd is not prepended. Never the parent's ``sys.path``: pytest prepends collected test directories to it,
+    and ``orchestration/types.py`` found there shadows the stdlib ``types``."""
+    return [sys.executable, "-P"], isolated_child_env(scratch, [backend, backend.parent])
 
 
 def load_tables(
@@ -201,12 +195,12 @@ def load_tables(
     """One stand-in table per scope, from one fresh interpreter; any failure is loud.
 
     The child runs with ``cwd=scratch`` and its data root under *scratch* (``isolated_child_env``), so import-time
-    singletons never write into the repo ``data/`` tree; *backend* leads its PYTHONPATH so ``conftest`` imports.
+    singletons never write into the repo ``data/`` tree; its import path is :func:`_child_launch`'s.
     """
     request = scratch / "scopes.json"
     request.write_text(json.dumps({"scopes": [[str(c) for c in scope] for scope in scopes]}), encoding="utf-8")
-    env = isolated_child_env(scratch, [backend, *sys.path])
-    code, stderr = _run_in_own_group([sys.executable, "-m", "testkit.stub_table", str(request)], scratch, env)
+    interpreter, env = _child_launch(backend, scratch)
+    code, stderr = _run_in_own_group([*interpreter, "-m", "testkit.stub_table", str(request)], scratch, env)
     if code != 0:
         raise RuntimeError(f"stub table subprocess failed ({code}):\n{stderr[-4000:]}")
     tables = json.loads(request.with_name("tables.json").read_text(encoding="utf-8"))
