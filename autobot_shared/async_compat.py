@@ -261,7 +261,10 @@ async def finish_through_cancel(work: Awaitable[T], *, name: str) -> T:
     cancelled.
 
     It waits as long as the work takes, so the work needs its own time limit.
-    It cannot survive the event loop shutting down.
+    It cannot survive the event loop shutting down. Under an anyio cancel scope
+    (a Starlette ``StreamingResponse`` whose client disconnected) the cancel is
+    delivered again on every loop pass, so the wait spins, using CPU, until the
+    work ends. The first cancel is logged, so a stuck wait is not silent.
     """
     task = asyncio.ensure_future(work)
     cancel: asyncio.CancelledError | None = None
@@ -271,6 +274,8 @@ async def finish_through_cancel(work: Awaitable[T], *, name: str) -> T:
             # waiter was cancelled reports the work's error to the loop handler.
             await asyncio.wait({task})
         except asyncio.CancelledError as exc:
+            if cancel is None and not task.done():  # once only: a cancel may be delivered many times
+                _log_threadsafe("warning", "%s: cancelled while still running; waiting for it to finish", name)
             cancel = exc
     if cancel is None:
         return task.result()

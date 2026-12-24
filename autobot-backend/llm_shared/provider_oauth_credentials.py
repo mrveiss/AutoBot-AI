@@ -47,7 +47,13 @@ from .provider_auth import (
     org_vault_subject,
     user_vault_subject,
 )
-from .provider_token_refresh import RefreshWaitTimeout, is_backed_off, mark_unusable, single_flight_refresh
+from .provider_token_refresh import (
+    RefreshNotSent,
+    RefreshWaitTimeout,
+    is_backed_off,
+    mark_unusable,
+    single_flight_refresh,
+)
 from .run_credentials import get_llm_principal
 
 logger = get_logger(__name__)
@@ -149,7 +155,11 @@ def _refresher(session: Any, auth: OAuthAuth, provider_name: str, subject: str):
         return data["access_token"] if _usable(data) and not auth.needs_refresh(data) else None
 
     async def refresh() -> str:
-        data = await _read(session, provider_name, subject)  # the latest pair: it may have rotated
+        try:
+            data = await _read(session, provider_name, subject)  # the latest pair: it may have rotated
+        except Exception as exc:  # nothing has been sent: the sign-in is not at fault
+            await session.rollback()
+            raise RefreshNotSent(f"sign-in for {provider_name!r} could not be read ({type(exc).__name__})") from exc
         if not _usable(data) or not data.get("refresh_token"):
             raise TokenExpiredError(f"OAuth token for {provider_name!r} expired and cannot be refreshed")
         try:
@@ -157,10 +167,10 @@ def _refresher(session: Any, auth: OAuthAuth, provider_name: str, subject: str):
             await session.commit()  # visible to other workers before the lease is released
         except ProviderAuthError:
             raise
-        except Exception as exc:  # usually the save: as a sign-in failure, the next source is tried
+        except Exception as exc:  # as a sign-in failure, the next source is tried
             await session.rollback()  # the next source is read on this session
             raise ProviderAuthError(
-                f"refreshed sign-in for {provider_name!r} could not be saved ({type(exc).__name__})"
+                f"sign-in for {provider_name!r}: refresh or save failed ({type(exc).__name__})"
             ) from exc
         return token
 
@@ -188,7 +198,7 @@ async def _token_for_subject(session: Any, provider_name: str, source: str, subj
         return None
     try:
         return await single_flight_refresh(provider_name, subject, *_refresher(session, auth, provider_name, subject))
-    except RefreshWaitTimeout as exc:
+    except (RefreshWaitTimeout, RefreshNotSent) as exc:  # nothing failed at the provider: no backoff
         logger.warning("%s %s sign-in token: %s; trying the next source", provider_name, source, exc)
         return None
     except TokenRevokedError:

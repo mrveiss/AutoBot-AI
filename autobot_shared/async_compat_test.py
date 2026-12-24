@@ -370,3 +370,19 @@ async def test_a_cancel_in_the_same_tick_as_completion_is_not_lost():
     caller.cancel()
     with pytest.raises(asyncio.CancelledError):
         await caller
+
+
+@pytest.mark.asyncio
+async def test_repeated_cancels_are_logged_once(caplog):
+    caller, release, _ = _gated_work()
+    await _turns()
+    with caplog.at_level(logging.WARNING):
+        for _ in range(3):
+            caller.cancel()
+            await _turns()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+    assert [r.getMessage() for r in caplog.records if "probe-work" in r.getMessage()] == [
+        "probe-work: cancelled while still running; waiting for it to finish"
+    ]

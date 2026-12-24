@@ -106,7 +106,7 @@ async def _review(approval: "Approval", session: "AsyncSession") -> bool:
 
 async def _write_outcome(attempt, outcome: str, failure: str | None, details: dict | None) -> None:
     """Write the outcome row. A failure of ANY kind, BaseException included, is logged under
-    ``OUTCOME_MISSING_MARKER``; only one that is neither an Exception nor a cancel is raised."""
+    ``OUTCOME_MISSING_MARKER``. An Exception stops here; anything else, a cancel included, is raised."""
     try:
         await record_control_outcome(attempt, outcome, failure, details)
     except BaseException as exc:  # noqa: BLE001 -- a missing outcome row must be named, whatever caused it
@@ -117,7 +117,7 @@ async def _write_outcome(attempt, outcome: str, failure: str | None, details: di
             OPERATION,
             type(exc).__name__,
         )
-        if not isinstance(exc, (Exception, asyncio.CancelledError)):
+        if not isinstance(exc, Exception):
             raise
 
 

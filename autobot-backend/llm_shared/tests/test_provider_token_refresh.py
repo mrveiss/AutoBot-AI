@@ -14,6 +14,7 @@
 """
 
 import asyncio
+import gc
 import time
 from unittest.mock import AsyncMock, MagicMock
 
@@ -234,7 +235,7 @@ async def test_a_cancel_between_the_post_and_the_commit_still_saves_the_pair(wor
     assert committed == [True]
     assert vault.tokens[_USER]["refresh_token"] == "rt-2"
     refresh_mod._release.assert_awaited_once()
-    assert not refresh_mod._local_locks[("openai", _USER)].locked()
+    assert not any(lock.locked() for lock in refresh_mod._local_locks.values())
 
 
 @pytest.mark.asyncio
@@ -314,3 +315,37 @@ async def test_waiting_too_long_for_another_worker_is_not_backed_off(world, monk
     monkeypatch.setattr("knowledge.connectors.credential_store._refresh_wait_s", lambda: 0.05)
     assert await creds.first_usable_token(_session(), "openai", "u-1", "") == "system-at"
     assert not refresh_mod.is_backed_off("openai", _USER)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_read_before_the_post_is_not_backed_off(world, monkeypatch):
+    vault, posts = world
+    reads = []
+
+    async def _read(session, *, provider_name, subject, owner_vault_str):
+        reads.append(subject)
+        if reads.count(_USER) == 4:  # first look, under the lock, under the lease, then refresh()'s own
+            raise RuntimeError("db blip")
+        return await vault.read(session, provider_name=provider_name, subject=subject, owner_vault_str=owner_vault_str)
+
+    monkeypatch.setattr(creds, "_vault_read", _read)
+    session = _session()
+    session.rollback = AsyncMock()
+    assert await creds.first_usable_token(session, "openai", "u-1", "") == "system-at"
+    posts.assert_not_awaited()
+    session.rollback.assert_awaited_once()
+    assert not refresh_mod.is_backed_off("openai", _USER)
+
+
+def test_the_local_lock_works_in_a_second_event_loop(world):
+    vault, posts = world
+
+    async def _contend():
+        vault.tokens[_USER] = _expired()
+        return await asyncio.gather(*(creds.first_usable_token(_session(), "openai", "u-1", "") for _ in range(2)))
+
+    assert asyncio.run(_contend()) == ["fresh-at"] * 2
+    assert asyncio.run(_contend()) == ["fresh-at"] * 2
+    assert posts.await_count == 2
+    gc.collect()
+    assert not refresh_mod._local_locks, "a lock nobody uses still holds its loop"

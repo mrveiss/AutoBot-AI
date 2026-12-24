@@ -241,6 +241,16 @@ async def test_a_baseexception_in_the_outcome_write_is_logged_under_the_marker(a
     assert action.OUTCOME_MISSING_MARKER in caplog.text
 
 
+async def test_an_outcome_write_that_is_cancelled_is_named_and_raised(audit, monkeypatch, caplog):
+    async def cancelled(*_a, **_k):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(action, "record_control_outcome", cancelled)
+    with caplog.at_level(logging.ERROR), pytest.raises(asyncio.CancelledError):
+        await action._record_outcome(SimpleNamespace(id="a1"), "success")
+    assert action.OUTCOME_MISSING_MARKER in caplog.text
+
+
 async def test_a_second_cancellation_still_records_the_real_outcome(logs, audit, monkeypatch):
     started, release = threading.Event(), threading.Event()
 
