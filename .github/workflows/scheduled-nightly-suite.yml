@@ -5,7 +5,8 @@
 # so this is the net under that selection, and the ONE scheduled CI run on main (it amends the 2026-12-09 "no main CI"
 # rule for exactly this). It calls ci.yml with `nightly: true`: the same shards a stack runs, unselected. Called jobs
 # report as `suite / <name>`, so a nightly publishes no required context. Red opens or updates one `ci-nightly-red`
-# issue (pipeline-scripts/nightly_red_issue.py).
+# issue (pipeline-scripts/nightly_red_issue.py). It runs on main only, a hand dispatch included: main's parent is the
+# ratchet base of a nightly (repo_tests/_ratchet_base.py), and a branch has no such base, so elsewhere it is skipped.
 
 name: Nightly full suite
 
@@ -21,6 +22,8 @@ permissions:
 
 jobs:
   suite:
+    # Main only (#23643): a dispatch on another ref would fail short-check for want of a ratchet base, not test it.
+    if: ${{ github.ref == 'refs/heads/main' }}
     uses: ./.github/workflows/ci.yml
     # The union of what ci.yml's jobs declare: GitHub refuses the whole run if one is missing, even on a skipped job.
     permissions:

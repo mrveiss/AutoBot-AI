@@ -36,6 +36,7 @@ def test_the_nightly_is_scheduled_and_calls_ci_unselected() -> None:
     assert all("cron" in entry for entry in _triggers(NIGHTLY)["schedule"])
     suite = NIGHTLY["jobs"]["suite"]
     assert suite["uses"] == "./.github/workflows/ci.yml"
+    assert suite["if"] == "${{ github.ref == 'refs/heads/main' }}", "only main has a nightly's ratchet base"
     assert suite["with"] == {"nightly": True}
     assert _triggers(CI)["workflow_call"]["inputs"]["nightly"]["type"] == "boolean"
     assert "secrets" not in suite
