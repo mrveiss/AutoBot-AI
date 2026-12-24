@@ -154,8 +154,14 @@ def load_json_settings(settings_file: Path) -> Dict[str, Any]:
 class ConfigFileUnloadableError(PassThroughError, ValueError):
     """A write refused because the file on disk cannot be loaded. The message is safe to show a client."""
 
-    def __init__(self, path: Path) -> None:
-        super().__init__(f"{path.name} cannot be loaded, so it was not changed. Repair the file, then save again.")
+    def __init__(
+        self, path: Path, problem: str = "cannot be loaded, so it was not changed. Repair the file, then save again."
+    ) -> None:
+        super().__init__(f"{path.name} {problem}")
+
+
+#: A write whose content was built before the repaired file was loaded.
+REPAIRED_SINCE_LOAD = "was repaired after it was loaded, so it was not changed. Reload, then save again."
 
 
 def require_loadable(path: Path) -> Dict[str, Any]:
@@ -177,7 +183,7 @@ def require_loadable(path: Path) -> Dict[str, Any]:
         return {}
     except Exception as e:
         # The type only: a parser's message quotes the offending line, which may hold a secret.
-        logger.error("Not writing %s, it cannot be loaded: %s", path, type(e).__name__)
+        logger.error("%s cannot be loaded, so nothing is written over it: %s", path, type(e).__name__)
         raise ConfigFileUnloadableError(path) from e
     return data
 

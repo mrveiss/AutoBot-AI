@@ -13,6 +13,7 @@ SSOT Migration (Issue #602):
 UPDATED: Now uses config_manager for consistent model selection
 """
 
+import contextlib
 import copy
 from typing import Dict, Optional
 
@@ -41,12 +42,30 @@ BACKEND_PORT = _ssot.port.backend if _ssot else NetworkConstants.BACKEND_PORT
 HTTP_PROTOCOL = "http"
 REDIS_HOST_IP = _ssot.vm.redis if _ssot else NetworkConstants.REDIS_VM_IP
 from config import config_manager
-from config.loader import require_loadable
+from config.loader import ConfigFileUnloadableError, require_loadable
+from config.sync_ops import reload_if_repaired
 
 logger = get_logger(__name__)
 
 # Issue #380: Module-level frozenset for LLM provider keys
 _LLM_PROVIDER_KEYS = frozenset({"ollama", "local", "cloud"})
+
+
+def _apply_task_transport(current_config: Metadata, config_data: Metadata) -> None:
+    """Put the Redis task transport fields of *config_data* into *current_config*."""
+    transport = current_config.setdefault("task_transport", {})
+    if "type" in config_data:
+        transport["type"] = config_data["type"]
+
+    redis_config = transport.setdefault("redis", {})
+    if "host" in config_data:
+        redis_config["host"] = config_data["host"]
+    if "port" in config_data:
+        redis_config["port"] = int(config_data["port"])
+    if "channels" in config_data:
+        redis_config["channels"] = config_data["channels"]
+    if "priority" in config_data:
+        redis_config["priority"] = int(config_data["priority"])
 
 
 class ConfigService:
@@ -297,6 +316,21 @@ class ConfigService:
         }
 
     @staticmethod
+    def prepare_yaml_write() -> None:
+        """Refuse a broken config.yaml, and load a repaired one, before content is built from memory (#23738)."""
+        with exclusive_file_lock(config_manager.base_config_file):
+            require_loadable(config_manager.base_config_file)
+            if reload_if_repaired(config_manager):
+                ConfigService.clear_cache()
+
+    @staticmethod
+    def _load_repaired_config() -> None:
+        """Before a read: load a repaired config.yaml, so what is read and may be saved back is not defaults."""
+        with contextlib.suppress(ConfigFileUnloadableError):  # a read serves memory; every writer refuses
+            if reload_if_repaired(config_manager):
+                ConfigService.clear_cache()
+
+    @staticmethod
     def get_full_config() -> Metadata:
         """
         Get complete application configuration.
@@ -310,6 +344,7 @@ class ConfigService:
         """
         import time
 
+        ConfigService._load_repaired_config()
         if not ConfigService._should_refresh_cache():
             logger.debug("Returning cached configuration")
             return ConfigService._cached_config
@@ -429,34 +464,12 @@ class ConfigService:
     def update_redis_config(config_data: Metadata) -> Dict[str, str]:
         """Update Redis configuration"""
         try:
-            # Load current config
-            current_config = config_manager.to_dict()
-
-            # Update task transport configuration
-            if "task_transport" not in current_config:
-                current_config["task_transport"] = {}
-
-            # Update transport type
-            if "type" in config_data:
-                current_config["task_transport"]["type"] = config_data["type"]
-
-            # Update Redis-specific settings
-            if "redis" not in current_config["task_transport"]:
-                current_config["task_transport"]["redis"] = {}
-
-            redis_config = current_config["task_transport"]["redis"]
-
-            if "host" in config_data:
-                redis_config["host"] = config_data["host"]
-            if "port" in config_data:
-                redis_config["port"] = int(config_data["port"])
-            if "channels" in config_data:
-                redis_config["channels"] = config_data["channels"]
-            if "priority" in config_data:
-                redis_config["priority"] = int(config_data["priority"])
-
-            # Save updated config (the save path strips the prompts section)
-            ConfigService._save_config_to_file(current_config)
+            with exclusive_file_lock(config_manager.base_config_file):
+                ConfigService.prepare_yaml_write()
+                current_config = config_manager.to_dict()
+                _apply_task_transport(current_config, config_data)
+                # Save updated config (the save path strips the prompts section)
+                ConfigService._save_config_to_file(current_config)
 
             # Reload the global config manager
             config_manager.reload()
@@ -505,7 +518,7 @@ class ConfigService:
         """Save the config and reload: merged over the file (#19802), or replacing it if ``merge=False`` (rollback)."""
         try:
             with exclusive_file_lock(config_manager.base_config_file):
-                require_loadable(config_manager.base_config_file)  # refuse before the raw reads below (#23738)
+                ConfigService.prepare_yaml_write()  # before the raw reads below (#23738)
                 ConfigService._ensure_current_version(expected_version, ConfigService.get_full_config)
                 # Copy so the caller's dict is untouched; prompts are managed in prompts/, not here
                 filtered_config = {k: v for k, v in config_data.items() if k != "prompts"}
@@ -525,6 +538,7 @@ class ConfigService:
     def get_backend_settings() -> Metadata:
         """Get backend-specific settings from config.yaml"""
         try:
+            ConfigService._load_repaired_config()
             return config_manager.get("backend", {})
         except Exception as e:
             logger.error("Error loading backend settings: %s", str(e))
@@ -536,7 +550,7 @@ class ConfigService:
         """Update backend-specific settings in config.yaml (stale ``expected_version`` writes nothing, #18493)"""
         try:
             with exclusive_file_lock(config_manager.base_config_file):
-                require_loadable(config_manager.base_config_file)  # before the version check reloads (#23738)
+                ConfigService.prepare_yaml_write()  # before the version check and to_dict (#23738)
                 ConfigService._ensure_current_version(expected_version, ConfigService.get_backend_settings)
                 current_config = config_manager.to_dict()
                 current_config["backend"] = backend_settings

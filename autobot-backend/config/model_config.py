@@ -15,6 +15,7 @@ from autobot_shared.generated_file_output import exclusive_file_lock
 from autobot_shared.ollama_urls import ollama_base_url, ollama_generate_url
 from autobot_shared.ssot_config import config
 from config.loader import require_loadable
+from config.sync_ops import reload_if_repaired
 from services.config_write_lock import locked_config_write
 
 logger = logging.getLogger(__name__)
@@ -88,11 +89,13 @@ class ModelConfigMixin:
         # The set and both saves run under one hold of the locks (#23721). The YAML file lock comes first, as in
         # ConfigService: taking it inside settings_write() would reverse the order and could deadlock.
         # If only the YAML save fails, settings.json already holds the new model and the next read reloads it.
-        with exclusive_file_lock(self.base_config_file), self.settings_write():
+        with exclusive_file_lock(self.base_config_file):
             require_loadable(self.base_config_file)  # before either save, so a refusal writes neither (#23738)
-            self.set_nested("backend.llm.local.providers.ollama.selected_model", model_name)
-            self.save_settings()
-            self.save_config_to_yaml()
+            reload_if_repaired(self)  # before the set, which a reload would drop
+            with self.settings_write():
+                self.set_nested("backend.llm.local.providers.ollama.selected_model", model_name)
+                self.save_settings()
+                self.save_config_to_yaml()
 
         logger.info("Model updated to '%s' in unified configuration", model_name)
 

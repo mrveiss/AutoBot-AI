@@ -19,7 +19,13 @@ import yaml
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, MatchPolicy, is_credential_entry
-from config.loader import ConfigFileUnloadableError, require_loadable
+from config.loader import (
+    REPAIRED_SINCE_LOAD,
+    ConfigFileUnloadableError,
+    config_layer_failures,
+    require_loadable,
+)
+from config.sync_ops import reload_if_repaired
 from retry_mechanism import RetryPolicy, RetryStrategy, with_retry
 
 logger = logging.getLogger(__name__)
@@ -182,6 +188,8 @@ class AsyncOperationsMixin:
         """Replace ``file_path`` with ``text`` so a reader in another process never sees a truncated file."""
         with exclusive_file_lock(file_path):
             require_loadable(file_path)  # memory must not replace a broken file (#23738)
+            if str(file_path) in config_layer_failures():  # nor what was built without it a repaired one
+                raise ConfigFileUnloadableError(file_path, REPAIRED_SINCE_LOAD)
             write_atomically(file_path, text)
 
     async def load_config_async(self, config_type: str = "main", use_cache: bool = True) -> Dict[str, Any]:
@@ -233,7 +241,12 @@ class AsyncOperationsMixin:
             else:
                 file_path = self.config_dir / f"{config_type}.json"
 
-            await self._write_file_async(file_path, filtered_data)
+            try:
+                await self._write_file_async(file_path, filtered_data)
+            except ConfigFileUnloadableError:
+                if str(file_path) in config_layer_failures():
+                    self._sync_cache_timestamp = None  # the next read loads the file again
+                raise
 
             # Update cache if main config
             if config_type == "main":
@@ -262,7 +275,9 @@ class AsyncOperationsMixin:
 
     async def set_config_value_async(self, config_type: str, key: str, value: Any) -> None:
         """Set specific config value asynchronously with dot notation support"""
-        config = await self.load_config_async(config_type)
+        if config_type == "main":
+            await asyncio.to_thread(reload_if_repaired, self)  # build on a repaired file, not the defaults (#23738)
+        config = copy.deepcopy(await self.load_config_async(config_type))  # a refused save changes nothing live
 
         keys = key.split(".")
         current = config

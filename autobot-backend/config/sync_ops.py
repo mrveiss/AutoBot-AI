@@ -16,10 +16,30 @@ from typing import Any, Dict, Iterator
 import yaml
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
-from config.loader import require_loadable
+from config.loader import REPAIRED_SINCE_LOAD, ConfigFileUnloadableError, config_layer_failures, require_loadable
 from config.settings_merge import save_changes
 
 logger = logging.getLogger(__name__)
+
+
+def reload_if_repaired(manager: Any) -> bool:
+    """Load config.yaml now if the last load here missed it, so nothing built from defaults replaces it (#23738).
+
+    Call before the content to write is built, under the YAML file lock. Returns True when it reloaded.
+
+    Raises:
+        ConfigFileUnloadableError: the file still cannot be loaded, or values set but not saved would be
+            dropped by the reload (the next read reloads, and the change can then be made again)
+    """
+    path = getattr(manager, "base_config_file", None)
+    if str(path) not in config_layer_failures():
+        return False
+    require_loadable(path)
+    if getattr(manager, "_set_paths", None):
+        manager._sync_cache_timestamp = None
+        raise ConfigFileUnloadableError(path, REPAIRED_SINCE_LOAD)
+    manager.reload()
+    return True
 
 
 class SyncOperationsMixin:
@@ -191,6 +211,7 @@ class SyncOperationsMixin:
         with exclusive_file_lock(self.base_config_file), self._get_sync_lock():
             try:
                 require_loadable(self.base_config_file)  # memory must not replace a broken file (#23738)
+                reload_if_repaired(self)  # nor defaults a repaired one
                 # Filter out prompts and legacy fields before saving
                 import copy
 
@@ -219,7 +240,7 @@ class SyncOperationsMixin:
             self._reload_guarded()
 
     def to_dict(self) -> Dict[str, Any]:
-        """Return the complete configuration as a dictionary (synchronous)"""
+        """The complete configuration, as a copy the caller may edit without changing the live one."""
         with self._get_sync_lock():
             self._refresh_if_stale()
-            return self._config.copy()
+            return deepcopy(self._config)

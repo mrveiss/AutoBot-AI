@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -37,7 +38,9 @@ def _nested(levels: int) -> dict:
 
 _BROKEN_YAML = {"syntax": "ui: [\n", "not-a-mapping": "- ui\n", "too-deep": json.dumps(_nested(12))}
 _BROKEN_JSON = {"syntax": "{not json", "not-a-mapping": "[1]", "too-deep": json.dumps(_nested(12))}
-_REPAIRED = json.dumps({"ui": {"theme": "repaired"}})  # JSON is YAML too
+_REPAIRED = json.dumps({"ui": {"theme": "repaired"}, "custom": {"keep": 1}})  # JSON is YAML too
+#: These write the caller's content over the whole file, so keys it does not carry are gone by design.
+_REPLACES_WHOLE = {"save_config_async", "save_config_to_file", "save_full_config-replace"}
 
 
 def _save_async(config_type):
@@ -78,6 +81,12 @@ _CASES = _cases("config.yaml", _YAML_WRITERS, _BROKEN_YAML) + _cases("settings.j
 _WRITERS = [pytest.param("config.yaml", write, id=name) for name, write in _YAML_WRITERS.items()] + [
     pytest.param("settings.json", write, id=f"settings-{name}") for name, write in _JSON_WRITERS.items()
 ]
+_KEEPING_WRITERS = [
+    pytest.param(file_name, write, id=f"{file_name}-{name}")
+    for file_name, writers in (("config.yaml", _YAML_WRITERS), ("settings.json", _JSON_WRITERS))
+    for name, write in writers.items()
+    if name not in _REPLACES_WHOLE
+]
 
 
 @pytest.fixture
@@ -91,7 +100,20 @@ def manager(tmp_path, monkeypatch):
     built.settings.use_redis_cache = False
     for module in (config_service, config_merge):  # the consumers' own names (#13083)
         monkeypatch.setattr(module, "config_manager", built)
-    return built
+    _Service.clear_cache()
+    yield built
+    _Service.clear_cache()
+
+
+def _on_disk(path):
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def _load_broken_then_repair(manager, tmp_path, repaired: dict) -> None:
+    """This process loads a broken config.yaml, so memory holds the defaults; then the user repairs it."""
+    (tmp_path / "config.yaml").write_text(_BROKEN_YAML["syntax"], encoding="utf-8")
+    manager.reload()
+    (tmp_path / "config.yaml").write_text(json.dumps(repaired), encoding="utf-8")
 
 
 @pytest.mark.parametrize("file_name,write,content", _CASES)
@@ -133,14 +155,117 @@ def test_a_missing_file_is_written(manager, tmp_path, file_name, write):
     assert (tmp_path / file_name).exists()
 
 
-def test_a_load_failure_another_process_repaired_does_not_block_a_save(tmp_path, manager):
-    (tmp_path / "config.yaml").write_text(_BROKEN_YAML["syntax"], encoding="utf-8")
-    manager.reload()  # this process records the failure
-    (tmp_path / "config.yaml").write_text(_REPAIRED, encoding="utf-8")
+_USER_FILE = {"custom": {"keep": 1}, "chat": {"max_messages": 7}, "backend": {"timeout": 7}}
+_AFTER_A_FAILED_LOAD = {
+    "save_config_to_yaml": (lambda manager: manager.save_config_to_yaml(), ("custom", "keep"), 1),
+    "update_llm_model": (
+        _YAML_WRITERS["update_llm_model"],
+        ("backend", "llm", "local", "providers", "ollama", "selected_model"),
+        "new",
+    ),
+    "save_full_config": (_YAML_WRITERS["save_full_config"], ("ui", "theme"), "new"),
+    "save_full_config-read": (
+        lambda manager: _Service.save_full_config({**_Service.get_full_config(), "ui": {"theme": "new"}}),
+        ("ui", "theme"),
+        "new",
+    ),
+    "update_backend_settings": (_YAML_WRITERS["update_backend_settings"], ("backend", "timeout"), 5),
+    "update_redis_config": (_YAML_WRITERS["update_redis_config"], ("task_transport", "type"), "redis"),
+    "set_config_value_async": (
+        lambda manager: asyncio.run(manager.set_config_value_async("main", "ui.theme", "new")),
+        ("ui", "theme"),
+        "new",
+    ),
+}
 
+
+@pytest.mark.parametrize("write,path,value", _AFTER_A_FAILED_LOAD.values(), ids=_AFTER_A_FAILED_LOAD.keys())
+def test_a_repaired_file_is_loaded_before_it_is_written(manager, tmp_path, write, path, value):
+    """The user's values survive and the change is saved, although memory was built without the file."""
+    _load_broken_then_repair(manager, tmp_path, _USER_FILE)
+
+    write(manager)
+
+    saved = _on_disk(tmp_path / "config.yaml")
+    assert saved["custom"] == {"keep": 1}
+    assert saved["chat"]["max_messages"] == 7
+    for key in path:
+        saved = saved[key]
+    assert saved == value
+
+
+def test_a_read_after_the_repair_is_not_the_defaults(manager, tmp_path):
+    _load_broken_then_repair(manager, tmp_path, _USER_FILE)
+
+    assert _Service.get_backend_settings()["timeout"] == 7
+
+
+def test_a_value_set_before_the_repair_was_loaded_is_refused_not_dropped(manager, tmp_path):
+    _load_broken_then_repair(manager, tmp_path, _USER_FILE)
+    manager.set_nested("ui.theme", "new")
+
+    with pytest.raises(ConfigFileUnloadableError, match="repaired"):
+        manager.save_config_to_yaml()
+    assert _on_disk(tmp_path / "config.yaml") == _USER_FILE
+
+    manager.get("ui")  # the next read loads the file
+    manager.set_nested("ui.theme", "new")
     manager.save_config_to_yaml()
+    assert _on_disk(tmp_path / "config.yaml")["custom"] == {"keep": 1}
 
-    assert (tmp_path / "config.yaml").read_text(encoding="utf-8") != _REPAIRED
+
+def test_content_built_before_the_repair_was_loaded_is_not_written_by_the_async_save(manager, tmp_path):
+    _load_broken_then_repair(manager, tmp_path, _USER_FILE)
+    built_from_defaults = manager.to_dict()
+
+    with pytest.raises(ConfigFileUnloadableError, match="repaired"):
+        asyncio.run(manager.save_config_async("main", built_from_defaults))
+    assert _on_disk(tmp_path / "config.yaml") == _USER_FILE
+
+    asyncio.run(manager.save_config_async("main", manager.to_dict()))
+    assert _on_disk(tmp_path / "config.yaml")["custom"] == {"keep": 1}
+
+
+def _redis_edit_refused_at_the_write(manager):
+    """The refusal comes after the edit was made, as when the file breaks under it."""
+    with patch.object(_Service, "_save_config_to_file", _refuse):
+        _Service.update_redis_config({"host": "new"})
+
+
+_NESTED_EDITS = {
+    "update_redis_config": _redis_edit_refused_at_the_write,
+    "set_config_value_async": lambda manager: asyncio.run(
+        manager.set_config_value_async("main", "task_transport.redis.host", "new")
+    ),
+}
+
+
+@pytest.mark.parametrize("write", _NESTED_EDITS.values(), ids=_NESTED_EDITS.keys())
+def test_a_refused_edit_stays_out_of_the_live_config_and_later_saves(manager, tmp_path, write):
+    (tmp_path / "config.yaml").write_text(json.dumps({"task_transport": {"redis": {"host": "old"}}}), encoding="utf-8")
+    manager.reload()
+    (tmp_path / "config.yaml").write_text(_BROKEN_YAML["syntax"], encoding="utf-8")
+
+    with pytest.raises(ConfigFileUnloadableError):
+        write(manager)
+    assert manager.get_nested_loaded("task_transport.redis.host") == "old"
+
+    manager.set_nested("ui.theme", "other")
+    manager.save_settings()
+    assert "task_transport" not in _on_disk(tmp_path / "settings.json")
+
+
+@pytest.mark.parametrize("file_name,write", _KEEPING_WRITERS)
+def test_no_key_is_lost_by_saving_after_a_repair(manager, tmp_path, file_name, write):
+    target = tmp_path / file_name
+    target.write_text("{not: [valid", encoding="utf-8")
+    with pytest.raises(ConfigFileUnloadableError):
+        write(manager)
+
+    target.write_text(_REPAIRED, encoding="utf-8")
+    write(manager)
+
+    assert _on_disk(target)["custom"] == {"keep": 1}
 
 
 def test_the_response_names_the_file_to_repair(manager, tmp_path):
@@ -232,6 +357,13 @@ def _optimization_route():
         asyncio.run(llm_optimization.update_inference_optimization_settings(settings, admin_check=True))
 
 
+def _speech_provider_route():
+    from transcriber.routes import providers
+
+    with patch.object(providers, "set_active_asr_provider", _refuse):
+        asyncio.run(providers.set_provider(providers.SetProviderRequest(provider=None)))
+
+
 def _password_route():
     from api import auth
 
@@ -257,6 +389,7 @@ def _password_route():
         _web_research_switch_route,
         _embeddings_route,
         _optimization_route,
+        _speech_provider_route,
         _password_route,
     ],
 )
