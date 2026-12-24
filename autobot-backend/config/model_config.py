@@ -83,8 +83,9 @@ class ModelConfigMixin:
         """Update the selected LLM model in config.yaml (GUI integration)"""
         logger.info("UNIFIED CONFIG: Updating selected model to '%s'", model_name)
 
-        # One transaction over settings.json and config.yaml (#23721). The YAML file lock comes first, as in
+        # The set and both saves run under one hold of the locks (#23721). The YAML file lock comes first, as in
         # ConfigService: taking it inside settings_write() would reverse the order and could deadlock.
+        # If only the YAML save fails, settings.json already holds the new model and the next read reloads it.
         with exclusive_file_lock(self.base_config_file), self.settings_write():
             self.set_nested("backend.llm.local.providers.ollama.selected_model", model_name)
             self.save_settings()

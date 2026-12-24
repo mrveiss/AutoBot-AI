@@ -4,12 +4,14 @@
 # Author: mrveiss
 """The web research, agent rollback and model writers set and save in one ``settings_write()`` (#23721)."""
 
+import asyncio
 import fcntl
 import threading
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from fastapi import HTTPException
 
 from config.loader import ENV_VAR_MAPPINGS
 from config.settings_merge_test import _manager, _saved, _write
@@ -118,5 +120,39 @@ def test_update_llm_model_takes_the_yaml_lock_before_the_settings_lock(live_mana
     monkeypatch.setattr("autobot_shared.generated_file_output.fcntl.flock", recording_flock)
     manager.update_llm_model("new")
 
-    # One entry per lock really taken: a second config.yaml.lock would mean it was taken inside settings_write().
+    # Only the outermost hold of a lock reaches flock, so this order shows the YAML lock was taken first.
     assert taken == ["config.yaml.lock", "settings.json.lock"]
+
+
+def _post_inference_settings(monkeypatch, manager, **settings):
+    from api import llm_optimization
+
+    monkeypatch.setattr(llm_optimization, "config", manager)
+    body = llm_optimization.InferenceOptimizationSettings(**settings)
+    return asyncio.run(llm_optimization.update_inference_optimization_settings(body, admin_check=True))
+
+
+def test_posted_inference_settings_are_saved(live_manager, tmp_path, monkeypatch):
+    """The handler called ``config.save()``, which does not exist, so every save answered 500."""
+    manager = live_manager({"optimization": {"other": {"kept": 1}}})
+
+    answer = _post_inference_settings(monkeypatch, manager, cloud_max_batch_size=37)
+
+    assert answer["status"] == "success"
+    assert _value_on_disk(tmp_path, "optimization.cloud.max_batch_size") == 37
+    assert _value_on_disk(tmp_path, "optimization.other") == {"kept": 1}
+
+
+def test_inference_settings_whose_save_fails_are_not_written_later(live_manager, tmp_path, monkeypatch):
+    manager = live_manager(_nested("optimization.cloud.max_batch_size", 5))
+    with (
+        patch("config.sync_ops.save_changes", side_effect=OSError("disk full")),
+        pytest.raises(HTTPException) as error,
+    ):
+        _post_inference_settings(monkeypatch, manager, cloud_max_batch_size=37)
+    assert error.value.status_code == 500
+
+    manager.set_nested("ui.theme", "b")
+    manager.save_settings()
+
+    assert _value_on_disk(tmp_path, "optimization.cloud.max_batch_size") == 5

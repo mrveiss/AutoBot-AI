@@ -7,6 +7,7 @@ LLM Model Optimization API Endpoints
 Provides intelligent model selection, performance tracking, and optimization suggestions.
 """
 
+import asyncio
 import time
 from typing import List
 
@@ -34,6 +35,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from config.manager import get_config_manager
+from services.config_manager_writer import merge_nested_and_save
 from services.llm_service import get_llm_service
 from utils.model_optimizer import TaskRequest, get_model_optimizer
 
@@ -611,9 +613,7 @@ async def update_inference_optimization_settings(
             },
         }
 
-        # Save to config
-        config.set("optimization", optimization_config)
-        config.save()
+        await asyncio.to_thread(merge_nested_and_save, config, "optimization", optimization_config)
 
         logger.info("Inference optimization settings updated")
 
