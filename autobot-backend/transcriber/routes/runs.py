@@ -11,8 +11,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from transcriber.database import Database
+from transcriber.db_runs import UnconfirmedCorrections
 from transcriber.deps import authenticate, caller_can_access, get_transcriber_db_from_request
-from transcriber.models import RecordingOut, RecordingStatus, RerunRequest, TranscriptVersionOut
+from transcriber.models import RecordingOut, RerunRequest, TranscriptVersionOut
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["transcriber-runs"], dependencies=[Depends(authenticate)])
@@ -21,23 +22,22 @@ router = APIRouter(tags=["transcriber-runs"], dependencies=[Depends(authenticate
 QUEUE_FAILURE_STAGE = "QueueUnavailable"
 
 
-async def enqueue_transcription(db: Database, recording_id: int) -> bool:
-    """True when the task was queued; False leaves the recording in error, ready to run again."""
+async def enqueue_transcription(db: Database, recording_id: int, run_id: int) -> bool:
+    """True when the task was queued; False leaves the recording in error, ready to run again.
+
+    Only queued run *run_id* is written to: a slow broker may answer after that run was replaced.
+    """
     try:
         from tasks.transcriber_tasks import transcribe_recording
 
         transcribe_recording.delay(recording_id)
     except Exception as exc:
         logger.warning("Could not queue recording_id=%s: %s", recording_id, type(exc).__name__)
-        await db.update_recording_status(
-            recording_id,
-            RecordingStatus.ERROR.value,
-            failure_stage=QUEUE_FAILURE_STAGE,
-            failure_reason="The task queue is unavailable; run the recording again once it is back.",
-        )
+        reason = "The task queue is unavailable; run the recording again once it is back."
+        await db.fail_unsent_run(recording_id, run_id, QUEUE_FAILURE_STAGE, reason)
         return False
     logger.info("Transcription task enqueued for recording_id=%s", recording_id)
-    await db.update_recording_fields(recording_id, run_requested_at=time.time())
+    await db.note_run_sent(recording_id, run_id, time.time())
     return True
 
 
@@ -60,21 +60,22 @@ async def rerun_recording(
     db: Database = Depends(get_transcriber_db_from_request),
 ):
     await _owned_recording(recording_id, request, db)
-    corrections = await db.corrections(recording_id)
-    if any(corrections.values()) and not body.confirm:
-        raise HTTPException(409, {"code": "confirm_corrections", **corrections})
     await db.keep_current_version(recording_id)
-    queued = await db.queue_run(
-        recording_id,
-        now=time.time(),
-        stale_after=env("AUTOBOT_TRANSCRIBER_STALE_AFTER_SECONDS"),
-        stuck_after=env("AUTOBOT_TRANSCRIBER_PENDING_STUCK_SECONDS"),
-        expected_speakers=body.expected_speakers,
-        language=body.language,
-    )
-    if not queued:
+    try:
+        run_id = await db.queue_run(
+            recording_id,
+            now=time.time(),
+            stale_after=env("AUTOBOT_TRANSCRIBER_STALE_AFTER_SECONDS"),
+            stuck_after=env("AUTOBOT_TRANSCRIBER_PENDING_STUCK_SECONDS"),
+            expected_speakers=body.expected_speakers,
+            language=body.language,
+            confirmed=body.confirm,
+        )
+    except UnconfirmedCorrections as exc:
+        raise HTTPException(409, {"code": "confirm_corrections", **exc.counts}) from exc
+    if run_id is None:
         raise _busy()
-    await enqueue_transcription(db, recording_id)
+    await enqueue_transcription(db, recording_id, run_id)
     return RecordingOut(**await db.get_recording(recording_id))
 
 

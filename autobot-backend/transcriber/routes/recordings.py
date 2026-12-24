@@ -76,8 +76,8 @@ async def upload_recording(
     project_id: int,
     request: Request,
     file: UploadFile = File(...),
-    expected_speakers: int | None = Form(None, ge=1, le=MAX_EXPECTED_SPEAKERS),
     db: Database = Depends(get_transcriber_db_from_request),
+    expected_speakers: int | None = Form(None, ge=1, le=MAX_EXPECTED_SPEAKERS),
 ):
     project = await db.get_project(project_id)
     if not project or not caller_can_access(project, request):
@@ -127,7 +127,7 @@ async def upload_recording(
     )
 
     # GH#10128 F5: a broken broker must not 500 the upload; the recording shows it instead (#23666).
-    await enqueue_transcription(db, rid)
+    await enqueue_transcription(db, rid, (await db.get_recording(rid))["run_id"])
 
     rec = await db.get_recording(rid)
     return RecordingOut(**rec)

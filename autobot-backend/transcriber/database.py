@@ -11,10 +11,10 @@ import aiosqlite
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.sqlite_connection import apply_sqlite_pragmas_async
-from transcriber.db_people import PeopleStore, SpeakerStore
+from transcriber.db_people import PeopleStore, SpeakerStore, shown_speakers
 from transcriber.db_runs import AnalysisStore, RunStore
 from transcriber.db_schema import MIGRATIONS, apply_schema_step, write_transaction
-from transcriber.db_segments import SegmentStore
+from transcriber.db_segments import SegmentStore, shown_notes, shown_segments
 from transcriber.store_startup import hold_store_shared
 from transcriber.upload_security import transcriber_data_dir, transcriber_db_path
 
@@ -48,6 +48,15 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
     def _write(self):
         """A transaction on a connection of its own; see :func:`transcriber.db_schema.write_transaction`."""
         return write_transaction(self._path)
+
+    async def read_transcript(self, recording_id: int) -> tuple[list[dict], list[dict], list[dict]]:
+        """``(speakers, segments, notes)`` of the shown version, all as of one moment."""
+        async with write_transaction(self._path, reading=True) as conn:
+            return (
+                await shown_speakers(conn, recording_id, None, 0),
+                await shown_segments(conn, recording_id, None, 0),
+                await shown_notes(conn, recording_id, None, 0),
+            )
 
     async def connect(self) -> None:
         if self._conn is not None:

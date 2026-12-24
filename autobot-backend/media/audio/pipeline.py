@@ -251,6 +251,11 @@ def get_whisper_pipeline() -> Any | None:
     return _whisper_pipeline
 
 
+def build_speech_pipeline(model_id: str, revision: str) -> Any:
+    """The one place a speech recognition pipeline is built; call it inside ``load_verified``. BLOCKING."""
+    return hf_pipeline("automatic-speech-recognition", model=model_id, revision=revision, **whisper_device_kwargs())
+
+
 def _attempt_load() -> None:
     """One load attempt; the caller holds ``_whisper_pipeline_lock``. Records failure state."""
     global _whisper_pipeline, _whisper_retry_at, _whisper_integrity_error  # noqa: PLW0603
@@ -261,17 +266,10 @@ def _attempt_load() -> None:
         # broad `except` swallowed `ModelIntegrityError`.
         from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
 
-        device_kwargs = whisper_device_kwargs()
         (_whisper_pipeline,) = load_verified(
-            WHISPER_MODEL,
-            lambda revision: hf_pipeline(
-                "automatic-speech-recognition",
-                model=WHISPER_MODEL,
-                revision=revision,
-                **device_kwargs,
-            ),
+            WHISPER_MODEL, lambda revision: build_speech_pipeline(WHISPER_MODEL, revision)
         )
-        logger.info("Whisper pipeline loaded: %s on %s", WHISPER_MODEL, device_kwargs.get("device", "cpu"))
+        logger.info("Whisper pipeline loaded: %s on %s", WHISPER_MODEL, whisper_device())
     except ModelIntegrityError as exc:
         logger.error("SECURITY: Whisper model failed its integrity check; refusing to serve: %s", exc)
         _whisper_integrity_error = exc

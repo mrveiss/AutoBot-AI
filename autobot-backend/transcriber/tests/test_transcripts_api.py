@@ -40,7 +40,7 @@ async def client(tmp_path):
     pid = await db.create_project("P", "", "u1")
     rid = await db.create_recording(pid, "a.wav", "/tmp/a.wav", "u1")
     sid = await db.create_speaker(rid, "SPEAKER_00", "Alice", "lv")
-    await db.create_segment(rid, sid, 0.0, 1.5, "Hello world")
+    a.state._test_seg_id = await db.create_segment(rid, sid, 0.0, 1.5, "Hello world")
     a.state._test_rid = rid
     a.state._test_sid = sid
 

@@ -8,10 +8,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from transcriber.corrections import CorrectionError, join_segments, split_segment
 from transcriber.database import Database
-from transcriber.db_schema import StaleTranscript
 from transcriber.deps import authenticate, get_transcriber_db_from_request
 from transcriber.models import SegmentJoin, SegmentOut, SegmentSpeaker, SegmentSplit
-from transcriber.routes.transcripts import _require_editable, _require_recording_owner
+from transcriber.routes.transcripts import _require_editable, _require_recording_owner, correction_refusals
 
 router = APIRouter(tags=["transcriber-corrections"], dependencies=[Depends(authenticate)])
 
@@ -27,10 +26,6 @@ async def _owned_segments(segment_id: int, request: Request, db: Database) -> tu
     return segment, current
 
 
-def _changed(exc: StaleTranscript) -> HTTPException:
-    return HTTPException(409, {"code": "changed", "message": str(exc)})
-
-
 @router.patch("/segments/{segment_id}/speaker", response_model=SegmentOut)
 async def reassign_segment(
     segment_id: int, body: SegmentSpeaker, request: Request, db: Database = Depends(get_transcriber_db_from_request)
@@ -39,7 +34,8 @@ async def reassign_segment(
     speakers = await db.list_speakers(segment["recording_id"])
     if not any(s["id"] == body.speaker_id for s in speakers):
         raise HTTPException(400, "That speaker does not belong to this recording")
-    await db.set_segment_speaker(segment_id, body.speaker_id)
+    with correction_refusals():
+        await db.set_segment_speaker(segment_id, body.speaker_id)
     return SegmentOut(**await db.get_segment(segment_id))
 
 
@@ -49,15 +45,13 @@ async def split(
 ):
     segment, _ = await _owned_segments(segment_id, request, db)
     if segment["text"] != body.expected_text:
-        raise _changed(StaleTranscript("the segment changed since it was read"))
+        raise HTTPException(409, {"code": "changed", "message": "the segment changed since it was read"})
     try:
         first, second = split_segment(segment, body.position)
     except CorrectionError as exc:
         raise HTTPException(400, str(exc))
-    try:
+    with correction_refusals():
         new_id = await db.apply_split(segment, first, second)
-    except StaleTranscript as exc:
-        raise _changed(exc)
     return [SegmentOut(**await db.get_segment(i)) for i in (segment_id, new_id)]
 
 
@@ -71,8 +65,6 @@ async def join(body: SegmentJoin, request: Request, db: Database = Depends(get_t
     if second - first != 1:
         raise HTTPException(400, "Only neighbouring segments can be joined")
     keep, merged = current[first], current[second]
-    try:
+    with correction_refusals():
         await db.apply_join(keep, merged, join_segments(keep, merged))
-    except StaleTranscript as exc:
-        raise _changed(exc)
     return SegmentOut(**await db.get_segment(keep["id"]))

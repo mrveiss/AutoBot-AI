@@ -364,3 +364,11 @@ def test_a_staged_file_changed_after_staging_is_not_put_in_place(stores):
     with pytest.raises(StoreRelocationRefused, match="hashes"):
         apply_staged_store(stores.new)
     assert not stores.new.exists() and _read(stores.old / "uploads" / "a.wav") == b"audio"
+
+
+@pytest.mark.asyncio
+async def test_approving_a_notice_about_two_stores_copies_nothing(stores):
+    notice = _approval(stores, kind=action.KIND_SPLIT)
+    with pytest.raises(action.StoreRelocationRefused):
+        await action.execute_transcriber_store_relocate(notice, FakeAsyncSession())
+    assert not _staging(stores).exists() and not stores.new.exists()
