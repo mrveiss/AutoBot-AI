@@ -8,7 +8,7 @@ its grandfathered file-size ceiling (#14236) with no slack, so a variable
 that needs registering goes in its own per-component module instead of
 raising that ceiling. ``env_registry_agent_runtime.py`` holds the sibling
 population sized in the same sweep for the agent-loop/orchestration side;
-this one holds the rest -- chat, sessions, workspaces, memory, notifications,
+this one holds the rest -- chat, sessions, memory, notifications,
 auth, tooling, and knowledge indexing. #15151 later added three ``network``
 vars found the same way, from a different reader shape (see below).
 
@@ -69,53 +69,6 @@ register_env_var(
             "(chat_workflow/session_work_item.py)."
         ),
         component="chat_workflow",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_SHARED_LINK_DEFAULT_TTL",
-        type=int,
-        default=0,
-        description=(
-            "Default TTL, in seconds, applied to a newly created chat shared "
-            "link when the caller does not specify one (0 means the link "
-            "never expires unless a TTL is explicitly requested). Raising it "
-            "shortens how long a share defaults to being valid before "
-            "expiring (api/chat_shared_links.py)."
-        ),
-        component="chat",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_SHARED_LINK_ACCESS_RPM",
-        type=int,
-        default=10,
-        description=(
-            "Per-client-IP requests-per-minute ceiling on the unauthenticated "
-            "shared-link /access endpoint (GH#9127). Raising it tolerates a "
-            "faster burst of password attempts before rate-limiting; "
-            "lowering it rate-limits sooner (api/chat_shared_links.py)."
-        ),
-        component="chat",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_SHARED_LINK_ACCESS_RPH",
-        type=int,
-        default=100,
-        description=(
-            "Per-client-IP requests-per-hour ceiling on the unauthenticated "
-            "shared-link /access endpoint (GH#9127). Raising it tolerates "
-            "more password attempts per hour before rate-limiting; lowering "
-            "it hardens against brute force sooner, at the risk of blocking "
-            "a legitimate slow guesser (api/chat_shared_links.py)."
-        ),
-        component="chat",
     )
 )
 
@@ -201,85 +154,6 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_WORKSPACE_MAX_COUNT",
-        type=int,
-        default=20,
-        description=(
-            "Maximum number of concurrent task workspace containers allowed "
-            "(GH#10544). Raising it allows more concurrent workspaces at the "
-            "cost of more host resource usage; lowering it caps concurrent "
-            "workspace count more tightly (services/docker_task_workspace.py)."
-        ),
-        component="workspace",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_WORKSPACE_DISK_MB",
-        type=int,
-        default=2048,
-        description=(
-            "Disk quota, in MB, applied to a task workspace's storage_opt "
-            "size where the storage driver honours it (GH#10544, GH#11694). "
-            "Raising it allows a workspace to use more disk; lowering it "
-            "caps it more tightly (services/docker_task_workspace.py)."
-        ),
-        component="workspace",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_WORKSPACE_IDLE_SECONDS",
-        type=int,
-        default=4 * 3600,
-        description=(
-            "Idle-expiry window, in seconds, after which an unused task "
-            "workspace container is torn down (GH#10544). Raising it keeps "
-            "an idle workspace around longer for reuse; lowering it "
-            "reclaims idle workspace resources sooner "
-            "(services/docker_task_workspace.py)."
-        ),
-        component="workspace",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_WORKSPACE_CPU_QUOTA",
-        type=int,
-        default=100000,
-        description=(
-            "CPU quota (Docker cpu-quota microseconds per 100ms period) "
-            "applied to a task workspace container (GH#10544). Raising it "
-            "allows a workspace container more CPU time per period; "
-            "lowering it throttles it more tightly "
-            "(services/docker_task_workspace.py)."
-        ),
-        component="workspace",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_WORKSPACE_PIDS_LIMIT",
-        type=int,
-        default=512,
-        description=(
-            "PID-count limit (Linux pids cgroup) applied to a task workspace "
-            "container, capping process count so a fork-bomb inside it "
-            "cannot exhaust host PIDs (GH#11059). Raising it allows more "
-            "processes inside a workspace; lowering it hardens against a "
-            "fork-bomb more tightly, at the risk of limiting legitimate "
-            "parallelism (services/docker_task_workspace.py)."
-        ),
-        component="workspace",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_PUSH_NOTIFICATION_TTL",
         type=int,
         default=86400,
@@ -352,61 +226,6 @@ register_env_var(
             "retry (autobot_shared/paperclip_client.py)."
         ),
         component="paperclip",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_PASSWORD_CHANGE_SESSION_MAX_ATTEMPTS",
-        type=int,
-        default=5,
-        description=(
-            "Password-change attempts allowed per CLIENT on the session auth surface before a 429 "
-            "(autobot-backend/api/auth.py). Deliberately looser than the targeted limiter below: this "
-            "one keys on the caller's client id and guards a self-service form, where a legitimate "
-            "user mistyping their current password is the common case (#15757)."
-        ),
-        component="backend",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_PASSWORD_CHANGE_SESSION_WINDOW_SECONDS",
-        type=int,
-        default=300,
-        description=("Sliding window for AUTOBOT_PASSWORD_CHANGE_SESSION_MAX_ATTEMPTS, in seconds (#15757)."),
-        component="backend",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_PASSWORD_CHANGE_TARGETED_MAX_ATTEMPTS",
-        type=int,
-        default=3,
-        description=(
-            "Password-change attempts allowed per TARGET USER, and per calling actor when the actor "
-            "differs from the target, on the user-management surface "
-            "(autobot-backend/user_management/middleware/rate_limit.py). Stricter than the session "
-            "limiter because this path includes admin reset of another user's password, where "
-            "repeated attempts against one victim -- or one caller walking many target ids -- is the "
-            "threat rather than a typo (#15743, #15757)."
-        ),
-        component="backend",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_PASSWORD_CHANGE_TARGETED_WINDOW_SECONDS",
-        type=int,
-        default=1800,
-        description=(
-            "Sliding window for AUTOBOT_PASSWORD_CHANGE_TARGETED_MAX_ATTEMPTS, in seconds. Six times "
-            "the session window: a slower, stricter limit for the higher-value surface (#15757)."
-        ),
-        component="backend",
     )
 )
 
@@ -499,9 +318,7 @@ register_env_var(
 
 # #17651: the call-graph endpoint AST-parses every `.py` file under the scan
 # root on every cache miss (6,293 in this repo) and was unbounded by #13468's
-# decision. Registered HERE rather than in `env_registry.py` for the reason this
-# module's own docstring gives -- that file sits at its grandfathered ceiling
-# with no slack, and `env_registry_backend.py` is five lines from MAX_LINES.
+# decision.
 register_env_var(
     EnvVarSpec(
         name="AUTOBOT_CALL_GRAPH_SCAN_BUDGET_SECONDS",

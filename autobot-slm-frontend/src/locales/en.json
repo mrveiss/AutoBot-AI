@@ -4151,7 +4151,8 @@
         "pathToDirectory": "/path/to/directory",
         "permissions": "Permissions",
         "refresh": "Refresh",
-        "size": "Size"
+        "size": "Size",
+        "rootsFailed": "Failed to load the browse roots"
       },
       "mCPTool": {
         "acrossValue0Bridges": "Across {value0} bridges",
@@ -4297,10 +4298,30 @@
     },
     "toolsLayout": {
       "infrastructureAndManagementTools": "Infrastructure and management tools",
-      "tools": "Tools"
+      "tools": "Tools",
+      "tabs": {
+        "fleet": "Fleet Tools",
+        "terminal": "Terminal",
+        "files": "File Browser",
+        "browser": "Browser",
+        "novnc": "noVNC",
+        "advancedControl": "Advanced Control",
+        "voice": "Voice",
+        "mcp": "MCP",
+        "agents": "Agents",
+        "vision": "Vision",
+        "batch": "Batch"
+      }
     },
     "batch": {
       "jobTypeAndId": "{type} - ID: {id}"
+    },
+    "nodeServices": {
+      "fetchServicesFailed": "Failed to fetch services",
+      "startServiceFailed": "Failed to start service",
+      "stopServiceFailed": "Failed to stop service",
+      "restartServiceFailed": "Failed to restart service",
+      "fetchLogsFailed": "Failed to fetch logs"
     }
   },
   "toolsView": {

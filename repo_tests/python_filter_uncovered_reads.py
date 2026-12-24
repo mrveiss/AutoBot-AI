@@ -36,14 +36,6 @@ UNCOVERED_READS: frozenset[str] = frozenset(
         ".claude/hooks/block-dangerous-commands_test.sh",
         ".dockerignore",
         ".flake8",
-        ".github/actions/setup-python-ci/action.yml",
-        ".github/filters/code-quality-paths.yml",
-        ".github/workflows/marker-tests.yml",
-        ".github/workflows/ssot-coverage.yml",
-        # #19548: replaces the parked-branch workflow's entry one-for-one (its
-        # reader moved with it). Covering it means adding a filter line, and
-        # python-paths.yml is held by open PRs #19432/#19456 (one file, one PR).
-        ".github/workflows/sync-branches-with-main.yml",
         ".mcp/autobot-mcp-server.js",
         ".pre-commit-config.yaml",
         # #17329: hardcoded_values_scope_agreement_test.py passes these three as
@@ -147,7 +139,9 @@ UNCOVERED_READS: frozenset[str] = frozenset(
 #: `docker/with-secrets.sh` are covered rather than recorded.
 #: LOWERED 24 -> 23 by #23520: `autobot-frontend/scripts/check-ts-delta.sh` is retired (vue-tsc has one gate at 0), and
 #: with it the only guard that read it.
-MAX_UNCOVERED_READS = 23
+#: LOWERED 23 -> 18 by #23643: the filter now covers `.github/workflows/**`, `.github/actions/**` and
+#: `.github/filters/**`, which the stack run's full-suite list already named.
+MAX_UNCOVERED_READS = 18
 
 #: A deliberate raise of ``MAX_UNCOVERED_READS`` is recorded here, as
 #: ``(value, "#issue")``. #17650's criterion is that raising is **justified**, not

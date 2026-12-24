@@ -13,6 +13,7 @@
  */
 
 import { ref, computed, toValue, type MaybeRef } from 'vue'
+import i18n from '@/i18n'
 import { useSlmApi } from './useSlmApi'
 import type { ServiceActionResponse, ServiceLogsResponse } from '@/types/slm'
 
@@ -59,7 +60,7 @@ export function useNodeServices(nodeId: MaybeRef<string>) {
       }))
       return services.value
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to fetch services'
+      error.value = err instanceof Error ? err.message : i18n.global.t('tools.nodeServices.fetchServicesFailed')
       return []
     } finally {
       isLoading.value = false
@@ -78,7 +79,7 @@ export function useNodeServices(nodeId: MaybeRef<string>) {
       await fetchServices()
       return result
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to start service'
+      error.value = err instanceof Error ? err.message : i18n.global.t('tools.nodeServices.startServiceFailed')
       throw err
     } finally {
       isLoading.value = false
@@ -97,7 +98,7 @@ export function useNodeServices(nodeId: MaybeRef<string>) {
       await fetchServices()
       return result
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to stop service'
+      error.value = err instanceof Error ? err.message : i18n.global.t('tools.nodeServices.stopServiceFailed')
       throw err
     } finally {
       isLoading.value = false
@@ -116,7 +117,7 @@ export function useNodeServices(nodeId: MaybeRef<string>) {
       await fetchServices()
       return result
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to restart service'
+      error.value = err instanceof Error ? err.message : i18n.global.t('tools.nodeServices.restartServiceFailed')
       throw err
     } finally {
       isLoading.value = false
@@ -135,7 +136,7 @@ export function useNodeServices(nodeId: MaybeRef<string>) {
       )
       return response.logs || ''
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to fetch logs'
+      error.value = err instanceof Error ? err.message : i18n.global.t('tools.nodeServices.fetchLogsFailed')
       // #15620: a failure must not resolve to the same value an empty journal
       // does. Callers render a falsy result as "No logs available", so
       // returning '' here turned a 504 -- a fetch cut short by its own ceiling
