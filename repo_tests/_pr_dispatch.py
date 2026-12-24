@@ -25,8 +25,8 @@ ACTIONS = REPO_ROOT / ".github" / "actions"
 FILTERS = REPO_ROOT / ".github" / "filters"
 
 #: The repo-relative globs the dispatch guards sweep. Declared HERE, as full paths, so the #15900 sweep sees a
-#: read of `.github/` rather than a root-relative `*.yml`; the record is GLOB_RUN_BY_A_DEDICATED_WORKFLOW
-#: (actionlint.yml runs the guards). Workflows are `.yml` AND `.yaml`, the same pair `workflow_files` globs, so a
+#: read of `.github/` rather than a root-relative `*.yml`; the python filter covers these trees (#23643) and
+#: actionlint.yml runs the guards too. Workflows are `.yml` AND `.yaml`, the same pair `workflow_files` globs, so a
 #: count taken from these equals the file set the tests assert on.
 WORKFLOW_GLOBS = (".github/workflows/*.yml", ".github/workflows/*.yaml")
 FILTER_GLOB = ".github/filters/*.yml"

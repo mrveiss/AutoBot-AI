@@ -118,7 +118,6 @@ def test_the_task_is_registered_on_the_scheduler_package():
 
 def test_module_constants_agree_with_the_registry_defaults_and_floors():
     """Defaults live in code and in the registry; this ties the two homes together (#19756)."""
-    import autobot_shared.env_registry_llc  # noqa: F401
     from autobot_shared import env_registry
     from llc import storage_root as sr
 

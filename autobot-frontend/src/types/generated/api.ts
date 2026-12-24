@@ -11636,6 +11636,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/files/roots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["admin_browse_roots_api_files_roots_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/files": {
         parameters: {
             query?: never;
@@ -38446,6 +38462,13 @@ export interface components {
         AdminFileReadResponse: {
             /** Content */
             content: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** AdminFileRootsResponse */
+        AdminFileRootsResponse: {
+            /** Roots */
+            roots: string[];
         } & {
             [key: string]: unknown;
         };
@@ -97772,7 +97795,9 @@ export interface operations {
     };
     get_desktop_context_api_vnc_desktop_context_get: {
         parameters: {
-            query?: never;
+            query: {
+                host_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -97785,6 +97810,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VncDesktopContextResponse"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -98053,6 +98086,7 @@ export interface operations {
         parameters: {
             query: {
                 session_id: string;
+                host_id: string;
             };
             header?: never;
             path?: never;
@@ -104574,10 +104608,29 @@ export interface operations {
             };
         };
     };
+    admin_browse_roots_api_files_roots_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminFileRootsResponse"];
+                };
+            };
+        };
+    };
     admin_list_directory_api_files_get: {
         parameters: {
-            query?: {
-                path?: string;
+            query: {
+                path: string;
             };
             header?: never;
             path?: never;
