@@ -29,8 +29,8 @@ from api.voice_bundle_helpers import voice_bundle_user_id
 from auth_middleware import check_admin_permission
 from autobot_shared.auth.permissions import Role, is_admin_role
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.realtime_headers import REALTIME_PROVIDER_HEADER, REALTIME_SESSION_ID_HEADER
 from autobot_shared.ssot_config import get_config
-from constants.network_constants import REALTIME_PROVIDER_HEADER, REALTIME_SESSION_ID_HEADER
 from services.voice_realtime_access import may_write_session
 from voice_processing.realtime.base import RealtimeProviderError
 from voice_processing.realtime.registry import (

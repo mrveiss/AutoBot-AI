@@ -20,11 +20,10 @@ from fastapi.middleware.gzip import GZipMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.realtime_headers import REALTIME_PROVIDER_HEADER, REALTIME_SESSION_ID_HEADER
 from autobot_shared.settings_version import ETAG_HEADER
 from config.manager import get_config_manager
 from constants.network_constants import (  # noqa: F401 - used in docstring example
-    REALTIME_PROVIDER_HEADER,
-    REALTIME_SESSION_ID_HEADER,
     NetworkConstants,
 )
 

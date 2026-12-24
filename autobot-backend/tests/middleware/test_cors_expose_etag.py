@@ -8,8 +8,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from autobot_shared.realtime_headers import REALTIME_PROVIDER_HEADER, REALTIME_SESSION_ID_HEADER
 from autobot_shared.settings_version import ETAG_HEADER
-from constants.network_constants import REALTIME_PROVIDER_HEADER, REALTIME_SESSION_ID_HEADER
 from initialization.middleware import configure_cors
 
 _ORIGIN = "https://frontend.example.test"
