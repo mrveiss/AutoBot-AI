@@ -184,5 +184,7 @@ UNSCOPED = frozenset(
         # #23643: tracked files matching the full-suite globs, several of which match by name at any depth
         # (requirements, pyproject), so no path prefix describes them.
         "full-suite-trigger-paths-23643",
+        # #23632: every tracked file, since a key-shaped literal can be written in any file of any component.
+        "no-keyshaped-literals",
     }
 )

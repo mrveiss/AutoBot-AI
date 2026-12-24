@@ -55,7 +55,7 @@ async def list_providers() -> Dict[str, Any]:
     """
     providers = await asyncio.to_thread(list_available_providers)  # #23409: is_configured reads the vault
     return {
-        "selected": get_active_asr_provider_id(),
+        "selected": await asyncio.to_thread(get_active_asr_provider_id),
         "providers": providers,
     }
 
@@ -66,19 +66,18 @@ async def set_provider(body: SetProviderRequest) -> Dict[str, Any]:
 
     Admin-only (owner ruling 2026-09-11): it decides which cloud provider receives every user's audio.
 
-    Persistence limitation: this is in-process only and is lost on restart.
-    For persistence across restarts, set TRANSCRIBER_ASR_PROVIDER in the
-    backend environment before starting the service.
+    The choice is saved in the settings the backend and the worker share; TRANSCRIBER_ASR_PROVIDER is only
+    the default until one is saved.
 
-    Pass {"provider": null} to clear the selection (fall back to local providers).
+    Pass {"provider": null} to choose no provider (local engines only).
     """
     try:
-        set_active_asr_provider(body.provider)
+        await asyncio.to_thread(set_active_asr_provider, body.provider)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     logger.info("Cloud ASR provider updated to: %s", body.provider)
     providers = await asyncio.to_thread(list_available_providers)  # #23409: is_configured reads the vault
     return {
-        "selected": get_active_asr_provider_id(),
+        "selected": await asyncio.to_thread(get_active_asr_provider_id),
         "providers": providers,
     }

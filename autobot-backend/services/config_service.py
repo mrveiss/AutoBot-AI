@@ -401,13 +401,15 @@ class ConfigService:
                 logger.info(f"UNIFIED CONFIG SERVICE: Updating local model to: {model_name}")
                 config_manager.update_llm_model(model_name)
 
-            # Handle legacy format updates (Issue #380: use module-level frozenset)
-            for key, value in config_data.items():
-                if key not in _LLM_PROVIDER_KEYS:
-                    config_manager.set_nested(f"llm_config.{key}", value)
+            # Handle legacy format updates (Issue #380: use module-level frozenset).
+            # update_llm_model above stays outside: it takes the YAML file lock, which comes before the sync lock.
+            with config_manager.settings_write():
+                for key, value in config_data.items():
+                    if key not in _LLM_PROVIDER_KEYS:
+                        config_manager.set_nested(f"llm_config.{key}", value)
 
-            # Save all changes
-            config_manager.save_settings()
+                # Save all changes
+                config_manager.save_settings()
 
             # Clear cache to force fresh load on next access
             ConfigService.clear_cache()

@@ -21,10 +21,11 @@ def write_agent_model(config_manager, agent_id: str, base: dict, update) -> dict
         "model": config_manager.get_nested(f"agents.{agent_id}.model", base["default_model"]),
         "provider": config_manager.get_nested(f"agents.{agent_id}.provider", base["provider"]),
     }
-    config_manager.set_nested(f"agents.{agent_id}.model", update.model)
-    if update.provider:
-        config_manager.set_nested(f"agents.{agent_id}.provider", update.provider)
-    config_manager.save_settings()
+    with config_manager.settings_write():
+        config_manager.set_nested(f"agents.{agent_id}.model", update.model)
+        if update.provider:
+            config_manager.set_nested(f"agents.{agent_id}.provider", update.provider)
+        config_manager.save_settings()
     return before_config
 
 
@@ -32,6 +33,7 @@ def write_agent_model(config_manager, agent_id: str, base: dict, update) -> dict
 def write_agent_enabled(config_manager, agent_id: str, enabled: bool) -> bool:
     """Write the enabled flag, save, and return the prior flag."""
     before_enabled = config_manager.get_nested(f"agents.{agent_id}.enabled", True)
-    config_manager.set_nested(f"agents.{agent_id}.enabled", enabled)
-    config_manager.save_settings()
+    with config_manager.settings_write():
+        config_manager.set_nested(f"agents.{agent_id}.enabled", enabled)
+        config_manager.save_settings()
     return before_enabled
