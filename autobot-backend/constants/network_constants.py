@@ -62,3 +62,7 @@ REDIS_VM_IP = _mod.REDIS_VM_IP
 MAIN_MACHINE_IP = _mod.MAIN_MACHINE_IP
 LOCALHOST_IP = _mod.LOCALHOST_IP
 _emit_deprecation_warning = _mod._emit_deprecation_warning
+
+# Response headers of the realtime voice handshake. The browser reads them, so CORS exposes them (#17736).
+REALTIME_SESSION_ID_HEADER = "X-Realtime-Session-Id"
+REALTIME_PROVIDER_HEADER = "X-Realtime-Provider"

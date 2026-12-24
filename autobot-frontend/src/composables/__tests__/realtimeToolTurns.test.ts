@@ -4,7 +4,7 @@
 // `response.done` and all of its outputs, and never when that response was cancelled.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
-vi.mock('@/config/AppConfig.js', () => ({ default: { getTimeout: () => 120000 } }))
+vi.mock('@/config/AppConfig.js', () => ({ default: { getTimeout: (key: string) => (key === 'long' ? 120000 : 1) } }))
 vi.mock('@/utils/debugUtils', () => ({ createLogger: () => ({ debug: vi.fn(), warn: vi.fn(), error: vi.fn() }) }))
 vi.mock('@autobot/ui', () => ({ useToast: () => ({ showToast: vi.fn() }) }))
 vi.mock('@/i18n', () => ({ default: { global: { t: (key: string) => key } } }))
@@ -135,6 +135,25 @@ describe('realtime tool turns', () => {
 
       expect(types()).toEqual(expected)
       expect(release.size).toBe(0)
+    },
+  )
+
+  it.each([['a result', () => '{}'], ['a broken body', () => { throw new TypeError('lost') }]])(
+    'sends nothing into the next call when %s arrives after a reconnect',
+    async (_label, read) => {
+      let arrive: () => void = () => {}
+      const body = new Promise<void>((resolve) => { arrive = resolve })
+      mockCallRaw.mockImplementationOnce(async () => ({ ok: true, json: () => body.then(read) }))
+      toolCall('a')
+      await tick() // the headers are in, the body is not
+      rtv.disconnect()
+      await rtv.connect()
+      sent.length = 0
+
+      arrive()
+      await tick()
+
+      expect(types()).toEqual([])
     },
   )
 

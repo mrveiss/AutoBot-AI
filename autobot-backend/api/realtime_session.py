@@ -30,6 +30,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.auth.permissions import Role, is_admin_role
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import get_config
+from constants.network_constants import REALTIME_PROVIDER_HEADER, REALTIME_SESSION_ID_HEADER
 from services.voice_realtime_access import may_write_session
 from voice_processing.realtime.base import RealtimeProviderError
 from voice_processing.realtime.registry import (
@@ -43,8 +44,7 @@ logger = get_logger(__name__)
 
 # #16375: every route here spends something on the caller's behalf — an upstream
 # realtime negotiation, a billed token budget, or an MCP tool invocation — so the
-# router authenticates. The browser already sends credentials (useRealtimeVoice.ts
-# calls fetchWithAuth), so this gate adds no client change.
+# router authenticates. The browser sends credentials (useRealtimeVoice.ts, ApiClient).
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
 #: Largest page ``GET /sessions`` serves.
@@ -163,7 +163,7 @@ async def create_realtime_session(
     negotiation = await _negotiate(provider, sdp, session, session_id)
     await _start_telemetry(session_id, voice_bundle_user_id(current_user))
 
-    headers = {"X-Realtime-Session-Id": session_id, "X-Realtime-Provider": provider.provider_id}
+    headers = {REALTIME_SESSION_ID_HEADER: session_id, REALTIME_PROVIDER_HEADER: provider.provider_id}
     headers.update(negotiation.headers)
     return Response(content=negotiation.answer, media_type=negotiation.media_type, headers=headers)
 

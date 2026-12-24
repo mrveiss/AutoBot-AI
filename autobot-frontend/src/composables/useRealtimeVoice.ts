@@ -226,10 +226,12 @@ async function _dispatchToolCall(call: OaiToolCall): Promise<void> {
       return
     }
 
-    _answerToolCall(call, await res.json() as unknown)
+    const result = await res.json() as unknown
+    if (ctrl.signal.aborted) return // the client's signal covers the headers only, not this read
+    _answerToolCall(call, result)
     logger.debug('Tool call %s dispatched and result sent', call.call_id)
   } catch (e) {
-    if (e instanceof DOMException && e.name === 'AbortError') return
+    if (ctrl.signal.aborted) return
     logger.error('Tool call dispatch error:', e)
     _answerToolCall(call, { error: 'The tool call could not be made' })
   } finally {

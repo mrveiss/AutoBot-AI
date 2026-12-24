@@ -16,7 +16,7 @@ import { nextTick } from 'vue'
 
 // ─── Dependency mocks ────────────────────────────────────
 
-vi.mock('@/config/AppConfig.js', () => ({ default: { getTimeout: () => 120000 } }))
+vi.mock('@/config/AppConfig.js', () => ({ default: { getTimeout: (key: string) => (key === 'long' ? 120000 : 1) } }))
 
 vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ debug: vi.fn(), warn: vi.fn(), error: vi.fn() }),
@@ -360,6 +360,7 @@ describe('useRealtimeVoice', () => {
     await rtv.connect()
     mockPC.close.mockClear()
 
+    expect(mockCallRaw.mock.calls.map(([url]) => url)).toContain('/api/voice/realtime/session/sess-1/response_done')
     breach()
     await new Promise((r) => setTimeout(r, 20))
 

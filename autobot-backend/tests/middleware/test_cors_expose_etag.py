@@ -2,18 +2,21 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""CORS exposes the settings ETag to cross-origin frontends (#18482)."""
+"""CORS exposes the headers that cross-origin frontends read: the settings ETag (#18482), realtime voice (#17736)."""
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from autobot_shared.settings_version import ETAG_HEADER
+from constants.network_constants import REALTIME_PROVIDER_HEADER, REALTIME_SESSION_ID_HEADER
 from initialization.middleware import configure_cors
 
 _ORIGIN = "https://frontend.example.test"
 
 
-def test_cross_origin_get_exposes_etag():
+@pytest.mark.parametrize("header", [ETAG_HEADER, REALTIME_SESSION_ID_HEADER, REALTIME_PROVIDER_HEADER])
+def test_cross_origin_reply_exposes_header(header):
     app = FastAPI()
 
     @app.get("/probe")
@@ -23,4 +26,4 @@ def test_cross_origin_get_exposes_etag():
     configure_cors(app, allow_origins=[_ORIGIN])
     resp = TestClient(app).get("/probe", headers={"Origin": _ORIGIN})
     exposed = resp.headers.get("access-control-expose-headers", "")
-    assert ETAG_HEADER.lower() in exposed.lower()
+    assert header.lower() in [name.strip().lower() for name in exposed.split(",")]
