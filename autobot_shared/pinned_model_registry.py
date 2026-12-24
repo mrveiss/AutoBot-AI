@@ -100,6 +100,24 @@ _REGISTRY: dict[str, PinnedModel] = {
             "model.safetensors": "07cadb9f25677c8d50df603e66a98fbd842cce45047139baeb16e6219a1e807b",
         },
     ),
+    # Bumped by: mrveiss, 2026-12-23, via the procedure in this module's docstring (#23664).
+    "openai/whisper-small": PinnedModel(
+        repo_id="openai/whisper-small",
+        revision="973afd24965f72e36ca33b3055d56a652f456b4d",  # pragma: allowlist secret
+        weight_digests={
+            # pragma: allowlist nextline secret
+            "model.safetensors": "1d7734884874f1a1513ed9aa760a4f8e97aaa02fd6d93a3a85d27b2ae9ca596b",
+        },
+    ),
+    # Bumped by: mrveiss, 2026-12-23, via the procedure in this module's docstring (#23664).
+    "openai/whisper-large-v3-turbo": PinnedModel(
+        repo_id="openai/whisper-large-v3-turbo",
+        revision="41f01f3fe87f28c78e2fbf8b568835947dd65ed9",  # pragma: allowlist secret
+        weight_digests={
+            # pragma: allowlist nextline secret
+            "model.safetensors": "542566a422ae4f3fd23f1ba11add198fca01bbf82e66e6a2857b3f608b1eb9d1",
+        },
+    ),
     "Salesforce/blip2-opt-2.7b": PinnedModel(
         repo_id="Salesforce/blip2-opt-2.7b",
         revision="59a1ef6c1e5117b3f65523d1c6066825bcf315e3",
@@ -127,6 +145,26 @@ _REGISTRY: dict[str, PinnedModel] = {
         repo_id="pyannote/speaker-diarization-3.1",
         revision="84fd25912480287da0247647c3d2b4853cb3ee5d",  # pragma: allowlist secret
         no_weight_files=True,
+    ),
+    # Bumped by: mrveiss, 2026-12-23 (#23661). The speaker-separation pipeline transcription loads. One
+    # repo holds the pipeline config and all of its sub-models (segmentation, embedding, PLDA), referenced
+    # as "$model/<subfolder>", which pyannote.audio 4.x resolves at the parent's revision, so this one pin
+    # covers them. The 3.1 definition above cannot be fully pinned on 4.x: its constructor also loads a
+    # PLDA from this repo with no revision. The repo is gated, so the raw LFS pointers answer 401; the
+    # revision and digests are the Hub API's own (``/api/models/<repo>?blobs=true``), copied verbatim.
+    "pyannote/speaker-diarization-community-1": PinnedModel(
+        repo_id="pyannote/speaker-diarization-community-1",
+        revision="3533c8cf8e369892e6b79ff1bf80f7b0286a54ee",  # pragma: allowlist secret
+        weight_digests={
+            # pragma: allowlist nextline secret
+            "embedding/pytorch_model.bin": "6f10ff60898a1d185fa22e1d11e0bfa8a92efec811f11bca48cb8cafebefd929",
+            # pragma: allowlist nextline secret
+            "plda/plda.npz": "9b77bcd840692710dd3496f62ecfeed8d8e5f002fd991b785079b244eab7d255",
+            # pragma: allowlist nextline secret
+            "plda/xvec_transform.npz": "325f1ce8e48f7e55e9c8aa47e05d2766b7c48c4b25b8de8dd751e7a4cc5fbe8f",
+            # pragma: allowlist nextline secret
+            "segmentation/pytorch_model.bin": "7ad24338d844fb95985486eb1a464e32d229f6d7a03c9abe60f978bacf3f816e",
+        },
     ),
     # Bumped by: mrveiss, 2026-10-24, via the procedure in this module's docstring (#19430).
     # The semantic chunker's sentence model and its two fallbacks, code-pinned by owner decision

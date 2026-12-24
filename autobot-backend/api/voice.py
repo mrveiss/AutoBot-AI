@@ -9,7 +9,6 @@ Handles audio file upload for speech-to-text and text-to-speech synthesis,
 bridging the FastAPI layer with the TTS/STT backend services.
 """
 
-import asyncio
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from typing import Any, Dict, List
@@ -475,7 +474,7 @@ class TranscriptionFailed(RuntimeError):
 
 
 def _whisper_sync(pipe, audio_bytes: bytes, mime: str, language: str = "") -> dict:
-    """Blocking Whisper inference for this route — call via asyncio.to_thread (#1030).
+    """Blocking Whisper inference for this route — call via run_inference (#1030, #23121).
 
     The inference itself is `media.audio.pipeline.transcribe_bytes` (#17780);
     this function is now only what is SPECIFIC to `/voice/transcribe`:
@@ -497,10 +496,12 @@ def _whisper_sync(pipe, audio_bytes: bytes, mime: str, language: str = "") -> di
     # module level pulls in a chain that writes a temp file during import. The
     # original code had this import function-local too -- that was a hermeticity
     # boundary, not laziness, and #17780 briefly mistook it for one.
-    from media.audio.pipeline import transcribe_bytes  # noqa: PLC0415
+    from media.audio.pipeline import TranscriptionEngineHung, transcribe_bytes  # noqa: PLC0415
 
     try:
         result = transcribe_bytes(pipe, audio_bytes, mime=mime, language=language)
+    except TranscriptionEngineHung:
+        raise
     except Exception as exc:
         logger.warning("Whisper transcription failed: %s", exc)
         raise TranscriptionFailed("Speech transcription failed", 500) from exc
@@ -528,8 +529,13 @@ async def _transcribe_with_whisper(audio_bytes: bytes, content_type: str, langua
 
     The first call downloads and loads the model, so the load must not run on the loop.
     """
+    from media.audio.pipeline import TranscriptionEngineHung, run_inference  # noqa: PLC0415 -- see _whisper_sync
+
     ct = content_type.split(";")[0].strip()
-    return await asyncio.to_thread(_load_and_transcribe, audio_bytes, ct, language)
+    try:
+        return await run_inference(_load_and_transcribe, audio_bytes, ct, language)
+    except TranscriptionEngineHung as exc:  # #23121
+        raise TranscriptionFailed("Speech recognition is not responding; a restart may be needed", 503) from exc
 
 
 @router.post("/transcribe", response_model=VoiceTranscribeResponse)
