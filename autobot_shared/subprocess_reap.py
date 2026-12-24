@@ -63,7 +63,11 @@ async def _reap(process: asyncio.subprocess.Process, bounded: bool, grace: float
     """Wait for the killed child; when *bounded*, give up after *grace* seconds and say so."""
     if not bounded:
         await process.wait()
-    elif not await _wait_leader(process, grace):
+    elif await _wait_leader(process, grace):
+        return
+    elif process.returncode is not None:  # ``wait()`` also waits for the pipes, which a descendant can hold open
+        logger.warning("Killed pid %s exited, but its pipes were still open after %.1fs", process.pid, grace)
+    else:
         logger.warning(
             "Killed pid %s was not reaped within %.1fs; leaving it to the loop's child watcher", process.pid, grace
         )

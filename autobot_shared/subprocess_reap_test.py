@@ -94,6 +94,25 @@ async def test_bounded_wait_returns_when_the_child_is_not_reaped_in_time(monkeyp
     await process.wait()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "returncode_after_kill, said", [(None, "was not reaped"), (-signal.SIGKILL, "pipes were still open")]
+)
+async def test_the_warning_tells_a_stuck_child_from_a_held_pipe(monkeypatch, returncode_after_kill, said):
+    process = MagicMock(pid=4242, returncode=None)
+    process.kill.side_effect = lambda: setattr(process, "returncode", returncode_after_kill)
+
+    async def _never_returns():
+        await asyncio.sleep(60)
+
+    process.wait = _never_returns
+    logger = MagicMock()
+    monkeypatch.setattr(subprocess_reap, "logger", logger)
+    await asyncio.wait_for(kill_and_reap(process, grace=0.05), timeout=5)
+    logger.warning.assert_called_once()
+    assert said in logger.warning.call_args.args[0]
+
+
 def _spy_signals(monkeypatch) -> list[int]:
     """Record every real signal os.killpg sends (the signal-0 liveness probes are left out)."""
     sent: list[int] = []
