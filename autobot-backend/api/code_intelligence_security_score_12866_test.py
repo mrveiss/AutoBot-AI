@@ -20,8 +20,6 @@ inline again.
 import ast
 from pathlib import Path
 
-import pytest
-
 _SOURCE = Path(__file__).resolve().parent / "code_intelligence.py"
 
 
@@ -92,7 +90,18 @@ class TestResponseContract:
         assert '"status": "pending"' in source
         assert '"task_id"' in source
 
-    @pytest.mark.parametrize("field", ["completed_at", "source_id"])
-    def test_cached_response_carries_provenance(self, field):
-        """The GUI shows results as-of a time; both halves need it."""
-        assert f'"{field}"' in _endpoint_source()
+    def test_cached_response_carries_provenance(self):
+        """The GUI shows results as-of a time; both halves need it.
+
+        Read from the cached response's own dict: the pending response names source_id too.
+        """
+        cached = [
+            keys
+            for node in ast.walk(ast.parse(_endpoint_source()))
+            if isinstance(node, ast.Dict)
+            for keys in [{key.value for key in node.keys if isinstance(key, ast.Constant)}]
+            if "from_cache" in keys
+        ]
+
+        assert len(cached) == 1, f"expected one cached-response dict, found {len(cached)}"
+        assert {"completed_at", "source_id"} <= cached[0]

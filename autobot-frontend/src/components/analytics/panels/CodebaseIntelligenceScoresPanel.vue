@@ -596,7 +596,7 @@ function getHealthGrade(score: number): string {
   font-weight: 600;
 }
 
-.code-intelligence-scores-section h3 i {
+.code-intelligence-scores-section h3 > .icon, .code-intelligence-scores-section h3 i {
   color: var(--chart-blue);
 }
 
@@ -653,11 +653,11 @@ function getHealthGrade(score: number): string {
   cursor: not-allowed;
 }
 
-.score-card.security-card .score-header i { color: var(--color-error); }
-.score-card.performance-card .score-header i { color: var(--color-warning); }
-.score-card.redis-card .score-header i { color: var(--chart-green); }
-.score-card.health-card .score-header i { color: var(--color-error-light); }
-.score-card.quality-card .score-header i { color: var(--chart-indigo); }
+.score-card.security-card .score-header > .icon, .score-card.security-card .score-header i { color: var(--color-error); }
+.score-card.performance-card .score-header > .icon, .score-card.performance-card .score-header i { color: var(--color-warning); }
+.score-card.redis-card .score-header > .icon, .score-card.redis-card .score-header i { color: var(--chart-green); }
+.score-card.health-card .score-header > .icon, .score-card.health-card .score-header i { color: var(--color-error-light); }
+.score-card.quality-card .score-header > .icon, .score-card.quality-card .score-header i { color: var(--chart-indigo); }
 
 .score-card .score-loading {
   display: flex;
@@ -678,7 +678,7 @@ function getHealthGrade(score: number): string {
   font-size: 0.85em;
 }
 
-.score-card .score-error i { color: var(--color-error); }
+.score-card .score-error .icon { color: var(--color-error); }
 
 .score-card .score-content {
   display: flex;
@@ -817,7 +817,7 @@ function getHealthGrade(score: number): string {
   font-weight: 600;
 }
 
-.suggestions-section h4 i { color: var(--color-warning); }
+.suggestions-section h4 > .icon { color: var(--color-warning); }
 
 .suggestions-count {
   padding: var(--spacing-0-5) var(--spacing-2);
@@ -902,7 +902,7 @@ function getHealthGrade(score: number): string {
   color: var(--text-muted);
 }
 
-.suggestion-impact i {
+.suggestion-impact .icon {
   color: var(--chart-green);
   margin-right: var(--spacing-1);
 }
@@ -1059,9 +1059,9 @@ function getHealthGrade(score: number): string {
   font-weight: 600;
 }
 
-.security-findings-panel .findings-header h4 i { color: var(--color-error-light); }
-.performance-findings-panel .findings-header h4 i { color: var(--color-warning-light); }
-.redis-findings-panel .findings-header h4 i { color: var(--color-info); }
+.security-findings-panel .findings-header h4 > .icon { color: var(--color-error-light); }
+.performance-findings-panel .findings-header h4 > .icon { color: var(--color-warning-light); }
+.redis-findings-panel .findings-header h4 > .icon { color: var(--color-info); }
 
 .findings-count {
   padding: var(--spacing-1) var(--spacing-3);
@@ -1083,7 +1083,7 @@ function getHealthGrade(score: number): string {
   font-size: 0.95em;
 }
 
-.findings-empty i {
+.findings-empty .icon {
   color: var(--chart-green);
   font-size: 1.2em;
 }

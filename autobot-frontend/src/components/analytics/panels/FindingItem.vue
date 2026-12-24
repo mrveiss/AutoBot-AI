@@ -132,6 +132,7 @@ const severityClass = computed(() => {
   font-size: 0.9em;
 }
 
+/* The scanners do not send a finding category yet (#23712). */
 .finding-category {
   padding: var(--spacing-0-5) var(--spacing-2);
   background: rgba(71, 85, 105, 0.5);
@@ -156,8 +157,9 @@ const severityClass = computed(() => {
   font-family: 'JetBrains Mono', 'Fira Code', monospace;
 }
 
-.finding-location i { color: var(--chart-indigo); }
+.finding-location .icon { color: var(--chart-indigo); }
 
+/* The scanners do not send a function name yet (#23712). */
 .finding-location .function-name {
   color: var(--chart-indigo-light);
   font-style: italic;
@@ -174,7 +176,7 @@ const severityClass = computed(() => {
   line-height: 1.4;
 }
 
-.finding-recommendation i {
+.finding-recommendation .icon {
   color: var(--chart-green);
   margin-right: var(--spacing-1-5);
 }
@@ -185,7 +187,7 @@ const severityClass = computed(() => {
   font-size: 0.8em;
 }
 
-.finding-owasp i {
+.finding-owasp .icon {
   color: var(--chart-orange);
   margin-right: var(--spacing-1);
 }
