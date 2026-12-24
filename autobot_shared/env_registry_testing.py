@@ -496,6 +496,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_STUB_TABLE_TIMEOUT",
+        type=int,
+        default=600,
+        description=(
+            "Seconds the stub-vacuity guard waits for its fresh interpreter to import conftest and dump the "
+            "stand-in module table (testkit/stub_table.py, #23531). Raise it on a slow CI host."
+        ),
+        component="testing",
+        range=(10, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_PR_BODY_GH_TIMEOUT_SECONDS",
         type=int,
         default=120,
