@@ -288,6 +288,10 @@ def _validate_command(script: str) -> str:
     if not tokens:
         raise _rejected("empty command")
 
+    # Before the operator check, so that find's "-exec ... \;" is refused for the flag and not for the ";".
+    if Path(tokens[0]).name == "find":
+        _validate_find_args(tokens)
+
     # shlex.split() has dropped the quotes, so a quoted "|" is refused too.
     operator = next((token for token in tokens if _SHELL_OPERATOR_RE.fullmatch(token)), None)
     if operator is not None:
@@ -310,9 +314,6 @@ def _validate_command(script: str) -> str:
 
     if executable == "git":
         _validate_git_subcommand(tokens)
-
-    if executable == "find":
-        _validate_find_args(tokens)
 
     # Additional path-level validation for file-read commands (#3475)
     _check_sensitive_path(executable, tokens)
