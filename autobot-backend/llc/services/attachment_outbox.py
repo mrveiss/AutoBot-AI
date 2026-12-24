@@ -117,11 +117,6 @@ def _policy(root_id: str) -> removal_outbox.RemovalPolicy:
     )
 
 
-def claim_statement(root_id: str, only_ids: Optional[list[uuid.UUID]] = None) -> sa.Select:
-    """Entries this node may drain now, oldest attempt first, locked against a concurrent drain."""
-    return removal_outbox.claim_statement(_policy(root_id), only_ids)
-
-
 def _unlink(root: Path, storage_path: str, attachment_id: uuid.UUID, company_id: uuid.UUID) -> None:
     """Remove the file; a file already gone under a present directory counts as removed.
 
@@ -155,12 +150,12 @@ def volume_present(root: Path, root_id: str) -> bool:
     return False
 
 
-async def _remove_file(root: Path, entry: Entry) -> Optional[removal_outbox.Failure]:
+async def _remove_file(root: Path, entry: Entry) -> Optional[removal_outbox.RemovalFailure]:
     """One removal attempt. Only file-system and path refusals are failures; anything else propagates."""
     try:
         await asyncio.to_thread(_unlink, root, entry.storage_path, entry.attachment_id, entry.company_id)
     except (OSError, ValueError) as exc:
-        return removal_outbox.Failure(f"{type(exc).__name__}: {exc}", exc)
+        return removal_outbox.RemovalFailure(f"{type(exc).__name__}: {exc}", exc)
     return None
 
 
@@ -169,7 +164,7 @@ async def drain_removals(
 ) -> int:
     """Claim and drain this node's entries; returns how many files are now gone.
 
-    An unverified volume claims and touches nothing. Otherwise see :func:`removal_outbox.drain`.
+    An unverified volume claims and touches nothing. Otherwise see :func:`removal_outbox.drain_outbox`.
     """
     if not await asyncio.to_thread(volume_present, root, root_id):
         logger.warning(
@@ -178,7 +173,7 @@ async def drain_removals(
             root,
         )
         return 0
-    drained = await removal_outbox.drain(session, _policy(root_id), partial(_remove_file, root), only_ids)
+    drained = await removal_outbox.drain_outbox(session, _policy(root_id), partial(_remove_file, root), only_ids)
     return drained.removed
 
 

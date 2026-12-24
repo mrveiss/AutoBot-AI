@@ -97,7 +97,7 @@ async def _remove_source(code_source_id: str) -> str | None:
     return None if await get_source(code_source_id) is None else "source still present after cleanup"
 
 
-async def _remove_entry(entry: Entry) -> removal_outbox.Failure | None:
+async def _remove_entry(entry: Entry) -> removal_outbox.RemovalFailure | None:
     """One removal attempt; any exception is a failure."""
     try:
         failure = await _remove_source(entry.code_source_id)
@@ -105,7 +105,7 @@ async def _remove_entry(entry: Entry) -> removal_outbox.Failure | None:
         # The entry and the reviewer's payload carry the type only: a message can hold paths or addresses.
         logger.error("#22642: code source removal %s raised", entry.id, exc_info=True)
         failure = type(exc).__name__
-    return None if failure is None else removal_outbox.Failure(failure[:500], failure)
+    return None if failure is None else removal_outbox.RemovalFailure(failure[:500], failure)
 
 
 async def drain_source_removals(session: AsyncSession, only_ids: list[uuid.UUID] | None = None) -> dict[str, int]:
@@ -113,7 +113,7 @@ async def drain_source_removals(session: AsyncSession, only_ids: list[uuid.UUID]
 
     Commits. An entry another worker holds is not seen (SKIP LOCKED), so a lost race drains nothing.
     """
-    drained = await removal_outbox.drain(session, _policy(), _remove_entry, only_ids)
+    drained = await removal_outbox.drain_outbox(session, _policy(), _remove_entry, only_ids)
     stuck = await session.scalar(sa.select(sa.func.count()).select_from(Entry).where(Entry.stuck_at.is_not(None)))
     return {"removed": drained.removed, "failed": drained.failed, "stuck": int(stuck or 0)}
 

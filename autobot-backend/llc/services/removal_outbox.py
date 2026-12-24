@@ -46,7 +46,7 @@ class RemovalPolicy:
     conditions: tuple = ()
 
 
-class Failure(NamedTuple):
+class RemovalFailure(NamedTuple):
     """A failed removal: the text kept on the entry, and what the log line shows."""
 
     stored: str
@@ -58,7 +58,7 @@ class Drained(NamedTuple):
     failed: int
 
 
-Remover = Callable[[Any], Awaitable[Optional[Failure]]]
+Remover = Callable[[Any], Awaitable[Optional[RemovalFailure]]]
 
 
 def claim_statement(policy: RemovalPolicy, only_ids: Optional[list[uuid.UUID]] = None) -> sa.Select:
@@ -77,7 +77,7 @@ def claim_statement(policy: RemovalPolicy, only_ids: Optional[list[uuid.UUID]] =
     )
 
 
-def _record_failure(policy: RemovalPolicy, entry: Any, failure: Failure) -> None:
+def _record_failure(policy: RemovalPolicy, entry: Any, failure: RemovalFailure) -> None:
     entry.last_error = failure.stored
     policy.log.error(
         "%s: %s %s failed (attempt %s): %s", policy.issue, policy.label, entry.id, entry.attempts, failure.logged
@@ -105,7 +105,7 @@ async def _attempt(session: AsyncSession, policy: RemovalPolicy, entry: Any, rem
     return True
 
 
-async def drain(
+async def drain_outbox(
     session: AsyncSession, policy: RemovalPolicy, remove: Remover, only_ids: Optional[list[uuid.UUID]] = None
 ) -> Drained:
     """Claim and attempt the due entries, then commit.

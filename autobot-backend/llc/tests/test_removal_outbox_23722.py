@@ -43,7 +43,7 @@ def _sql(statement) -> str:
 async def test_both_outboxes_drain_through_the_shared_owner(root):
     _mark(root, "node-a")
     shared = AsyncMock(return_value=removal_outbox.Drained(0, 0))
-    with patch.object(removal_outbox, "drain", shared):
+    with patch.object(removal_outbox, "drain_outbox", shared):
         await files_outbox.drain_removals(FakeAsyncSession(), root, "node-a")
         await sources.drain_source_removals(FakeAsyncSession(results=[FakeResult([0])]))
     assert [call.args[1].entry for call in shared.await_args_list] == [files_outbox.Entry, sources.Entry]
@@ -55,7 +55,7 @@ async def test_only_the_owning_node_with_a_verified_volume_drains_attachments(ro
     session = FakeAsyncSession(results=[FakeResult([_file_entry(root)])])
     assert await files_outbox.drain_removals(session, root, "node-a") == 0
     assert not session.statements and not session.deleted and session.commits == 0
-    assert "root_id = " in _sql(files_outbox.claim_statement("node-a"))
+    assert "root_id = " in _sql(removal_outbox.claim_statement(files_outbox._policy("node-a")))
 
 
 @pytest.mark.asyncio
@@ -70,7 +70,7 @@ async def test_any_worker_drains_code_sources():
 
 @pytest.mark.parametrize("ids", [[uuid.uuid4()], []])
 def test_an_explicit_id_list_skips_the_retry_gap_for_attachments_only(ids):
-    files_sql = _sql(files_outbox.claim_statement("node-a", ids))
+    files_sql = _sql(removal_outbox.claim_statement(files_outbox._policy("node-a"), ids))
     sources_sql = _sql(removal_outbox.claim_statement(sources._policy(), ids))
     assert "last_attempt_at <=" not in files_sql and "last_attempt_at <=" in sources_sql
     # An empty list filters too: it must never widen to every entry.
