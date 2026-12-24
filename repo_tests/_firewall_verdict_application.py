@@ -136,7 +136,8 @@ def _carried(nodes: list[ast.AST], originals: set[str], modules: frozenset[str])
     """The originals, what they were built from, and the objects holding any of those."""
     names = set(originals)
     while True:
-        holders = {name.split(".")[0] for name in names} - {"self", "cls"} - modules
+        chains = [name.split(".") for name in names if name.split(".")[0] not in modules]
+        holders = {".".join(chain[:end]) for chain in chains for end in range(1, len(chain))} - {"self", "cls"}
         grown = names | holders
         for targets, value, _ in _bindings(nodes):
             if not any((_names(target) | {chain_name(target)}) & grown for target in targets):

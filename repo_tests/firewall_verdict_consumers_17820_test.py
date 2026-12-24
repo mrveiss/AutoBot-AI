@@ -440,6 +440,7 @@ def test_a_gate_may_return_what_the_content_was_not_built_from(built: str, retur
         ("    t = result.markdown or ''\n", "result"),
         ("    raw = await fetch(url)\n    parts = [p for p in raw]\n    t = ''.join(parts)\n", "raw"),
         ("    resp = await fetch(url)\n    t = resp.text.strip()\n", "resp.text"),
+        ("    t = self.page.text\n", "self.page"),
     ],
 )
 def test_a_gate_returning_what_the_content_was_built_from_fails(built: str, returned: str) -> None:
