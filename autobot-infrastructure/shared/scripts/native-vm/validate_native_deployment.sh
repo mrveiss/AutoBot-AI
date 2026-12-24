@@ -113,12 +113,15 @@ echo ""
 
 echo -e "${YELLOW}🔍 Testing Individual VM Services...${NC}"
 
-# Test all VM services
-test_service "Frontend VM1" "$(get_service_url "frontend" 2>/dev/null || echo "http://${AUTOBOT_FRONTEND_HOST}")/" ""
-test_service "NPU Worker VM2" "$(get_service_url "npu_worker" 2>/dev/null || echo "http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT}")/health" "healthy"
-test_redis "Redis Stack VM3" "$(get_config "infrastructure.hosts.redis" 2>/dev/null || echo "${AUTOBOT_REDIS_HOST}")" "$(get_config "infrastructure.ports.redis" 2>/dev/null || echo "${AUTOBOT_REDIS_PORT}")"
-test_service "AI Stack VM4" "$(get_service_url "ai_stack" 2>/dev/null || echo "http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}")/health" "healthy"
-test_service "Browser VM5" "$(get_service_url "browser_service" 2>/dev/null || echo "http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT}")/health" "healthy"
+# nginx serves the installed frontend on port 80; AUTOBOT_FRONTEND_PORT is the Vite dev port.
+FRONTEND_URL="http://${AUTOBOT_FRONTEND_HOST}/"
+
+# Test all VM services. A failure is recorded in ERRORS and must not end the run (set -e).
+test_service "Frontend VM1" "${FRONTEND_URL}" "" || true
+test_service "NPU Worker VM2" "$(get_service_url "npu_worker" 2>/dev/null || echo "http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT}")/health" "healthy" || true
+test_redis "Redis Stack VM3" "$(get_config "infrastructure.hosts.redis" 2>/dev/null || echo "${AUTOBOT_REDIS_HOST}")" "$(get_config "infrastructure.ports.redis" 2>/dev/null || echo "${AUTOBOT_REDIS_PORT}")" || true
+test_service "AI Stack VM4" "$(get_service_url "ai_stack" 2>/dev/null || echo "http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}")/health" "healthy" || true
+test_service "Browser VM5" "$(get_service_url "browser_service" 2>/dev/null || echo "http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT}")/health" "healthy" || true
 
 echo ""
 echo -e "${YELLOW}🔗 Testing Inter-VM Communication...${NC}"
@@ -126,7 +129,7 @@ echo -e "${YELLOW}🔗 Testing Inter-VM Communication...${NC}"
 # Test NPU Worker device detection
 SERVICES_TESTED=$((SERVICES_TESTED + 1))
 echo -n "  NPU Worker device detection... "
-device_response=$(timeout 5 curl -s "$(get_service_url "npu_worker" 2>/dev/null || echo "http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT}")/devices" 2>/dev/null)
+device_response=$(timeout 5 curl -s "$(get_service_url "npu_worker" 2>/dev/null || echo "http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT}")/devices" 2>/dev/null) || true
 if echo "$device_response" | grep -q "available_devices"; then
     echo -e "${GREEN}✅ PASS${NC}"
     SERVICES_PASSED=$((SERVICES_PASSED + 1))
@@ -139,7 +142,7 @@ fi
 # Test AI Stack status
 SERVICES_TESTED=$((SERVICES_TESTED + 1))
 echo -n "  AI Stack status endpoint... "
-ai_response=$(timeout 5 curl -s "$(get_service_url "ai_stack" 2>/dev/null || echo "http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}")/api/ai/status" 2>/dev/null)
+ai_response=$(timeout 5 curl -s "$(get_service_url "ai_stack" 2>/dev/null || echo "http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}")/api/ai/status" 2>/dev/null) || true
 if echo "$ai_response" | grep -q "ai_stack"; then
     echo -e "${GREEN}✅ PASS${NC}"
     SERVICES_PASSED=$((SERVICES_PASSED + 1))
@@ -187,7 +190,7 @@ test_response_time() {
     fi
 }
 
-test_response_time "Frontend" "$(get_service_url "frontend" 2>/dev/null || echo "http://${AUTOBOT_FRONTEND_HOST}")/"
+test_response_time "Frontend" "${FRONTEND_URL}"
 test_response_time "NPU Worker" "$(get_service_url "npu_worker" 2>/dev/null || echo "http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT}")/health"
 test_response_time "AI Stack" "$(get_service_url "ai_stack" 2>/dev/null || echo "http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}")/health"
 test_response_time "Browser" "$(get_service_url "browser_service" 2>/dev/null || echo "http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT}")/health"
@@ -213,7 +216,7 @@ if [ $SERVICES_PASSED -eq $SERVICES_TESTED ]; then
     echo -e "${GREEN}✅ AutoBot Native VM Deployment is fully functional!${NC}"
     echo ""
     echo -e "${BLUE}🌐 Access your AutoBot installation at:${NC}"
-    echo -e "  Frontend: ${YELLOW}$(get_service_url "frontend" 2>/dev/null || echo "http://${AUTOBOT_FRONTEND_HOST}")/${NC}"
+    echo -e "  Frontend: ${YELLOW}${FRONTEND_URL}${NC}"
     echo -e "  Backend:  ${YELLOW}$(get_service_url "backend" 2>/dev/null || echo "http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT}")/${NC}"
     echo ""
     echo -e "${YELLOW}🚀 Ready to start AutoBot with: ./run_agent_native.sh${NC}"

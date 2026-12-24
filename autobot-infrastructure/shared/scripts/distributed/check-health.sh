@@ -31,7 +31,7 @@ echo "============================================="
 
 # Service configuration using SSOT variables
 declare -A SERVICES=(
-    ["Backend (Local)"]="127.0.0.1:${AUTOBOT_BACKEND_PORT:-8001}/api/health"
+    ["Backend (Local)"]="${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT:-8001}/api/health"
     ["Redis VM"]="${AUTOBOT_REDIS_HOST}:${AUTOBOT_REDIS_PORT:-6379}"
     ["NPU Worker VM"]="${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT:-8081}/health"
     ["Frontend VM"]="${AUTOBOT_FRONTEND_HOST}:${AUTOBOT_FRONTEND_PORT:-5173}"

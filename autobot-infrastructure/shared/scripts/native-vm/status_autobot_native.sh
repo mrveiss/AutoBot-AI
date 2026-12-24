@@ -163,7 +163,7 @@ check_wsl_backend() {
 
         if [ "$HEALTH_CHECK" = true ]; then
             echo -n "  Health Status: "
-            if timeout 3 curl -s http://127.0.0.1:8001/api/health >/dev/null 2>&1; then
+            if timeout 3 curl -s "http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT}/api/health" >/dev/null 2>&1; then
                 echo -e "${GREEN}Healthy${NC}"
             else
                 echo -e "${RED}Unhealthy${NC}"
@@ -221,8 +221,9 @@ for vm_name in frontend npu-worker redis ai-stack browser; do
     echo -e "${BLUE}$vm_name ($vm_ip):${NC}"
 
     echo -n "  Service Status: "
-    get_service_status "$vm_name" "$vm_ip" "$service_name"
-    service_status=$?
+    # A stopped or unhealthy service must not end the report (set -e).
+    service_status=0
+    get_service_status "$vm_name" "$vm_ip" "$service_name" || service_status=$?
 
     if [ $service_status -eq 0 ]; then
         running_services=$((running_services + 1))
@@ -230,8 +231,8 @@ for vm_name in frontend npu-worker redis ai-stack browser; do
 
     if [ "$HEALTH_CHECK" = true ]; then
         echo -n "  Health Status: "
-        test_health_endpoint "$vm_name" "$health_url"
-        health_status=$?
+        health_status=0
+        test_health_endpoint "$vm_name" "$health_url" || health_status=$?
 
         if [ $health_status -eq 0 ]; then
             healthy_services=$((healthy_services + 1))
@@ -239,7 +240,7 @@ for vm_name in frontend npu-worker redis ai-stack browser; do
     fi
 
     if [ "$DETAILED" = true ]; then
-        get_detailed_service_info "$vm_name" "$vm_ip" "$service_name"
+        get_detailed_service_info "$vm_name" "$vm_ip" "$service_name" || true
     fi
 
     echo ""

@@ -266,7 +266,7 @@ show_final_status() {
 
         for vm_name in "${!HEALTH_URLS[@]}"; do
             health_url=${HEALTH_URLS[$vm_name]}
-            test_service_health "$vm_name" "$health_url"
+            test_service_health "$vm_name" "$health_url" || true  # report every service (set -e)
         done
 
         # Test backend
