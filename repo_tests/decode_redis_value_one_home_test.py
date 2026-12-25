@@ -5,73 +5,139 @@
 """Bytes-to-str decoding of a Redis reply has ONE home: ``decode_redis_value`` (#22825).
 
 ``autobot_shared/redis_utils.py`` owns ``decode_redis_value``: ``None`` stays ``None``, ``bytes`` are decoded
-as UTF-8, anything else passes through. Every inline ``x.decode("utf-8") if isinstance(x, bytes) else ...``
-is a private copy that can drift from it (179 in 87 files on main when they were converted, 2026-12-21).
+as UTF-8, anything else passes through. A private copy can drift from it. Where a caller needs ``str``, it
+composes the home: ``str(decode_redis_value(x))``.
 
-The tolerance is ZERO and there is no exemption list: the home file is the only place the spelling may
-appear. A site that cannot import ``autobot_shared`` is reported to the maintainers, never allowlisted here.
+A copy is a type test on a value plus a strict UTF-8 decode of that same value, in any spelling:
 
-Covered spellings:
+* a ternary, either way round (``isinstance(x, bytes)`` or ``isinstance(x, str) else x.decode()``);
+* an ``if`` statement that holds the decode, in either branch, with or without ``return`` or ``try``;
+* an ``if`` that returns or continues, followed by the decode;
+* the test may be ``isinstance``, ``type(x) is bytes`` or ``hasattr(x, "decode")``, and ``x`` may be any
+  expression, a call included (``isinstance(d.get("k"), bytes)``).
 
-* ``<x>.decode("utf-8")`` (or ``'utf-8'`` / ``"utf8"``) followed by ``if isinstance(<x>, bytes) else``;
-* the same ternary testing ``(bytes, bytearray)``, with the utf-8 argument or with none;
-* the two statements ``if isinstance(<x>, (bytes, bytearray)):`` then ``<x> = <x>.decode(...)``, utf-8 or
-  no argument. redis-py yields only ``bytes`` or ``str``, so the tuple was never needed for a reply.
+A lossy ``errors=...`` decode or another encoding is a different contract and is never matched.
 
-Each is matched on one line or wrapped over several.
+Two things are allowed outside the home. A value that is NOT a Redis reply (an HTTP body, a database
+column) records that beside the code: ``# not-a-redis-reply: <reason>`` on the flagged line or the one above.
+A file held by an open PR is listed in ``PENDING_COPIES`` with its exact count, so the entry fails once the
+copy is gone.
 
-NOT covered, because copies remain (part B of #22825, not allowlisted here; counted 2026-12-25):
-
-* the no-argument ``.decode() if isinstance(x, bytes) else x`` -- 23 copies in 12 files: files held by
-  open PRs, files at their size ceiling that the added import would push over it, and one over-long function
-  that any edit would have to split first. ``api/openai_compat_test.py`` decodes an HTTP chunk that way, which
-  is not a Redis reply;
-* the two statements ``if isinstance(x, bytes): x = x.decode(...)`` -- 5 copies in 2 files held by open PRs.
-
-Widening the regex to a spelling is done in the PR that converts the last copy of it. The subject of the
-``isinstance`` may not hold a call (``isinstance(d.get("k"), bytes)``), so such a copy is not seen. A lossy
-``errors="replace"`` or a non-utf-8 decode is a different contract and is never matched. This reads text,
-so a differently shaped decode (``return`` inside the ``if``, ``try`` inside the ``if``,
-``x if isinstance(x, str) else x.decode()``, ``str(x, "utf-8")``) is not seen either.
+Blind spots: a decode with no type test around it, a test and decode on differently written expressions
+(``v = d[k]`` tested as ``d[k]``), a test inside ``and``/``or`` or a comprehension filter alone, a test held
+in a variable (``flag = isinstance(x, bytes)``), ``match`` statements, and ``codecs.decode``.
 """
 
 from __future__ import annotations
 
+import ast
 import re
 
+import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 HOME = "autobot_shared/redis_utils.py"
-THIS_FILE = "repo_tests/decode_redis_value_one_home_test.py"
 
-_UTF8 = r"[\"']utf-?8[\"']"
-_STRICT_ARG = rf"\(\s*(?:{_UTF8})?\s*\)"
-_TUPLE = r"\(\s*(?:bytes\s*,\s*bytearray|bytearray\s*,\s*bytes)\s*,?\s*\)"
-_SUBJECT = r"\s*[^()]*?,\s*"
+#: Copies in files an open PR holds: path -> (copies, why). Convert and delete the entry once the PR lands.
+PENDING_COPIES = {
+    "autobot-backend/desktop_streaming_manager.py": (1, "held by open PR #23801"),
+    "autobot-backend/knowledge/base.py": (1, "held by open PR #23801"),
+    "autobot-backend/services/npu_worker_manager.py": (1, "held by open PR #23819"),
+}
 
-#: The copied spellings, however they wrap lines: the two ternaries, then the two-statement tuple form.
-INLINE_DECODES = (
-    re.compile(rf"\.decode\(\s*{_UTF8}\s*\)\s+if\s+isinstance\({_SUBJECT}bytes\s*\)\s+else\b"),
-    re.compile(rf"\.decode{_STRICT_ARG}\s+if\s+isinstance\({_SUBJECT}{_TUPLE}\s*\)\s+else\b"),
-    re.compile(rf"\bif\s+isinstance\(\s*([\w.]+)\s*,\s*{_TUPLE}\s*\)\s*:\s+\1\s*=\s*\1\.decode{_STRICT_ARG}"),
-)
+_NOT_A_REPLY = re.compile(r"#\s*not-a-redis-reply:\s*\S")
+_TESTED_TYPES = {"bytes", "bytearray", "str"}
+#: Cheap prefilter, so only files that can hold a decode call are parsed.
+_MAY_DECODE = re.compile(r"\.decode\(|\bstr\(.*utf", re.IGNORECASE)
 
 
-def inline_copies(text: str) -> int:
-    """How many inline decode copies *text* holds."""
-    return sum(len(pattern.findall(text)) for pattern in INLINE_DECODES)
+def _type_tested_values(test: ast.expr) -> set[str]:
+    """Dumps of every expression whose bytes/str type *test* asks about."""
+    found = set()
+    for node in ast.walk(test):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and len(node.args) == 2:
+            names = {n.id for n in ast.walk(node.args[1]) if isinstance(n, ast.Name)}
+            asks_type = node.func.id == "isinstance" and names & _TESTED_TYPES
+            asks_attr = node.func.id == "hasattr" and getattr(node.args[1], "value", None) == "decode"
+            if asks_type or asks_attr:
+                found.add(ast.dump(node.args[0]))
+        elif isinstance(node, ast.Compare) and isinstance(node.left, ast.Call):
+            call = node.left
+            if getattr(call.func, "id", None) == "type" and len(call.args) == 1:
+                if {getattr(c, "id", None) for c in node.comparators} & _TESTED_TYPES:
+                    found.add(ast.dump(call.args[0]))
+    return found
+
+
+def _strict_utf8_subject(node: ast.AST) -> str | None:
+    """The dump of the value *node* decodes as strict UTF-8, else ``None``."""
+    if not isinstance(node, ast.Call):
+        return None
+    if isinstance(node.func, ast.Attribute) and node.func.attr == "decode":
+        subject, args = node.func.value, node.args
+    elif getattr(node.func, "id", None) == "str" and len(node.args) + len(node.keywords) > 1 and node.args:
+        subject, args = node.args[0], node.args[1:]
+    else:
+        return None
+    options = {k.arg: k.value for k in node.keywords}
+    options.update(zip(("encoding", "errors"), args))
+    encoding = getattr(options.get("encoding"), "value", "utf-8" if "encoding" not in options else "")
+    errors = getattr(options.get("errors"), "value", "strict" if "errors" not in options else "")
+    strict = str(encoding).lower() in ("utf-8", "utf8") and errors == "strict"
+    return ast.dump(subject) if strict else None
+
+
+def _decodes_of(nodes: list, values: set[str]) -> set[ast.AST]:
+    if not values:
+        return set()
+    return {d for root in nodes for d in ast.walk(root) if _strict_utf8_subject(d) in values}
+
+
+def _copies_in_block(statements: list) -> list[tuple[int, set[ast.AST]]]:
+    """``if`` that leaves early, then the decode among the statements after it."""
+    found = []
+    for index, stmt in enumerate(statements):
+        if isinstance(stmt, ast.If) and isinstance(stmt.body[-1], (ast.Return, ast.Continue)):
+            found.append((stmt.lineno, _decodes_of(statements[index + 1 :], _type_tested_values(stmt.test))))
+    return found
+
+
+def _copies_at(node: ast.AST) -> list[tuple[int, set[ast.AST]]]:
+    """``(line of the type test, decode calls)`` for every copy that starts at *node*."""
+    found = []
+    if isinstance(node, (ast.If, ast.IfExp)):
+        branches = [node.body, node.orelse] if isinstance(node, ast.IfExp) else [*node.body, *node.orelse]
+        found.append((node.lineno, _decodes_of(branches, _type_tested_values(node.test))))
+    for _, value in ast.iter_fields(node):
+        if isinstance(value, list) and value and isinstance(value[0], ast.stmt):
+            found.extend(_copies_in_block(value))
+    return found
+
+
+def inline_copies(source: str) -> int:
+    """How many decode copies *source* holds, not counting ones with a recorded reason."""
+    if not _MAY_DECODE.search(source):
+        return 0
+    lines = source.splitlines()
+    copies: set[ast.AST] = set()
+    excused: set[ast.AST] = set()
+    for node in ast.walk(parse_cache.parse(source)):
+        for line, decodes in _copies_at(node):
+            recorded = any(_NOT_A_REPLY.search(text) for text in lines[max(line - 2, 0) : line])
+            (excused if recorded else copies).update(decodes)
+    return len(copies - excused)
 
 
 def _discover(root) -> list[str]:
-    """Tracked ``.py`` files except this guard (its own fixtures spell the pattern); empty tree -> ``[]``."""
+    """Tracked ``.py`` files; empty tree -> ``[]``."""
     try:
-        found = tracked_paths(root, "*.py")
+        return list(tracked_paths(root, "*.py"))
     except EmptyEnumeration:
         return []
-    return [p for p in found if p != THIS_FILE]
 
 
 #: Tracked .py files (9839 measured at the base). New declaration: pins ``floor=`` until it lands (#19676).
@@ -87,47 +153,74 @@ REACH = declare(
 def test_no_inline_copy_outside_the_home() -> None:
     root = repo_root()
     files = REACH.examined(root)
-    stray = sorted(
-        rel
-        for rel in files
-        if rel != HOME and inline_copies((root / rel).read_text(encoding="utf-8", errors="replace"))
-    )
+    found = {}
+    for rel in files:
+        count = inline_copies((root / rel).read_text(encoding="utf-8", errors="replace")) if rel != HOME else 0
+        if count:
+            found[rel] = count
     REACH.completed(files, root)
-    assert not stray, "use autobot_shared.redis_utils.decode_redis_value (#22825); inline copies in:\n  " + "\n  ".join(
-        stray
+    expected = {rel: count for rel, (count, _why) in PENDING_COPIES.items()}
+    wrong = [
+        f"{rel}: {found.get(rel, 0)} copies, {expected.get(rel, 0)} pending"
+        for rel in sorted(found.keys() | expected.keys())
+        if found.get(rel, 0) != expected.get(rel, 0)
+    ]
+    assert not wrong, (
+        "use autobot_shared.redis_utils.decode_redis_value (#22825), or drop a stale PENDING_COPIES entry:\n  "
+        + "\n  ".join(wrong)
     )
 
 
 def test_the_matcher_sees_the_home_so_an_empty_sweep_cannot_pass() -> None:
-    """Population floor on the pattern itself: the home spells it once, so a matcher that drifted finds none."""
-    assert inline_copies((repo_root() / HOME).read_text(encoding="utf-8")) >= 1
+    """Population floor on the matcher itself: the home spells it once, so a drifted matcher finds none."""
+    assert inline_copies((repo_root() / HOME).read_text(encoding="utf-8")) == 1
 
 
-def test_matcher_flags_every_spelling_that_was_copied() -> None:
-    flagged = (
+@pytest.mark.parametrize(
+    "source",
+    [
         'x = v.decode("utf-8") if isinstance(v, bytes) else v',
-        "x = v.decode('utf-8') if isinstance(v, bytes) else str(v)",
-        '{(k.decode("utf-8") if isinstance(k, bytes) else k): 1 for k in ks}',
-        'a = raw.decode("utf-8")\n    if isinstance(raw, bytes) else raw',
-        'return json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)',
-        'x = v.decode("utf-8") if isinstance(v, (bytes, bytearray)) else str(v)',
-        "x = v.decode() if isinstance(v, (bytes, bytearray)) else v",
-        'if isinstance(v, (bytes, bytearray)):\n        v = v.decode("utf-8")',
-        "if isinstance(self.raw, (bytearray, bytes)): self.raw = self.raw.decode()",
-    )
-    for text in flagged:
-        assert inline_copies(text) == 1, text
+        "x = v.decode() if isinstance(v, bytes) else v",
+        "x = v.decode('UTF8') if isinstance(v, (bytes, bytearray)) else str(v)",
+        "x = v if isinstance(v, str) else v.decode()",
+        'x = str(v, "utf-8") if isinstance(v, bytes) else v',
+        'x = d.get("k").decode() if isinstance(d.get("k"), bytes) else d.get("k")',
+        "y = (b.decode()\n     if isinstance(b, bytes)\n     else b)",
+        "if isinstance(v, bytes):\n    v = v.decode(encoding='utf-8')",
+        "def f(v):\n    if isinstance(v, bytes):\n        return v.decode()\n    return v",
+        "def f(v):\n    if isinstance(v, str):\n        return v\n    return v.decode()",
+        "for v in vs:\n    if not isinstance(v, bytes):\n        continue\n    out.append(v.decode())",
+        "if isinstance(v, bytes):\n    try:\n        v = v.decode()\n    except ValueError:\n        pass",
+        "if isinstance(v, int):\n    pass\nelif isinstance(v, bytes):\n    out = v.decode()",
+        "if type(v) is bytes:\n    v = v.decode()",
+        'if hasattr(v, "decode"):\n    v = v.decode()',
+        "if isinstance(row[0], bytes):\n    name = row[0].decode()",
+    ],
+)
+def test_matcher_flags_every_spelling(source: str) -> None:
+    assert inline_copies(source) == 1, source
 
 
-def test_matcher_ignores_what_is_not_the_copied_spelling() -> None:
-    clean = (
+@pytest.mark.parametrize(
+    "source",
+    [
         "x = decode_redis_value(v)",
-        'x = v.decode("utf-8")',
-        'x = v.decode("latin-1") if isinstance(v, bytes) else v',
-        "x = v if isinstance(v, bytes) else None",
         "x = str(decode_redis_value(v))",
-        'if isinstance(v, (bytes, bytearray)):\n        v = v.decode("utf-8", errors="replace")',
-        'if isinstance(v, (bytes, bytearray)):\n        v = v.decode("latin-1")',
-    )
-    for text in clean:
-        assert inline_copies(text) == 0, text
+        "x = v.decode()",
+        'x = v.decode("latin-1") if isinstance(v, bytes) else v',
+        'x = v.decode("utf-8", errors="replace") if isinstance(v, bytes) else v',
+        'x = v.decode("utf-8", "replace") if isinstance(v, bytes) else v',
+        "x = v if isinstance(v, bytes) else None",
+        "x = w.decode() if isinstance(v, bytes) else w",
+        "assert isinstance(v, bytes)\ntext = v.decode()",
+        "# not-a-redis-reply: an HTTP body chunk\nx = v.decode() if isinstance(v, bytes) else v",
+        "x = v.decode() if isinstance(v, bytes) else v  # not-a-redis-reply: subprocess output",
+    ],
+)
+def test_matcher_ignores_what_is_not_a_copy(source: str) -> None:
+    assert inline_copies(source) == 0, source
+
+
+@pytest.mark.parametrize("marker", ["# not-a-redis-reply:", "# not a redis reply: typo"])
+def test_a_marker_without_a_reason_excuses_nothing(marker: str) -> None:
+    assert inline_copies(f"{marker}\nx = v.decode() if isinstance(v, bytes) else v") == 1

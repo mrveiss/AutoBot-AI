@@ -956,7 +956,7 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
             return None
 
         # Extract fact_id from key
-        fact_id = key.split(":", 1)[-1] if isinstance(key, str) else key.decode("utf-8").split(":", 1)[-1]
+        fact_id = decode_redis_value(key).split(":", 1)[-1]
 
         # Decode data using helper
         decoded = _decode_redis_hash(fact_data)

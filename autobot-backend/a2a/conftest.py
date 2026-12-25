@@ -18,6 +18,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from autobot_shared.redis_utils import decode_redis_value
+
 # Commands TaskManager queues on a pipeline before calling execute().
 _PIPELINED_COMMANDS = ("set", "get", "sadd", "srem", "expire", "rpush", "delete", "publish")
 
@@ -63,11 +65,8 @@ def make_redis_mock() -> MagicMock:
 
     mock = MagicMock()
 
-    def _decode(value: Any) -> str:
-        return value if isinstance(value, str) else value.decode("utf-8")
-
     def _set(key, value, ex=None):
-        store[key] = _decode(value)
+        store[key] = decode_redis_value(value)
 
     def _get(key):
         value = store.get(key)
@@ -77,16 +76,16 @@ def make_redis_mock() -> MagicMock:
         return [_get(key) for key in keys]
 
     def _sadd(key, member):
-        task_set.add(_decode(member))
+        task_set.add(decode_redis_value(member))
 
     def _srem(key, member):
-        task_set.discard(_decode(member))
+        task_set.discard(decode_redis_value(member))
 
     def _smembers(key):
         return {member.encode("utf-8") for member in task_set}
 
     def _rpush(key, value):
-        audit_lists.setdefault(key, []).append(_decode(value))
+        audit_lists.setdefault(key, []).append(decode_redis_value(value))
 
     def _lrange(key, start, end):
         entries = audit_lists.get(key, [])

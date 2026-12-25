@@ -18,6 +18,7 @@ import os
 from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config
 
 from .feature_boot_policy import enforce_feature_boot_policy
@@ -86,8 +87,7 @@ def get_cross_worker_load_results() -> Dict[str, Any]:
         keys = redis.keys(f"{_REDIS_KEY_PREFIX}*")
         workers: Dict[str, List[Dict[str, Any]]] = {}
         for key in keys:
-            pid = key.decode() if isinstance(key, bytes) else key
-            pid = pid.removeprefix(_REDIS_KEY_PREFIX)
+            pid = decode_redis_value(key).removeprefix(_REDIS_KEY_PREFIX)
             raw = redis.get(f"{_REDIS_KEY_PREFIX}{pid}")
             if raw:
                 workers[pid] = json.loads(raw)

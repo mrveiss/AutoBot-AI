@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.redis_utils import decode_redis_value
 from web_fetch.fetcher import (
     WebFetcher,
     _circuit_is_open,
@@ -97,7 +98,7 @@ def _make_redis(cache_store=None):
         return val.encode("utf-8") if isinstance(val, str) else val
 
     async def mock_setex(key, ttl, value):
-        store[key] = value if isinstance(value, str) else value.decode("utf-8")
+        store[key] = decode_redis_value(value)
 
     redis.get = mock_get
     redis.setex = mock_setex

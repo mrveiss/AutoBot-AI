@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.status_enums import Severity
 from autobot_shared.time_utils import parse_utc_iso
 from knowledge.fact_stream import FACT_KEY_PATTERN, is_fact_key
@@ -99,16 +100,15 @@ class StatsMixin:
                 stats = await self.redis().hgetall(self._stats_key)
                 result = {}
                 for k, v in stats.items():
-                    key = k.decode() if isinstance(k, bytes) else k
+                    key = decode_redis_value(k)
                     # Skip metadata fields that contain timestamps, not counters
                     if key in self._METADATA_FIELDS:
                         continue
-                    value = v.decode() if isinstance(v, bytes) else v
                     try:
-                        result[key] = int(value)
+                        result[key] = int(decode_redis_value(v))
                     except (ValueError, TypeError):
                         # Log and skip fields that can't be converted to int
-                        logger.warning("Stats field '%s' has non-integer value: %r", key, value)
+                        logger.warning("Stats field '%s' has non-integer value: %r", key, decode_redis_value(v))
                         continue
                 return result
             except Exception as e:
