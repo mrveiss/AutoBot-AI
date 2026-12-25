@@ -11,11 +11,10 @@ set -euo pipefail
 
 # Script configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_PROJECT_ROOT="$SCRIPT_DIR"
-while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
-    _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
-done
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" 2>/dev/null || true; : "${AUTOBOT_AI_STACK_PORT:?ssot-config.sh not loaded — AUTOBOT_AI_STACK_PORT unset}"
+source "$SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 ANSIBLE_DIR="$SCRIPT_DIR"
 INVENTORY_FILE="$ANSIBLE_DIR/inventory/production.yml"
 PLAYBOOK_DIR="$ANSIBLE_DIR/playbooks"
@@ -183,41 +182,41 @@ validate_deployment() {
     log "INFO" "Checking individual services..."
 
     # Frontend check
-    if curl -s -f "http://${AUTOBOT_FRONTEND_HOST:-localhost}/health" > /dev/null; then
+    if curl -s -f "http://${AUTOBOT_FRONTEND_HOST}/health" > /dev/null; then
         success "Frontend service is healthy"
     else
         warn "Frontend service health check failed"
     fi
 
     # Backend check
-    if curl -s -f "http://${AUTOBOT_BACKEND_HOST:-localhost}:8001/api/health" > /dev/null; then
+    if curl -s -f "http://${AUTOBOT_BACKEND_HOST}:8001/api/health" > /dev/null; then
         success "Backend service is healthy"
     else
         warn "Backend service health check failed"
     fi
 
     # Database check
-    if redis_pong=$(redis-cli -h ${AUTOBOT_REDIS_HOST:-localhost} ping) && grep -q PONG <<<"${redis_pong}"; then
+    if redis_pong=$(redis-cli -h ${AUTOBOT_REDIS_HOST} ping) && grep -q PONG <<<"${redis_pong}"; then
         success "Database service is healthy"
     else
         warn "Database service health check failed"
     fi
 
     # AI/ML services check
-    if curl -s -f "http://${AUTOBOT_AI_STACK_HOST:-localhost}:${AUTOBOT_AI_STACK_PORT}/health" > /dev/null; then
+    if curl -s -f "http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}/health" > /dev/null; then
         success "AI Stack service is healthy"
     else
         warn "AI Stack service health check failed"
     fi
 
-    if curl -s -f "http://${AUTOBOT_NPU_WORKER_HOST:-localhost}:8081/health" > /dev/null; then
+    if curl -s -f "http://${AUTOBOT_NPU_WORKER_HOST}:8081/health" > /dev/null; then
         success "NPU Worker service is healthy"
     else
         warn "NPU Worker service health check failed"
     fi
 
     # Browser service check
-    if curl -s -f "http://${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}:${AUTOBOT_BROWSER_SERVICE_PORT}/health" > /dev/null; then
+    if curl -s -f "http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT}/health" > /dev/null; then
         success "Browser service is healthy"
     else
         warn "Browser service health check failed"
@@ -230,24 +229,24 @@ show_summary() {
     log "INFO" "=============================="
     log "INFO" ""
     log "INFO" "Service Endpoints:"
-    log "INFO" "  Frontend:    http://${AUTOBOT_FRONTEND_HOST:-localhost}"
-    log "INFO" "  Backend API: http://${AUTOBOT_BACKEND_HOST:-localhost}:8001"
-    log "INFO" "  Redis:       redis://${AUTOBOT_REDIS_HOST:-localhost}:6379"
-    log "INFO" "  RedisInsight: http://${AUTOBOT_REDIS_HOST:-localhost}:8002"
-    log "INFO" "  AI Stack:    http://${AUTOBOT_AI_STACK_HOST:-localhost}:${AUTOBOT_AI_STACK_PORT}"
-    log "INFO" "  NPU Worker:  http://${AUTOBOT_NPU_WORKER_HOST:-localhost}:8081"
-    log "INFO" "  Browser:     http://${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}:${AUTOBOT_BROWSER_SERVICE_PORT}"
-    log "INFO" "  VNC Server:  vnc://${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}:5901"
+    log "INFO" "  Frontend:    http://${AUTOBOT_FRONTEND_HOST}"
+    log "INFO" "  Backend API: http://${AUTOBOT_BACKEND_HOST}:8001"
+    log "INFO" "  Redis:       redis://${AUTOBOT_REDIS_HOST}:6379"
+    log "INFO" "  RedisInsight: http://${AUTOBOT_REDIS_HOST}:8002"
+    log "INFO" "  AI Stack:    http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}"
+    log "INFO" "  NPU Worker:  http://${AUTOBOT_NPU_WORKER_HOST}:8081"
+    log "INFO" "  Browser:     http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT}"
+    log "INFO" "  VNC Server:  vnc://${AUTOBOT_BROWSER_SERVICE_HOST}:5901"
     log "INFO" ""
     log "INFO" "Management:"
-    log "INFO" "  SSH Frontend: ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_FRONTEND_HOST:-localhost}"
-    log "INFO" "  SSH Backend:  ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_BACKEND_HOST:-localhost}"
-    log "INFO" "  SSH Database: ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_REDIS_HOST:-localhost}"
-    log "INFO" "  SSH AI/ML:    ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_AI_STACK_HOST:-localhost}"
-    log "INFO" "  SSH Browser:  ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}"
+    log "INFO" "  SSH Frontend: ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_FRONTEND_HOST}"
+    log "INFO" "  SSH Backend:  ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_BACKEND_HOST}"
+    log "INFO" "  SSH Database: ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_REDIS_HOST}"
+    log "INFO" "  SSH AI/ML:    ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_AI_STACK_HOST}"
+    log "INFO" "  SSH Browser:  ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_BROWSER_SERVICE_HOST}"
     log "INFO" ""
     log "INFO" "Next Steps:"
-    log "INFO" "  1. Access AutoBot at http://${AUTOBOT_FRONTEND_HOST:-localhost}"
+    log "INFO" "  1. Access AutoBot at http://${AUTOBOT_FRONTEND_HOST}"
     log "INFO" "  2. Monitor services with: ./deploy.sh --health-check"
     log "INFO" "  3. View logs: ./utils/view-logs.sh"
     log "INFO" "  4. Create backups: ./utils/backup.sh --full"

@@ -29,12 +29,12 @@ print_usage() {
     echo "  --help          Show this help"
     echo ""
     echo -e "${BLUE}VM Architecture:${NC}"
-    echo "  Frontend:   ${AUTOBOT_FRONTEND_HOST:-localhost} (VM1) - Nginx + Vue.js"
-    echo "  NPU Worker: ${AUTOBOT_NPU_WORKER_HOST:-localhost} (VM2) - Hardware detection"
-    echo "  Redis:      ${AUTOBOT_REDIS_HOST:-localhost} (VM3) - Data layer"
-    echo "  AI Stack:   ${AUTOBOT_AI_STACK_HOST:-localhost} (VM4) - AI processing"
-    echo "  Browser:    ${AUTOBOT_BROWSER_SERVICE_HOST:-localhost} (VM5) - Web automation"
-    echo "  Backend:    ${AUTOBOT_BACKEND_HOST:-localhost} (WSL) - API server"
+    echo "  Frontend:   ${AUTOBOT_FRONTEND_HOST} (VM1) - Nginx + Vue.js"
+    echo "  NPU Worker: ${AUTOBOT_NPU_WORKER_HOST} (VM2) - Hardware detection"
+    echo "  Redis:      ${AUTOBOT_REDIS_HOST} (VM3) - Data layer"
+    echo "  AI Stack:   ${AUTOBOT_AI_STACK_HOST} (VM4) - AI processing"
+    echo "  Browser:    ${AUTOBOT_BROWSER_SERVICE_HOST} (VM5) - Web automation"
+    echo "  Backend:    ${AUTOBOT_BACKEND_HOST} (WSL) - API server"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -96,7 +96,7 @@ check_prerequisites() {
     fi
 
     # Check native configuration
-    if [ ! -f ".env.base" ] || [ ! -f ".env.native-vm" ]; then
+    if [ ! -f "${PROJECT_ROOT}/.env.base" ] || [ ! -f "${PROJECT_ROOT}/.env.native-vm" ]; then
         echo -e "${RED}❌ Native VM configuration not found: .env.base + .env.native-vm (#18555)${NC}"
         echo "Please run the deployment script first."
         exit 1
@@ -156,7 +156,7 @@ test_service_health() {
 
     if [ "$vm_name" = "redis" ]; then
         # Special case for Redis (TCP connection)
-        if echo "PING" | nc -w 2 "${AUTOBOT_REDIS_HOST:-localhost}" "${AUTOBOT_REDIS_PORT:-6379}" | grep -q "PONG" 2>/dev/null; then
+        if echo "PING" | nc -w 2 "${AUTOBOT_REDIS_HOST}" "${AUTOBOT_REDIS_PORT:-6379}" | grep -q "PONG" 2>/dev/null; then
             echo -e "${GREEN}✅ Healthy${NC}"
             return 0
         else
@@ -210,29 +210,27 @@ start_wsl_backend() {
     echo -e "${CYAN}🔧 Starting WSL Backend...${NC}"
 
     # Load native VM configuration
-    set -a
-    source ".env.base"       # shared keys (#18555)
-    source ".env.native-vm"  # this environment's overlay
-    set +a
+    ssot_load_env_files "${PROJECT_ROOT}/.env.base" "${PROJECT_ROOT}/.env.native-vm"  # shared keys, then this environment's overlay (#18555)
+
+    # The backend reads REDIS_HOST before AUTOBOT_REDIS_HOST, so the short names must follow what was just loaded.
+    if declare -F export_infrastructure_vars >/dev/null; then export_infrastructure_vars; fi
+    # The VMs dial AUTOBOT_BACKEND_HOST, so the backend listens there unless told otherwise.
+    export AUTOBOT_BACKEND_BIND_HOST="${AUTOBOT_BACKEND_BIND_HOST:-${AUTOBOT_BACKEND_HOST}}"
 
     # Start backend
-    if [ -f "backend/main.py" ]; then
-        echo "Using optimized backend startup..."
-        cd backend && python3 main.py &
-    else
-        echo "Using standard backend startup..."
-        cd backend && python3 -m uvicorn api.main:app --host 0.0.0.0 --port 8001 --reload &
-    fi
-
+    local backend_dir="${PROJECT_ROOT}/autobot-backend"
+    (
+        cd "$backend_dir"
+        PYTHONPATH="${PROJECT_ROOT}:${PYTHONPATH:-}" exec python3 "${backend_dir}/main.py"
+    ) &
     BACKEND_PID=$!
-    cd ..
 
     echo -e "${GREEN}✅ WSL Backend started (PID: $BACKEND_PID)${NC}"
 
     # Wait for backend to be ready
     echo -n "Waiting for backend to be ready"
     for i in {1..30}; do
-        if curl -s http://127.0.0.1:8001/api/health >/dev/null 2>&1; then
+        if curl -s "http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT}/api/health" >/dev/null 2>&1; then
             echo -e " ${GREEN}✅ Ready!${NC}"
             return 0
         fi
@@ -248,15 +246,15 @@ launch_browser() {
         sleep 2  # Give services a moment to fully initialize
 
         if command -v firefox >/dev/null 2>&1; then
-            firefox "http://${AUTOBOT_FRONTEND_HOST:-localhost}/" >/dev/null 2>&1 &
+            firefox "http://${AUTOBOT_FRONTEND_HOST}/" >/dev/null 2>&1 &
             BROWSER_PID=$!
             echo -e "${GREEN}✅ Firefox launched${NC}"
         elif command -v google-chrome >/dev/null 2>&1; then
-            google-chrome "http://${AUTOBOT_FRONTEND_HOST:-localhost}/" >/dev/null 2>&1 &
+            google-chrome "http://${AUTOBOT_FRONTEND_HOST}/" >/dev/null 2>&1 &
             BROWSER_PID=$!
             echo -e "${GREEN}✅ Chrome launched${NC}"
         else
-            echo -e "${YELLOW}⚠️  No browser found. Please open http://${AUTOBOT_FRONTEND_HOST:-localhost}/ manually${NC}"
+            echo -e "${YELLOW}⚠️  No browser found. Please open http://${AUTOBOT_FRONTEND_HOST}/ manually${NC}"
         fi
     fi
 }
@@ -268,12 +266,12 @@ show_final_status() {
 
         for vm_name in "${!HEALTH_URLS[@]}"; do
             health_url=${HEALTH_URLS[$vm_name]}
-            test_service_health "$vm_name" "$health_url"
+            test_service_health "$vm_name" "$health_url" || true  # report every service (set -e)
         done
 
         # Test backend
         echo -n "  WSL Backend health check... "
-        if curl -s http://127.0.0.1:8001/api/health >/dev/null 2>&1; then
+        if curl -s "http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT}/api/health" >/dev/null 2>&1; then
             echo -e "${GREEN}✅ Healthy${NC}"
         else
             echo -e "${RED}❌ Unhealthy${NC}"
@@ -334,11 +332,11 @@ launch_browser
 echo ""
 echo -e "${GREEN}🎉 AutoBot Native VM Deployment Started Successfully!${NC}"
 echo -e "${BLUE}🌐 Access Points:${NC}"
-echo "  Frontend:   http://${AUTOBOT_FRONTEND_HOST:-localhost}/"
-echo "  Backend:    http://${AUTOBOT_BACKEND_HOST:-localhost}:${AUTOBOT_BACKEND_PORT:-8001}/"
-echo "  AI Stack:   http://${AUTOBOT_AI_STACK_HOST:-localhost}:${AUTOBOT_AI_STACK_PORT:-8080}/health"
-echo "  NPU Worker: http://${AUTOBOT_NPU_WORKER_HOST:-localhost}:${AUTOBOT_NPU_WORKER_PORT:-8081}/health"
-echo "  Browser:    http://${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}/health"
+echo "  Frontend:   http://${AUTOBOT_FRONTEND_HOST}/"
+echo "  Backend:    http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT:-8001}/"
+echo "  AI Stack:   http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT:-8080}/health"
+echo "  NPU Worker: http://${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT:-8081}/health"
+echo "  Browser:    http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}/health"
 echo ""
 echo -e "${CYAN}ℹ️  VM services will continue running even after you stop this script${NC}"
 echo -e "${YELLOW}Press Ctrl+C to stop WSL backend (VM services will keep running)${NC}"
