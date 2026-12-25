@@ -41,6 +41,7 @@ from autobot_shared.user_management.password_epoch import (
     DEACTIVATION_EPOCH_LEAD_SECONDS,
     PASSWORD_EPOCH_TTL_SECONDS,
     PasswordEpochMark,
+    PasswordEpochWriteError,
     get_password_epoch,
     set_password_epoch,
 )
@@ -97,6 +98,8 @@ class UserLifecycleMixin(UserServiceBase):
         Raises:
             UserNotFoundError: the user does not exist.
             InvalidCredentialsError: the current password is wrong.
+            PasswordEpochWriteError: the old sessions could not be revoked; raised before the
+                caller's commit, so the transaction rolls back and the password stays (#23797).
         """
         user = await self._require_user(user_id)
         self._check_current_password(user, current_password, require_current)
@@ -112,6 +115,8 @@ class UserLifecycleMixin(UserServiceBase):
         """Revoke sessions opened with the old password; return the audit details."""
         invalidated_count = await self.invalidate_other_sessions(user_id, current_token)
         epoch = await set_password_epoch(username, in_redis=self.epoch_in_redis)
+        if epoch is None:  # never report a change that leaves the old sessions alive (#23797)
+            raise PasswordEpochWriteError(f"password not changed: no revocation recorded for subject={username}")
         return {
             "method": "user_initiated",
             "sessions_revoked_from": epoch,

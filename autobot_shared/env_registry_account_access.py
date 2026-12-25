@@ -59,10 +59,10 @@ register_env_var(
         type=int,
         default=5,
         description=(
-            "Password-change attempts allowed per CLIENT on the session auth surface before a 429 "
-            "(autobot-backend/api/auth.py). Deliberately looser than the targeted limiter below: this "
-            "one keys on the caller's client id and guards a self-service form, where a legitimate "
-            "user mistyping their current password is the common case (#15757)."
+            "Password-change attempts allowed per caller and account, counted as they arrive, before a 429 "
+            "(autobot-backend/user_management/password_change.py, both password-change routes). Looser than "
+            "the targeted limiter below, which counts only failures: this one stops guesses sent at once "
+            "(#15757, #23797)."
         ),
         component="backend",
     )

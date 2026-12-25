@@ -35,8 +35,8 @@ class RateLimitExceeded(Exception):
     """Raised when rate limit is exceeded."""
 
 
-#: Session-surface limits, read here so BOTH password-change policies are decided
-#: in one module (#15757). api/auth.py imports these rather than defining its own:
+#: Limits on attempts as they arrive, read here so BOTH password-change policies are decided
+#: in one module (#15757); user_management/password_change.py applies both (#23797). Never one each:
 #: two files each holding half the policy is how the surfaces drifted apart while
 #: sharing a class name.
 SESSION_MAX_ATTEMPTS = env_int("AUTOBOT_PASSWORD_CHANGE_SESSION_MAX_ATTEMPTS", 5)
@@ -54,7 +54,7 @@ class TargetedPasswordChangeRateLimiter:
     """
 
     #: Env-var-backed rather than literals (#15757). STRICTER than the session
-    #: limiter in api/auth.py (5 per 300s), and deliberately so: that one guards a
+    #: limits above (5 per 300s), and deliberately so: that one guards a
     #: self-service form where a mistyped current password is the common case;
     #: this one also covers an admin resetting ANOTHER user's password, where
     #: repeated attempts against one victim -- or one caller walking many target
