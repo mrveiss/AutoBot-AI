@@ -118,8 +118,8 @@ runs before the body is validated. The comparison is constant-time.
 On hosts the SLM deploys, the SLM generates and delivers the secret (#23809):
 
 1. The SLM generates `alertmanager_webhook_secret` once at startup and keeps it in its secret store.
-2. A deploy or update started from the SLM writes it to the backend's environment, and on a host that runs Alertmanager to a
-   file only root and the `alertmanager` group can read.
+2. A deploy or update started from the SLM writes it to the backend's environment, and on a host where the monitoring role
+   installed Alertmanager to a file only root and the `alertmanager` group can read.
 3. The run then posts an empty alert group to the webhook and fails when the backend refuses it. The check is skipped when
    `autobot_restart_services` is false.
 
@@ -131,9 +131,10 @@ fails on both.
 A deploy replaces an `ALERTMANAGER_WEBHOOK_SECRET` set by hand in the backend's environment. To choose the value, set
 `alertmanager_webhook_secret` in the SLM Secrets UI.
 
-An update changes nothing when `alertmanager.yml` was edited on the host, or when the monitoring role did not install the
-Alertmanager, and does not check the webhook there. Running the role again (`deploy-monitoring.yml`, `deploy-slm-manager.yml`)
-does replace an edited file and leaves a backup next to it.
+An update keeps an `alertmanager.yml` that was edited on the host and still updates the secret file, so a config that names
+that file keeps working after the secret is rotated. An Alertmanager the monitoring role did not install is left alone and not
+checked. Installing with the role again (`monitoring_install_alertmanager=true`) replaces an edited config and leaves a backup
+next to it.
 
 For an Alertmanager you maintain yourself, put the backend's `ALERTMANAGER_WEBHOOK_SECRET` in a file Alertmanager can read and
 name that file:

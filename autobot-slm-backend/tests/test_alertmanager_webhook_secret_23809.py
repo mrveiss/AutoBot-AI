@@ -119,25 +119,30 @@ def test_the_address_follows_the_scrape_topology(loopback: bool, variables: dict
     assert address == f"{expected}/api/webhook/alertmanager"
 
 
-def _is_ours(checksum: str, recorded: str = "", missing: int | None = None) -> bool:
-    """The updater's decision, evaluated from the role's own expression.
+def _decide(checksum: str, recorded: str = "", missing: int | None = None, names_file: bool = True) -> dict[str, bool]:
+    """The updater's facts, evaluated from the role's own expressions.
 
     ``missing`` is the position in the stat loop of a file the host does not have.
     """
     tasks = _tasks("alertmanager_update.yml")
-    (task,) = [t for t in tasks if "ansible.builtin.set_fact" in t]
     (stat,) = [t for t in tasks if "ansible.builtin.stat" in t]
     results = [{"stat": {"exists": i != missing, "checksum": checksum}} for i in range(len(stat["loop"]))]
-    rendered = (
-        _environment()
-        .from_string(task["ansible.builtin.set_fact"]["_alertmanager_config_is_ours"])
-        .render(
-            _alertmanager_installed={"results": results},
-            _alertmanager_recorded={"stdout": recorded},
-            alertmanager_shipped_config_checksums=_shipped_checksums(),
-        )
-    )
-    return {"True": True, "False": False}[rendered.strip()]
+    known = {
+        "_alertmanager_installed": {"results": results},
+        "_alertmanager_recorded": {"stdout": recorded},
+        "_alertmanager_names_credential": {"rc": 0 if names_file else 1},
+        "alertmanager_shipped_config_checksums": _shipped_checksums(),
+    }
+    facts: dict[str, bool] = {}
+    for task in tasks:
+        for name, expression in task.get("ansible.builtin.set_fact", {}).items():
+            rendered = _environment().from_string(expression).render(**known, **facts)
+            facts[name] = {"True": True, "False": False}[rendered.strip()]
+    return facts
+
+
+def _is_ours(checksum: str, recorded: str = "", missing: int | None = None) -> bool:
+    return _decide(checksum, recorded, missing)["_alertmanager_config_is_ours"]
 
 
 def _shipped_checksums() -> list[str]:
@@ -161,8 +166,40 @@ def test_the_update_reads_the_files_its_decision_names() -> None:
         "{{ alertmanager_install_dir }}/amtool",
         "{{ alertmanager_config_dir }}/alertmanager.yml",
     ]
-    (include,) = [t for t in _tasks("alertmanager_update.yml") if "ansible.builtin.include_tasks" in t]
-    assert include["when"] == "_alertmanager_config_is_ours | bool"
+    (names_file,) = [t for t in _tasks("alertmanager_update.yml") if t["name"].startswith("Alertmanager | Look for")]
+    assert "{{ alertmanager_webhook_secret_file }}" in names_file["ansible.builtin.command"]["argv"]
+
+
+def _included_when() -> dict[str, object]:
+    return {
+        task["ansible.builtin.include_tasks"]: task["when"]
+        for task in _tasks("alertmanager_update.yml")
+        if "ansible.builtin.include_tasks" in task
+    }
+
+
+def test_an_edited_config_is_kept_and_still_gets_a_rotated_secret() -> None:
+    facts = _decide("edited", recorded="rendered")
+    assert facts == {
+        "_alertmanager_is_ours": True,
+        "_alertmanager_config_is_ours": False,
+        "_alertmanager_webhook_expected": True,
+    }
+    assert _included_when() == {
+        "alertmanager_config.yml": "_alertmanager_config_is_ours | bool",
+        "alertmanager_credential.yml": [
+            "_alertmanager_is_ours | bool",
+            "not (_alertmanager_config_is_ours | bool)",
+        ],
+    }
+    config = [t.get("ansible.builtin.include_tasks") for t in _tasks("alertmanager_config.yml")]
+    assert "alertmanager_credential.yml" in config, "a rendered config needs the file as well"
+
+
+def test_only_a_webhook_that_sends_the_secret_is_checked() -> None:
+    assert not _decide("edited", names_file=False)["_alertmanager_webhook_expected"]
+    foreign = _decide("edited", missing=1)
+    assert not foreign["_alertmanager_is_ours"] and not foreign["_alertmanager_webhook_expected"]
 
 
 def test_the_role_records_what_it_wrote() -> None:
@@ -176,14 +213,18 @@ def test_the_role_records_what_it_wrote() -> None:
     ]
     assert template < record
     assert "_alertmanager_written_config.stat.checksum" in tasks[record]["ansible.builtin.copy"]["content"]
-    (read,) = [t for t in _tasks("alertmanager_update.yml") if "ansible.builtin.command" in t]
-    assert read["ansible.builtin.command"]["argv"] == ["cat", "{{ alertmanager_config_record }}"]
+    commands = [
+        t["ansible.builtin.command"]["argv"]
+        for t in _tasks("alertmanager_update.yml")
+        if "ansible.builtin.command" in t
+    ]
+    assert ["cat", "{{ alertmanager_config_record }}"] in commands
 
 
 def test_the_secret_file_is_private_and_kept_when_a_run_carries_none() -> None:
     (task,) = [
         t
-        for t in _tasks("alertmanager_config.yml")
+        for t in _tasks("alertmanager_credential.yml")
         if "alertmanager_webhook_secret " in t.get("ansible.builtin.copy", {}).get("content", "")
     ]
     copy = task["ansible.builtin.copy"]
@@ -320,7 +361,7 @@ def test_the_updater_delivers_then_restarts_then_checks() -> None:
     assert deliver["hosts"] == check["hosts"] == "monitoring_vm"
     (task,) = check["tasks"]
     assert task["vars"] == {"alertmanager_webhook_allow_undelivered": True}
-    assert task["when"] == "_alertmanager_config_is_ours | default(false) | bool"
+    assert task["when"] == "_alertmanager_webhook_expected | default(false) | bool"
 
 
 def test_the_slm_deploy_checks_once_the_fleet_roles_exist() -> None:

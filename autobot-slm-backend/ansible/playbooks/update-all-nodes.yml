@@ -2592,7 +2592,7 @@
     - name: "[PLAY 2c] Monitoring | Apply a pending Prometheus restart (#18994)"
       ansible.builtin.meta: flush_handlers
 
-    # #23809: only an Alertmanager this role installed, and never over a config edited on the host.
+    # #23809: only an Alertmanager this role installed; a config edited on the host is kept.
     - name: "[PLAY 2c] Monitoring | Update an installed Alertmanager's config and webhook secret (#23809)"
       ansible.builtin.include_role:
         name: monitoring
@@ -2744,4 +2744,4 @@
           tags: [monitoring, prometheus]
       vars:
         alertmanager_webhook_allow_undelivered: true
-      when: _alertmanager_config_is_ours | default(false) | bool
+      when: _alertmanager_webhook_expected | default(false) | bool

@@ -3,9 +3,9 @@
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
 #
-# Deliver the routing config and the webhook secret to an Alertmanager this role installed (#23809). Nothing is
-# written on a host without one, on a host whose Alertmanager came from elsewhere, or over a config edited since the
-# role wrote it.
+# Deliver the webhook secret, and the routing config, to an Alertmanager this role installed (#23809). A config edited
+# since the role wrote it is kept; it still gets the secret file, so a rotated secret reaches it. Nothing is written
+# on a host without Alertmanager, or where it came from elsewhere.
 #
 # Run after prometheus_config.yml, as alertmanager_config.yml.
 ---
@@ -28,23 +28,44 @@
   failed_when: false  # absent until the role has written the config from its template
   check_mode: false
 
-- name: "Alertmanager | Decide whether the config is still the one we wrote (#23809)"
+- name: "Alertmanager | Decide whether the install, and the config, are the role's (#23809)"
   ansible.builtin.set_fact:
+    _alertmanager_is_ours: "{{ _alertmanager_installed.results | rejectattr('stat.exists') | list | length == 0 }}"
     _alertmanager_config_is_ours: >-
       {{ _alertmanager_installed.results | rejectattr('stat.exists') | list | length == 0
       and _alertmanager_installed.results[2].stat.checksum
       in alertmanager_shipped_config_checksums + [_alertmanager_recorded.stdout | default('') | trim] }}
 
-- name: "Alertmanager | Write the config and its webhook secret (#23809)"
+- name: "Alertmanager | Write the config and the file its webhook credential is read from (#23809)"
   ansible.builtin.include_tasks: alertmanager_config.yml
   when: _alertmanager_config_is_ours | bool
 
-- name: "Alertmanager | Report an Alertmanager that was left alone (#23809)"
+- name: "Alertmanager | Write only that file where the config was edited (#23809)"
+  ansible.builtin.include_tasks: alertmanager_credential.yml
+  when:
+    - _alertmanager_is_ours | bool
+    - not (_alertmanager_config_is_ours | bool)
+
+- name: "Alertmanager | Look for that file's name in the installed config (#23809)"
+  ansible.builtin.command:
+    argv: [grep, -qF, "{{ alertmanager_webhook_secret_file }}", "{{ alertmanager_config_dir }}/alertmanager.yml"]
+  register: _alertmanager_names_credential
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# Read by the webhook check at the end of the update.
+- name: "Alertmanager | Record whether its webhook should be accepted (#23809)"
+  ansible.builtin.set_fact:
+    _alertmanager_webhook_expected: >-
+      {{ (_alertmanager_is_ours | bool) and _alertmanager_names_credential.rc | default(1) == 0 }}
+
+- name: "Alertmanager | Report one whose alerts are not authenticated by this role (#23809)"
   ansible.builtin.debug:
     msg: >-
-      This host runs an Alertmanager that this role did not install, or whose alertmanager.yml was edited since, so
-      nothing was changed. The backend refuses its alerts unless its webhook is authenticated as
-      docs/security/WEBHOOK_AUTHENTICATION.md shows.
+      The Alertmanager on this host was not installed by this role, or its edited alertmanager.yml does not name
+      {{ alertmanager_webhook_secret_file }}. Its config was not changed. The backend refuses its alerts unless its
+      webhook is authenticated as docs/security/WEBHOOK_AUTHENTICATION.md shows.
   when:
     - _alertmanager_installed.results[0].stat.exists
-    - not (_alertmanager_config_is_ours | bool)
+    - not (_alertmanager_webhook_expected | bool)

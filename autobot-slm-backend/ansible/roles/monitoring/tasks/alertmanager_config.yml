@@ -9,16 +9,8 @@
 # Run after prometheus_config.yml, which decides how this host reaches the backend.
 ---
 
-# A run that carries no secret leaves an existing file alone, as for the scrape token.
-- name: "Alertmanager | Write the webhook secret file (#23809)"
-  ansible.builtin.copy:
-    content: "{{ alertmanager_webhook_secret | trim }}"
-    dest: "{{ alertmanager_webhook_secret_file }}"
-    owner: root
-    group: "{{ alertmanager_group }}"
-    mode: "0640"
-  when: (alertmanager_webhook_secret | default('') | trim) | length > 0
-  no_log: true
+- name: "Alertmanager | Write the file its webhook credential is read from (#23809)"
+  ansible.builtin.include_tasks: alertmanager_credential.yml
 
 # Validated with the binary's own amtool before it replaces the live file, so a
 # bad routing config fails the play instead of taking alert delivery down.
