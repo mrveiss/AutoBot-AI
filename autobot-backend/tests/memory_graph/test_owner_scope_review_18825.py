@@ -377,7 +377,7 @@ class TestSessionCompanyComesFromTheVerifiedScope:
 
 
 class TestReasoningPreferenceReaderGetsTheVerifiedUser:
-    """#16692: ``resolve_reasoning_effort`` reads ``context["user_id"]``; that must be the overlaid one."""
+    """#16692: ``resolve_reasoning_effort`` looks a preference up for the overlaid verified user (#23892)."""
 
     @staticmethod
     async def _effort(context):

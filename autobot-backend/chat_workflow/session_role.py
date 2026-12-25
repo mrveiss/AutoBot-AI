@@ -86,8 +86,8 @@ def _identity_pairs(scope: "dict | None") -> tuple:
     )
 
 
-#: Request-body keys that name an identity. Readers (trajectory capture, the user's reasoning preference) take
-#: these from ``context``; the body's own value is a client claim, so the overlay replaces it (#16692).
+#: Request-body keys that name an identity. Readers take these from ``context``; the body's own value is a client
+#: claim, so the overlay replaces it (#16692).
 _BODY_USER_KEYS = ("user_id",)
 _BODY_COMPANY_KEYS = ("tenant_id", "org_id")
 
@@ -128,7 +128,7 @@ def overlay_verified_identity(context: "dict | None", scope: "dict | None") -> d
       no turn reads them back (#23822): ``repo_tests/chat_session_identity_reads_23822_test.py``.
     - ``turn_identity.py`` (#23822): the turn's VERIFIED_USER_KEY / VERIFIED_COMPANY_KEY, for the knowledge and memory
       reads, the company's prompt text, past questions, the stop hook's save and the pre-compact hook.
-    - ``reasoning_kwargs.py`` ``context["user_id"]`` (preference lookup): overlaid here, never the body's.
+    - ``reasoning_kwargs.py`` (saved reasoning effort): VERIFIED_USER_KEY (#23892).
     - ``manager.py`` also writes ``session.metadata["company_id"]``: VERIFIED_COMPANY_KEY.
     - ``tool_handler.py:2543,2546`` LLC tools: VERIFIED_COMPANY_KEY / VERIFIED_USER_KEY.
     - ``graph.py:281`` / ``attachment_context.py:409`` (resume): same overlay on the checkpointed context.
