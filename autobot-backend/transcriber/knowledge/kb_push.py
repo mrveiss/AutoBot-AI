@@ -14,6 +14,7 @@ neither: ``DocIndexerService`` indexes *files* off disk and has never had an
 """
 
 from autobot_shared.logging_manager import get_logger
+from knowledge.kb_ingest_result import stored_fact_ids
 from knowledge.write_scope import internal_write_scope
 from transcriber.util import format_timestamp as _fmt_ts
 
@@ -73,9 +74,7 @@ async def _store_documents(kb, documents: list[dict]) -> tuple[list[str], dict]:
         # A duplicate already exists in the Knowledge Base under the returned id and
         # still belongs in the collection: dropping it would mean a second push of
         # the same recording silently routed fewer segments than the first.
-        fact_id = result.get("fact_id")
-        if fact_id:
-            fact_ids.append(fact_id)
+        fact_ids.extend(stored_fact_ids(result))  # a long segment is stored as several facts
 
     return fact_ids, tally
 

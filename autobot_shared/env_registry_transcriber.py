@@ -408,3 +408,17 @@ register_env_var(
         range=(0.1, 120.0),
     )
 )
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_KB_CLAIM_SECONDS",
+        type=float,
+        default=300.0,
+        description=(
+            "Seconds after which a claim to add a recording to the knowledge base counts as left by a dead "
+            "process and may be taken over. A running add refreshes its claim every third of this (#23731)."
+        ),
+        component="voice",
+        range=(30.0, 86400.0),
+    )
+)

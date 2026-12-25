@@ -73,16 +73,24 @@ def _route_decorators(function: ast.AST) -> list[ast.Call]:
     return found
 
 
-def _declares_model(decorators: list[ast.Call]) -> bool:
-    keywords = [k for node in decorators for k in node.keywords if k.arg == "response_model"]
-    return any(not (isinstance(k.value, ast.Constant) and k.value.value is None) for k in keywords)
-
-
 def _typed_by_annotation(function: ast.AST) -> bool:
     if function.returns is None:
         return False
-    names = {node.id for node in ast.walk(function.returns) if isinstance(node, ast.Name)}
+    nodes = list(ast.walk(function.returns))
+    names = {node.id for node in nodes if isinstance(node, ast.Name)}
+    names |= {node.attr for node in nodes if isinstance(node, ast.Attribute)}  # ``typing.Dict`` is ``Dict``
     return bool(names) and not names & _UNTYPED
+
+
+def _is_typed(decorator: ast.Call, function: ast.AST) -> bool:
+    """Whether the one route *decorator* registers has a response model.
+
+    A stated ``response_model`` decides, ``None`` included: it turns off reading the return annotation.
+    """
+    for keyword in decorator.keywords:
+        if keyword.arg == "response_model":
+            return not (isinstance(keyword.value, ast.Constant) and keyword.value.value is None)
+    return _typed_by_annotation(function)
 
 
 def untyped_dict_routes(source: str) -> list[str]:
@@ -91,9 +99,8 @@ def untyped_dict_routes(source: str) -> list[str]:
     for node in ast.walk(parse_cache.parse(source)):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        decorators = _route_decorators(node)
-        if not decorators or _declares_model(decorators) or _typed_by_annotation(node):
-            continue
+        if all(_is_typed(decorator, node) for decorator in _route_decorators(node)):
+            continue  # a plain function has no decorator, and so is left out too
         if any(isinstance(n, ast.Return) and isinstance(n.value, ast.Dict) for n in scope_nodes(node)):
             found.append(node.name)
     return found
@@ -125,6 +132,11 @@ def test_the_baseline_holds_only_routes_that_are_still_untyped():
         '@router.get("")\nasync def f() -> dict:\n    if a:\n        return {"a": 1}\n    return other\n',
         '@router.put("/x", response_model=None)\ndef f() -> Dict[str, Any]:\n    return {}\n',
         '@app.api_route(path=f"{P}/x")\ndef f():\n    return {}\n',
+        '@router.get("/typed", response_model=Out)\n@router.get("/untyped")\ndef f():\n    return {}\n',
+        '@router.get("/x", response_model=None)\ndef f() -> Out:\n    return {}\n',
+        '@router.get("/x")\ndef f() -> typing.Dict[str, str]:\n    return {}\n',
+        '@router.get("/x")\ndef f() -> t.Mapping[str, int]:\n    return {}\n',
+        '@router.get("/x")\ndef f() -> typing.Any:\n    return {}\n',
     ],
 )
 def test_an_untyped_dict_route_is_seen(source):
@@ -136,6 +148,7 @@ def test_an_untyped_dict_route_is_seen(source):
     [
         '@router.post("/x", response_model=Out)\ndef f():\n    return {"a": 1}\n',
         '@router.post("/x")\ndef f() -> Out:\n    return {"a": 1}\n',
+        '@router.post("/x")\ndef f() -> schemas.Out:\n    return {"a": 1}\n',
         '@router.post("/x")\ndef f():\n    def inner():\n        return {}\n    return inner()\n',
         '@cache.get("key")\ndef f():\n    return {}\n',
         "def f():\n    return {}\n",

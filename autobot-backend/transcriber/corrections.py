@@ -58,7 +58,8 @@ def _word_start(text: str, position: int) -> int:
 
 def _words_before(words: list, text: str, head: str) -> int | None:
     """How many of *words* say *head*; None when the words do not say *text* or none ends where it does."""
-    if len(words) == len(text.split()):
+    rest = text.strip()[len(head) :]
+    if (not rest or rest[0].isspace()) and len(words) == len(text.split()):  # a cut between two tokens
         return len(head.split())
     spoken = ["".join(word["word"].split()) for word in words]
     if "".join(spoken) != "".join(text.split()):
@@ -72,10 +73,23 @@ def _words_before(words: list, text: str, head: str) -> int | None:
 
 
 def _joined(first: str, second: str) -> str:
-    """The two texts as one, with a space only where the script writes one."""
-    if first and second and _unspaced(first[-1]) and _unspaced(second[0]):
+    """The two texts as one, with a space only where one belongs.
+
+    Where a script writes none, a split leaves a space it removed at the end of the first half.
+    """
+    if not first or not second:
+        return first or second
+    if first[-1].isspace() or _unspaced(first[-1]) or _unspaced(second[0]):
         return first + second
-    return f"{first} {second}".strip()
+    return f"{first} {second}"
+
+
+def _kept_separator(text: str, position: int, head: str, tail: str) -> str:
+    """The white space a cut at *position* removes, when joining could not tell that there was any."""
+    if not (_unspaced(head[-1]) or _unspaced(tail[0])):
+        return ""
+    before, after = text[:position], text[position:]
+    return before[len(before.rstrip()) :] + after[: len(after) - len(after.lstrip())]
 
 
 def words_for_text(words: list | None, text: str) -> list | None:
@@ -104,6 +118,7 @@ def split_segment(segment: dict, position: int) -> tuple[dict, dict]:
     if not head or not tail:
         raise CorrectionError(SPLIT_NEEDS_WORDS)
     first_end, second_start, first_words, second_words = _split_times(segment, head, position / len(text))
+    head += _kept_separator(text, position, head, tail)
     unedited = segment["original_text"] == text
     first = {
         "text": head,

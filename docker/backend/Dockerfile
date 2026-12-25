@@ -103,6 +103,8 @@ COPY docker/apt/apt-retry /usr/local/bin/apt-retry
 ARG CLAUDE_CLI_VERSION=""
 # #23105: the session workspaces root; compose mounts its volume and sets AUTOBOT_WORKSPACES_DIR to the same path
 ARG AUTOBOT_WORKSPACES_DIR=/var/lib/autobot-workspaces
+# #23731: where media is decoded; compose mounts a volume there and sets the variable to the same path
+ARG AUTOBOT_MEDIA_WORK_DIR=/app/media-work
 
 # Install runtime deps + LLC agent CLIs (GH#9793) from signed apt repos — no
 # pipe-to-bash for either CLI. `claude` lands on the system PATH (no HOME
@@ -162,10 +164,10 @@ COPY docker/backend/entrypoint.sh /app/entrypoint.sh
 
 # Create required directories (including /opt/autobot for model storage)
 # /app/config holds the saved settings: made here so its fresh volume inherits the service user (#23748)
-RUN mkdir -p /app/data /app/logs /app/huggingface /app/config /app/media-work /app/autobot-backend/data /opt/autobot/data \
+RUN mkdir -p /app/data /app/logs /app/huggingface /app/config "${AUTOBOT_MEDIA_WORK_DIR}" /app/autobot-backend/data /opt/autobot/data \
     # #23105: the session workspaces root, outside the app root, so a fresh volume inherits the service user
     && mkdir -p -m 0700 "${AUTOBOT_WORKSPACES_DIR}" \
-    && chown -R autobot:autobot /app /opt/autobot "${AUTOBOT_WORKSPACES_DIR}"
+    && chown -R autobot:autobot /app /opt/autobot "${AUTOBOT_WORKSPACES_DIR}" "${AUTOBOT_MEDIA_WORK_DIR}"
 
 # Symlink for legacy import compatibility (database only)
 RUN ln -s /app/autobot-backend/database /app/database

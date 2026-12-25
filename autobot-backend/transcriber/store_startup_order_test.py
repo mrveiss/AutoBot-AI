@@ -307,3 +307,17 @@ async def test_a_copy_is_recorded_even_when_the_store_is_then_not_opened_and_kep
 
     await asyncio.wait_for(app.state.transcriber_recopy_task, 5)  # startup itself has arranged the next attempt
     assert recorded == [(True, "copied again")] and not store_startup._recopies
+
+
+@pytest.mark.asyncio
+async def test_opening_the_store_removes_partial_copies_left_in_the_upload_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRANSCRIBER_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AUTOBOT_TRANSCRIBER_DB_PATH", raising=False)
+    cleaned = []
+    monkeypatch.setattr("transcriber.handover_run.remove_abandoned_parts", cleaned.append)
+    app = types.SimpleNamespace(state=types.SimpleNamespace())
+    await store_startup._open_store(app)
+    try:
+        assert [str(folder) for folder in cleaned] == [app.state.transcriber_upload_dir]
+    finally:
+        await app.state.transcriber_db.close()

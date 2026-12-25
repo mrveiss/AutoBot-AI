@@ -108,8 +108,9 @@ register_env_var(
         type=str,
         default="",
         description=(
-            "Directory audio and video are decoded into, on a disk with room for hours of 16 kHz audio; empty: "
-            "the system temporary directory (media/audio/work_dir.py, #23731)."
+            "Directory audio and video are downloaded and decoded into, on a disk with room for hours of 16 kHz "
+            "audio; empty: media-work under the data directory, and the system temporary directory only when "
+            "that cannot be created (media/audio/work_dir.py, #23731)."
         ),
         component="voice",
     )

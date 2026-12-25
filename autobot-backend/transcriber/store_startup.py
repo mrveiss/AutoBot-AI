@@ -114,6 +114,9 @@ async def _open_store(app) -> None:
     upload_dir = get_upload_base_dir()  # the one the path guard allows (#19823)
     (data_dir / "processed").mkdir(exist_ok=True)
     (data_dir / "exports").mkdir(exist_ok=True)
+    from transcriber.handover_run import remove_abandoned_parts  # it imports the database, which imports this
+
+    await asyncio.to_thread(remove_abandoned_parts, upload_dir)
     db = Database(str(db_path))  # the one file Celery opens too (#23454)
     await db.connect()
     app.state.transcriber_db = db
