@@ -23,34 +23,34 @@ _ALICE, _BOB, _ORG = "user-alice", "user-bob", "org-one"
 _QUESTION = "how do I rotate the log files"
 
 
-class _Collection:
+def _in_memory_collection() -> SimpleNamespace:
     """The collection the real store reads and writes, with its ``where`` filter honoured."""
+    rows: list = []
+    queries: list = []
 
-    def __init__(self):
-        self.rows: list = []
-        self.queries: list = []
+    async def add(ids, documents, metadatas):
+        rows.extend(zip(ids, documents, metadatas))
 
-    async def add(self, ids, documents, metadatas):
-        self.rows.extend(zip(ids, documents, metadatas))
-
-    async def query(self, where, **_kwargs):
-        self.queries.append(where)
+    async def query(where, **_kwargs):
+        queries.append(where)
         wanted = [pair for condition in where.get("$and", [where]) for pair in condition.items()]
-        rows = [row for row in self.rows if all(row[2].get(key) == value for key, value in wanted)]
-        columns = [list(column) for column in zip(*rows)] or [[], [], []]
+        found = [row for row in rows if all(row[2].get(key) == value for key, value in wanted)]
+        columns = [list(column) for column in zip(*found)] or [[], [], []]
         return {
             "ids": [columns[0]],
             "documents": [columns[1]],
             "metadatas": [columns[2]],
-            "distances": [[0.1] * len(rows)],
+            "distances": [[0.1] * len(found)],
         }
+
+    return SimpleNamespace(rows=rows, queries=queries, add=add, query=query)
 
 
 @pytest.fixture
 def collection(monkeypatch):
     """The real trajectory store over an in-memory collection; the judge and the Celery tasks are stubbed."""
     store = TrajectoryStore()
-    store._collection = _Collection()
+    store._collection = _in_memory_collection()
     judge = MagicMock()
     judge.evaluate_task_outcome = AsyncMock(return_value=SimpleNamespace(overall_score=0.9))
     monkeypatch.setattr("memory.trajectory_store.get_trajectory_store", AsyncMock(return_value=store))
