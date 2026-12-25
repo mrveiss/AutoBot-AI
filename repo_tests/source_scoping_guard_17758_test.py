@@ -377,7 +377,7 @@ def test_the_detector_leaves_correct_code_alone(snippet):
 #: The home of the rule (#22401), and the character class that marks a second spelling of it.
 _SOURCE_ID_HOME = "autobot_shared/source_id.py"
 _SOURCE_ID_CHARSET = "[A-Za-z0-9_.-]{1,128}"
-_CHARSET_TREES = ("autobot_shared", "autobot-backend", "autobot-infrastructure")
+_CHARSET_TREES = ("autobot_shared", "autobot-backend", "autobot-slm-backend", "autobot-infrastructure")
 
 
 def _spells_the_charset(source: str) -> bool:
@@ -389,12 +389,17 @@ def _spells_the_charset(source: str) -> bool:
 
 
 def test_the_source_id_charset_is_spelled_in_one_module():
-    """Two spellings that disagree are a hole in whichever endpoint has the looser one (#17758, #22401)."""
+    """Two spellings that disagree are a hole in whichever endpoint has the looser one (#17758, #22401).
+
+    Verbatim copies only: a reordered character class or another length is not recognised.
+    """
+    paths = [rel for rel in tracked_paths(_REPO, *_CHARSET_TREES) if rel.endswith(".py")]
+    unread = [tree for tree in _CHARSET_TREES if not any(rel.startswith(f"{tree}/") for rel in paths)]
+    assert not unread, f"no Python file was found under {unread}, so nothing there was checked"
     spelled = {
         rel
-        for rel in tracked_paths(_REPO, *_CHARSET_TREES)
-        if rel.endswith(".py")
-        and not is_test_filename(pathlib.PurePosixPath(rel).name)
+        for rel in paths
+        if not is_test_filename(pathlib.PurePosixPath(rel).name)
         and _SOURCE_ID_CHARSET in (source := (_REPO / rel).read_text(encoding="utf-8"))
         and _spells_the_charset(source)
     }

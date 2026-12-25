@@ -97,7 +97,7 @@ def analysis_scope(root_path: str) -> str:
 
 def is_analysis_scope(source_id: str) -> bool:
     """Whether *source_id* is a root-derived analysis scope; registered sources are UUIDs and never match."""
-    return bool(_ANALYSIS_SCOPE.match(source_id))
+    return bool(_ANALYSIS_SCOPE.fullmatch(source_id))
 
 
 def source_scoped_prefix(prefix: str, source_id: "str | None") -> str:
