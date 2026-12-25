@@ -5,6 +5,7 @@
 """A long upload or a link becomes a transcriber recording and is followed there (#23731)."""
 
 import asyncio
+import errno
 import os
 import sqlite3
 import threading
@@ -109,6 +110,43 @@ async def test_a_clip_and_an_installation_without_the_store_are_answered_directl
 )
 def test_the_stored_suffix_follows_the_content(head, name, suffix):
     assert handover_run.stored_suffix(head, name) == suffix
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("another_volume", [False, True])
+async def test_a_link_is_downloaded_where_the_cleanup_looks_and_ends_in_the_store(
+    store, tmp_path, monkeypatch, another_volume
+):
+    db, request = store
+    monkeypatch.setenv("AUTOBOT_MEDIA_WORK_DIR", str(tmp_path / "work"))
+    with patch(_TASK):
+        recording_id = await handover.queue_link(request, _USER, "https://media.example.com/a.mp3", _KB)
+    seen = []
+
+    async def download(link, dest_dir):
+        name = os.path.basename(dest_dir)
+        seen.append(dest_dir)
+        assert os.path.dirname(dest_dir) == str(tmp_path / "work") and name.startswith(work_dir._PREFIX)
+        assert os.path.isfile(os.path.join(dest_dir, work_dir._LOCK_NAME))
+        assert work_dir.remove_abandoned_work_dirs() == 0  # in use, so left alone
+        with open(f"{dest_dir}/a.mp3", "wb") as fh:
+            fh.write(b"ID3 data")
+        return f"{dest_dir}/a.mp3", {}
+
+    rename = os.rename
+
+    def across(source, target, *args, **kwargs):
+        if another_volume and str(target).endswith(".part"):
+            raise OSError(errno.EXDEV, "another volume")
+        return rename(source, target, *args, **kwargs)
+
+    monkeypatch.setattr(os, "rename", across)
+    with patch("knowledge.connectors.audio_connector.download_source", download):
+        path = await handover_run.fetch_source(db, await db.get_recording(recording_id))
+    with open(path, "rb") as fh:
+        assert fh.read() == b"ID3 data"
+    assert os.path.dirname(path) == str(tmp_path) and not os.path.exists(seen[0])
+    assert not [name for name in os.listdir(tmp_path) if name.endswith(".part")]
 
 
 @pytest.mark.asyncio

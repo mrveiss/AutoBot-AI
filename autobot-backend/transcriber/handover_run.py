@@ -7,13 +7,14 @@
 import asyncio
 import json
 import os
-import tempfile
+import shutil
 from pathlib import Path
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import SecurityConstants
 from knowledge.write_scope import internal_write_scope
 from media.audio.decode import UndecodableAudioError, sniff_suffix
+from media.audio.work_dir import decode_work_dir, write_file
 from transcriber.database import Database
 from transcriber.export.segments import build_segment_list
 
@@ -77,6 +78,17 @@ def _read_head(path: str) -> bytes:
         return fh.read(HEAD_BYTES)
 
 
+def _move_into_store(source: str, dest: Path) -> str:
+    """Move *source* to *dest*, which may be on another volume; *dest* is only ever a whole file. BLOCKING."""
+    part = dest.with_name(f".{dest.name}.part")
+    try:
+        shutil.move(source, part)  # a copy, when the work directory is elsewhere
+        os.replace(part, dest)
+    finally:
+        part.unlink(missing_ok=True)
+    return str(dest)
+
+
 def _title_fields(recording: dict, extra: dict) -> dict:
     """The fields that take the fetched title, when the caller gave none."""
     note = handover_of(recording) or {}
@@ -99,11 +111,12 @@ async def fetch_source(db: Database, recording: dict) -> str:
     # Imported here: the connector package pulls the decode and speech stacks (#17138).
     from knowledge.connectors.audio_connector import download_source
 
-    with tempfile.TemporaryDirectory(dir=path.parent) as work_dir:  # beside the store, never in memory
+    # A work directory: a worker killed mid-download leaves one that the next start removes.
+    with decode_work_dir() as work_dir:
         fetched, extra = await download_source(url, work_dir)
         head = await asyncio.to_thread(_read_head, fetched)
         dest = path.with_suffix(stored_suffix(head, fetched))
-        await asyncio.to_thread(os.replace, fetched, dest)
+        await write_file(lambda: _move_into_store(fetched, dest))
     await db.update_recording_fields(recording["id"], filepath=str(dest), **_title_fields(recording, extra))
     return str(dest)
 
