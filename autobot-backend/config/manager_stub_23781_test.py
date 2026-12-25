@@ -197,6 +197,9 @@ def test_before_a_manager_reads_answer_defaults_and_the_stand_in_is_truthy(no_ma
     assert stub
     assert not isinstance(stub, ConfigManager)
     assert stub.get("a", 1) == 1
+    default = {"a": []}
+    copied = stub.get_nested_copy("a", default)
+    assert copied == default and copied["a"] is not default["a"]
     assert asyncio.run(stub.load_config_async("settings", use_cache=False)) == {}
     assert asyncio.run(stub.get_config_value_async("main", "a", 2)) == 2
     with pytest.raises(AttributeError, match="not built yet"):
