@@ -13,10 +13,12 @@ import pytest
 from fastapi import HTTPException
 
 from autobot_shared.db_session import POST_COMMIT_CALLBACKS, async_session_scope
+from autobot_shared.user_management.password_epoch import PasswordEpochWriteError
 from autobot_shared.user_management.revocation_outcome import (
     CHANGE_REVOCATION_INCOMPLETE_MESSAGE,
     CHANGE_ROLLED_BACK_MESSAGE,
 )
+from autobot_shared.user_management.user_service_errors import UserNotFoundError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _real_orm_import import import_modules_with_real_orm  # noqa: E402
@@ -56,7 +58,7 @@ async def _reset(module, route, db, queued=()):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("module", "route", "service_name"), _ROUTES)
 async def test_an_unrecorded_revocation_is_a_503_and_rolls_back(module, route, service_name, monkeypatch):
-    change = AsyncMock(side_effect=module.PasswordEpochWriteError("store down"))
+    change = AsyncMock(side_effect=PasswordEpochWriteError("store down"))
     monkeypatch.setattr(module, service_name, MagicMock(return_value=MagicMock(change_password=change)))
     db = _db()
 
@@ -73,10 +75,36 @@ async def test_an_unrecorded_revocation_is_a_503_and_rolls_back(module, route, s
 async def test_a_failed_second_write_is_a_503_that_says_it_changed(module, route, service_name, monkeypatch):
     monkeypatch.setattr(module, service_name, MagicMock(return_value=MagicMock(change_password=AsyncMock())))
     db = _db()
-    failing = AsyncMock(side_effect=module.PasswordEpochWriteError("store down"))
+    failing = AsyncMock(side_effect=PasswordEpochWriteError("store down"))
 
     with pytest.raises(HTTPException) as refused:
         await _reset(module, route, db, [failing])
 
     assert (refused.value.status_code, refused.value.detail) == (503, CHANGE_REVOCATION_INCOMPLETE_MESSAGE)
     db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("module", "route", "service_name"), _ROUTES)
+async def test_an_unknown_user_is_a_404(module, route, service_name, monkeypatch):
+    change = AsyncMock(side_effect=UserNotFoundError("no such user"))
+    monkeypatch.setattr(module, service_name, MagicMock(return_value=MagicMock(change_password=change)))
+    db = _db()
+
+    with pytest.raises(HTTPException) as refused:
+        await _reset(module, route, db)
+
+    assert (refused.value.status_code, refused.value.detail) == (404, "User not found")
+    db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("module", "route", "service_name"), _ROUTES)
+async def test_a_reset_needs_no_current_password_and_is_committed(module, route, service_name, monkeypatch):
+    change = AsyncMock()
+    monkeypatch.setattr(module, service_name, MagicMock(return_value=MagicMock(change_password=change)))
+    db = _db()
+
+    assert await _reset(module, route, db) == {"message": "Password updated successfully"}
+    assert change.await_args.kwargs["require_current"] is False
+    db.commit.assert_awaited()
