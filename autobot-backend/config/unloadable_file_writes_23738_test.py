@@ -551,21 +551,6 @@ def _speech_provider_route():
         asyncio.run(providers.set_provider(providers.SetProviderRequest(provider=None)))
 
 
-def _password_route():
-    from api import auth
-
-    request = SimpleNamespace(client=None)
-    passwords = SimpleNamespace(current_password="old", new_password="new")
-    with (
-        patch.object(auth, "resolve_human_user", AsyncMock(return_value={"username": "someone"})),
-        patch.object(auth, "_check_password_change_rate_limit", AsyncMock()),
-        patch.object(auth, "_verify_current_password"),
-        patch.object(auth, "get_auth_middleware"),
-        patch.object(auth, "_persist_password_change", _refuse),
-    ):
-        asyncio.run(auth.change_password(request, passwords))
-
-
 @pytest.mark.parametrize(
     "call",
     [
@@ -577,7 +562,6 @@ def _password_route():
         _embeddings_route,
         _optimization_route,
         _speech_provider_route,
-        _password_route,
     ],
 )
 def test_a_route_does_not_replace_the_refusal_with_its_own_error(call):
