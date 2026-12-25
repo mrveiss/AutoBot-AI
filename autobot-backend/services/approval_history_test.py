@@ -9,12 +9,14 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.ext.compiler import compiles
 
+from api import approval_gates
 from autobot_shared.time_utils import now_utc
 from models.approval import Approval, ApprovalComment, ApprovalStatus, TaskApprovalLink
 from services.approval_gate_service import ApprovalGateService
@@ -83,8 +85,47 @@ async def test_the_resubmit_check_sees_the_fresh_row(engine) -> None:
         await service.get(approval_id)
         (await other.get(Approval, approval_id)).requested_by_agent = "second"
         await other.commit()
-        await service.resubmit(approval_id, actor="second", check=lambda row: seen.append(row.requested_by_agent))
+        with patch.object(resubmitter, "refresh", wraps=resubmitter.refresh) as refresh:
+            await service.resubmit(approval_id, actor="second", check=lambda row: seen.append(row.requested_by_agent))
     assert seen == ["second"]
+    # SQLite ignores FOR UPDATE, so the lock is asserted on the call.
+    assert refresh.await_args_list[0].kwargs == {"with_for_update": True}
+
+
+async def test_the_resubmit_route_checks_who_may_resubmit_on_the_fresh_row(engine) -> None:
+    approval_id = await _stored(engine, ApprovalStatus.REVISION_REQUESTED, requested_by_agent="first")
+    read = ApprovalGateService.get
+    moved = []
+
+    async def read_then_move(service, wanted):
+        row = await read(service, wanted)
+        if not moved:  # after the route's own read, before the service locks the row
+            moved.append(True)
+            async with _session(engine) as other:
+                (await other.get(Approval, wanted)).requested_by_agent = "second"
+                await other.commit()
+        return row
+
+    body, caller = approval_gates.ApprovalResubmitRequest(), {"username": "first", "role": "admin"}
+    async with _session(engine) as session:
+        with patch.object(ApprovalGateService, "get", read_then_move), pytest.raises(HTTPException) as refused:
+            await approval_gates.resubmit(approval_id, body, caller, session)
+    assert refused.value.status_code == 403
+    async with _session(engine) as session:
+        assert (await session.get(Approval, approval_id)).status == ApprovalStatus.REVISION_REQUESTED.value
+
+
+async def test_a_note_sorts_before_a_comment_stamped_at_the_same_time(engine) -> None:
+    approval_id = await _stored(engine, ApprovalStatus.PENDING)
+    stamp = now_utc()
+    async with _session(engine) as session:
+        for kind in ("human", "system"):
+            row = ApprovalComment(approval_id=approval_id, author=kind, author_type=kind, body="b", created_at=stamp)
+            session.add(row)
+            await session.commit()
+    async with _session(engine) as session:
+        approval = await ApprovalGateService(session).get(approval_id)
+    assert [c.author_type for c in approval.comments] == ["system", "human"]
 
 
 async def test_each_transition_leaves_a_system_comment_that_survives_a_resubmit(engine) -> None:

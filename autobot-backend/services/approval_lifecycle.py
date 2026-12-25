@@ -56,8 +56,9 @@ def record_approval_transition(
 ) -> None:
     """Append the history of one status change; *actor* is the verified caller, never a request value.
 
-    Authored by ``system``, so it never reads as something a person wrote. Whoever may see the
-    approval sees it, through the same read routes, and nobody else.
+    Authored by ``system``, so it never reads as something a person wrote. The approval-gates reads
+    return it with a platform approval. No route returns the comments of a company approval, so
+    there it is stored history only.
     """
     body = f"{TRANSITION_NOTE_PREFIX}{old} -> {new} by {actor}.{note}"
     session.add(ApprovalComment(approval_id=approval_id, author="system", author_type="system", body=body))
