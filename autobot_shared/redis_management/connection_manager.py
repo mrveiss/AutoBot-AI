@@ -44,7 +44,7 @@ from autobot_shared.redis_management.config import (
 )
 from autobot_shared.redis_management.database_names import database_number, validated_name
 from autobot_shared.redis_management.instrumented_clients import InstrumentedAsyncRedis, InstrumentedRedis
-from autobot_shared.redis_management.loop_pools import LoopPools, close_pool_on_loop
+from autobot_shared.redis_management.loop_pools import LoopPools, close_pools
 from autobot_shared.redis_management.pool_params import PoolParamsMixin
 from autobot_shared.redis_management.pool_stats import count_idle_connections, pool_statistics, split_pool_key
 from autobot_shared.redis_management.statistics import (
@@ -1205,21 +1205,21 @@ class RedisConnectionManager(PoolParamsMixin):
         loop-independent.
 
         A closed loop's pools are also dropped without this call, and no loop is handed another's (#23826).
-        This call forgets every loop's pools, live ones too.
+        This call forgets every loop's pools, live ones too. Both holders are replaced, never read or cleared:
+        after a fork the old ``LoopPools`` lock may be held by a parent thread that the child does not have.
 
         Issue #10936.
         """
-        stale_count = len(self._async_pools)
         # Replaced first: a build still running on another loop then stores nothing (#23777).
         self._async_pool_builds = SingleFlight()
-        self._async_pools.clear()
+        self._async_pools = LoopPools()
         # Do NOT call pool.disconnect() here: this is a SYNC method invoked at a
         # loop boundary where the backing event loop is already closed, so the
         # async ConnectionPool.disconnect() coroutine could neither be awaited nor
         # run (it would just leak as an un-awaited coroutine). Dropping the
         # references lets GC reclaim the stale pools; their connections were bound
         # to the now-dead loop and cannot be closed without it.
-        logger.debug("reset_async_pools: cleared %d stale async pool(s)", stale_count)
+        logger.debug("reset_async_pools: dropped the async pools")
 
     async def close_all(self) -> None:
         """Close all connections and cleanup background tasks."""
@@ -1231,12 +1231,6 @@ class RedisConnectionManager(PoolParamsMixin):
                 logger.debug("Redis cleanup task cancelled during shutdown")
 
         self._async_pool_builds = SingleFlight()  # a build still running then stores nothing (#23777)
-        for loop, pool in self._async_pools.take_all():
-            try:
-                await close_pool_on_loop(loop, pool, SOCKET_TIMEOUT_S)
-            except Exception as e:
-                logger.warning("Error closing async pool: %s", e)
-
         for sync_pool in self._sync_pools.values():
             try:
                 sync_pool.disconnect()
@@ -1245,5 +1239,7 @@ class RedisConnectionManager(PoolParamsMixin):
 
         self._sync_pools.clear()
         self._clients.clear()
+        # Last, so that a slow or cancelled async close leaves no sync pool open (#23826).
+        await close_pools(self._async_pools.take_all(), SOCKET_TIMEOUT_S)
 
         logger.info("All Redis connections closed")

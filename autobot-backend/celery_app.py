@@ -452,11 +452,9 @@ except Exception:
 # Issue #10936: Reset async Redis pool state in each forked worker process.
 #
 # The singleton RedisConnectionManager is created before the prefork pool forks.
-# After fork the child process inherits _async_pools populated from the parent's
-# event loop (which no longer exists in the child).  Any async Redis call that
-# tries to reuse those pools gets connections tied to the dead parent loop,
-# causing get_async_client() to catch the error and return None — the
-# AttributeError: 'NoneType' object has no attribute 'zrangebyscore' symptom.
+# After fork the child process inherits the parent's async pools.  They are keyed
+# by the parent's event loop, so the child is never handed one (#23826); the
+# reset only drops the references.
 #
 # worker_process_init fires once inside each forked worker process, before any
 # task executes, making it the correct hook for this one-time reset.  The reset

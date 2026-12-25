@@ -84,7 +84,11 @@ def test_a_pool_left_by_a_closed_loop_is_not_handed_out_without_a_reset():
     mgr = _private_manager()
     old_pool, new_pool = MagicMock(), MagicMock()
 
-    with patch.object(mgr, "_create_async_pool", AsyncMock(return_value=old_pool)):
+    async def _connected(name, decode_responses=None):
+        old_pool.loop = asyncio.get_running_loop()  # a connected pool keeps its loop alive
+        return old_pool
+
+    with patch.object(mgr, "_create_async_pool", _connected):
         assert asyncio.run(mgr._ensure_async_pool_exists("main")) is old_pool
     with patch.object(mgr, "_create_async_pool", AsyncMock(return_value=new_pool)):
         assert asyncio.run(mgr._ensure_async_pool_exists("main")) is new_pool
@@ -124,6 +128,49 @@ def test_a_loop_that_does_not_close_its_pool_is_not_waited_for_without_limit():
     async def _never_closes():
         await asyncio.get_running_loop().create_future()
 
+    async def _close_from_here(other):
+        closing = close_pool_on_loop(other, MagicMock(aclose=_never_closes), 0.05)
+        await asyncio.wait_for(closing, _WAIT_S)
+
     with _loop_on_a_thread() as other:
-        with pytest.raises(TimeoutError):
-            asyncio.run(close_pool_on_loop(other, MagicMock(aclose=_never_closes), 0.05))
+        with pytest.raises(TimeoutError, match="did not close it within"):
+            asyncio.run(_close_from_here(other))
+
+
+def test_close_all_closes_the_pools_of_other_loops_at_the_same_time():
+    mgr = _private_manager()
+    closing = {"first": threading.Event(), "second": threading.Event()}
+    closed = []
+
+    def _pool(name, peer):
+        async def _close():
+            closing[name].set()
+            assert await asyncio.to_thread(closing[peer].wait, _WAIT_S / 2)  # one at a time never gets here
+            closed.append(name)
+
+        return MagicMock(aclose=_close)
+
+    with _loop_on_a_thread() as first, _loop_on_a_thread() as second:
+        mgr._async_pools.add(first, "main", _pool("first", "second"))
+        mgr._async_pools.add(second, "main", _pool("second", "first"))
+        asyncio.run(asyncio.wait_for(mgr.close_all(), _WAIT_S * 2))
+
+    assert sorted(closed) == ["first", "second"]
+
+
+def test_close_all_has_closed_the_sync_pools_before_it_waits_for_an_async_one():
+    mgr = _private_manager()
+    sync_pool = MagicMock()
+    mgr._sync_pools["main"] = sync_pool
+
+    async def _never_closes():
+        await asyncio.get_running_loop().create_future()
+
+    async def _cancelled_close():
+        mgr._async_pools.add(asyncio.get_running_loop(), "main", MagicMock(aclose=_never_closes))
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(mgr.close_all(), 0.05)
+
+    asyncio.run(_cancelled_close())
+
+    sync_pool.disconnect.assert_called_once()

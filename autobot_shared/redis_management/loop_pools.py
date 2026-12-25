@@ -8,6 +8,7 @@ A connection belongs to the loop that opened it, so ``RedisConnectionManager`` h
 was stored for: each live loop has one pool per pool key. A closed loop's pools are dropped at the next
 ``get`` or ``add``. The loop object itself is the key, never its ``id``, which a later loop may reuse. The
 weak mapping does not by itself free a loop: a connected pool refers to its loop, so the closed-loop drop does.
+A loop that is stopped but never closed keeps its pools.
 
 Every method is safe to call from several threads.
 """
@@ -15,10 +16,13 @@ Every method is safe to call from several threads.
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import weakref
 
 import redis.asyncio as async_redis
+
+logger = logging.getLogger(__name__)
 
 
 class LoopPools:
@@ -47,10 +51,6 @@ class LoopPools:
             taken = [(loop, pool) for loop, pools in list(self._by_loop.items()) for pool in pools.values()]
             self._by_loop.clear()
         return taken
-
-    def clear(self) -> None:
-        """Forget every pool without closing it."""
-        self.take_all()
 
     def __len__(self) -> int:
         with self._lock:
@@ -81,4 +81,14 @@ async def close_pool_on_loop(loop: asyncio.AbstractEventLoop, pool: async_redis.
         handed_over.result()
 
 
-__all__ = ["LoopPools", "close_pool_on_loop"]
+async def close_pools(
+    pools: list[tuple[asyncio.AbstractEventLoop, async_redis.ConnectionPool]], timeout: float
+) -> None:
+    """Close every pool on its own loop, all at once, so that one slow loop costs one *timeout*, not one each."""
+    closes = (close_pool_on_loop(loop, pool, timeout) for loop, pool in pools)
+    for error in await asyncio.gather(*closes, return_exceptions=True):
+        if isinstance(error, BaseException):
+            logger.warning("Error closing async pool: %r", error)
+
+
+__all__ = ["LoopPools", "close_pool_on_loop", "close_pools"]

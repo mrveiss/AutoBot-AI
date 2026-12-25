@@ -5,15 +5,10 @@
 """
 Unit tests for the async Redis pool reset fix (issue #10936).
 
-Background: Celery beat tasks call _run_async_in_loop() which creates a new
-event loop per invocation.  The RedisConnectionManager singleton stores async
-pools that are tied to the event loop that created them.  When a second call
-creates a new loop, those stale pools cause get_async_client() to catch a
-connection error and return None — the source of the
-AttributeError: 'NoneType' object has no attribute 'zrangebyscore' symptom.
-
-The fix: reset_async_pools() clears _async_pools and the pool builds in flight
-(#23777) so each event loop starts from a clean slate.
+Background: an async pool belongs to the event loop that opened its connections.
+Pools are kept per loop (#23826), so a loop is never handed another's, and a
+pool inherited across fork is keyed by the parent's loop. reset_async_pools()
+only drops the references: the pools and the pool builds in flight (#23777).
 
 These tests verify:
 1. reset_async_pools clears stale pools and pool builds.
@@ -25,11 +20,13 @@ These tests verify:
 from __future__ import annotations
 
 import asyncio
+import threading
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from autobot_shared.redis_management.connection_manager import RedisConnectionManager
+from autobot_shared.redis_management.loop_pools import LoopPools
 from autobot_shared.single_flight import SingleFlight
 
 # ---------------------------------------------------------------------------
@@ -47,7 +44,7 @@ def _make_fresh_manager() -> RedisConnectionManager:
     """
     mgr = RedisConnectionManager()
     # Clear async pools so the test starts from a known empty state.
-    mgr._async_pools.clear()
+    mgr._async_pools = LoopPools()
     mgr._async_pool_builds = SingleFlight()
     # Reset circuit-breaker so previous test failures don't block get_async_client.
     mgr._circuit_open.clear()
@@ -99,7 +96,6 @@ def test_reset_async_pools_does_not_disconnect_stale_pools(idle_loop):
 def test_reset_async_pools_idempotent_on_empty():
     """Calling reset on an already-empty manager must not raise."""
     mgr = _make_fresh_manager()
-    mgr._async_pools.clear()
 
     mgr.reset_async_pools()  # must not raise
 
@@ -117,6 +113,17 @@ def test_reset_async_pools_safe_with_undisconnectable_pool(idle_loop):
     mgr.reset_async_pools()  # must not raise
 
     assert len(mgr._async_pools) == 0
+
+
+def test_reset_async_pools_takes_no_lock_that_a_fork_may_have_left_held():
+    mgr = _private_manager()
+    lock = mgr._async_pools._lock
+    reset = threading.Thread(target=mgr.reset_async_pools, daemon=True)
+
+    with lock:  # as a forked child finds it when a parent thread held it
+        reset.start()
+        reset.join(5)
+        assert not reset.is_alive()
 
 
 # ---------------------------------------------------------------------------
