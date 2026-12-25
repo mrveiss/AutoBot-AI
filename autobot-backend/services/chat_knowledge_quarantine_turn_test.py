@@ -4,7 +4,8 @@
 # Author: mrveiss
 """A chat turn whose knowledge is quarantined gives the model the cleaned text (#23773).
 
-Drives the chat's own retrieval step with the real ChatKnowledgeService and the real firewall.
+Drives the chat's retrieval step, and the prompt preparation around it, with the real
+ChatKnowledgeService and the real firewall.
 ``MARK`` is what the default thresholds rate medium: an invisible character.
 """
 
@@ -14,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import security.content_firewall as firewall
+import security.prompt_injection_detector as detector
 from advanced_rag_optimizer import RAGMetrics
 from chat_workflow.llm_handler import LLMHandlerMixin
 from knowledge.search_filters import SYSTEM_SCOPE
@@ -35,6 +37,7 @@ def _default_policy(monkeypatch):
     monkeypatch.setattr(firewall, "_BLOCK_THRESHOLD", InjectionRisk.HIGH)
     monkeypatch.setattr(firewall, "_ESCALATE_INSTEAD_OF_BLOCK", False)
     monkeypatch.setattr(firewall, "_emit_firewall_event", AsyncMock())
+    monkeypatch.setattr(detector, "HARDBLOCK_ENABLED", False)
 
 
 @pytest.fixture(params=[False, True], ids=["under-budget", "compressed"])
@@ -64,8 +67,8 @@ def inspected():
         yield seen
 
 
-async def _turn(mock_rag_service, template, *texts):
-    """One chat turn over *texts*, best first. Returns (context, citations, session metadata)."""
+def _chat(mock_rag_service, template, *texts):
+    """A handler and session whose retrieval finds *texts*, best first."""
     results = [
         dataclasses.replace(
             template, content=text, metadata={**template.metadata, "id": f"f{n}"}, rerank_score=0.9 - n / 100
@@ -76,10 +79,38 @@ async def _turn(mock_rag_service, template, *texts):
     handler = LLMHandlerMixin.__new__(LLMHandlerMixin)
     handler.knowledge_service = ChatKnowledgeService(mock_rag_service, enable_doc_search=False)
     stale = [{"content": "a previous turn's source"}]
-    session = MagicMock(conversation_history=[], metadata={"last_citations": stale})
+    session = MagicMock(session_id="s-1", conversation_history=[], metadata={"last_citations": stale})
     session.kb_principal.return_value = SYSTEM_SCOPE
+    return handler, session
+
+
+async def _turn(mock_rag_service, template, *texts):
+    """The retrieval step of one chat turn. Returns (context, citations, session metadata)."""
+    handler, session = _chat(mock_rag_service, template, *texts)
     context, citations = await handler._retrieve_prompt_knowledge(session, QUESTION, "test-model", True, False)
     return context, citations, session.metadata
+
+
+async def _request_params(handler, session):
+    """``_prepare_llm_request_params`` with everything but retrieval and prompt assembly stubbed."""
+    handler._select_turn_model = MagicMock(return_value="test-model")
+    handler._resolve_ollama_endpoint = AsyncMock(return_value="http://test")
+    handler._build_system_prompt = AsyncMock(return_value="SYSTEM")
+    handler._build_conversation_context = MagicMock(return_value="")
+    handler._allocate_prompt_sections = lambda knowledge, trajectory, conversation, *_: (
+        knowledge,
+        trajectory,
+        conversation,
+    )
+    module = "chat_workflow.llm_handler"
+    with (
+        patch(f"{module}.note_chat_turn_endpoint", AsyncMock()),
+        patch(f"{module}._emit_before_prompt_build", AsyncMock()),
+        patch(f"{module}.prompt_summary", AsyncMock(return_value="")),
+        patch(f"{module}._retrieve_trajectory_block", AsyncMock(return_value="")),
+        patch(f"{module}._emit_prompt_hooks", AsyncMock(side_effect=lambda prompt, *_: prompt)),
+    ):
+        return await handler._prepare_llm_request_params(session, QUESTION)
 
 
 @pytest.mark.asyncio
@@ -128,3 +159,40 @@ async def test_a_turn_that_retrieves_nothing_drops_the_previous_sources(mock_rag
 
     assert (context, citations) == ("", [])
     assert "last_citations" not in metadata
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("use_knowledge", "lightweight"), [(False, False), (True, True)], ids=["off", "lightweight"])
+async def test_a_turn_that_skips_retrieval_drops_the_previous_sources(
+    mock_rag_service, sample_search_results, use_knowledge, lightweight
+):
+    handler, session = _chat(mock_rag_service, sample_search_results[0], MARKED)
+
+    result = await handler._retrieve_prompt_knowledge(session, QUESTION, "test-model", use_knowledge, lightweight)
+
+    assert result == ("", [])
+    assert "last_citations" not in session.metadata
+    mock_rag_service.advanced_search.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_prompt_holds_the_cleaned_text_and_no_quarantine_notice(
+    mock_rag_service, sample_search_results, compressed
+):
+    params = await _request_params(*_chat(mock_rag_service, sample_search_results[0], MARKED))
+
+    assert CLEAN in params["prompt"]
+    assert MARK not in params["prompt"] and QUARANTINE_MESSAGE not in params["prompt"]
+    assert params["used_knowledge"] is True
+    assert [c["content"] for c in params["citations"]] == [QUARANTINE_MESSAGE]
+
+
+@pytest.mark.asyncio
+async def test_the_prompt_holds_no_knowledge_after_a_withheld_verdict(
+    mock_rag_service, sample_search_results, compressed
+):
+    params = await _request_params(*_chat(mock_rag_service, sample_search_results[0], POISON))
+
+    assert POISON not in params["prompt"]
+    assert "KNOWLEDGE CONTEXT" not in params["prompt"] and "[Source" not in params["prompt"]
+    assert params["used_knowledge"] is False and params["citations"] == []

@@ -523,7 +523,6 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
 
     async def _retrieve_knowledge_context(self, message: str, session: WorkflowSession, model_name: str) -> tuple:
         """Retrieve knowledge context for RAG, fitted to the model's budget. Returns (context, citations)."""
-        session.metadata.pop("last_citations", None)  # #23773: never the previous turn's sources
         try:
             (
                 knowledge_context,
@@ -768,6 +767,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         self, session: WorkflowSession, message: str, selected_model: str, use_knowledge: bool, lightweight_mode: bool
     ) -> tuple[str, list]:
         """RAG context and the citations the model actually saw (Issue MVA-1992: skipped in lightweight mode)."""
+        session.metadata.pop("last_citations", None)  # #23773: never the previous turn's sources
         if not (self.knowledge_service and use_knowledge and not lightweight_mode):
             session.metadata["used_knowledge"] = False
             return "", []
