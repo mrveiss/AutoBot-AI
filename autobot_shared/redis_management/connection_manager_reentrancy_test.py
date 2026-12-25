@@ -177,7 +177,7 @@ class TestFirstBuildAcrossThreads:
             asker, asker_got = _in_thread(RedisConnectionManager)
             asker.join(_WAIT / 2)
             assert asker_got, "the caller waited for a build that waits for the caller"
-            assert asker_got[0]._initialized, "the other build is still under way"
+            assert getattr(asker_got[0], "_initialized", False), "the caller got the unfinished instance"
         slow.join(_WAIT)
         assert took == [True] and slow_got[0] is asker_got[0]
 
