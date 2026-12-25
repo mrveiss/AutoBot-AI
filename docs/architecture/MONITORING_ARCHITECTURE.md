@@ -381,7 +381,7 @@ type DashboardType =
 | `config/prometheus/alerts/` | Alert rule files |
 | `config/grafana/provisioning/` | Grafana auto-provisioning |
 | `config/grafana/dashboards/` | Dashboard JSON definitions |
-| `config/alertmanager/alertmanager.yml` | AlertManager routing |
+| `autobot-slm-backend/ansible/roles/monitoring/templates/alertmanager.yml.j2` | AlertManager routing |
 
 ## Troubleshooting
 

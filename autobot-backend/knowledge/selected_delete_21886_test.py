@@ -60,6 +60,9 @@ class KnowledgeBase(SelectedFactsDeleteMixin, CollectionsMixin, FactProjectionMi
         self.deleted: list[str] = []
         self.bm25_refreshes = 0
 
+    def redis_ready(self) -> bool:
+        return True
+
     def redis(self):
         return self._redis
 

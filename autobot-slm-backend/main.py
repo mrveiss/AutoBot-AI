@@ -96,6 +96,7 @@ from services.generated_system_secrets import (
     INTERNAL_API_KEY,
     PROMETHEUS_SCRAPE_TOKEN,
     SCIM_BEARER_TOKEN,
+    ensure_alertmanager_webhook_secret,
     ensure_generated_secret,
 )
 from services.git_tracker import start_version_checker
@@ -225,8 +226,13 @@ async def _startup_schema() -> None:
 
 
 async def _seed_generated_secrets() -> None:
-    """Seed each SLM-generated service secret (#10263, #10157, #16375); failures are non-fatal."""
-    for seed in (_ensure_internal_api_key, _ensure_scim_bearer_token, _ensure_prometheus_scrape_token):
+    """Seed each SLM-generated service secret (#10263, #10157, #16375, #23809); failures are non-fatal."""
+    for seed in (
+        _ensure_internal_api_key,
+        _ensure_scim_bearer_token,
+        _ensure_prometheus_scrape_token,
+        ensure_alertmanager_webhook_secret,
+    ):
         try:
             await seed()
         except Exception:
@@ -483,21 +489,12 @@ async def _ensure_internal_api_key() -> None:
 
 
 async def _ensure_scim_bearer_token() -> None:
-    """Seed the SCIM bearer token into SystemSecret on first startup (#10157).
-
-    Admins retrieve it from the SLM secrets UI to configure their IdP SCIM
-    provisioning. Idempotent — never overwrites an existing value.
-    """
+    """Seed the SCIM bearer token (#10157); admins read it from the SLM secrets UI for their IdP."""
     await ensure_generated_secret(SCIM_BEARER_TOKEN)
 
 
 async def _ensure_prometheus_scrape_token() -> None:
-    """Seed the Prometheus scrape token into SystemSecret on first startup (#16375).
-
-    Distributed via fetch_deploy_secrets() -> the prometheus_scrape_token
-    extra_var -> backend.env (verified on each scrape) and the monitoring
-    role's bearer_token_file (presented by Prometheus).
-    """
+    """Seed the Prometheus scrape token (#16375); delivery: docs/developer/PROMETHEUS_SCRAPE_TOKEN_ROTATION.md."""
     await ensure_generated_secret(PROMETHEUS_SCRAPE_TOKEN)
 
 

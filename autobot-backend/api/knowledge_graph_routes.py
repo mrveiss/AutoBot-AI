@@ -29,6 +29,7 @@ from auth_middleware import get_current_user
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import QueryDefaults
 from knowledge.search_filters import authorize_fact_write, caller_reader
 from knowledge.summary_visibility import document_is_visible, visible_events, visible_summaries
@@ -402,7 +403,7 @@ async def _list_entities_from_redis(redis_client, entity_type, query, limit) -> 
         for key in keys:
             if count >= limit:
                 break
-            key_str = key.decode() if isinstance(key, bytes) else key
+            key_str = decode_redis_value(key)
             if key_str.count(":") > 1:
                 continue
             try:

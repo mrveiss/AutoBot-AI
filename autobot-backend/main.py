@@ -22,9 +22,10 @@ import sys
 # This ensures AUTOBOT_SECRETS_KEY is available for SecretsService
 from dotenv import load_dotenv
 
-from autobot_shared.ssot_config import PROJECT_ROOT, config
+from autobot_shared.ssot_config import config
+from autobot_shared.ssot_paths import ssot_project_root
 
-_env_path = PROJECT_ROOT / ".env"  # #18101: the canonical root, not a file-depth climb
+_env_path = ssot_project_root() / ".env"  # #18101: the canonical root, not a file-depth climb
 if _env_path.exists():
     load_dotenv(_env_path)
 
@@ -73,7 +74,7 @@ if __name__ == "__main__":
         # Fallback to cert_dir + main-host pattern for legacy compatibility
         if not ssl_certfile or not ssl_keyfile:
             cert_dir = config.tls.cert_dir
-            project_root = PROJECT_ROOT  # #18101: the canonical resolver, not a depth
+            project_root = ssot_project_root()  # #18101: the canonical resolver, not a depth
             ssl_keyfile = str(project_root / cert_dir / "main-host" / "server-key.pem")
             ssl_certfile = str(project_root / cert_dir / "main-host" / "server-cert.pem")
 

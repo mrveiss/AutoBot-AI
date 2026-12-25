@@ -4,7 +4,7 @@
 # Author: mrveiss
 """Every repo file Alertmanager installs from is looked up before anything installs (#18556 review).
 
-The monitoring role copies Alertmanager's config and its Prometheus rules with ``remote_src``
+The monitoring role copies Alertmanager's Prometheus rules with ``remote_src``
 from the host's repo clone. A host without that checkout used to fail mid-install, and in check
 mode too. ``tasks/main.yml`` now stats each source and asserts before the first include; this
 guard fails when an ``alertmanager_*_src`` copy is added that the preflight does not look up.
@@ -49,7 +49,7 @@ def _unchecked(main: list[dict], copied: set[str]) -> set[str]:
 
 def test_every_alertmanager_source_is_looked_up_before_any_install() -> None:
     copied = _copied_sources(_load("alertmanager.yml")) | _copied_sources(_load("prometheus.yml"))
-    assert copied == {"alertmanager_config_src", "alertmanager_rules_src"}, f"read {copied} -- the scan is broken"
+    assert copied == {"alertmanager_rules_src"}, f"read {copied} -- the scan is broken"
     main = _load("main.yml")
     assert _unchecked(main, copied) == set()
     _, asserted, first_include = _preflight(main)
@@ -58,4 +58,4 @@ def test_every_alertmanager_source_is_looked_up_before_any_install() -> None:
 
 def test_contrast_a_source_the_preflight_does_not_look_up_is_reported() -> None:
     main = _load("main.yml")
-    assert _unchecked(main, {"alertmanager_config_src", "alertmanager_templates_src"}) == {"alertmanager_templates_src"}
+    assert _unchecked(main, {"alertmanager_rules_src", "alertmanager_templates_src"}) == {"alertmanager_templates_src"}

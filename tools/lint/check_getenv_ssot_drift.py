@@ -177,8 +177,9 @@ GETENV_CALL_FLOOR = 30
 
 #: SSOT settings modules split out of ``ssot_config.py`` for its size ceiling; their
 #: ``Field`` aliases are SSOT config exactly like ``ssot_config.py``'s (#17312: ``TLSConfig``
-#: moved to ``ssot_tls.py``, which took the TLS getenv-pair sites out of the sweep).
-SSOT_FIELD_SOURCES = ("ssot_config.py", "ssot_tls.py")
+#: moved to ``ssot_tls.py``, which took the TLS getenv-pair sites out of the sweep; #22346: the web-research
+#: fields moved to ``ssot_web_research.py``).
+SSOT_FIELD_SOURCES = ("ssot_config.py", "ssot_tls.py", "ssot_web_research.py")
 
 
 def _call_name(node: ast.Call) -> str | None:
