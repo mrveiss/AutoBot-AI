@@ -30,6 +30,7 @@ _CACHE_API = _ROOT / "autobot-backend" / "api" / "cache_redis_databases.py"
 _FLUSH = re.compile(r"\bFLUSH(?:DB|ALL)\b", re.I)
 _BASH = shutil.which("bash")
 _PORT = "6390"
+_CACHE_SCRIPTS = ("clear-all-caches.sh", "clear-backend-cache.sh", "clear-system-cache.sh")
 
 
 def _clearable() -> list[str]:
@@ -44,18 +45,53 @@ def test_the_scripts_clear_what_the_cache_api_may_clear() -> None:
     assert names.split() == _clearable()
 
 
+def _shell_scripts(root: Path) -> list[Path]:
+    return sorted(root.rglob("*.sh"))
+
+
 def _flushing(root: Path) -> list[str]:
-    paths = [p for p in root.rglob("*.sh") if _FLUSH.search(p.read_text(encoding="utf-8", errors="replace"))]
-    return sorted(p.relative_to(root).as_posix() for p in paths)
+    paths = [p for p in _shell_scripts(root) if _FLUSH.search(p.read_text(encoding="utf-8", errors="replace"))]
+    return [p.relative_to(root).as_posix() for p in paths]
 
 
 def test_only_the_library_flushes_a_database() -> None:
+    assert len(_shell_scripts(_SCRIPTS)) >= 60, "the scan did not reach the script tree"
     assert _flushing(_SCRIPTS) == ["lib/redis-caches.sh"]
 
 
 def test_a_script_that_flushes_by_itself_is_seen(tmp_path: Path) -> None:
     (tmp_path / "x.sh").write_text("redis-cli -n 2 flushdb\n", encoding="utf-8")
     assert _flushing(tmp_path) == ["x.sh"]
+
+
+def _top_level_locals(text: str) -> list[int]:
+    """Lines using ``local`` outside a ``name() { ... }`` whose braces stand at the start of a line."""
+    inside, found = False, []
+    for number, line in enumerate(text.splitlines(), 1):
+        if re.match(r"\w+\(\) *\{", line):
+            inside = True
+        elif line == "}":
+            inside = False
+        elif not inside and re.match(r"\s*local\s", line):
+            found.append(number)
+    return found
+
+
+@pytest.mark.parametrize("name", _CACHE_SCRIPTS)
+def test_no_cache_script_stops_at_a_local_outside_a_function(name: str) -> None:
+    """Under ``set -e`` that ends the script, which is why ``clear-all-caches.sh`` never got to its later steps."""
+    assert _top_level_locals((_SCRIPTS / "cache" / name).read_text(encoding="utf-8")) == []
+
+
+def test_a_local_outside_a_function_is_seen() -> None:
+    assert _top_level_locals("f() {\n    local a\n}\nif x; then\n    local b\nfi\n") == [5]
+
+
+@pytest.mark.parametrize("name", _CACHE_SCRIPTS)
+def test_no_cache_script_removes_containers_or_volumes(name: str) -> None:
+    """Both can hold data. ``docker system prune`` removes stopped containers too."""
+    text = (_SCRIPTS / "cache" / name).read_text(encoding="utf-8")
+    assert set(re.findall(r"docker (\w+) prune", text)) <= {"image", "builder"}
 
 
 def _clear(tmp_path: Path, reply: str, prelude: str = "", **env: str) -> tuple[subprocess.CompletedProcess, list[str]]:

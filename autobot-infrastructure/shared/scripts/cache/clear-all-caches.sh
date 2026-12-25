@@ -111,7 +111,7 @@ run_cache_script() {
     echo "----------------------------------------"
 
     if [ -f "$script" ]; then
-        if chmod +x "$script" && bash "$script" $options; then
+        if bash "$script" $options; then
             echo "✅ $description - COMPLETED"
         else
             echo "⚠️  $description - FAILED (continuing...)"
@@ -181,8 +181,8 @@ if [ "$DOCKER_CACHE" = true ] && [ "$BACKEND_CACHE" = false ]; then
     echo "----------------------------------------"
 
     if command -v docker >/dev/null 2>&1; then
-        echo "🐳 Clearing Docker system cache..."
-        docker system prune -f || echo "⚠️  Docker system prune failed"
+        echo "🐳 Removing unused Docker images..."
+        docker image prune -f || echo "⚠️  Docker image prune failed"
 
         echo "🏗️  Clearing Docker build cache..."
         docker builder prune -f || echo "⚠️  Docker builder prune failed"

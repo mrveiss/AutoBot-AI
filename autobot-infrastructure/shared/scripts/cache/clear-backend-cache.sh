@@ -17,6 +17,7 @@ source "${SCRIPT_DIR}/../lib/redis-caches.sh"
 
 CLEAR_PIP=false
 CLEAR_REDIS=false
+REDIS_FAILED=false
 CLEAR_LOGS=false
 CLEAR_DOCKER=false
 for option in "$@"; do
@@ -93,9 +94,10 @@ if [ "$CLEAR_REDIS" = true ]; then
 
     # Check if Redis is running
     if command -v redis-cli >/dev/null 2>&1; then
-        run_command "clear_redis_caches" "Clearing the Redis cache databases"
+        clear_redis_caches || REDIS_FAILED=true
     else
         echo "⚠️  Redis CLI not available - skipping Redis cache clear"
+        REDIS_FAILED=true
     fi
 fi
 
@@ -108,8 +110,8 @@ fi
 
 # Clear temporary files
 echo "🗂️  Clearing temporary files..."
-run_command "rm -rf /tmp/autobot_*" "Removing AutoBot temp files"
-run_command "rm -rf /tmp/fastapi_*" "Removing FastAPI temp files"
+# Older than a day only: running jobs keep their secrets, inventories and output under these names.
+run_command "find /tmp -maxdepth 1 \\( -name 'autobot_*' -o -name 'fastapi_*' \\) -mtime +0 -exec rm -rf {} +" "Removing old temp files"
 
 # Clear uvicorn cache
 run_command "rm -rf ~/.cache/uvicorn" "Removing uvicorn cache"
@@ -132,9 +134,6 @@ if [ "$CLEAR_DOCKER" = true ]; then
 
     # Clear unused Docker images
     run_command "docker image prune -f" "Removing unused Docker images"
-
-    # Clear Docker container cache
-    run_command "docker container prune -f" "Removing stopped containers"
 fi
 
 echo ""
@@ -146,7 +145,7 @@ echo "   • Python bytecode and cache files"
 echo "   • FastAPI and uvicorn caches"
 echo "   • Application temporary files"
 
-if [ "$CLEAR_REDIS" = true ]; then
+if [ "$CLEAR_REDIS" = true ] && [ "$REDIS_FAILED" = false ]; then
     echo "   • Redis cache databases"
 fi
 
@@ -171,3 +170,8 @@ echo "   ./clear-backend-cache.sh --logs   # Include log files"
 echo "   ./clear-backend-cache.sh --docker # Include Docker cache"
 echo "   ./clear-backend-cache.sh --full   # Clear everything"
 echo ""
+
+if [ "$REDIS_FAILED" = true ]; then
+    echo "❌ The Redis caches were not all cleared, see above" >&2
+    exit 1
+fi
