@@ -46,6 +46,9 @@ class _InMemoryKB(SearchMixin):
 
     vector_index = None
 
+    def redis_ready(self) -> bool:
+        return False  # no Redis client on this host
+
     def __init__(self, collection) -> None:
         super().__init__()
         self.vector_store = SimpleNamespace(_collection=collection)

@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client, get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_24_HOURS
 from constants.ttl_constants import TTL_1_HOUR, TTL_5_MINUTES
 
@@ -433,8 +434,7 @@ class AdvancedCacheManager:
                 raw = await self.redis_client.get(key)
                 if not raw:
                     continue
-                entry = json.loads(raw if isinstance(raw, str) else raw.decode("utf-8"))
-                entry_preds = entry.get("predicates", [])
+                entry_preds = json.loads(decode_redis_value(raw)).get("predicates", [])
                 if not entry_preds:
                     continue
                 pset = PredicateSet.from_dict(entry_preds)

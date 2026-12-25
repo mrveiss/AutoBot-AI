@@ -38,10 +38,9 @@ from pydantic.fields import FieldInfo
 
 from autobot_shared.ssot_config import MiscConfig
 
-# Resolved from this file, NOT from ``ssot_config.PROJECT_ROOT``: that helper
-# walks up looking for a ``.env``, which does not exist inside a git worktree,
-# so it silently returns the main checkout and this test would assert against
-# somebody else's tree (see #13149).
+# Resolved from this file, NOT from ``ssot_paths.ssot_project_root()``: that answers
+# with the configured or installed root, so this test could assert against another
+# tree than the one it is in (see #13149).
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ROLE_DEFAULTS = REPO_ROOT / "autobot-slm-backend/ansible/roles/service_auth/defaults/main.yml"
 ROLE_TASKS = REPO_ROOT / "autobot-slm-backend/ansible/roles/service_auth/tasks"

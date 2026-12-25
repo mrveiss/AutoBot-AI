@@ -31,6 +31,7 @@ from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_constants import TTL_1_HOUR
+from llm_shared.allowed_providers import allowed_external, is_allowed, only_external, refused_provider
 from llm_shared.fallback_events import emit_fallback_event
 from llm_shared.provider_degradation import AllCredentialsNeedReauthError
 
@@ -53,6 +54,27 @@ class StreamRetry(Exception):
         self.next_provider = next_provider
 
 
+#: When set, the one external provider the calls in this context may reach (#18233); local ones always may.
+class ProviderNotAllowed(RuntimeError):
+    """The only provider that could answer is an external one the user has not selected."""
+
+    def __init__(self, provider_name: str, allowed: str) -> None:
+        super().__init__(
+            f"The selected language model ({allowed}) is not reachable, and {provider_name} is an external "
+            "service that has not been selected, so nothing was sent to it."
+        )
+
+
+def _require_allowed(provider: Any) -> None:
+    """Raise when the answer would go somewhere disallowed, or nowhere because it was left out."""
+    if provider is None:
+        refused = refused_provider()
+        if refused is not None:
+            raise ProviderNotAllowed(refused, allowed_external() or "")
+    elif not is_allowed(provider.provider_name):
+        raise ProviderNotAllowed(provider.provider_name, allowed_external() or "")
+
+
 async def resolve_attempt_provider(
     registry: Any, current_provider_name: str | None, conversation_id: str | None
 ) -> tuple[Any, str | None]:
@@ -69,6 +91,7 @@ async def resolve_attempt_provider(
         )
     except AllCredentialsNeedReauthError as exc:
         return None, str(exc)
+    _require_allowed(provider)
     return provider, None
 
 
@@ -253,6 +276,8 @@ async def apply_rate_limit_fallback(
 
 __all__ = [
     "StreamRetry",
+    "ProviderNotAllowed",
+    "only_external",
     "resolve_attempt_provider",
     "track_attempt",
     "track_fallback_event",

@@ -66,9 +66,12 @@ def hub(monkeypatch):
     monkeypatch.setitem(sys.modules, "huggingface_hub", hub_module)
     monkeypatch.setattr(provider_key_vault, "resolve_provider_key", token)
     monkeypatch.setattr(loader, "verify_cached_model", verify)
-    recorder = SimpleNamespace(
-        **{level: lambda *args, **kwargs: fake.logged.append((args, kwargs)) for level in _LOG_LEVELS}
-    )
+
+    def record(level):
+        traceback = {"exc_info": True} if level == "exception" else {}  # logger.exception needs no keyword (#23779)
+        return lambda *args, **kwargs: fake.logged.append((args, {**traceback, **kwargs}))
+
+    recorder = SimpleNamespace(**{level: record(level) for level in _LOG_LEVELS})
     monkeypatch.setattr(loader, "logger", recorder)
     return fake
 

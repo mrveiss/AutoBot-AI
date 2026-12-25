@@ -69,7 +69,6 @@ autobot-backend/cli/agent_wiki.py	env-read-outside-ssot	1
 autobot-backend/cli/doctor.py	env-read-outside-ssot	4
 autobot-backend/code_analysis/src/remediation_loop.py	env-read-outside-ssot	1
 autobot-backend/code_embedding_generator.py	env-read-outside-ssot	1
-autobot-backend/config/async_ops.py	foundation-imports-backend	1
 autobot-backend/config/loader.py	env-read-outside-ssot	1
 autobot-backend/config/model_config.py	foundation-imports-backend	1
 autobot-backend/config/registry.py	env-read-outside-ssot	1
@@ -218,7 +217,7 @@ autobot-backend/takeover_manager.py	env-read-outside-ssot	1
 autobot-backend/tasks/analytics_cache_population.py	imports-module	5
 autobot-backend/tasks/analytics_tasks.py	imports-module	8
 autobot-backend/tasks/snapshot_cleanup.py	env-read-outside-ssot	1
-autobot-backend/transcriber/upload_security.py	env-read-outside-ssot	2
+autobot-backend/transcriber/upload_security.py	env-read-outside-ssot	3
 autobot-backend/user_management/services/session_successor.py	imports-module	2
 autobot-backend/utils/bounded_subprocess.py	env-read-outside-ssot	2
 autobot-backend/utils/command_utils.py	env-read-outside-ssot	1

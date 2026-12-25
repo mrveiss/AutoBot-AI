@@ -555,9 +555,9 @@ jobs:
           echo "⚠️ Hardcoded developer absolute path(s) detected in tracked source"
           echo "Resolve paths from __file__ instead, e.g."
           echo "  Path(__file__).resolve().parents[N] / 'sub' / 'dir'"
-          echo "Do NOT use autobot_shared.ssot_config.PROJECT_ROOT for this — its"
-          echo ".env marker-walk escapes git worktrees and resolves to the wrong"
-          echo "checkout (#13357)."
+          echo "Do NOT use autobot_shared.ssot_paths.ssot_project_root() for this —"
+          echo "it answers with the configured or installed root, which need not be"
+          echo "the checkout this file is in (#13357)."
           exit 1
         fi
         echo "No hardcoded developer absolute paths found."
