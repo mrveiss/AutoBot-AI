@@ -28,7 +28,8 @@ def release(monkeypatch):
         return "model"
 
     monkeypatch.setattr(pipeline, "get_whisper_pipeline", load)
-    monkeypatch.setattr(model_load, "_progress", model_load._Progress())
+    monkeypatch.setattr(model_load, "_loads", {})
+    monkeypatch.setattr(model_load, "_shared_needed", {})
     monkeypatch.setattr(model_load, "_flight", SingleFlight())
     monkeypatch.setattr(model_load, "_POLL_SECONDS", 0.02)
     monkeypatch.setenv("AUTOBOT_WHISPER_LOAD_STALL_SECONDS", "0.2")
@@ -89,5 +90,32 @@ async def test_a_caller_that_stops_waiting_leaves_the_load_to_the_others(release
 def test_the_bytes_of_unfinished_downloads_count(tmp_path, monkeypatch):
     (tmp_path / "blobs").mkdir()
     (tmp_path / "blobs" / "a.incomplete").write_bytes(b"123")
-    monkeypatch.setattr(model_load, "_model_cache_dirs", lambda repos: [str(tmp_path), str(tmp_path / "absent")])
-    assert model_load._cached_bytes(("org/model",)) == 3
+    monkeypatch.setattr(model_load, "_model_cache_dirs", lambda repo: [str(tmp_path), str(tmp_path / "absent")])
+    assert model_load._cached_bytes("org/model")[0] == 3
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_load_of_one_model_does_not_stop_calls_that_need_another(release, monkeypatch):
+    monkeypatch.setattr(model_load, "_cached_bytes", lambda repo: 10)
+    monkeypatch.setattr(pipeline, "_POLL_SECONDS", 0.02)
+    with pytest.raises(pipeline.SpeechModelStalledError):
+        await asyncio.wait_for(model_load.load_speech_model(), 10)
+
+    def loaded_model_call():
+        with pipeline._inference(1.0):
+            return "heard"
+
+    assert await asyncio.wait_for(pipeline.run_inference(loaded_model_call), 10) == "heard"
+
+
+@pytest.mark.asyncio
+async def test_another_load_ending_does_not_clear_a_stalled_one(release, monkeypatch):
+    monkeypatch.setattr(model_load, "_cached_bytes", lambda repo: 10)
+    with pytest.raises(pipeline.SpeechModelStalledError):
+        await asyncio.wait_for(model_load.load_speech_model(), 10)
+
+    with model_load.loading("org/other"):
+        pass
+
+    assert model_load.load_left_behind() and model_load.stalled({"org/model"})
+    assert not model_load.stalled({"org/other"})

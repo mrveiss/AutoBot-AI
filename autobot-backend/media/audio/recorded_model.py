@@ -33,7 +33,7 @@ NOTE_UNKNOWN = "unknown_model"
 _loaded: dict[str, Any] = {}
 _retry_at: dict[str, float] = {}  # a failed load is tried again after this moment, as in pipeline.py
 _integrity_errors: dict[str, ModelIntegrityError] = {}  # remembered: a tampered model is never re-read or replaced
-_lock = threading.Lock()
+_locks: dict[str, threading.Lock] = {}  # one per model, so that one model's load never waits for another's
 _used: ContextVar[list | None] = ContextVar("recorded_models_used", default=None)
 
 
@@ -84,7 +84,12 @@ def load_recorded(model_id: str) -> Any | None:
 
     Raises ModelIntegrityError: a tampered model is never swapped for another silently.
     """
-    with _lock:
+    if model_id in _integrity_errors:
+        raise _integrity_errors[model_id]
+    if (loaded := _loaded.get(model_id)) is not None:
+        return loaded  # no lock: another model's stalled load must not hold this one up
+    model_load.needs(model_id)
+    with _locks.setdefault(model_id, threading.Lock()):
         if model_id in _integrity_errors:
             raise _integrity_errors[model_id]
         if model_id not in _loaded:
