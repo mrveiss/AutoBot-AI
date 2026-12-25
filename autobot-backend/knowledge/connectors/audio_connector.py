@@ -96,17 +96,21 @@ async def _transcribe_with_pipeline(audio_path: str, language: str | None, timeo
     # Imported here, not at module level: the registry loads this module for every connector-type listing, and the
     # media.audio and voice_processing package __init__s pull the decode and speech stacks (#17138).
     from media.audio.chunked_transcription import transcribe_in_pieces
+    from media.audio.pipeline import TranscriptionEngineHung
     from media.audio.recording_energy import decode_and_measure
 
     with tempfile.TemporaryDirectory() as work_dir:
         wav_path, energy = await decode_and_measure(audio_path, work_dir)
-        transcript = await transcribe_in_pieces(
-            wav_path,
-            energy,
-            language=language or "",
-            piece_timeout=max(timeout, float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS"))),
-            keep=lambda piece, rms: _reject_hallucinated_transcript(piece, language, rms),
-        )
+        try:
+            transcript = await transcribe_in_pieces(
+                wav_path,
+                energy,
+                language=language or "",
+                piece_timeout=max(timeout, float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS"))),
+                keep=lambda piece, rms: _reject_hallucinated_transcript(piece, language, rms),
+            )
+        except TranscriptionEngineHung as exc:  # #23121
+            raise SpeechModelUnavailableError(str(exc)) from exc
     if transcript is None:
         raise SpeechModelUnavailableError("The speech recognition model could not be loaded; see the backend log")
     return transcript
