@@ -15,7 +15,6 @@ import functools
 import logging
 import math
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 import yaml
@@ -28,6 +27,7 @@ from autobot_shared.single_flight import SingleFlight
 from autobot_shared.token_count import estimate_fast
 from constants.threshold_constants import CategoryDefaults
 from constants.ttl_constants import TTL_5_MINUTES
+from context_window_manager import CONTEXT_WINDOWS_CONFIG
 from knowledge.acl_epoch import principal_scope_key
 from knowledge.acl_epoch import trusted_acl_epoch as _trusted_epoch
 from knowledge.fact_stream import get_facts_page
@@ -39,7 +39,7 @@ from knowledge.search_filters import (
 
 logger = get_logger(__name__)
 
-_YAML_PATH = Path(__file__).parent.parent / "config" / "context_windows.yaml"
+_YAML_PATH = CONTEXT_WINDOWS_CONFIG
 
 # Fallback budget when model is unknown or YAML is unavailable
 _DEFAULT_BUDGET = 600

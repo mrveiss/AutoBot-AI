@@ -20,6 +20,7 @@ import aiofiles
 import yaml
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.npu.integration import NPU_WORKERS_CONFIG
 from autobot_shared.time_utils import now_utc, utc_timestamp
 from constants.path_constants import PATH
 from constants.threshold_constants import RetryConfig, TimingConstants
@@ -45,7 +46,7 @@ _WORKER_FULL_DATA_EVENTS = frozenset(
 )
 
 # GH#6739: Pulse-probe canary config path
-_PULSE_CANARIES_CONFIG = Path("config/npu_pulse_canaries.yaml")
+_PULSE_CANARIES_CONFIG = PATH.BACKEND_DIR / "config" / "npu_pulse_canaries.yaml"
 
 # GH#6739: Prometheus metrics (lazy-initialised to avoid import-time side-effects)
 try:
@@ -97,13 +98,10 @@ class NPUWorkerManager(AsyncInitializable):
             redis_client: Redis client for state storage
         """
         super().__init__(component_name="npu_worker_manager")
-        # #12857: the default was CWD-relative, so a bootstrap write landed
-        # wherever the process happened to be running — under pytest that was the
-        # repo working tree (the NPU-workers websocket endpoint saves a default
-        # config during initialize). Anchoring to BACKEND_DIR keeps the same
-        # conventional location, <backend>/config/npu_workers.yaml, but makes it
-        # independent of CWD so a stray write cannot land in an arbitrary place.
-        self.config_file = config_file or (PATH.BACKEND_DIR / "config" / "npu_workers.yaml")
+        # #12857: a CWD-relative default let a bootstrap write (the NPU-workers
+        # websocket endpoint saves a default config during initialize) land wherever
+        # the process was running. The default is anchored to <backend>/config/.
+        self.config_file = config_file or NPU_WORKERS_CONFIG
         self.redis_client = redis_client
         self._workers: Dict[str, NPUWorkerDefinition] = {}
         self._worker_clients: Dict[str, NPUWorkerClient] = {}
