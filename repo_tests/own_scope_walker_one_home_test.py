@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Walking one Python scope without entering nested scopes has ONE home: ``tools/lint/_own_scope.py`` (#23553).
+"""Walking one Python scope without entering nested scopes has ONE home: ``autobot_shared/ast_own_scope.py`` (#23553).
 
 Private copies of that walk disagreed about which scopes are nested, so a guard on a narrow copy
 counted a lambda's or a nested class's bindings as the enclosing function's.
@@ -31,11 +31,11 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.ast_own_scope import scope_nodes
 from tools.lint import _parse_cache as parse_cache
-from tools.lint._own_scope import scope_nodes
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
-HOME = "tools/lint/_own_scope.py"
+HOME = "autobot_shared/ast_own_scope.py"
 _WALKS = frozenset({"iter_child_nodes", "iter_fields"})
 _DEF_NAMES = frozenset({"FunctionDef", "AsyncFunctionDef"})
 _WIDER_NAMES = frozenset({"Lambda", "ClassDef"})
@@ -129,11 +129,33 @@ def _descends(body: list, name: str) -> bool:
     return any(_called(call) in _WALKS | {name} for call in calls)
 
 
-def _skipped_by_if(node: ast.If, name: str, known: tuple) -> set:
+def _enters_later(node: ast.If, name: str, siblings: list) -> bool:
+    """``if not isinstance(child, F): ...; continue`` whose later statements go on into that same ``child``."""
+    tested = {
+        call.args[0].id
+        for call in ast.walk(node.test)
+        if isinstance(call, ast.Call) and call.args and isinstance(call.args[0], ast.Name)
+    }
+    later = siblings[siblings.index(node) + 1 :] + node.orelse
+    calls = (part for stmt in later for part in ast.walk(stmt) if isinstance(part, ast.Call))
+    return any(
+        _called(call) in _WALKS | {name} and any(isinstance(arg, ast.Name) and arg.id in tested for arg in call.args)
+        for call in calls
+    )
+
+
+def _blocks(nodes: list) -> dict:
+    """``id(statement)`` -> the statement list that holds it, for the ``if`` statements among *nodes*."""
+    lists = (value for node in nodes for value in vars(node).values() if isinstance(value, list))
+    return {id(stmt): block for block in lists for stmt in block if isinstance(stmt, ast.If)}
+
+
+def _skipped_by_if(node: ast.If, name: str, known: tuple, siblings: list) -> set:
+    entered = _enters_later(node, name, siblings)
     otherwise = (_queues(node.orelse) or _descends(node.orelse, name)) and not _descends(node.body, name)
     skipped: set = set()
     for negated, names in _scope_tests(node.test, known):
-        if _descends(node.body, name) if negated else _leaves(node.body, name) or otherwise:
+        if (_descends(node.body, name) and not entered) if negated else _leaves(node.body, name) or otherwise:
             skipped |= names
     return skipped
 
@@ -151,10 +173,11 @@ def _skipped_by_choice(node: ast.IfExp, name: str, known: tuple) -> set:
 def _pruned(fn: ast.AST, nodes: list, constants: dict) -> set:
     """The type names *fn* refuses to descend into, empty when it prunes at no function."""
     known = (constants, _flags(nodes, constants))
+    blocks = _blocks([fn, *nodes])
     skipped: set = set()
     for node in nodes:
         if isinstance(node, ast.If):
-            skipped |= _skipped_by_if(node, fn.name, known)
+            skipped |= _skipped_by_if(node, fn.name, known, blocks.get(id(node), [node]))
         elif isinstance(node, ast.IfExp):
             skipped |= _skipped_by_choice(node, fn.name, known)
         elif isinstance(node, ast.comprehension):
@@ -227,7 +250,7 @@ def test_no_private_own_scope_walker() -> None:
             found.extend(f"{rel}:{line} {name}" for name, line in private_walkers(source))
     REACH.completed(files, root)
     assert not found, (
-        "#23553: use scope_nodes / block_nodes from tools/lint/_own_scope.py, or say on a "
+        "#23553: use scope_nodes / block_nodes from autobot_shared/ast_own_scope.py, or say on a "
         "'# scope-walk:' line what different question the traversal answers:\n  " + "\n  ".join(found)
     )
 
@@ -311,6 +334,15 @@ PRIVATE_COPIES = {
         "        if not (nested := isinstance(node, ast.FunctionDef)):\n"
         "            stack.extend(ast.iter_child_nodes(node))\n"
     ),
+    "non-functions first, then only the decorators": (
+        "def _walk(node):\n"
+        "    for child in ast.iter_child_nodes(node):\n"
+        "        if not isinstance(child, ast.FunctionDef):\n"
+        "            _walk(child)\n"
+        "            continue\n"
+        "        for decorator in child.decorator_list:\n"
+        "            _walk(decorator)\n"
+    ),
     "statement list, skipped before yield": (
         "def _walk(body):\n"
         "    todo = list(body)\n"
@@ -337,6 +369,22 @@ NOT_A_PRIVATE_COPY = {
         "        inner = child.name if isinstance(child, ast.FunctionDef) else name\n"
         "        yield child, inner\n"
         "        yield from _walk(child, inner)\n"
+    ),
+    "labeller that names a function, then enters it": (
+        "def _walk(node, name):\n"
+        "    for child in ast.iter_child_nodes(node):\n"
+        "        if not isinstance(child, ast.FunctionDef):\n"
+        "            _walk(child, name)\n"
+        "            continue\n"
+        "        _walk(child, child.name)\n"
+    ),
+    "labeller with an else": (
+        "def _walk(node, name):\n"
+        "    for child in ast.iter_child_nodes(node):\n"
+        "        if not isinstance(child, ast.FunctionDef):\n"
+        "            _walk(child, name)\n"
+        "        else:\n"
+        "            _walk(child, child.name)\n"
     ),
     "one level, no traversal": (
         "def _walk(tree):\n"

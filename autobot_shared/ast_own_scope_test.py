@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""Contract tests for ``tools/lint/_own_scope.py``, the one own-scope walker (#23553)."""
+"""Contract tests for ``autobot_shared/ast_own_scope.py``, the one own-scope walker (#23553)."""
 
 from __future__ import annotations
 
 import ast
 
-from tools.lint._own_scope import block_nodes, comprehension_target_ids, owned_nodes, scope_nodes
+from autobot_shared.ast_own_scope import block_nodes, comprehension_target_ids, owned_nodes, scope_nodes
 
 
 def _root(source: str) -> ast.AST:

@@ -20,7 +20,7 @@ import ast
 import re
 from dataclasses import dataclass, field, replace
 
-from tools.lint._own_scope import scope_nodes
+from autobot_shared.ast_own_scope import scope_nodes
 
 _GOVERNOR_CALLS = {"gate", "evaluate"}
 _SMTP_MODULES = {"smtplib", "aiosmtplib"}

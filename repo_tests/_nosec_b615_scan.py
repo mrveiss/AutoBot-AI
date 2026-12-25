@@ -16,8 +16,8 @@ import ast
 import io
 import tokenize
 
+from autobot_shared.ast_own_scope import SCOPE_NODES, scope_nodes
 from tools.lint import _parse_cache as parse_cache
-from tools.lint._own_scope import SCOPE_NODES, scope_nodes
 
 #: The bandit test id the guard is about. Built from parts so that this
 #: module's own source carries no occurrence of the marker outside a string.

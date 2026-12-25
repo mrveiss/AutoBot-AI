@@ -52,8 +52,8 @@ from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 from repo_tests.kb_read_visibility_allowlist import ALLOWLIST
 
+from autobot_shared.ast_own_scope import owned_nodes, scope_nodes
 from tools.lint import _parse_cache as parse_cache
-from tools.lint._own_scope import owned_nodes, scope_nodes
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 REPO_ROOT = repo_root()

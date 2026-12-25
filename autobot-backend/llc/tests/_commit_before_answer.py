@@ -28,10 +28,10 @@ from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute
 
 from autobot_shared.api_routing.router_routes import effective_routes
+from autobot_shared.ast_own_scope import block_nodes
 from autobot_shared.paths import project_root
 from autobot_shared.testfile_names import is_test_filename
 from llc.deps import get_session
-from tools.lint._own_scope import block_nodes
 from user_management.database import get_async_session
 
 LLC_ROOT = project_root() / "autobot-backend" / "llc"

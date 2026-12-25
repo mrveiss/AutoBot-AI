@@ -29,9 +29,9 @@ from typing import Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
 from repo_tests._paths import repo_root
 
+from autobot_shared.ast_own_scope import scope_nodes
 from autobot_shared.paths import scrubbed_git_env
 from tools.lint import _parse_cache as parse_cache
-from tools.lint._own_scope import scope_nodes
 
 REPO_ROOT = repo_root()
 

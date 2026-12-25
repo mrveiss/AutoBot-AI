@@ -41,8 +41,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Iterable, Iterator, NamedTuple
 
+from autobot_shared.ast_own_scope import scope_nodes
 from tools.lint import _parse_cache as parse_cache
-from tools.lint._own_scope import scope_nodes
 
 __all__ = ["Site", "outbound_sites", "scan_paths", "scan_sources"]
 

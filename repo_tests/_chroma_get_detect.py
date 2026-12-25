@@ -43,8 +43,8 @@ from __future__ import annotations
 
 import ast
 
+from autobot_shared.ast_own_scope import scope_nodes
 from tools.lint import _parse_cache as parse_cache
-from tools.lint._own_scope import scope_nodes
 
 #: Callee names that return a Chroma collection.
 FACTORIES = frozenset(

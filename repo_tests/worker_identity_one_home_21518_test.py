@@ -29,9 +29,9 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.ast_own_scope import owned_nodes
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
-from tools.lint._own_scope import owned_nodes
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOT = repo_root()

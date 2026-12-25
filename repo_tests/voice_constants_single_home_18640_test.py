@@ -30,9 +30,9 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 
+from autobot_shared.ast_own_scope import block_nodes, comprehension_target_ids
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
-from tools.lint._own_scope import block_nodes, comprehension_target_ids
 
 _ROOT = repo_root()
 _OWNERS = (

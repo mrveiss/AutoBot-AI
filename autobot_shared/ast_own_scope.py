@@ -30,7 +30,8 @@ bindings of this scope, so a caller collecting bound names removes
 of this scope: ``ast.Lambda`` (a ``key=lambda`` runs where it is passed) and ``ast.ClassDef`` (a
 class body runs when the ``class`` statement does). Without it their bindings and calls are theirs.
 
-Stdlib only: hooks and lint rules import this with neither ``autobot_shared`` nor the backend.
+Stdlib only. It lives here and not in ``tools/lint`` because the backend's test helpers use it too, and in
+that tree ``tools`` names the backend's own package.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from typing import Iterable, Iterator
 SCOPE_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
+_ScopeNode = ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef
 _Enter = tuple[type[ast.AST], ...]
 
 
@@ -50,7 +52,7 @@ def _parameters(args: ast.arguments) -> list[ast.arg]:
     return [arg for arg in every if arg is not None]
 
 
-def enclosing_parts(scope: ast.AST) -> list[ast.AST]:
+def enclosing_parts(scope: _ScopeNode) -> list[ast.AST]:
     """The parts of a def, lambda or class that the scope AROUND it evaluates."""
     parts: list[ast.AST] = list(getattr(scope, "decorator_list", []))
     if isinstance(scope, ast.ClassDef):

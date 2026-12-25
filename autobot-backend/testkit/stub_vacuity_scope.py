@@ -11,7 +11,7 @@ from __future__ import annotations
 import ast
 from typing import Iterable
 
-from tools.lint._own_scope import block_nodes, comprehension_target_ids
+from autobot_shared.ast_own_scope import block_nodes, comprehension_target_ids
 
 FuncNode = ast.FunctionDef | ast.AsyncFunctionDef
 Host = tuple[ast.ClassDef, ...]

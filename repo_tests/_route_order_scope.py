@@ -12,7 +12,7 @@ from __future__ import annotations
 import ast
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from tools.lint._own_scope import scope_nodes
+from autobot_shared.ast_own_scope import scope_nodes
 
 FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 

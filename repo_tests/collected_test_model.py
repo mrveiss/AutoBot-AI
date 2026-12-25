@@ -78,7 +78,7 @@ from pathlib import Path
 
 from repo_tests._paths import repo_root
 
-from tools.lint._own_scope import scope_nodes
+from autobot_shared.ast_own_scope import scope_nodes
 
 REPO_ROOT = repo_root()
 PYTEST_INI = REPO_ROOT / "pytest.ini"

@@ -51,8 +51,9 @@ from typing import Dict, List, Optional, Tuple, Union
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _own_scope import scope_nodes  # noqa: E402
 from _scan_helpers import PY_FLOOR, enforce_reach, project_root, scan_python_files  # noqa: E402
+
+from autobot_shared.ast_own_scope import scope_nodes  # noqa: E402  # importable once _scan_helpers set the path
 
 HOOK_ID = "response-model-data-response"
 

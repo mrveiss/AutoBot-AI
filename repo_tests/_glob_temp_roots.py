@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import ast
 
-from tools.lint._own_scope import scope_nodes
+from autobot_shared.ast_own_scope import scope_nodes
 
 #: pytest's temporary-directory fixtures. A glob walked from one of them reads a tree the test built,
 #: never the repository, so it declares no repo read -- whatever its pattern says.

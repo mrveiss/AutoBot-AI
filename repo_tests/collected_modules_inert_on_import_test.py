@@ -44,9 +44,9 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.ast_own_scope import enclosing_parts
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._main_guard import is_main_guard
-from tools.lint._own_scope import enclosing_parts
 
 _REPO_ROOT = repo_root()
 _PYTEST_INI = _REPO_ROOT / "pytest.ini"

@@ -50,7 +50,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.lint._own_scope import scope_nodes
+from autobot_shared.ast_own_scope import scope_nodes
 
 _SOURCE = Path(__file__).with_name("vnc_manager.py")
 

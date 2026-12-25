@@ -9,9 +9,9 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+from autobot_shared.ast_own_scope import SCOPE_NODES, scope_nodes
 from autobot_shared.ssot_config import config
 from npu_semantic_search import NPUSemanticSearch
-from tools.lint._own_scope import SCOPE_NODES, scope_nodes
 
 HELD = {"collection": config.research_quarantine_collection}
 CASES = {"good": {}, "held": HELD}

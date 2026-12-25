@@ -62,8 +62,8 @@ from repo_tests._comment_regex_detect import strips_comments_by_regex
 from repo_tests._comment_regex_pending import PENDING_REGEX_STRIPPERS
 from repo_tests._paths import repo_root
 
+from autobot_shared.ast_own_scope import scope_nodes
 from tools.lint import _parse_cache as parse_cache
-from tools.lint._own_scope import scope_nodes
 from tools.lint._scan_helpers import tracked_paths
 
 _ROOT = repo_root()

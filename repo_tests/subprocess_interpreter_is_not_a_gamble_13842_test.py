@@ -44,8 +44,8 @@ from pathlib import Path
 import pytest
 from repo_tests._paths import repo_root
 
+from autobot_shared.ast_own_scope import scope_nodes
 from tools.lint import _parse_cache as parse_cache
-from tools.lint._own_scope import scope_nodes
 from tools.lint._scan_helpers import tracked_paths
 
 #: Call targets that execute a program. `shell=True` forms are out of scope:
