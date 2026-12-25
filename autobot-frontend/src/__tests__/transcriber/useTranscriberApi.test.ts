@@ -128,8 +128,21 @@ describe('useTranscriberApi', () => {
     it('updateSegment calls PATCH /api/transcriber/segments/:id', async () => {
       mockPatch.mockResolvedValue({ id: 1, text: 'Updated text' })
       const api = useTranscriberApi()
-      await api.updateSegment(1, 'Updated text')
-      expect(mockPatch).toHaveBeenCalledWith('/api/transcriber/segments/1', { text: 'Updated text' })
+      await api.updateSegment(1, 'Updated text', 'Old text')
+      expect(mockPatch).toHaveBeenCalledWith('/api/transcriber/segments/1', {
+        text: 'Updated text',
+        expected_text: 'Old text',
+      })
+    })
+
+    it('splitSegment names the text the position was counted in', async () => {
+      mockPost.mockResolvedValue([])
+      const api = useTranscriberApi()
+      await api.splitSegment(1, 4, 'Old text')
+      expect(mockPost).toHaveBeenCalledWith('/api/transcriber/segments/1/split', {
+        position: 4,
+        expected_text: 'Old text',
+      })
     })
 
     it('updateSpeaker calls PATCH /api/transcriber/speakers/:id', async () => {

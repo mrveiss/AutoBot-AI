@@ -33,7 +33,7 @@ def _make_db(recording: dict | None) -> AsyncMock:
 
 # Owned by the calling user: since 130df54d9 (#9968) can_access_transcriber_row enforces strict
 # ownership — legacy DEFAULT_USER ("default") rows are NOT visible to real users.
-DEFAULT_RECORDING = {"id": 456, "user_id": "test-user", "status": "complete"}
+DEFAULT_RECORDING = {"id": 456, "user_id": "test-user", "status": "complete", "has_transcript": True}
 
 
 @pytest.mark.asyncio
@@ -212,7 +212,7 @@ async def test_kb_push_other_users_recording_404():
     from api.transcripts import push_transcript_to_kb
 
     request = TranscriptKBPushRequest(segment_text="Test segment.")
-    foreign = {"id": 456, "user_id": "someone-else", "status": "complete"}
+    foreign = {"id": 456, "user_id": "someone-else", "status": "complete", "has_transcript": True}
 
     with pytest.raises(HTTPException) as exc_info:
         await push_transcript_to_kb(
@@ -260,17 +260,36 @@ async def test_load_transcript_content_uses_segments():
 
 
 @pytest.mark.asyncio
-async def test_load_transcript_content_incomplete_400():
-    """Test analysis of an untranscribed recording is rejected."""
+async def test_a_failed_rerun_leaves_the_shown_transcript_open_to_analysis():
     from api.transcripts import _load_transcript_content
 
-    pending = {"id": 456, "user_id": "test-user", "status": "processing"}
+    failed = {**DEFAULT_RECORDING, "status": "error", "has_transcript": True}
+    state = SimpleNamespace(transcriber_db=_make_db(failed))
+    segments = [{"text": "Hello world", "speaker_name": "John", "start": 0.0, "notes": []}]
+
+    with patch("api.transcripts.build_segment_list", AsyncMock(return_value=segments)):
+        content = await _load_transcript_content(state, "456", "test-user")
+
+    assert "Hello world" in content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [("processing", "Recording not yet transcribed"), ("complete", "No speech was found in this recording")],
+)
+async def test_load_transcript_content_without_a_transcript_400(status, reason):
+    """A recording without a transcript is rejected, and the answer says why there is none."""
+    from api.transcripts import _load_transcript_content
+
+    pending = {"id": 456, "user_id": "test-user", "status": status, "has_transcript": False}
     state = SimpleNamespace(transcriber_db=_make_db(pending))
 
     with pytest.raises(HTTPException) as exc_info:
         await _load_transcript_content(state, "456", "test-user")
 
     assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == reason
 
 
 def test_validate_analysis_request_custom_requires_prompt():
