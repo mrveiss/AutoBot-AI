@@ -224,7 +224,7 @@ def _build_llm_update_response() -> dict:
                 .get("selected_model")
                 or current_llm_config.get("ollama", {}).get("model", "unknown")
             ),
-            "streaming": config.get("backend.streaming", False),
+            "streaming": config.get_nested("backend.streaming", False),
         },
     }
 

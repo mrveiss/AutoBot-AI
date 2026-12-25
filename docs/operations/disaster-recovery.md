@@ -377,7 +377,7 @@ backend role's `backend_data_dir` / `backend_user`.
 **Only `encrypted_value` is ciphertext.** Secret values stay Fernet-encrypted exactly as stored, but secret
 names, descriptions, scopes, metadata and the audit table travel as plaintext in the artifact, so treat the
 backup file as sensitive; the key
-(`AUTOBOT_SECRETS_KEY`, `security.secrets_key` or `<data_dir>/secrets.key`) is never copied. A restore
+(`AUTOBOT_SECRETS_KEY` or `<data_dir>/secrets.key`) is never copied. A restore
 therefore works only on a host that holds the **same key**. Without it the snapshot is unreadable.
 Key escrow is a separate decision, tracked in #16406.
 
