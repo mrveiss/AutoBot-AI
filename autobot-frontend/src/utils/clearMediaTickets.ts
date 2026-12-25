@@ -3,19 +3,18 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 /** Drop the transcriber's playback cookies on sign-out (#23668); they are HttpOnly, so the server does it. */
-import { getBackendUrl } from '@/config/ssot-config'
+import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
-import { fetchWithAuth } from '@/utils/fetchWithAuth'
 
 const logger = createLogger('clearMediaTickets')
 
 export function clearMediaTickets(): void {
   Promise.resolve()
     .then(() =>
-      fetchWithAuth(`${getBackendUrl()}/api/transcriber/media-tickets`, {
-        method: 'DELETE',
-        credentials: 'include',
+      apiClient.call('delete', '/api/transcriber/media-tickets', {
+        credentials: 'include', // the cookies were set by a request that included them
         keepalive: true, // a sign-out redirects at once, which would cancel the request
+        keepSessionOn401: true, // this runs during sign-out: a 401 must not start another one
       }),
     )
     .catch((error: unknown) => logger.warn('Could not drop the playback cookies', error))
