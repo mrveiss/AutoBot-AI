@@ -89,7 +89,7 @@
       copy:
         content: |
           # Redis Stack Configuration
-          port 6379
+          port {{ redis_port }}
           bind 0.0.0.0
           {# #16627: with AUTOBOT_REDIS_USERNAME set -- the SLM's own environment since
              P1b -- the env password is a CLIENT credential for a nopass server, and
@@ -211,12 +211,12 @@
         port: "{{ item }}"
         proto: tcp
       loop:
-        - '6379'  # Redis
+        - "{{ redis_port }}"
         - '8002'  # RedisInsight
 
     - name: Test Redis connectivity
       # #16678: the username always travels with the password -- a nopass server refuses AUTH <pw> alone
-      shell: redis-cli --user {{ (autobot_redis_username | default(lookup('env', 'AUTOBOT_REDIS_USERNAME')) or 'default') | quote }} ping
+      shell: redis-cli -p {{ redis_port }} --user {{ (autobot_redis_username | default(lookup('env', 'AUTOBOT_REDIS_USERNAME')) or 'default') | quote }} ping
       # #19846: REDISCLI_AUTH, not -a: the password stays out of the task log and of ps
       vars:
         _redis_password: "{{ autobot_redis_password | default(lookup('env', 'AUTOBOT_REDIS_PASSWORD')) }}"

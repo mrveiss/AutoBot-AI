@@ -66,8 +66,15 @@ _RECAP_LINE_RE = re.compile(
 
 
 def ansible_config_env(ansible_dir) -> dict:
-    """``ANSIBLE_CONFIG`` naming the repo's ansible.cfg, so its inventory settings always apply (#19475)."""
-    return {"ANSIBLE_CONFIG": str(Path(ansible_dir) / "ansible.cfg")}
+    """``ANSIBLE_CONFIG`` naming the repo's ansible.cfg, so its inventory settings always apply (#19475).
+
+    ``AUTOBOT_REDIS_PORT`` goes with it: ``inventory/group_vars/all.yml`` reads the Redis port from the
+    environment and outranks the generated inventory, and the SSOT may have it from ``.env`` only (#23838).
+    """
+    return {
+        "ANSIBLE_CONFIG": str(Path(ansible_dir) / "ansible.cfg"),
+        "AUTOBOT_REDIS_PORT": str(config.port.redis),
+    }
 
 
 def ansible_subprocess_env(ansible_dir, **extra: str) -> dict:
@@ -158,11 +165,11 @@ _HOST_KEY_ARGS = "ansible_ssh_common_args='-o StrictHostKeyChecking=accept-new'"
 
 
 def bare_inventory_args(host: str) -> list[str]:
-    """``-i "<host>,"`` plus the SSOT backend ports as extra vars (#21400).
+    """``-i "<host>,"`` plus the SSOT backend and Redis ports as extra vars (#21400, #23838).
 
-    A bare host-list inventory has no group_vars beside it, so a role that reads ``backend_port`` or
-    ``backend_nginx_port`` would see them undefined. Every command that targets one host this way builds
-    its inventory arguments here, so those plays get the same ports the generated inventory carries.
+    A bare host-list inventory has no group_vars beside it, so a role that reads ``backend_port``,
+    ``backend_nginx_port`` or ``redis_port`` would see them undefined. Every command that targets one host
+    this way builds its inventory arguments here, so those plays get the ports the generated inventory carries.
     """
     return ["-i", f"{host},", "-e", json.dumps(port_vars(config))]
 

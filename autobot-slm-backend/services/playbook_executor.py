@@ -102,10 +102,9 @@ SELF_UPDATE_STAGE_TTL_SECONDS = env_float("SLM_SELF_UPDATE_STAGE_TTL_SECONDS", 8
 # ansible receives its stored secrets via `-e @file` (#11735 pattern), not env.
 SYSTEMD_RUN_ENV_ALLOWLIST_EXACT = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "SSH_AUTH_SOCK")
 
-# Invariant: no ANSIBLE_* var may carry a secret (e.g. ANSIBLE_VAULT_PASSWORD)
-# through this allowlist — secrets ride via `-e @file` (#11735), never env.
-# Enumerated exactly, never a prefix match, so an inherited ANSIBLE_VAULT_PASSWORD never slips through: the
-# keys _build_ansible_env sets, ANSIBLE_INVENTORY, and the media install limit the playbooks look up (#23661).
+# Invariant: no ANSIBLE_* var may carry a secret through this allowlist: those ride via `-e @file` (#11735).
+# Enumerated exactly, never by prefix, so no inherited ANSIBLE_VAULT_PASSWORD slips through: the keys
+# _build_ansible_env sets, ANSIBLE_INVENTORY, and the media install limit the playbooks look up (#23661).
 ANSIBLE_ENV_ALLOWLIST_EXACT = (
     "ANSIBLE_FORCE_COLOR",
     "ANSIBLE_NOCOLOR",
@@ -114,6 +113,7 @@ ANSIBLE_ENV_ALLOWLIST_EXACT = (
     "ANSIBLE_LOCAL_TEMP",
     "ANSIBLE_CONFIG",
     "ANSIBLE_INVENTORY",
+    "AUTOBOT_REDIS_PORT",
     "AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S",
 )
 

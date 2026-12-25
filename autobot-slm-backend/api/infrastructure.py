@@ -23,7 +23,7 @@ from api.infrastructure_command import build_playbook_command
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.ssot_config import config
-from services.ansible_utils import _extract_failure_summary, ansible_run_failure
+from services.ansible_utils import _extract_failure_summary, ansible_config_env, ansible_run_failure
 from services.auth import get_current_user
 from services.pending_role_provisioning import provision_before_raw_update
 from services.playbook_output_stream import PIPE_LINE_LIMIT, iter_pipe_lines
@@ -580,7 +580,7 @@ def _get_ansible_environment():
     env = os.environ.copy()
     env.update(
         {
-            "ANSIBLE_CONFIG": str(_ansible_dir() / "ansible.cfg"),
+            **ansible_config_env(_ansible_dir()),
             "ANSIBLE_HOME": f"{FLEET_INSTALL_ROOT}/.ansible",
             "ANSIBLE_LOCAL_TEMP": f"{FLEET_INSTALL_ROOT}/.ansible/tmp",
         }

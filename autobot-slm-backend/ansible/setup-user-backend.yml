@@ -52,7 +52,6 @@
 
     # Integration endpoints
     redis_host: "{{ infrastructure.hosts.database }}"
-    redis_port: 6379
     ai_stack_host: "{{ infrastructure.hosts.aiml }}"
     npu_worker_host: "{{ infrastructure.hosts.npu }}"
     npu_worker_port: 8081

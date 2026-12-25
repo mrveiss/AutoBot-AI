@@ -196,7 +196,7 @@ validate_deployment() {
     fi
 
     # Database check
-    if redis_pong=$(redis-cli -h ${AUTOBOT_REDIS_HOST} ping) && grep -q PONG <<<"${redis_pong}"; then
+    if redis_pong=$(redis-cli -h ${AUTOBOT_REDIS_HOST} -p ${AUTOBOT_REDIS_PORT} ping) && grep -q PONG <<<"${redis_pong}"; then
         success "Database service is healthy"
     else
         warn "Database service health check failed"
@@ -231,7 +231,7 @@ show_summary() {
     log "INFO" "Service Endpoints:"
     log "INFO" "  Frontend:    http://${AUTOBOT_FRONTEND_HOST}"
     log "INFO" "  Backend API: http://${AUTOBOT_BACKEND_HOST}:8001"
-    log "INFO" "  Redis:       redis://${AUTOBOT_REDIS_HOST}:6379"
+    log "INFO" "  Redis:       redis://${AUTOBOT_REDIS_HOST}:${AUTOBOT_REDIS_PORT}"
     log "INFO" "  RedisInsight: http://${AUTOBOT_REDIS_HOST}:8002"
     log "INFO" "  AI Stack:    http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}"
     log "INFO" "  NPU Worker:  http://${AUTOBOT_NPU_WORKER_HOST}:8081"

@@ -12,7 +12,7 @@
 
   vars:
     # TLS settings from environment
-    # redis_host and redis_port come from inventory (production.yml all.vars)
+    # redis_host comes from inventory (production.yml all.vars), redis_port from inventory/group_vars/all.yml
     # Override via: ansible-playbook health-check.yml -e "redis_host=x.x.x.x"
     redis_tls_enabled: "{{ lookup('env', 'AUTOBOT_REDIS_TLS_ENABLED') | default('false', true) | lower == 'true' }}"
     redis_tls_port: "{{ lookup('env', 'AUTOBOT_REDIS_TLS_PORT') | default(6380, true) }}"

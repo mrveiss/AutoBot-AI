@@ -13,7 +13,7 @@ security:
   firewall_rules:
     # Redis Stack (infrastructure only)
     - rule: allow
-      port: 6379
+      port: "{{ redis_port }}"
       proto: tcp
       src: "{{ network_subnet }}"
       comment: "Redis Stack"
@@ -71,7 +71,7 @@ redis:
 
   # Basic configuration
   bind: "0.0.0.0"  # Allow connections from all VMs
-  port: 6379
+  port: "{{ redis_port }}"
   protected_mode: false  # Disabled for internal network
 
   # Memory and persistence
@@ -359,7 +359,7 @@ systemd_services:
 ufw_rules:
   # Redis database port
   - rule: allow
-    port: 6379
+    port: "{{ redis_port }}"
     protocol: tcp
     src: "{{ network_subnet }}"
     comment: "Redis Stack database"

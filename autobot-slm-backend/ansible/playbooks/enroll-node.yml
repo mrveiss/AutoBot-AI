@@ -63,7 +63,7 @@
       redis:
         services: ['redis-stack-server']
         packages: ['redis-stack-server']
-        ports: [6379, 6380]
+        ports: ["{{ redis_port }}", 6380]
       ai-stack:
         services: ['llm-server']
         packages: ['python3', 'python3-pip', 'python3-venv']

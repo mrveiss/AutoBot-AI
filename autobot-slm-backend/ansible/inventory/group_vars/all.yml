@@ -63,6 +63,16 @@ slm_client_max_body_size: 10m
 # ChromaDB (#19413).
 
 # ==========================================
+# REDIS PORT (#23838)
+# ==========================================
+# The ONE ansible statement of the Redis server's port: the server binds it, and every client, probe, backup and
+# firewall list reads it. AUTOBOT_REDIS_PORT in the environment that runs ansible changes it (the variable
+# ssot_config.port.redis and ssot-config.sh read), or -e redis_port=N. A single-host run without this file gets it
+# from services/ansible_extra_vars.port_vars. An inventory file's own `all: vars:` ranks below this file, so a
+# redis_port written there would be ignored. The port inside the Redis container is the image's, not this one.
+redis_port: "{{ lookup('env', 'AUTOBOT_REDIS_PORT') | default(6379, true) }}"
+
+# ==========================================
 # AUTOBOT APPLICATION CONFIGURATION
 # ==========================================
 

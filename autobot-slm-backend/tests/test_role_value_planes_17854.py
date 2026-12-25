@@ -61,7 +61,7 @@ def test_what_the_inventory_sets_for_the_browser_node_is_not_discarded() -> None
 def test_redis_clients_follow_the_port_an_inventory_gives_the_server() -> None:
     """No role or playbook gives a client's own ``*_redis_port`` a number, and the health check asks the same port.
 
-    Playbooks that set a plain ``redis_port`` or write the number into a command are not seen (#23838).
+    Any other place that states the number is found by ``test_redis_port_one_home_23838.py``.
     """
     own = re.compile(r"^\s*\w+_redis_port: [\"']?\d+", re.MULTILINE)
     files = [*_ROLES.glob("*/defaults/main.yml"), *(_ANSIBLE / "playbooks").rglob("*.yml")]
@@ -69,4 +69,4 @@ def test_redis_clients_follow_the_port_an_inventory_gives_the_server() -> None:
     assert [str(p.relative_to(_ANSIBLE)) for p in files if own.search(p.read_text(encoding="utf-8"))] == []
     assert own.search("    backend_redis_port: 6379\n") and own.search('tts_redis_port: "6379"\n')
     checks = (_ANSIBLE / "playbooks/health-check.yml").read_text(encoding="utf-8")
-    assert set(re.findall(r"redis-cli -h \S+ -p (\{\{.*?\}\}|\S+)", checks)) == {"{{ redis_port | default(6379) }}"}
+    assert set(re.findall(r"redis-cli -h \S+ -p (\{\{.*?\}\}|\S+)", checks)) == {"{{ redis_port }}"}
