@@ -256,7 +256,8 @@ _START_FOLDER_CONFIG = re.compile(r"(\./)?config/[\w./-]+\.(ya?ml|json)")
 _KNOWN_START_FOLDER_LITERALS = {
     # A response label, not a read.
     ("autobot-backend/api/knowledge_rag.py", "config/complete.yaml"),
-    # Resolved against ``project_root()`` by its one reader, ``services/permission_matcher.py``.
+    # Resolved against ``project_root()`` by its one reader, ``services/permission_matcher.py``, so the
+    # start folder does not matter. No install finds rules there yet: #17852 settles which file is the policy.
     ("autobot_shared/ssot_config.py", "config/permission_rules.yaml"),
 }
 
@@ -279,7 +280,11 @@ def _start_folder_literals(tree_ast: ast.AST) -> set[str]:
 
 
 class TestNoConfigPathDependsOnTheStartFolder:
-    """#22639: a bare ``"config/x.yaml"`` is a different file in every folder the process starts in."""
+    """#22639: a bare ``"config/x.yaml"`` is a different file in every folder the process starts in.
+
+    Not seen: a path built from parts (``Path("config") / "x.yaml"``, ``os.path.join``, an f-string), one
+    starting with ``../``, and the SLM backend. A second use of a known literal in the same file passes.
+    """
 
     def test_the_matcher_tells_a_bare_literal_from_an_anchored_one(self) -> None:
         source = 'a = "config/a.yaml"\nb = base / "config/b.yaml"\nc = Path("./config/c.json")\n'
