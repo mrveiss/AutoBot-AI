@@ -907,7 +907,7 @@ async def _tail_app_log_file(node: Node, filename: str) -> List[str]:
     """Tail the last _APP_LOG_TAIL_LINE_CAP lines of *filename* on *node*.
 
     Reuses the guarded local/SSH execution helpers from api.nodes_execution
-    (#3406) — no shell, tokens passed as an argv list. A missing file (or any
+    (#3406): each token reaches tail as written (#23785). A missing file (or any
     other non-zero exit from tail) yields an empty list rather than a 500.
     """
     abs_path = f"{_APP_LOG_DIR.rstrip('/')}/{filename}"

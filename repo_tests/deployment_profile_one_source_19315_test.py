@@ -63,12 +63,7 @@ PROFILE_CARRIERS: dict[str, tuple[str, ...]] = {
     "autobot-infrastructure/shared/config/deployment/distributed.yml": ("distributed",),
     "autobot-infrastructure/shared/config/deployment/kubernetes.yml": ("kubernetes",),
     "autobot-infrastructure/shared/config/deployment/local.yml": ("local",),
-    "autobot-infrastructure/shared/scripts/deployment/deploy_hybrid.sh": ("hybrid",),
     "autobot-infrastructure/shared/scripts/distributed/start-coordinator.sh": ("distributed",),
-    "autobot-slm-backend/ansible/deploy-autobot-native.sh": ("native",),
-    "autobot-slm-backend/ansible/deploy-hybrid.sh": ("hybrid",),
-    "autobot-slm-backend/ansible/deploy-native.sh": ("native",),
-    "autobot-slm-backend/ansible/inventory/group_vars/backend.yml": ("ansible-backend",),
     "autobot-slm-backend/ansible/roles/distributed_setup/tasks/config.yml": ("distributed",),
     "autobot-slm-backend/ansible/roles/distributed_setup/templates/distributed.env.j2": ("distributed",),
 }
@@ -202,6 +197,25 @@ def test_every_carried_profile_exists() -> None:
 
 
 # --- the home --------------------------------------------------------------------------------
+
+
+def invalid_modes(profiles: dict[str, dict[str, str]]) -> list[str]:
+    """``profile=value`` for every mode that is neither a ``DeploymentMode`` member nor empty (auto-detect)."""
+    from autobot_shared.service_registry_core import DeploymentMode
+
+    valid = {"", *(mode.value for mode in DeploymentMode)}
+    modes = {name: values.get(profile.DEPLOYMENT_MODE_VAR, "") for name, values in profiles.items()}
+    return sorted(f"{name}={mode}" for name, mode in modes.items() if mode not in valid)
+
+
+def test_every_profile_mode_is_one_the_resolver_accepts() -> None:
+    """An unknown mode is warned about and ignored, so a file carrying one selects nothing (#19316)."""
+    assert invalid_modes(profile.PROFILES) == []
+
+
+@pytest.mark.parametrize("mode", ["hybrid", "native", "production", "standalone"])
+def test_a_mode_the_resolver_ignores_is_flagged(mode: str) -> None:
+    assert invalid_modes({"readded": {profile.DEPLOYMENT_MODE_VAR: mode}}) == [f"readded={mode}"]
 
 
 def test_a_missing_value_never_means_development_or_debug() -> None:

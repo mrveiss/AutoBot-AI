@@ -6,18 +6,26 @@
 OpenAI Realtime provider (Issue #9025) — first concrete RealtimeVoiceProvider.
 
 Wraps the existing SDP-proxy upstream call (originally inline in
-``api.realtime_session``, GH#7342) behind the provider abstraction. Behaviour is
-byte-identical to the previous inline implementation: it forwards the browser's
-SDP offer as multipart to OpenAI's Realtime API with the server-side
-OPENAI_API_KEY injected and returns the SDP answer. The key never reaches the
-browser.
+``api.realtime_session``, GH#7342) behind the provider abstraction. It sends the
+browser's SDP offer and a server-built session configuration as multipart to
+OpenAI's Realtime API with the server-side OPENAI_API_KEY injected and returns
+the SDP answer (#23697). The key never reaches the browser.
+
+Format: the provider's "Realtime API with WebRTC" guide, unified interface.
 """
 
 from __future__ import annotations
 
+import json
+import logging
+from urllib.parse import urlsplit
+
 import aiohttp
 
+from autobot_shared.http_egress_guard import EGRESS_POLICY
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
+from autobot_shared.security.redaction import safe_log_text
 from autobot_shared.ssot_config import get_config
 from voice_processing.realtime.base import (
     RealtimeCapabilities,
@@ -29,13 +37,22 @@ from voice_processing.realtime.base import (
 
 logger = get_logger(__name__)
 
-_OPENAI_REALTIME_URL = "https://api.openai.com/v1/realtime/sessions"
-_OPENAI_BETA_HEADER = "realtime=v1"
+_OPENAI_REALTIME_PATH = "/realtime/calls"  # under the configured OpenAI endpoint
 _DEFAULT_MODEL = "gpt-realtime-2"
 
 
+def _provider_error_text(body: bytes) -> str:
+    """The provider's error code and message for a log line: redacted, control characters escaped, truncated."""
+    try:
+        error = json.loads(body)["error"]
+        text = f"code={error.get('code') or error.get('type')} message={error.get('message')}"
+    except (ValueError, KeyError, TypeError, AttributeError):
+        text = body.decode("utf-8", errors="replace")
+    return safe_log_text(text)
+
+
 class OpenAIRealtimeProvider(RealtimeVoiceProvider):
-    """OpenAI Realtime WebRTC provider (default realtime voice provider)."""
+    """OpenAI Realtime WebRTC provider (used only when chosen)."""
 
     provider_id = "openai"
 
@@ -48,7 +65,7 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
         from services.provider_key_vault import VaultKeyUnavailableError
 
         try:
-            return bool(self._api_key())
+            return bool(self._api_key()) and self._endpoint_is_https()
         except VaultKeyUnavailableError as exc:  # #18094: reported unconfigured here; negotiate() raises the reason
             logger.error("OpenAI Realtime unavailable: %s", exc)
             return False
@@ -91,6 +108,27 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
         cfg = get_config()
         return cfg.misc.voice_realtime_model or _DEFAULT_MODEL
 
+    @staticmethod
+    def _endpoint_is_https() -> bool:
+        """Whether the endpoint may be sent the API key; one that may not is reported as not configured."""
+        if urlsplit(get_config().llm.openai_endpoint).scheme.lower() == "https":
+            return True
+        # Once: every provider listing asks.
+        log_once(
+            logger,
+            logging.ERROR,
+            "realtime-endpoint-not-https",
+            "AUTOBOT_OPENAI_ENDPOINT is not an https address; realtime voice is unavailable",
+        )
+        return False
+
+    @classmethod
+    def _url(cls) -> str:
+        """The upstream address. The request carries the API key, so an endpoint that is not https is refused."""
+        if not cls._endpoint_is_https():
+            raise RealtimeProviderError("Voice service not available: its endpoint must use HTTPS", status=503)
+        return get_config().llm.openai_endpoint.rstrip("/") + _OPENAI_REALTIME_PATH
+
     async def negotiate(
         self,
         *,
@@ -98,32 +136,41 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
         session_config: str,
         session_id: str,
     ) -> RealtimeNegotiation:
-        """Proxy the SDP offer to OpenAI Realtime and return the SDP answer."""
+        """Proxy the SDP offer to OpenAI Realtime and return the SDP answer.
+
+        ``session_config`` (the browser's) is not forwarded: the model, and anything else that decides cost or
+        permissions, comes from server config only (#23697).
+        """
         api_key = self._api_key()
         if not api_key:
             logger.error("OPENAI_API_KEY not configured — cannot proxy SDP offer")
             raise RealtimeProviderError("Voice service not available: API key not configured", status=503)
 
+        url = self._url()  # before the key is put on anything
         form = aiohttp.FormData()
-        form.add_field("model", self._model())
-        form.add_field("sdp", offer, content_type="text/plain")
-        form.add_field("session", session_config, content_type="application/json")
-        headers = {
-            "Authorization": f"Bearer {api_key}",
-            "OpenAI-Beta": _OPENAI_BETA_HEADER,
-        }
+        form.add_field("sdp", offer, content_type="application/sdp")
+        session = json.dumps({"type": "realtime", "model": self._model()})
+        form.add_field("session", session, content_type="application/json")
+        headers = {"Authorization": f"Bearer {api_key}"}
 
-        body = await self._post(form, headers)
+        body = await self._post(url, form, headers)
         return RealtimeNegotiation(answer=body, media_type="application/sdp")
 
-    async def _post(self, form: aiohttp.FormData, headers: dict[str, str]) -> bytes:
+    async def _post(self, url: str, form: aiohttp.FormData, headers: dict[str, str]) -> bytes:
         """POST the offer upstream and map upstream failures to provider errors."""
         timeout = aiohttp.ClientTimeout(connect=30, total=60)
         try:
             from autobot_shared.http_client import get_http_client
 
+            # The endpoint is configurable and the request carries the API key: egress policy, and no redirects.
             async with get_http_client().tracked_request(
-                "POST", _OPENAI_REALTIME_URL, data=form, headers=headers, timeout=timeout
+                "POST",
+                url,
+                data=form,
+                headers=headers,
+                timeout=timeout,
+                guard_egress=EGRESS_POLICY,
+                allow_redirects=False,
             ) as upstream:
                 body = await upstream.read()
                 self._raise_for_status(upstream.status, body)
@@ -137,12 +184,11 @@ class OpenAIRealtimeProvider(RealtimeVoiceProvider):
     @staticmethod
     def _raise_for_status(status: int, body: bytes) -> None:
         """Map upstream HTTP status to a RealtimeProviderError (502 on failure)."""
+        if status in (200, 201):
+            return
+        logger.warning("OpenAI Realtime API returned %s: %s", status, _provider_error_text(body))
         if status == 401:
-            logger.warning("OpenAI Realtime API returned 401 Unauthorized")
             raise RealtimeProviderError("Upstream authentication failed", status=502)
         if status >= 500:
-            logger.error("OpenAI Realtime API returned %s: %s", status, body[:256])
             raise RealtimeProviderError(f"Upstream error: {status}", status=502)
-        if status not in (200, 201):
-            logger.warning("OpenAI Realtime API returned unexpected status %s", status)
-            raise RealtimeProviderError(f"Unexpected upstream status: {status}", status=502)
+        raise RealtimeProviderError(f"Unexpected upstream status: {status}", status=502)

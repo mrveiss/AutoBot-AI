@@ -67,8 +67,11 @@ get_service_status() {
         return 1
     fi
 
-    local status_output=$(ssh -i "$SSH_KEY" "$SSH_USER@$vm_ip" \
-        "sudo systemctl is-active $service_name 2>/dev/null" || echo "unknown")
+    # systemctl exits non-zero for a stopped service but still prints its state: only no output means unknown.
+    local status_output
+    status_output=$(ssh -i "$SSH_KEY" "$SSH_USER@$vm_ip" \
+        "sudo systemctl is-active $service_name 2>/dev/null") || true
+    status_output="${status_output:-unknown}"
 
     case "$status_output" in
         "active")
@@ -102,10 +105,11 @@ get_detailed_service_info() {
 
     echo "    Service: $service_name"
 
-    local status_info=$(ssh -i "$SSH_KEY" "$SSH_USER@$vm_ip" \
-        "sudo systemctl status $service_name --no-pager -l -n 3" 2>/dev/null || echo "Status unavailable")
+    local status_info
+    status_info=$(ssh -i "$SSH_KEY" "$SSH_USER@$vm_ip" \
+        "sudo systemctl status $service_name --no-pager -l -n 3" 2>/dev/null) || true
 
-    if [[ "$status_info" == "Status unavailable" ]]; then
+    if [ -z "$status_info" ]; then
         echo "    Status: Information not available"
         return 1
     fi
@@ -133,7 +137,7 @@ test_health_endpoint() {
 
     if [ "$vm_name" = "redis" ]; then
         # Special case for Redis
-        if timeout 3 bash -c "echo 'PING' | nc -w 2 ${AUTOBOT_REDIS_HOST:-localhost} ${AUTOBOT_REDIS_PORT:-6379}" | grep -q "PONG" 2>/dev/null; then
+        if timeout 3 bash -c "echo 'PING' | nc -w 2 ${AUTOBOT_REDIS_HOST} ${AUTOBOT_REDIS_PORT:-6379}" | grep -q "PONG" 2>/dev/null; then
             echo -e "${GREEN}Healthy${NC}"
             return 0
         else
@@ -154,16 +158,16 @@ test_health_endpoint() {
 }
 
 check_wsl_backend() {
-    echo -e "${CYAN}WSL Backend (${AUTOBOT_BACKEND_HOST:-localhost}:${AUTOBOT_BACKEND_PORT:-8001}):${NC}"
+    echo -e "${CYAN}WSL Backend (${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT:-8001}):${NC}"
 
-    local backend_pids=$(pgrep -f "main.py\|uvicorn.*api.main:app" 2>/dev/null || true)
+    local backend_pids=$(pgrep -f "python.*autobot-backend/main.py" 2>/dev/null || true)
 
     if [ -n "$backend_pids" ]; then
         echo -e "  Process Status: ${GREEN}Running (PIDs: $backend_pids)${NC}"
 
         if [ "$HEALTH_CHECK" = true ]; then
             echo -n "  Health Status: "
-            if timeout 3 curl -s http://127.0.0.1:8001/api/health >/dev/null 2>&1; then
+            if timeout 3 curl -s "http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT}/api/health" >/dev/null 2>&1; then
                 echo -e "${GREEN}Healthy${NC}"
             else
                 echo -e "${RED}Unhealthy${NC}"
@@ -221,8 +225,9 @@ for vm_name in frontend npu-worker redis ai-stack browser; do
     echo -e "${BLUE}$vm_name ($vm_ip):${NC}"
 
     echo -n "  Service Status: "
-    get_service_status "$vm_name" "$vm_ip" "$service_name"
-    service_status=$?
+    # A stopped or unhealthy service must not end the report (set -e).
+    service_status=0
+    get_service_status "$vm_name" "$vm_ip" "$service_name" || service_status=$?
 
     if [ $service_status -eq 0 ]; then
         running_services=$((running_services + 1))
@@ -230,8 +235,8 @@ for vm_name in frontend npu-worker redis ai-stack browser; do
 
     if [ "$HEALTH_CHECK" = true ]; then
         echo -n "  Health Status: "
-        test_health_endpoint "$vm_name" "$health_url"
-        health_status=$?
+        health_status=0
+        test_health_endpoint "$vm_name" "$health_url" || health_status=$?
 
         if [ $health_status -eq 0 ]; then
             healthy_services=$((healthy_services + 1))
@@ -239,7 +244,7 @@ for vm_name in frontend npu-worker redis ai-stack browser; do
     fi
 
     if [ "$DETAILED" = true ]; then
-        get_detailed_service_info "$vm_name" "$vm_ip" "$service_name"
+        get_detailed_service_info "$vm_name" "$vm_ip" "$service_name" || true
     fi
 
     echo ""
