@@ -51,8 +51,8 @@ if grep -qi microsoft /proc/version 2>/dev/null; then
     echo "🪟 Detected WSL2 environment..."
     run_command "echo 'WSL2 detected - Windows host DNS cache may need clearing'" "WSL2 DNS notice"
 
-    # Clear WSL2 resolv.conf cache
-    run_command "sudo rm -f /etc/resolv.conf.bak && sudo cp /etc/resolv.conf /etc/resolv.conf.bak || true" "Backing up WSL2 DNS config" "true"
+    # Keep an existing backup: it is the one an operator would restore
+    run_command "[ -e /etc/resolv.conf.bak ] || sudo cp /etc/resolv.conf /etc/resolv.conf.bak" "Backing up WSL2 DNS config" "true"
 fi
 
 # Browser cache clearing (user-level)

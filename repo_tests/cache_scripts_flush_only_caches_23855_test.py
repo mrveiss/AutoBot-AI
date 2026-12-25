@@ -88,7 +88,7 @@ def test_a_local_outside_a_function_is_seen() -> None:
 
 
 @pytest.mark.parametrize("name", _CACHE_SCRIPTS)
-def test_no_cache_script_removes_containers_or_volumes(name: str) -> None:
+def test_no_cache_script_prunes_containers_or_volumes(name: str) -> None:
     """Both can hold data. ``docker system prune`` removes stopped containers too."""
     text = (_SCRIPTS / "cache" / name).read_text(encoding="utf-8")
     assert set(re.findall(r"docker (\w+) prune", text)) <= {"image", "builder"}

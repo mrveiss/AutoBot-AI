@@ -110,7 +110,7 @@ fi
 
 # Clear temporary files
 echo "🗂️  Clearing temporary files..."
-# Older than a day only: running jobs keep their secrets, inventories and output under these names.
+# Only entries not modified for a day: running jobs keep their secrets, inventories and output under these names.
 run_command "find /tmp -maxdepth 1 \\( -name 'autobot_*' -o -name 'fastapi_*' \\) -mtime +0 -exec rm -rf {} +" "Removing old temp files"
 
 # Clear uvicorn cache
