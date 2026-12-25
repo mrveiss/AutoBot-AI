@@ -1,13 +1,12 @@
 # Optional media extra — enables the audio and video multimodal pipelines (#15035).
 #
-# NOT installed in the default backend image. These are large wheels with system
-# library dependencies (ffmpeg/libsndfile for audio decoding, the OpenCV runtime
-# for frame extraction) and the pipelines they power are opt-in, so they are
-# declared here rather than in requirements.txt — which requirements-ci/ would
-# then have to mirror for a suite that does not exercise them.
+# Installed beside requirements.txt on every deployed backend (#23661), each time as a separate step that
+# warns and never fails the install: the Ansible role, the fleet update playbook, the component sync, the
+# role post-sync command and the bare-metal installer. The Docker image installs it with the rest. Kept in
+# its own file because requirements-ci/ does not mirror these large wheels for a suite that does not
+# exercise them. Needs ffmpeg and libsndfile. OpenCV (cv2) is opencv-python-headless in requirements.txt.
 #
-# To enable:
-#   pip install -r requirements-media.txt
+# For a development checkout: pip install -r requirements-media.txt
 #
 # Replaces the commented-out block that sat under "Optional (install separately
 # for full media support)" in requirements.txt. A comment is not a declaration:
@@ -29,13 +28,7 @@ librosa>=1.1.0
 # (no constraints file pins it; one version, declared once -- here).
 scipy
 
-# Same guarded block in voice.py (Whisper + Wav2Vec2), and the vision processor
-# multimodal_processor/processors/vision.py raises on its own flag too. Paired with
-# requirements-ci/ai-ml.txt. transformers is also declared in
-# autobot-tts-worker/requirements.txt and the ai-stack and npu docker manifests,
-# each moved by its own directory's bumps until one declaration in
-# constraints/shared.txt replaces them (#18060).
-transformers>=5.27.1
-
-# Frame extraction for the video pipeline. Import name is cv2.
-opencv-python
+# Speaker separation: media/audio/diarization_service.py (#23661). It belongs in the venv of the Celery
+# worker, which runs the transcription, and needs ffmpeg's shared libraries. The model is gated: its use also
+# needs an account that accepted the model's licence.
+pyannote.audio==4.2.0
