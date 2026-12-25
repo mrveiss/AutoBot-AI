@@ -64,14 +64,12 @@ def guard_reentry(get: Callable[..., Any]) -> Callable[..., Any]:
 
     @functools.wraps(get)  # carries reset, set_for_test and peek
     def guarded(*args: Any, **kwargs: Any) -> Any:
-        if get.peek() is not None:  # type: ignore[attr-defined]
-            return get(*args, **kwargs)
-        if _builder_thread == threading.get_ident():
+        if _builder_thread == threading.get_ident() and get.peek() is None:  # type: ignore[attr-defined]
             if args or kwargs:
                 raise RuntimeError("get_config_manager() takes no arguments while the manager is being built")
             return _ConfigStub()
         manager = get(*args, **kwargs)
-        repair_loggers_if_due()
+        repair_loggers_if_due()  # also for a built manager: the logging lock may have been busy before
         return manager
 
     return guarded

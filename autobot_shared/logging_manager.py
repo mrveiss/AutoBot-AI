@@ -11,8 +11,9 @@ import logging
 import os
 import sys
 import threading
+from contextlib import contextmanager
 from pathlib import Path, PurePath
-from typing import TYPE_CHECKING, Dict
+from typing import TYPE_CHECKING, Dict, Iterator
 
 from autobot_shared.log_dir import DEFAULT_LOG_LEVEL, FirstWriteFileHandler, resolve_logs_dir
 from autobot_shared.log_flood import LogFloodSuppressionFilter, get_flood_filter  # noqa: F401  (re-export)
@@ -226,6 +227,9 @@ class LoggingManager:
     # -> monitoring) calls get_logger() again on the same thread. A plain Lock
     # self-deadlocks there (#10632); RLock lets the same thread re-acquire.
     _lock = threading.RLock()
+    # Both guarded by ``_lock``: how deep in ``_building()`` its holder is, and whether to reapply at the end.
+    _building_depth = 0
+    _reapply_due = False
 
     @classmethod
     def get_logger(cls, name: str, log_type: str = "backend") -> logging.Logger:
@@ -251,7 +255,7 @@ class LoggingManager:
                 cls._setup_logging_internal()
 
         # Create and configure logger under lock
-        with cls._lock:
+        with cls._building():
             # Double-check after acquiring lock
             if logger_key in cls._loggers:
                 return cls._loggers[logger_key]
@@ -309,6 +313,23 @@ class LoggingManager:
                 logger.setLevel(level)
 
     @classmethod
+    @contextmanager
+    def _building(cls) -> Iterator[None]:
+        """Hold the lock while loggers get their handlers; a reapply asked for meanwhile runs at the end (#23781).
+
+        The lock is re-entrant and the settings are read one by one, so a reapply could otherwise run
+        between two reads of one handler, which would then be built from the old and the new settings.
+        """
+        with cls._lock:
+            cls._building_depth += 1
+            try:
+                yield
+            finally:
+                cls._building_depth -= 1
+                if cls._reapply_due and not cls._building_depth:
+                    cls._reapply()
+
+    @classmethod
     def reapply_configuration(cls) -> bool:
         """Give every logger made so far the configured format, file and level (#23781).
 
@@ -318,11 +339,20 @@ class LoggingManager:
         if not cls._lock.acquire(blocking=False):
             return False
         try:
-            cls._reapply_handlers()
-            cls._reapply_levels()
+            if cls._building_depth:
+                cls._reapply_due = True  # this thread is inside _building(), which runs it at its end
+            else:
+                cls._reapply()
         finally:
             cls._lock.release()
         return True
+
+    @classmethod
+    def _reapply(cls) -> None:
+        """Rebuild handlers, then levels (called under ``_lock``)."""
+        cls._reapply_due = False
+        cls._reapply_handlers()
+        cls._reapply_levels()
 
     @classmethod
     def _reapply_handlers(cls) -> None:
@@ -331,15 +361,15 @@ class LoggingManager:
         cls._file_handlers.clear()  # a cached handler keeps the path, format and rotation it was built with
         formatter = cls._get_formatter()
         for logger, log_type in list(cls._managed.values()):
-            for handler in list(logger.handlers):
-                if handler in stale:
-                    logger.removeHandler(handler)
-                elif _is_console_handler(handler):
-                    handler.setFormatter(formatter)
-            if cls._file_logging_enabled:
-                cls._attach_file_handler(logger, log_type)
+            file_handler = cls._get_file_handler(log_type) if cls._file_logging_enabled else None
+            handlers = [h for h in logger.handlers if h not in stale]
+            for handler in filter(_is_console_handler, handlers):
+                handler.setFormatter(formatter)
+            if file_handler is not None and file_handler not in handlers:
+                handlers.append(file_handler)
+            logger.handlers = handlers  # one assignment: a record being logged meanwhile sees the old list or the new
         for old_handler in stale:
-            old_handler.close()
+            old_handler.retire()
 
     @classmethod
     def _reapply_levels(cls) -> None:
@@ -374,7 +404,7 @@ class LoggingManager:
     @classmethod
     def _setup_logging(cls) -> None:
         """Start file logging for every logger made so far and every later one; idempotent (#20894)."""
-        with cls._lock:
+        with cls._building():
             if not cls._initialized:
                 cls._setup_logging_internal()
             if cls._file_logging_enabled:

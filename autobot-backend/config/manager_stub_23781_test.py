@@ -20,6 +20,7 @@ import pytest
 from repo_tests._paths import repo_root
 
 import config
+from autobot_shared.logging_manager import LoggingManager
 from config import manager_stub
 from config.manager import ConfigManager
 
@@ -169,6 +170,17 @@ print("OK")
 
 def test_the_building_thread_can_ask_for_the_manager_again() -> None:
     _run(_REENTRY)
+
+
+def test_asking_for_a_built_manager_runs_a_repair_that_had_to_wait(monkeypatch) -> None:
+    assert config.config_manager is config.get_config_manager.peek(), "no built manager"
+    answers = iter([False, True])  # the logging lock is busy, then free
+    monkeypatch.setattr(LoggingManager, "reapply_configuration", lambda: next(answers))
+    monkeypatch.setattr(manager_stub, "defaults_used_for_logging", True)
+    config.get_config_manager()
+    assert manager_stub.defaults_used_for_logging
+    config.get_config_manager()
+    assert not manager_stub.defaults_used_for_logging
 
 
 def test_a_stand_in_is_never_taken_for_the_manager(monkeypatch) -> None:
