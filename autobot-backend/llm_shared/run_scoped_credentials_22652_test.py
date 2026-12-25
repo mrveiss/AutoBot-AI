@@ -36,11 +36,10 @@ _SENDS = {
     "openai": True,
     "openrouter": True,
     "vertexai": False,  # takes no address and no credentials from a run
-    "vllm": False,  # runs in the process
+    "vllm": False,  # refused: the engine runs in the process (#23885)
 }
-#: Not driven here: the AWS library has its own wire (its credential order is in bedrock.py, open in #23820), and
-#: vLLM loads a model in the process and sends nothing to a run's address.
-_NOT_DRIVEN = {"bedrock", "vllm"}
+#: Not driven here: the AWS library has its own wire (its credential order is in bedrock.py, open in #23820).
+_NOT_DRIVEN = {"bedrock"}
 _ENVIRONMENT = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -168,3 +167,18 @@ async def test_a_registered_custom_provider_keeps_the_system_key(monkeypatch):
     monkeypatch.setattr(custom_openai, "resolve_provider_key", lambda *_a: _SERVER)
 
     assert custom_openai.CustomOpenAIProvider(settings={"base_url": _CALLER})._resolve_api_key() == _SERVER
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_built", [True, False])
+async def test_only_a_provider_the_operator_configured_starts_the_vllm_engine(monkeypatch, run_built):
+    """#23885: the engine loads models inside the server, so a run's settings never reach it."""
+    from .providers import vllm_base
+
+    engine = MagicMock(return_value=MagicMock(initialize=AsyncMock()))
+    monkeypatch.setattr(vllm_base, "VLLMProvider", engine)
+    settings = {"model": "m"}
+    provider = _run_built(monkeypatch, "vllm", settings) if run_built else vllm_base.VLLMBaseProvider(settings=settings)
+
+    assert await provider.is_available() is not run_built
+    assert engine.called is not run_built
