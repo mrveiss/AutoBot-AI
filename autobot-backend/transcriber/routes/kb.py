@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from transcriber.database import Database
 from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_transcriber_db_from_request
-from transcriber.export.segments import build_segment_list
+from transcriber.export.segments import build_segment_list, missing_transcript_detail
 from transcriber.knowledge.kb_push import push_to_kb
 from transcriber.models import KbPushRequest, KbPushStatus
 
@@ -42,8 +42,8 @@ async def kb_push(
     rec = await db.get_recording(recording_id)
     if not rec or not caller_can_access(rec, request):
         raise HTTPException(404, "Recording not found")
-    if rec["status"] != "complete":
-        raise HTTPException(400, "Recording not yet transcribed")
+    if not rec["has_transcript"]:  # a failed later run leaves the earlier transcript shown
+        raise HTTPException(400, missing_transcript_detail(rec))
     caller = caller_id_of(request)
     segments = await build_segment_list(recording_id, db)
     result = await push_to_kb(

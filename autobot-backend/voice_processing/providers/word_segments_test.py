@@ -31,3 +31,9 @@ def test_nothing_timed_means_no_words():
 def test_a_sentence_end_and_a_pause_start_a_new_segment():
     words = words_of([_chunk(" Yes.", 0.0, 0.4), _chunk(" And", 0.5, 0.8), _chunk(" then", 9.0, 9.4)])
     assert [group_text(group) for group in group_words(words)] == ["Yes.", "And", "then"]
+
+
+def test_a_segment_never_passes_the_longest_length(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_WORD_SEGMENT_MAX_SECONDS", "2.0")
+    words = words_of([_chunk(" one", 0.0, 1.0), _chunk(" two", 1.0, 2.0), _chunk(" three", 2.0, 2.5)])
+    assert [group_text(group) for group in group_words(words)] == ["one two", "three"]

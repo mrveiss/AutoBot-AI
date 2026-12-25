@@ -27,9 +27,9 @@ from media.audio.playback import play_audio
 from media.audio.recording_energy import (
     AudioEnergy,
     UnmeasurableAudioError,
-    _measure_wav,
     _with_matching_suffix,
     decode_and_measure,
+    measure_wav_levels,
 )
 
 _RATE = 16000
@@ -234,7 +234,7 @@ def test_a_window_setting_of_zero_measures_single_samples(tmp_path):
         out.setframerate(16000)
         out.writeframes(b"\x00\x40" * 160)
     with patch("voice_processing.hallucination_filter.PEAK_WINDOW_MS", 0):
-        energy = _measure_wav(path, 10.0)
+        energy = measure_wav_levels(path)
     assert energy.window_seconds == 1 / 16000 and len(energy.levels) == 160
 
 
