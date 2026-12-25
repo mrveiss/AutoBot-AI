@@ -72,7 +72,6 @@
 1|other|autobot-backend/agents/kb_librarian_agent.py|"user"
 2|other|autobot-backend/agents/knowledge_retrieval_agent.py|"system"
 2|other|autobot-backend/agents/knowledge_retrieval_agent.py|"user"
-2|other|autobot-backend/agents/knowledge_retrieval_agent.py|10
 2|other|autobot-backend/agents/librarian_assistant.py|"user"
 3|other|autobot-backend/agents/llm_failsafe_agent.py|"system"
 2|other|autobot-backend/agents/llm_failsafe_agent.py|"user"
@@ -89,7 +88,6 @@
 1|other|autobot-backend/agents/web_researcher.py|https://duckduckgo.com/
 1|other|autobot-backend/agents/web_researcher.py|https://www.bing.com/
 1|other|autobot-backend/agents/web_researcher.py|https://www.google.com/
-1|other|autobot-backend/ai_hardware_accelerator.py|10
 1|other|autobot-backend/api/admin_event_logs.py|100
 1|other|autobot-backend/api/agent.py|"user"
 1|other|autobot-backend/api/agent_org.py|50
@@ -126,7 +124,6 @@
 4|other|autobot-backend/api/codebase_analytics/endpoints/pattern_analysis.py|100
 1|other|autobot-backend/api/codebase_analytics/endpoints/sources.py|https://github.com/{repo}
 1|other|autobot-backend/api/codebase_analytics/endpoints/sources.py|https://github.com/{repo}/commit/{lines[0]}
-1|other|autobot-backend/api/conversation_files.py|50
 1|other|autobot-backend/api/data_storage.py|100
 1|other|autobot-backend/api/documents.py|50
 1|other|autobot-backend/api/error_monitoring.py|10
@@ -142,7 +139,6 @@
 2|other|autobot-backend/api/knowledge_audit.py|100
 1|other|autobot-backend/api/knowledge_grounding.py|offset=0
 2|other|autobot-backend/api/knowledge_mcp.py|"user"
-1|other|autobot-backend/api/knowledge_mcp.py|10
 1|other|autobot-backend/api/knowledge_metadata.py|10
 1|other|autobot-backend/api/knowledge_metadata.py|50
 2|other|autobot-backend/api/knowledge_ownership.py|50
@@ -157,11 +153,7 @@
 1|other|autobot-backend/api/npu_workers.py|http://192.168.1.100:8082
 2|other|autobot-backend/api/openai_compat.py|"assistant"
 2|other|autobot-backend/api/process_management.py|offset=0
-2|other|autobot-backend/api/redis_mcp/router.py|10
-2|other|autobot-backend/api/redis_mcp/vector_search.py|10
 1|other|autobot-backend/api/schemas_code.py|5
-1|other|autobot-backend/api/schemas_knowledge.py|10
-1|other|autobot-backend/api/schemas_knowledge.py|50
 1|other|autobot-backend/api/schemas_workflows.py|50
 1|other|autobot-backend/api/security.py|100
 1|other|autobot-backend/api/security.py|50
@@ -220,7 +212,6 @@
 1|other|autobot-backend/content_reach/sources/reddit.py|https://www.reddit.com/search.json
 1|other|autobot-backend/conversation_context.py|"assistant"
 1|other|autobot-backend/conversation_context.py|"user"
-1|other|autobot-backend/conversation_file_manager.py|50
 1|other|autobot-backend/enterprise_feature_manager.py|30
 2|other|autobot-backend/enterprise_feature_manager.py|60
 1|other|autobot-backend/error_handler.py|10
@@ -283,7 +274,6 @@
 1|other|autobot-backend/knowledge/connectors/oauth_flow.py|https://oauth2.googleapis.com/token
 1|other|autobot-backend/knowledge/connectors/oauth_flow.py|https://www.googleapis.com/auth/drive.readonly
 1|other|autobot-backend/knowledge/connectors/onedrive.py|https://graph.microsoft.com/v1.0
-1|other|autobot-backend/knowledge/connectors/web_crawler.py|30
 1|other|autobot-backend/knowledge/index.py|offset=0
 1|other|autobot-backend/knowledge/metadata.py|50
 1|other|autobot-backend/knowledge/pipeline/cognifiers/causal_relationship_extractor.py|"user"
@@ -295,14 +285,12 @@
 1|other|autobot-backend/knowledge/pipeline/cognifiers/recursive_summarizer.py|"user"
 1|other|autobot-backend/knowledge/pipeline/cognifiers/relationship_extractor.py|"user"
 1|other|autobot-backend/knowledge/pipeline/cognifiers/summarizer.py|"user"
-1|other|autobot-backend/knowledge/relations.py|10
-2|other|autobot-backend/knowledge/search.py|10
+1|other|autobot-backend/knowledge/search.py|10
 3|other|autobot-backend/knowledge/search_components/agentic_search.py|5
 1|ssot|autobot-backend/knowledge/search_components/agentic_search.py|llama3.2:latest
 1|other|autobot-backend/knowledge/search_components/retrieval_learner.py|100
 1|other|autobot-backend/knowledge/tags.py|50
 1|other|autobot-backend/knowledge/temporal_search.py|100
-1|other|autobot-backend/knowledge/vector_search_engine.py|10
 1|other|autobot-backend/knowledge/versioning.py|10
 1|other|autobot-backend/llc/adapters/claude_code_adapter.py|120
 1|other|autobot-backend/llc/adapters/claude_code_adapter.py|3600
@@ -318,9 +306,7 @@
 1|other|autobot-backend/llc/kb/decision_log.py|50
 2|other|autobot-backend/llc/kb/handoff_brief.py|"system"
 2|other|autobot-backend/llc/kb/handoff_brief.py|"user"
-2|other|autobot-backend/llc/kb/inheritance.py|10
 1|other|autobot-backend/llc/kb/sprint_summarizer.py|"user"
-1|other|autobot-backend/llc/services/activity_log.py|50
 1|other|autobot-backend/llc/services/backlog.py|50
 2|other|autobot-backend/llc/services/findings_verify.py|"user"
 2|other|autobot-backend/llc/services/routine_service.py|50
@@ -395,7 +381,6 @@
 1|other|autobot-backend/resources/knowledge/tools/web_search.yaml|https://docs.python.org/3/library/asyncio.html
 1|other|autobot-backend/routers/code_completion.py|100
 1|other|autobot-backend/security/enterprise/sso_integration.py|"user"
-2|other|autobot-backend/security/threat_intelligence.py|10
 1|other|autobot-backend/security/threat_intelligence.py|http://example-malware-test.com
 1|other|autobot-backend/security/threat_intelligence.py|https://github.com
 1|other|autobot-backend/security/threat_intelligence.py|https://google.com
@@ -452,12 +437,10 @@
 1|other|autobot-backend/services/knowledge/kb_synthesizer.py|"system"
 2|other|autobot-backend/services/knowledge/kb_synthesizer.py|"user"
 1|other|autobot-backend/services/knowledge/synthesis_provenance.py|50
-1|other|autobot-backend/services/knowledge_base_adapter.py|10
 1|other|autobot-backend/services/llm_service.py|"system"
 4|other|autobot-backend/services/llm_service.py|"user"
 1|other|autobot-backend/services/load_balancer.py|300
 2|other|autobot-backend/services/mcp_dispatch.py|"user"
-1|other|autobot-backend/services/mcp_isolated_runtime.py|30
 2|other|autobot-backend/services/nl_database_service.py|"sqlite:///"
 1|other|autobot-backend/services/nl_database_service.py|"user"
 1|other|autobot-backend/services/nl_database_service.py|50
@@ -475,7 +458,6 @@
 1|other|autobot-backend/services/research/synthesizer.py|"system"
 1|other|autobot-backend/services/research/synthesizer.py|"user"
 1|other|autobot-backend/services/skill_management/skill_extractor.py|"user"
-1|other|autobot-backend/services/slm_client.py|30
 1|other|autobot-backend/services/task_decomposition_service.py|300
 1|other|autobot-backend/services/telegram_bot_service.py|https://api.telegram.org/bot{bot_token}
 1|other|autobot-backend/services/telegram_bot_service.py|https://api.telegram.org/file/bot{self.bot_token}/{file_path}
@@ -506,7 +488,6 @@
 1|other|autobot-backend/services/workflow_automation/routes.py|300
 1|other|autobot-backend/services/workflow_automation/safety_limits.py|10
 1|other|autobot-backend/services/workflow_automation/templates.py|https://deb.nodesource.com/setup_lts.x
-3|other|autobot-backend/services/workflow_automation/vision_step_handler.py|30
 1|other|autobot-backend/services/workflow_permission_service.py|100
 1|other|autobot-backend/skills/builtin/community_growth.py|https://api.twitter.com/2/tweets
 1|other|autobot-backend/skills/builtin/community_growth.py|https://reddit.com{comment.permalink}
@@ -530,8 +511,6 @@
 1|other|autobot-backend/utils/agent_command_helpers.py|60
 1|other|autobot-backend/utils/async_chromadb_client.py|10
 1|other|autobot-backend/utils/claude_api_integration.py|"user"
-2|other|autobot-backend/utils/claude_api_integration.py|30
-3|other|autobot-backend/utils/gpu_vector_search.py|10
 1|other|autobot-backend/utils/long_running_operations/types.py|30
 5|other|autobot-backend/utils/long_running_operations/types.py|3600
 1|ssot|autobot-backend/utils/model_optimizer.py|gemma:2b
@@ -1015,7 +994,6 @@
 3|other|autobot-slm-backend/ansible/roles/browser/tasks/main.yml|/home/autobot
 1|other|autobot-slm-backend/ansible/roles/browser/tasks/main.yml|300
 1|other|autobot-slm-backend/ansible/roles/browser/tasks/main.yml|chown autobot:autobot
-1|other|autobot-slm-backend/ansible/roles/browser/vars/main.yml|30
 1|other|autobot-slm-backend/ansible/roles/centralized_logging/defaults/main.yml|"/var/lib/autobot/loki
 1|other|autobot-slm-backend/ansible/roles/centralized_logging/defaults/main.yml|"/var/lib/autobot/promtail/positions.yaml
 2|other|autobot-slm-backend/ansible/roles/centralized_logging/defaults/main.yml|https://github.com/grafana/loki/releases/download/v{{
@@ -1080,11 +1058,9 @@
 1|ssot|autobot-slm-backend/models/manifest.py|:8443
 1|other|autobot-slm-backend/monitoring/performance_benchmark.py|"/tmp/autobot_disk_benchmark.tmp
 1|ssot|autobot-slm-backend/scripts/verify_endpoints.py|:8080
-1|other|autobot-slm-backend/services/agent_seeder.py|30
 3|other|autobot-slm-backend/services/backup.py|30
 2|other|autobot-slm-backend/services/backup.py|300
 1|other|autobot-slm-backend/services/backup.py|60
-1|other|autobot-slm-backend/services/blue_green.py|30
 1|other|autobot-slm-backend/services/blue_green.py|300
 1|other|autobot-slm-backend/services/hf_token_validator.py|https://huggingface.co/api/whoami-v2
 1|other|autobot-slm-backend/services/jwks_verifier.py|"user"
