@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Sequence
 
 from autobot_shared.embedding_model import active_embedding_model
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.text_tokens import word_token_list
 from knowledge.search_components.bm25 import bm25_score_terms
 
@@ -449,8 +450,7 @@ class MemoryGraphQueryProcessor:
         i = 1
         while i < len(raw):
             key = raw[i]
-            if isinstance(key, bytes):
-                key = key.decode("utf-8")
+            key = decode_redis_value(key)
             keys.append(key)
             i += 1
             if i < len(raw) and isinstance(raw[i], list):
@@ -462,8 +462,7 @@ class MemoryGraphQueryProcessor:
         keys: List[str] = []
         try:
             async for key in self._redis.scan_iter(match="memory:entity:*"):
-                if isinstance(key, bytes):
-                    key = key.decode("utf-8")
+                key = decode_redis_value(key)
                 keys.append(key)
                 if len(keys) >= limit:
                     break

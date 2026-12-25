@@ -47,7 +47,13 @@ from .provider_auth import (
     org_vault_subject,
     user_vault_subject,
 )
-from .provider_token_refresh import RefreshWaitTimeout, is_backed_off, mark_unusable, single_flight_refresh
+from .provider_token_refresh import (
+    RefreshNotSent,
+    RefreshWaitTimeout,
+    is_backed_off,
+    mark_unusable,
+    single_flight_refresh,
+)
 from .run_credentials import get_llm_principal
 
 logger = get_logger(__name__)
@@ -141,22 +147,45 @@ async def _mark_needs_reauth(session: Any, provider_name: str, subject: str) -> 
         await session.rollback()
 
 
+async def _rollback_quietly(session: Any) -> None:
+    """Roll back; a failure to do so is logged, so it cannot replace the error being reported."""
+    try:
+        await session.rollback()
+    except Exception as exc:  # the connection is gone: the next read on this session reports it
+        logger.warning("sign-in lookup: rollback failed (%s)", type(exc).__name__)
+
+
 def _refresher(session: Any, auth: OAuthAuth, provider_name: str, subject: str):
-    """The (read_fresh, refresh) pair :func:`single_flight_refresh` runs for one subject."""
+    """The (read_fresh, refresh, on_revoked) calls :func:`single_flight_refresh` runs for one subject."""
 
     async def read_fresh() -> str | None:
         data = await _read(session, provider_name, subject)
         return data["access_token"] if _usable(data) and not auth.needs_refresh(data) else None
 
     async def refresh() -> str:
-        data = await _read(session, provider_name, subject)  # the latest pair: it may have rotated
+        try:
+            data = await _read(session, provider_name, subject)  # the latest pair: it may have rotated
+        except Exception as exc:  # nothing has been sent: the sign-in is not at fault
+            await _rollback_quietly(session)
+            raise RefreshNotSent(f"sign-in for {provider_name!r} could not be read ({type(exc).__name__})") from exc
         if not _usable(data) or not data.get("refresh_token"):
             raise TokenExpiredError(f"OAuth token for {provider_name!r} expired and cannot be refreshed")
-        token = await auth._refresh(session, data, data["refresh_token"])
-        await session.commit()  # visible to other workers before the lease is released
+        try:
+            token = await auth._refresh(session, data, data["refresh_token"])
+            await session.commit()  # visible to other workers before the lease is released
+        except ProviderAuthError:
+            raise
+        except Exception as exc:  # as a sign-in failure, the next source is tried
+            await _rollback_quietly(session)  # the next source is read on this session
+            raise ProviderAuthError(
+                f"sign-in for {provider_name!r}: refresh or save failed ({type(exc).__name__})"
+            ) from exc
         return token
 
-    return read_fresh, refresh
+    async def on_revoked() -> None:
+        await _mark_needs_reauth(session, provider_name, subject)
+
+    return read_fresh, refresh, on_revoked
 
 
 async def _token_for_subject(session: Any, provider_name: str, source: str, subject: str) -> str | None:
@@ -177,15 +206,13 @@ async def _token_for_subject(session: Any, provider_name: str, source: str, subj
         return None
     try:
         return await single_flight_refresh(provider_name, subject, *_refresher(session, auth, provider_name, subject))
-    except RefreshWaitTimeout as exc:
+    except (RefreshWaitTimeout, RefreshNotSent) as exc:  # nothing failed at the provider: no backoff
         logger.warning("%s %s sign-in token: %s; trying the next source", provider_name, source, exc)
         return None
     except TokenRevokedError:
         logger.warning("%s %s sign-in was revoked by the provider; it needs a new sign-in", provider_name, source)
-        await _mark_needs_reauth(session, provider_name, subject)
     except ProviderAuthError as exc:
         logger.warning("%s %s sign-in token unusable (%s); trying the next source", provider_name, source, exc)
-    mark_unusable(provider_name, subject)
     return None
 
 

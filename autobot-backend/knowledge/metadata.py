@@ -21,6 +21,7 @@ import re
 import uuid
 from typing import TYPE_CHECKING, Any, Dict, List
 
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import parse_utc_iso, utc_timestamp
 
 if TYPE_CHECKING:
@@ -217,7 +218,7 @@ class MetadataMixin:
 
             templates = []
             for tid in template_ids:
-                tid_str = tid.decode() if isinstance(tid, bytes) else tid
+                tid_str = decode_redis_value(tid)
                 result = await self.get_metadata_template(tid_str)
                 if result.get("status") == "success":
                     templates.append(result["template"])
@@ -472,7 +473,7 @@ class MetadataMixin:
         return [
             k
             for k in fact_keys_only(fact_keys)
-            if not any(x in (k.decode() if isinstance(k, bytes) else k) for x in [":tags", ":category", ":all"])
+            if not any(x in decode_redis_value(k) for x in [":tags", ":category", ":all"])
         ]
 
     async def search_by_metadata(
@@ -488,7 +489,7 @@ class MetadataMixin:
             matching_facts = []
 
             for key in fact_keys[:500]:
-                key_str = key.decode() if isinstance(key, bytes) else key
+                key_str = decode_redis_value(key)
                 if ":" in key_str and key_str.count(":") > 1:
                     continue
 

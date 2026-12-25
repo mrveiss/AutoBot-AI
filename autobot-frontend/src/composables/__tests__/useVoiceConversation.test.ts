@@ -52,15 +52,19 @@ vi.mock('@/composables/useVoiceProfiles', () => ({
   useVoiceProfiles: () => ({ effectiveVoiceId: ref('') }),
 }))
 
-vi.mock('@/composables/useRealtimeVoice', () => ({
-  useRealtimeVoice: () => ({
-    connectionState: ref('idle'),
-    errorMessage: ref(''),
-    disconnectReason: ref(''),
-    connect: vi.fn(),
-    disconnect: vi.fn(),
-  }),
-}))
+vi.mock('@/composables/useRealtimeVoice', () => {
+  const connectionState = ref('idle')
+  const errorMessage = ref('')
+  return {
+    useRealtimeVoice: () => ({
+      connectionState,
+      errorMessage,
+      disconnectReason: ref(''),
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    }),
+  }
+})
 
 vi.mock('@/models/controllers', () => ({
   useChatController: () => ({ sendMessage: vi.fn().mockResolvedValue(undefined) }),
@@ -96,6 +100,7 @@ import {
   _silenceMsToOffsetFrames,
 } from '../useVoiceConversation'
 import { useVoiceOutput } from '@/composables/useVoiceOutput'
+import { useRealtimeVoice } from '@/composables/useRealtimeVoice'
 import { usePreferences } from '@/composables/usePreferences'
 import { createLogger } from '@/utils/debugUtils'
 import { _sanitizeForSpeech, _getMicContextError } from '../useVoiceConversation'
@@ -309,5 +314,19 @@ describe('_getMicContextError — translated per locale (#23383)', () => {
       configurable: true,
     })
     expectEachLocale('micRequired')
+  })
+})
+
+describe('useVoiceConversation — realtime handshake failures (#23697)', () => {
+  it('shows a failed realtime connection in the voice error state', () => {
+    const conversation = useVoiceConversation()
+    const realtime = useRealtimeVoice()
+    conversation.errorMessage.value = ''
+
+    realtime.errorMessage.value = 'handshake refused'
+    realtime.connectionState.value = 'failed'
+
+    expect(conversation.errorMessage.value).toBe('handshake refused')
+    realtime.connectionState.value = 'disconnected'
   })
 })

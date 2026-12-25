@@ -108,20 +108,13 @@ class AuthenticationMiddleware:
         if secret and len(secret) >= 32:
             return secret
 
-        # 3. Generate and store a secure random secret
-        logger.warning("No secure JWT secret found. Generating secure random secret.")
-        secure_secret = secrets.token_urlsafe(64)  # 512-bit secret
-
-        # Store in configuration for consistency across restarts
-        try:
-            # Update the config in memory using the correct method
-            config.set_nested("security_config.jwt_secret", secure_secret)
-            logger.info("Generated and stored secure JWT secret")
-            return secure_secret
-        except Exception as e:
-            logger.error("Failed to store JWT secret in config: %s", e)
-            # Still return the secure secret even if we can't store it
-            return secure_secret
+        # 4. Generate one for this process only. Never a settings change: a later, unrelated save would
+        # write it to settings.json (#23725). The durable home is the secrets manager (#23699).
+        logger.warning(
+            "No usable JWT signing secret is configured: using a generated one that is not stored and is lost on "
+            "restart. Supply AUTOBOT_JWT_SECRET from the secrets manager."
+        )
+        return secrets.token_urlsafe(64)  # 512-bit secret
 
     @staticmethod
     def _jwt_key_file() -> Path:

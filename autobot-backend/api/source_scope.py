@@ -90,6 +90,10 @@ SourceIdQuery = Annotated[
 ]
 
 
+#: For a route that also has a source-free mode (inline code): its handler refuses the source mode without it (#23164).
+OptionalSourceIdQuery = Annotated[str | None, Query(min_length=1, pattern=_SOURCE_ID_SHAPE.pattern)]
+
+
 #: The same required source id for a request BODY: a model field spells this, not `source_id: str = ""` (#20402).
 SourceIdBody = Annotated[str, Field(pattern=_SOURCE_ID_SHAPE.pattern, description="Required: the code source")]
 

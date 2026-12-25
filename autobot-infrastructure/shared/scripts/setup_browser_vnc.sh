@@ -16,7 +16,7 @@ source "${SCRIPT_DIR}/lib/ssot-config.sh" || {
     return 1 2>/dev/null || exit 1
 }
 
-BROWSER_VM_IP="${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}"
+BROWSER_VM_IP="${AUTOBOT_BROWSER_SERVICE_HOST}"
 SSH_KEY="${AUTOBOT_SSH_KEY:-$HOME/.ssh/autobot_key}"
 BROWSER_USER="${AUTOBOT_SSH_USER:-autobot}"
 
