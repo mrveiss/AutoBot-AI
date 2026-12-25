@@ -24,10 +24,12 @@ NOT covered, because copies remain (part B of #22825, not allowlisted here; coun
 
 * the no-argument ``.decode() if isinstance(x, bytes) else x`` -- 23 copies in 12 files: files held by
   open PRs, files at their size ceiling that the added import would push over it, and one over-long function
-  that any edit would have to split first;
+  that any edit would have to split first. ``api/openai_compat_test.py`` decodes an HTTP chunk that way, which
+  is not a Redis reply;
 * the two statements ``if isinstance(x, bytes): x = x.decode(...)`` -- 5 copies in 2 files held by open PRs.
 
-Widening the regex to a spelling is done in the PR that converts the last copy of it. A lossy
+Widening the regex to a spelling is done in the PR that converts the last copy of it. The subject of the
+``isinstance`` may not hold a call (``isinstance(d.get("k"), bytes)``), so such a copy is not seen. A lossy
 ``errors="replace"`` or a non-utf-8 decode is a different contract and is never matched. This reads text,
 so a differently shaped decode (``return`` inside the ``if``, ``try`` inside the ``if``,
 ``x if isinstance(x, str) else x.decode()``, ``str(x, "utf-8")``) is not seen either.

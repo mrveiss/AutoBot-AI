@@ -329,18 +329,10 @@ async def list_conflicts(
             conflicts.append(
                 {
                     "conflict_id": conflict_key.split(":")[-1],
-                    "description": (
-                        conflict_data.get("description", "").decode()
-                        if isinstance(conflict_data.get("description"), bytes)
-                        else conflict_data.get("description", "")
-                    ),
+                    "description": decode_redis_value(conflict_data.get("description", "")),
                     "severity": decode_redis_value(conflict_data.get("severity", "medium")),
                     "resolution": decode_redis_value(conflict_status),
-                    "timestamp": float(
-                        conflict_data.get("timestamp", 0).decode()
-                        if isinstance(conflict_data.get("timestamp"), bytes)
-                        else conflict_data.get("timestamp", 0)
-                    ),
+                    "timestamp": float(decode_redis_value(conflict_data.get("timestamp", 0))),
                 }
             )
 
