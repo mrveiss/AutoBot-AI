@@ -110,7 +110,6 @@ echo "📦 Clearing container runtime caches..."
 if command -v docker >/dev/null 2>&1; then
     run_command "docker system prune -f" "Clearing Docker system cache"
     run_command "docker builder prune -f" "Clearing Docker build cache"
-    run_command "docker volume prune -f" "Clearing unused Docker volumes"
 fi
 
 # Clear container-specific caches
