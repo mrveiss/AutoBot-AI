@@ -134,7 +134,10 @@ RULES: dict[str, tuple[tuple[str | None, ...], str]] = {
 
 ALL_RULES = frozenset((*RULES, ENV_RULE))
 
-_DOWNWARDS = "import downwards, or have the module (or the layer above) register what is needed here"
+_DOWNWARDS = (
+    "import downwards, or have the layer above pass in what is needed here; "
+    "what only a module can give needs a connection point (#23844), never an import"
+)
 _SSOT_ADVICE = "read the value through autobot_shared.ssot_config"
 
 #: Backend packages that are themselves foundation, so foundation may import them.
