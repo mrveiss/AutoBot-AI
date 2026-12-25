@@ -35,6 +35,7 @@ from repo_tests._paths import repo_root
 
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import tracked_paths
 
 _REPO = repo_root()
 
@@ -373,34 +374,36 @@ def test_the_detector_leaves_correct_code_alone(snippet):
 # ---------------------------------------------------------------------------
 
 
-def test_every_inline_source_id_pattern_matches_the_canonical_one():
-    """A second spelling of the charset is the drift this file exists to catch.
+#: The home of the rule (#22401), and the character class that marks a second spelling of it.
+_SOURCE_ID_HOME = "autobot_shared/source_id.py"
+_SOURCE_ID_CHARSET = "[A-Za-z0-9_.-]{1,128}"
+_CHARSET_TREES = ("autobot_shared", "autobot-backend", "autobot-infrastructure")
 
-    `code_intelligence.py` validates its `source_id` with an inline
-    `Query(pattern=...)` rather than `SourceIdQuery`, because that module is
-    2156 lines against a frozen ceiling of 2156 and the import line alone
-    breaches it (#17761 carries the split that unblocks it). The duplication is
-    therefore deliberate and temporary -- and pinned, so it cannot quietly
-    diverge from `source_scope._SOURCE_ID_SHAPE` while it lasts.
 
-    Two spellings that agree are a maintenance cost. Two that disagree are a
-    hole in whichever endpoint has the looser one.
-    """
-    import re as _re
-
-    canonical_src = (_REPO / "autobot-backend/api/source_scope.py").read_text(encoding="utf-8")
-    canonical = _re.search(r'_SOURCE_ID_SHAPE = re\.compile\(r"([^"]+)"\)', canonical_src)
-    assert canonical, "source_scope._SOURCE_ID_SHAPE is gone or reshaped; this pin needs rewriting"
-
-    inline = _re.findall(
-        r'source_id: str = Query\([^)]*pattern=r"([^"]+)"',
-        (_REPO / "autobot-backend/api/code_intelligence.py").read_text(encoding="utf-8"),
+def _spells_the_charset(source: str) -> bool:
+    """Whether a string literal in *source* holds the source id charset (a comment does not count)."""
+    return any(
+        isinstance(node, ast.Constant) and isinstance(node.value, str) and _SOURCE_ID_CHARSET in node.value
+        for node in ast.walk(parse_cache.parse(source))
     )
-    assert (
-        inline
-    ), "code_intelligence.py no longer validates source_id inline -- if it now imports SourceIdQuery, delete this test"
-    mismatched = [p for p in inline if p != canonical.group(1)]
-    assert not mismatched, (
-        f"inline source_id pattern(s) {mismatched} differ from the canonical "
-        f"{canonical.group(1)!r} (#17758) -- one rule, one spelling"
+
+
+def test_the_source_id_charset_is_spelled_in_one_module():
+    """Two spellings that disagree are a hole in whichever endpoint has the looser one (#17758, #22401)."""
+    spelled = {
+        rel
+        for rel in tracked_paths(_REPO, *_CHARSET_TREES)
+        if rel.endswith(".py")
+        and not is_test_filename(pathlib.PurePosixPath(rel).name)
+        and _SOURCE_ID_CHARSET in (source := (_REPO / rel).read_text(encoding="utf-8"))
+        and _spells_the_charset(source)
+    }
+    assert spelled == {_SOURCE_ID_HOME}, (
+        "use SOURCE_ID_PATTERN or require_source_id from autobot_shared.source_id, "
+        f"or a parameter type from api.source_scope: {sorted(spelled - {_SOURCE_ID_HOME})}"
     )
+
+
+def test_the_charset_detector_sees_strings_only():
+    assert _spells_the_charset('q = Query(pattern=r"^[A-Za-z0-9_.-]{1,128}$")')
+    assert not _spells_the_charset("x = 1  # [A-Za-z0-9_.-]{1,128}")

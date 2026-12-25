@@ -1924,7 +1924,7 @@ async def get_full_evolution_report(
     error_code_prefix="CODE_INTELLIGENCE",
 )
 async def get_cached_security_score(
-    source_id: str = Query(..., min_length=1, pattern=r"^[A-Za-z0-9_.-]{1,128}$", description="Required (#17758)"),
+    source_id: SourceIdQuery,
 ):
     """Return the latest completed security score result (#1540, GH#8436)."""
     prefix = f"{_REDIS_PREFIX}source_id:{source_id}:"  # #17758: tagged, no unscoped branch
