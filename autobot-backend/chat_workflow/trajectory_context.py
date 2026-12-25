@@ -80,7 +80,8 @@ async def _clean_rows(rows: list) -> list:
 
     clean = []
     for row in rows:
-        verdict = await inspect_rag_context(row, context_label="chat_trajectory")
+        # With the line break it gets in the block: some patterns end in whitespace.
+        verdict = await inspect_rag_context(f"{row}\n", context_label="chat_trajectory")
         if verdict.action == FirewallAction.PASS:
             clean.append(row)
         await asyncio.sleep(0)  # the scan never yields: let the step's timeout cancel between rows
