@@ -335,3 +335,31 @@ async def test_segments_of_two_recordings_are_not_joined(ctx):
     elsewhere = await ctx.db.create_segment(other, None, 0.0, 1.0, "elsewhere")
     body = {"segment_ids": [ctx.segments[0], elsewhere]}
     assert (await ctx.client.post("/api/transcriber/segments/join", json=body)).status_code == 400
+
+
+def _unspaced_segment(text: str, words: list | None = None) -> dict:
+    return {
+        "text": text,
+        "original_text": text,
+        "start_time": 0.0,
+        "end_time": 6.0,
+        "words": words,
+        "is_overlap": False,
+    }
+
+
+@pytest.mark.parametrize("text", ["今日は良い天気です", "我们明天开会讨论预算"])
+def test_text_without_spaces_splits_at_the_chosen_character_and_joins_back(text):
+    first, second = split_segment(_unspaced_segment(text), 3)
+
+    assert (first["text"], second["text"]) == (text[:3], text[3:])
+    assert join_segments({**first, "is_overlap": False}, {**second, "is_overlap": False})["text"] == text
+
+
+def test_text_without_spaces_takes_the_time_of_the_word_at_the_cut():
+    words = [{"word": w, "start": float(i), "end": i + 0.5} for i, w in enumerate(["今日", "は", "良い"])]
+
+    first, second = split_segment(_unspaced_segment("今日は良い", words), 3)
+
+    assert (first["end_time"], second["start_time"]) == (1.5, 2.0)
+    assert [w["word"] for w in first["words"]] == ["今日", "は"]

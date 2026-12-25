@@ -9,6 +9,22 @@ segment has been edited, the first half keeps the whole engine text and the seco
 join concatenates the two, so nothing the engine said is lost either way.
 """
 
+import unicodedata
+
+#: Code point ranges of scripts written without spaces between words: Thai, Lao, Myanmar, Khmer, the CJK
+#: punctuation, kana and ideograph blocks, and the full-width and half-width forms.
+_UNSPACED = (
+    (0x0E00, 0x0EFF),
+    (0x1000, 0x109F),
+    (0x1780, 0x17FF),
+    (0x3000, 0x30FF),
+    (0x3400, 0x4DBF),
+    (0x4E00, 0x9FFF),
+    (0xF900, 0xFAFF),
+    (0xFF00, 0xFF9F),
+    (0x20000, 0x3FFFF),
+)
+
 #: The longest text a segment may hold after a correction; a longer one could not be edited again.
 MAX_SEGMENT_CHARS = 5000
 JOINED_TOO_LONG = f"Together the two segments are longer than {MAX_SEGMENT_CHARS} characters."
@@ -19,11 +35,47 @@ class CorrectionError(ValueError):
     """A correction that cannot be applied as asked."""
 
 
+def _unspaced(char: str) -> bool:
+    return any(first <= ord(char) <= last for first, last in _UNSPACED)
+
+
+def _is_boundary(text: str, position: int) -> bool:
+    """Whether a cut before *position* falls between words."""
+    before, after = text[position - 1], text[position]
+    if before.isspace() or after.isspace():
+        return True
+    if unicodedata.category(after).startswith("M"):
+        return False  # a mark belongs to the character before it
+    return _unspaced(before) or _unspaced(after)
+
+
 def _word_start(text: str, position: int) -> int:
-    """*position* moved back to the start of the word it falls in."""
-    while 0 < position < len(text) and not text[position - 1].isspace() and not text[position].isspace():
+    """*position* moved back to the start of the word it falls in; without spaces, any character starts one."""
+    while 0 < position < len(text) and not _is_boundary(text, position):
         position -= 1
     return position
+
+
+def _words_before(words: list, text: str, head: str) -> int | None:
+    """How many of *words* say *head*; None when the words do not say *text* or none ends where it does."""
+    if len(words) == len(text.split()):
+        return len(head.split())
+    spoken = ["".join(word["word"].split()) for word in words]
+    if "".join(spoken) != "".join(text.split()):
+        return None
+    wanted, said = len("".join(head.split())), 0
+    for count, word in enumerate(spoken, 1):
+        said += len(word)
+        if said == wanted:
+            return count
+    return None
+
+
+def _joined(first: str, second: str) -> str:
+    """The two texts as one, with a space only where the script writes one."""
+    if first and second and _unspaced(first[-1]) and _unspaced(second[0]):
+        return first + second
+    return f"{first} {second}".strip()
 
 
 def words_for_text(words: list | None, text: str) -> list | None:
@@ -37,8 +89,8 @@ def words_for_text(words: list | None, text: str) -> list | None:
 def _split_times(segment: dict, head: str, share: float) -> tuple[float, float, list | None, list | None]:
     """``(first end, second start, first words, second words)``: word times when they fit the text."""
     words = segment.get("words")
-    count = len(head.split())
-    if words and len(words) == len(segment["text"].split()) and 0 < count < len(words):
+    count = _words_before(words, segment["text"], head) if words else None
+    if count and count < len(words):
         return words[count - 1]["end"], words[count]["start"], words[:count], words[count:]
     cut = segment["start_time"] + (segment["end_time"] - segment["start_time"]) * share
     return cut, cut, None, None
@@ -76,8 +128,8 @@ def join_segments(first: dict, second: dict) -> dict:
     if first.get("words") and second.get("words"):
         words = first["words"] + second["words"]
     return {
-        "text": f"{first['text']} {second['text']}".strip(),
-        "original_text": f"{first['original_text']} {second['original_text']}".strip(),
+        "text": _joined(first["text"], second["text"]),
+        "original_text": _joined(first["original_text"], second["original_text"]),
         "start_time": min(first["start_time"], second["start_time"]),
         "end_time": max(first["end_time"], second["end_time"]),
         "words": words,
