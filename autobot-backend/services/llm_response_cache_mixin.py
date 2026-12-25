@@ -11,16 +11,27 @@ carries the requested provider and the ``json_schema`` (#23584).
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_constants import LLMDefaults
+from autobot_shared.ssot_constants import CategoryDefaults, LLMDefaults
 from llm_shared.cache import CachedResponse
 from llm_shared.models import LLMRequest, LLMResponse
 
 logger = get_logger(__name__)
+
+#: The "Time: HH:MM:SS" line of the per-second dynamic prompt block
+#: (``resources/prompts/default/agent.system.dynamic_context.md``).
+_LIVE_CLOCK = re.compile(r"\bTime:\s*\d{1,2}:\d{2}:\d{2}\b")
+
+
+def _holds_live_clock(messages: List[Dict[str, str]]) -> bool:
+    """Whether a system prompt carries the time to the second: its reply may depend on it, and its key never recurs."""
+    system = (m for m in messages if m.get("role") == CategoryDefaults.ROLE_SYSTEM)
+    return any(_LIVE_CLOCK.search(str(m.get("content", ""))) for m in system)
 
 
 class LLMResponseCacheMixin:
@@ -62,12 +73,13 @@ class LLMResponseCacheMixin:
         return cached, cache_key
 
     def _is_cacheable(self, request: LLMRequest, temperature: float, use_cache: bool) -> bool:
-        """Whether a chat request may be served from / stored in the cache (#10597).
+        """The one rule, for ``chat()`` and ``chat_optimized``: may this request be read from / stored in the cache?
 
         Only near-deterministic, safely-reusable requests qualify: caching must
         be enabled, the response cache present, and the request must not stream,
-        use tools, request extended thinking, or run at a temperature above the
-        configured determinism threshold. Forced structured output IS cacheable
+        use tools, request extended thinking, run at a temperature above the
+        configured determinism threshold, or carry a system prompt with the time
+        to the second (#23829). Forced structured output IS cacheable
         (#10665) — it's deterministic JSON and is part of the cache key, so a
         structured request never reuses a free-text response.
         """
@@ -78,6 +90,8 @@ class LLMResponseCacheMixin:
         if getattr(request, "tools", None) or getattr(request, "tool_choice", None):
             return False
         if request.metadata.get("api_kwargs"):  # extended-thinking / provider-specific knobs
+            return False
+        if _holds_live_clock(request.messages):
             return False
         return temperature is not None and temperature <= config.llm_cache_max_temperature
 
@@ -154,10 +168,11 @@ class LLMResponseCacheMixin:
         The key carries the temperature inference will use (#23502, not a fixed 0.7), ``max_tokens``,
         ``structured_output`` and ``json_schema``, so requests differing only in those never share a reply.
 
-        A streamed request is never cached: ``(None, None)``. Otherwise ``(LLMResponse, key)`` on a hit and
-        ``(None, key)`` on a miss.
+        A request ``_is_cacheable`` refuses is neither read nor stored: ``(None, None)``. Otherwise
+        ``(LLMResponse, key)`` on a hit and ``(None, key)`` on a miss. The shipped dynamic prompt block holds the
+        time to the second, so only a prompt built from a template without it is cached (#23829).
         """
-        if request.stream:
+        if not self._is_cacheable(request, request.temperature, True):
             return None, None
         return await self._optimized_check_cache(
             messages,
