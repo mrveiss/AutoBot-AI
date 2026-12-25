@@ -31,6 +31,6 @@ describe('clearMediaTickets', () => {
 
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
     expect(fetchMock.mock.calls[0][0]).toContain('/api/transcriber/media-tickets')
-    expect(fetchMock.mock.calls[0][1]).toEqual({ method: 'DELETE', credentials: 'include', keepalive: true })
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'DELETE', credentials: 'include', keepalive: true })
   })
 })

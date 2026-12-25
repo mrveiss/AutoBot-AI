@@ -29,7 +29,7 @@ defineExpose({ seekTo, reload })
   <!-- Native controls: keyboard operable and labelled by the browser. -->
   <video
     ref="video"
-    class="video-player"
+    class="video-player max-h-[60vh] w-full bg-[var(--bg-card)]"
     controls
     preload="metadata"
     playsinline
@@ -39,11 +39,3 @@ defineExpose({ seekTo, reload })
     @timeupdate="emit('seek', video?.currentTime ?? 0)"
   />
 </template>
-
-<style scoped>
-.video-player {
-  width: 100%;
-  max-height: 60vh;
-  background: var(--bg-card);
-}
-</style>

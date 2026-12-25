@@ -98,7 +98,7 @@ defineExpose({ drafts: edit.drafts, settle: edit.settle, discardAll: edit.discar
 
 <template>
   <div class="segment-table">
-    <div v-if="orphans.length" class="segment-orphans" role="alert">
+    <div v-if="orphans.length" class="segment-orphans text-autobot-error" role="alert">
       <p>{{ t('transcriber.unsaved.gone') }}</p>
       <ul>
         <li v-for="draft in orphans" :key="draft.id">
@@ -123,9 +123,3 @@ defineExpose({ drafts: edit.drafts, settle: edit.settle, discardAll: edit.discar
     />
   </div>
 </template>
-
-<style scoped>
-.segment-orphans {
-  color: var(--color-danger);
-}
-</style>

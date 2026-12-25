@@ -18,13 +18,6 @@ const spoken = computed(() => {
     v-for="(word, index) in words"
     :key="index"
     class="segment-word"
-    :class="{ 'segment-word-active': index === spoken }"
+    :class="{ 'segment-word-active rounded-[0.2rem] bg-autobot-primary-light': index === spoken }"
   >{{ word.text }}</span>
 </template>
-
-<style scoped>
-.segment-word-active {
-  background: var(--color-primary-light);
-  border-radius: 0.2rem;
-}
-</style>

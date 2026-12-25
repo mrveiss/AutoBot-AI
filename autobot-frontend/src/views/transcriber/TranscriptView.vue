@@ -228,7 +228,7 @@ onMounted(load)
     <template v-else-if="isComplete || recording?.has_transcript">
       <p v-if="isFailed" class="transcript-error" role="alert">{{ t('transcriber.rerun.lastRunFailed') }}</p>
       <p v-if="isRunningAgain" class="transcript-running" role="status">{{ t('transcriber.view.runningAgain') }}</p>
-      <fieldset class="transcript-controls" :disabled="isLocked">
+      <fieldset class="transcript-controls m-0 min-w-0 border-0 p-0" :disabled="isLocked">
         <TranscriptVersions
           :recording-id="recordingId"
           :revision="endedRuns"
@@ -257,7 +257,7 @@ onMounted(load)
         @seek="onPlaybackProgress"
       />
       <!-- A disabled fieldset keeps a name that is being typed, where taking the panel away would drop it. -->
-      <fieldset v-if="recording && speakers.length" class="transcript-controls" :disabled="isLocked">
+      <fieldset v-if="recording && speakers.length" class="transcript-controls m-0 min-w-0 border-0 p-0" :disabled="isLocked">
         <SpeakersPanel :project-id="recording.project_id" :speakers="speakers" @changed="refresh" />
         <SpeakerSuggestions
           :recording-id="recordingId"
@@ -280,7 +280,7 @@ onMounted(load)
         @close="showAi = false"
         @seek="onSegmentSeek"
       />
-      <div v-if="segments.length" class="transcript-filters">
+      <div v-if="segments.length" class="transcript-filters flex flex-wrap gap-2">
         <input v-model="query" type="search" :aria-label="t('transcriber.filter.search')" :placeholder="t('transcriber.filter.search')" />
         <select v-model="speakerFilter" :aria-label="t('transcriber.filter.speaker')">
           <option :value="null">{{ t('transcriber.filter.allSpeakers') }}</option>
@@ -316,19 +316,6 @@ onMounted(load)
   flex-direction: column;
   gap: 1rem;
   padding: 1rem;
-}
-
-.transcript-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.transcript-controls {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
 }
 
 .transcript-player {

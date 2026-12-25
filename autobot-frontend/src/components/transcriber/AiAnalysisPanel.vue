@@ -110,12 +110,12 @@ onUnmounted(abort)
 </script>
 
 <template>
-  <div v-if="open" class="ai-panel">
-    <div class="ai-panel-header">
+  <div v-if="open" class="ai-panel flex flex-col gap-2">
+    <div class="flex justify-between">
       <span>{{ t('transcriber.ai.title') }}</span>
       <button type="button" class="btn-icon" :aria-label="t('transcriber.ai.close')" @click="emit('close')">✕</button>
     </div>
-    <div class="ai-panel-row">
+    <div class="flex flex-wrap gap-2">
       <button v-for="a in ACTIONS" :key="a.key" type="button" class="btn btn-sm" :disabled="streaming" @click="handleAsk(a.key)">
         {{ t(a.label) }}
       </button>
@@ -124,7 +124,7 @@ onUnmounted(abort)
         <option v-for="item in languages" :key="item.code" :value="item.code">{{ item.name }}</option>
       </select>
     </div>
-    <div class="ai-panel-row">
+    <div class="flex flex-wrap gap-2">
       <input
         v-model="customQuestion"
         class="input"
@@ -136,55 +136,28 @@ onUnmounted(abort)
         {{ t('transcriber.ai.ask') }}
       </button>
     </div>
-    <div v-if="storedActions.length" class="ai-panel-row ai-saved">
+    <div v-if="storedActions.length" class="ai-saved flex flex-wrap gap-2">
       <span>{{ t('transcriber.ai.saved') }}</span>
       <button v-for="a in storedActions" :key="a.key" type="button" class="btn btn-sm" :disabled="streaming" @click="show(a.key)">
         {{ t(a.label) }}
       </button>
     </div>
-    <p v-if="failure" class="ai-warning" role="alert">
+    <p v-if="failure" class="ai-warning text-autobot-error" role="alert">
       {{ failure.reason ? t('transcriber.ai.failedWithReason', { reason: failure.reason }) : t('transcriber.ai.failed') }}
     </p>
-    <p v-if="exportFailed" class="ai-warning" role="alert">{{ t('transcriber.ai.exportFailed') }}</p>
+    <p v-if="exportFailed" class="ai-warning text-autobot-error" role="alert">{{ t('transcriber.ai.exportFailed') }}</p>
     <p v-if="streaming && progress" role="status">{{ t('transcriber.ai.progress', { done: Math.min(progress.done + 1, progress.total), total: progress.total }) }}</p>
-    <p v-if="gaps.length" class="ai-warning" role="alert">{{ t('transcriber.ai.missing', { ranges: gapText }) }}</p>
-    <p v-if="saved?.outdated && !streaming" class="ai-warning" role="status">{{ t('transcriber.ai.outdated') }}</p>
+    <p v-if="gaps.length" class="ai-warning text-autobot-error" role="alert">{{ t('transcriber.ai.missing', { ranges: gapText }) }}</p>
+    <p v-if="saved?.outdated && !streaming" class="ai-warning text-autobot-error" role="status">{{ t('transcriber.ai.outdated') }}</p>
     <span v-if="streaming" class="ai-streaming-cursor">▌</span>
-    <pre v-if="shown" class="ai-result"><template v-for="(piece, i) in pieces" :key="i"><button
+    <pre v-if="shown" class="ai-result whitespace-pre-wrap"><template v-for="(piece, i) in pieces" :key="i"><button
       v-if="piece.start !== undefined" type="button" class="btn-link"
       @click="emit('seek', piece.start)">{{ piece.value }}</button><template v-else>{{ piece.value }}</template></template></pre>
     <span v-else-if="!streaming" class="ai-empty">{{ t('transcriber.ai.empty') }}</span>
-    <div v-if="canExport" class="ai-panel-row">
+    <div v-if="canExport" class="flex flex-wrap gap-2">
       <button type="button" class="btn btn-sm" @click="exportSaved('docx', false)">{{ t('transcriber.ai.exportDocx') }}</button>
       <button type="button" class="btn btn-sm" @click="exportSaved('pdf', false)">{{ t('transcriber.ai.exportPdf') }}</button>
       <button type="button" class="btn btn-sm" @click="exportSaved('docx', true)">{{ t('transcriber.ai.exportWithTranscript') }}</button>
     </div>
   </div>
 </template>
-
-<style scoped>
-.ai-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
-.ai-panel-header {
-  display: flex;
-  justify-content: space-between;
-}
-
-.ai-panel-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.ai-warning {
-  color: var(--color-danger);
-}
-
-.ai-result {
-  white-space: pre-wrap;
-}
-</style>

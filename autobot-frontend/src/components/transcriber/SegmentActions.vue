@@ -24,7 +24,7 @@ const hint = (blocked?: boolean) => (blocked ? t('transcriber.correct.saveFirst'
 </script>
 
 <template>
-  <div class="segment-actions">
+  <div class="segment-actions flex flex-wrap gap-2">
     <CommitSelect
       :value="String(segment.speaker_id ?? '')"
       :aria-label="t('transcriber.correct.speaker')"
@@ -47,11 +47,3 @@ const hint = (blocked?: boolean) => (blocked ? t('transcriber.correct.saveFirst'
     </button>
   </div>
 </template>
-
-<style scoped>
-.segment-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-</style>

@@ -60,7 +60,7 @@ onMounted(load)
   <details v-if="versions.length > 1" class="transcript-versions">
     <summary>{{ t('transcriber.versions.title') }}</summary>
     <ul>
-      <li v-for="(item, index) in versions" :key="item.version">
+      <li v-for="(item, index) in versions" :key="item.version" class="flex flex-wrap items-center gap-3">
         <span>{{ t('transcriber.versions.item', { version: versions.length - index }) }}</span>
         <span v-if="item.engine_used">{{ item.engine_used }}</span>
         <span v-if="item.is_current">{{ t('transcriber.versions.current') }}</span>
@@ -71,12 +71,3 @@ onMounted(load)
     </ul>
   </details>
 </template>
-
-<style scoped>
-.transcript-versions li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  align-items: center;
-}
-</style>

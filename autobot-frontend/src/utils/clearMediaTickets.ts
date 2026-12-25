@@ -5,13 +5,14 @@
 /** Drop the transcriber's playback cookies on sign-out (#23668); they are HttpOnly, so the server does it. */
 import { getBackendUrl } from '@/config/ssot-config'
 import { createLogger } from '@/utils/debugUtils'
+import { fetchWithAuth } from '@/utils/fetchWithAuth'
 
 const logger = createLogger('clearMediaTickets')
 
 export function clearMediaTickets(): void {
   Promise.resolve()
     .then(() =>
-      fetch(`${getBackendUrl()}/api/transcriber/media-tickets`, {
+      fetchWithAuth(`${getBackendUrl()}/api/transcriber/media-tickets`, {
         method: 'DELETE',
         credentials: 'include',
         keepalive: true, // a sign-out redirects at once, which would cancel the request

@@ -5,7 +5,11 @@
 import { httpErrorFrom } from '@autobot/ui'
 import { useApiClient } from '@/plugins/api'
 import { getBackendUrl } from '@/config/ssot-config'
+import type { components } from '@/types/generated/api'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
+
+/** The generated contract: a response typed from it cannot drift from the server (#18798). */
+type Schemas = components['schemas']
 
 export interface Project {
   id: number
@@ -70,12 +74,7 @@ export interface RerunOptions {
   confirm?: boolean
 }
 
-export interface TranscriptVersion {
-  version: number
-  created_at: string
-  engine_used: string | null
-  is_current: boolean
-}
+export type TranscriptVersion = Schemas['TranscriptVersionOut']
 
 export interface Speaker {
   id: number
@@ -86,21 +85,9 @@ export interface Speaker {
   project_speaker_id?: number | null
 }
 
-export interface ProjectSpeaker {
-  id: number
-  project_id: number
-  name: string
-  is_placeholder: boolean
-}
+export type ProjectSpeaker = Schemas['ProjectSpeakerOut']
 
-export interface SpeakerSuggestion {
-  speaker_id: number
-  project_speaker_id: number
-  name: string
-  confidence: number
-  shared_with: number[]
-  turns: { segment_id: number; start_time: number; text: string; next_segment_id: number; next_start_time: number }[]
-}
+export type SpeakerSuggestion = Schemas['SpeakerSuggestion']
 
 export interface StoredAnalysis {
   action: 'summarize' | 'key_facts' | 'protocol'
@@ -200,26 +187,26 @@ export function useTranscriberApi() {
 
     // Runs and versions (#23666)
     rerunRecording: (id: number, options: RerunOptions) =>
-      api.post<Recording>(`${base}/recordings/${id}/rerun`, options),
-    cancelQueuedRun: (id: number) => api.post<Recording>(`${base}/recordings/${id}/cancel-queued`),
+      api.post<Schemas['RecordingOut']>(`${base}/recordings/${id}/rerun`, options),
+    cancelQueuedRun: (id: number) => api.post<Schemas['RecordingOut']>(`${base}/recordings/${id}/cancel-queued`),
     listVersions: (id: number) => api.get<TranscriptVersion[]>(`${base}/recordings/${id}/versions`),
     restoreVersion: (id: number, version: number) =>
-      api.post<Recording>(`${base}/recordings/${id}/versions/${version}/restore`),
+      api.post<Schemas['RecordingOut']>(`${base}/recordings/${id}/versions/${version}/restore`),
 
     // Transcripts
     getTranscript: (recordingId: number) =>
       api.get<TranscriptResponse>(`${base}/recordings/${recordingId}/transcript`),
     // `expectedText` is the text the change was made from: the server refuses (409 `changed`) when it is no longer that.
     updateSegment: (segmentId: number, text: string, expectedText: string) =>
-      api.patch<Segment>(`${base}/segments/${segmentId}`, { text, expected_text: expectedText }),
+      api.patch<Schemas['SegmentOut']>(`${base}/segments/${segmentId}`, { text, expected_text: expectedText }),
     updateSpeaker: (speakerId: number, displayName: string) =>
       api.patch<Speaker>(`${base}/speakers/${speakerId}`, { display_name: displayName }),
     setSegmentSpeaker: (segmentId: number, speakerId: number) =>
-      api.patch<Segment>(`${base}/segments/${segmentId}/speaker`, { speaker_id: speakerId }),
+      api.patch<Schemas['SegmentOut']>(`${base}/segments/${segmentId}/speaker`, { speaker_id: speakerId }),
     splitSegment: (segmentId: number, position: number, expectedText: string) =>
-      api.post<Segment[]>(`${base}/segments/${segmentId}/split`, { position, expected_text: expectedText }),
+      api.post<Schemas['SegmentOut'][]>(`${base}/segments/${segmentId}/split`, { position, expected_text: expectedText }),
     joinSegments: (firstId: number, secondId: number) =>
-      api.post<Segment>(`${base}/segments/join`, { segment_ids: [firstId, secondId] }),
+      api.post<Schemas['SegmentOut']>(`${base}/segments/join`, { segment_ids: [firstId, secondId] }),
     createNote: (segmentId: number, content: string) =>
       api.post(`${base}/segments/${segmentId}/notes`, { content }),
     deleteNote: (noteId: number) => api.delete(`${base}/notes/${noteId}`),
@@ -233,7 +220,7 @@ export function useTranscriberApi() {
       api.patch<ProjectSpeaker>(`${base}/project-speakers/${id}`, { name }),
     removeProjectSpeaker: (id: number) => api.delete(`${base}/project-speakers/${id}`),
     linkSpeaker: (speakerId: number, projectSpeakerId: number | null, fromSuggestion = false) =>
-      api.put<Speaker>(`${base}/speakers/${speakerId}/link`, {
+      api.put<Schemas['SpeakerOut']>(`${base}/speakers/${speakerId}/link`, {
         project_speaker_id: projectSpeakerId,
         from_suggestion: fromSuggestion,
       }),

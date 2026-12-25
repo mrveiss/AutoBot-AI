@@ -22,7 +22,7 @@ const { t } = useI18n()
     <textarea
       v-for="(text, index) in texts ?? []"
       :key="index"
-      class="unsaved-text"
+      class="unsaved-text mb-2 w-full"
       readonly
       rows="3"
       :value="text"
@@ -36,10 +36,3 @@ const { t } = useI18n()
     </template>
   </BaseModal>
 </template>
-
-<style scoped>
-.unsaved-text {
-  width: 100%;
-  margin-bottom: 0.5rem;
-}
-</style>

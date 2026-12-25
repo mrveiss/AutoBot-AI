@@ -128,7 +128,13 @@ function fmt(s: number) {
 </script>
 
 <template>
-  <div class="segment-row" :class="{ 'segment-active': active, 'segment-edited': segment.is_edited }">
+  <div
+    class="segment-row"
+    :class="{
+      'segment-active bg-autobot-bg-tertiary shadow-[inset_3px_0_0_var(--color-primary)]': active,
+      'segment-edited': segment.is_edited,
+    }"
+  >
     <span class="segment-speaker">{{ speakerName }}</span>
     <button type="button" class="segment-time btn-link" @click="emit('seek', segment.start_time)">
       {{ fmt(segment.start_time) }}
@@ -174,7 +180,7 @@ function fmt(s: number) {
         <SegmentWords v-if="timedWords" :words="timedWords" :active="active" :playback="playback" />
         <template v-else>{{ segment.text }}</template>
       </span>
-      <p v-if="notSaved" class="segment-unsaved" role="alert">
+      <p v-if="notSaved" class="segment-unsaved text-autobot-error" role="alert">
         <template v-if="conflict">{{ t('transcriber.correct.conflict') }} <q>{{ segment.text }}</q></template>
         <template v-else>{{ t('transcriber.correct.notSaved') }}</template>
       </p>
@@ -198,24 +204,3 @@ function fmt(s: number) {
     </div>
   </div>
 </template>
-
-<style scoped>
-.segment-active {
-  background: var(--bg-tertiary);
-  box-shadow: inset 3px 0 0 var(--color-primary);
-}
-
-.segment-unsaved {
-  color: var(--color-danger);
-}
-
-@media (max-width: 640px) {
-  .segment-row {
-    flex-wrap: wrap;
-  }
-
-  .segment-text-cell {
-    flex-basis: 100%;
-  }
-}
-</style>

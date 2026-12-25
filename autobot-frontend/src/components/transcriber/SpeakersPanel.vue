@@ -54,8 +54,8 @@ onMounted(loadPeople)
 <template>
   <section class="speakers-panel">
     <h2>{{ t('transcriber.people.speakers') }}</h2>
-    <ul>
-      <li v-for="speaker in speakers" :key="speaker.id">
+    <ul class="list-none p-0">
+      <li v-for="speaker in speakers" :key="speaker.id" class="mb-1 flex flex-wrap gap-2">
         <input
           :value="shownName(speaker.id, speaker.display_name)"
           maxlength="100"
@@ -76,17 +76,3 @@ onMounted(loadPeople)
     <p v-if="error" role="alert">{{ error }}</p>
   </section>
 </template>
-
-<style scoped>
-.speakers-panel ul {
-  list-style: none;
-  padding: 0;
-}
-
-.speakers-panel li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-bottom: 0.25rem;
-}
-</style>

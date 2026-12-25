@@ -27,18 +27,11 @@ const notices = computed(() => {
 </script>
 
 <template>
-  <ul v-if="notices.length" class="recording-notices" role="status">
+  <ul
+    v-if="notices.length"
+    class="recording-notices m-0 list-none rounded-lg border border-autobot-warning px-4 py-3 text-autobot-text-primary"
+    role="status"
+  >
     <li v-for="notice in notices" :key="notice">{{ notice }}</li>
   </ul>
 </template>
-
-<style scoped>
-.recording-notices {
-  list-style: none;
-  margin: 0;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--color-warning);
-  border-radius: 0.5rem;
-  color: var(--text-primary);
-}
-</style>

@@ -61,13 +61,13 @@ onMounted(load)
   <p v-if="failed || loadFailed" role="alert">{{ t('transcriber.suggestions.failed') }}</p>
   <section v-if="suggestions.length" class="speaker-suggestions">
     <h2>{{ t('transcriber.suggestions.title') }}</h2>
-    <ul>
+    <ul class="list-none p-0">
       <li v-for="item in suggestions" :key="item.speaker_id">
         <p>{{ t('transcriber.suggestions.offer', { speaker: label(item.speaker_id), name: item.name }) }}</p>
         <p v-if="item.shared_with.length">
           {{ t('transcriber.suggestions.shared', { speakers: item.shared_with.map(label).join(', ') }) }}
         </p>
-        <ul>
+        <ul class="list-none p-0">
           <li v-for="turn in item.turns" :key="turn.segment_id">
             <button type="button" class="btn-link" @click="emit('seek', turn.start_time)">{{ turn.text }}</button>
           </li>
@@ -84,10 +84,3 @@ onMounted(load)
     </ul>
   </section>
 </template>
-
-<style scoped>
-.speaker-suggestions ul {
-  list-style: none;
-  padding: 0;
-}
-</style>

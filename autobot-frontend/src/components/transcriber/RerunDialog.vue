@@ -70,7 +70,7 @@ async function run() {
     size="sm"
     @close="emit('close')"
   >
-    <div class="rerun-fields">
+    <div class="rerun-fields flex flex-col gap-3">
       <label>
         {{ t('transcriber.expectedSpeakers') }}
         <input v-model.number="speakers" type="number" min="1" max="50" />
@@ -89,11 +89,3 @@ async function run() {
     </template>
   </BaseModal>
 </template>
-
-<style scoped>
-.rerun-fields {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-</style>
