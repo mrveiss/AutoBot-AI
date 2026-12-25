@@ -12,11 +12,11 @@ creates a new loop, those stale pools cause get_async_client() to catch a
 connection error and return None — the source of the
 AttributeError: 'NoneType' object has no attribute 'zrangebyscore' symptom.
 
-The fix: reset_async_pools() clears _async_pools and replaces _async_lock with
-a fresh asyncio.Lock() so each event loop starts from a clean slate.
+The fix: reset_async_pools() clears _async_pools and the pool builds in flight
+(#23777) so each event loop starts from a clean slate.
 
 These tests verify:
-1. reset_async_pools clears stale pools and replaces the lock.
+1. reset_async_pools clears stale pools and pool builds.
 2. reset_async_pools is idempotent (safe to call on an empty manager).
 3. get_async_client succeeds in a fresh loop after reset_async_pools.
 4. worker_process_init signal handler calls reset_async_pools without error.
@@ -27,7 +27,10 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from autobot_shared.redis_management.connection_manager import RedisConnectionManager
+from autobot_shared.single_flight import SingleFlight
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -45,7 +48,7 @@ def _make_fresh_manager() -> RedisConnectionManager:
     mgr = RedisConnectionManager()
     # Clear async pools so the test starts from a known empty state.
     mgr._async_pools.clear()
-    mgr._async_lock = asyncio.Lock()
+    mgr._async_pool_builds = SingleFlight()
     # Reset circuit-breaker so previous test failures don't block get_async_client.
     mgr._circuit_open.clear()
     mgr._failure_counts.clear()
@@ -67,16 +70,6 @@ def test_reset_async_pools_clears_pool_dict():
     mgr.reset_async_pools()
 
     assert mgr._async_pools == {}
-
-
-def test_reset_async_pools_replaces_lock():
-    mgr = _make_fresh_manager()
-    original_lock = mgr._async_lock
-
-    mgr.reset_async_pools()
-
-    assert mgr._async_lock is not original_lock
-    assert isinstance(mgr._async_lock, asyncio.Lock)
 
 
 def test_reset_async_pools_does_not_disconnect_stale_pools():
@@ -242,3 +235,91 @@ def test_worker_process_init_signal_is_non_fatal():
     # The error was captured — handler did not re-raise.
     assert len(errors) == 1
     assert "simulated failure" in str(errors[0])
+
+
+# ---------------------------------------------------------------------------
+# A pool build left behind by an earlier loop (#23777)
+# ---------------------------------------------------------------------------
+
+
+def _private_manager() -> RedisConnectionManager:
+    """A full manager that is not the singleton, so its pools reach no other test."""
+    mgr = object.__new__(RedisConnectionManager)
+    mgr.__init__()
+    return mgr
+
+
+async def _pool_of_new_client(mgr: RedisConnectionManager):
+    with patch("autobot_shared.redis_management.connection_manager.InstrumentedAsyncRedis") as client_class:
+        client_class.return_value.ping = AsyncMock(return_value=True)
+        client = await asyncio.wait_for(mgr.get_async_client("main"), timeout=5)
+    assert client is not None
+    return client_class.call_args.kwargs["connection_pool"]
+
+
+def test_a_pending_build_of_a_closed_loop_is_not_awaited_by_the_next_loop():
+    mgr = _private_manager()
+    new_pool = MagicMock()
+
+    async def _never_builds(name, decode_responses=None):
+        await asyncio.get_running_loop().create_future()
+
+    async def _leave_pending():
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(mgr._ensure_async_pool_exists("main"), timeout=0.01)
+
+    old_loop = asyncio.new_event_loop()
+    try:
+        with patch.object(mgr, "_create_async_pool", _never_builds):
+            old_loop.run_until_complete(_leave_pending())
+    finally:
+        old_loop.close()
+
+    mgr.reset_async_pools()
+    with patch.object(mgr, "_create_async_pool", AsyncMock(return_value=new_pool)):
+        assert asyncio.run(_pool_of_new_client(mgr)) is new_pool
+
+
+def test_a_finished_build_of_a_closed_loop_does_not_hand_its_pool_on():
+    mgr = _private_manager()
+    old_pool, new_pool = MagicMock(), MagicMock()
+
+    async def _finish_after_the_caller_left():
+        release = asyncio.Event()
+        built = asyncio.Event()
+
+        async def _build(name, decode_responses=None):
+            await release.wait()
+            built.set()
+            return old_pool
+
+        with patch.object(mgr, "_create_async_pool", _build):
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(mgr._ensure_async_pool_exists("main"), timeout=0.01)
+            release.set()
+            await built.wait()
+
+    asyncio.run(_finish_after_the_caller_left())
+    mgr.reset_async_pools()
+    with patch.object(mgr, "_create_async_pool", AsyncMock(return_value=new_pool)):
+        assert asyncio.run(_pool_of_new_client(mgr)) is new_pool
+
+
+@pytest.mark.asyncio
+async def test_a_build_that_finishes_after_a_reset_serves_its_caller_and_is_not_stored():
+    mgr = _private_manager()
+    old_pool = MagicMock()
+    release = asyncio.Event()
+
+    async def _build(name, decode_responses=None):
+        await release.wait()
+        return old_pool
+
+    with patch.object(mgr, "_create_async_pool", _build):
+        caller = asyncio.ensure_future(mgr._ensure_async_pool_exists("main"))
+        await asyncio.sleep(0)  # the caller starts its build
+        mgr.reset_async_pools()
+        release.set()
+        assert await caller is old_pool
+
+    assert mgr._async_pools == {}

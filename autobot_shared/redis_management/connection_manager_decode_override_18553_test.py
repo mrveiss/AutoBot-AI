@@ -16,6 +16,7 @@ import pytest
 
 from autobot_shared.redis_management.config import RedisDbConfig
 from autobot_shared.redis_management.connection_manager import RedisConnectionManager
+from autobot_shared.single_flight import SingleFlight
 
 
 def _manager(decode: bool = True) -> RedisConnectionManager:
@@ -24,8 +25,7 @@ def _manager(decode: bool = True) -> RedisConnectionManager:
     m._configs = {"temp": RedisDbConfig(name="temp", db=9, host="127.0.0.1", decode_responses=decode)}
     m._sync_pools = {}
     m._async_pools = {}
-    m._async_pool_tasks = {}
-    m._async_lock = asyncio.Lock()
+    m._async_pool_builds = SingleFlight()
     m._init_lock = threading.Lock()
     m._tcp_keepalive_options = {}
     return m

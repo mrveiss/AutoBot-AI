@@ -56,6 +56,7 @@ from autobot_shared.redis_management.types import ConnectionState, RedisDatabase
 from autobot_shared.retry_mechanism import RetryMechanism as _RetryMechanism
 from autobot_shared.retry_mechanism import RetryPolicy as _RetryPolicy
 from autobot_shared.retry_mechanism import RetryStrategy as _RetryStrategy
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.ssot_constants import RetryConfig
 
 # Lazy imports for backend-specific modules (#2313): optional — present under
@@ -215,10 +216,8 @@ class RedisConnectionManager(PoolParamsMixin):
         self._metrics: Dict[str, ConnectionMetrics] = {}
         self._states: Dict[str, ConnectionState] = {}
         self._init_lock = Lock()
-        self._async_lock = asyncio.Lock()
-        # #11449: in-flight async pool creations. The lock guards only these dicts;
-        # the slow creation runs OUTSIDE it so one bad database can't block others.
-        self._async_pool_tasks: Dict[str, "asyncio.Task[async_redis.ConnectionPool]"] = {}
+        # #11449: one build per pool key, so one slow database can't block others.
+        self._async_pool_builds: SingleFlight[str, async_redis.ConnectionPool] = SingleFlight()
 
     def _init_circuit_breaker_state(self) -> None:
         """
@@ -854,75 +853,45 @@ class RedisConnectionManager(PoolParamsMixin):
             self._handle_sync_client_failure(database_name, e)
             return None
 
-    def _log_pool_task_failure(self, database_name: str, task: "asyncio.Task") -> None:
-        """Done-callback: retrieve (and log) a failed pool-creation's exception
-        so asyncio never reports it as unretrieved, even when every waiter was
-        cancelled by its own deadline (#11451).
+    async def _build_async_pool(
+        self, key: str, database_name: str, decode_responses: bool | None
+    ) -> async_redis.ConnectionPool:
+        """One shared pool build; it stores the pool only while it still holds its slot (#23777).
 
-        #14299: a RedisConfigurationError was already logged once by
-        _validate_config_host -> _open_circuit_for_config_error — this
-        callback still MUST retrieve the exception (asyncio.Task.exception()
-        below) so it is never reported as unretrieved, it just does not log a
-        second time for the one error type that is guaranteed to repeat on
-        every call until a restart.
+        A failure is logged here, so its reason is kept when every waiter's deadline has passed (#11451).
+        A RedisConfigurationError was already logged once by _validate_config_host (#14299).
         """
-        if task.cancelled():
-            return
-        exc = task.exception()
-        if exc is not None and not isinstance(exc, RedisConfigurationError):
-            logger.warning("Async pool creation for '%s' failed: %s", database_name, exc)
+        try:
+            pool = await self._create_async_pool(database_name, decode_responses)
+        except RedisConfigurationError:
+            raise
+        except Exception as e:
+            logger.warning("Async pool creation for '%s' failed: %s", database_name, e)
+            raise
+        if self._async_pool_builds.current(key) is asyncio.current_task():
+            self._async_pools.setdefault(key, pool)
+        return pool
 
-    async def _ensure_async_pool_exists(self, database_name: str, decode_responses: bool | None = None) -> None:
+    async def _ensure_async_pool_exists(
+        self, database_name: str, decode_responses: bool | None = None
+    ) -> async_redis.ConnectionPool:
         """
-        Ensure async connection pool exists for database, creating if needed.
+        The async pool for the database, building it if needed.
 
-        Issue #620 (double-checked locking) + #11449: the lock now guards only
-        the pool/task registries — the creation itself (which may retry with
-        exponential backoff for tens of seconds) runs OUTSIDE the lock as a
-        shared task. Concurrent callers await the same in-flight creation, and
-        a caller cancelled by its own deadline (``asyncio.wait_for``) does not
-        cancel the creation for everyone else (``asyncio.shield``).
+        #11449/#22597: concurrent callers share one build through SingleFlight. A caller's own deadline
+        does not cancel it, and a build of another event loop is replaced, never awaited (#23777).
         """
         key = self._pool_key(database_name, decode_responses)
-        if key in self._async_pools:
-            return
-        async with self._async_lock:
-            if key in self._async_pools:
-                return
-            task = self._async_pool_tasks.get(key)
-            if task is not None and task.done() and not task.cancelled() and task.exception() is None:
-                # A completed creation whose waiter hasn't written the registry
-                # yet — harvest its pool instead of spawning a duplicate that
-                # would lose the setdefault and leak its connection (#11451).
-                self._async_pools.setdefault(key, task.result())
-                self._async_pool_tasks.pop(key, None)
-                return
-            if task is None or task.done():
-                task = asyncio.ensure_future(self._create_async_pool(database_name, decode_responses))
-                # Always retrieve the exception even if every waiter was
-                # cancelled — avoids "Task exception was never retrieved" and
-                # preserves the failure reason in the logs (#11451).
-                # functools.partial, not a lambda: Black and mypy cannot both be
-                # satisfied with a one-line lambda-with-default here (#11472).
-                task.add_done_callback(functools.partial(self._log_pool_task_failure, database_name))
-                self._async_pool_tasks[key] = task
-        try:
-            pool = await asyncio.shield(task)
-        except BaseException:
-            async with self._async_lock:
-                if self._async_pool_tasks.get(key) is task and task.done():
-                    self._async_pool_tasks.pop(key, None)
-            raise
-        async with self._async_lock:
-            self._async_pools.setdefault(key, pool)
-            if self._async_pool_tasks.get(key) is task:
-                self._async_pool_tasks.pop(key, None)
+        pool = self._async_pools.get(key)
+        if pool is not None:
+            return pool
+        build = functools.partial(self._build_async_pool, key, database_name, decode_responses)
+        return await self._async_pool_builds.run(key, build)
 
     async def _create_and_verify_async_client(
-        self, database_name: str, decode_responses: bool | None = None
+        self, pool: async_redis.ConnectionPool, database_name: str
     ) -> async_redis.Redis:
         """Create async Redis client from pool and verify connection (Issue #620)."""
-        pool = self._async_pools[self._pool_key(database_name, decode_responses)]
         client = InstrumentedAsyncRedis(connection_pool=pool, metrics_database=database_name)
         await client.ping()  # type: ignore[misc]  # GH#7105: redis ping() is Awaitable at runtime but stubs disagree
         self._active_async_connections.add(client)
@@ -959,8 +928,8 @@ class RedisConnectionManager(PoolParamsMixin):
 
         try:
             start_time = time.time()
-            await self._ensure_async_pool_exists(database_name, decode_responses)
-            client = await self._create_and_verify_async_client(database_name, decode_responses)
+            pool = await self._ensure_async_pool_exists(database_name, decode_responses)
+            client = await self._create_and_verify_async_client(pool, database_name)
 
             response_time_ms = (time.time() - start_time) * 1000
             self._record_success(database_name, response_time_ms)
@@ -1213,15 +1182,15 @@ class RedisConnectionManager(PoolParamsMixin):
         return self._manager_stats
 
     def reset_async_pools(self) -> None:
-        """Discard stale async pools and replace the async lock with a fresh one.
+        """Discard stale async pools and the pool builds in flight.
 
         Must be called from synchronous code (before entering a new event loop)
         whenever the previous event loop that owned the async pools has been
         closed.  This happens in two scenarios:
 
         1. Celery prefork: the parent process creates the singleton before
-           forking; after fork the child process inherits a stale ``_async_lock``
-           whose internal waiters reference the parent's (now-dead) event loop.
+           forking; after fork the child process inherits pools and builds that
+           reference the parent's (now-dead) event loop.
 
         2. ``_run_async_in_loop`` callers: each call creates a fresh event loop,
            runs a coroutine, then closes the loop.  Any async pool that was
@@ -1234,9 +1203,9 @@ class RedisConnectionManager(PoolParamsMixin):
         Issue #10936.
         """
         stale_count = len(self._async_pools)
+        # Replaced first: a build still running on another loop then stores nothing (#23777).
+        self._async_pool_builds = SingleFlight()
         self._async_pools.clear()
-        # Replace the lock so _ensure_async_pool_exists works in the new loop.
-        self._async_lock = asyncio.Lock()
         # Do NOT call pool.disconnect() here: this is a SYNC method invoked at a
         # loop boundary where the backing event loop is already closed, so the
         # async ConnectionPool.disconnect() coroutine could neither be awaited nor
