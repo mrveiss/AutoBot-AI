@@ -4,8 +4,8 @@
 # Author: mrveiss
 """The web-research settings group (#22346), split out of ``ssot_config.py``.
 
-``ssot_config.py`` is over the file-size ceiling and may not grow. Everything that bounds or directs AutoBot's
-own reach onto the web is declared here, in two classes because the settings have two access paths:
+``ssot_config.py`` is over the file-size ceiling and may not grow. The fetch bounds, the research budget
+and the third-party reader/search settings are declared here, in two classes because they have two access paths:
 
 - ``WebResearchSettings``: ``config.misc.<name>`` -- the ``web_fetch_*`` fetch bounds, the link pipeline's
   download cap and the ``research_*`` budget of a ``/research`` run. ``MiscConfig`` inherits it.
