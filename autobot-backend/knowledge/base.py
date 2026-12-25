@@ -548,6 +548,10 @@ class KnowledgeBaseCore:
             raise RuntimeError("KnowledgeBase.redis() called before initialize() completed")
         return self._aioredis_client
 
+    def redis_ready(self) -> bool:
+        """Whether ``redis()`` has a client to return; never raises (#23547)."""
+        return bool(getattr(self, "_aioredis_client", None))
+
     async def ping_redis(self) -> str:
         """Test Redis connection"""
         self.ensure_initialized()

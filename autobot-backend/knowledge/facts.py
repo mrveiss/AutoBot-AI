@@ -47,7 +47,6 @@ from knowledge.where_combine import and_where
 from knowledge.write_scope import guard_caller_metadata
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
     from llama_index.core import VectorStoreIndex
     from llama_index.vector_stores.chroma import ChromaVectorStore
@@ -389,7 +388,6 @@ class FactsMixin(FactContentHashMixin, FactDeleteMixin, FactProjectionMixin, Fac
 
     # Type hints for attributes from base class
     redis_client: "redis.Redis"
-    _aioredis_client: "aioredis.Redis"
     vector_store: "ChromaVectorStore"
     vector_index: "VectorStoreIndex"
     initialized: bool

@@ -25,7 +25,6 @@ from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import parse_utc_iso, utc_timestamp
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
 from autobot_shared.logging_manager import get_logger
 from knowledge.fact_stream import fact_keys_only
@@ -60,7 +59,6 @@ class MetadataMixin:
 
     # Type hints for attributes from base class
     redis_client: "redis.Redis"
-    _aioredis_client: "aioredis.Redis"
 
     # Redis key patterns
     TEMPLATE_PREFIX = "metadata:template:"

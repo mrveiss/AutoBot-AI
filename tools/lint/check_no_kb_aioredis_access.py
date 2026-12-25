@@ -17,10 +17,10 @@ instead of reaching into KB internals:
 
   2. Any reference to the private ``_aioredis_client`` attribute from
      outside the KB class itself. Inside ``knowledge/base.py`` the
-     attribute is legitimately accessed by the accessor and the
-     bootstrap/shutdown paths; the sibling mixin files declare a
-     class-level type hint; init-state test files construct fake KB
-     instances that set or read the attribute. All other call sites must
+     attribute is legitimately accessed by ``redis_ready()``, ``redis()``
+     and the bootstrap/shutdown paths; init-state test files construct
+     fake KB instances that set or read the attribute. All other call
+     sites, the sibling mixins included, ask ``kb.redis_ready()`` and
      go through ``kb.redis()``.
 
 Use ``kb.redis()`` instead — it raises ``RuntimeError`` if the KB is not
@@ -53,37 +53,23 @@ from _check_harness import run_hit_hook  # noqa: E402
 #  * ``tools/lint/check_no_kb_aioredis_access.py`` — this hook contains
 #    the patterns as strings.
 #  * ``autobot-backend/knowledge/base.py`` — KB class body: declares the
-#    attribute, implements ``redis()``, and has three lifecycle sites
+#    attribute, implements ``redis_ready()`` and ``redis()``, and has lifecycle sites
 #    (init-connect, cleanup-on-failure, close) that legitimately bypass
 #    ``redis()`` because they run before/after the initialized contract.
-#  * ``autobot-backend/knowledge/{bulk,categories,collections,facts,
-#    metadata,relations,search,stats,suggestions,tags,versioning}.py`` —
-#    sibling KB mixins that declare class-level type hints for the
-#    attribute (``_aioredis_client: "aioredis.Redis"``). They never *read*
-#    the attribute — all method-body access goes through ``self.redis()``.
 #  * Test files that construct fake KB instances or make init-state
 #    assertions. These legitimately set ``kb._aioredis_client = ...`` or
 #    check ``kb._aioredis_client is None``.
 ALLOWLIST = {
     # The hook itself.
     "tools/lint/check_no_kb_aioredis_access.py",
-    # KB class body + sibling mixins (type hints only).
+    # The KB class body, which owns the attribute. Mixins use ``redis_ready()`` and ``redis()`` (#23547).
     "autobot-backend/knowledge/base.py",
-    "autobot-backend/knowledge/bulk.py",
-    "autobot-backend/knowledge/categories.py",
-    "autobot-backend/knowledge/collections.py",
-    "autobot-backend/knowledge/facts.py",
-    "autobot-backend/knowledge/metadata.py",
-    "autobot-backend/knowledge/relations.py",
-    "autobot-backend/knowledge/search.py",
-    "autobot-backend/knowledge/stats.py",
-    "autobot-backend/knowledge/suggestions.py",
-    "autobot-backend/knowledge/tags.py",
-    "autobot-backend/knowledge/versioning.py",
     # Tests that construct fake KB instances or assert init state.
     "autobot-backend/tests/test_knowledge_boards.py",
     "autobot-backend/tests/knowledge/test_facts_dedup.py",
     "autobot-backend/knowledge/knowledge_base_async_test.py",
+    # #23547: sets the client on a stand-in host to pin what ``redis_ready()`` answers.
+    "autobot-backend/knowledge/redis_ready_23547_test.py",
     # #14181: this entry read `knowledge_base.integration_test.py` (dotted).
     # NOT a typo -- it was correct when written in d67a6574f (#5330, closing
     # #5225). `3302e3f7f` then renamed 44 dotted test filenames to the
@@ -100,8 +86,6 @@ ALLOWLIST = {
     "autobot-backend/tests/helpers/fake_kb.py",
     "autobot-backend/utils/stats_counter_parsing_test.py",
     "autobot-backend/api/knowledge_audit_test.py",
-    # #16665, #21957: the shared fake KB that satisfies the real CategoriesMixin Redis-present guard.
-    "autobot-backend/testkit/read_path_fakes_16665.py",
     # Pre-existing string-literal-in-source assertion (Pattern D, #5225).
     "autobot-backend/api/api_endpoint_migrations_test.py",
 }
