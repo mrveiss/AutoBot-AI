@@ -52,6 +52,7 @@ from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 from repo_tests.kb_read_visibility_allowlist import ALLOWLIST
 
+from autobot_shared.ast_own_scope import owned_nodes, scope_nodes
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -281,16 +282,8 @@ def _dotted(node: ast.AST) -> str | None:
 
 
 def _own_calls(func: ast.AST) -> list[ast.Call]:
-    """Calls in *func*'s own body -- nested functions and classes are attributed to themselves."""
-    calls, stack = [], list(ast.iter_child_nodes(func))
-    while stack:
-        node = stack.pop()
-        if isinstance(node, _NESTED):
-            continue
-        if isinstance(node, ast.Call):
-            calls.append(node)
-        stack.extend(ast.iter_child_nodes(node))
-    return calls
+    """Calls in *func*'s header and body, lambdas included -- a nested def's are attributed to that def."""
+    return [node for node in owned_nodes(func, enter=(ast.Lambda,)) if isinstance(node, ast.Call)]
 
 
 def _called_name(call: ast.Call) -> str | None:
@@ -353,14 +346,10 @@ def _is_kb_handle(receiver: str) -> bool:
 
 def _handle_aliases(func: ast.AST) -> frozenset[str]:
     """Locals assigned from a KB handle in *func*'s own body (``c = self.vector_store._collection``)."""
-    names, stack = set(), list(ast.iter_child_nodes(func))
-    while stack:
-        node = stack.pop()
-        if isinstance(node, _NESTED):
-            continue
+    names = set()
+    for node in scope_nodes(func):
         if isinstance(node, ast.Assign) and _is_kb_handle(_dotted(node.value) or ""):
             names.update(t.id for t in node.targets if isinstance(t, ast.Name))
-        stack.extend(ast.iter_child_nodes(node))
     return frozenset(names)
 
 
@@ -388,6 +377,7 @@ def kb_reads(source: str, rel: str = "") -> list[tuple[str, int, bool]]:
     def visit(node: ast.AST, qual: str) -> None:
         for child in ast.iter_child_nodes(node):
             if not isinstance(child, _NESTED):
+                visit(child, qual)  # a def under if / try / with
                 continue
             name = f"{qual}.{child.name}" if qual else child.name
             if not isinstance(child, ast.ClassDef):
@@ -597,3 +587,14 @@ def test_an_offloaded_read_through_a_local_kb_handle_is_found_anywhere():
         "    return await asyncio.to_thread(c.query, query_texts=['x'])\n"
     )
     assert kb_reads(src, "autobot-backend/knowledge/elsewhere.py") == [("q", 4, False)]
+
+
+def test_a_read_in_a_defs_own_header_is_that_defs_read_and_only_its():
+    assert kb_reads("def f(kb, facts=kb.search('q')):\n    return facts\n") == [("f", 1, False)]
+    assert kb_reads("@cached(kb.search('q'))\ndef f():\n    pass\n") == [("f", 1, False)]
+    nested = "def f(kb):\n    def g(q=kb.search('q')):\n        pass\n"
+    assert kb_reads(nested) == [("f.g", 2, False)]
+
+
+def test_a_def_under_a_compound_statement_is_still_judged():
+    assert kb_reads("if X:\n    def f(kb):\n        return kb.search('q')\n") == [("f", 3, False)]
