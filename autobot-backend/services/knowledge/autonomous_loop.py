@@ -39,7 +39,7 @@ from typing import Any, Deque, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
-from autobot_shared.ssot_constants import TTL_7_DAYS
+from autobot_shared.ssot_constants import TTL_7_DAYS, LLMDefaults
 from autobot_shared.time_utils import now_utc, parse_utc_iso
 
 # Module-level imports for patchability in tests.
@@ -545,7 +545,7 @@ class AutonomousLoopRunner:
         try:
             response = await self._llm.chat(
                 messages=[{"role": "user", "content": prompt}],
-                temperature=0.7,
+                temperature=LLMDefaults.DEFAULT_TEMPERATURE,
                 max_tokens=600,
             )
             raw = getattr(response, "content", str(response)).strip()

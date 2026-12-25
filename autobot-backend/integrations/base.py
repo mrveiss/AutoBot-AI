@@ -18,6 +18,7 @@ from typing import Any, Dict, List
 from pydantic import BaseModel, Field
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.time_utils import now_utc
 
 logger = get_logger(__name__)
@@ -117,7 +118,7 @@ class BaseIntegration(ABC):
         url: str,
         headers: Dict[str, str] | None = None,
         json_data: Dict[str, Any] | None = None,
-        timeout: float = 30.0,
+        timeout: float = _ssot_config.timeout.default_request,
     ) -> Dict[str, Any]:
         """Make an HTTP request to the external service.
 
