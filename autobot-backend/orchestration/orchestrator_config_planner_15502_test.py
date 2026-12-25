@@ -40,3 +40,8 @@ def test_configured_limits_reach_the_orchestrator() -> None:
     configured, unset = OrchestratorConfig(_manager({}, limits)), OrchestratorConfig(_manager({}))
     assert (configured.max_parallel_tasks, configured.enable_streaming) == (7, False)
     assert (unset.max_parallel_tasks, unset.enable_streaming) == (3, True)
+
+
+def test_zero_retries_is_kept() -> None:
+    configured = OrchestratorConfig(_manager({}, {"orchestrator.retry_attempts": 0}))
+    assert (configured.retry_attempts, OrchestratorConfig(_manager({})).retry_attempts) == (0, 3)

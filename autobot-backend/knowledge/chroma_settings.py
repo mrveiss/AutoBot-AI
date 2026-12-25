@@ -41,6 +41,31 @@ def configured_collection(manager: Any) -> str:
     return str(manager.get_nested("memory.chromadb.collection_name", DEFAULT_COLLECTION) or DEFAULT_COLLECTION)
 
 
+#: ``(manager, path, collection)`` the knowledge base of this process started with; None before it starts.
+_started_with: tuple[Any, str, str] | None = None
+
+
+def settings_for_start(manager: Any) -> tuple[str, str]:
+    """``(path, collection)`` for a knowledge base that is starting, remembered for :func:`refuse_if_changed`."""
+    global _started_with
+    _started_with = (manager, configured_path(manager), configured_collection(manager))
+    return _started_with[1:]
+
+
+def refuse_if_changed(manager: Any) -> None:
+    """Raise when *manager*'s path or name changed after this process's knowledge base started.
+
+    The knowledge base keeps the store it opened, so a wipe would clear Redis and another store.
+    """
+    if _started_with is None or _started_with[0] is not manager:
+        return
+    if _started_with[1:] != (configured_path(manager), configured_collection(manager)):
+        raise VectorsWouldBeHidden(
+            "The memory.chromadb settings changed after the knowledge base started, so it still uses the previous "
+            "store. Restart the backend first. Nothing was changed."
+        )
+
+
 def hnsw_settings(manager: Any) -> tuple[str, int, int, int]:
     """``(space, construction_ef, search_ef, M)`` for a new collection; the defaults suit 545K+ vectors (#72)."""
 

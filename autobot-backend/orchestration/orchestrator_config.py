@@ -29,7 +29,8 @@ class OrchestratorConfig:
 
         self.max_parallel_tasks = int(self.config_manager.get_nested("orchestrator.max_parallel_tasks") or 3)
         self.task_timeout = int(self.config_manager.get_nested("orchestrator.task_timeout") or 300)
-        self.retry_attempts = int(self.config_manager.get_nested("orchestrator.retry_attempts") or 3)
+        retry_attempts = self.config_manager.get_nested("orchestrator.retry_attempts")
+        self.retry_attempts = 3 if retry_attempts in (None, "") else int(retry_attempts)  # 0 means no retries
         self.agent_timeout = int(self.config_manager.get_nested("orchestrator.agent_timeout") or 120)
         self.max_agents = int(self.config_manager.get_nested("orchestrator.max_agents") or 5)
         self.enable_caching = self.config_manager.get_nested("orchestrator.enable_caching", True)

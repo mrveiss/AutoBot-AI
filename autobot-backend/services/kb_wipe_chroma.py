@@ -71,15 +71,17 @@ async def default_chroma_client():
 
 
 async def refuse_where_the_kb_would_not_start(names: list[str]) -> None:
-    """Raise where the KB refuses to start because its vectors are elsewhere (#23767).
+    """Raise where the KB would refuse to start, or still uses the store it had before a settings change (#23767).
 
     A wipe there would clear Redis and leave those vectors behind. Called while planning and again before an
     approved wipe deletes anything, never between the two halves of one. *names* is :func:`kb_collection_names`.
     """
     from config.manager import get_config_manager
-    from knowledge.chroma_settings import configured_path, refuse_if_vectors_would_be_hidden
+    from knowledge.chroma_settings import configured_path, refuse_if_changed, refuse_if_vectors_would_be_hidden
 
-    path = configured_path(get_config_manager())
+    manager = get_config_manager()
+    refuse_if_changed(manager)
+    path = configured_path(manager)
     await refuse_if_vectors_would_be_hidden(path, configured=names[0], bound=names[-1])
 
 

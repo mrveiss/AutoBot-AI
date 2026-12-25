@@ -88,8 +88,7 @@ class KnowledgeBaseCore:
 
     def _init_chromadb_config(self) -> None:
         """Initialize ChromaDB configuration (Issue #398: extracted)."""
-        self.chromadb_path = chroma_settings.configured_path(self.config_manager)
-        configured = chroma_settings.configured_collection(self.config_manager)
+        self.chromadb_path, configured = chroma_settings.settings_for_start(self.config_manager)
         self.chromadb_collection = initial_collection(self, configured)  # a switched space wins (#19379)
         hnsw = chroma_settings.hnsw_settings(self.config_manager)
         self.hnsw_space, self.hnsw_construction_ef, self.hnsw_search_ef, self.hnsw_m = hnsw

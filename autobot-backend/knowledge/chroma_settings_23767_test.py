@@ -10,12 +10,18 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import HTTPException
 
+from config.loader import apply_env_overrides
 from knowledge import chroma_settings
 from services import kb_wipe_action, kb_wipe_chroma, kb_wipe_request
 
 
-def _manager(**values):
+def _manager_over(values):
+    """A manager that reads *values* on every call, so a test can change a setting while it runs."""
     return SimpleNamespace(get_nested=lambda path, default=None: values.get(path.rsplit(".", 1)[-1], default))
+
+
+def _manager(**values):
+    return _manager_over(values)
 
 
 @pytest.fixture
@@ -155,6 +161,33 @@ async def test_a_wipe_is_refused_where_the_knowledge_base_would_not_start(defaul
         await kb_wipe_action.plan_kb_wipe()
     with pytest.raises(chroma_settings.VectorsWouldBeHidden):
         await kb_wipe_action._frozen_scope(approval)
+
+
+@pytest.mark.asyncio
+async def test_a_wipe_is_refused_after_a_settings_change_until_a_restart(default_store, wipe, monkeypatch):
+    """The running knowledge base keeps the store it opened, even when the default store is empty."""
+    manager = _manager_over(wipe)
+    monkeypatch.setattr("config.manager.get_config_manager", lambda: manager)
+    monkeypatch.setattr(chroma_settings, "_started_with", None)
+    wipe.update(path="store_a")
+    assert chroma_settings.settings_for_start(manager) == ("store_a", "autobot_memory")
+    await kb_wipe_action.plan_kb_wipe()
+
+    wipe.update(path="store_b")
+    with pytest.raises(chroma_settings.VectorsWouldBeHidden, match="Restart the backend"):
+        await kb_wipe_action.plan_kb_wipe()
+
+    chroma_settings.settings_for_start(manager)
+    await kb_wipe_action.plan_kb_wipe()
+
+
+def test_the_environment_wins_over_the_config_files(monkeypatch):
+    """The index migration tells an operator to set AUTOBOT_CHROMADB_COLLECTION; the shipped file names one too."""
+    monkeypatch.setenv("AUTOBOT_CHROMADB_COLLECTION", "migrated")
+    monkeypatch.setenv("AUTOBOT_HNSW_M", "16")
+    from_files = {"memory": {"chromadb": {"path": "data/chromadb", "collection_name": "autobot_memory"}}}
+    chromadb = apply_env_overrides(from_files)["memory"]["chromadb"]
+    assert (chromadb["path"], chromadb["collection_name"], chromadb["hnsw"]) == ("data/chromadb", "migrated", {"M": 16})
 
 
 @pytest.mark.asyncio
