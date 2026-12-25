@@ -64,6 +64,19 @@ _PLAIN_PORT = ssot_config.port.redis
 _TLS_PORT = ssot_config.tls.redis_tls_port
 
 
+def _plain_port_check(config_path: str) -> str:
+    """Shell command that succeeds when every port line is one the cutover's ``sed`` can edit (#23851).
+
+    A port set through ``include`` is not seen.
+    """
+    editable = f"port (0|{_PLAIN_PORT})"
+    any_port = "^[[:space:]]*port[[:space:]]"
+    return (
+        f"sudo grep -qxE '{editable}' {config_path}"
+        f" && ! sudo grep -iE '{any_port}' {config_path} | grep -qvxE '{editable}'"
+    )
+
+
 class MTLSMigration:
     """Orchestrates mTLS migration phases."""
 
@@ -541,14 +554,10 @@ class MTLSMigration:
 
                 # #23851: the sed below edits one exact port line. A missing line (Redis then opens 6379) or
                 # another port would leave the plain port open, so stop before anything is changed.
-                ports = f"port (0|{_PLAIN_PORT})"
-                found = await conn.run(
-                    f"sudo grep -qxE '{ports}' {config_path}"
-                    f" && ! sudo grep -E '^port ' {config_path} | grep -qvxE '{ports}'"
-                )
+                found = await conn.run(_plain_port_check(config_path))
                 if found.returncode != 0:
                     # Not an exception: the handler below would roll back a cutover that never began.
-                    logger.error(f"ABORT: {config_path} does not set the configured plain port {_PLAIN_PORT}")
+                    logger.error(f"ABORT: could not confirm that {config_path} sets only the plain port {_PLAIN_PORT}")
                     return False
 
                 await conn.run(
