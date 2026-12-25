@@ -142,6 +142,7 @@ _MODULE_BLOCKING_CALLS = {
     ("subprocess", "check_output"): "subprocess.*",
     ("subprocess", "Popen"): "subprocess.*",
     ("sqlite3", "connect"): "sqlite3.connect",
+    ("autobot_shared", "connect_sqlite"): "sqlite3.connect",  # the shared opener, bare-name import (#23400)
     ("time", "sleep"): "time.sleep",
     ("os", "system"): "os.system",
 }
@@ -313,6 +314,10 @@ class _AsyncBlockingIOVisitor(ast.NodeVisitor):
         # Pattern 2: <anything>.read_text() / write_text() / read_bytes() / write_bytes()
         if attr in _PATH_FORBIDDEN_METHODS:
             self._record(node, "Path.read/write_text/bytes")
+            return
+        # The shared SQLite opener (#23400), however its module was imported: the name is unique to it.
+        if attr == "connect_sqlite":
+            self._record(node, "sqlite3.connect")
             return
         # Pattern 3: blocking stdlib calls, matched on (module, attr) (#7444 follow-up).
         # The receiver name is resolved through this file's imports first, so an
