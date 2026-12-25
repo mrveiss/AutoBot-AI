@@ -80,9 +80,6 @@ _PATTERNS = tuple(f"*{suffix}" for suffix in _SUFFIXES) + ("*Dockerfile*", "*.en
 _SDK_NAME = "plugin_sdk"
 _SDK_SHIM_TEST = "autobot-backend/tests/test_plugin_sdk_shim.py"
 _IMPORTS_ALLOWED = {
-    ("autobot-backend/async_chat_workflow.py", "retry_mechanism"): (
-        "held by open PR #23799 when #23161 landed; the backend shim makes it the same objects"
-    ),
     ("autobot_shared/circuit_breaker_shim_identity_18554_test.py", "circuit_breaker"): (
         "imports the backend shim to prove it is the shared objects"
     ),
