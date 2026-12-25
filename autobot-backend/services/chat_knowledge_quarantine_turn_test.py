@@ -23,7 +23,7 @@ from context_window_manager import ContextWindowManager
 from knowledge.search_filters import SYSTEM_SCOPE
 from security.prompt_injection_detector import InjectionRisk
 from services.chat_knowledge_service import ChatKnowledgeService
-from services.knowledge.grounding import build_grounded_context, keep_cited_sources
+from services.knowledge.grounding import CITATION_INSTRUCTION, build_grounded_context, keep_cited_sources
 from services.knowledge.rag_firewall import QUARANTINE_MESSAGE, quarantine_citations
 
 MARK = "\u200b"
@@ -241,6 +241,24 @@ async def test_a_dropped_knowledge_section_lists_no_sources(mock_rag_service, sa
     assert "alpha" not in params["prompt"] and "[Source" not in params["prompt"]
     assert params["citations"] == [] and session.metadata["last_citations"] == []
     assert params["used_knowledge"] is False and session.metadata["used_knowledge"] is False
+
+
+@pytest.mark.asyncio
+async def test_knowledge_left_with_no_source_is_dropped_whole(mock_rag_service, sample_search_results):
+    handler, session = _chat(mock_rag_service, sample_search_results[0], *LONG_SOURCES)
+    fitted = []
+
+    def allocate(*args):
+        fitted.append(LLMHandlerMixin._allocate_prompt_sections(handler, *args))
+        return fitted[-1]
+
+    handler._allocate_prompt_sections = allocate
+    params = await _request_params(handler, session, budget=212)
+
+    ((knowledge, _, _),) = fitted  # the allocator alone keeps a frame around part of the instruction
+    assert CITATION_INSTRUCTION[:40] in knowledge and "alpha" not in knowledge
+    assert CITATION_INSTRUCTION[:40] not in params["prompt"] and "KNOWLEDGE" not in params["prompt"]
+    assert params["citations"] == [] and params["used_knowledge"] is False
 
 
 def test_a_source_that_imitates_a_label_cannot_keep_a_cut_source_listed():

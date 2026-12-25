@@ -27,11 +27,10 @@ Usage::
 from __future__ import annotations
 
 import os
-import re
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import Any, Iterator
 
 from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
@@ -339,39 +338,53 @@ def _delimit(content: str, source: ContentSource) -> str:
     return frame_untrusted_text(open_tag, _UNTRUSTED_CLOSE, content, names=(_UNTRUSTED_NAME,), trailer=_SYSTEM_NOTE)
 
 
-# One frame as ``_delimit`` wrote it: (opening marker line)(text)(closing marker, system note, quarantine note).
-# Framed text cannot hold these markers (``frame_untrusted_text`` defuses look-alikes), so a match is a real frame.
-_FRAME_RE = re.compile(
-    "(" + re.escape(_UNTRUSTED_OPEN).replace(re.escape("{source}"), r"\w+") + "\n)"
-    "(.*?)"
-    "(\n" + re.escape(f"{_UNTRUSTED_CLOSE}\n{_SYSTEM_NOTE}") + "(?:\n" + re.escape(_SANITIZED_NOTE) + ")?)",
-    re.DOTALL,
-)
+def _delimited_frames(content: str) -> Iterator[tuple[int, int, int, int]]:
+    """``(start, text_start, text_end, end)`` of each frame ``_delimit`` wrote into *content*, in order.
+
+    Framed text cannot hold these markers (``frame_untrusted_text`` defuses look-alikes), so a frame's opener is
+    the last one before its closer. One pass, linear in the length of *content* (#23796): each closer is searched
+    for after the last, and its opener only between the two. ``end`` includes the notes after the closer.
+    """
+    opener, opener_end = _UNTRUSTED_OPEN.split("{source}")
+    opener_end += "\n"
+    closer = f"\n{_UNTRUSTED_CLOSE}\n{_SYSTEM_NOTE}"
+    quarantine_note = f"\n{_SANITIZED_NOTE}"
+    after = 0
+    while (text_end := content.find(closer, after)) >= 0:
+        end = text_end + len(closer)
+        if content.startswith(quarantine_note, end):
+            end += len(quarantine_note)
+        start = content.rfind(opener, after, text_end)
+        after = end
+        if start < 0:
+            continue
+        source_end = content.find(opener_end, start + len(opener), text_end)
+        if source_end >= 0 and content[start + len(opener) : source_end].isalpha():
+            yield start, source_end + len(opener_end), text_end, end
 
 
 def trim_framed(content: str, max_chars: int) -> str:
-    """Cut *content* to *max_chars* from the end without opening a frame (#23796).
+    """Cut *content* to *max_chars* from the end without opening a frame of ``_delimit`` (#23796).
 
     The head is kept. Text inside a frame is shortened and its markers and notes stay; a frame with no room for
     any text is dropped whole, with all that follows it. Text with no frame is simply cut.
     """
     if len(content) <= max_chars:
         return content
-    # [outside, open, text, close, outside, open, text, close, ..., outside]
-    parts = _FRAME_RE.split(content)
-    kept, room = "", max(0, max_chars)
-    for at in range(0, len(parts), 4):
-        kept += parts[at][:room]
-        room = max(0, max_chars - len(kept))
-        if at + 1 == len(parts):
-            break
-        opening, text, closing = parts[at + 1 : at + 4]
-        text_room = room - len(opening) - len(closing)
+    kept: list[str] = []
+    room, done = max(0, max_chars), 0
+    for start, text_start, text_end, end in _delimited_frames(content):
+        kept.append(content[done : min(start, done + room)])
+        room -= len(kept[-1])
+        text_room = room - (text_start - start) - (end - text_end)
         if text_room <= 0:
-            break
-        kept += opening + text[:text_room] + closing
-        room = max(0, max_chars - len(kept))
-    return kept
+            return "".join(kept)
+        text = content[text_start : min(text_end, text_start + text_room)]
+        kept += [content[start:text_start], text, content[text_end:end]]
+        room = text_room - len(text)
+        done = end
+    kept.append(content[done : done + room])
+    return "".join(kept)
 
 
 async def _emit_firewall_event(verdict: FirewallVerdict, task_id: str | None) -> None:

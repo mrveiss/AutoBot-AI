@@ -647,7 +647,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         knowledge_context, trajectory_context, conversation_context = self._allocate_prompt_sections(
             knowledge_context, trajectory_context, conversation_context, message, model_name, system_prompt
         )
-        keep_cited_sources(retrieved, knowledge_context, session and session.metadata)
+        knowledge_context = keep_cited_sources(retrieved, knowledge_context, session and session.metadata)
         prefix = ""
         if knowledge_context:
             prefix += knowledge_context + "\n"

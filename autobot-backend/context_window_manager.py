@@ -53,7 +53,7 @@ def _get_compression_service():
 
 
 def _head_trim(content: str, max_chars: int) -> str:
-    """Keep the head, drop the tail, never cut a firewall frame open (#23796).
+    """Keep the head, drop the tail, never cut a content-firewall ``_delimit`` frame open (#23796).
 
     The default. #13640 decides *how much* a section gets; one with a better way
     to shrink passes its own ``trim`` (e.g. ``prompt_manager._truncate_large_file``).

@@ -10,6 +10,7 @@ and before #13640 concatenated all four with no budget whatsoever. These tests
 prove the assembly now fits the model window and reports what it shed.
 """
 
+import time
 from unittest.mock import patch
 
 import pytest
@@ -218,7 +219,8 @@ async def test_a_trimmed_knowledge_section_keeps_its_markers_and_note():
 
 
 @pytest.mark.asyncio
-async def test_a_trimmed_trajectory_section_keeps_its_markers_and_note():
+async def test_a_framed_trajectory_section_keeps_its_frame():
+    """The allocator only: the text is framed here, and the chat's trajectory block has no frame yet (#23812)."""
     framed = await _firewalled("earlier answer " * 1000, ContentSource.UNKNOWN)
 
     _, trajectory = _fitted_sections(1000, trajectory=framed)
@@ -251,11 +253,41 @@ async def test_text_around_several_frames_is_cut_and_each_kept_frame_stays_whole
     noted = f"{first}\n{firewall._SANITIZED_NOTE}"
     content = f"before\n{noted}\nbetween\n{second}\nafter"
 
-    into_second = firewall.trim_firewalled(content, content.index("z " * 100) + len(second) - 100)
-    no_room_for_second = firewall.trim_firewalled(content, content.index("z " * 100))
+    into_second = firewall.trim_framed(content, content.index("z " * 100) + len(second) - 100)
+    no_room_for_second = firewall.trim_framed(content, content.index("z " * 100))
 
     assert into_second.startswith(f"before\n{noted}\nbetween\n")
     assert into_second.endswith(f"\n{firewall._UNTRUSTED_CLOSE}\n{firewall._SYSTEM_NOTE}")
     assert 0 < into_second.count("z") < second.count("z")
     assert no_room_for_second == f"before\n{noted}\nbetween\n"
-    assert firewall.trim_firewalled("plain text", 5) == "plain"
+    assert firewall.trim_framed("plain text", 5) == "plain"
+
+
+_OPENER = firewall._UNTRUSTED_OPEN.format(source="rag")
+_CLOSER = f"\n{firewall._UNTRUSTED_CLOSE}\n{firewall._SYSTEM_NOTE}"
+_HOSTILE_UNITS = {
+    "openers without a closer": f"{_OPENER}\n",
+    "partial openers": f"{_OPENER[:-3]}\n",
+    "closers without an opener": f"{_CLOSER}\n",
+    "partial opener then closer": f"{_OPENER[:-3]}{_CLOSER}\n",
+    "whole frames": f"{_OPENER}\nx{_CLOSER}\n",
+}
+
+
+def _trim_seconds(unit: str, length: int) -> float:
+    """CPU time to halve *length* characters of *unit* repeated: the best of three."""
+    content = unit * (length // len(unit))
+    times = []
+    for _ in range(3):
+        started = time.process_time()
+        firewall.trim_framed(content, len(content) // 2)
+        times.append(time.process_time() - started)
+    return min(times)
+
+
+@pytest.mark.parametrize("unit", _HOSTILE_UNITS.values(), ids=_HOSTILE_UNITS.keys())
+def test_trimming_hostile_text_grows_with_its_length_not_its_square(unit):
+    """Eight times the text: linear work costs about 8x, quadratic 64x. The floor absorbs timer noise."""
+    small, large = _trim_seconds(unit, 10_000), _trim_seconds(unit, 80_000)
+
+    assert large < 24 * max(small, 0.005), f"{small:.4f}s -> {large:.4f}s"
