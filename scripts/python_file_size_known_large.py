@@ -144,7 +144,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/chat_history/context_overflow.py": 679,
     "autobot-backend/chat_history/session.py": 758,
     "autobot-backend/chat_workflow/graph.py": 1285,  # #19715; #21023
-    "autobot-backend/chat_workflow/llm_handler.py": 1139,  # #20852: model reaches the refresh
+    "autobot-backend/chat_workflow/llm_handler.py": 1131,  # #23773: budgeting moved into retrieval
     "autobot-backend/chat_workflow/manager.py": 3670,  # #17273: turn_control; #19753: reasoning_kwargs
     "autobot-backend/chat_workflow/tool_handler.py": 3438,  # #11542 dispatch merge + #14068 mirror + #19950
     "autobot-backend/chat_workflow/wired_hooks_test.py": 653,
@@ -322,7 +322,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/services/knowledge/autonomous_loop.py": 798,
     "autobot-backend/services/knowledge/code_indexer.py": 1060,
     "autobot-backend/services/knowledge/doc_indexer.py": 1098,
-    "autobot-backend/services/knowledge/service.py": 849,  # train 48: #18935 merged onto #18945
+    "autobot-backend/services/knowledge/service.py": 744,  # #23773: grounding helpers moved to grounding.py
     "autobot-backend/services/knowledge/test_autonomous_loop.py": 708,
     "autobot-backend/services/knowledge/test_doc_indexer.py": 1462,
     "autobot-backend/services/knowledge/test_kb_synthesizer.py": 802,
@@ -404,7 +404,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/workflow_scheduler.py": 1070,
     "autobot-npu-worker/npu_worker_pool_test.py": 1010,
     "autobot-slm-backend/api/code_source.py": 700,
-    "autobot-slm-backend/api/code_sync.py": 5733,  # #19352, #19367, #20743, #21334, #18056 (was 5779)
+    "autobot-slm-backend/api/code_sync.py": 5732,  # #19352, #19367, #20743, #21334, #18056 (was 5779)
     "autobot-slm-backend/api/errors.py": 866,
     "autobot-slm-backend/api/infrastructure.py": 700,
     "autobot-slm-backend/api/monitoring.py": 1081,

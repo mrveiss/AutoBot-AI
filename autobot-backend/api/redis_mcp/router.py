@@ -63,6 +63,7 @@ from autobot_shared.auth.permissions import is_admin_role
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_management.types import DATABASE_MAPPING
+from autobot_shared.ssot_constants import QueryDefaults
 from services.mcp_approval_grant import GRANT_HEADER, GRANT_SESSION_HEADER, redeem_grant
 from type_defs.common import Metadata
 
@@ -358,7 +359,7 @@ async def _wrap_vector_search(args: dict) -> Metadata:
         query_vector=args.get("query_vector"),
         query_text=args.get("query_text"),
         index_name=args.get("index_name", "idx:agent_memory"),
-        top_k=args.get("top_k", 10),
+        top_k=args.get("top_k", QueryDefaults.DEFAULT_TOP_K),
         return_fields=args.get("return_fields"),
         database=args.get("database", "memory"),
     )
@@ -370,7 +371,7 @@ async def _wrap_hybrid_search(args: dict) -> Metadata:
         query_text=args.get("query_text"),
         filter_expression=args.get("filter_expression", ""),
         index_name=args.get("index_name", "idx:agent_memory"),
-        top_k=args.get("top_k", 10),
+        top_k=args.get("top_k", QueryDefaults.DEFAULT_TOP_K),
         return_fields=args.get("return_fields"),
         database=args.get("database", "memory"),
     )

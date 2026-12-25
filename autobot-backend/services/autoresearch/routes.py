@@ -2,11 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""
-AutoResearch REST API
-
-Issue #2597: Endpoints for managing experiments, viewing results, and stats.
-"""
+"""AutoResearch REST API: endpoints for managing experiments, viewing results, and stats (#2597)."""
 
 from __future__ import annotations
 
@@ -19,6 +15,7 @@ from pydantic import BaseModel, Field
 from auth_middleware import check_admin_permission
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.ssot_constants import LLMDefaults
 from constants.error_constants import ERR_EXPERIMENT_NOT_FOUND, ERR_SESSION_NOT_FOUND
 from constants.ttl_constants import TTL_24_HOURS
 from llm_shared.response_failure import response_failed
@@ -535,7 +532,11 @@ async def register_optimization_target(
         from services.llm_service import get_llm_service
 
         llm = get_llm_service()
-        response = await llm.chat(messages=[{"role": "user", "content": prompt}], temperature=0.7, max_tokens=1024)
+        response = await llm.chat(
+            messages=[{"role": "user", "content": prompt}],
+            temperature=LLMDefaults.DEFAULT_TEMPERATURE,
+            max_tokens=LLMDefaults.SYNTHESIS_MAX_TOKENS,
+        )
         if response_failed(response, what="register_optimization_target default benchmark"):
             raise RuntimeError(f"default benchmark LLM call failed for {body.agent_name!r}")
         return response.content
@@ -600,10 +601,9 @@ async def submit_variant_score(
         _json.dumps({"score": body.score, "comment": body.comment}),
         ex=TTL_24_HOURS,
     )
-    # Push a notification so HumanReviewScorer.score() unblocks immediately
-    # instead of busy-polling.  The notify key is short-lived — the scorer
-    # consumes it via BLPOP, and we set a 24-hour TTL as a safety net in case
-    # the scorer is not currently waiting.
+    # Push a notification so HumanReviewScorer.score() unblocks immediately instead of busy-polling.  The notify key is
+    # short-lived — the scorer consumes it via BLPOP, and we set a 24-hour TTL as a safety net in case the scorer is not
+    # currently waiting.
     await redis.lpush(notify_key, "ready")
     await redis.expire(notify_key, TTL_24_HOURS)
     return {"status": "scored", "variant_id": variant_id, "score": body.score}

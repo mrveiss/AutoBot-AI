@@ -33,6 +33,7 @@ from typing import Dict, List, Optional
 
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.subprocess_reap import communicate_or_kill
 from services.deploy_artifacts import RSYNC_NEVER_WORLD_WRITABLE
 
 logger = get_logger(__name__)
@@ -110,7 +111,7 @@ async def _deploy_constraints_dir(source_root: str, steps: List[str]) -> None:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        _, _ = await asyncio.wait_for(proc.communicate(), timeout=_CONSTRAINTS_RSYNC_TIMEOUT_S)
+        _, _ = await communicate_or_kill(proc, timeout=_CONSTRAINTS_RSYNC_TIMEOUT_S)
         if proc.returncode == 0:
             steps.append("constraints: deployed ok")
         else:
@@ -159,7 +160,7 @@ async def _deploy_repo_root_requirements(source_root: str, steps: List[str]) -> 
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )
-            _, _ = await asyncio.wait_for(proc.communicate(), timeout=_ROOT_REQS_CP_TIMEOUT_S)
+            _, _ = await communicate_or_kill(proc, timeout=_ROOT_REQS_CP_TIMEOUT_S)
             if proc.returncode == 0:
                 steps.append(f"root-reqs: {filename} deployed ok")
             else:
@@ -196,7 +197,7 @@ async def _run_alembic_upgrade_subprocess(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_ALEMBIC_UPGRADE_TIMEOUT_S)
+        stdout, _ = await communicate_or_kill(proc, timeout=_ALEMBIC_UPGRADE_TIMEOUT_S)
         out = stdout.decode(errors="replace") if stdout else ""
         if proc.returncode == 0:
             logger.info("drift resolve: alembic upgrade ok for %s", component)

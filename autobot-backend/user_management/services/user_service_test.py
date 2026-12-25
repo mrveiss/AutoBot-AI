@@ -14,7 +14,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from autobot_shared.db_session import POST_COMMIT_CALLBACKS
 from autobot_shared.time_utils import now_utc
+from autobot_shared.user_management import user_service_lifecycle
 from autobot_shared.user_management.user_service_errors import InvalidCredentialsError, UserNotFoundError
 from user_management.services.user_service import UserService
 
@@ -26,7 +28,15 @@ def mock_session():
     session.execute = AsyncMock()
     session.flush = AsyncMock()
     session.add = MagicMock()
+    session.info = {POST_COMMIT_CALLBACKS: []}  # as async_session_scope seeds it
     return session
+
+
+@pytest.fixture(autouse=True)
+def _epoch_store():
+    """A change records a password epoch, and is refused when it cannot (#23797)."""
+    with patch.object(user_service_lifecycle, "set_password_epoch", AsyncMock(return_value=1234)):
+        yield
 
 
 @pytest.fixture

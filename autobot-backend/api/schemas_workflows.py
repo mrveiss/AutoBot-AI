@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Literal
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
 from api.schemas_common import MAX_THOUGHT_COUNT, SuccessMessageResponse
+from autobot_shared.ssot_config import config as _ssot_config
 from constants.path_constants import PATH
 from services.trigger_service import TriggerType
 from type_defs.common import Metadata
@@ -2403,13 +2404,11 @@ class ResearchPreferences(BaseModel):
 # http_client_mcp.py schemas
 # ---------------------------------------------------------------------------
 
-from pydantic import field_validator as _http_client_field_validator
-
 from type_defs.common import JSONObject as _HTTPClientJSONObject
 
 _HTTP_CLIENT_VALID_URL_SCHEMES = ("http://", "https://")
-_HTTP_CLIENT_DEFAULT_TIMEOUT = 30  # seconds
-_HTTP_CLIENT_MAX_TIMEOUT = 120  # seconds
+HTTP_CLIENT_MAX_TIMEOUT = 120  # seconds
+HTTP_CLIENT_DEFAULT_TIMEOUT = min(max(int(_ssot_config.timeout.mcp_call), 1), HTTP_CLIENT_MAX_TIMEOUT)  # #19730
 
 
 class HTTPClientMCPTool(BaseModel):
@@ -2427,13 +2426,13 @@ class HTTPRequestBase(BaseModel):
     url: str = Field(..., description="Target URL for the request")
     headers: Dict[str, str] | None = Field(default=None, description="Optional HTTP headers")
     timeout: int | None = Field(
-        default=_HTTP_CLIENT_DEFAULT_TIMEOUT,
+        default=HTTP_CLIENT_DEFAULT_TIMEOUT,
         ge=1,
-        le=_HTTP_CLIENT_MAX_TIMEOUT,
-        description=f"Request timeout in seconds (1-{_HTTP_CLIENT_MAX_TIMEOUT})",
+        le=HTTP_CLIENT_MAX_TIMEOUT,
+        description=f"Request timeout in seconds (1-{HTTP_CLIENT_MAX_TIMEOUT})",
     )
 
-    @_http_client_field_validator("url")
+    @field_validator("url")
     @classmethod
     def validate_url_format(cls, v):
         """Ensure URL is properly formatted."""

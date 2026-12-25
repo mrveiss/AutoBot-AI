@@ -356,7 +356,7 @@ class AsyncChatWorkflow:
         """Budget KB context via ContextWindowManager (#10735/#10837).
 
         Delegates to the shared budget_grounded_context helper
-        (services/knowledge/service.py) with model_name=None so the YAML default
+        (services/knowledge/grounding.py) with model_name=None so the YAML default
         model budget applies.  Returns empty string when kb_results is empty.
         """
         from services.knowledge.service import budget_grounded_context

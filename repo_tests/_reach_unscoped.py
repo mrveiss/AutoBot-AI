@@ -27,6 +27,8 @@ UNSCOPED = frozenset(
         # #22825: every tracked .py file, since an inline bytes decode could be copied into any component;
         # the population is the whole tree by suffix, not a set of prefixes.
         "decode-redis-value-one-home",
+        # #23553: every tracked .py file, since a private own-scope walker can be written in any component.
+        "own-scope-walker-one-home-23553",
         "ansible-apt-repo-budget-override-sweep",
         # #17419: the population is the AUTOBOT_* alias NAMES the census extracts, not paths, so no prefix
         # describes it; its file reach is the scoped "env-alias-registry-gap" declaration in the same guard.

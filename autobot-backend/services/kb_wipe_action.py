@@ -49,7 +49,14 @@ from services.kb_approved_delete import (
     require_approved,
     run_audited_delete,
 )
-from services.kb_wipe_chroma import ChromaFactory, clear_chroma, frozen_collections, kb_collection_names, plan_chroma
+from services.kb_wipe_chroma import (
+    ChromaFactory,
+    clear_chroma,
+    frozen_collections,
+    kb_collection_names,
+    plan_chroma,
+    refuse_where_the_kb_would_not_start,
+)
 from services.kb_wipe_redis import (
     KB_WIPE_DATABASES,
     ClientFactory,
@@ -90,7 +97,9 @@ async def plan_kb_wipe(
 ) -> dict:
     """Read only: what a wipe would delete (Redis KB indexes and prefixes, Chroma KB collections), with counts."""
     stores = await asyncio.to_thread(plan_redis, client_factory)
-    collections = await plan_chroma(await asyncio.to_thread(kb_collection_names), chroma_factory)
+    names = await asyncio.to_thread(kb_collection_names)
+    await refuse_where_the_kb_would_not_start(names)
+    collections = await plan_chroma(names, chroma_factory)
     return {
         "scope_note": PLATFORM_WIDE_NOTE,
         "databases": stores,
@@ -268,6 +277,7 @@ async def _frozen_scope(approval: "Approval") -> dict:
     if not isinstance(plan, dict):
         raise ValueError(f"approval {approval.id} carries no plan; the wipe is refused")
     allowed = await asyncio.to_thread(kb_collection_names)  # read now: the wipe changes what this reads
+    await refuse_where_the_kb_would_not_start(allowed)
     try:
         return {
             "redis": frozen_redis_scope(plan["databases"]),

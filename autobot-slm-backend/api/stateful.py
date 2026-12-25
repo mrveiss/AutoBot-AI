@@ -20,6 +20,7 @@ from typing_extensions import Annotated
 
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
+from autobot_shared.subprocess_reap import communicate_or_kill
 from models.database import Backup, BackupServiceType, BackupStatus, Node, Replication, ReplicationStatus
 from models.schemas import (
     ActionResponse,
@@ -604,13 +605,9 @@ async def _run_redis_ssh_check(host: str):
         *ssh_destination_args(effective_ssh_user(), host),
         "redis-cli PING && redis-cli INFO keyspace && redis-cli DBSIZE",
     ]
-    process = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=15)
-    return process.returncode, stdout, stderr
+    process = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    out = await communicate_or_kill(process, timeout=15)
+    return process.returncode, *out
 
 
 def _build_redis_checks_from_result(returncode: int, stdout: bytes, stderr: bytes):

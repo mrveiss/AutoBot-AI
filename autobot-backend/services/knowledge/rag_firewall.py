@@ -34,7 +34,8 @@ def quarantine_citations(*citation_lists: List[Dict[str, Any]]) -> None:
     """
     for citations in citation_lists:
         for citation in citations:
-            citation["content"] = QUARANTINE_MESSAGE
+            if citation.get("content"):  # an empty one holds no [Source N] number, and must not gain one (#23796)
+                citation["content"] = QUARANTINE_MESSAGE
 
 
 async def inspect_and_quarantine(

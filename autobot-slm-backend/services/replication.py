@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.ssot_config import config as ssot_config
 from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT, DEFAULT_SSH_USER, effective_ssh_port, effective_ssh_user
+from autobot_shared.subprocess_reap import communicate_or_kill
 from config import settings
 from models.database import Node, Replication, ReplicationStatus
 from services.ansible_utils import run_single_host_playbook
@@ -656,8 +657,7 @@ class ReplicationService:
         return [
             "/usr/bin/ssh",
             *ssh_options("StrictHostKeyChecking=accept-new", "ConnectTimeout=10"),
-            "-p",
-            str(ssh_port),
+            *("-p", str(ssh_port)),
             *ssh_destination_args(ssh_user, host),
             remote_command,
         ]
@@ -670,7 +670,7 @@ class ReplicationService:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, _ = await asyncio.wait_for(process.communicate(input=auth.stdin), timeout=15)
+        stdout, _ = await communicate_or_kill(process, timeout=15, input=auth.stdin)
         return stdout.decode() if process.returncode == 0 else None
 
     def _parse_keyspace_output(self, output: str) -> Dict:

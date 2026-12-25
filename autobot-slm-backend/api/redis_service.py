@@ -24,7 +24,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException, status
 
-from autobot_shared.subprocess_reap import kill_and_reap
+from autobot_shared.subprocess_reap import communicate_or_kill, kill_and_reap
 from autobot_shared.time_utils import utc_timestamp
 
 logger = logging.getLogger(__name__)
@@ -106,7 +106,7 @@ async def _fetch_redis_info() -> tuple[int | None, int | None, int | None, int |
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        raw_out, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+        raw_out, _ = await communicate_or_kill(proc, timeout=5.0)
     except Exception:
         return None, None, None, None
 

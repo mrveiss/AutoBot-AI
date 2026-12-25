@@ -41,6 +41,8 @@ DEPRECATED_LOGS_DIR_ENV = "AUTOBOT_LOG_DIR"
 #: Unset: there is no single deploy path (each route sets its own), so the resolver decides.
 LOGS_DIR_DEFAULT = ""
 _STATE_HOME_ENV = "XDG_STATE_HOME"
+#: The ONE default log level, here because ``ssot_config`` and ``logging_manager`` both read this module (#19730).
+DEFAULT_LOG_LEVEL = "INFO"
 
 #: Called with the path that could not be created or opened, and the error, at the first write.
 UnwritableCallback = Callable[[Path, OSError], None]

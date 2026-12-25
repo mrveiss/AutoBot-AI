@@ -520,6 +520,7 @@ DECLARED_SCOPES = {
     ),
     "store-fact-chokepoint": ("autobot-backend/", "autobot_shared/"),
     "ssh-restart-executor-scan": ("autobot-slm-backend",),
+    "config-manager-dotted-get-23767": ("autobot-backend",),
     "ssot-rehardcode-scan-19730": ("autobot-backend", "autobot_shared", "autobot-slm-backend"),
     "browser-service-routes-scan-19490": (
         "autobot-backend",
@@ -545,6 +546,9 @@ DECLARED_SCOPES = {
         "autobot_shared",
         "autobot-infrastructure",
         "autobot-npu-worker",
+    ),
+    "asyncio-subprocess-timeout-stops-child": (
+        *("autobot-backend", "autobot-slm-backend", "autobot_shared", "autobot-infrastructure", "autobot-npu-worker"),
     ),
     "schema-packages-manifests": (
         "autobot-backend",
