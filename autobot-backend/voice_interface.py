@@ -14,18 +14,16 @@ It captures and plays audio; it loads no speech engine (#23678):
 import asyncio
 import os
 import tempfile
-from pathlib import Path
 from typing import Any, Dict, Optional
 
 import aiohttp
-import yaml
 
 from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.config_file_loading import load_config_file
-from autobot_shared.generated_file_output import write_atomically
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError
 from autobot_shared.ssot_config import config
+from config.manager import get_config_manager
 from services.offline_speech import get_offline_speech_engine
 
 logger = get_logger(__name__)
@@ -34,9 +32,10 @@ logger = get_logger(__name__)
 class VoiceInterface:
     """Server microphone and speakers, on top of the shared speech pipeline."""
 
-    def __init__(self, config_path: str = "config/config.yaml"):
+    def __init__(self, config_path: str | None = None):
         """Initialize from the ``voice_interface`` section of the YAML at *config_path*."""
-        self.config = self._load_config(config_path)
+        # #22639: by default the backend's own config.yaml, the one ConfigManager reads and saves.
+        self.config = self._load_config(config_path or str(get_config_manager().base_config_file))
         self.voice_config = self.config.get("voice_interface", {})
 
         self.coqui_model = self.voice_config.get("coqui_model", config.coqui_model)
@@ -259,23 +258,11 @@ class VoiceInterface:
 
 # Example Usage (for testing)
 if __name__ == "__main__":
-    # Ensure config.yaml exists for testing
-    if not os.path.exists("config/config.yaml"):
-        logger.info("config/config.yaml not found. Copying from template for testing.")
-        os.makedirs("config", exist_ok=True)
-        with open("config/config.yaml.template", "r", encoding="utf-8") as f_template:
-            write_atomically(Path("config/config.yaml"), f_template.read())  # never truncates the live config (#18482)
-
-    # Add voice_interface section to config.yaml for testing
-    with open("config/config.yaml", "r", encoding="utf-8") as f:
-        cfg = yaml.safe_load(f)
-    if "voice_interface" not in cfg:
-        cfg["voice_interface"] = {
-            "enabled": True,
-            "continuous_listening": False,
-            "push_to_talk_key": "space",
-        }
-        write_atomically(Path("config/config.yaml"), yaml.safe_dump(cfg, indent=2))
+    # Read-only (#22639): the class reads the real config, so demo defaults stay in memory.
+    demo = VoiceInterface()
+    if not demo.voice_config:
+        demo.voice_config = {"enabled": True, "continuous_listening": False, "push_to_talk_key": "space"}
+        demo.push_to_talk_key = "space"
 
     async def test_voice_interface():
         """Test voice interface with speech recognition and TTS demos.
