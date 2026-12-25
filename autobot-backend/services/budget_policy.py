@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import RedisDatabase, get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 from constants.ttl_constants import TTL_24_HOURS
 from models.heartbeat import AgentRuntimeState, AgentWakeupRequest, new_control_id
@@ -136,7 +137,7 @@ async def list_policies_for_scope(scope: str, scope_id: str, include_disabled: b
     raw_ids = await r.smembers(idx_key)
     results: List[BudgetPolicy] = []
     for raw_id in raw_ids:
-        pid = raw_id.decode() if isinstance(raw_id, bytes) else raw_id
+        pid = decode_redis_value(raw_id)
         p = await get_policy(pid)
         if p and (p.enabled or include_disabled):
             results.append(p)
@@ -147,7 +148,7 @@ async def list_all_policies() -> List[BudgetPolicy]:
     r = await _get_redis()
     results: List[BudgetPolicy] = []
     async for raw_key in r.scan_iter(f"{_POLICY_NS}:*"):
-        key = raw_key.decode() if isinstance(raw_key, bytes) else raw_key
+        key = decode_redis_value(raw_key)
         # Skip index keys
         if not key.startswith(f"{_POLICY_NS}:") or key.startswith(f"{_POLICY_IDX_NS}"):
             continue

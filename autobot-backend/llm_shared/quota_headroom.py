@@ -68,6 +68,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 
 logger = get_logger(__name__)
@@ -190,8 +191,7 @@ class QuotaHeadroomStore:
             raw = await redis.get(key)
             if raw is None:
                 return None
-            if isinstance(raw, bytes):
-                raw = raw.decode("utf-8")
+            raw = decode_redis_value(raw)
             return _decode_entry(raw, key)
         except _REDIS_UNAVAILABLE:
             logger.debug("quota_headroom: Redis unavailable — checking in-process fallback for %s", key)
@@ -214,8 +214,7 @@ class QuotaHeadroomStore:
                 raw_val = await redis.get(raw_key)
                 if raw_val is None:
                     continue
-                if isinstance(raw_val, bytes):
-                    raw_val = raw_val.decode("utf-8")
+                raw_val = decode_redis_value(raw_val)
                 entry = _decode_entry(raw_val, raw_key)
                 if entry is not None:
                     entries.append(entry)

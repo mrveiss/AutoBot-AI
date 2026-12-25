@@ -56,6 +56,7 @@ import aiohttp
 
 from autobot_shared.env_utils import env_int
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = logging.getLogger(__name__)
 
@@ -412,7 +413,7 @@ class PaperclipClient:
             return None
         try:
             value = await self._redis.get(key)
-            return value.decode() if isinstance(value, bytes) else value
+            return decode_redis_value(value)
         except Exception as exc:
             logger.warning("paperclip_client: Redis GET %s failed: %s", key, exc)
             return None

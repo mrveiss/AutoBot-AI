@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from llm_shared.pricing.sources import ModelPricing
 
 logger = get_logger(__name__)
@@ -65,11 +66,6 @@ def _is_renewable_price_key(key: str) -> bool:
     recent, which is the manufactured freshness this whole area is about.
     """
     return not key.startswith(_OVERRIDE_PREFIX) and key not in (_STATUS_KEY, _CROSSCHECK_KEY)
-
-
-def _as_text(key) -> str:
-    """Redis keys come back as bytes or str depending on decode_responses."""
-    return key.decode() if isinstance(key, (bytes, bytearray)) else str(key)
 
 
 def _override_key(model_id: str) -> str:
@@ -253,7 +249,7 @@ class PricingRedisStore:
             raise ConnectionError("PricingRedisStore: no Redis client available")
         seen: set[str] = set()
         async for raw_key in redis.scan_iter(f"{_KEY_PREFIX}:*"):
-            key = _as_text(raw_key)
+            key = decode_redis_value(raw_key)
             if _is_renewable_price_key(key):
                 seen.add(key)
         return len(seen)
@@ -287,7 +283,7 @@ class PricingRedisStore:
             # asserting the count, which is why the count is returned at all.
             seen: set[str] = set()
             async for raw_key in redis.scan_iter(f"{_KEY_PREFIX}:*"):
-                key = _as_text(raw_key)
+                key = decode_redis_value(raw_key)
                 if key in seen or not _is_renewable_price_key(key):
                     continue
                 seen.add(key)

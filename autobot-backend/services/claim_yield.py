@@ -47,6 +47,7 @@ from autobot_shared.coordination.work_claims import ClaimUnavailable, Scope
 from autobot_shared.coordination.yield_ask import YieldRequest, issue_yield_request
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -139,7 +140,7 @@ async def await_decision(request: YieldRequest, *, timeout_s: float | None = Non
         except asyncio.TimeoutError:
             break
         if raw is not None:
-            return raw.decode() if isinstance(raw, bytes) else raw
+            return decode_redis_value(raw)
         await asyncio.sleep(min(_POLL_S, max(0.0, deadline - time.monotonic())))
     logger.info(
         "claim_yield: %s unanswered by task %s after %ss — treating as hold",

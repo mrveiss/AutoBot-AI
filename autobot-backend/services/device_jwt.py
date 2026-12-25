@@ -57,6 +57,7 @@ from typing import Dict
 from autobot_shared.auth.jwt_core import JWTDecodeError, decode_jwt, encode_jwt
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from services.audit.audit import AuditAction, audit_record
 from services.device_owner_revocation import reject_if_owner_revoked
 
@@ -217,7 +218,7 @@ async def _read_device_state(device_id: str) -> str:
 
 def _decode_cached_state(cached: object) -> str:
     """Map a cached value to a state, tolerating the pre-#14964 "1"/"0" form."""
-    raw = cached.decode() if isinstance(cached, (bytes, bytearray)) else str(cached)
+    raw = decode_redis_value(cached)
     if raw in _DEVICE_STATES:
         return raw
     return STATE_ACTIVE if raw == "1" else STATE_ABSENT
