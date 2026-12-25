@@ -113,7 +113,7 @@ EXTERNAL_CALLER_PREFIXES: dict[str, str] = {
     "/api/integrations/microsoft365": "an administrator, over HTTP (no UI yet; umbrella #13707)",
     # #23809: Alertmanager posts its alerts here. The monitoring role builds the address from a scheme, host and port
     # chosen per install (`alertmanager_webhook_url`), so the detector sees no whole URL. Also covers `/health`.
-    "/api/webhook/alertmanager": "Alertmanager, at the address the monitoring role writes into its config",
+    "/api/webhook/alertmanager": "Alertmanager, at the address the monitoring role configures; also covers `/health`",
     "/api/auth/sso/callback": "the identity provider's browser redirect after sign-in",
     # #22212: the SLM backend's vault client (user_management/services/vault_client.py) calls the system vault with
     # f"{_SYSTEM_VAULT_PATH}/{secret_id}" -- GET, PUT, DELETE and the rewrap -- so the detector sees no `/api/`

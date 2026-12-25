@@ -679,8 +679,9 @@ class TestAlertManagerConfig:
         import yaml
 
         role = pathlib.Path(__file__).parents[2] / "autobot-slm-backend/ansible/roles/monitoring"
-        template = jinja2.Template((role / "templates/alertmanager.yml.j2").read_text(encoding="utf-8"))
-        return yaml.safe_load(template.render(alertmanager_webhook_url="https://backend/api/webhook/alertmanager"))
+        render = jinja2.Template((role / "templates/alertmanager.yml.j2").read_text(encoding="utf-8")).render
+        ca = {"alertmanager_backend_ca_file": "/ca.pem", "_alertmanager_backend_ca": {"stat": {"exists": True}}}
+        return yaml.safe_load(render(alertmanager_webhook_url="https://backend/api/webhook/alertmanager", **ca))
 
     def test_receivers_defined(self, alertmanager_config):
         """Verify required receivers are defined"""

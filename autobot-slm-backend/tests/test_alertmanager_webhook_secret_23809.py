@@ -210,7 +210,9 @@ def test_the_update_reads_the_files_its_decision_names() -> None:
         "{{ alertmanager_install_dir }}/amtool",
         "{{ alertmanager_config_dir }}/alertmanager.yml",
     ]
-    (names_file,) = [t for t in _tasks("alertmanager_update.yml") if t["name"].startswith("Alertmanager | Look for")]
+    (names_file,) = [
+        t for t in _tasks("alertmanager_update.yml") if t.get("register") == "_alertmanager_names_credential"
+    ]
     assert "{{ alertmanager_webhook_secret_file }}" in names_file["ansible.builtin.command"]["argv"]
 
 
@@ -304,14 +306,19 @@ def test_the_role_records_what_it_wrote() -> None:
     assert ["cat", "{{ alertmanager_config_record }}"] in commands
 
 
-def test_the_secret_file_is_private_and_kept_when_a_run_carries_none() -> None:
+def _secret_file_task() -> dict:
     (task,) = [
         t
         for t in _tasks("alertmanager_credential.yml")
-        if "alertmanager_webhook_secret " in t.get("ansible.builtin.copy", {}).get("content", "")
+        if t.get("ansible.builtin.copy", {}).get("dest") == "{{ alertmanager_webhook_secret_file }}"
     ]
+    return task
+
+
+def test_the_secret_file_is_private_and_kept_when_a_run_carries_none() -> None:
+    task = _secret_file_task()
     copy = task["ansible.builtin.copy"]
-    assert copy["dest"] == "{{ alertmanager_webhook_secret_file }}"
+    assert "alertmanager_webhook_secret " in copy["content"]
     assert (copy["mode"], copy["owner"], copy["group"]) == ("0640", "root", "{{ alertmanager_group }}")
     assert task["no_log"] is True
     assert "length > 0" in task["when"][0]
@@ -324,8 +331,7 @@ def test_the_secret_file_is_private_and_kept_when_a_run_carries_none() -> None:
 def test_a_run_without_restarts_keeps_the_secret_the_backend_still_has(
     restarts: bool, exists: bool, written: bool
 ) -> None:
-    (task,) = [t for t in _tasks("alertmanager_credential.yml") if "ansible.builtin.copy" in t]
-    decide = _environment().compile_expression(task["when"][1])
+    decide = _environment().compile_expression(_secret_file_task()["when"][1])
     before = {"stat": {"exists": exists}}
     assert bool(decide(autobot_restart_services=restarts, _alertmanager_secret_before_write=before)) is written
 
