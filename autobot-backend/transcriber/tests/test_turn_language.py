@@ -202,8 +202,8 @@ async def test_a_long_turn_nobody_could_judge_stays_on_this_host_though_the_reco
     external = _provider("cloud", external=True)
     registry, local = _registry("en", external=external)
     wav = _audio(tmp_path / "a.wav", [(8, 9000)])
-    turns = [("A", 0, 3), ("A", 3.2, 4), ("B", 4, 7)]
-    draft = await _draft(registry, wav, turns, _Ear(ranking, [("en", 0.9)]), language="en")
+    ear = _Ear(ranking, [("en", 0.9)])
+    draft = await _draft(registry, wav, [("A", 0, 3), ("A", 3.2, 4), ("B", 4, 7)], ear, language="en")
     assert len(draft.segments) == 3 and draft.failed_turns == 0
     assert local.transcribe.await_count == 2  # the long turn of A, and the short one that has nothing else to go by
     assert external.transcribe.await_count == 1  # contrast: the turn of B was heard, and it is sent
