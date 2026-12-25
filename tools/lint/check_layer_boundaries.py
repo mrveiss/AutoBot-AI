@@ -15,8 +15,9 @@ base                    chat, knowledge, ``llm_shared/``, login (``user_manageme
                         ``security/``, ``auth_*``), ``events/``, the agent registry (#23841)
 services                ``services/``
 api                     ``api/`` except what is in the module layer
-module                  ``llc/`` (Company OS), ``api/codebase_analytics/`` and
-                        ``services/ai_line_view.py`` (only ``llc/`` calls it)
+module                  ``llc/`` (Company OS), ``api/codebase_analytics/``, and the services only a
+                        module imports: ``ai_line_view``, ``ai_line_change_proposal``,
+                        ``source_run_record_cleanup_proposals``
 (no layer)              every other backend file: agents, utils, initialization, tasks, ...
 ======================  ==================================================================
 
@@ -60,7 +61,7 @@ BASELINE: ``repo_tests/layer_boundaries_baseline.txt``, ``path<TAB>rule<TAB>coun
 SHRINKS. Counts are exact: more findings than recorded fails, and so do fewer, so a fixed
 violation cannot stay listed. ``repo_tests/layer_boundaries_ratchet_22290_test.py`` fails a raised
 count or a new row against the base commit; a moved or split file is a new row, so it is fixed
-rather than re-listed. There is no inline waiver.
+rather than re-listed. A rule added later is frozen once, by naming it in that test. There is no inline waiver.
 
 Usage: ``python3 tools/lint/check_layer_boundaries.py [files...]``; no files sweeps the tree.
 Exit ``0`` clean, ``1`` findings, ``2`` the sweep proved nothing.
@@ -93,7 +94,14 @@ SCAN_FLOOR = 3200
 #: Layer -> repo-relative path prefixes. ``module`` is listed first so it wins over ``api``.
 #: Every prefix must match a file in a full sweep, so a renamed package cannot leave its layer unseen.
 LAYERS: dict[str, tuple[str, ...]] = {
-    "module": (f"{BACKEND}/llc/", f"{BACKEND}/api/codebase_analytics/", f"{BACKEND}/services/ai_line_view.py"),
+    "module": (
+        f"{BACKEND}/llc/",
+        f"{BACKEND}/api/codebase_analytics/",
+        # Every production importer of these is in a module (#22290 review).
+        f"{BACKEND}/services/ai_line_view.py",
+        f"{BACKEND}/services/ai_line_change_proposal.py",
+        f"{BACKEND}/services/source_run_record_cleanup_proposals.py",
+    ),
     "foundation": (f"{SHARED}/", f"{BACKEND}/config/", f"{BACKEND}/constants/"),
     "base": tuple(
         f"{BACKEND}/{name}"
@@ -123,6 +131,8 @@ RULES: dict[str, tuple[tuple[str | None, ...], str]] = {
     "imports-module": (("foundation", "base", "services", "api", None), "module"),
     "imports-api": (("base", "services"), "api"),
 }
+
+ALL_RULES = frozenset((*RULES, ENV_RULE))
 
 _DOWNWARDS = "import downwards, or have the module (or the layer above) register what is needed here"
 _SSOT_ADVICE = "read the value through autobot_shared.ssot_config"
@@ -210,6 +220,8 @@ def _imported_dotted_names(node: ast.AST, rel: str, functions: set[str]) -> list
         base = node.module
         if node.level:
             package = rel.removeprefix(f"{BACKEND}/").split("/")[:-1]
+            if node.level > len(package) + 1:
+                return []  # climbs above autobot-backend/: there is nothing there to name
             anchor = package[: len(package) - node.level + 1]
             base = ".".join([*anchor, *([node.module] if node.module else [])])
         return [f"{base}.{alias.name}" for alias in node.names]
@@ -308,14 +320,22 @@ def scan_layers(root: Path, files: list[str]) -> dict[tuple[str, str], list[tupl
     return found
 
 
-def parse_layer_baseline(text: str) -> dict[tuple[str, str], int]:
-    """``(path, rule) -> count``; a malformed, unknown or repeated row is refused."""
+def parse_layer_baseline(text: str, known_rules: frozenset[str] | None = ALL_RULES) -> dict[tuple[str, str], int]:
+    """``(path, rule) -> count``; a malformed, unknown or repeated row is refused.
+
+    ``known_rules=None`` takes any rule name: the base branch may hold a rule since renamed or retired.
+    """
     allowed: dict[tuple[str, str], int] = {}
     for number, line in enumerate(text.splitlines(), start=1):
         if not line.strip() or line.startswith("#"):
             continue
         parts = line.split("\t")
-        valid = len(parts) == 3 and parts[1] in (*RULES, ENV_RULE) and parts[2].isdigit() and int(parts[2]) > 0
+        valid = (
+            len(parts) == 3
+            and (known_rules is None or parts[1] in known_rules)
+            and parts[2].isdigit()
+            and int(parts[2]) > 0
+        )
         if not valid or (parts[0], parts[1]) in allowed:
             raise VacuousScan(f"{BASELINE_REL}:{number}: malformed or repeated row")
         allowed[(parts[0], parts[1])] = int(parts[2])

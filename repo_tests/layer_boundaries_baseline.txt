@@ -141,7 +141,6 @@ autobot-backend/services/agent_terminal/pty_registration.py	imports-api	1
 autobot-backend/services/agent_terminal/session_workspace.py	imports-module	2
 autobot-backend/services/agent_terminal/workspace_confirm.py	imports-module	1
 autobot-backend/services/ai_line_change_action.py	imports-module	2
-autobot-backend/services/ai_line_change_proposal.py	imports-module	1
 autobot-backend/services/ai_line_enforcement.py	imports-module	1
 autobot-backend/services/approval_expiry_scheduler.py	imports-module	1
 autobot-backend/services/autoresearch/meta_eval_harness.py	env-read-outside-ssot	1
@@ -201,7 +200,6 @@ autobot-backend/services/slm_link_probe.py	imports-api	1
 autobot-backend/services/slm_node_services.py	env-read-outside-ssot	1
 autobot-backend/services/source_code_graph_cleanup_action.py	imports-module	2
 autobot-backend/services/source_run_record_cleanup_action.py	imports-module	1
-autobot-backend/services/source_run_record_cleanup_proposals.py	imports-module	1
 autobot-backend/services/task_workspace.py	env-read-outside-ssot	2
 autobot-backend/services/telegram_polling.py	imports-api	1
 autobot-backend/services/terminal_completion_service.py	env-read-outside-ssot	1

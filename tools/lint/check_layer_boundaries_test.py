@@ -52,6 +52,22 @@ def _rules(rel: str, source: str) -> list[str]:
         pytest.param("autobot-backend/api/x.py", "from llc import a", ["imports-module"], id="api-llc"),
         pytest.param("autobot-backend/api/x.py", "from .codebase_analytics import a", ["imports-module"], id="rel"),
         pytest.param(_CHAT, "from services.ai_line_view import a", ["imports-module"], id="module-file"),
+        pytest.param(_CHAT, "from services import ai_line_change_proposal", ["imports-module"], id="proposal"),
+        pytest.param(
+            "autobot-backend/api/x.py",
+            "import services.source_run_record_cleanup_proposals",
+            ["imports-module"],
+            id="run-record-proposals",
+        ),
+        pytest.param(
+            "autobot-backend/api/user_management/x.py",
+            "from ..codebase_analytics import a",
+            ["imports-module"],
+            id="parent-relative",
+        ),
+        pytest.param(
+            "autobot-backend/api/__init__.py", "from .codebase_analytics import a", ["imports-module"], id="init"
+        ),
         pytest.param(
             _CHAT, "from importlib import import_module as im\nim('llc.kb')", ["imports-module"], id="alias-string"
         ),
@@ -72,6 +88,9 @@ def test_a_planted_violation_is_flagged(rel: str, source: str, expected: list[st
         pytest.param("autobot-backend/config/x.py", "from constants.a import B", id="config-constants"),
         pytest.param(_CHAT, "from services.a import b\nfrom knowledge import c", id="base-downward"),
         pytest.param(_CHAT, "from .llc import x", id="relative"),
+        pytest.param(_CHAT, "from ...llc import x", id="above-the-backend"),
+        pytest.param("autobot-backend/celery_app.py", "from ..llc import x", id="above-from-a-flat-file"),
+        pytest.param("autobot-backend/chat_workflow/__init__.py", "from .llc import x", id="init-own-package"),
         pytest.param(_CHAT, "if TYPE_CHECKING:\n    from llc.models import X", id="type-checking"),
         pytest.param("autobot-backend/llc/x.py", "from api.a import b\nfrom llc import c", id="module-anything"),
         pytest.param("autobot-backend/api/x.py", "from api.a import b\nfrom services import c", id="api-anything"),

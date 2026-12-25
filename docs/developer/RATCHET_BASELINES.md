@@ -757,17 +757,6 @@ strongly connected component of the module-level import graph that is not in its
   module-level graph does not have: 919 distinct file-pair edges, spread over 1089 modules (one component of 920).
   These are the lazy-import workarounds; #23096 fixes the 15 that carry a "circular import" comment, and the figure is the place to look when asking whether the guard's scope should widen.
 
-## Checklist for a new ratchet
-
-- [ ] The population boundary is stated where a reader meets the baseline
-- [ ] A test fails when that boundary moves
-- [ ] The population was derived a second way before freezing, sharing neither enumeration nor matching
-- [ ] That comparison was over **sets**, not counts
-- [ ] The second derivation replicated the predicate — anchoring, exemptions, and all
-- [ ] Both the detector and the re-derivation have a known positive they must find before their output is read
-- [ ] The pinned quantity is the one the rule limits, so a change the rule should welcome cannot move it
-- [ ] If the baseline can shrink to zero, its tests use a synthetic instance of it — never the live baseline as the test fixture
-
 ## Backend layer imports and raw environment reads (#22290)
 
 `tools/lint/check_layer_boundaries.py` holds `repo_tests/layer_boundaries_baseline.txt`: one
@@ -780,7 +769,22 @@ in its docstring; the baseline's header points there.
   also refuses a layer prefix that matches no file, and a file count under `SCAN_FLOOR`.
 - **Down-only against the base:** `repo_tests/layer_boundaries_ratchet_22290_test.py` fails a raised
   count or a new row (#19283). A moved or split file is a new row and is not grandfathered, as for the
-  size ratchets (#22759).
+  size ratchets (#22759). A base that has the checker or the baseline but not both at the listed paths
+  fails, so a moved file cannot read as a first landing.
+- **A new or renamed rule** is a widening: its rows are frozen once, as a recorded exception (#19885),
+  by naming the rule and the owner's decision in that test's `FIRST_FREEZE`. A retired rule's rows at
+  the base are ignored.
 - **Second derivation (rule 3), at freeze time, 2026-12-25:** a separate throwaway script, with its own
   enumeration, matching and layer table, gave the same `(path, rule, count)` set as the baseline for all
   four rules (symmetric difference empty). A change to what the detector matches needs it again.
+
+## Checklist for a new ratchet
+
+- [ ] The population boundary is stated where a reader meets the baseline
+- [ ] A test fails when that boundary moves
+- [ ] The population was derived a second way before freezing, sharing neither enumeration nor matching
+- [ ] That comparison was over **sets**, not counts
+- [ ] The second derivation replicated the predicate — anchoring, exemptions, and all
+- [ ] Both the detector and the re-derivation have a known positive they must find before their output is read
+- [ ] The pinned quantity is the one the rule limits, so a change the rule should welcome cannot move it
+- [ ] If the baseline can shrink to zero, its tests use a synthetic instance of it — never the live baseline as the test fixture
