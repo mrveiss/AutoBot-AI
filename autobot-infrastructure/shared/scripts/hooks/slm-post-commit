@@ -96,11 +96,11 @@ elif [ -n "$SLM_AGENT_URL" ] && curl -s -X POST \
 fi
 
 # If local agent not available, notify SLM server directly
-if [ "$AGENT_NOTIFIED" != "true" ] && [ -z "$SLM_NODE_ID" ]; then
-    echo "[SLM] Warning: agent not reachable and no node id (SLM_NODE_ID / $SLM_AGENT_CONFIG) -- SLM not notified"
-elif [ "$AGENT_NOTIFIED" != "true" ] && [ -z "$SLM_SERVER_URL" ]; then
+if [ "$AGENT_NOTIFIED" != "true" ] && [ -z "$SLM_SERVER_URL" ]; then
     echo "[SLM] ERROR: agent not reachable and no SLM address configured: set SLM_SERVER_URL, or SLM_ADMIN_URL in $SLM_AGENT_ENV_FILE, or admin_url in $SLM_AGENT_CONFIG -- SLM not notified" >&2
     HOOK_STATUS=1
+elif [ "$AGENT_NOTIFIED" != "true" ] && [ -z "$SLM_NODE_ID" ]; then
+    echo "[SLM] Warning: agent not reachable and no node id (SLM_NODE_ID / $SLM_AGENT_CONFIG) -- SLM not notified"
 elif [ "$AGENT_NOTIFIED" != "true" ]; then
     # Create server notification payload (different schema)
     SERVER_PAYLOAD=$(cat <<EOFSERVER

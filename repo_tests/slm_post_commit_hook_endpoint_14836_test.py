@@ -43,7 +43,9 @@ def test_a_stated_address_is_reported() -> None:
     assert stated_endpoints('A="http://localhost:$SLM_NOTIFY_PORT"\n') == []
 
 
-def _run_hook(tmp_path: Path, config: dict[str, str]) -> tuple[subprocess.CompletedProcess, str]:
+def _run_hook(
+    tmp_path: Path, config: dict[str, str], node_id: str = "node-1"
+) -> tuple[subprocess.CompletedProcess, str]:
     """Run the hook in a repository of its own, with *config* files and a curl that only records."""
     bash, git = shutil.which("bash"), shutil.which("git")
     if bash is None or git is None:
@@ -60,7 +62,7 @@ def _run_hook(tmp_path: Path, config: dict[str, str]) -> tuple[subprocess.Comple
         "PATH": f"{tools}:{os.environ.get('PATH', '')}",
         "HOME": str(tmp_path),
         "CURL_LOG": str(log),
-        "SLM_NODE_ID": "node-1",
+        "SLM_NODE_ID": node_id,
         "SLM_AGENT_ENV_FILE": str(tmp_path / "environment"),
         "SLM_AGENT_CONFIG": str(tmp_path / "config.yaml"),
     }
@@ -72,8 +74,9 @@ def _run_hook(tmp_path: Path, config: dict[str, str]) -> tuple[subprocess.Comple
     return done, log.read_text(encoding="utf-8")
 
 
-def test_without_configuration_the_hook_fails_and_sends_nothing(tmp_path: Path) -> None:
-    done, sent = _run_hook(tmp_path, {})
+@pytest.mark.parametrize("node_id", ["node-1", ""], ids=["node-id-exported", "nothing-at-all"])
+def test_without_configuration_the_hook_fails_and_sends_nothing(tmp_path: Path, node_id: str) -> None:
+    done, sent = _run_hook(tmp_path, {}, node_id)
     assert done.returncode == 1
     assert "no SLM address configured" in done.stderr
     assert sent == ""
