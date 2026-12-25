@@ -12,6 +12,7 @@ from typing import Iterator, TypeVar
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
+from autobot_shared.logging_manager import get_logger
 from transcriber.database import Database
 from transcriber.db_runs import run_is_live
 from transcriber.db_schema import StaleTranscript
@@ -30,6 +31,7 @@ from transcriber.models import (
 )
 from transcriber.video_probe import with_video_probed
 
+logger = get_logger(__name__)
 router = APIRouter(tags=["transcriber-transcripts"], dependencies=[Depends(authenticate)])
 
 
@@ -62,15 +64,26 @@ async def _require_recording_owner(recording_id: int, request: Request, db: Data
         raise HTTPException(403, "Not authorized")
 
 
+_CHANGED = "The transcript changed since it was read."
+#: What the user is told for a ``StaleTranscript.code``; the store's own words go to the log (#17601).
+_REFUSALS = {
+    "already_named": "This speaker has already been named.",
+    "already_running": "This recording is being processed.",
+    "old_version": "This belongs to an earlier transcript.",
+}
+
+
 @contextlib.contextmanager
 def correction_refusals() -> Iterator[None]:
     """A correction the store refuses, as the answer to its request: 409 with the reason, 404 for a row that is gone."""
     try:
         yield
     except StaleTranscript as exc:
-        raise HTTPException(409, {"code": exc.code, "message": str(exc)}) from exc
+        logger.info("Correction refused (%s): %s", exc.code, exc)
+        raise HTTPException(409, {"code": exc.code, "message": _REFUSALS.get(exc.code, _CHANGED)}) from exc
     except KeyError as exc:
-        raise HTTPException(404, str(exc.args[0])) from exc
+        logger.info("Correction of a row that is gone: %s", exc)
+        raise HTTPException(404, "This part of the transcript no longer exists.") from exc
 
 
 async def _require_editable(recording_id: int, db: Database, *rows: dict) -> None:

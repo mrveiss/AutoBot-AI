@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 from auth_middleware import get_auth_middleware
 from autobot_shared.env_registry import env
+from autobot_shared.security.constant_time import secure_compare
 
 PURPOSE = "transcriber-media"
 
@@ -50,7 +51,7 @@ def read(ticket: str | None, recording_id: int) -> TicketHolder | None:
     """Who *ticket* was issued to; ``None`` when it is missing, forged, expired or for something else."""
     payload, _, signature = (ticket or "").partition(".")
     try:
-        if not payload or not hmac.compare_digest(signature.encode("ascii"), _signature(payload).encode("ascii")):
+        if not payload or not secure_compare(signature, _signature(payload)):
             return None
         claims = json.loads(base64.urlsafe_b64decode(payload))
     except (UnicodeError, binascii.Error, ValueError):

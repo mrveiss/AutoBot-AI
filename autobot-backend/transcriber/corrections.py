@@ -9,6 +9,8 @@ segment has been edited, the first half keeps the whole engine text and the seco
 join concatenates the two, so nothing the engine said is lost either way.
 """
 
+SPLIT_NEEDS_WORDS = "The split point must leave words on both sides."
+
 
 class CorrectionError(ValueError):
     """A correction that cannot be applied as asked."""
@@ -45,7 +47,7 @@ def split_segment(segment: dict, position: int) -> tuple[dict, dict]:
     position = _word_start(text, position)
     head, tail = text[:position].strip(), text[position:].strip()
     if not head or not tail:
-        raise CorrectionError("The split point must leave words on both sides.")
+        raise CorrectionError(SPLIT_NEEDS_WORDS)
     first_end, second_start, first_words, second_words = _split_times(segment, head, position / len(text))
     unedited = segment["original_text"] == text
     first = {
