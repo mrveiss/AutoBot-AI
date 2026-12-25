@@ -11,8 +11,8 @@ own, one that is copied as a single file, or one where these settings would chan
 This set can lose the last commits on a power loss (``synchronous = NORMAL`` with WAL). The secrets store, the
 security audit logs (secrets, A2A trust), events not yet delivered anywhere else and operator decisions must keep
 FULL, so their connections stay marked. State that is rebuilt, and samples where the next cycle records a persisting
-condition again (host monitoring and its alerts), may use NORMAL. ``conversation_files.db``, its access log included,
-has run on this set since #22328.
+condition again (host monitoring and its alerts), may use NORMAL. Two stores of user data already run on this set, so
+a power loss can cost them their last commits: ``conversation_files.db``, access log included, and the transcriber's.
 
 ``cache_size`` is negative: SQLite reads a negative value as KiB of memory, so -64000 is about 64 MB whatever the
 page size. A positive value is a page count whose memory depends on the page size (10000 pages is about 40 MB at the
