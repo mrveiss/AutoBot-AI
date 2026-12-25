@@ -17,6 +17,7 @@ from transcriber.deps import (
     get_transcriber_db_from_request,
 )
 from transcriber.models import ProjectOut, TranscriberProjectCreate, TranscriberProjectUpdate
+from transcriber.routes.transcripts import present_row
 
 router = APIRouter(tags=["transcriber-projects"], dependencies=[Depends(authenticate)])
 
@@ -68,7 +69,7 @@ async def update_project(
         await db.update_project(project_id, body.name, body.description)
     except KeyError:
         raise HTTPException(404, "Project not found")
-    return ProjectOut(**await db.get_project(project_id))
+    return present_row(ProjectOut, await db.get_project(project_id))
 
 
 @router.delete("/projects/{project_id}", status_code=204)

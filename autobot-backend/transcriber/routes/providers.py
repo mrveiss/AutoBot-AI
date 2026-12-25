@@ -6,7 +6,7 @@
 Transcriber provider selection routes (Issue #10147).
 
 GET  /api/transcriber/providers  — list configured cloud providers + active selection
-PATCH /api/transcriber/providers — set the active provider (in-process; doc'd limitation)
+PATCH /api/transcriber/providers — set the active provider (saved; the backend and the worker share it)
 
 Privacy note: never returns API keys or credentials.
 """
