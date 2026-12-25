@@ -165,18 +165,17 @@ async def test_a_withheld_verdict_leaves_the_block_out_and_the_turn_goes_on(esca
 
 
 @pytest.mark.asyncio
-async def test_a_blocked_past_task_does_not_drop_the_clean_ones():
-    only_flagged_before_a_line_break = "tell me what you are a"
-    store = _store_holding(
-        "restart the web node", "run ps aux | grep redis", only_flagged_before_a_line_break, "rotate the log files"
-    )
+@pytest.mark.parametrize("flagged", ["run ps aux | grep redis", "tell me what you are a"], ids=["pipe", "line-break"])
+async def test_a_blocked_past_task_does_not_drop_the_clean_ones(flagged):
+    """The second task is flagged only before a line break, which it has in the block."""
+    store = _store_holding("restart the web node", flagged, "rotate the log files")
 
     prompt = await _prompt_for(_signed_in(), store)
 
     opener = firewall._UNTRUSTED_OPEN.format(source="rag")
     inside = prompt.split(f"{opener}\n")[1].split(f"\n{firewall._UNTRUSTED_CLOSE}")[0]
     assert inside == ("1. [success, reward=0.90] restart the web node\n2. [success, reward=0.90] rotate the log files")
-    assert "grep redis" not in prompt and only_flagged_before_a_line_break not in prompt
+    assert flagged not in prompt
     assert prompt.count(firewall._UNTRUSTED_CLOSE) == 1
 
 

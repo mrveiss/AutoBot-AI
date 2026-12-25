@@ -76,14 +76,14 @@ def _past_task_rows(trajectories: list) -> list:
 
 async def _clean_rows(rows: list) -> list:
     """The rows the content firewall passes, each judged alone so one cannot drop the others (#23812)."""
-    from security.content_firewall import FirewallAction, inspect_rag_context
+    from security.content_firewall import FirewallAction, apply_verdict, inspect_rag_context
 
     clean = []
     for row in rows:
         # With the line break it gets in the block: some patterns end in whitespace.
         verdict = await inspect_rag_context(f"{row}\n", context_label="chat_trajectory")
         if verdict.action == FirewallAction.PASS:
-            clean.append(row)
+            clean.extend(apply_verdict(verdict, [row]))
         await asyncio.sleep(0)  # the scan never yields: let the step's timeout cancel between rows
     return clean
 
