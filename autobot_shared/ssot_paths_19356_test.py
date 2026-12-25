@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from autobot_shared import paths, ssot_paths
+from autobot_shared.ast_own_scope import scope_nodes
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.logging_once import reset_log_once
 from autobot_shared.testfile_names import is_test_filename
@@ -110,16 +111,8 @@ def _raises_without_a_root(node: ast.AST) -> bool:
 
 def _import_time_root_calls(source: str) -> list[int]:
     """Lines where a raising resolver runs while the module is imported (not inside a function or lambda)."""
-    found: list[int] = []
-    stack: list[ast.AST] = [ast.parse(source)]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            continue
-        if _raises_without_a_root(node):
-            found.append(node.lineno)
-        stack.extend(ast.iter_child_nodes(node))
-    return sorted(found)
+    executed = scope_nodes(ast.parse(source), enter=(ast.ClassDef,))
+    return sorted(node.lineno for node in executed if _raises_without_a_root(node))
 
 
 def test_no_ssot_module_calls_the_raising_resolver_at_import() -> None:
@@ -132,5 +125,7 @@ def test_the_import_time_detector_sees_the_retired_forms() -> None:
     assert _import_time_root_calls("PROJECT_ROOT = project_root()\n") == [1]
     assert _import_time_root_calls("class C:\n    env = str(project_root() / '.env')\n") == [2]
     assert _import_time_root_calls("class C:\n    base = install_base_dir()\n") == [2]
+    assert _import_time_root_calls("def f(root=project_root()):\n    return root\n") == [1]
+    assert _import_time_root_calls("def f():\n    return project_root()\n") == []
     assert _import_time_root_calls("class C:\n    c = infrastructure_dir(fallback_root=ROOT)\n") == []
     assert _import_time_root_calls("class C:\n    d = Field(default_factory=lambda: project_root())\n") == []
