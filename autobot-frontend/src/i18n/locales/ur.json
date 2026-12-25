@@ -729,7 +729,26 @@
       "handsFree": "ہینڈز فری",
       "fullDuplex": "مکمل ڈوپلیکس",
       "micRequired": "{mode} موڈ کے لیے مائیک تک رسائی درکار ہے۔",
-      "micUnavailable": "{mode} موڈ کے لیے مائیک تک رسائی دستیاب نہیں۔ آپ کے براؤزر کو ایک قابلِ اعتماد HTTPS سرٹیفکیٹ درکار ہے۔ حل: AutoBot CA سرٹیفکیٹ کو قابلِ اعتماد روٹ کے طور پر انسٹال کریں، یا Chrome/Edge میں chrome://flags/#unsafely-treat-insecure-origin-as-secure کھولیں اور {origin} شامل کریں۔"
+      "micUnavailable": "{mode} موڈ کے لیے مائیک تک رسائی دستیاب نہیں۔ آپ کے براؤزر کو ایک قابلِ اعتماد HTTPS سرٹیفکیٹ درکار ہے۔ حل: AutoBot CA سرٹیفکیٹ کو قابلِ اعتماد روٹ کے طور پر انسٹال کریں، یا Chrome/Edge میں chrome://flags/#unsafely-treat-insecure-origin-as-secure کھولیں اور {origin} شامل کریں۔",
+      "session": {
+        "transcriptionFailed": "تحریر میں تبدیلی ناکام ہوئی۔ دوبارہ کوشش کریں۔",
+        "sendFailed": "پیغام نہیں بھیجا جا سکا۔ دوبارہ کوشش کریں۔",
+        "browserUnsupported": "آواز سے اندراج کے لیے Chrome، Edge یا Safari 15+ درکار ہے۔",
+        "micDenied": "مائیکروفون تک رسائی مسترد ہو گئی۔ براؤزر کی ترتیبات میں اجازت دیں۔",
+        "speechError": "تقریر پہچاننے میں خرابی: {error}",
+        "fullDuplexInitFailed": "دو طرفہ موڈ شروع نہیں ہو سکا: {error}",
+        "micInitFailed": "مائیکروفون شروع نہیں ہو سکا: {error}",
+        "handsFreeInitFailed": "ہینڈز فری موڈ شروع نہیں ہو سکا: {error}",
+        "unknownError": "نامعلوم خرابی",
+        "isolationRequired": "ہینڈز فری موڈ کو کراس اوریجن آئسولیشن ہیڈرز (COOP/COEP) درکار ہیں۔ اپنے منتظم سے nginx کی ترتیب اپ ڈیٹ کرنے کو کہیں۔",
+        "connecting": "رابطہ ہو رہا ہے...",
+        "realtimeReady": "فوری موڈ — جب چاہیں بولیں",
+        "connectionFailed": "رابطہ ناکام ہوا",
+        "ready": "تیار — جب چاہیں بولیں",
+        "listening": "سن رہا ہے...",
+        "speakingInterrupt": "بول رہا ہے — جب چاہیں ٹوکیں",
+        "speaking": "AutoBot بول رہا ہے..."
+      }
     },
     "filePanel": {
       "aiGenerated": "AI Generated",

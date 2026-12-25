@@ -570,7 +570,26 @@
       "hintAutoStart": "La escucha comenzará automáticamente",
       "hintTapToSpeak": "Toca para hablar",
       "micRequired": "Se requiere acceso al micrófono para el modo «{mode}».",
-      "micUnavailable": "El acceso al micrófono no está disponible para el modo «{mode}». Tu navegador requiere un certificado HTTPS de confianza. Solución: instala el certificado de la CA de AutoBot como raíz de confianza, o en Chrome/Edge abre chrome://flags/#unsafely-treat-insecure-origin-as-secure y añade {origin}."
+      "micUnavailable": "El acceso al micrófono no está disponible para el modo «{mode}». Tu navegador requiere un certificado HTTPS de confianza. Solución: instala el certificado de la CA de AutoBot como raíz de confianza, o en Chrome/Edge abre chrome://flags/#unsafely-treat-insecure-origin-as-secure y añade {origin}.",
+      "session": {
+        "transcriptionFailed": "La transcripción ha fallado. Inténtalo de nuevo.",
+        "sendFailed": "No se pudo enviar el mensaje. Inténtalo de nuevo.",
+        "browserUnsupported": "La entrada de voz requiere Chrome, Edge o Safari 15 o posterior.",
+        "micDenied": "Acceso al micrófono denegado. Permítelo en los ajustes del navegador.",
+        "speechError": "Error de reconocimiento de voz: {error}",
+        "fullDuplexInitFailed": "No se pudo iniciar el modo dúplex completo: {error}",
+        "micInitFailed": "No se pudo iniciar el micrófono: {error}",
+        "handsFreeInitFailed": "No se pudo iniciar el modo manos libres: {error}",
+        "unknownError": "error desconocido",
+        "isolationRequired": "El modo manos libres requiere cabeceras de aislamiento de origen cruzado (COOP/COEP). Pide a tu administrador que actualice la configuración de nginx.",
+        "connecting": "Conectando...",
+        "realtimeReady": "Tiempo real: habla cuando quieras",
+        "connectionFailed": "Error de conexión",
+        "ready": "Listo: habla cuando quieras",
+        "listening": "Escuchando...",
+        "speakingInterrupt": "Hablando: interrumpe cuando quieras",
+        "speaking": "AutoBot está hablando..."
+      }
     },
     "typing": {
       "aiAssistant": "Asistente de IA",

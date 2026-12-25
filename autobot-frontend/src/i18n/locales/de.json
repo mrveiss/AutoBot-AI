@@ -561,7 +561,26 @@
       "hintAutoStart": "Das Zuhören beginnt automatisch",
       "hintTapToSpeak": "Tippen Sie, um zu sprechen",
       "micRequired": "Für den Modus {mode} ist Mikrofonzugriff erforderlich.",
-      "micUnavailable": "Mikrofonzugriff für den Modus {mode} nicht verfügbar. Ihr Browser verlangt ein vertrauenswürdiges HTTPS-Zertifikat. Lösung: Installieren Sie das AutoBot-CA-Zertifikat als vertrauenswürdige Stammzertifizierungsstelle, oder öffnen Sie in Chrome/Edge chrome://flags/#unsafely-treat-insecure-origin-as-secure und fügen Sie {origin} hinzu."
+      "micUnavailable": "Mikrofonzugriff für den Modus {mode} nicht verfügbar. Ihr Browser verlangt ein vertrauenswürdiges HTTPS-Zertifikat. Lösung: Installieren Sie das AutoBot-CA-Zertifikat als vertrauenswürdige Stammzertifizierungsstelle, oder öffnen Sie in Chrome/Edge chrome://flags/#unsafely-treat-insecure-origin-as-secure und fügen Sie {origin} hinzu.",
+      "session": {
+        "transcriptionFailed": "Transkription fehlgeschlagen. Versuchen Sie es erneut.",
+        "sendFailed": "Nachricht konnte nicht gesendet werden. Versuchen Sie es erneut.",
+        "browserUnsupported": "Für die Spracheingabe ist Chrome, Edge oder Safari 15+ erforderlich.",
+        "micDenied": "Mikrofonzugriff verweigert. Erlauben Sie das Mikrofon in den Browsereinstellungen.",
+        "speechError": "Fehler bei der Spracherkennung: {error}",
+        "fullDuplexInitFailed": "Vollduplex konnte nicht gestartet werden: {error}",
+        "micInitFailed": "Mikrofon konnte nicht gestartet werden: {error}",
+        "handsFreeInitFailed": "Freisprechmodus konnte nicht gestartet werden: {error}",
+        "unknownError": "unbekannter Fehler",
+        "isolationRequired": "Der Freisprechmodus benötigt Header zur Cross-Origin-Isolation (COOP/COEP). Bitten Sie Ihre Administration, die nginx-Konfiguration anzupassen.",
+        "connecting": "Verbindung wird hergestellt...",
+        "realtimeReady": "Echtzeit — sprechen Sie jederzeit",
+        "connectionFailed": "Verbindung fehlgeschlagen",
+        "ready": "Bereit — sprechen Sie jederzeit",
+        "listening": "Hört zu...",
+        "speakingInterrupt": "Spricht — Sie können jederzeit unterbrechen",
+        "speaking": "AutoBot spricht..."
+      }
     },
     "typing": {
       "aiAssistant": "KI-Assistent",

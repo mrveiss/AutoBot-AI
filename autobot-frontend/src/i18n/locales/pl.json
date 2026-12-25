@@ -568,7 +568,26 @@
       "hintTapToSpeak": "Kliknij, aby mówić",
       "walkieTalkie": "Krótkofalówka",
       "micRequired": "Tryb „{mode}” wymaga dostępu do mikrofonu.",
-      "micUnavailable": "Dostęp do mikrofonu w trybie „{mode}” nie jest możliwy. Twoja przeglądarka wymaga zaufanego certyfikatu HTTPS. Rozwiązanie: zainstaluj certyfikat CA AutoBot jako zaufany certyfikat główny albo w Chrome/Edge otwórz chrome://flags/#unsafely-treat-insecure-origin-as-secure i dodaj {origin}."
+      "micUnavailable": "Dostęp do mikrofonu w trybie „{mode}” nie jest możliwy. Twoja przeglądarka wymaga zaufanego certyfikatu HTTPS. Rozwiązanie: zainstaluj certyfikat CA AutoBot jako zaufany certyfikat główny albo w Chrome/Edge otwórz chrome://flags/#unsafely-treat-insecure-origin-as-secure i dodaj {origin}.",
+      "session": {
+        "transcriptionFailed": "Transkrypcja nie powiodła się. Spróbuj ponownie.",
+        "sendFailed": "Nie udało się wysłać wiadomości. Spróbuj ponownie.",
+        "browserUnsupported": "Wprowadzanie głosowe wymaga przeglądarki Chrome, Edge lub Safari 15+.",
+        "micDenied": "Odmówiono dostępu do mikrofonu. Zezwól na niego w ustawieniach przeglądarki.",
+        "speechError": "Błąd rozpoznawania mowy: {error}",
+        "fullDuplexInitFailed": "Nie udało się uruchomić trybu pełnego dupleksu: {error}",
+        "micInitFailed": "Nie udało się uruchomić mikrofonu: {error}",
+        "handsFreeInitFailed": "Nie udało się uruchomić trybu głośnomówiącego: {error}",
+        "unknownError": "nieznany błąd",
+        "isolationRequired": "Tryb głośnomówiący wymaga nagłówków izolacji między źródłami (COOP/COEP). Poproś administratora o aktualizację konfiguracji nginx.",
+        "connecting": "Łączenie...",
+        "realtimeReady": "Czas rzeczywisty — mów w dowolnej chwili",
+        "connectionFailed": "Nie udało się połączyć",
+        "ready": "Gotowy — mów w dowolnej chwili",
+        "listening": "Słucham...",
+        "speakingInterrupt": "Mówi — możesz przerwać w dowolnej chwili",
+        "speaking": "AutoBot mówi..."
+      }
     },
     "typing": {
       "aiAssistant": "Asystent AI",

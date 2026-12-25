@@ -54,6 +54,9 @@ vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
 vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: vi.fn() }))
 
 import { useVoiceConversation, _resetForTests } from '../useVoiceConversation'
+import i18n from '@/i18n'
+import en from '@/i18n/locales/en.json'
+import de from '@/i18n/locales/de.json'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 
 const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
@@ -129,5 +132,22 @@ describe('useVoiceConversation: answers without a transcript (#23731)', () => {
     const voice = await speak(answer(status, { detail: 'Traceback: boom' }))
     expect(voice.transcriptionNotice.value).toEqual({ tone: 'error', messageKey, recordingId: null })
     expect(voice.errorMessage.value).toBe('')
+  })
+})
+
+describe('useVoiceConversation: what it says is in the chosen language (#22861)', () => {
+  it('words the state label from the locale and follows a change of language', async () => {
+    useVoiceConversation().cleanup()
+    _resetForTests()
+    const voice = useVoiceConversation()
+    voice.mode.value = 'walkie-talkie'
+    expect(voice.stateLabel.value).toBe(en.chat.voice.hintTapToSpeak)
+
+    voice.mode.value = 'hands-free'
+    expect(voice.stateLabel.value).toBe(en.chat.voice.session.ready)
+    i18n.global.setLocaleMessage('de', de)
+    i18n.global.locale.value = 'de'
+    expect(voice.stateLabel.value).toBe(de.chat.voice.session.ready)
+    i18n.global.locale.value = 'en'
   })
 })

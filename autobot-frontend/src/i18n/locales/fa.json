@@ -729,7 +729,26 @@
       "handsFree": "دست‌آزاد",
       "fullDuplex": "دوطرفهٔ کامل",
       "micRequired": "حالت {mode} به دسترسی میکروفون نیاز دارد.",
-      "micUnavailable": "دسترسی به میکروفون برای حالت {mode} در دسترس نیست. مرورگر شما به یک گواهی HTTPS معتبر نیاز دارد. راه‌حل: گواهی CA مربوط به AutoBot را به‌عنوان ریشهٔ مورد اعتماد نصب کنید، یا در Chrome/Edge صفحهٔ chrome://flags/#unsafely-treat-insecure-origin-as-secure را باز کنید و {origin} را اضافه کنید."
+      "micUnavailable": "دسترسی به میکروفون برای حالت {mode} در دسترس نیست. مرورگر شما به یک گواهی HTTPS معتبر نیاز دارد. راه‌حل: گواهی CA مربوط به AutoBot را به‌عنوان ریشهٔ مورد اعتماد نصب کنید، یا در Chrome/Edge صفحهٔ chrome://flags/#unsafely-treat-insecure-origin-as-secure را باز کنید و {origin} را اضافه کنید.",
+      "session": {
+        "transcriptionFailed": "رونویسی ناموفق بود. دوباره تلاش کنید.",
+        "sendFailed": "ارسال پیام ناموفق بود. دوباره تلاش کنید.",
+        "browserUnsupported": "ورودی صوتی به Chrome، Edge یا Safari 15 به بالا نیاز دارد.",
+        "micDenied": "دسترسی به میکروفون رد شد. آن را در تنظیمات مرورگر مجاز کنید.",
+        "speechError": "خطای تشخیص گفتار: {error}",
+        "fullDuplexInitFailed": "راه‌اندازی حالت دوطرفه ناموفق بود: {error}",
+        "micInitFailed": "راه‌اندازی میکروفون ناموفق بود: {error}",
+        "handsFreeInitFailed": "راه‌اندازی حالت دست‌آزاد ناموفق بود: {error}",
+        "unknownError": "خطای ناشناخته",
+        "isolationRequired": "حالت دست‌آزاد به سرآیندهای جداسازی میان‌مبدأ (COOP/COEP) نیاز دارد. از مدیر سامانه بخواهید پیکربندی nginx را به‌روز کند.",
+        "connecting": "در حال اتصال...",
+        "realtimeReady": "بلادرنگ — هر زمان صحبت کنید",
+        "connectionFailed": "اتصال ناموفق بود",
+        "ready": "آماده — هر زمان صحبت کنید",
+        "listening": "در حال گوش دادن...",
+        "speakingInterrupt": "در حال صحبت — هر زمان می‌توانید حرفش را قطع کنید",
+        "speaking": "AutoBot در حال صحبت است..."
+      }
     },
     "filePanel": {
       "aiGenerated": "AI Generated",

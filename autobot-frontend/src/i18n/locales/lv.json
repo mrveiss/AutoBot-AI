@@ -573,7 +573,26 @@
       "hintAutoStart": "Klausīšanās sāksies automātiski",
       "hintTapToSpeak": "Pieskarieties, lai runātu",
       "micRequired": "Režīmam „{mode}” nepieciešama piekļuve mikrofonam.",
-      "micUnavailable": "Piekļuve mikrofonam režīmā „{mode}” nav pieejama. Pārlūkam nepieciešams uzticams HTTPS sertifikāts. Risinājums: instalējiet AutoBot CA sertifikātu kā uzticamu saknes sertifikātu vai pārlūkā Chrome/Edge atveriet chrome://flags/#unsafely-treat-insecure-origin-as-secure un pievienojiet {origin}."
+      "micUnavailable": "Piekļuve mikrofonam režīmā „{mode}” nav pieejama. Pārlūkam nepieciešams uzticams HTTPS sertifikāts. Risinājums: instalējiet AutoBot CA sertifikātu kā uzticamu saknes sertifikātu vai pārlūkā Chrome/Edge atveriet chrome://flags/#unsafely-treat-insecure-origin-as-secure un pievienojiet {origin}.",
+      "session": {
+        "transcriptionFailed": "Neizdevās atšifrēt. Mēģiniet vēlreiz.",
+        "sendFailed": "Ziņu neizdevās nosūtīt. Mēģiniet vēlreiz.",
+        "browserUnsupported": "Balss ievadei nepieciešams Chrome, Edge vai Safari 15+.",
+        "micDenied": "Piekļuve mikrofonam ir liegta. Atļaujiet to pārlūka iestatījumos.",
+        "speechError": "Runas atpazīšanas kļūda: {error}",
+        "fullDuplexInitFailed": "Neizdevās palaist pilndupleksa režīmu: {error}",
+        "micInitFailed": "Neizdevās palaist mikrofonu: {error}",
+        "handsFreeInitFailed": "Neizdevās palaist brīvroku režīmu: {error}",
+        "unknownError": "nezināma kļūda",
+        "isolationRequired": "Brīvroku režīmam nepieciešamas starpavotu izolācijas galvenes (COOP/COEP). Lūdziet administratoram atjaunināt nginx konfigurāciju.",
+        "connecting": "Notiek savienošana...",
+        "realtimeReady": "Reāllaiks — runājiet, kad vēlaties",
+        "connectionFailed": "Savienojums neizdevās",
+        "ready": "Gatavs — runājiet, kad vēlaties",
+        "listening": "Klausos...",
+        "speakingInterrupt": "Runā — varat pārtraukt jebkurā brīdī",
+        "speaking": "AutoBot runā..."
+      }
     },
     "typing": {
       "aiAssistant": "AI palīgs",

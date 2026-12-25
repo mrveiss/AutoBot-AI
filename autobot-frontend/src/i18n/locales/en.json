@@ -873,7 +873,26 @@
       "realtimeConnecting": "Connecting to Realtime...",
       "realtimeConnected": "Realtime — speak anytime",
       "micRequired": "Mic access required for {mode} mode.",
-      "micUnavailable": "Mic access unavailable for {mode} mode. Your browser requires a trusted HTTPS certificate. Fix: install the AutoBot CA cert as a trusted root, or in Chrome/Edge open chrome://flags/#unsafely-treat-insecure-origin-as-secure and add {origin}."
+      "micUnavailable": "Mic access unavailable for {mode} mode. Your browser requires a trusted HTTPS certificate. Fix: install the AutoBot CA cert as a trusted root, or in Chrome/Edge open chrome://flags/#unsafely-treat-insecure-origin-as-secure and add {origin}.",
+      "session": {
+        "transcriptionFailed": "Transcription failed. Try again.",
+        "sendFailed": "Failed to send message. Try again.",
+        "browserUnsupported": "Voice input requires Chrome, Edge, or Safari 15+.",
+        "micDenied": "Microphone access denied. Allow mic in browser settings.",
+        "speechError": "Speech error: {error}",
+        "fullDuplexInitFailed": "Full-duplex init failed: {error}",
+        "micInitFailed": "Mic init failed: {error}",
+        "handsFreeInitFailed": "Hands-free init failed: {error}",
+        "unknownError": "unknown error",
+        "isolationRequired": "Hands-free mode requires cross-origin isolation headers (COOP/COEP). Ask your admin to update the nginx config.",
+        "connecting": "Connecting...",
+        "realtimeReady": "Realtime — speak anytime",
+        "connectionFailed": "Connection failed",
+        "ready": "Ready — speak anytime",
+        "listening": "Listening...",
+        "speakingInterrupt": "Speaking — interrupt anytime",
+        "speaking": "AutoBot is speaking..."
+      }
     },
     "typing": {
       "aiAssistant": "AI Assistant",

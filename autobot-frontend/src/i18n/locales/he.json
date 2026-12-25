@@ -729,7 +729,26 @@
       "handsFree": "ללא ידיים",
       "fullDuplex": "דו-כיווני מלא",
       "micRequired": "נדרשת גישה למיקרופון עבור מצב {mode}.",
-      "micUnavailable": "הגישה למיקרופון אינה זמינה במצב {mode}. הדפדפן שלך דורש אישור HTTPS מהימן. פתרון: התקן את אישור ה-CA של AutoBot כשורש מהימן, או ב-Chrome/Edge פתח את chrome://flags/#unsafely-treat-insecure-origin-as-secure והוסף את {origin}."
+      "micUnavailable": "הגישה למיקרופון אינה זמינה במצב {mode}. הדפדפן שלך דורש אישור HTTPS מהימן. פתרון: התקן את אישור ה-CA של AutoBot כשורש מהימן, או ב-Chrome/Edge פתח את chrome://flags/#unsafely-treat-insecure-origin-as-secure והוסף את {origin}.",
+      "session": {
+        "transcriptionFailed": "התמלול נכשל. נסו שוב.",
+        "sendFailed": "שליחת ההודעה נכשלה. נסו שוב.",
+        "browserUnsupported": "קלט קולי דורש Chrome, ‏Edge או Safari 15 ומעלה.",
+        "micDenied": "הגישה למיקרופון נדחתה. אפשרו אותה בהגדרות הדפדפן.",
+        "speechError": "שגיאה בזיהוי דיבור: {error}",
+        "fullDuplexInitFailed": "אתחול המצב הדו-כיווני נכשל: {error}",
+        "micInitFailed": "הפעלת המיקרופון נכשלה: {error}",
+        "handsFreeInitFailed": "אתחול מצב דיבורית נכשל: {error}",
+        "unknownError": "שגיאה לא ידועה",
+        "isolationRequired": "מצב דיבורית דורש כותרות בידוד בין-מקורות (COOP/COEP). בקשו ממנהל המערכת לעדכן את תצורת nginx.",
+        "connecting": "מתחבר...",
+        "realtimeReady": "זמן אמת — אפשר לדבר בכל רגע",
+        "connectionFailed": "החיבור נכשל",
+        "ready": "מוכן — אפשר לדבר בכל רגע",
+        "listening": "מקשיב...",
+        "speakingInterrupt": "מדבר — אפשר לקטוע בכל רגע",
+        "speaking": "AutoBot מדבר..."
+      }
     },
     "filePanel": {
       "aiGenerated": "AI Generated",

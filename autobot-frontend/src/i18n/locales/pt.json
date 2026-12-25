@@ -570,7 +570,26 @@
       "hintTapToSpeak": "Toque para falar",
       "fullDuplex": "Duplex completo",
       "micRequired": "O acesso ao microfone é necessário para o modo “{mode}”.",
-      "micUnavailable": "O acesso ao microfone não está disponível para o modo “{mode}”. Seu navegador exige um certificado HTTPS confiável. Solução: instale o certificado da CA do AutoBot como raiz confiável ou, no Chrome/Edge, abra chrome://flags/#unsafely-treat-insecure-origin-as-secure e adicione {origin}."
+      "micUnavailable": "O acesso ao microfone não está disponível para o modo “{mode}”. Seu navegador exige um certificado HTTPS confiável. Solução: instale o certificado da CA do AutoBot como raiz confiável ou, no Chrome/Edge, abra chrome://flags/#unsafely-treat-insecure-origin-as-secure e adicione {origin}.",
+      "session": {
+        "transcriptionFailed": "A transcrição falhou. Tente novamente.",
+        "sendFailed": "Não foi possível enviar a mensagem. Tente novamente.",
+        "browserUnsupported": "A entrada por voz requer Chrome, Edge ou Safari 15 ou superior.",
+        "micDenied": "Acesso ao microfone negado. Permita-o nas definições do navegador.",
+        "speechError": "Erro no reconhecimento de voz: {error}",
+        "fullDuplexInitFailed": "Não foi possível iniciar o modo full-duplex: {error}",
+        "micInitFailed": "Não foi possível iniciar o microfone: {error}",
+        "handsFreeInitFailed": "Não foi possível iniciar o modo mãos-livres: {error}",
+        "unknownError": "erro desconhecido",
+        "isolationRequired": "O modo mãos-livres requer cabeçalhos de isolamento de origem cruzada (COOP/COEP). Peça ao administrador para atualizar a configuração do nginx.",
+        "connecting": "A ligar...",
+        "realtimeReady": "Tempo real — fale quando quiser",
+        "connectionFailed": "Falha na ligação",
+        "ready": "Pronto — fale quando quiser",
+        "listening": "A ouvir...",
+        "speakingInterrupt": "A falar — interrompa quando quiser",
+        "speaking": "O AutoBot está a falar..."
+      }
     },
     "typing": {
       "aiAssistant": "Assistente de IA",

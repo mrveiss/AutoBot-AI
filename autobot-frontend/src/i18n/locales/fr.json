@@ -559,7 +559,26 @@
       "hintAutoStart": "L'écoute démarrera automatiquement",
       "hintTapToSpeak": "Appuyez pour parler",
       "micRequired": "L'accès au micro est requis pour le mode « {mode} ».",
-      "micUnavailable": "Accès au micro indisponible pour le mode « {mode} ». Votre navigateur exige un certificat HTTPS de confiance. Solution : installez le certificat de l'AC AutoBot comme racine de confiance, ou dans Chrome/Edge ouvrez chrome://flags/#unsafely-treat-insecure-origin-as-secure et ajoutez {origin}."
+      "micUnavailable": "Accès au micro indisponible pour le mode « {mode} ». Votre navigateur exige un certificat HTTPS de confiance. Solution : installez le certificat de l'AC AutoBot comme racine de confiance, ou dans Chrome/Edge ouvrez chrome://flags/#unsafely-treat-insecure-origin-as-secure et ajoutez {origin}.",
+      "session": {
+        "transcriptionFailed": "La transcription a échoué. Réessayez.",
+        "sendFailed": "Impossible d’envoyer le message. Réessayez.",
+        "browserUnsupported": "La saisie vocale nécessite Chrome, Edge ou Safari 15 ou version ultérieure.",
+        "micDenied": "Accès au micro refusé. Autorisez-le dans les réglages du navigateur.",
+        "speechError": "Erreur de reconnaissance vocale : {error}",
+        "fullDuplexInitFailed": "Impossible de démarrer le mode duplex intégral : {error}",
+        "micInitFailed": "Impossible de démarrer le micro : {error}",
+        "handsFreeInitFailed": "Impossible de démarrer le mode mains libres : {error}",
+        "unknownError": "erreur inconnue",
+        "isolationRequired": "Le mode mains libres nécessite les en-têtes d’isolation d’origine croisée (COOP/COEP). Demandez à votre administrateur de mettre à jour la configuration nginx.",
+        "connecting": "Connexion en cours...",
+        "realtimeReady": "Temps réel — parlez quand vous voulez",
+        "connectionFailed": "Échec de la connexion",
+        "ready": "Prêt — parlez quand vous voulez",
+        "listening": "Écoute en cours...",
+        "speakingInterrupt": "Parle — interrompez quand vous voulez",
+        "speaking": "AutoBot parle..."
+      }
     },
     "typing": {
       "aiAssistant": "Assistant IA",
