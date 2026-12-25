@@ -48,6 +48,7 @@ def mock_user_service():
     """Create mock user service."""
     service = AsyncMock()
     service.change_password = AsyncMock()
+    service.session.info = {}  # no post-commit callbacks queued by the stood-in change
     return service
 
 
@@ -149,9 +150,7 @@ class TestPasswordChangeRateLimiting:
         mock_rate_limiter,
     ):
         """Should return 429 when rate limit is exceeded."""
-        mock_rate_limiter.check_rate_limit = AsyncMock(
-            side_effect=RateLimitExceeded("Too many attempts. Try again in 15 minutes.")
-        )
+        mock_rate_limiter.check_rate_limit = AsyncMock(side_effect=RateLimitExceeded(15))
 
         with _patched_limiter(mock_rate_limiter):
             from user_management.schemas import PasswordChange
@@ -162,7 +161,7 @@ class TestPasswordChangeRateLimiting:
                 await _call_change_password(user_id, pwd_change, mock_user_service, mock_current_user, self_context)
 
             assert exc_info.value.status_code == status.HTTP_429_TOO_MANY_REQUESTS
-            assert "Too many attempts" in str(exc_info.value.detail)
+            assert exc_info.value.detail == "Too many attempts. Try again in 15 minutes."
 
     @pytest.mark.asyncio
     async def test_successful_change_clears_rate_limit(
@@ -447,6 +446,7 @@ class TestRequireCurrentCannotArriveFromTheWire:
 
         async def _fake_service():
             service = AsyncMock()
+            service.session.info = {}  # the commit reads its post-commit callbacks here
             service.change_password = AsyncMock(side_effect=recorder)
             return service
 
