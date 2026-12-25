@@ -99,8 +99,13 @@ def test_the_test_can_see_the_shadowing_module() -> None:
     [
         pytest.param("", id="no-PYTHONPATH (dev shell)"),
         pytest.param(
-            f"{_BACKEND_ROOT}:{_BACKEND_ROOT}:{_SHARED_ROOT}:{_BACKEND_ROOT.parent}",
+            f"{_BACKEND_ROOT}:{_BACKEND_ROOT}:{_BACKEND_ROOT.parent}",
             id="service-unit PYTHONPATH (production)",
+        ),
+        pytest.param(
+            # A node whose unit predates #23161 still exports the autobot_shared directory.
+            f"{_BACKEND_ROOT}:{_BACKEND_ROOT}:{_SHARED_ROOT}:{_BACKEND_ROOT.parent}",
+            id="service-unit PYTHONPATH before #23161",
         ),
     ],
 )

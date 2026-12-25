@@ -13,7 +13,7 @@
 # Issue #863: Service management migration
 #
 # This playbook deploys:
-# - AutoBot Backend API (FastAPI on port 8443)
+# - AutoBot Backend API (FastAPI on loopback, behind nginx TLS)
 # - Celery Worker (background tasks)
 
 - name: Deploy Backend Services to Main Machine
@@ -37,9 +37,10 @@
     backend_log_dir: /var/log/autobot
     backend_data_dir: /var/lib/autobot
 
-    # Server settings (Issue #858/#861)
-    backend_host: "0.0.0.0"
-    backend_port: 8443
+    # uvicorn binds loopback behind nginx (#957). The ports are not set here: the inventory or
+    # roles/backend/defaults supplies backend_port and backend_nginx_port (#23807). The address is, because
+    # an inventory's global backend_host is the one other nodes reach this host at.
+    backend_host: "127.0.0.1"
 
     # Celery worker settings (Issue #863)
     celery_concurrency: 4
@@ -63,6 +64,6 @@
       debug:
         msg:
           - "✅ Backend deployment complete"
-          - "Backend API: https://0.0.0.0:8443"
+          - "Backend API: https://{{ ansible_host | default('127.0.0.1') }}:{{ backend_nginx_port }}"
           - "Celery Worker: Running with {{ celery_concurrency }} workers"
           - "Logs: journalctl -u autobot-backend -f"

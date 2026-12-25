@@ -74,10 +74,10 @@ from autobot_shared.ssot_config import CLASSIFICATION_MODEL as SSOT_CLASSIFICATI
 from autobot_shared.ssot_config import DEFAULT_EMBEDDING_MODEL, DEFAULT_LLM_MODEL
 from autobot_shared.ssot_config import INSTRUCTION_MODEL as SSOT_INSTRUCTION_MODEL
 from autobot_shared.ssot_config import LIGHT_PROCESSING_MODEL as SSOT_LIGHT_PROCESSING_MODEL
-from autobot_shared.ssot_config import PROJECT_ROOT as CANONICAL_PROJECT_ROOT
 from autobot_shared.ssot_config import QUALITY_MODEL as SSOT_QUALITY_MODEL
 from autobot_shared.ssot_config import ROUTING_MODEL as SSOT_ROUTING_MODEL
 from autobot_shared.ssot_config import SYSTEM_MODEL as SSOT_SYSTEM_MODEL
+from autobot_shared.ssot_paths import ssot_project_root
 
 FALLBACK_MODEL = DEFAULT_LLM_MODEL
 
@@ -330,8 +330,8 @@ def get_model_endpoint(provider: str) -> str:
 class PathConstants:
     """Centralized path constants"""
 
-    PROJECT_ROOT: Path = CANONICAL_PROJECT_ROOT  # #13149: was Path(__file__).parent.parent
-    CONFIG_DIR: Path = infrastructure_dir(fallback_root=CANONICAL_PROJECT_ROOT) / "shared" / "config"  # #20578
+    PROJECT_ROOT: Path = ssot_project_root()  # #13149: was Path(__file__).parent.parent
+    CONFIG_DIR: Path = infrastructure_dir(fallback_root=PROJECT_ROOT) / "shared" / "config"  # #20578
     DATA_DIR: Path = PROJECT_ROOT / "data"
     LOGS_DIR: Path = resolve_logs_dir()  # #20894: never inside the source tree
     DOCS_DIR: Path = PROJECT_ROOT / "docs"

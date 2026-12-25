@@ -26,6 +26,10 @@ export interface TransportRequestOptions {
   suppressErrorLog?: boolean
   /** A 401 is returned to the caller without the client's 401 policy running (diagnostics, #12363). */
   keepSessionOn401?: boolean
+  /** Let the request outlive the page (sign-out redirects at once); passed to `fetch` as is. */
+  keepalive?: boolean
+  /** `'include'` also sends and stores cookies when the backend is another origin; passed to `fetch` as is. */
+  credentials?: RequestCredentials
   /** Appended URL-encoded to the endpoint; `null`/`undefined` values are left out. */
   params?: Record<string, QueryValue>
   /** GET only: `'text'` returns the body as a string; anything else parses JSON. */
@@ -302,6 +306,8 @@ export abstract class ApiClientBase<O extends TransportRequestOptions = Transpor
     if (token) headers['Authorization'] = `Bearer ${token}`
     this.decorateHeaders(headers)
     const init: RequestInit = { method: opts.method ?? 'GET', headers, signal }
+    if (opts.keepalive !== undefined) init.keepalive = opts.keepalive
+    if (opts.credentials !== undefined) init.credentials = opts.credentials
     if (opts.body instanceof FormData) {
       init.body = opts.body
       delete headers['Content-Type'] // the browser sets the multipart boundary

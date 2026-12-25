@@ -39,6 +39,7 @@ from repo_tests._ratchet_base import keys_added_over_base
 from repo_tests._reach import declare
 from repo_tests.collected_test_model import TRY_NODES
 
+from autobot_shared.ast_own_scope import scope_nodes
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
@@ -116,10 +117,6 @@ LEDGER: dict[str, tuple[str, str]] = {
     "autobot_shared/paths.py::_root_or": (
         "RERAISES-UNLESS-NAMED",
         "returns the caller's explicit fallback_root, and re-raises when the caller named none",
-    ),
-    "autobot_shared/paths.py::install_base_dir": (
-        "RERAISES-UNLESS-NAMED",
-        "returns the caller's explicit when_undeterminable path, and re-raises when the caller named none",
     ),
     "autobot_shared/paths.py::_inside_the_code": (
         "SILENT-BY-DESIGN",
@@ -213,13 +210,9 @@ def _functions(tree: ast.AST) -> Iterator[tuple[str, ast.AST]]:
 
 def _own_tries(fn: ast.AST) -> Iterator[ast.Try | ast.TryStar | ast.With]:
     """The `try`, `try/except*` and `with` statements of *fn* itself, not of a function nested in it."""
-    stack = list(ast.iter_child_nodes(fn))
-    while stack:
-        node = stack.pop()
+    for node in scope_nodes(fn, enter=(ast.ClassDef,)):
         if isinstance(node, (*TRY_NODES, ast.With)):
             yield node
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            stack.extend(ast.iter_child_nodes(node))
 
 
 def _swallow_sites(node: ast.Try | ast.TryStar | ast.With) -> list[ast.AST]:

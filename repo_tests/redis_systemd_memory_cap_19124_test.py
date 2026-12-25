@@ -30,7 +30,7 @@ def _render(memory_limit: str, **known) -> dict[str, str]:
             **role_vars,
             "redis_memory_limit": memory_limit,
             "redis_config_file": "/etc/redis-stack.conf",
-            "redis_port": 1,
+            "redis_port": 1,  # an inventory may set it, so it is in the role's defaults (#17854); no matter here
             **known,
         }
     )

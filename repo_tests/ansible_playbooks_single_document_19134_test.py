@@ -11,15 +11,14 @@ playbooks use ``safe_load_all``, so ``deploy-hybrid-docker.yml`` looked fine to 
 import yaml
 from repo_tests._paths import repo_root
 
-_PLAYBOOKS = repo_root() / "autobot-slm-backend/ansible/playbooks"
-
 
 def documents(text: str) -> int:
     return sum(isinstance(event, yaml.DocumentStartEvent) for event in yaml.parse(text))
 
 
 def test_every_playbook_is_one_document() -> None:
-    counts = {p.name: documents(p.read_text(encoding="utf-8")) for p in sorted(_PLAYBOOKS.glob("*.yml"))}
+    playbooks = sorted(repo_root().glob("autobot-slm-backend/ansible/playbooks/*.yml"))
+    counts = {p.name: documents(p.read_text(encoding="utf-8")) for p in playbooks}
     assert "deploy-hybrid-docker.yml" in counts, "the scan does not reach the playbooks"
     assert {name: count for name, count in counts.items() if count != 1} == {}
 

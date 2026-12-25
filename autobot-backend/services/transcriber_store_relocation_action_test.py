@@ -14,6 +14,7 @@ import types
 import uuid
 
 import pytest
+from sqlalchemy.exc import OperationalError, PendingRollbackError
 
 from autobot_shared.testfile_names import is_test_filename
 from models.approval import ApprovalComment
@@ -171,6 +172,66 @@ async def test_a_failing_comment_does_not_skip_the_audit(stores):
         _approval(stores), FakeAsyncSession(commit_error=RuntimeError("commit failed"))
     )
     assert [a[1] for a in stores.audits] == ["success"]
+
+
+class _ExpiringApproval:
+    """After a failed flush SQLAlchemy cannot read the loaded row until the session is rolled back and refreshed."""
+
+    def __init__(self, stores):
+        self.id, self.expired, self._context = uuid.uuid4(), False, _approval(stores).context
+
+    def __getattribute__(self, name):
+        if name in ("id", "context", "decided_by_user") and object.__getattribute__(self, "__dict__").get("expired"):
+            raise PendingRollbackError("rolled back due to a previous exception during flush")
+        return object.__getattribute__(self, name)
+
+    @property
+    def context(self):
+        return self._context
+
+    @property
+    def decided_by_user(self):
+        return "admin"
+
+
+class _FailingSession(FakeAsyncSession):
+    def __init__(self, approval):
+        super().__init__()
+        self._approval = approval
+
+    async def commit(self) -> None:
+        self._approval.expired = True
+        raise OperationalError("INSERT", {}, Exception("read-only"))
+
+    async def refresh(self, instance, attribute_names=None, with_for_update=None) -> None:
+        assert self.rollbacks == 1  # the failed transaction has to end first
+        instance.expired = False
+
+
+@pytest.mark.asyncio
+async def test_a_comment_that_fails_on_write_keeps_the_audit_and_the_approval_readable(stores):
+    approval = _ExpiringApproval(stores)
+    approval_id = str(approval.id)
+    await action.execute_transcriber_store_relocate(approval, _FailingSession(approval))
+    ((_, result, entry),) = stores.audits
+    assert (result, entry["user_id"], entry["details"]["approval_id"]) == ("success", "admin", approval_id)
+    assert str(approval.id) == approval_id  # the dispatcher reads it after the handler
+    assert entry["durable"] is True  # the only record left: its row is awaited
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "comment_fails,audit_stored,recorded", [(False, False, True), (True, True, True), (True, False, False)]
+)
+async def test_a_run_counts_as_recorded_when_the_comment_or_the_audit_entry_is_stored(
+    stores, monkeypatch, comment_fails, audit_stored, recorded
+):
+    async def _audit(*_args, **_kwargs):
+        return audit_stored
+
+    monkeypatch.setattr(action, "audit_log", _audit)
+    session = FakeAsyncSession(commit_error=RuntimeError("commit failed") if comment_fails else None)
+    assert await action.record_on_approval(_approval(stores), session, ok=True, body="copied") is recorded
 
 
 def test_an_explicit_location_means_nothing_is_pending(stores, monkeypatch):
@@ -356,3 +417,19 @@ def test_a_refused_overlap_creates_no_directory_and_no_lock_file(tmp_path):
     with pytest.raises(StoreRelocationRefused, match="overlap"):
         stage_store(old, new)
     assert sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*")) == before
+
+
+def test_a_staged_file_changed_after_staging_is_not_put_in_place(stores):
+    stage_store(stores.old, stores.new)
+    (_staging(stores) / "uploads" / "a.wav").write_bytes(b"other")  # same file count, same rows
+    with pytest.raises(StoreRelocationRefused, match="hashes"):
+        apply_staged_store(stores.new)
+    assert not stores.new.exists() and _read(stores.old / "uploads" / "a.wav") == b"audio"
+
+
+@pytest.mark.asyncio
+async def test_approving_a_notice_about_two_stores_copies_nothing(stores):
+    notice = _approval(stores, kind=action.KIND_SPLIT)
+    with pytest.raises(action.StoreRelocationRefused):
+        await action.execute_transcriber_store_relocate(notice, FakeAsyncSession())
+    assert not _staging(stores).exists() and not stores.new.exists()

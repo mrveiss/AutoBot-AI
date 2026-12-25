@@ -73,14 +73,14 @@ def _mocked_init_dependencies():
 
 def test_init_raises_with_pre_fix_ssot_singleton_binding():
     """#15255 contrast mutation: red. The pre-fix ``config`` binding (the SSOT
-    singleton) has no ``.get()`` and breaks construction."""
+    singleton) has no ``.get_nested()`` and breaks construction."""
     with _mocked_init_dependencies(), mock.patch.object(kb_agent_module, "config_manager", ssot_config):
         with pytest.raises(AttributeError):
             KBLibrarianAgent()
 
 
 def test_init_reads_runtime_defaults_via_config_manager():
-    """#15255: green. Real construction reads defaults through config_manager.get()."""
+    """#15255: green. Real construction reads defaults through config_manager.get_nested()."""
     with _mocked_init_dependencies():
         agent = KBLibrarianAgent()
 

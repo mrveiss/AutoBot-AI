@@ -55,6 +55,12 @@ if [ "$FRONTEND_STATUS" = "200" ] && [ "$BACKEND_STATUS" = "200" ]; then
     # Test the file upload API directly first
     echo "🔧 Testing file upload API directly..."
 
+    # The upload needs a login: the token that POST /api/auth/login returns (#23767)
+    if [ -z "${AUTOBOT_TEST_TOKEN:-}" ]; then
+        echo "❌ Set AUTOBOT_TEST_TOKEN to a login token of the backend under test"
+        exit 1
+    fi
+
     # Create a test file
     TEST_FILE="/tmp/autobot_upload_test.txt"
     echo "This is a test file for AutoBot file upload validation." > "$TEST_FILE"
@@ -63,7 +69,7 @@ if [ "$FRONTEND_STATUS" = "200" ] && [ "$BACKEND_STATUS" = "200" ]; then
 
     # Test file upload via curl
     UPLOAD_RESPONSE=$(curl -s -w "\nHTTP_STATUS:%{http_code}" \
-        -H "X-User-Role: admin" \
+        -H @<(printf 'Authorization: Bearer %s' "$AUTOBOT_TEST_TOKEN") \
         -F "file=@$TEST_FILE" \
         -F "path=" \
         http://localhost:${AUTOBOT_BACKEND_PORT}/api/files/upload 2>/dev/null)

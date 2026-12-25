@@ -2576,7 +2576,8 @@
         apply:
           tags: [monitoring, prometheus]
       vars:
-        scrape_token_env_files: ["{{ autobot_backend_env_file }}"]
+        # The file the backend loads comes first: an env-only update renders only that one (#23809).
+        scrape_token_env_files: ["{{ autobot.base_dir }}/autobot-backend/.env", "{{ autobot_backend_env_file }}"]
 
     # `apply: {become: true}`, not a bare `become` -- ansible rejects the whole
     # playbook for the latter on include_role (#12886).
@@ -2590,6 +2591,18 @@
 
     # Same reasoning as Play 2b: a queued handler is discarded if a later play aborts.
     - name: "[PLAY 2c] Monitoring | Apply a pending Prometheus restart (#18994)"
+      ansible.builtin.meta: flush_handlers
+
+    # #23809: only an Alertmanager this role installed; a config edited on the host is kept.
+    - name: "[PLAY 2c] Monitoring | Update an installed Alertmanager's config and webhook secret (#23809)"
+      ansible.builtin.include_role:
+        name: monitoring
+        tasks_from: alertmanager_update
+        apply:
+          become: true
+          tags: [monitoring, prometheus]
+
+    - name: "[PLAY 2c] Monitoring | Apply a pending Alertmanager restart (#23809)"
       ansible.builtin.meta: flush_handlers
 
 # =============================================================================
@@ -2712,3 +2725,24 @@
           - "  Media libraries: {{ groups['backend'] | default([]) | map('extract', hostvars, 'media_install_warning') | select('defined') | join(' | ') or 'no failure recorded' }}"
           - "  Credential re-alignment: {{ internal_key_realign_lines | default([]) | join(' | ') or 'nothing pending' }}"
           - ""
+
+# =============================================================================
+# PLAY 4: Alertmanager webhook (#23809)
+# =============================================================================
+# The last play: a failure on the only monitoring host ends the run, and must not skip Play 3's cleanup and reports.
+- name: "Play 4 - Check the Alertmanager webhook"
+  hosts: monitoring_vm
+  gather_facts: false
+  tags: [monitoring, prometheus]
+
+  tasks:
+    - name: "[PLAY 4] Monitoring | Check that the backend accepts the Alertmanager webhook (#23809)"
+      ansible.builtin.include_role:
+        name: monitoring
+        tasks_from: alertmanager_webhook_check
+        apply:
+          become: true
+          tags: [monitoring, prometheus]
+      vars:
+        alertmanager_webhook_allow_undelivered: true
+      when: _alertmanager_webhook_expected | default(false) | bool
