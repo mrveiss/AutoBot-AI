@@ -29,7 +29,7 @@ source "${SCRIPT_DIR}/../lib/db-update-classify.sh" || {
 }
 
 # Configuration (from SSOT)
-REMOTE_HOST="${AUTOBOT_SLM_HOST:-localhost}"
+REMOTE_HOST="${AUTOBOT_SLM_HOST}"
 REMOTE_USER="${AUTOBOT_SSH_USER:-autobot}"
 # #9956: SLM manager DB node_id is overridable — deployments may rename the
 # node. #19322: no default of its own -- ssot-config.sh (sourced above) defaults

@@ -5,13 +5,9 @@
 # Manual intervention script for checking the AI stack status
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_PROJECT_ROOT="$SCRIPT_DIR"
-while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
-    _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
-done
 # shellcheck source=/dev/null
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
-    echo "FATAL: $_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+source "$SCRIPT_DIR/../../shared/scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $SCRIPT_DIR/../../shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
     return 1 2>/dev/null || exit 1
 }
 
@@ -48,8 +44,8 @@ echo ""
 
 # Check connections to dependencies
 echo "Dependency Connections:"
-echo -n "  Redis (${AUTOBOT_REDIS_HOST:-localhost}:${AUTOBOT_REDIS_PORT:-6379}): "
-if timeout 2 bash -c "echo > /dev/tcp/${AUTOBOT_REDIS_HOST:-localhost}/${AUTOBOT_REDIS_PORT:-6379}" 2>/dev/null; then
+echo -n "  Redis (${AUTOBOT_REDIS_HOST}:${AUTOBOT_REDIS_PORT:-6379}): "
+if timeout 2 bash -c "echo > /dev/tcp/${AUTOBOT_REDIS_HOST}/${AUTOBOT_REDIS_PORT:-6379}" 2>/dev/null; then
     echo "OK"
 else
     echo "UNREACHABLE"

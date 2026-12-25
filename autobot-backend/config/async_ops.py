@@ -19,6 +19,12 @@ import yaml
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.secret_redaction import REDACTED_PLACEHOLDER, MatchPolicy, is_credential_entry
+from config.loader import (
+    REPAIRED_SINCE_LOAD,
+    ConfigFileUnloadableError,
+    require_loadable,
+)
+from config.sync_ops import reload_if_repaired
 from retry_mechanism import RetryPolicy, RetryStrategy, with_retry
 
 logger = logging.getLogger(__name__)
@@ -166,7 +172,10 @@ class AsyncOperationsMixin:
             else:
                 text = json.dumps(data, indent=2, ensure_ascii=False)
             # Issue #358 - blocking file work off the event loop
-            await asyncio.to_thread(self._replace_file_locked, file_path, text)
+            missed = getattr(self, "_missed_files", frozenset())
+            await asyncio.to_thread(self._replace_file_locked, file_path, text, missed)
+        except ConfigFileUnloadableError:
+            raise  # already logged, and not a serialization failure
         except OSError as e:
             logger.error("Failed to write config file %s: %s", file_path, e)
             raise
@@ -175,9 +184,12 @@ class AsyncOperationsMixin:
             raise
 
     @staticmethod
-    def _replace_file_locked(file_path: Path, text: str) -> None:
+    def _replace_file_locked(file_path: Path, text: str, missed: frozenset) -> None:
         """Replace ``file_path`` with ``text`` so a reader in another process never sees a truncated file."""
         with exclusive_file_lock(file_path):
+            require_loadable(file_path)  # memory must not replace a broken file (#23738)
+            if str(file_path) in missed:  # nor what was built without it a repaired one
+                raise ConfigFileUnloadableError(file_path, REPAIRED_SINCE_LOAD)
             write_atomically(file_path, text)
 
     async def load_config_async(self, config_type: str = "main", use_cache: bool = True) -> Dict[str, Any]:
@@ -229,11 +241,17 @@ class AsyncOperationsMixin:
             else:
                 file_path = self.config_dir / f"{config_type}.json"
 
-            await self._write_file_async(file_path, filtered_data)
+            try:
+                await self._write_file_async(file_path, filtered_data)
+            except ConfigFileUnloadableError:
+                if str(file_path) in getattr(self, "_missed_files", ()):
+                    self._sync_cache_timestamp = None  # the next read loads the file again
+                raise
 
             # Update cache if main config
             if config_type == "main":
                 self._config = filtered_data
+                self._load_generation = getattr(self, "_load_generation", 0) + 1
                 self._sync_cache_timestamp = time.time()
 
             # Save to Redis cache
@@ -258,7 +276,13 @@ class AsyncOperationsMixin:
 
     async def set_config_value_async(self, config_type: str, key: str, value: Any) -> None:
         """Set specific config value asynchronously with dot notation support"""
-        config = await self.load_config_async(config_type)
+        layer = {"main": self.base_config_file, "settings": self.settings_file}.get(config_type)
+        if layer is not None:
+            await asyncio.to_thread(reload_if_repaired, self, layer)  # build on a repaired file (#23738)
+            await asyncio.to_thread(require_loadable, layer)  # a file broken since the load is named
+        # From the file: the Redis copy has its secrets redacted, and may be older than the file.
+        loaded = await self.load_config_async(config_type, use_cache=False)
+        config = copy.deepcopy(loaded)  # a refused save changes nothing live
 
         keys = key.split(".")
         current = config

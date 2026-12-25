@@ -14,13 +14,11 @@ from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from typing import Any
 
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.code_graph import ResolvedCall
-from autobot_shared.logging_manager import get_logger
 from services.knowledge.code_call_sites import call_site_metadata, decode_edge_metadata
 from services.knowledge.code_graph_scope import CALLER_KEY, SOURCE_KEY, graph_where
 from utils.chroma_paging import gather_pages
-
-logger = get_logger(__name__)
 
 
 class WriteFenced(Exception):
@@ -46,29 +44,11 @@ async def drained(call: Awaitable[Any]) -> Any:
     caller's ``finally`` releases the build's claim with a write still in flight, which then lands after a
     replacement build owns the source. Waiting here makes the release follow the write.
 
-    The wait is on ``asyncio.wait``, which never cancels the awaited task, and it is repeated for every further
-    cancellation (the keepalive's, then shutdown's): a single ``gather`` would cancel the write task on the
-    second one and let the claim release overtake the still-running thread. The cancellation is re-raised only
-    once the write has settled; a write failure that the cancellation then hides is logged, not dropped.
-
     There is no timeout, on purpose: a bound would let the caller release the claim while the write still runs,
     the release-before-write this prevents. The price is a caller that stays uncancellable while the write runs;
-    each cancellation that arrives meanwhile is logged as a warning, so a stuck write is not a silent hang.
+    the first cancellation that arrives meanwhile is logged as a warning, so a stuck write is not a silent hang.
     """
-    task = asyncio.ensure_future(call)
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.wait({task})
-        except asyncio.CancelledError:
-            cancelled = True
-            if not task.done():
-                logger.warning("a cancellation arrived while a graph write is still pending: still waiting for it")
-    if not cancelled:
-        return task.result()
-    if not task.cancelled() and task.exception() is not None:
-        logger.warning("a graph write failed while its build was being cancelled", exc_info=task.exception())
-    raise asyncio.CancelledError
+    return await finish_through_cancel(call, name="graph write")
 
 
 async def call_collection(

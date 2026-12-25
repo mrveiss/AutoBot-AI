@@ -29,6 +29,7 @@ from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config
 
 
@@ -442,7 +443,7 @@ async def _migrate_legacy_installed(redis: Any) -> None:
         members = await redis.smembers(_LEGACY_INSTALLED_KEY)
         if not members:
             return
-        decoded = [m.decode() if isinstance(m, bytes) else m for m in members]
+        decoded = [decode_redis_value(m) for m in members]
         dest = _installed_key(BUILTIN_SOURCE_ID)
         await redis.sadd(dest, *decoded)
         await redis.delete(_LEGACY_INSTALLED_KEY)
@@ -462,9 +463,9 @@ async def _get_installed() -> set[str]:
         await _migrate_legacy_installed(redis)
         names: set[str] = set()
         async for key in redis.scan_iter(match=f"{_INSTALLED_KEY_PREFIX}*"):
-            key_str = key.decode() if isinstance(key, bytes) else key
+            key_str = decode_redis_value(key)
             members = await redis.smembers(key_str)
-            names.update(m.decode() if isinstance(m, bytes) else m for m in members)
+            names.update(decode_redis_value(m) for m in members)
         return names
     except Exception as exc:
         logger.warning("Marketplace: Redis read of installed set failed: %s", exc)

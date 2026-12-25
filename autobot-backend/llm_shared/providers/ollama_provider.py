@@ -30,6 +30,7 @@ import aiohttp
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_generate_url, ollama_tags_url
+from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.ssot_config import get_ollama_url
 from llm_shared.models import THINK_OFF_IF_CAPABLE, LLMRequest, LLMResponse
 from llm_shared.structured_output import StructuredOutputMode
@@ -214,7 +215,7 @@ class OllamaProvider(BaseProvider):
 
         async def _generate() -> Dict[str, Any]:
             http_client = get_http_client()
-            timeout = aiohttp.ClientTimeout(total=None, connect=5.0, sock_read=None)
+            timeout = aiohttp.ClientTimeout(total=None, connect=_ssot_config.timeout.connect, sock_read=None)
             async with await http_client.post(
                 ollama_generate_url(base_url),
                 headers={"Content-Type": "application/json"},
@@ -285,7 +286,7 @@ class OllamaProvider(BaseProvider):
         }
         if request.max_tokens:
             payload["options"]["num_predict"] = request.max_tokens
-        timeout = aiohttp.ClientTimeout(total=None, connect=5.0, sock_read=None)
+        timeout = aiohttp.ClientTimeout(total=None, connect=_ssot_config.timeout.connect, sock_read=None)
         async with await get_http_client().post(
             ollama_generate_url(self._resolve_base_url()),
             headers={"Content-Type": "application/json"},

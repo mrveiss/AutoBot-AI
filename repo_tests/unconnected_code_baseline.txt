@@ -1122,8 +1122,6 @@ route:autobot-backend/api/project_state.py:GET /status	#20974
 route:autobot-backend/api/project_state.py:POST /auto-progress	#20974
 route:autobot-backend/api/project_state.py:POST /validate	#20974
 route:autobot-backend/api/push.py:DELETE /unsubscribe	#20974
-route:autobot-backend/api/realtime_session.py:GET /providers	#20970
-route:autobot-backend/api/realtime_session.py:PATCH /providers	#20970
 route:autobot-backend/api/redis.py:POST /test_connection	#20974
 route:autobot-backend/api/redis_service.py:GET /status	#20974
 route:autobot-backend/api/redis_service.py:POST /restart	#20974

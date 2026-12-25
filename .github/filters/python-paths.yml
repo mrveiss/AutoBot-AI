@@ -393,6 +393,10 @@ python:
   # green while the guard that reads it never runs.
   - '.github/workflows/sync-main-to-release.yml'
   - 'autobot-frontend/package.json'
+  # #19316: shell_lib_sources_resolve_test.py checks that these scripts find the shell config library.
+  - 'autobot-frontend/**/*.sh'
+  - 'scripts/service-auth/*.sh'
+  - 'scripts/start-services.sh'
   # #14789: no_new_dependency_overrides_test.py reads .mcp/package.json for its override exceptions.
   - '.mcp/package.json'
   # #19328/#14725: node_major_one_home_19328_test.py reads the Node home and checks the

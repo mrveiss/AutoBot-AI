@@ -10,10 +10,13 @@
  */
 
 import { ref } from 'vue'
-import { getApiBase } from '@/config/ssot-config'
-import { fetchWithAuth } from '@/utils/fetchWithAuth'
+import { useToast } from '@autobot/ui'
+import i18n from '@/i18n'
+import appConfig from '@/config/AppConfig.js'
+import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { canOpenMic, openMicStream } from '@/composables/micCapture'
+import { playRemoteStream, releaseRemoteAudio } from '@/composables/realtimeRemoteAudio'
 
 const logger = createLogger('useRealtimeVoice')
 
@@ -35,6 +38,7 @@ interface OaiToolCall {
   call_id: string
   name: string
   arguments: string
+  response_id?: string
 }
 
 // ─── Module-level state (singleton) ─────────────────────
@@ -49,24 +53,34 @@ let _dataChannel: RTCDataChannel | null = null
 let _localStream: MediaStream | null = null
 // Issue #7421: session_id from backend header — used to finalise telemetry on disconnect
 let _sessionId: string | null = null
+// Bumped by every connect() and teardown: an attempt that no longer matches is stale (#23697)
+let _attempt = 0
+// Per response with tool calls: how many still owe their output, and its final status once known
+const _toolTurns = new Map<string, { open: number; status?: string }>()
 // In-flight tool calls keyed by call_id — aborted on disconnect
 const _pendingToolCalls = new Map<string, AbortController>()
 
 // ─── Helpers ─────────────────────────────────────────────
 
+// Issue #7421: notify backend to finalise telemetry
+function _endSession(sessionId: string, reason: string): void {
+  void apiClient.callRaw('post', '/api/voice/realtime/session/{session_id}/end', {
+    path: { session_id: sessionId },
+    body: { reason },
+  }).catch((e) => logger.debug('telemetry end call failed:', e))
+}
+
 function _cleanup(reason = 'normal'): void {
+  _attempt++
+  releaseRemoteAudio()
   _pendingToolCalls.forEach((ctrl) => ctrl.abort())
   _pendingToolCalls.clear()
+  _toolTurns.clear()
 
-  // Issue #7421: notify backend to finalise telemetry
   if (_sessionId) {
     const sid = _sessionId
     _sessionId = null
-    void fetchWithAuth(`${getApiBase()}/voice/realtime/session/${sid}/end`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason }),
-    }).catch((e) => logger.debug('telemetry end call failed:', e))
+    _endSession(sid, reason)
   }
 
   if (_dataChannel) {
@@ -96,6 +110,7 @@ async function _registerTools(tools: RealtimeTool[]): Promise<void> {
   _sendDataChannelEvent({
     type: 'session.update',
     session: {
+      type: 'realtime',
       tools: tools.map((t) => ({
         type: 'function',
         name: t.name,
@@ -108,67 +123,120 @@ async function _registerTools(tools: RealtimeTool[]): Promise<void> {
   logger.debug('Registered %d tools via session.update', tools.length)
 }
 
-async function _fetchTools(): Promise<RealtimeTool[]> {
+// `[]` means no tools are configured; `null` means the request failed (#17734).
+async function _fetchTools(): Promise<RealtimeTool[] | null> {
   try {
-    const res = await fetchWithAuth(`${getApiBase()}/voice/realtime/tools`, {
-      method: 'GET',
-    })
+    const res = await apiClient.callRaw('get', '/api/voice/realtime/tools')
     if (!res.ok) {
       logger.warn('Failed to fetch realtime tools: %s', res.status)
-      return []
+      return null
     }
     const data = await res.json() as { tools?: RealtimeTool[] }
-    return data.tools ?? []
+    return data.tools ?? null
   } catch (e) {
     logger.warn('Tool fetch error:', e)
-    return []
+    return null
   }
 }
 
+// The call carries on without tools; the user is told why none can be used.
+async function _loadTools(): Promise<void> {
+  const channel = _dataChannel
+  const tools = await _fetchTools()
+  if (channel !== _dataChannel) return // that call is over; the result is not the new one's
+  if (tools) {
+    await _registerTools(tools)
+  } else {
+    useToast().showToast(i18n.global.t('llc.orgChart.canvasToolsUnavailable'), 'warning')
+  }
+}
+
+function _sendToolOutput(callId: string, output: unknown): void {
+  _sendDataChannelEvent({
+    type: 'conversation.item.create',
+    item: { type: 'function_call_output', call_id: callId, output: JSON.stringify(output) },
+  })
+}
+
+// A response's tool calls are answered by one `response.create`: after its `response.done`,
+// after all their outputs, and never when it was cancelled. A cancelled response delivers
+// its arguments too (cut short, empty or whole), and only `response.done` says so.
+function _openToolCall(responseId?: string): void {
+  if (!responseId) return
+  const turn = _toolTurns.get(responseId) ?? { open: 0 }
+  turn.open++
+  _toolTurns.set(responseId, turn)
+}
+
+function _continueIfSettled(responseId: string): void {
+  const turn = _toolTurns.get(responseId)
+  if (!turn || turn.open > 0 || turn.status === undefined) return
+  _toolTurns.delete(responseId)
+  if (turn.status !== 'cancelled') _sendDataChannelEvent({ type: 'response.create' })
+}
+
+function _answerToolCall(call: OaiToolCall, output: unknown): void {
+  _sendToolOutput(call.call_id, output)
+  if (!call.response_id) {
+    _sendDataChannelEvent({ type: 'response.create' })
+    return
+  }
+  const turn = _toolTurns.get(call.response_id)
+  if (turn) turn.open--
+  _continueIfSettled(call.response_id)
+}
+
+function _finishToolTurn(response?: { id?: string; status?: string }): void {
+  const turn = response?.id ? _toolTurns.get(response.id) : undefined
+  if (!response?.id || !turn) return
+  turn.status = response.status ?? 'completed'
+  _continueIfSettled(response.id)
+}
+
 async function _dispatchToolCall(call: OaiToolCall): Promise<void> {
+  _openToolCall(call.response_id)
+  let args: Record<string, unknown>
+  try {
+    // The model sends a JSON string; the route takes an object.
+    args = JSON.parse(call.arguments || '{}') as Record<string, unknown>
+  } catch {
+    logger.warn('Tool call %s has unreadable arguments', call.call_id)
+    _answerToolCall(call, { error: 'The tool arguments were not valid JSON' })
+    return
+  }
   const ctrl = new AbortController()
   _pendingToolCalls.set(call.call_id, ctrl)
 
   try {
-    const res = await fetchWithAuth(`${getApiBase()}/voice/realtime/tools/call`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const res = await apiClient.callRaw('post', '/api/voice/realtime/tools/call', {
+      body: {
         call_id: call.call_id,
         name: call.name,
-        arguments: call.arguments,
-      }),
+        arguments: args,
+        // Attributes the call to this session in the audit record and telemetry (#17736).
+        session_id: _sessionId,
+      },
       signal: ctrl.signal,
+      timeout: appConfig.getTimeout('long'), // a tool may outlast the client's default
     })
 
     if (!res.ok) {
       logger.warn('Tool call %s failed: %s', call.call_id, res.status)
-      _sendDataChannelEvent({
-        type: 'conversation.item.create',
-        item: {
-          type: 'function_call_output',
-          call_id: call.call_id,
-          output: JSON.stringify({ error: `Backend returned ${res.status}` }),
-        },
-      })
+      _answerToolCall(call, { error: `Backend returned ${res.status}` })
       return
     }
 
     const result = await res.json() as unknown
-    _sendDataChannelEvent({
-      type: 'conversation.item.create',
-      item: {
-        type: 'function_call_output',
-        call_id: call.call_id,
-        output: JSON.stringify(result),
-      },
-    })
-    // Ask the model to generate a response after tool output
-    _sendDataChannelEvent({ type: 'response.create' })
+    if (ctrl.signal.aborted) return // the client's signal covers the headers only, not this read
+    _answerToolCall(call, result)
     logger.debug('Tool call %s dispatched and result sent', call.call_id)
   } catch (e) {
-    if (e instanceof DOMException && e.name === 'AbortError') return
+    if (ctrl.signal.aborted) {
+      logger.debug('Tool call %s ended with its call:', call.call_id, e)
+      return
+    }
     logger.error('Tool call dispatch error:', e)
+    _answerToolCall(call, { error: 'The tool call could not be made' })
   } finally {
     _pendingToolCalls.delete(call.call_id)
   }
@@ -191,17 +259,19 @@ function _handleDataChannelMessage(raw: string): void {
       break
     case 'response.function_call_arguments.done': {
       const call = event as unknown as {
-        type: string; call_id: string; name: string; arguments: string
+        type: string; call_id: string; name: string; arguments: string; response_id?: string
       }
       void _dispatchToolCall({
         call_id: call.call_id,
         name: call.name,
         arguments: call.arguments,
+        response_id: call.response_id,
       })
       break
     }
     // Issue #7421: forward response.done usage to backend telemetry
     case 'response.done': {
+      _finishToolTurn((event as { response?: { id?: string; status?: string } }).response)
       if (_sessionId) {
         const usage = (event as {
           response?: {
@@ -213,18 +283,21 @@ function _handleDataChannelMessage(raw: string): void {
           }
         }).response?.usage
         if (usage) {
-          void fetchWithAuth(`${getApiBase()}/voice/realtime/session/${_sessionId}/response_done`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+          const sid = _sessionId
+          void apiClient.callRaw('post', '/api/voice/realtime/session/{session_id}/response_done', {
+            path: { session_id: sid },
+            body: {
               input_tokens: usage.input_tokens ?? 0,
               output_tokens: usage.output_tokens ?? 0,
               cached_input_tokens: usage.input_token_details?.cached_tokens ?? 0,
-            }),
+              audio_in_s: 0,
+              audio_out_s: 0,
+            },
           }).then(async (res) => {
             if (res.ok) {
               const data = await res.json() as { status?: string; reason?: string; message?: string }
-              if (data.status === 'cap_breach') {
+              // A late answer about an earlier call must not end the current one.
+              if (data.status === 'cap_breach' && sid === _sessionId) {
                 // Backend has ended the session — surface reason to user
                 disconnectReason.value = data.message ?? 'Session limit reached'
                 _cleanup(data.reason ?? 'cap_breach')
@@ -245,6 +318,51 @@ function _handleDataChannelMessage(raw: string): void {
   }
 }
 
+// The existing voice error text for a handshake that was refused or lost (#23697).
+function _connectionFailedText(): string {
+  const status = i18n.global.t('chat.voice.disconnected')
+  return i18n.global.t('chat.voice.connectionLabel', { status })
+}
+
+// Why the mic could not be opened, in the voice UI's existing words.
+function _micFailedText(): string {
+  const mode = i18n.global.t('chat.voice.realtimeWebrtc')
+  if (canOpenMic()) return i18n.global.t('chat.voice.micRequired', { mode })
+  return i18n.global.t('chat.voice.micUnavailable', { mode, origin: window.location.origin })
+}
+
+// Offer and answer through the backend proxy: form fields out, the provider's SDP text back.
+// `stale` is asked after every await; a stale attempt neither posts nor touches the current call.
+async function _negotiate(peer: RTCPeerConnection, stale: () => boolean): Promise<void> {
+  const offer = await peer.createOffer()
+  if (stale()) return
+  await peer.setLocalDescription(offer)
+  if (stale()) return
+
+  const form = new FormData()
+  form.append('sdp', offer.sdp ?? '')
+  form.append('session', '{}') // required by the route; the server decides the session configuration
+  const res = await apiClient.callRaw('post', '/api/voice/realtime/session', {
+    body: form,
+    timeout: appConfig.getTimeout('long'), // the default is no longer than the backend's own wait for the provider
+  })
+  const sessionId = res.headers.get('X-Realtime-Session-Id')
+  if (stale()) {
+    if (sessionId) _endSession(sessionId, 'normal') // the server opened it for a call that is gone
+    return
+  }
+  if (!res.ok) {
+    throw new Error(`SDP proxy returned ${res.status}`)
+  }
+
+  // Issue #7421: capture session_id for telemetry
+  _sessionId = sessionId
+  const sdp = await res.text()
+  if (stale()) return
+  await peer.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp }))
+  logger.debug('WebRTC Realtime connection established session_id=%s', sessionId)
+}
+
 // ─── Main composable ─────────────────────────────────────
 
 export function useRealtimeVoice() {
@@ -252,7 +370,7 @@ export function useRealtimeVoice() {
    * Connect to OpenAI Realtime via backend SDP proxy.
    * 1. getUserMedia
    * 2. create RTCPeerConnection + oai-events data channel
-   * 3. createOffer → POST /api/voice/realtime/session → setRemoteDescription
+   * 3. createOffer → POST /api/voice/realtime/session (form) → setRemoteDescription (SDP text)
    * 4. register tool list via session.update
    */
   async function connect(): Promise<void> {
@@ -263,16 +381,27 @@ export function useRealtimeVoice() {
 
     connectionState.value = 'connecting'
     errorMessage.value = ''
+    const attempt = ++_attempt
+    const stale = (): boolean => attempt !== _attempt
 
     try {
       // Step 1: mic
       if (!canOpenMic()) {
         throw new Error('Microphone unavailable: HTTPS with a trusted cert is required.')
       }
-      _localStream = await openMicStream()
+      const stream = await openMicStream()
+      if (stale()) {
+        stream.getTracks().forEach((t) => t.stop())
+        return
+      }
+      _localStream = stream
 
       // Step 2: peer + data channel
       _peerConnection = new RTCPeerConnection()
+      const peer = _peerConnection
+      peer.ontrack = (ev) => {
+        if (!stale()) playRemoteStream(ev.streams[0] ?? new MediaStream([ev.track]))
+      }
 
       _localStream.getTracks().forEach((track) => {
         _peerConnection!.addTrack(track, _localStream!)
@@ -281,7 +410,7 @@ export function useRealtimeVoice() {
       _dataChannel = _peerConnection.createDataChannel('oai-events')
       _dataChannel.onopen = () => {
         logger.debug('oai-events data channel open')
-        void _fetchTools().then((tools) => _registerTools(tools))
+        void _loadTools()
       }
       _dataChannel.onmessage = (ev) => _handleDataChannelMessage(ev.data as string)
       _dataChannel.onclose = () => logger.debug('oai-events data channel closed')
@@ -291,43 +420,24 @@ export function useRealtimeVoice() {
         logger.debug('PeerConnection state:', s)
         if (s === 'connected') {
           connectionState.value = 'connected'
-        } else if (s === 'failed' || s === 'closed') {
-          connectionState.value = s === 'failed' ? 'failed' : 'disconnected'
-          if (s === 'failed') {
-            errorMessage.value = 'WebRTC connection failed.'
-          }
+        } else if (s === 'failed') {
+          errorMessage.value = _connectionFailedText()
+          connectionState.value = 'failed'
+          _cleanup('error')
+        } else if (s === 'closed') {
+          connectionState.value = 'disconnected'
         }
       }
 
       // Step 3: SDP exchange
-      const offer = await _peerConnection.createOffer()
-      await _peerConnection.setLocalDescription(offer)
-
-      const sessionRes = await fetchWithAuth(`${getApiBase()}/voice/realtime/session`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sdp: offer.sdp }),
-      })
-
-      if (!sessionRes.ok) {
-        throw new Error(`SDP proxy returned ${sessionRes.status}`)
-      }
-
-      // Issue #7421: capture session_id for telemetry
-      _sessionId = sessionRes.headers.get('X-Realtime-Session-Id')
-
-      const sessionData = await sessionRes.json() as { sdp: string }
-      await _peerConnection.setRemoteDescription(
-        new RTCSessionDescription({ type: 'answer', sdp: sessionData.sdp }),
-      )
-
-      logger.debug('WebRTC Realtime connection established session_id=%s', _sessionId)
+      await _negotiate(peer, stale)
     } catch (e) {
+      if (stale()) return // torn down or replaced while connecting; nothing to report
       const err = e instanceof Error ? e : new Error(String(e))
       logger.error('Realtime connect failed:', err)
-      errorMessage.value = err.message || 'Realtime connection failed.'
+      errorMessage.value = _localStream ? _connectionFailedText() : _micFailedText()
       connectionState.value = 'failed'
-      _cleanup()
+      _cleanup('error')
     }
   }
 

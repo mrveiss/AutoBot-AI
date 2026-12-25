@@ -296,6 +296,8 @@ async def _post_token(
     try:
         async with aiohttp.ClientSession(**session_kwargs) as session:
             return await _send_token_request(session, token_url, payload, provider, headers)
+    except TimeoutError as exc:  # the total limit above raises this, not always an aiohttp.ClientError
+        raise RuntimeError("token endpoint request timed out") from exc
     except aiohttp.ClientError as exc:
         raise RuntimeError("token endpoint request failed: %s" % exc) from exc
 

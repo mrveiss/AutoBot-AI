@@ -128,7 +128,7 @@ main() {
     fi
 
     # Backend URL (from SSOT)
-    BACKEND_URL="${AUTOBOT_BACKEND_URL:-http://${AUTOBOT_BACKEND_HOST:-localhost}:${AUTOBOT_BACKEND_PORT:-8001}}"
+    BACKEND_URL="${AUTOBOT_BACKEND_URL:-http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT:-8001}}"
 
     print_status "Checking AutoBot backend availability..."
     if check_service "$BACKEND_URL" "AutoBot Backend"; then
@@ -269,9 +269,9 @@ main() {
     echo
 
     print_status "Enterprise web interface available at:"
-    echo "  🌐 http://${AUTOBOT_FRONTEND_HOST:-localhost}:${AUTOBOT_FRONTEND_PORT:-5173} (Frontend VM)"
-    echo "  🔧 http://${AUTOBOT_BACKEND_HOST:-localhost}:${AUTOBOT_BACKEND_PORT:-8001}/docs (Backend API docs)"
-    echo "  🖥️  http://${AUTOBOT_BACKEND_HOST:-localhost}:${AUTOBOT_VNC_PORT:-6080}/vnc.html (Desktop access)"
+    echo "  🌐 http://${AUTOBOT_FRONTEND_HOST}:${AUTOBOT_FRONTEND_PORT:-5173} (Frontend VM)"
+    echo "  🔧 http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT:-8001}/docs (Backend API docs)"
+    echo "  🖥️  http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_VNC_PORT:-6080}/vnc.html (Desktop access)"
     echo
 
     print_success "AutoBot has been transformed into an enterprise-grade AI platform!"
