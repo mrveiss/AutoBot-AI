@@ -102,8 +102,11 @@ async def _check_limits(limiter: TargetedPasswordChangeRateLimiter, user_id: uui
     """429 past either limit, 503 when the failure counter cannot be read."""
     try:
         await limiter.check_rate_limit(user_id, actor_id=actor_id)
-    except RateLimitExceeded as exc:  # its message holds only the retry window
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+    except RateLimitExceeded as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many attempts. Try again in {exc.wait_minutes} minutes.",
+        ) from exc
     except Exception as exc:
         raise _store_down(exc) from exc
     await _count_attempt(user_id, actor_id)

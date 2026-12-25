@@ -150,9 +150,7 @@ class TestPasswordChangeRateLimiting:
         mock_rate_limiter,
     ):
         """Should return 429 when rate limit is exceeded."""
-        mock_rate_limiter.check_rate_limit = AsyncMock(
-            side_effect=RateLimitExceeded("Too many attempts. Try again in 15 minutes.")
-        )
+        mock_rate_limiter.check_rate_limit = AsyncMock(side_effect=RateLimitExceeded(15))
 
         with _patched_limiter(mock_rate_limiter):
             from user_management.schemas import PasswordChange
@@ -163,7 +161,7 @@ class TestPasswordChangeRateLimiting:
                 await _call_change_password(user_id, pwd_change, mock_user_service, mock_current_user, self_context)
 
             assert exc_info.value.status_code == status.HTTP_429_TOO_MANY_REQUESTS
-            assert "Too many attempts" in str(exc_info.value.detail)
+            assert exc_info.value.detail == "Too many attempts. Try again in 15 minutes."
 
     @pytest.mark.asyncio
     async def test_successful_change_clears_rate_limit(

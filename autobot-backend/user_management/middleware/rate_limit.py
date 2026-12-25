@@ -12,6 +12,7 @@ Delegates to the shared ``autobot_shared.rate_limiter.RateLimiter`` for the
 core sliding-window logic (Issue #4460).
 """
 
+import math
 import uuid
 
 from autobot_shared.env_utils import env_int
@@ -32,7 +33,11 @@ user_rate_limiter = _SharedRateLimiter(
 
 
 class RateLimitExceeded(Exception):
-    """Raised when rate limit is exceeded."""
+    """Raised when rate limit is exceeded; ``wait_minutes`` is what a caller may show to the client."""
+
+    def __init__(self, wait_minutes: int) -> None:
+        super().__init__(f"Too many attempts. Try again in {wait_minutes} minutes.")
+        self.wait_minutes = wait_minutes
 
 
 #: Limits on attempts as they arrive, read here so BOTH password-change policies are decided
@@ -104,7 +109,7 @@ class TargetedPasswordChangeRateLimiter:
             current = int(attempts) if attempts else 0
             if current >= self.MAX_ATTEMPTS:
                 ttl = await redis_client.ttl(key)
-                raise RateLimitExceeded(f"Too many attempts. Try again in {ttl // 60} minutes.")
+                raise RateLimitExceeded(max(1, math.ceil(ttl / 60)))  # never "0 minutes"
             remaining = min(remaining, self.MAX_ATTEMPTS - current)
 
         return True, remaining
