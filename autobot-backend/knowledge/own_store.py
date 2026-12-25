@@ -127,6 +127,25 @@ async def with_own_store(
         return BothStores(default, {}, own_unavailable=True)
 
 
+async def explorer_view(default: Any) -> Any:
+    """:func:`with_own_store` for a reader that has no knowledge base handed to it.
+
+    A separate store is shown only while a knowledge base runs on it. After a refused or failed start, or
+    before startup has finished, the live vectors can still be in the default store and the configured
+    directory can hold a copy, so only the default store is served and the view says so.
+    """
+    from knowledge_factory import peek_knowledge_base
+
+    path = own_store_path()
+    try:
+        unused = peek_knowledge_base() is None and is_separate_store(path)
+    except OSError:  # a path that cannot be examined is not shown either
+        unused = True
+    if unused:
+        return BothStores(default, {}, own_unavailable=True)
+    return await with_own_store(default, path)
+
+
 async def names_shadowed_in_default(path: str) -> set[str]:
     """Names a view serves from the own store, so a default-store copy of them is not what is shown."""
     if not is_separate_store(path):

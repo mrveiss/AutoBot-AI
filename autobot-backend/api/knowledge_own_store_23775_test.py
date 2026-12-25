@@ -68,6 +68,19 @@ class _Settings:
         return self.values.get(path, default)
 
 
+class _Running:
+    """A running knowledge base that opened the path in force."""
+
+    chromadb_collection = "autobot_memory"
+
+    def __init__(self, settings):
+        self._settings = settings
+
+    @property
+    def chromadb_path(self):
+        return self._settings["memory.chromadb.path"]
+
+
 @pytest.fixture
 def stores(tmp_path, monkeypatch):
     """A default store and a configured one, told apart by path."""
@@ -87,7 +100,8 @@ def stores(tmp_path, monkeypatch):
     configured = {"memory.chromadb.path": str(own)}
     for module in (own_store, sections):
         monkeypatch.setattr(module, "get_config_manager", lambda: _Settings(configured))
-    monkeypatch.setattr(knowledge_factory, "peek_knowledge_base", lambda: None)
+    running = _Running(configured)
+    monkeypatch.setattr(knowledge_factory, "peek_knowledge_base", lambda: running)
     return SimpleNamespace(own=str(own), configured=configured, opened=opened)
 
 
@@ -210,6 +224,17 @@ async def test_the_collection_the_running_knowledge_base_bound_is_one_of_its_own
     assert bound in await own_store.names_shadowed_in_default(stores.own)
     done, reason = await cleanup.delete_empty_collection(bound)
     assert not done and "nothing deleted" in reason
+
+
+async def test_with_no_running_knowledge_base_a_separate_store_is_not_shown(stores, monkeypatch):
+    """A refused start leaves the live vectors in the default store; the configured one may hold a copy."""
+    monkeypatch.setattr(knowledge_factory, "peek_knowledge_base", lambda: None)
+    response = await list_collections(_=True)
+    assert response.error == own_store.OWN_STORE_UNAVAILABLE
+    assert {c.name: c.count for c in response.data} == {"autobot_docs": 1, "autobot_memory": 0, _COMPANY: 1}
+    detail = await get_collection_detail(name="autobot_memory", _=True)
+    assert detail.data.count == 0 and detail.error == own_store.OWN_STORE_UNAVAILABLE
+    assert "autobot_memory" not in (await cleanup.scan_empty_collections()).empty, "cleanup stays as careful"
 
 
 def test_the_path_is_the_one_the_knowledge_base_opens(tmp_path, monkeypatch):
