@@ -94,6 +94,14 @@ class PeopleStore:
 
 
 async def _rename_person(conn: aiosqlite.Connection, person_id: int, name: str) -> None:
+    """Raises :class:`StaleTranscript` when somebody else in the project has the name: two could not be told apart."""
+    cur = await conn.execute(
+        "SELECT name FROM project_speakers WHERE id<>? "
+        "AND project_id=(SELECT project_id FROM project_speakers WHERE id=?)",
+        (person_id, person_id),
+    )
+    if name.casefold() in {row["name"].casefold() for row in await cur.fetchall()}:
+        raise StaleTranscript("Another speaker of the project has this name", "name_taken")
     await conn.execute("UPDATE project_speakers SET name=?, is_placeholder=0 WHERE id=?", (name, person_id))
     await conn.execute("UPDATE speakers SET display_name=? WHERE project_speaker_id=?", (name, person_id))
 

@@ -297,3 +297,24 @@ async def test_a_correction_made_just_before_the_run_is_queued_is_asked_about(se
         await setup.db.queue_run(setup.rid, **window, confirmed=False)
     assert asked.value.counts["edited_segments"] == 1
     assert (await setup.db.get_recording(setup.rid))["status"] == "complete"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("upgraded", [True, False])
+async def test_a_result_without_speech_from_before_versions_survives_a_cancelled_rerun(tmp_path, upgraded):
+    await _version_two_store(tmp_path / "old.db")
+    async with aiosqlite.connect(tmp_path / "old.db") as conn:
+        await conn.executescript("DELETE FROM segments; UPDATE recordings SET status='complete';")
+        await conn.commit()
+    db = Database(str(tmp_path / "old.db"))
+    await db.connect()
+    if not upgraded:  # a result the upgrade did not list is listed when a rerun is asked for
+        await db._db().execute("DELETE FROM transcript_versions")
+        await db._db().commit()
+        await db.keep_current_version(1)
+    assert [v["version"] for v in await db.list_versions(1)] == [1]
+    window = {"stale_after": 1.0, "stuck_after": 1.0, "expected_speakers": None, "language": None}
+    await db.queue_run(1, now=1.0, **window)
+    assert await db.cancel_queued_run(1)
+    assert (await db.get_recording(1))["status"] == "complete"
+    await db.close()

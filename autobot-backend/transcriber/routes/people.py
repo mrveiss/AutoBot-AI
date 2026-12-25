@@ -74,7 +74,8 @@ async def rename_person(
     db: Database = Depends(get_transcriber_db_from_request),
 ):
     await _owned_person(person_id, request, db)
-    await db.rename_project_speaker(person_id, body.name)
+    with correction_refusals():
+        await db.rename_project_speaker(person_id, body.name)
     return present_row(ProjectSpeakerOut, await db.get_project_speaker(person_id))
 
 

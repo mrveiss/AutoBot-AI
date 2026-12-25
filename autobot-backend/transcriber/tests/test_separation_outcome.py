@@ -15,6 +15,8 @@ import pytest
 from media.audio import diarization_loader as loader
 from media.audio.diarization_loader import SeparationError
 from transcriber.draft import run_separation, separation_left_behind
+from transcriber.orchestrator import TranscriberOrchestrator
+from voice_processing.providers import TranscriptSegment
 
 REPO = "pyannote/speaker-diarization-community-1"
 
@@ -47,6 +49,16 @@ async def test_a_separator_that_never_returns_ends_as_failed(monkeypatch):
     result = await asyncio.wait_for(run_separation(SimpleNamespace(diarize=never), "a.wav"), timeout=5)
     assert (result.status, result.reason) == ("failed", "error")
     assert separation_left_behind()  # so the worker process is replaced after this run
+
+    said = TranscriptSegment(text="all of it", start_time=0.0, end_time=1.0, confidence=1.0)
+    orchestrator = TranscriberOrchestrator.__new__(TranscriberOrchestrator)
+    whole = AsyncMock(return_value=SimpleNamespace(provider=None, segments=[said]))
+    orchestrator.provider_registry = SimpleNamespace(transcribe_with_fallback=whole)
+    monkeypatch.setattr(orchestrator, "_provider_separates", AsyncMock(return_value=False))
+    monkeypatch.setattr(orchestrator, "_diarize", AsyncMock(return_value=result))
+    draft = await orchestrator._build_draft({"id": 1}, "a.wav", "auto", None)
+    assert [s.text for s in draft.segments] == ["all of it"]  # complete, and stored as not separated
+    assert (draft.separation.status, draft.separation.reason) == ("failed", "error")
 
 
 @pytest.mark.asyncio

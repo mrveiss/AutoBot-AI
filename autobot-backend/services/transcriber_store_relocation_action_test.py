@@ -216,6 +216,22 @@ async def test_a_comment_that_fails_on_write_keeps_the_audit_and_the_approval_re
     ((_, result, entry),) = stores.audits
     assert (result, entry["user_id"], entry["details"]["approval_id"]) == ("success", "admin", approval_id)
     assert str(approval.id) == approval_id  # the dispatcher reads it after the handler
+    assert entry["durable"] is True  # the only record left: its row is awaited
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "comment_fails,audit_stored,recorded", [(False, False, True), (True, True, True), (True, False, False)]
+)
+async def test_a_run_counts_as_recorded_when_the_comment_or_the_audit_entry_is_stored(
+    stores, monkeypatch, comment_fails, audit_stored, recorded
+):
+    async def _audit(*_args, **_kwargs):
+        return audit_stored
+
+    monkeypatch.setattr(action, "audit_log", _audit)
+    session = FakeAsyncSession(commit_error=RuntimeError("commit failed") if comment_fails else None)
+    assert await action.record_on_approval(_approval(stores), session, ok=True, body="copied") is recorded
 
 
 def test_an_explicit_location_means_nothing_is_pending(stores, monkeypatch):

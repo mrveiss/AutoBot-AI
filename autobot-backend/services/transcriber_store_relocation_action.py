@@ -92,13 +92,14 @@ def _plan_for(approval: "Approval") -> tuple[Path, Path]:
     return plan
 
 
-async def record_without_approval(*, ok: bool, body: str) -> None:
-    """The audit entry of a run whose approval cannot be found, so that it still leaves a record (#17038)."""
-    await audit_log(
+async def record_without_approval(*, ok: bool, body: str) -> bool:
+    """The audit entry of a run whose approval cannot be found, its only record (#17038); True once it is stored."""
+    return await audit_log(
         AuditAction.TRANSCRIBER_STORE_RELOCATE.value,
         result="success" if ok else "failed",
         resource="transcriber_store",
         details={"approval_id": None, "outcome": body},
+        durable=True,
     )
 
 
@@ -111,22 +112,29 @@ async def _make_usable_again(approval: "Approval", session: "AsyncSession") -> N
         logger.exception("The session of a relocation approval could not be recovered")
 
 
-async def record_on_approval(approval: "Approval", session: "AsyncSession", *, ok: bool, body: str) -> None:
-    """The comment on the approval and the audit entry, written for every run (a failed comment keeps the audit)."""
+async def record_on_approval(approval: "Approval", session: "AsyncSession", *, ok: bool, body: str) -> bool:
+    """The comment on the approval and the audit entry, written for every run (a failed comment keeps the audit).
+
+    True once one of the two is stored: without the comment, the audit entry is waited for.
+    """
+    commented = True
     approval_id, decided_by = approval.id, approval.decided_by_user  # a failed write leaves *approval* unreadable
     try:
         session.add(ApprovalComment(approval_id=approval_id, author="system", author_type="system", body=body))
         await session.commit()
     except Exception:
+        commented = False
         logger.exception("Could not write the relocation comment on approval %s", approval_id)
         await _make_usable_again(approval, session)
-    await audit_log(
+    audited = await audit_log(
         AuditAction.TRANSCRIBER_STORE_RELOCATE.value,
         result="success" if ok else "failed",
         user_id=decided_by,
         resource="transcriber_store",
         details={"approval_id": str(approval_id), "outcome": body},
+        durable=not commented,
     )
+    return commented or audited
 
 
 async def execute_transcriber_store_relocate(approval: "Approval", session: "AsyncSession") -> None:

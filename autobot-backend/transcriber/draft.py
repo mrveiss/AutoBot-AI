@@ -63,7 +63,8 @@ async def run_separation(service, wav_path: str, expected_speakers: int | None =
     """Separate *wav_path* into speaker turns. Never raises: a failure is part of the result.
 
     The only limit is a time budget that grows with the audio, so a separator that never returns ends as a
-    failed one instead of holding the recording for good.
+    failed one instead of holding the recording for good. The text is then made without speakers, as after any
+    other failure: a host too slow to separate still gets a complete transcript, marked as not separated.
     """
     global _separation_left_behind  # noqa: PLW0603
     budget = inference_budget_seconds(await asyncio.to_thread(_wav_seconds, wav_path))

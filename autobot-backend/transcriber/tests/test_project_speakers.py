@@ -222,3 +222,21 @@ async def test_a_speaker_merged_away_right_after_its_link_changed_is_answered_as
     method = "link_speaker" if linking else "unlink_speaker"
     _then_removed(monkeypatch, ctx.db, method, lambda: ctx.db.merge_speakers(speaker, other))
     assert (await _link(ctx, speaker, person if linking else None)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_name_another_speaker_of_the_project_has_is_refused_on_a_rename(ctx):
+    ada, ben = await _add(ctx, ctx.pid, "Ada Example", "Ben Example")
+    url = f"/api/transcriber/project-speakers/{ben['id']}"
+    taken = await ctx.client.patch(url, json={"name": "ada example"})
+    assert (taken.status_code, taken.json()["detail"]["code"]) == (409, "name_taken")
+    assert (await ctx.client.patch(url, json={"name": "BEN Example"})).json()["name"] == "BEN Example"  # its own
+
+    other = await ctx.db.create_project("Q", "", "u1")
+    rid, speaker = await _recording(ctx.db, other)
+    await _seed(ctx.db, rid)
+    await _add(ctx, other, "Ada Example")  # the name in another project does not count; the one in this does
+    with pytest.raises(StaleTranscript) as refused:
+        await ctx.db.name_speaker(speaker, "Ada Example")
+    assert refused.value.code == "name_taken"
+    assert (await ctx.db.get_speaker(speaker))["display_name"] == "SPEAKER_00"
