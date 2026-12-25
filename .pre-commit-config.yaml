@@ -315,7 +315,7 @@ repos:
       # live the moment it does not, because every source line is `|| true`.
       # For ports it bans divergence, not the shape; a literal host fallback is banned outright (#19316).
       - id: port-fallbacks-match-ssot
-        name: Shell port fallbacks agree with the SSOT, and hosts have none (#14198, #19316)
+        name: 'Shell port fallbacks agree with the SSOT, and hosts have none (#14198, #19316)'
         entry: tools/lint/check_port_fallbacks_match_ssot.py
         language: python
         files: (\.sh|ssot_config\.py)$
