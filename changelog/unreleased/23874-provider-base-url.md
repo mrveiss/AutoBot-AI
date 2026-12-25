@@ -1,0 +1,6 @@
+---
+type: fix
+scope: llm
+issue: 23874
+---
+Groq and HuggingFace now send to the server set in their base URL setting, and the "no external APIs" switch judges the same address the provider calls. A HuggingFace token stored on the system, or a sign-in token, is not sent to a server set this way. Vertex AI and Amazon Bedrock, which take no base URL, are now refused by the switch even if one is set. For Groq the setting is the server root; the Groq library adds its own path.

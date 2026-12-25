@@ -163,7 +163,7 @@ class BaseProvider(AnswerIdentity, ABC):
         provider_key = self.provider_name or "default"
         try:
             # #19822: before any SDK call, against the URL the provider will really call
-            await assert_provider_egress_allowed(provider_key, self.settings, provider_base_url(self))
+            await assert_provider_egress_allowed(provider_key, provider_base_url(self))
         except EgressBlockedError as exc:
             return self._breaker_error_response(request, str(exc), time.monotonic())
         # Issue #14211: the request may reach chat_completion without going

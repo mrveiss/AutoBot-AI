@@ -1,0 +1,200 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""The address the external-API switch judges is the address the provider calls, for every provider (#23874)."""
+
+from __future__ import annotations
+
+import importlib
+import re
+import socket
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import ModuleType
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from autobot_shared.http_egress_guard import EgressBlockedError
+
+from .base_provider import BaseProvider
+from .models import LLMRequest
+from .provider_egress import assert_provider_egress_allowed, provider_base_url
+
+_INTERNAL = "http://127.0.0.1:9"
+
+
+def _request() -> LLMRequest:
+    return LLMRequest(messages=[{"role": "user", "content": "hi"}], model_name="m")
+
+
+@pytest.fixture
+def switch_on(monkeypatch):
+    monkeypatch.setenv("AUTOBOT_DISABLE_EXTERNAL_APIS", "true")
+    monkeypatch.delenv("GROQ_BASE_URL", raising=False)
+
+    def resolve(host, *_args, **_kwargs):
+        address = "127.0.0.1" if host == "127.0.0.1" else "93.184.216.34"
+        return [(socket.AF_INET, 0, 0, "", (address, 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+
+
+def _groq_sdk(monkeypatch) -> list:
+    """A stand-in ``groq`` package; returns the base URL each client was built with."""
+    built: list = []
+    sdk = ModuleType("groq")
+    sdk.AsyncGroq = lambda **kwargs: built.append(kwargs.get("base_url")) or MagicMock()
+    monkeypatch.setitem(sys.modules, "groq", sdk)
+    return built
+
+
+def _huggingface_http(monkeypatch) -> list:
+    """Record every ``(url, headers)`` HuggingFace would post to; no network."""
+    from .providers import huggingface
+
+    posted: list = []
+    reply = MagicMock(status=200)
+    reply.json = AsyncMock(return_value={"choices": [{"message": {"content": "ok"}}]})
+
+    @asynccontextmanager
+    async def response():
+        yield reply
+
+    async def post(url, headers=None, **_kwargs):
+        posted.append((url, headers))
+        return response()
+
+    monkeypatch.setattr(huggingface, "get_http_client", lambda: MagicMock(post=post))
+    return posted
+
+
+async def _through_openai_sdk(provider, _monkeypatch) -> str:
+    return str(provider._create_client_for_key("k").base_url)
+
+
+async def _through_anthropic_sdk(provider, _monkeypatch) -> str:
+    return str(provider._new_client(api_key="k").base_url)
+
+
+async def _through_mistral_client(provider, _monkeypatch) -> str:
+    return str(provider._ensure_client().base_url)
+
+
+async def _through_ollama_executor(provider, _monkeypatch) -> str:
+    return provider._ensure_delegate().ollama_host
+
+
+async def _through_groq_sdk(provider, monkeypatch) -> str:
+    built = _groq_sdk(monkeypatch)
+    provider._create_client()
+    return str(built[-1])
+
+
+async def _through_huggingface_http(provider, monkeypatch) -> str:
+    posted = _huggingface_http(monkeypatch)
+    monkeypatch.setattr(provider, "_signed_in_token", AsyncMock(return_value=None))
+    await provider._chat_completion_impl(_request())
+    return posted[-1][0]
+
+
+#: Providers that send to their ``base_url`` setting, with how to see where they really send.
+_SENDS_TO_SETTING = {
+    "AnthropicProvider": _through_anthropic_sdk,
+    "CustomOpenAIProvider": _through_openai_sdk,
+    "GroqProvider": _through_groq_sdk,
+    "HuggingFaceProvider": _through_huggingface_http,
+    "MistralProvider": _through_mistral_client,
+    "NousPortalProvider": _through_openai_sdk,
+    "OllamaProvider": _through_ollama_executor,
+    "OpenAICompatibleProvider": _through_openai_sdk,
+    "OpenAIProvider": _through_openai_sdk,
+    "OpenRouterProvider": _through_openai_sdk,
+}
+#: Providers that send to no ``base_url`` setting, so the gate must never be given one for them.
+_TAKES_NO_ADDRESS = {"BedrockProvider", "VertexAIProvider", "VLLMBaseProvider"}
+
+
+def _provider_classes() -> list:
+    """Every ``BaseProvider`` subclass defined in ``llm_shared/providers``, found rather than listed."""
+    for path in sorted((Path(__file__).parent / "providers").glob("*.py")):
+        if not path.stem.endswith("_test") and re.search(r"^class \w+Provider\b", path.read_text("utf-8"), re.M):
+            importlib.import_module(f"llm_shared.providers.{path.stem}")
+    found, pending = set(), [BaseProvider]
+    while pending:
+        for child in pending.pop().__subclasses__():
+            pending.append(child)
+            if child.__module__.startswith("llm_shared.providers.") and not child.__module__.endswith("_test"):
+                found.add(child)
+    return sorted(found, key=lambda c: c.__name__)
+
+
+def test_every_provider_is_known_to_send_to_its_base_url_or_to_take_none():
+    assert {c.__name__ for c in _provider_classes()} == set(_SENDS_TO_SETTING) | _TAKES_NO_ADDRESS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cls", _provider_classes(), ids=lambda c: c.__name__)
+async def test_the_judged_address_is_the_called_one(cls, monkeypatch):
+    provider = cls(settings={"base_url": _INTERNAL, "api_key": "k", "api_token": "k", "model": "m"})
+
+    judged = provider_base_url(provider)
+
+    if cls.__name__ in _TAKES_NO_ADDRESS:
+        assert judged is None
+    else:
+        assert judged == _INTERNAL
+        assert (await _SENDS_TO_SETTING[cls.__name__](provider, monkeypatch)).startswith(_INTERNAL)
+
+
+@pytest.mark.asyncio
+async def test_groq_with_an_internal_base_url_reaches_only_that_host(switch_on, monkeypatch):
+    from .providers.groq import GroqProvider
+
+    built = _groq_sdk(monkeypatch)
+    provider = GroqProvider(settings={"api_key": "k", "base_url": _INTERNAL})
+
+    await assert_provider_egress_allowed("groq", provider_base_url(provider))
+    provider._create_client()
+
+    assert built == [_INTERNAL]
+
+
+@pytest.mark.asyncio
+async def test_huggingface_with_an_internal_base_url_reaches_only_that_host(switch_on, monkeypatch):
+    from .providers.huggingface import HuggingFaceProvider
+
+    posted = _huggingface_http(monkeypatch)
+    provider = HuggingFaceProvider(settings={"api_token": "k", "base_url": _INTERNAL})
+
+    response = await provider.chat_completion(_request())
+
+    assert response.error is None, response.error
+    assert [url for url, _headers in posted] == [f"{_INTERNAL}/v1/chat/completions"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["GroqProvider", "HuggingFaceProvider", "VertexAIProvider", "BedrockProvider"])
+async def test_a_hosted_provider_with_no_internal_address_is_refused(switch_on, name):
+    cls = next(c for c in _provider_classes() if c.__name__ == name)
+    # Vertex and Bedrock send to no base_url: an internal one in their settings must not let them through.
+    provider = cls(settings={"base_url": _INTERNAL} if name in _TAKES_NO_ADDRESS else {})
+
+    with pytest.raises(EgressBlockedError):
+        await assert_provider_egress_allowed(provider.provider_name, provider_base_url(provider))
+
+
+@pytest.mark.asyncio
+async def test_no_system_or_sign_in_token_goes_to_a_callers_huggingface_base_url(monkeypatch):
+    from .providers import huggingface
+
+    monkeypatch.setattr(huggingface, "resolve_provider_key", lambda *_a: "system-token")
+    posted = _huggingface_http(monkeypatch)
+    provider = huggingface.HuggingFaceProvider(settings={"base_url": _INTERNAL})
+    monkeypatch.setattr(BaseProvider, "_signed_in_token", AsyncMock(return_value="sign-in-token"))
+
+    await provider._chat_completion_impl(_request())
+
+    assert "Authorization" not in posted[-1][1]

@@ -29,6 +29,7 @@ from autobot_shared.ssot_hosted_models import HUGGINGFACE_KNOWN_CHAT_MODELS, hos
 from llm_shared.models import LLMRequest, LLMResponse
 from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
+from services.vault_bound_key import resolve_llm_api_key
 
 from ..base_provider import BaseProvider
 
@@ -53,16 +54,30 @@ class HuggingFaceProvider(BaseProvider):
         super().__init__(settings)
         self._api_token: str | None = None
 
+    def _resolve_base_url(self) -> str:
+        """The server every request goes to: the ``base_url`` setting, else the public Inference API (#23874)."""
+        return str(self._get_setting("base_url") or _HF_BASE_URL).rstrip("/")
+
     def _resolve_api_token(self) -> str | None:
-        """Resolve HF token from settings or environment."""
+        """The ``api_token`` setting, else the system's HF token.
+
+        A caller ``base_url`` or run-scoped credentials close the system fallback, so the system token is never
+        sent to an endpoint the caller chose (#23874).
+        """
         if self._api_token:
             return self._api_token
-        self._api_token = (
-            self._get_setting("api_token")
-            or resolve_provider_key("HF_TOKEN", config.hf_token)
-            or resolve_provider_key("HUGGINGFACE_API_TOKEN", config.huggingface_api_token)
+        self._api_token = self._get_setting("api_token") or resolve_llm_api_key(
+            self.settings,
+            lambda: resolve_provider_key("HF_TOKEN", config.hf_token)
+            or resolve_provider_key("HUGGINGFACE_API_TOKEN", config.huggingface_api_token),
         )
         return self._api_token
+
+    async def _signed_in_token(self) -> str | None:
+        """No sign-in token goes to a caller ``base_url``: a sign-in is for the public service (#23874)."""
+        if self._get_setting("base_url"):
+            return None
+        return await super()._signed_in_token()
 
     def _build_headers(self, signed_in_token: str | None = None) -> Dict[str, str]:
         """Build request headers: a signed-in token (#19241) wins over the configured HF token."""
@@ -91,7 +106,7 @@ class HuggingFaceProvider(BaseProvider):
         self._total_requests += 1
         start = time.time()
         model = request.model_name or self._get_setting("default_model", hosted_default_model("huggingface"))
-        url = f"{_HF_BASE_URL}/v1/chat/completions"
+        url = f"{self._resolve_base_url()}/v1/chat/completions"
         try:
             http_client = get_http_client()
             timeout = aiohttp.ClientTimeout(total=request.timeout or 60)
@@ -144,7 +159,7 @@ class HuggingFaceProvider(BaseProvider):
         """Stream a chat completion from HuggingFace, yielding text chunks."""
         self._total_requests += 1
         model = request.model_name or self._get_setting("default_model", hosted_default_model("huggingface"))
-        url = f"{_HF_BASE_URL}/v1/chat/completions"
+        url = f"{self._resolve_base_url()}/v1/chat/completions"
         payload = self._build_chat_payload(request, model)
         payload["stream"] = True
         try:
@@ -181,7 +196,7 @@ class HuggingFaceProvider(BaseProvider):
         try:
             http_client = get_http_client()
             timeout = aiohttp.ClientTimeout(total=5.0)
-            async with await http_client.get(f"{_HF_BASE_URL}/status", timeout=timeout) as resp:
+            async with await http_client.get(f"{self._resolve_base_url()}/status", timeout=timeout) as resp:
                 return resp.status < 500
         except Exception:
             return False

@@ -146,10 +146,12 @@ def test_the_sdk_base_url_variable_is_part_of_the_endpoint(monkeypatch, provider
     assert seen == ["http://one.internal/v1", "http://two.internal/v1"]
 
 
-def test_a_base_url_setting_groq_never_sends_to_is_not_its_endpoint(monkeypatch):
+def test_groqs_base_url_setting_is_its_endpoint(monkeypatch):
     monkeypatch.delenv("GROQ_BASE_URL", raising=False)
 
-    assert GroqProvider(settings={"api_key": "k", "base_url": "http://unused.internal"}).endpoint_identity() == ""
+    provider = GroqProvider(settings={"api_key": "k", "base_url": "http://own.internal"})
+
+    assert provider.endpoint_identity() == "http://own.internal"
 
 
 @pytest.mark.asyncio
