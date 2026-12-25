@@ -5,8 +5,7 @@
 """
 Modern AI Model Integration for AutoBot.
 
-Integration with state-of-the-art AI models including
-GPT-4V, Claude-3, Gemini for enhanced capabilities.
+Integration with state-of-the-art AI models including GPT-4V, Claude-3, Gemini for enhanced capabilities.
 """
 
 import asyncio
@@ -21,6 +20,7 @@ from typing import Any, Dict, List
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import LLMDefaults
 from constants.model_constants import (
     ANTHROPIC_CLAUDE3_OPUS_DATED,
     GOOGLE_GEMINI_PRO,
@@ -697,8 +697,8 @@ class ModernAIIntegration:
             ],
             api_endpoint=config.openai_api_base_url + "/chat/completions",
             api_key=None,
-            max_tokens=4000,
-            temperature=0.7,
+            max_tokens=LLMDefaults.VERY_LONG_MAX_TOKENS,
+            temperature=LLMDefaults.DEFAULT_TEMPERATURE,
             supports_streaming=True,
             rate_limit_per_minute=50,
             cost_per_token=0.00003,
@@ -720,8 +720,8 @@ class ModernAIIntegration:
             ],
             api_endpoint=config.anthropic_api_base_url + "/messages",
             api_key=None,
-            max_tokens=4000,
-            temperature=0.7,
+            max_tokens=LLMDefaults.VERY_LONG_MAX_TOKENS,
+            temperature=LLMDefaults.DEFAULT_TEMPERATURE,
             supports_streaming=True,
             rate_limit_per_minute=50,
             cost_per_token=0.000015,
@@ -743,8 +743,8 @@ class ModernAIIntegration:
             ],
             api_endpoint="https://generativelanguage.googleapis.com/v1beta/models",
             api_key=None,
-            max_tokens=2048,
-            temperature=0.7,
+            max_tokens=LLMDefaults.LONG_MAX_TOKENS,
+            temperature=LLMDefaults.DEFAULT_TEMPERATURE,
             supports_streaming=False,
             rate_limit_per_minute=60,
             cost_per_token=0.00001,
@@ -759,8 +759,8 @@ class ModernAIIntegration:
             capabilities=[ModelCapability.TEXT_GENERATION],
             api_endpoint=get_service_url("ollama"),
             api_key=None,
-            max_tokens=2048,
-            temperature=0.7,
+            max_tokens=LLMDefaults.LONG_MAX_TOKENS,
+            temperature=LLMDefaults.DEFAULT_TEMPERATURE,
             supports_streaming=False,
             rate_limit_per_minute=1000,
             cost_per_token=0.0,
