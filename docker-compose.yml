@@ -303,8 +303,11 @@ services:
       - huggingface_cache:/app/huggingface  # #19869: the model cache survives a recreated container
       - backend_logs:${AUTOBOT_LOGS_DIR:-/app/logs}
       - autobot_secrets:/secrets:ro
+      # Disk, not the tmpfs at /tmp: a long recording is decoded here (#23731).
+      - backend_media_work:/app/media-work
       - ./docker/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
     environment:
+      - AUTOBOT_MEDIA_WORK_DIR=/app/media-work
       # #19316: no AUTOBOT_DEPLOYMENT_MODE -- unset is auto-detect, docker_local in a container.
       - AUTOBOT_ENVIRONMENT=production
       # #19395: this environment also selects the lenient feature-router boot mode
@@ -478,8 +481,11 @@ services:
       - huggingface_cache:/app/huggingface  # #19869: the model cache survives a recreated container
       - backend_logs:${AUTOBOT_LOGS_DIR:-/app/logs}
       - autobot_secrets:/secrets:ro
+      # Disk, not the tmpfs at /tmp: a long recording is decoded here (#23731).
+      - worker_media_work:/app/media-work
       - ./docker/with-secrets.sh:/usr/local/bin/with-secrets.sh:ro
     environment:
+      - AUTOBOT_MEDIA_WORK_DIR=/app/media-work
       - AUTOBOT_ENVIRONMENT=production
       # #14081/#14110 security review: this service's working_dir differs
       # from autobot-backend's, so its own legacy CWD-relative resolver
@@ -1071,6 +1077,8 @@ volumes:
   backend_workspaces:
   backend_logs:
   huggingface_cache:
+  backend_media_work:
+  worker_media_work:
   slm_data:
   slm_logs:
   ollama_data:

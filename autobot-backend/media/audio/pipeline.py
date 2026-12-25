@@ -249,6 +249,11 @@ def whisper_loadable() -> bool:
     return True
 
 
+def loaded_whisper_pipeline() -> Any | None:
+    """The live-speech pipeline when it is already loaded; never starts or waits for a load."""
+    return _whisper_pipeline
+
+
 def get_whisper_pipeline() -> Any | None:
     """Lazy-load the Whisper pipeline; None if unavailable (thread-safe). BLOCKING on first use.
 

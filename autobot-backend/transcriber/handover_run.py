@@ -25,6 +25,16 @@ HEAD_BYTES = 16
 #: What a recording shows when its transcript is there and the knowledge base add is not.
 KB_FAILURE_STAGE = "KnowledgeBase"
 KB_FAILURE_REASON = "The transcript is ready, but adding it to the knowledge base failed. Push it again."
+KB_SIMILAR_REASON = (
+    "The knowledge base kept an earlier, nearly identical text, so this version was not added. "
+    "Remove or edit the earlier entry, then push again."
+)
+
+
+class SimilarTextKept(RuntimeError):
+    """The knowledge base answered "duplicate" with an entry whose text is not this one."""
+
+
 #: Suffixes one demuxer reads alike, so the uploader's own name for the container is kept.
 _SAME_CONTAINER = ({".mp4", ".m4a"}, {".webm", ".mkv"})
 
@@ -120,7 +130,18 @@ async def _add_to_kb(db: Database, recording: dict, note: dict) -> dict | None:
     }
     kb = await get_knowledge_base()
     with internal_write_scope():  # the admin routes that hand over set no owner on their direct writes either
-        return await ingest_in_kb(kb, text, metadata)
+        result = await ingest_in_kb(kb, text, metadata)
+    if result.get("status") == "duplicate" and not await _holds_text(kb, result["fact_id"], text):
+        raise SimilarTextKept()
+    return result
+
+
+async def _holds_text(kb, fact_id: str, text: str) -> bool:
+    """Whether the stored entry reads exactly as *text* would be stored."""
+    from knowledge.ingest_sanitize import sanitize_fact_content
+
+    fact = await asyncio.to_thread(kb.get_fact, fact_id)
+    return bool(fact) and fact["content"] == sanitize_fact_content(text, {})[0]
 
 
 async def add_handed_over(db: Database, recording: dict, collection_id: str, pushed_by: str) -> dict | None:
@@ -132,10 +153,9 @@ async def add_handed_over(db: Database, recording: dict, collection_id: str, pus
         result = await _add_to_kb(db, recording, handover_of(recording))
         if result and result.get("status") == "partial":
             raise RuntimeError("only part of the transcript was stored")
-    except Exception:
-        await db.update_recording_fields(
-            recording["id"], failure_stage=KB_FAILURE_STAGE, failure_reason=KB_FAILURE_REASON
-        )
+    except Exception as exc:
+        reason = KB_SIMILAR_REASON if isinstance(exc, SimilarTextKept) else KB_FAILURE_REASON
+        await db.update_recording_fields(recording["id"], failure_stage=KB_FAILURE_STAGE, failure_reason=reason)
         raise
     if result:
         await db.create_kb_push(recording["id"], collection_id, pushed_by)

@@ -6,6 +6,7 @@
 
 import asyncio
 import os
+import sqlite3
 import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -21,7 +22,9 @@ from transcriber import handover, handover_run
 from transcriber.database import Database
 from transcriber.deps import can_access_transcriber_row
 from transcriber.draft import Draft, DraftSegment, SeparationResult
+from transcriber.models import KbPushRequest
 from transcriber.orchestrator import TranscriberOrchestrator
+from transcriber.routes import kb as kb_routes
 from voice_processing.providers import SpeechProvider, SpeechProviderRegistry, TranscriptSegment
 
 _USER = {"user_id": "u1", "username": "owner"}
@@ -323,3 +326,101 @@ async def test_a_cancelled_write_leaves_no_file(tmp_path):
     assert await asyncio.to_thread(written.wait, 10)
     await asyncio.sleep(0.1)  # the clean-up runs on the loop once the thread has returned
     assert not (tmp_path / "partial").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_commit_leaves_neither_row_nor_file(store, long, monkeypatch, tmp_path):
+    db, request = store
+    await db.create_project(handover.HANDOVER_PROJECT, "", user_id="u1")
+    commit = db._db().commit
+    monkeypatch.setattr(db._db(), "commit", AsyncMock(side_effect=sqlite3.OperationalError("busy")))
+    with pytest.raises(sqlite3.OperationalError):
+        await handover.queue_if_long(request, _USER, _WAV, "a.wav")
+    monkeypatch.setattr(db._db(), "commit", commit)
+    await commit()  # a later commit must not bring the row back
+    (project,) = await db.list_projects("u1")
+    assert await db.list_recordings(project["id"]) == []
+    assert not list(tmp_path.glob("*.wav"))
+
+
+@pytest.mark.asyncio
+async def test_two_cancellations_during_the_write_keep_the_file_of_the_row(store, long, monkeypatch):
+    db, request = store
+    entered, release = asyncio.Event(), asyncio.Event()
+    create = db.create_recording
+
+    async def slow(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return await create(*args, **kwargs)
+
+    monkeypatch.setattr(db, "create_recording", slow)
+    call = asyncio.ensure_future(handover.queue_if_long(request, _USER, _WAV, "a.wav"))
+    await asyncio.wait_for(entered.wait(), 5)
+    for _ in range(2):
+        call.cancel()
+        await asyncio.sleep(0)
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    closing = [t for t in asyncio.all_tasks() if t.get_coro().__name__ == "_close_cancelled"]
+    release.set()
+    await asyncio.wait_for(asyncio.gather(*closing), 5)
+    recording = await _only_recording(db)
+    assert recording["status"] == "error" and os.path.isfile(recording["filepath"])
+
+
+async def _transcribed_for_kb(db, request, text="said"):
+    with patch(_TASK):
+        recording_id = await handover.queue_if_long(request, _USER, _WAV, "talk.wav", _KB)
+    await _finished(db, recording_id, text)
+    return recording_id
+
+
+def _caller(user_id):
+    return SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id=user_id, is_admin=False)))
+
+
+async def _push(db, recording_id, user_id, ingest, stored=None):
+    kb = MagicMock()
+    kb.get_fact.return_value = {"content": stored}
+    joined = AsyncMock(return_value={"added": 1, "already_present": 0, "missing": 0})
+    with patch("knowledge.get_knowledge_base", AsyncMock(return_value=kb)):
+        with (
+            patch("knowledge.kb_ingest_result.ingest_in_kb", ingest),
+            patch.object(kb_routes, "route_to_collection", joined),
+        ):
+            body = KbPushRequest(collection_id="c1")
+            return await kb_routes.kb_push(recording_id, body, _caller(user_id), db)
+
+
+@pytest.mark.asyncio
+async def test_a_push_of_a_handed_over_recording_keeps_title_category_and_tags(store, long):
+    db, request = store
+    recording_id = await _transcribed_for_kb(db, request)
+    ingest = AsyncMock(return_value={"status": "success", "fact_id": "f1"})
+    assert (await _push(db, recording_id, "u1", ingest))["status"] == "ok"
+    _kb, _text, metadata = ingest.await_args.args
+    assert (metadata["title"], metadata["category"], metadata["tags"]) == ("Talk", "audio", ["a"])
+
+
+@pytest.mark.asyncio
+async def test_another_user_cannot_push_a_handed_over_recording(store, long):
+    db, request = store
+    recording_id = await _transcribed_for_kb(db, request)
+    ingest = AsyncMock()
+    with pytest.raises(HTTPException) as refused:
+        await _push(db, recording_id, "u2", ingest)
+    assert refused.value.status_code == 404
+    ingest.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("stored", "status"), [("said", "ok"), ("sad", "failed")])
+async def test_a_duplicate_counts_as_pushed_only_when_the_stored_text_is_this_one(store, long, stored, status):
+    db, request = store
+    recording_id = await _transcribed_for_kb(db, request)
+    ingest = AsyncMock(return_value={"status": "duplicate", "fact_id": "f1"})
+    assert (await _push(db, recording_id, "u1", ingest, stored))["status"] == status
+    assert bool(await db.get_latest_kb_push(recording_id)) is (status == "ok")
+    reason = (await db.get_recording(recording_id))["failure_reason"]
+    assert reason == (None if status == "ok" else handover_run.KB_SIMILAR_REASON)

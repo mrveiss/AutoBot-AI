@@ -131,14 +131,18 @@ async def _comment_stored(approval: "Approval", session: "AsyncSession", approva
     return True
 
 
-async def record_on_approval(approval: "Approval", session: "AsyncSession", *, ok: bool, body: str) -> bool:
+async def record_on_approval(
+    approval: "Approval", session: "AsyncSession", *, ok: bool, body: str, have: frozenset[str] = frozenset()
+) -> bool:
     """The comment on the approval and the audit entry: every run owes both (#23526).
 
-    True once both are stored. A later call for the same run writes only the one still missing.
+    True once both are stored. A later call for the same run writes only the one still missing; *have* names
+    the parts (``comment``, ``audit``) found already stored.
     """
     approval_id, decided_by = approval.id, approval.decided_by_user  # a failed write leaves *approval* unreadable
     key = (str(approval_id), body)
     stored = _stored.setdefault(key, set())
+    stored.update(have)
     if "comment" not in stored and await _comment_stored(approval, session, approval_id, body):
         stored.add("comment")
     if "audit" not in stored and await audit_log(

@@ -177,7 +177,11 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
             "VALUES (?,?,?,?,?,?)",
             (project_id, filename, filepath, user_id, handover, requested_language),
         )
-        await self._db().commit()
+        try:
+            await self._db().commit()
+        except BaseException:
+            await self._db().rollback()  # or a later commit would write the row the caller gave up on
+            raise
         return cur.lastrowid
 
     async def get_recording(self, recording_id: int) -> dict | None:
