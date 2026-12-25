@@ -21,8 +21,8 @@ import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('TranscriberProjectDetailView')
 
-// Live progress returns with its route (#18746): the SSE /recordings/{id}/progress route is not served.
-const LIVE_PROGRESS_ENABLED = false
+// A browser allows few connections to one server: only this many recordings are followed by their stream.
+const MAX_STREAMS = 3
 
 const route = useRoute()
 const router = useRouter()
@@ -63,7 +63,7 @@ async function load() {
 }
 
 function onUploaded(recording: Recording) {
-  // Surface the new recording immediately; polling (or ProcessingProgress) drives it to done.
+  // Surface the new recording immediately; its progress stream, or polling, drives it to done.
   recordings.value = [recording, ...recordings.value]
   store.setRecordings(recordings.value)
 }
@@ -89,7 +89,10 @@ async function onProcessingSettled(recordingId: number) {
     const fresh = await api.getRecording(recordingId)
     const idx = recordings.value.findIndex((r) => r.id === recordingId)
     if (idx !== -1) recordings.value[idx] = fresh
-    if (!isInProgress(fresh)) settledRuns.value += 1
+    if (!isInProgress(fresh)) {
+      settledRuns.value += 1
+      live.value.delete(recordingId)
+    }
   } catch (err) {
     logger.warn('Failed to refresh recording after processing', err)
   }
@@ -131,11 +134,18 @@ const STATUS_VARIANTS: Record<Recording['status'], BadgeVariant> = {
 
 const formatDate = createDateFormatter({ emptyText: '—', invalidText: '—' })
 
-// While live progress is off, a pending/processing recording is refreshed by polling its served GET.
-const hasInProgress = computed(() => !LIVE_PROGRESS_ENABLED && recordings.value.some(isInProgress))
-useRunPolling(hasInProgress, () =>
-  Promise.all(recordings.value.filter(isInProgress).map((r) => onProcessingSettled(r.id))),
+const followed = computed(() => new Set(recordings.value.filter(isInProgress).slice(0, MAX_STREAMS).map((r) => r.id)))
+// The recordings whose stream is delivering; every other one in progress is polled.
+const live = ref(new Set<number>())
+const polled = computed(() => recordings.value.filter((r) => isInProgress(r) && !live.value.has(r.id)))
+useRunPolling(computed(() => polled.value.length > 0), () =>
+  Promise.all(polled.value.map((r) => onProcessingSettled(r.id))),
 )
+
+function onLive(recordingId: number, on: boolean) {
+  if (on) live.value.add(recordingId)
+  else live.value.delete(recordingId)
+}
 
 // Re-load when navigating directly between sibling project routes.
 watch(projectId, (next, prev) => {
@@ -178,15 +188,15 @@ onMounted(load)
           </span>
 
           <ProcessingProgress
-            v-if="LIVE_PROGRESS_ENABLED && isInProgress(recording)"
+            v-if="followed.has(recording.id)"
             :recording-id="recording.id"
             class="mt-1"
-            @complete="onProcessingSettled(recording.id)"
-            @error="onProcessingSettled(recording.id)"
+            @changed="onProcessingSettled(recording.id)"
+            @live="onLive(recording.id, $event)"
           />
 
           <span
-            v-else-if="recording.status === 'error'"
+            v-if="recording.status === 'error'"
             class="recording-failure text-sm text-autobot-error"
           >
             {{

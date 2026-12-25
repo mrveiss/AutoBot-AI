@@ -28,7 +28,7 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push }),
 }))
 
-// Stub child components — ProcessingProgress opens an EventSource (SSE),
+// Stub child components — ProcessingProgress opens the progress stream,
 // UploadModal teleports; we only assert wiring here.
 const UploadModalStub = {
   name: 'UploadModal',
@@ -41,7 +41,7 @@ const UploadModalStub = {
 const ProcessingProgressStub = {
   name: 'ProcessingProgress',
   props: ['recordingId'],
-  emits: ['complete', 'error'],
+  emits: ['changed', 'live'],
   setup() {
     return () => h('div', { class: 'processing-progress-stub' })
   },
@@ -94,12 +94,25 @@ describe('ProjectDetailView.vue', () => {
     expect(wrapper.findAll('.recording-card')).toHaveLength(2)
   })
 
-  it('does not render ProcessingProgress while its route is unserved (#18746)', async () => {
+  it('follows each running recording by its progress stream', async () => {
     const wrapper = mountView()
     await flushPromises()
 
-    // recording 11 is "processing", but the SSE progress route does not exist.
+    const streams = wrapper.findAllComponents(ProcessingProgressStub)
+    expect(streams.map((stream) => stream.props('recordingId'))).toEqual([11])
+    streams[0].vm.$emit('changed')
+    await flushPromises()
+
+    expect(getRecording).toHaveBeenCalledExactlyOnceWith(11)
     expect(wrapper.findAllComponents(ProcessingProgressStub)).toHaveLength(0)
+  })
+
+  it('opens no more than three streams', async () => {
+    listRecordings.mockResolvedValue([1, 2, 3, 4, 5].map((id) => recording(id, 'processing')))
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.findAllComponents(ProcessingProgressStub)).toHaveLength(3)
   })
 
   it('formats duration as m:ss', async () => {
@@ -158,7 +171,7 @@ describe('ProjectDetailView.vue', () => {
     expect(cards[0].text()).toContain('rec-99.mp3')
   })
 
-  describe('polling while live progress is off', () => {
+  describe('polling while no stream delivers', () => {
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     })
@@ -179,6 +192,17 @@ describe('ProjectDetailView.vue', () => {
       // The refreshed row is "complete", so nothing is in progress: no further polls.
       await vi.advanceTimersByTimeAsync(12000)
       expect(getRecording).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+    })
+
+    it('leaves a recording to its stream while events arrive', async () => {
+      const wrapper = mountView()
+      await flushPromises()
+      wrapper.findComponent(ProcessingProgressStub).vm.$emit('live', true)
+      await flushPromises()
+
+      await vi.advanceTimersByTimeAsync(12000)
+      expect(getRecording).not.toHaveBeenCalled()
       wrapper.unmount()
     })
 

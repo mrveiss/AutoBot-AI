@@ -10,6 +10,7 @@ import SegmentTable from '@/components/transcriber/SegmentTable.vue'
 import ExportMenu from '@/components/transcriber/ExportMenu.vue'
 import KbPushButton from '@/components/transcriber/KbPushButton.vue'
 import RerunDialog from '@/components/transcriber/RerunDialog.vue'
+import ProcessingProgress from '@/components/transcriber/ProcessingProgress.vue'
 import RecordingNotices from '@/components/transcriber/RecordingNotices.vue'
 import TranscriptVersions from '@/components/transcriber/TranscriptVersions.vue'
 import SpeakersPanel from '@/components/transcriber/SpeakersPanel.vue'
@@ -186,7 +187,12 @@ async function pollRun() {
     logger.warn('Failed to ask how the run is going', err)
   }
 }
-useRunPolling(isInProgress, pollRun)
+// The progress stream reports changes; polling stands in while it delivers nothing.
+const streamLive = ref(false)
+watch(isInProgress, (running) => {
+  if (!running) streamLive.value = false
+})
+useRunPolling(computed(() => isInProgress.value && !streamLive.value), pollRun)
 
 async function load() {
   loading.value = true
@@ -246,12 +252,20 @@ onMounted(load)
       </template>
     </PageHeader>
 
+    <ProcessingProgress
+      v-if="isInProgress"
+      :key="recordingId"
+      :recording-id="recordingId"
+      class="justify-center"
+      @changed="pollRun"
+      @live="streamLive = $event"
+    />
+
     <div v-if="loading" class="transcript-state">{{ t('transcriber.view.loading') }}</div>
 
     <div v-else-if="error" class="transcript-state transcript-error">{{ error }}</div>
 
     <div v-else-if="isInProgress && !isRunningAgain" class="transcript-state transcript-progress">
-      <span class="transcript-spinner" aria-hidden="true" />
       <p>{{ t('transcriber.view.inProgress') }}</p>
     </div>
 
@@ -382,20 +396,5 @@ onMounted(load)
 
 .transcript-error {
   color: var(--color-danger);
-}
-
-.transcript-spinner {
-  width: 1.5rem;
-  height: 1.5rem;
-  border: 2px solid var(--color-primary-light);
-  border-top-color: var(--color-primary);
-  border-radius: 50%;
-  animation: transcript-spin 0.8s linear infinite;
-}
-
-@keyframes transcript-spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 </style>

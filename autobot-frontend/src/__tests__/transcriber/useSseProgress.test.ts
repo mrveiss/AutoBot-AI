@@ -3,161 +3,132 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import { defineComponent, h } from 'vue'
+import en from '@/i18n/locales/en.json'
+import ProcessingProgress from '@/components/transcriber/ProcessingProgress.vue'
 import { useSseProgress } from '@/composables/transcriber/useSseProgress'
+import { fetchWithAuth } from '@/utils/fetchWithAuth'
+
+vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: vi.fn() }))
+
+const request = vi.mocked(fetchWithAuth)
+
+/** A stream the test writes to and closes. */
+function stream() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({ start: (c) => { controller = c } })
+  return {
+    response: new Response(body, { status: 200 }),
+    send: (text: string) => controller.enqueue(new TextEncoder().encode(text)),
+    close: () => controller.close(),
+  }
+}
+const event = (data: unknown) => `data: ${JSON.stringify(data)}\n\n`
+
+function follow() {
+  const onChange = vi.fn()
+  let progress!: ReturnType<typeof useSseProgress>
+  const wrapper = mount(
+    defineComponent({
+      setup() {
+        progress = useSseProgress(42, onChange)
+        return () => h('div')
+      },
+    }),
+  )
+  progress.connect()
+  return { wrapper, progress, onChange }
+}
+
+const signalOf = (call: number) => request.mock.calls[call][1]!.signal!
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  request.mockReset()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 describe('useSseProgress', () => {
-  let mockEventSource: Record<string, unknown>
-  let onmessageHandler: ((event: MessageEvent) => void) | null = null
-  let onerrorHandler: (() => void) | null = null
+  it('reads the stream with the login, and is live once an event arrives', async () => {
+    const source = stream()
+    request.mockResolvedValue(source.response)
+    const { progress, onChange } = follow()
+    await flushPromises()
+    expect(request.mock.calls[0][0]).toContain('/api/transcriber/recordings/42/progress')
+    expect(progress.live.value).toBe(false)
 
-  beforeEach(() => {
-    // Create a proper mock EventSource constructor
-    mockEventSource = {
-      close: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    }
-
-    // Mock the EventSource constructor
-    vi.stubGlobal('EventSource', vi.fn(function EventSource(this: unknown, _url: string) {
-      Object.defineProperty(mockEventSource, 'onmessage', {
-        set: (handler) => { onmessageHandler = handler },
-        get: () => onmessageHandler,
-        configurable: true,
-      })
-      Object.defineProperty(mockEventSource, 'onerror', {
-        set: (handler) => { onerrorHandler = handler },
-        get: () => onerrorHandler,
-        configurable: true,
-      })
-      return mockEventSource
-    }))
+    source.send(': keepalive\n\n' + event({ percent: 0, step: 'processing' }))
+    await vi.waitFor(() => expect(progress.live.value).toBe(true))
+    expect(progress.step.value).toBe('processing')
+    expect(onChange).toHaveBeenCalledOnce()
   })
 
-  afterEach(() => {
-    vi.unstubAllGlobals()
-    vi.clearAllMocks()
-    onmessageHandler = null
-    onerrorHandler = null
+  it.each([{ percent: 100, step: 'complete' }, { error: true, step: 'abandoned' }])(
+    'ends on %o and does not reconnect',
+    async (last) => {
+      const source = stream()
+      request.mockResolvedValue(source.response)
+      const { progress, onChange } = follow()
+      source.send(event(last))
+      await vi.waitFor(() => expect(onChange).toHaveBeenCalledOnce())
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(60000)
+
+      expect(progress.live.value).toBe(false)
+      expect(request).toHaveBeenCalledOnce()
+    },
+  )
+
+  it('opens the stream again when it breaks off', async () => {
+    const first = stream()
+    request.mockResolvedValueOnce(first.response).mockRejectedValue(new Error('offline'))
+    const { progress } = follow()
+    first.send(event({ percent: 0, step: 'processing' }))
+    first.close()
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
+    expect(progress.live.value).toBe(false)
+
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(request).toHaveBeenCalledTimes(2)
   })
 
-  it('initialises with 0 progress and idle status', () => {
-    const { percent, step, status } = useSseProgress(1)
-    expect(percent.value).toBe(0)
-    expect(step.value).toBe('')
-    expect(status.value).toBe('idle')
+  it('does not ask again when it is refused', async () => {
+    request.mockResolvedValue(new Response('', { status: 404 }))
+    follow()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(60000)
+
+    expect(request).toHaveBeenCalledOnce()
   })
 
-  it('creates EventSource with correct URL when connect is called', () => {
-    const { connect } = useSseProgress(42)
-    connect()
-    expect(global.EventSource).toHaveBeenCalledWith(
-      expect.stringContaining('/api/transcriber/recordings/42/progress')
-    )
+  it('closes the stream when the component goes', async () => {
+    request.mockResolvedValue(stream().response)
+    const { wrapper } = follow()
+    await flushPromises()
+    wrapper.unmount()
+
+    expect(signalOf(0).aborted).toBe(true)
   })
+})
 
-  it('sets status to running when connection established', () => {
-    const { status, connect } = useSseProgress(1)
-    expect(status.value).toBe('idle')
-    connect()
-    expect(status.value).toBe('running')
-  })
+describe('ProcessingProgress', () => {
+  it('shows the state, reports changes and closes with the component', async () => {
+    const source = stream()
+    request.mockResolvedValue(source.response)
+    const wrapper = mount(ProcessingProgress, {
+      props: { recordingId: 7 },
+      global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en } })] },
+    })
+    source.send(event({ percent: 0, step: 'pending' }))
+    await vi.waitFor(() => expect(wrapper.emitted('changed')).toHaveLength(1))
 
-  it('updates percent and step from SSE message', () => {
-    const { percent, step, connect } = useSseProgress(1)
-    connect()
-
-    const mockEvent = {
-      data: JSON.stringify({ percent: 50, step: 'Processing audio' })
-    } as MessageEvent
-
-    onmessageHandler?.(mockEvent)
-
-    expect(percent.value).toBe(50)
-    expect(step.value).toBe('Processing audio')
-  })
-
-  it('sets status to complete and closes connection at 100%', () => {
-    const { percent, status, connect } = useSseProgress(1)
-    connect()
-
-    const mockEvent = {
-      data: JSON.stringify({ percent: 100, step: 'Done' })
-    } as MessageEvent
-
-    onmessageHandler?.(mockEvent)
-
-    expect(percent.value).toBe(100)
-    expect(status.value).toBe('complete')
-    expect(mockEventSource.close).toHaveBeenCalled()
-  })
-
-  it('sets status to error and closes connection on error field', () => {
-    const { status, connect } = useSseProgress(1)
-    connect()
-
-    const mockEvent = {
-      data: JSON.stringify({ error: 'Processing failed' })
-    } as MessageEvent
-
-    onmessageHandler?.(mockEvent)
-
-    expect(status.value).toBe('error')
-    expect(mockEventSource.close).toHaveBeenCalled()
-  })
-
-  it('sets status to error and closes connection on onerror', () => {
-    const { status, connect } = useSseProgress(1)
-    connect()
-
-    onerrorHandler?.()
-
-    expect(status.value).toBe('error')
-    expect(mockEventSource.close).toHaveBeenCalled()
-  })
-
-  it('ignores non-JSON messages (heartbeat)', () => {
-    const { percent, step, connect } = useSseProgress(1)
-    connect()
-
-    const mockEvent = {
-      data: 'heartbeat'
-    } as MessageEvent
-
-    onmessageHandler?.(mockEvent)
-
-    expect(percent.value).toBe(0)
-    expect(step.value).toBe('')
-  })
-
-  it('preserves previous values when message has partial data', () => {
-    const { percent, step, connect } = useSseProgress(1)
-    connect()
-
-    const firstEvent = {
-      data: JSON.stringify({ percent: 30, step: 'Step 1' })
-    } as MessageEvent
-    onmessageHandler?.(firstEvent)
-
-    const secondEvent = {
-      data: JSON.stringify({ percent: 50 })
-    } as MessageEvent
-    onmessageHandler?.(secondEvent)
-
-    expect(percent.value).toBe(50)
-    expect(step.value).toBe('Step 1') // Preserved from first event
-  })
-
-  it('closes connection when disconnect is called', () => {
-    const { connect, disconnect } = useSseProgress(1)
-    connect()
-    disconnect()
-    expect(mockEventSource.close).toHaveBeenCalled()
-  })
-
-  it('handles disconnect when not connected', () => {
-    const { disconnect } = useSseProgress(1)
-    // Should not throw when disconnecting without connect
-    expect(() => disconnect()).not.toThrow()
+    expect(wrapper.text()).toContain(en.transcriber.project.status.pending)
+    expect(wrapper.emitted('live')).toEqual([[true]])
+    wrapper.unmount()
+    expect(signalOf(0).aborted).toBe(true)
   })
 })
