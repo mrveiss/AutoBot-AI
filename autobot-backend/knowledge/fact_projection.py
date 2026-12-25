@@ -38,6 +38,7 @@ from typing import Any, Dict
 
 from autobot_shared.content_digest import fact_dedup_key
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge.category_quarantine import take_fact_hash
 from knowledge.serving import STORE_CHROMA, clear_superseded, is_superseded
 
@@ -108,8 +109,7 @@ class FactProjectionMixin:
             unique_key_name = "unique_key:man_page:%s" % unique_key
             fact_id = await asyncio.to_thread(self.redis_client.get, unique_key_name)
 
-            if isinstance(fact_id, bytes):
-                fact_id = fact_id.decode("utf-8")
+            fact_id = decode_redis_value(fact_id)
             if not fact_id:
                 # #15663: the index is a projection. A missing entry means the
                 # projection is stale, not that the fact was never ingested --
@@ -148,8 +148,7 @@ class FactProjectionMixin:
             content_hash = fact_dedup_key(content)
             existing_id = await asyncio.to_thread(self.redis_client.get, "content_hash:%s" % content_hash)
 
-            if isinstance(existing_id, bytes):
-                existing_id = existing_id.decode("utf-8")
+            existing_id = decode_redis_value(existing_id)
             if existing_id:
                 return existing_id
 

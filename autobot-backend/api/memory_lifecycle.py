@@ -31,6 +31,7 @@ from auth_middleware import check_admin_permission
 from auth_service_opt_in import service_opt_in
 from autobot_shared.error_boundaries import with_error_handling
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import QueryDefaults
 
 logger = get_logger(__name__)
@@ -105,7 +106,7 @@ async def _decay_section(limit: int) -> Dict[str, Any]:
         client = await get_async_redis_client(database="analytics")
         if client is not None:
             raw = await client.get(_LAST_RUN_KEY)
-            section["last_run"] = raw.decode() if isinstance(raw, bytes) else raw
+            section["last_run"] = decode_redis_value(raw)
     except Exception:
         logger.exception("memory lifecycle: last-run lookup failed")
         section["last_run_unavailable"] = True
