@@ -65,7 +65,6 @@ ALLOWLIST = {
     # The KB class body, which owns the attribute. Mixins use ``redis_ready()`` and ``redis()`` (#23547).
     "autobot-backend/knowledge/base.py",
     # Tests that construct fake KB instances or assert init state.
-    "autobot-backend/tests/test_knowledge_boards.py",
     "autobot-backend/tests/knowledge/test_facts_dedup.py",
     "autobot-backend/knowledge/knowledge_base_async_test.py",
     # #23547: sets the client on a stand-in host to pin what ``redis_ready()`` answers.
