@@ -4,7 +4,6 @@
 // Author: mrveiss
 /** A transcription that gives back no text says why, and links to the saved recording (#23731). */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { flushPromises } from '@vue/test-utils'
 import { ref } from 'vue'
 
 const vad = vi.hoisted(() => ({ speechEnd: null as ((audio: Float32Array) => void) | null }))
@@ -66,9 +65,10 @@ async function speak(response: Response) {
   voice.mode.value = 'hands-free'
   voice.isActive.value = true
   voice.startListening()
-  await flushPromises()
+  // The detector is loaded on demand, and a Response body is read over more than one tick.
+  await vi.waitFor(() => expect(vad.speechEnd).not.toBeNull())
   vad.speechEnd!(new Float32Array(16))
-  await flushPromises()
+  await vi.waitFor(() => expect(voice.transcriptionNotice.value).not.toBeNull())
   return voice
 }
 
@@ -76,6 +76,7 @@ describe('useVoiceConversation: answers without a transcript (#23731)', () => {
   beforeEach(() => {
     useVoiceConversation().cleanup()
     _resetForTests()
+    vad.speechEnd = null
   })
 
   it('names the queued recording on 202', async () => {
