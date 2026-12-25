@@ -11,7 +11,7 @@ Usage:
 
 Environment variables:
     REDIS_HOST: Redis server address (default: localhost)
-    REDIS_PORT: Redis server port (default: 6379)
+    REDIS_PORT or AUTOBOT_REDIS_PORT: Redis server port (default: 6379)
     AUTOBOT_REDIS_DB_MAIN: Redis database number (default: main in redis-databases.yaml)
 """
 
@@ -141,7 +141,7 @@ class AutoBotInventory:
 
     def __init__(self):
         self.redis_host = os.getenv("REDIS_HOST", os.getenv("AUTOBOT_REDIS_HOST", "localhost"))
-        self.redis_port = int(os.getenv("REDIS_PORT", "6379"))
+        self.redis_port = int(os.getenv("REDIS_PORT") or os.getenv("AUTOBOT_REDIS_PORT") or "6379")
         self.redis_db: Optional[int] = None  # resolved by connect_redis, from the YAML
         self.inventory = {"_meta": {"hostvars": {}}}
 

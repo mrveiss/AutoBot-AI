@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from autobot_shared.ssot_config import PortConfig, config
+from tools.lint._comment_syntax import code_lines
 
 yaml = pytest.importorskip("yaml")
 
@@ -27,20 +28,23 @@ _ALLOWED = {
     ("playbooks/deploy-hybrid-docker.yml", "- target: 6379"): "the port inside the container, fixed by its image",
     (
         "inventory/dynamic/generate_inventory.py",
-        "REDIS_PORT: Redis server port (default: 6379)",
+        "REDIS_PORT or AUTOBOT_REDIS_PORT: Redis server port (default: 6379)",
     ): "the docstring of the line below",
     (
         "inventory/dynamic/generate_inventory.py",
-        'self.redis_port = int(os.getenv("REDIS_PORT", "6379"))',
+        'self.redis_port = int(os.getenv("REDIS_PORT") or os.getenv("AUTOBOT_REDIS_PORT") or "6379")',
     ): "a standalone inventory source: it reads Redis to build the inventory, before any group_vars exist",
 }
+
+
+def _code(rel: str, text: str) -> list[str]:
+    return [line.text.strip() for line in code_lines(text, name=rel, strip_trailing=True)]
 
 
 def _statements(rel: str, text: str) -> list[tuple[str, str]]:
     """Lines of *text* that state the port outside a comment."""
     number = re.compile(rf"(?<!\d){_PORT}(?!\d)")
-    code = (re.sub(r"(^|\s)#.*", "", line).strip() for line in text.splitlines())
-    return [(rel, line) for line in code if number.search(line)]
+    return [(rel, line) for line in _code(rel, text) if number.search(line)]
 
 
 def _files() -> dict[str, str]:
@@ -67,16 +71,16 @@ def test_nothing_else_defines_the_variable() -> None:
     ["port: 6379", 'redis_port: "6379"', "redis-cli -p 6379 ping", "p: {{ redis_port | default(6379) }}", "h:6379|R"],
 )
 def test_each_form_of_a_second_statement_is_seen(line: str) -> None:
-    assert _statements("f", f"  {line}  # why\n") == [("f", line)]
-    assert _statements("f", f"  # {line}\nport: 16379\nport: 63790\n") == []
+    assert _statements("f.yml", f"  {line}  # why\n") == [("f.yml", line)]
+    assert _statements("f.yml", f"  # {line}\nport: 16379\nport: 63790\n") == []
 
 
-def _portless(text: str) -> list[str]:
+def _portless(text: str, rel: str = "x.yml") -> list[str]:
     """``redis-cli`` commands that name no port, so they ask 6379 whatever the server listens on.
 
     Not a command here: a container's own client (``docker exec``), a version or presence check, a title, a path.
     """
-    lines = [re.sub(r"(^|\s)#.*", "", line).rstrip() for line in text.splitlines()]
+    lines = _code(rel, text)
     other = re.compile(r"docker exec|redis-cli --version|which redis-cli|make redis-cli|^\s*(- )?(name|msg|path): ")
     found = []
     for i, line in enumerate(lines):
@@ -92,7 +96,7 @@ def _portless(text: str) -> list[str]:
 def test_every_redis_cli_command_names_the_port() -> None:
     files = _files()
     assert sum(len(re.findall(r"redis-cli .*-p ", text)) for text in files.values()) > 20, "the scan is broken"
-    assert {rel: hits for rel, text in files.items() if (hits := _portless(text))} == {}
+    assert {rel: hits for rel, text in files.items() if (hits := _portless(text, rel))} == {}
 
 
 @pytest.mark.parametrize(
