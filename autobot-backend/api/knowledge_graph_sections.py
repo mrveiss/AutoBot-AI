@@ -10,7 +10,9 @@ from api.knowledge_graph_codebase import codebase_count_for_graph, codebase_node
 from api.knowledge_graph_facts import FactsPage
 from api.schemas_knowledge_graph import GraphRequest
 from autobot_shared.logging_manager import get_logger
+from config.manager import get_config_manager
 from knowledge.backends.async_chromadb_adapter import AsyncChromaDBClient
+from knowledge.chroma_settings import configured_collection
 from knowledge.graph_bucket_visibility import viewer_for
 from knowledge.graph_buckets import (
     CODE_SECTION_KEY,
@@ -20,7 +22,7 @@ from knowledge.graph_buckets import (
     mark_section_failed,
     section_report,
 )
-from knowledge.own_store import configured_collection_name, with_own_store
+from knowledge.own_store import with_own_store
 
 logger = get_logger(__name__)
 
@@ -53,7 +55,7 @@ async def _bucket_client(kb: Any) -> Any:
     if client is None or not isinstance(path, str):
         return client
     bound = getattr(kb, "chromadb_collection", None)
-    names = {name for name in (bound, configured_collection_name()) if isinstance(name, str)}
+    names = {name for name in (bound, configured_collection(get_config_manager())) if isinstance(name, str)}
     return await with_own_store(client, path, names=names, wrap=AsyncChromaDBClient)
 
 

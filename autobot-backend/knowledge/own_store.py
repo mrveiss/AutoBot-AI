@@ -24,14 +24,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from config.manager import get_config_manager
+from knowledge.chroma_settings import configured_path, holds_store, is_default_store
 from utils.async_chromadb_client import get_async_chromadb_client
-from utils.chromadb_client import chromadb_endpoint
 
 logger = get_logger(__name__)
 
@@ -47,37 +46,35 @@ def own_store_path() -> str:
     """The path the running knowledge base opened; the setting only where this process has no instance.
 
     The instance keeps the path it started with, while the setting can change without a restart. Asking
-    for it never creates or initialises one. The fallback reads the setting as
-    ``KnowledgeBaseCore._init_chromadb_config`` does.
+    for it never creates or initialises one.
     """
     from knowledge_factory import peek_knowledge_base
 
     path = getattr(peek_knowledge_base(), "chromadb_path", None)
     if isinstance(path, str):
         return path
-    return str(get_config_manager().get("memory.chromadb.path", "data/chromadb"))
+    return configured_path(get_config_manager())
 
 
 def is_separate_store(path: str) -> bool:
     """True when *path* holds a local store that is not the default one."""
-    default = chromadb_endpoint("")
-    if chromadb_endpoint(path) == default:
-        return False  # the same spelling, or a ChromaDB server, which ignores the path
-    own = Path(path)
     # A directory with no store is not opened: opening it would create one.
-    return own.resolve() != Path(default).resolve() and (own / "chroma.sqlite3").is_file()
-
-
-def configured_collection_name() -> str:
-    """The configured collection, read as ``KnowledgeBaseCore._init_chromadb_config`` reads it."""
-    return str(get_config_manager().get("memory.chromadb.collection_name", "autobot_memory"))
+    return not is_default_store(path) and holds_store(path)
 
 
 def own_collection_names() -> set[str]:
-    """The collections the knowledge base writes: the configured one and the active embedding space's."""
+    """The knowledge base's collections: the configured one, the active embedding space's, and the bound one.
+
+    The bound one is what the running knowledge base uses; a setting changed since it started can name another.
+    """
+    from knowledge_factory import peek_knowledge_base
     from services.kb_wipe_chroma import kb_collection_names
 
-    return set(kb_collection_names())
+    names = set(kb_collection_names())
+    bound = getattr(peek_knowledge_base(), "chromadb_collection", None)
+    if isinstance(bound, str):
+        names.add(bound)
+    return names
 
 
 class BothStores:

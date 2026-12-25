@@ -18,16 +18,18 @@ from fastapi import HTTPException
 import knowledge_factory
 import utils.async_chromadb_client as async_mod
 import utils.chromadb_client as sync_mod
+from api import knowledge_graph_sections as sections
 from api.knowledge_chroma import get_collection_detail, list_collections
 from api.knowledge_graph_sections import _built_buckets
 from api.schemas_knowledge_graph import GraphRequest
-from knowledge import own_store
+from knowledge import chroma_settings, own_store
 from knowledge.backends.async_chromadb_adapter import AsyncChromaDBClient
 from services import chroma_empty_collections as cleanup
 from tests.fixtures.graph_buckets_fakes_20945 import ALICE, TENANT_A, viewer
 
 _MINE = {"user_id": ALICE, "tenant_id": TENANT_A}
 _COMPANY = "company_tenant-a"
+_REAL_OWN_NAMES = own_store.own_collection_names  # the fixture replaces it
 
 
 class _Collection:
@@ -56,6 +58,16 @@ class _Store:
         return self.collections[name]
 
 
+class _Settings:
+    """A config manager over flat dotted keys, read as ``chroma_settings`` reads one."""
+
+    def __init__(self, values):
+        self.values = values
+
+    def get_nested(self, path, default=None):
+        return self.values.get(path, default)
+
+
 @pytest.fixture
 def stores(tmp_path, monkeypatch):
     """A default store and a configured one, told apart by path."""
@@ -73,7 +85,8 @@ def stores(tmp_path, monkeypatch):
     monkeypatch.setattr(sync_mod, "get_chromadb_client", lambda path, *_a, **_k: opened[path])
     monkeypatch.setattr(own_store, "own_collection_names", lambda: {"autobot_memory"})
     configured = {"memory.chromadb.path": str(own)}
-    monkeypatch.setattr(own_store, "get_config_manager", lambda: configured)
+    for module in (own_store, sections):
+        monkeypatch.setattr(module, "get_config_manager", lambda: _Settings(configured))
     monkeypatch.setattr(knowledge_factory, "peek_knowledge_base", lambda: None)
     return SimpleNamespace(own=str(own), configured=configured, opened=opened)
 
@@ -184,6 +197,21 @@ async def test_the_running_knowledge_base_wins_over_a_setting_changed_since_it_s
     assert "autobot_memory" not in (await cleanup.scan_empty_collections()).empty
 
 
+async def test_the_collection_the_running_knowledge_base_bound_is_one_of_its_own(stores, monkeypatch):
+    """A name changed since it started: the explorer and the cleanup check still treat the bound one as its own."""
+    bound = "bound_before_the_setting_changed"
+    stores.opened["data/chromadb"].collections[bound] = _Collection(bound, [])
+    stores.opened[stores.own].collections[bound] = _Collection(bound, ["b1", "b2"])
+    running = SimpleNamespace(chromadb_path=stores.own, chromadb_collection=bound)
+    monkeypatch.setattr(knowledge_factory, "peek_knowledge_base", lambda: running)
+    monkeypatch.setattr(own_store, "own_collection_names", _REAL_OWN_NAMES)
+    monkeypatch.setattr("services.kb_wipe_chroma.kb_collection_names", lambda: ["autobot_memory"])
+    assert (await _listed())[bound] == 2
+    assert bound in await own_store.names_shadowed_in_default(stores.own)
+    done, reason = await cleanup.delete_empty_collection(bound)
+    assert not done and "nothing deleted" in reason
+
+
 def test_the_path_is_the_one_the_knowledge_base_opens(tmp_path, monkeypatch):
     """Fails when the two stop reading the setting the same way."""
     from knowledge import base
@@ -203,6 +231,7 @@ def test_the_path_is_the_one_the_knowledge_base_opens(tmp_path, monkeypatch):
             return current
 
     monkeypatch.setattr(own_store, "get_config_manager", _Manager)
+    monkeypatch.setattr(chroma_settings, "_started_with", None)  # starting a KB records its settings (#23767)
     monkeypatch.setattr(knowledge_factory, "peek_knowledge_base", lambda: None)
     monkeypatch.setattr(base, "initial_collection", lambda _kb, configured: configured)
     kb = SimpleNamespace(config_manager=_Manager())
