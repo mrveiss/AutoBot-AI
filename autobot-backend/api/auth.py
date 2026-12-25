@@ -38,7 +38,7 @@ from auth_revocation import reject_if_revoked_by_password_change, revoked_by_pas
 from autobot_shared.auth.configured_users import is_configured_user, verify_configured_user
 from autobot_shared.auth.jwt_core import JWTDecodeError, _peek_alg, decode_jwt_no_verify_exp
 from autobot_shared.auth.permissions import ROLE_PERMISSIONS, Role, is_admin_role, role_value
-from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.security.password_weakness import check_password_weakness
@@ -376,16 +376,15 @@ def _verify_current_password(username: str, current_password: str, ip_address: s
 
 
 def _persist_password_change(username: str, new_password_hash: str) -> None:
-    """Persist password change to config file."""
+    """Save the new hash, then apply it in memory: a failed save leaves the old password (#23755)."""
     from config.manager import get_config_manager
 
-    # Update in-memory config
     allowed_users = get_auth_middleware().security_config.get("allowed_users", {})
-    allowed_users[username]["password_hash"] = new_password_hash
 
-    # Persist to disk
     config_manager = get_config_manager()
-    set_nested_and_save(config_manager, f"security_config.allowed_users.{username}.password_hash", new_password_hash)
+    keys = ("security_config", "allowed_users", username, "password_hash")  # a username may hold a dot (#23759)
+    set_nested_and_save(config_manager, keys, new_password_hash)
+    allowed_users[username]["password_hash"] = new_password_hash  # only a saved hash is ever accepted
 
 
 @router.post("/change-password", response_model=ChangePasswordResponse)
@@ -435,7 +434,7 @@ async def change_password(request: Request, password_data: ChangePasswordRequest
 
         return ChangePasswordResponse(success=True, message="Password changed successfully")
 
-    except HTTPException:
+    except (HTTPException, PassThroughError):
         raise
     except Exception as e:
         logger.error("Password change error: %s", e)

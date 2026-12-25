@@ -223,7 +223,7 @@ test:
 
 ## ConfigManager Class
 
-The `ConfigManager` class in `src/config.py` provides the core configuration functionality:
+The `ConfigManager` class in `autobot-backend/config/manager.py` provides the core configuration functionality:
 
 ### Key Features
 
@@ -236,7 +236,7 @@ The `ConfigManager` class in `src/config.py` provides the core configuration fun
 ### Main Methods
 
 ```python
-from src.config import config
+from config import config_manager as config
 
 # Get configuration values
 config.get('backend')                     # Get top-level section
@@ -246,7 +246,7 @@ config.get_redis_config()                # Get Redis config with defaults
 config.get_backend_config()              # Get backend config with defaults
 
 # Set configuration values
-config.set('ui.theme', 'dark')           # Set top-level value
+config.set_nested('ui.theme', 'dark')    # Set a nested value; set() takes a top-level key
 config.set_nested('llm_config.ollama.host', 'http://new-host:11434')
 
 # Save and reload
@@ -562,7 +562,7 @@ When upgrading AutoBot versions:
 
 4. **Test configuration:**
    ```bash
-   python -c "from src.config import config; print('Config loaded successfully')"
+   PYTHONPATH=.:autobot-backend python -c "import sys; from config import config_manager; config_manager.to_dict(); from config.loader import config_layer_failures; failed = config_layer_failures(); sys.exit(f'Config not applied: {failed}') if failed else print('Config loaded successfully')"
    ```
 
 ---
