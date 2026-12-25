@@ -39,8 +39,8 @@ from chat_workflow.graph_hooks import (
     _emit_planned_agent_complete_hook,
     _emit_planned_agent_error_hooks,
 )
-from chat_workflow.graph_parse_feedback import INITIAL_PARSE_STATE, apply_parse_feedback
-from chat_workflow.graph_planner import NO_PLAN, advance_after_tools, create_plan, with_plan_step
+from chat_workflow.graph_parse_feedback import apply_parse_feedback
+from chat_workflow.graph_planner import advance_after_tools, create_plan, with_plan_step
 from chat_workflow.graph_routes import route_after_judge  # noqa: F401  (re-exported: graph.route_after_judge)
 from chat_workflow.graph_tool_dispatch import (
     dispatch_approved_calls,
@@ -66,6 +66,7 @@ from chat_workflow.tool_call_loop import (
     planned_loop_update,
 )
 from chat_workflow.turn_identity import asker_state, start_stop_hook, turn_kb_principal
+from chat_workflow.turn_reset import fresh_turn_state
 from chat_workflow.verifier_flag import needs_card
 
 try:
@@ -208,26 +209,7 @@ async def initialize_session(state: ChatState, config: RunnableConfig) -> dict:
             "terminal_session_id": terminal_session_id,
             "user_wants_exit": user_wants_exit,
             "turn_id": str(uuid.uuid4()),  # #21904: scopes the stored reply ids to this turn; survives a resume
-            "iteration_count": 0,
-            "all_llm_responses": [],
-            "execution_history": [],
-            "workflow_messages": [],
-            "tool_calls": [],
-            "should_continue": False,
-            # RLM state (#1373)
-            **INITIAL_PARSE_STATE,
-            "reflection_count": 0,
-            "reflection_history": [],
-            "rlm_refinement_hint": "",
-            # Tool-call loop detection (#3254)
-            "tool_call_fingerprints": [],
-            "tool_loop_count": 0,
-            "tool_loop_warning": "",
-            # #18430: a yes never outlives its turn (the checkpointer would otherwise carry it forward).
-            "approval_decision": None,
-            "pending_approval": None,
-            "verifier_verdicts": {},  # #21843: a reading never outlives its turn
-            **NO_PLAN,  # #21023: a plan never outlives its turn
+            **fresh_turn_state(),  # #23891: the checkpoint would otherwise carry the last turn's values
             **asker_state(state),
         }
     except Exception as exc:
