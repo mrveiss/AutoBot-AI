@@ -2439,13 +2439,13 @@ class OAIModelListResponse(BaseModel):
 # #13572: a factory, not a constant. As a plain default this value was dumped
 # into the OpenAPI schema and published in the committed frontend types, so the
 # contract carried whichever absolute path the generating machine resolved.
-# A default_factory is invisible to JSON Schema while the runtime default is
-# unchanged — the same form schemas_analytics.py:1084 already uses.
+# A default_factory is invisible to JSON Schema (as in schemas_analytics.py).
 def _git_default_repo_path() -> str:
-    """Return the server's project root, resolved per request."""
-    return str(ssot_project_root())
+    """Return the server's project root: the one value api.git_mcp also allows."""
+    return GIT_DEFAULT_REPO_PATH
 
 
+GIT_DEFAULT_REPO_PATH = str(ssot_project_root())
 _GIT_MAX_LOG_ENTRIES = 100
 _GIT_SAFE_PATH_RE = re.compile(r"^[a-zA-Z0-9_\-./]+$")
 _GIT_SHELL_METACHAR_RE = re.compile(r"[;&|`$]")

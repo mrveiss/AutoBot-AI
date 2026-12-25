@@ -33,6 +33,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.schemas_code import (
+    GIT_DEFAULT_REPO_PATH,
     GitBlameRequest,
     GitBranchRequest,
     GitDiffRequest,
@@ -54,7 +55,6 @@ from autobot_shared.git_refs import is_safe_ref
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.security.path_validator import validate_path
-from autobot_shared.ssot_paths import ssot_project_root
 from autobot_shared.subprocess_reap import kill_and_reap
 from autobot_shared.time_utils import now_utc
 from services.mcp_bridge_manifest import MCPBridgeManifest
@@ -72,7 +72,7 @@ MANIFEST = MCPBridgeManifest(
 logger = get_logger(__name__)
 
 # Default repository path from SSOT (Issue #610 - config consolidation)
-DEFAULT_REPO_PATH = str(ssot_project_root())
+DEFAULT_REPO_PATH = GIT_DEFAULT_REPO_PATH
 router = APIRouter(
     tags=["git_mcp", "mcp"],
     dependencies=[Depends(check_admin_permission)],
