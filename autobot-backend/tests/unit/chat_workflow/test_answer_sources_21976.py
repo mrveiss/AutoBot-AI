@@ -188,6 +188,7 @@ async def test_the_graph_path_streams_the_proof_it_persisted(monkeypatch):
         get_or_create_session=AsyncMock(return_value=object()),
         _persist_conversation=AsyncMock(),
         _persist_workflow_messages=AsyncMock(return_value=proof),
+        _fire_stop_hook=AsyncMock(),
     )
     manager._persist_turn = ConversationHandlerMixin._persist_turn.__get__(manager)  # the real ordering (#23287)
     sent = []

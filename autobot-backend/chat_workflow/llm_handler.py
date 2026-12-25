@@ -49,6 +49,7 @@ from .prompt_drift import record_session_prefix
 from .reasoning_kwargs import ollama_think_kwargs
 from .system_prompt_hook import _emit_system_prompt_ready
 from .tool_timing import mark_tool_started, take_tool_elapsed, tool_outcome_fields
+from .turn_identity import turn_identity
 
 logger = get_logger(__name__)
 
@@ -313,20 +314,17 @@ async def _emit_tool_error(tool_name: str, error: Exception, session_id: str, co
     await get_extension_manager().invoke_hook(HookPoint.TOOL_ERROR, ctx)
 
 
-async def _retrieve_trajectory_block(session: WorkflowSession, message: str, lightweight_mode: bool) -> str:
+async def _retrieve_trajectory_block(context: Optional[Dict[str, Any]], message: str, lightweight_mode: bool) -> str:
     """#11261: search-before -- similar high-reward past turns as an untrusted reference block.
 
-    User/tenant-scoped by the store; skipped in lightweight mode and fully non-fatal.
+    Scoped to this turn's verified user and company (#23822); skipped in lightweight mode and fully non-fatal.
     """
     if lightweight_mode:
         return ""
     from chat_workflow.trajectory_context import retrieve_trajectory_context
 
-    return await retrieve_trajectory_context(
-        message,
-        user_id=str(session.metadata.get("user_id") or ""),
-        tenant_id=str(session.metadata.get("tenant_id") or ""),
-    )
+    user_id, company_id = turn_identity(context)
+    return await retrieve_trajectory_context(message, user_id=user_id, tenant_id=company_id)
 
 
 async def _emit_prompt_hooks(
@@ -680,6 +678,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         use_knowledge: bool = True,
         language: Optional[str] = None,
         lightweight_mode: bool = False,
+        context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Prepare LLM request parameters including endpoint, model, and prompt.
 
@@ -703,7 +702,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         knowledge_context, citations = await self._retrieve_prompt_knowledge(
             session, message, selected_model, use_knowledge, lightweight_mode
         )
-        trajectory_context = await _retrieve_trajectory_block(session, message, lightweight_mode)
+        trajectory_context = await _retrieve_trajectory_block(context, message, lightweight_mode)
         full_prompt = self._build_full_prompt(
             knowledge_context, conversation_context, message, trajectory_context, selected_model, system_prompt, session
         )

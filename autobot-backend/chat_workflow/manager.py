@@ -89,6 +89,7 @@ from .session_role import resolve_auth_role, stamp_verified_identity
 from .thought_markers import detect_content_type, find_last_tag_positions, find_new_segment_start, may_change_segment
 from .tool_handler import ToolHandlerMixin
 from .turn_control import LlmCallTimeout, capped_llm_post, stream_graph_turn, stream_legacy_turn
+from .turn_identity import start_stop_hook, turn_identity
 from .vision_capability import image_fits_budget, model_name_suggests_vision, resolve_model_supports_vision
 
 logger = get_logger(__name__)
@@ -3235,10 +3236,9 @@ before summarizing.
         if language:
             session.metadata["language"] = language
 
-        # #11261/#18825: tenant scopes trajectory reads (#11089); user/org are the VERIFIED principal, every turn.
+        # #18825: the session's user/org are the VERIFIED principal, every turn. #23822: this turn reads its own.
         stamp_verified_identity(session.metadata, context)
         if context:
-            session.metadata["tenant_id"] = context.get("tenant_id") or context.get("org_id") or ""
             # #11501 T2: the board-tool teaching is appended for this turn only. The company is the VERIFIED one, never
             # the request body's own ``company_id`` (#16692).
             session.metadata["company_id"] = context.get(VERIFIED_COMPANY_KEY) or ""
@@ -3248,7 +3248,12 @@ before summarizing.
                 session.metadata["model_override"] = str(context["model"])
 
         llm_params = await self._prepare_llm_request_params(
-            session, message, use_knowledge=use_knowledge, language=language, lightweight_mode=lightweight_mode
+            session,
+            message,
+            use_knowledge=use_knowledge,
+            language=language,
+            lightweight_mode=lightweight_mode,
+            context=context,
         )
         # MVA-1993: Store lightweight_mode in params for response metadata
         llm_params["lightweight_mode_used"] = lightweight_mode
@@ -3265,7 +3270,7 @@ before summarizing.
             self._fire_pre_compact_hook(
                 session_id=session.session_id,
                 conversation_history=session.conversation_history or [],
-                user_id=session.metadata.get("user_id"),  # the verified identity stamped above (#18825)
+                user_id=turn_identity(context)[0],  # this turn's verified user, not the shared session's (#23822)
                 model_name=llm_params.get("model", ""),
             )
         )
@@ -3381,13 +3386,8 @@ before summarizing.
         if proof is not None:
             yield proof  # #21976: the answer's sources and proof, live as stored
 
-        # Issue #5073: fire-and-forget memory tasks via stop hook (non-blocking).
-        # Replaces the direct verbatim-store asyncio.create_task from #5070 with
-        # a Celery-backed stop hook so writes are durable and off the hot path.
-        user_id = context.get("user_id") if context else None
-        tenant_id = (context.get("tenant_id") or context.get("org_id")) if context else None
-        turn = len([m for m in workflow_messages if m.type == "response"])
-        asyncio.create_task(self._fire_stop_hook(session_id, message, combined_response, user_id, turn, tenant_id))
+        # Issue #5073: memory tasks via the stop hook (non-blocking), saved under this turn's verified identity.
+        start_stop_hook(self, session_id, message, combined_response, context, workflow_messages)
 
     async def _fire_stop_hook(
         self,

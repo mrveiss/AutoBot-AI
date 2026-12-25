@@ -421,6 +421,7 @@ async def _persisted_turn(store, monkeypatch, segments, lightweight=False):
     manager = _manager()
     manager.get_or_create_session = AsyncMock()
     manager._persist_conversation = AsyncMock()
+    manager._fire_stop_hook = AsyncMock()  # the real one enqueues Celery tasks
     passthrough = AsyncMock(side_effect=lambda text, _sid: text)
     monkeypatch.setattr(graph_mod, "_emit_before_response_send_safe", passthrough)
     monkeypatch.setattr(graph_mod, "_emit_after_response_send_safe", AsyncMock())

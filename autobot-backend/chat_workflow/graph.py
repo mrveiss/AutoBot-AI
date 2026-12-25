@@ -65,6 +65,7 @@ from chat_workflow.tool_call_loop import (
     _append_loop_abort_message,
     planned_loop_update,
 )
+from chat_workflow.turn_identity import asker_state, start_stop_hook, turn_kb_principal
 from chat_workflow.verifier_flag import needs_card
 
 try:
@@ -101,6 +102,7 @@ class ChatState(TypedDict, total=False):
     session_id: str
     user_message: str
     context: Dict[str, Any]
+    turn_asker: Dict[str, str]  # #23822: who began the turn; a resume's context names whoever answered
 
     # Session (set by initialize node)
     terminal_session_id: str
@@ -226,6 +228,7 @@ async def initialize_session(state: ChatState, config: RunnableConfig) -> dict:
             "pending_approval": None,
             "verifier_verdicts": {},  # #21843: a reading never outlives its turn
             **NO_PLAN,  # #21023: a plan never outlives its turn
+            **asker_state(state),
         }
     except Exception as exc:
         logger.error("initialize_session failed: %s", exc, exc_info=True)
@@ -289,11 +292,8 @@ async def prepare_llm(state: ChatState, config: RunnableConfig) -> dict:
         [],  # workflow_messages managed by graph state
     )
 
-    # #11612: persist lightweight_mode_used into state["context"] so
-    # _build_llm_iteration_context (used by generate_response) re-merges it
-    # into ctx.context. Without this, the ctx built above — which DOES carry
-    # the flag via _create_llm_iteration_context — is discarded, and the
-    # response-metadata cost badge sees it only on the non-graph path.
+    # #11612: kept in state["context"] so generate_response's ctx (_build_llm_iteration_context) re-merges it;
+    # the ctx built above is discarded, and the response-metadata cost badge would see it only off the graph.
     updated_context["lightweight_mode_used"] = llm_params.get("lightweight_mode_used", False)
 
     return {
@@ -306,9 +306,8 @@ async def prepare_llm(state: ChatState, config: RunnableConfig) -> dict:
         "used_knowledge": ctx.used_knowledge,
         "rag_citations": [c for c in (ctx.rag_citations or [])],
         "context": updated_context,
-        # Reset per-turn loop detection state (#3583). LangGraph persists
-        # ChatState in Redis across turns; without this reset, loop counts
-        # accumulate across different user turns and trigger false aborts.
+        # #3583: LangGraph persists ChatState across turns; without this reset loop counts accumulate and
+        # trigger false aborts.
         "tool_loop_count": 0,
         "tool_call_fingerprints": [],
         "tool_loop_warning": "",
@@ -895,7 +894,7 @@ async def perform_knowledge_search(state: ChatState, config: RunnableConfig) -> 
             rag_service=rag_service,
             context=None,
             config=agentic_cfg,
-            principal=(await manager.get_or_create_session(state["session_id"])).kb_principal(),  # #16664
+            principal=turn_kb_principal(state.get("context")),  # #16664, #23822
         )
 
         context_str = await emit_after_rag_results(context_str, user_query, state.get("session_id"))
@@ -991,8 +990,7 @@ def _build_workflow_messages_from_state(state: ChatState) -> List[Any]:
 async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict:
     """Persist conversation to Redis and file storage."""
     if state.get("error"):
-        # Bug fix: persist the assistant-side error turn instead of dropping it,
-        # so the session is never left with only the user's message.
+        # Persist the assistant-side error turn: a session is never left with only the user's message.
         await _persist_error_turn(config["configurable"]["manager"], state)
         return {}
 
@@ -1005,7 +1003,6 @@ async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict
     # "\n\n" reaches conversation_history (the NEXT turn's LLM context), the transcript and the response hooks.
     combined_response = "\n\n".join(r for r in all_llm_responses if r)
 
-    # Emit LOOP_COMPLETE hook to notify extensions
     await _emit_loop_complete(state.get("iteration_count", 0), combined_response, session_id)
 
     proof = None
@@ -1030,6 +1027,9 @@ async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict
             turn_id=state.get("turn_id", ""),
             history=state.get("execution_history", []),
             user_message=state.get("user_message", ""),
+        )
+        start_stop_hook(
+            manager, session_id, state["user_message"], combined_response, state.get("turn_asker"), wf_messages
         )
 
         logger.info("Persisted conversation for session=%s, messages=%d", session_id, len(wf_messages))

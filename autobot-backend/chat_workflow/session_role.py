@@ -124,10 +124,11 @@ def overlay_verified_identity(context: "dict | None", scope: "dict | None") -> d
 
     Every reader of the request identity (#16692), each fed only by this overlay or the stamp built from it:
 
-    - ``manager.py:3257`` ``stamp_verified_identity`` -> ``session.metadata`` user_id/org_id (VERIFIED_* keys);
-      read by ``manager.py:3288`` (pre-compact hook), ``llm_handler.py:326`` (trajectory) and ``models.py:515``.
-    - ``manager.py:3259`` / ``:3407-3408`` context ``tenant_id``/``org_id``/``user_id`` (session tenant, stop
-      hook), ``reasoning_kwargs.py:38`` (``ctx.context`` preference lookup): overlaid here, never the body's.
+    - ``manager.py`` ``stamp_verified_identity`` -> ``session.metadata`` user_id/org_id (VERIFIED_* keys);
+      read by ``models.py`` ``kb_principal`` and ``tiered_context_sources.py`` ``resolve_owner_scope``.
+    - ``turn_identity.py`` (#23822): the turn's VERIFIED_USER_KEY / VERIFIED_COMPANY_KEY, for the past-question
+      lookup, the stop hook's save, the pre-compact hook and the graph's knowledge search.
+    - ``reasoning_kwargs.py`` ``context["user_id"]`` (preference lookup): overlaid here, never the body's.
     - ``manager.py:3262`` -> ``llm_handler.py:746`` ``session.metadata["company_id"]``: VERIFIED_COMPANY_KEY.
     - ``tool_handler.py:2543,2546`` LLC tools: VERIFIED_COMPANY_KEY / VERIFIED_USER_KEY.
     - ``graph.py:281`` / ``attachment_context.py:409`` (resume): same overlay on the checkpointed context.
@@ -178,7 +179,7 @@ def apply_auth_role(context: "dict | None", role: Optional[str], scope: "dict | 
 def stamp_verified_identity(metadata: dict, context: "dict | None") -> None:
     """Record the AUTHENTICATED principal on session *metadata*, replacing whatever a prior turn left (#18825).
 
-    ``metadata["user_id"]`` / ``["org_id"]`` bound the memory-graph owner scope (L2 context, trajectory reads), so
+    ``metadata["user_id"]`` / ``["org_id"]`` bound the memory-graph owner scope (L2 context, KB grounding), so
     they come from the verified keys ``apply_auth_role`` overlaid -- never the request's own ``user_id`` /
     ``org_id``. A turn with no verified principal (or no context) writes ``""``: the scope fails closed rather
     than inheriting the previous turn's identity.

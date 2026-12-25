@@ -36,16 +36,16 @@ async def on_turn_complete(
     """Enqueue memory tasks for a completed chat turn (fire-and-forget).
 
     This coroutine is called via ``asyncio.create_task()`` from
-    ``ChatWorkflowManager._execute_llm_workflow`` so it never blocks
-    the response stream.
+    ``chat_workflow.turn_identity.start_stop_hook`` (both chat paths) so it never
+    blocks the response stream.
 
     Args:
         session_id: Chat session identifier.
         user_message: Raw user message text.
         assistant_response: Full assembled assistant response text.
-        user_id: Optional user identifier for privacy scoping.
+        user_id: The turn's verified user, for privacy scoping.
         turn_number: Zero-based turn counter within the session.
-        tenant_id: Optional tenant/org identifier for trajectory scoping (#11261).
+        tenant_id: The turn's verified company, for trajectory scoping (#11261, #23822).
     """
     # Late imports keep this module free of circular deps at load time.
     # Test code may patch ``stop_hook.write_verbatim_task`` /

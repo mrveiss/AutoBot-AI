@@ -67,6 +67,7 @@ def _manager() -> ChatWorkflowManager:
     m._prepare_llm_workflow_params = AsyncMock(return_value={"prompt": "hi", "lightweight_mode_used": False})
     m._create_llm_iteration_context = lambda *a, **k: llm_ctx
     m._persist_workflow_messages = AsyncMock()
+    m._fire_stop_hook = AsyncMock()  # the real one enqueues Celery tasks
     m._build_and_log_continuation_prompt = lambda ctx, hist: "continued"
     return m
 
