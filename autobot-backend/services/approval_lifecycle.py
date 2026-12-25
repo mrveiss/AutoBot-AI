@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The one place an approval row is created or changed (#17043).
+"""Where approval rows are created and where their status changes (#17043).
 
 Both callers of the platform approval service go through here: ``ApprovalGateService`` for unscoped
 approvals, and a module for scoped ones. *scope* is an opaque value stored on the row (``company_id``);
 this module compares it and never interprets it, and imports no module. What a module does with a
 decision (hire an agent, raise a budget) stays in the module, which calls these functions and then
 runs its own effects in the same transaction.
+
+Every status change also appends one system ``ApprovalComment`` in the same transaction, so the row's
+history survives the next change. Creation adds none: the row itself holds who asked and when.
 
 Nothing here commits: the caller owns the transaction. Approval rows are never deleted, and no other
 module may issue an UPDATE against them (``repo_tests/approval_rows_are_append_only_17043_test.py``).
@@ -25,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import literal
 
 from autobot_shared.time_utils import now_utc
-from models.approval import Approval, ApprovalStatus
+from models.approval import Approval, ApprovalComment, ApprovalStatus
 from services.approval_record_fields import payload_hash_of
 
 #: Valid state transitions: source -> {allowed targets}
@@ -42,6 +45,22 @@ APPROVAL_TRANSITIONS = {
         ApprovalStatus.REJECTED.value,
     },
 }
+
+
+#: How every transition's history comment starts.
+TRANSITION_NOTE_PREFIX = "Status "
+
+
+def record_approval_transition(
+    session: AsyncSession, approval_id: uuid.UUID, old: str, new: str, actor: str, note: str = ""
+) -> None:
+    """Append the history of one status change; *actor* is the verified caller, never a request value.
+
+    Authored by ``system``, so it never reads as something a person wrote. Whoever may see the
+    approval sees it, through the same read routes, and nobody else.
+    """
+    body = f"{TRANSITION_NOTE_PREFIX}{old} -> {new} by {actor}.{note}"
+    session.add(ApprovalComment(approval_id=approval_id, author="system", author_type="system", body=body))
 
 
 class ApprovalTransitionRefused(ValueError):
@@ -94,16 +113,21 @@ async def claim_approval_transition(
     cannot both pass: the loser matches no row.
     """
     allowed_from = [src for src, targets in APPROVAL_TRANSITIONS.items() if new_status.value in targets]
-    conditions = [Approval.id == approval_id, approval_scope_clause(scope), Approval.status.in_(allowed_from)]
-    if unexpired_only:
-        conditions.append(approval_unexpired_clause())
-    stmt = (
-        update(Approval)
-        .where(*conditions)
-        .values(status=new_status.value, decided_by_user=decided_by, decided_at=now_utc())
-        .returning(Approval.id)
-    )
-    return (await session.execute(stmt)).first() is not None
+    # One conditional UPDATE per source status: the one that matches says which status the row left.
+    for source in allowed_from:
+        conditions = [Approval.id == approval_id, approval_scope_clause(scope), Approval.status.in_([source])]
+        if unexpired_only:
+            conditions.append(approval_unexpired_clause())
+        stmt = (
+            update(Approval)
+            .where(*conditions)
+            .values(status=new_status.value, decided_by_user=decided_by, decided_at=now_utc())
+            .returning(Approval.id)
+        )
+        if (await session.execute(stmt)).first() is not None:
+            record_approval_transition(session, approval_id, source, new_status.value, decided_by or "system")
+            return True
+    return False
 
 
 async def lock_approval_for_decision(session: AsyncSession, approval_id: uuid.UUID) -> Approval | None:
@@ -135,18 +159,41 @@ async def decide_locked_approval(
         raise ApprovalTransitionRefused("expired")
     if approval.status not in allowed_from or new_status.value not in APPROVAL_TRANSITIONS.get(approval.status, ()):
         raise ApprovalTransitionRefused(f"cannot move from {approval.status} to {new_status.value}")
+    record_approval_transition(session, approval.id, approval.status, new_status.value, decided_by)
     approval.status = new_status.value
     approval.decided_by_user = decided_by
     approval.decided_at = now_utc()
     await session.flush()
 
 
+def _replaced_digests(approval: Approval, description: str | None, context: Dict[str, Any] | None) -> str:
+    """sha256 of what a resubmit replaces. A digest, never the text: either field may hold something sensitive."""
+    note = ""
+    if description is not None and description != approval.description:
+        note += f" Previous description sha256 {payload_hash_of(approval.description)}."
+    if context is not None and context != approval.context:
+        note += f" Previous context sha256 {payload_hash_of(approval.context)}."
+    return note
+
+
 def reopen_approval_for_review(
-    approval: Approval, description: str | None = None, context: Dict[str, Any] | None = None
+    session: AsyncSession,
+    approval: Approval,
+    description: str | None = None,
+    context: Dict[str, Any] | None = None,
+    *,
+    actor: str,
 ) -> None:
-    """Put a revision-requested row back to PENDING with the requester's changes."""
+    """Put a revision-requested row back to PENDING with the requester's changes.
+
+    The caller must hold the row locked: this writes by primary key.
+    """
     if approval.status != ApprovalStatus.REVISION_REQUESTED.value:
         raise ApprovalTransitionRefused(f"Cannot resubmit: status is {approval.status}, expected revision_requested")
+    asked_at = approval.decided_at.isoformat() if approval.decided_at else "an unrecorded time"
+    note = f" Revision was requested by {approval.decided_by_user} at {asked_at}."
+    note += _replaced_digests(approval, description, context)
+    record_approval_transition(session, approval.id, approval.status, ApprovalStatus.PENDING.value, actor, note)
     approval.status = ApprovalStatus.PENDING.value
     approval.decided_by_user = None
     approval.decided_at = None

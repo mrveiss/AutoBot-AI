@@ -12,7 +12,7 @@ notifications for pending approvals.
 
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -183,13 +183,25 @@ class ApprovalGateService:
         approval_id: uuid.UUID,
         description: str | None = None,
         context: Dict[str, Any] | None = None,
+        *,
+        actor: str,
+        check: Callable[[Approval], None] | None = None,
     ) -> Approval:
-        """Resubmit after revision request, reset to pending."""
+        """Resubmit after revision request, reset to pending.
+
+        The row is locked and re-read first: the write is by primary key, so without that it would
+        overwrite a decision committed since this session loaded it. *check* (who may resubmit, and
+        with what) runs on that fresh row and raises to refuse.
+        """
         approval = await self._get_or_raise(approval_id)
-        reopen_approval_for_review(approval, description, context)
+        await self.session.refresh(approval, with_for_update=True)
+        if check is not None:
+            check(approval)
+        reopen_approval_for_review(self.session, approval, description, context, actor=actor)
 
         await self.session.commit()
         await self.session.refresh(approval)
+        await self.session.refresh(approval, attribute_names=["comments", "task_links"])
         await self._notify("approval_pending", approval)
         logger.info("Approval %s resubmitted", approval_id)
         return approval

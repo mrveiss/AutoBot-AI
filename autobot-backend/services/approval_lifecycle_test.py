@@ -23,6 +23,12 @@ from services.approval_lifecycle import (
 _PENDING = (ApprovalStatus.PENDING.value,)
 
 
+def _session() -> AsyncMock:
+    session = AsyncMock()
+    session.add = MagicMock()  # synchronous on a real session
+    return session
+
+
 def _row(status: ApprovalStatus = ApprovalStatus.PENDING, expires_at=None) -> MagicMock:
     row = MagicMock(spec=Approval)
     row.status, row.expires_at, row.decided_by_user, row.decided_at = status.value, expires_at, None, None
@@ -30,23 +36,25 @@ def _row(status: ApprovalStatus = ApprovalStatus.PENDING, expires_at=None) -> Ma
 
 
 async def _refused(row: MagicMock, new_status: ApprovalStatus, allowed_from=_PENDING) -> None:
-    session = AsyncMock()
+    session = _session()
     before = row.status
     with pytest.raises(ApprovalTransitionRefused):
         await decide_locked_approval(session, row, new_status, "alice", allowed_from=allowed_from)
     assert (row.status, row.decided_by_user, row.decided_at) == (before, None, None)
     session.flush.assert_not_awaited()
+    session.add.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_a_pending_row_records_who_decided_it() -> None:
-    row, session = _row(), AsyncMock()
+    row, session = _row(), _session()
 
     await decide_locked_approval(session, row, ApprovalStatus.APPROVED, "alice", allowed_from=_PENDING)
 
     assert (row.status, row.decided_by_user) == (ApprovalStatus.APPROVED.value, "alice")
     assert row.decided_at is not None
     session.flush.assert_awaited_once()
+    assert session.add.call_args[0][0].body == "Status pending -> approved by alice."
 
 
 @pytest.mark.asyncio
@@ -66,6 +74,7 @@ def test_pending_rows_of_a_scope_exclude_other_scopes_and_expired_ones() -> None
 
     assert "approvals.company_id IS NULL" in unscoped
     assert "approvals.company_id = " in scoped
+    assert "approvals.status = " in unscoped and "approvals.status = " in scoped
     assert "approvals.expires_at > " in scoped
 
 
