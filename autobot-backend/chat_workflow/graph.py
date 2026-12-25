@@ -104,7 +104,7 @@ class ChatState(TypedDict, total=False):
     session_id: str
     user_message: str
     context: Dict[str, Any]
-    turn_asker: Dict[str, str]  # #23822: who began the turn; a resume's context names whoever answered
+    turn_asker: Dict[str, Any]  # #23822: who began the turn; a resume's context names whoever answered
 
     # Session (set by initialize node)
     terminal_session_id: str
@@ -1011,9 +1011,8 @@ async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict
             history=state.get("execution_history", []),
             user_message=state.get("user_message", ""),
         )
-        start_stop_hook(
-            manager, session_id, state["user_message"], combined_response, state.get("turn_asker"), wf_messages
-        )
+        if asker := state.get("turn_asker"):  # a turn paused before askers were recorded has no owner: not saved
+            start_stop_hook(manager, session_id, state["user_message"], combined_response, asker, wf_messages)
 
         logger.info("Persisted conversation for session=%s, messages=%d", session_id, len(wf_messages))
 

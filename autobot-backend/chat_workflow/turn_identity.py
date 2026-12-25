@@ -21,7 +21,7 @@ from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY, VERIFIED_USER_KEY
 from autobot_shared.async_compat import fire_and_forget
 
 #: Context key of a turn that must leave nothing behind (the live eval's throwaway turns): the stop hook is not run.
-#: A request that sets it only stops its own turn being saved.
+#: ``session_role`` drops it from a request's context, so only a server-side caller can set it.
 EPHEMERAL_TURN_KEY = "ephemeral_turn"
 
 

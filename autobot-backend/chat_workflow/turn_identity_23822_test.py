@@ -9,6 +9,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
 
 from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY, VERIFIED_USER_KEY
 from chat_workflow import graph as graph_module
@@ -17,6 +20,7 @@ from chat_workflow import trajectory_context as tc
 from chat_workflow.live_entry_uses_planner_20846_test import _drive, _manager
 from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.session_role import apply_auth_role
+from chat_workflow.turn_identity import EPHEMERAL_TURN_KEY
 from eval.live_turn import run_context
 from memory.trajectory_store import TrajectoryStore
 
@@ -278,8 +282,58 @@ async def test_the_graph_path_saves_no_echoed_internal_prompt():
     manager = _persisting_manager()
     echo = "**ORIGINAL USER REQUEST (analyze this to determine what's needed):**"
     state = {"session_id": "shared", "user_message": _QUESTION, "all_llm_responses": [f"{echo} rotate them weekly"]}
+    state["turn_asker"] = {VERIFIED_USER_KEY: _ALICE, VERIFIED_COMPANY_KEY: _ORG}
 
     with patch("chat_workflow.llm_handler._emit_loop_complete", AsyncMock()):
         await graph_module.persist_conversation(state, {"configurable": {"manager": manager}})
 
     assert manager._fire_stop_hook.call_args.args[2] == "rotate them weekly"
+
+
+async def test_a_request_cannot_mark_its_own_turn_as_leaving_nothing_behind():
+    body = {EPHEMERAL_TURN_KEY: True}
+
+    assert EPHEMERAL_TURN_KEY not in apply_auth_role(body, "user", {"user_id": _ALICE, "org_id": _ORG})
+    assert EPHEMERAL_TURN_KEY not in apply_auth_role(body, None, {})
+    assert apply_auth_role(run_context("m"), None)[EPHEMERAL_TURN_KEY] is True  # the eval passes no scope
+
+
+async def test_a_turn_paused_before_askers_were_recorded_is_not_saved():
+    manager = _persisting_manager()
+    state = {"session_id": "shared", "user_message": _QUESTION, "all_llm_responses": ["answer"]}
+
+    with patch("chat_workflow.llm_handler._emit_loop_complete", AsyncMock()):
+        await graph_module.persist_conversation(state, {"configurable": {"manager": manager}})
+
+    manager._persist_turn.assert_awaited_once()
+    manager._fire_stop_hook.assert_not_called()
+
+
+async def _pause(_state) -> dict:
+    interrupt("approve?")
+    return {}
+
+
+async def test_who_asked_survives_an_interrupt_and_resume_through_a_checkpointer():
+    builder = StateGraph(graph_module.ChatState)
+    builder.add_node("initialize_session", graph_module.initialize_session)
+    builder.add_node("pause", _pause)
+    builder.add_node("persist_conversation", graph_module.persist_conversation)
+    builder.add_edge(START, "initialize_session")
+    builder.add_edge("initialize_session", "pause")
+    builder.add_edge("pause", "persist_conversation")
+    builder.add_edge("persist_conversation", END)
+    compiled = builder.compile(checkpointer=MemorySaver())
+    manager = _persisting_manager()
+    manager._initialize_chat_session = AsyncMock(return_value=(None, "t", False))
+    manager._persist_user_message = AsyncMock()
+    config = {"configurable": {"thread_id": "shared", "manager": manager}}
+    asked = {"session_id": "shared", "user_message": _QUESTION, "context": _signed_in(_ALICE)}
+
+    with patch("chat_workflow.llm_handler._emit_loop_complete", AsyncMock()):
+        await compiled.ainvoke(asked, config)
+        manager._fire_stop_hook.assert_not_called()  # paused
+        await compiled.ainvoke(Command(resume="yes", update={"context": _signed_in(_BOB, "org-two")}), config)
+
+    args = manager._fire_stop_hook.call_args.args
+    assert (args[3], args[5]) == (_ALICE, _ORG)
