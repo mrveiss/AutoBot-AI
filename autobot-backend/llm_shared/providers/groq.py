@@ -37,6 +37,7 @@ from constants.model_constants import (
     GROQ_LLAMA33_70B,
     GROQ_MIXTRAL_8X7B,
 )
+from llm_shared.run_scoped_client import without_server_extras
 from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
 from services.vault_bound_key import resolve_llm_api_key
@@ -98,7 +99,7 @@ class GroqProvider(KeyRotatingClientMixin, OpenAICompatibleProvider):
         http_client = self._headroom_http_client(getattr(groq, "DefaultAsyncHttpxClient", None))
         if http_client is not None:
             kwargs["http_client"] = http_client  # #15026: harvest rate-limit headers
-        return groq.AsyncGroq(**kwargs)
+        return without_server_extras(groq.AsyncGroq(**kwargs), self.settings)
 
 
 __all__ = ["GroqProvider", "GROQ_MODELS"]

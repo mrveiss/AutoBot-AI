@@ -57,7 +57,9 @@ class AnswerIdentity:
         digest of it). None: neither read from nor written to the shared cache, because the credentials were given
         for one run (``scoped_credentials``) or are the user's own sign-in.
         """
-        if self.settings.get("scoped_credentials"):
+        from services.vault_bound_key import SCOPED_CREDENTIALS_KEY  # noqa: PLC0415  # lazy: DB stack
+
+        if self.settings.get(SCOPED_CREDENTIALS_KEY):
             return None
         from .provider_oauth_credentials import sign_in_source  # noqa: PLC0415  # lazy: DB stack
 

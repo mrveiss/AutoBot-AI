@@ -38,6 +38,7 @@ from constants.model_constants import (
     MISTRAL_SMALL_LATEST,
 )
 from llm_shared.models import LLMRequest, LLMResponse, ToolCall
+from llm_shared.run_scoped_client import without_server_extras
 from llm_shared.structured_output import StructuredOutputMode, response_format_for_mode
 from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
@@ -110,7 +111,8 @@ class MistralProvider(BaseProvider):
             raise ValueError(
                 "Mistral API key not configured. Set MISTRAL_API_KEY or provide api_key in provider settings."
             )
-        new_client = AsyncOpenAI(api_key=api_key, base_url=self._resolve_base_url())  # built first (see anthropic)
+        client = AsyncOpenAI(api_key=api_key, base_url=self._resolve_base_url())
+        new_client = without_server_extras(client, self.settings)  # built first (see anthropic)
         old_client, self._client, self._client_key = self._client, new_client, api_key
         retire_client(self, old_client)
         return new_client

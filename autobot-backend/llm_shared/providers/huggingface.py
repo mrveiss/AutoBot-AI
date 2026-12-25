@@ -29,7 +29,7 @@ from autobot_shared.ssot_hosted_models import HUGGINGFACE_KNOWN_CHAT_MODELS, hos
 from llm_shared.models import LLMRequest, LLMResponse
 from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
-from services.vault_bound_key import resolve_llm_api_key
+from services.vault_bound_key import SCOPED_CREDENTIALS_KEY, resolve_llm_api_key
 
 from ..base_provider import BaseProvider
 
@@ -50,10 +50,6 @@ class HuggingFaceProvider(BaseProvider):
 
     provider_name = ProviderType.HUGGINGFACE.value
 
-    def __init__(self, settings: Dict[str, Any] | None = None) -> None:
-        super().__init__(settings)
-        self._api_token: str | None = None
-
     def _resolve_base_url(self) -> str:
         """The server every request goes to: the ``base_url`` setting, else the public Inference API (#23874)."""
         return str(self._get_setting("base_url") or _HF_BASE_URL).rstrip("/")
@@ -64,14 +60,11 @@ class HuggingFaceProvider(BaseProvider):
         A caller ``base_url`` or run-scoped credentials close the system fallback, so the system token is never
         sent to an endpoint the caller chose (#23874).
         """
-        if self._api_token:
-            return self._api_token
-        self._api_token = self._get_setting("api_token") or resolve_llm_api_key(
+        return self._get_setting("api_token") or resolve_llm_api_key(
             self.settings,
             lambda: resolve_provider_key("HF_TOKEN", config.hf_token)
             or resolve_provider_key("HUGGINGFACE_API_TOKEN", config.huggingface_api_token),
         )
-        return self._api_token
 
     async def _signed_in_token(self) -> str | None:
         """No sign-in token goes to a caller ``base_url``: a sign-in is for the public service (#23874)."""
@@ -81,7 +74,7 @@ class HuggingFaceProvider(BaseProvider):
 
     async def credential_source(self) -> str | None:
         """With a caller ``base_url`` no sign-in token is sent, so none is the source either (#23876)."""
-        if self._get_setting("base_url") and not self.settings.get("scoped_credentials"):
+        if self._get_setting("base_url") and not self.settings.get(SCOPED_CREDENTIALS_KEY):
             return ""
         return await super().credential_source()
 

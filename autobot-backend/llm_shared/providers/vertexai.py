@@ -47,6 +47,7 @@ from llm_shared.models import LLMRequest, LLMResponse, ToolCall
 from llm_shared.types import ProviderType
 from services.provider_key_vault import resolve_provider_key
 from services.provider_service_account import service_account_info
+from services.vault_bound_key import SCOPED_CREDENTIALS_KEY
 
 from ..base_provider import BaseProvider
 from .anthropic import _route_sampling_kwargs
@@ -136,6 +137,7 @@ class VertexAIProvider(BaseProvider):
         credentials publishes None (not configured): a failed rotation never keeps serving the old key.
         ``VaultKeyUnavailableError`` propagates on purpose: callers run this via ``to_thread`` and surface it.
         """
+        self._refuse_a_run_built_provider()
         sa_json = resolve_provider_key(_SA_JSON_NAME, "")
         if sa_json == self._credentials_source:
             return
@@ -143,6 +145,11 @@ class VertexAIProvider(BaseProvider):
         self._credentials, self._credentials_source = credentials, sa_json
         self._vertexai_initialized = False  # the SDK and the Claude client hold the old credentials
         self._anthropic_vertex_client = None
+
+    def _refuse_a_run_built_provider(self) -> None:
+        """A run's settings carry no Google credentials, and the server's are not lent to it (#22652)."""
+        if self.settings.get(SCOPED_CREDENTIALS_KEY):
+            raise ValueError("Vertex AI cannot be used with a run's own settings: it takes no credentials from them")
 
     def _require_configured(self) -> None:
         """Refuse to serve when the vaulted value is set but unusable; call with ``self._lock`` held (#23464).

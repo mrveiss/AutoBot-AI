@@ -344,35 +344,9 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
         Returns:
             Ephemeral provider instance, or None if the provider type is unknown.
         """
-        from llm_shared.providers.anthropic import AnthropicProvider
-        from llm_shared.providers.bedrock import BedrockProvider
-        from llm_shared.providers.custom_openai import CustomOpenAIProvider
-        from llm_shared.providers.groq import GroqProvider
-        from llm_shared.providers.huggingface import HuggingFaceProvider
-        from llm_shared.providers.mistral import MistralProvider
-        from llm_shared.providers.nous_portal import NousPortalProvider
-        from llm_shared.providers.ollama_provider import OllamaProvider
-        from llm_shared.providers.openai import OpenAIProvider
-        from llm_shared.providers.openrouter import OpenRouterProvider
-        from llm_shared.providers.vertexai import VertexAIProvider
-        from llm_shared.providers.vllm_base import VLLMBaseProvider
+        from llm_shared.ephemeral_providers import ephemeral_provider_classes
 
-        provider_map = {
-            "anthropic": AnthropicProvider,
-            "openai": OpenAIProvider,
-            "ollama": OllamaProvider,
-            "groq": GroqProvider,
-            "mistral": MistralProvider,
-            "huggingface": HuggingFaceProvider,
-            "custom_openai": CustomOpenAIProvider,
-            "openrouter": OpenRouterProvider,
-            "nous_portal": NousPortalProvider,
-            "vllm": VLLMBaseProvider,
-            "vertexai": VertexAIProvider,
-            "bedrock": BedrockProvider,
-        }
-
-        provider_class = provider_map.get(provider_name)
+        provider_class = ephemeral_provider_classes().get(provider_name)
         if provider_class is None:
             logger.warning("Unknown provider for ephemeral instantiation: %s", provider_name)
             return None
