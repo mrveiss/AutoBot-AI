@@ -1533,7 +1533,7 @@ Type=simple
 User=autobot
 Group=autobot
 WorkingDirectory=/opt/autobot
-Environment=PYTHONPATH=/opt/autobot/autobot-backend:/opt/autobot/autobot_shared:/opt/autobot
+Environment=PYTHONPATH=/opt/autobot/autobot-backend:/opt/autobot
 ExecStart=/opt/autobot/venv/bin/python3 \
     /opt/autobot/scripts/service_failure_monitor.py \
     --service autobot-backend \
@@ -1583,7 +1583,7 @@ Type=simple
 User=autobot
 Group=autobot
 WorkingDirectory=/opt/autobot
-Environment=PYTHONPATH=/opt/autobot/autobot-backend:/opt/autobot/autobot_shared:/opt/autobot
+Environment=PYTHONPATH=/opt/autobot/autobot-backend:/opt/autobot
 ExecStart=/opt/autobot/venv/bin/python3 \
     /opt/autobot/scripts/service_failure_monitor.py \
     --service %i \
