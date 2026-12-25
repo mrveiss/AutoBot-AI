@@ -144,6 +144,24 @@ async def test_cancelling_a_first_run_says_so_and_a_running_one_is_not_cancelled
 
 
 @pytest.mark.asyncio
+async def test_a_run_queued_while_a_cancellation_is_refused_keeps_its_transcript_state(setup, monkeypatch):
+    """The answer is chosen in one statement: a run queued right after it is not cancelled by a second one."""
+    window = {"now": 1.0, "stale_after": 1.0, "stuck_after": 1.0, "expected_speakers": None, "language": None}
+    change = setup.db._change
+
+    async def then_queue(sql, params):
+        changed = await change(sql, params)
+        monkeypatch.setattr(setup.db, "_change", change)
+        await setup.db.queue_run(setup.rid, **window)
+        return changed
+
+    monkeypatch.setattr(setup.db, "_change", then_queue)
+    assert not await setup.db.cancel_queued_run(setup.rid)
+    recording = await setup.db.get_recording(setup.rid)
+    assert (recording["status"], recording["failure_stage"]) == ("pending", None)
+
+
+@pytest.mark.asyncio
 async def test_another_user_cannot_rerun_or_restore(setup):
     setup.who.id = "u2"
     assert (await setup.client.post(_url(setup), json={})).status_code == 404

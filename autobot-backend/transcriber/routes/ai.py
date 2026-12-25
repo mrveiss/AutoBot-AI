@@ -34,7 +34,7 @@ from transcriber.ai.context import (
 from transcriber.ai.prompts import ANALYSIS_MAX_TOKENS, get_system_prompt, language_instruction
 from transcriber.database import Database
 from transcriber.deps import authenticate, caller_can_access, caller_principal_of, get_transcriber_db_from_request
-from transcriber.export.segments import build_segment_list
+from transcriber.export.segments import build_segment_list, joined_segments
 from transcriber.models import AiAskRequest
 
 logger = get_logger(__name__)
@@ -151,5 +151,6 @@ async def ai_results(
 ):
     """Stored analyses, each marked outdated when the transcript changed since it was written."""
     await _owned_recording(recording_id, request, db)
-    current = fingerprint(await build_segment_list(recording_id, db))
-    return [{**row, "outdated": row.pop("fingerprint") != current} for row in await db.list_analyses(recording_id)]
+    transcript, analyses = await db.read_transcript_and_analyses(recording_id)
+    current = fingerprint(joined_segments(*transcript))
+    return [{**row, "outdated": row.pop("fingerprint") != current} for row in analyses]

@@ -6,7 +6,14 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from transcriber.corrections import SPLIT_NEEDS_WORDS, CorrectionError, join_segments, split_segment
+from transcriber.corrections import (
+    JOINED_TOO_LONG,
+    MAX_SEGMENT_CHARS,
+    SPLIT_NEEDS_WORDS,
+    CorrectionError,
+    join_segments,
+    split_segment,
+)
 from transcriber.database import Database
 from transcriber.deps import authenticate, get_transcriber_db_from_request
 from transcriber.models import SegmentJoin, SegmentOut, SegmentSpeaker, SegmentSplit
@@ -68,6 +75,9 @@ async def join(body: SegmentJoin, request: Request, db: Database = Depends(get_t
     if second - first != 1:
         raise HTTPException(400, "Only neighbouring segments can be joined")
     keep, merged = current[first], current[second]
+    joined = join_segments(keep, merged)
+    if len(joined["text"]) > MAX_SEGMENT_CHARS:
+        raise HTTPException(400, JOINED_TOO_LONG)
     with correction_refusals():
-        await db.apply_join(keep, merged, join_segments(keep, merged))
+        await db.apply_join(keep, merged, joined)
     return present_row(SegmentOut, await db.get_segment(keep["id"]))

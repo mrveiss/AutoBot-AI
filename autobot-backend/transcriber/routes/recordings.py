@@ -9,7 +9,6 @@ import array
 import asyncio
 import json
 import mimetypes
-import re
 import time
 import uuid
 import wave
@@ -331,15 +330,21 @@ def stream_recording(rec: dict, request: Request) -> Response:
     return _handle_range_request(audio_path, range_header, file_size, content_type)
 
 
+#: No file has an offset with more digits; ``int`` refuses a text of several thousand.
+_MAX_OFFSET_DIGITS = 19
+
+
 def _parse_range(range_header: str, file_size: int) -> tuple[int, int] | None:
     """``(start, end)`` of one byte range with the end clamped to the file; ``None`` for a header to ignore.
 
     ``bytes=-N`` is the last N bytes. A start past the end of the file, or an empty suffix, raises 416.
     """
-    match = re.fullmatch(r"\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*", range_header)
-    if not match or match.groups() == ("", ""):
+    unit, _, asked = range_header.partition("=")
+    first, dash, last = (part.strip() for part in asked.partition("-"))
+    if unit.strip() != "bytes" or not dash or not (first or last):
         return None
-    first, last = match.groups()
+    if any(part and not (part.isdecimal() and len(part) <= _MAX_OFFSET_DIGITS) for part in (first, last)):
+        return None
     if first and last and int(last) < int(first):
         return None
     start = int(first) if first else max(0, file_size - int(last))

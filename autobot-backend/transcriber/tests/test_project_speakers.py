@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
 
 from transcriber.database import Database
+from transcriber.db_people import seed_placeholders
 from transcriber.db_schema import StaleTranscript
 from transcriber.deps import authenticate, get_transcriber_db_from_request
 from transcriber.export.segments import build_segment_list
@@ -120,14 +121,19 @@ async def test_no_link_across_projects_or_owners(ctx):
     assert (await ctx.client.get(f"/api/transcriber/projects/{ctx.pid}/speakers")).status_code == 404
 
 
+async def _seed(db, recording_id):
+    async with db._write() as conn:
+        await seed_placeholders(conn, recording_id)
+
+
 @pytest.mark.asyncio
 async def test_only_the_first_recording_gets_placeholders(ctx):
     first_rid, first = await _recording(ctx.db, ctx.pid)
-    await ctx.db.seed_project_speakers(first_rid)
+    await _seed(ctx.db, first_rid)
     people = await ctx.db.list_project_speakers(ctx.pid)
     assert [(p["name"], p["is_placeholder"]) for p in people] == [("SPEAKER_00", 1)]
     second_rid, second = await _recording(ctx.db, ctx.pid)
-    await ctx.db.seed_project_speakers(second_rid)
+    await _seed(ctx.db, second_rid)
     assert (await ctx.db.get_speaker(second))["project_speaker_id"] is None
     await ctx.db.name_speaker(first, "Ada Example")
     assert (await ctx.db.list_project_speakers(ctx.pid))[0]["name"] == "Ada Example"
@@ -174,7 +180,7 @@ async def test_names_added_at_once_are_listed_once_and_a_hidden_draft_does_not_s
     hidden = await ctx.db.create_speaker(drafted, "SPEAKER_00", "SPEAKER_00", None, version=2)
     await ctx.db.create_segment(drafted, hidden, 0.0, 1.0, "draft", version=2)
     await ctx.db.create_speaker(shown, "SPEAKER_00", "SPEAKER_00", None)
-    await ctx.db.seed_project_speakers(shown)
+    await _seed(ctx.db, shown)
     assert len(await ctx.db.list_project_speakers(fresh)) == 1
 
 

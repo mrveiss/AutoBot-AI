@@ -19,6 +19,7 @@ from transcriber.database import Database
 from transcriber.deps import get_transcriber_db_from_request
 from transcriber.media_ticket import TicketHolder
 from transcriber.routes.media import playback_caller, router
+from transcriber.routes.recordings import _parse_range
 
 _UPLOAD_MODAL = (
     Path(__file__).resolve().parents[3] / "autobot-frontend" / "src" / "components" / "transcriber" / "UploadModal.vue"
@@ -68,6 +69,28 @@ async def test_video_is_served_in_ranges_of_bounded_size(ctx, monkeypatch):
     assert response.status_code == 206
     assert response.headers["content-type"] == "video/mp4"
     assert response.headers["content-range"] == "bytes 0-65535/200000"
+
+
+@pytest.mark.parametrize(
+    "header,expected",
+    [
+        ("bytes=0-", (0, 99)),
+        (" bytes = 10 - 19 ", (10, 19)),
+        ("bytes=-5", (95, 99)),
+        ("bytes=90-500", (90, 99)),
+        ("bytes=-", None),
+        ("bytes=9-3", None),
+        ("bytes=1-2-3", None),
+        ("bytes=0-4,6-9", None),
+        ("bytes=+1-4", None),
+        ("items=0-4", None),
+        ("bytes", None),
+        ("bytes=" + "9" * 5000 + "-", None),
+        ("bytes=" + " " * 200_000 + "x", None),  # a pattern that backtracks over the spaces never gets here
+    ],
+)
+def test_one_range_is_read_and_a_malformed_header_is_ignored(header, expected):
+    assert _parse_range(header, 100) == expected
 
 
 @pytest.mark.asyncio

@@ -21,6 +21,7 @@ from media.audio.disk_reserve import MediaLimitError
 from media.audio.ffmpeg_service import get_ffmpeg_service
 from media.audio.recorded_model import tracking_models
 from transcriber.database import Database, get_transcriber_db
+from transcriber.db_people import seed_placeholders
 from transcriber.draft import (
     SEPARATION_BY_PROVIDER,
     SEPARATION_RAN,
@@ -181,11 +182,11 @@ class TranscriberOrchestrator:
             "engine": draft.engine,
             **_run_metadata(draft, models),
         }
-        if not await self.db.publish_run(recording_id, run_id, version, done):
+        named_apart = draft.separation.status in (SEPARATION_RAN, SEPARATION_BY_PROVIDER)
+        seed = seed_placeholders if named_apart else None
+        if not await self.db.publish_run(recording_id, run_id, version, done, also=seed):
             logger.warning("Recording %d: run %d was superseded; its result is not shown", recording_id, run_id)
             return False
-        if draft.separation.status in (SEPARATION_RAN, SEPARATION_BY_PROVIDER):
-            await self._seed_speakers(recording_id)
         logger.info(
             "Recording %d complete: speakers=%d segments=%d engine=%s",
             recording_id,
@@ -194,13 +195,6 @@ class TranscriberOrchestrator:
             draft.engine,
         )
         return True
-
-    async def _seed_speakers(self, recording_id: int) -> None:
-        """The transcript is already shown, so a failure here must not mark its run as failed."""
-        try:
-            await self.db.seed_project_speakers(recording_id)
-        except Exception:
-            logger.exception("Recording %d is transcribed, but its project speakers were not listed", recording_id)
 
     # ── private helpers ───────────────────────────────────────────────────────
 

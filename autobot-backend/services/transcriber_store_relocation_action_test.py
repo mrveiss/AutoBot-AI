@@ -14,6 +14,7 @@ import types
 import uuid
 
 import pytest
+from sqlalchemy.exc import OperationalError, PendingRollbackError
 
 from autobot_shared.testfile_names import is_test_filename
 from models.approval import ApprovalComment
@@ -171,6 +172,50 @@ async def test_a_failing_comment_does_not_skip_the_audit(stores):
         _approval(stores), FakeAsyncSession(commit_error=RuntimeError("commit failed"))
     )
     assert [a[1] for a in stores.audits] == ["success"]
+
+
+class _ExpiringApproval:
+    """After a failed flush SQLAlchemy cannot read the loaded row until the session is rolled back and refreshed."""
+
+    def __init__(self, stores):
+        self.id, self.expired, self._context = uuid.uuid4(), False, _approval(stores).context
+
+    def __getattribute__(self, name):
+        if name in ("id", "context", "decided_by_user") and object.__getattribute__(self, "__dict__").get("expired"):
+            raise PendingRollbackError("rolled back due to a previous exception during flush")
+        return object.__getattribute__(self, name)
+
+    @property
+    def context(self):
+        return self._context
+
+    @property
+    def decided_by_user(self):
+        return "admin"
+
+
+class _FailingSession(FakeAsyncSession):
+    def __init__(self, approval):
+        super().__init__()
+        self._approval = approval
+
+    async def commit(self) -> None:
+        self._approval.expired = True
+        raise OperationalError("INSERT", {}, Exception("read-only"))
+
+    async def refresh(self, instance, attribute_names=None, with_for_update=None) -> None:
+        assert self.rollbacks == 1  # the failed transaction has to end first
+        instance.expired = False
+
+
+@pytest.mark.asyncio
+async def test_a_comment_that_fails_on_write_keeps_the_audit_and_the_approval_readable(stores):
+    approval = _ExpiringApproval(stores)
+    approval_id = str(approval.id)
+    await action.execute_transcriber_store_relocate(approval, _FailingSession(approval))
+    ((_, result, entry),) = stores.audits
+    assert (result, entry["user_id"], entry["details"]["approval_id"]) == ("success", "admin", approval_id)
+    assert str(approval.id) == approval_id  # the dispatcher reads it after the handler
 
 
 def test_an_explicit_location_means_nothing_is_pending(stores, monkeypatch):

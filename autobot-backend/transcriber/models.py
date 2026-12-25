@@ -11,6 +11,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, field_validator
 
+from transcriber.corrections import MAX_SEGMENT_CHARS
+
 #: A name to show: a blank one is refused, since it would leave a speaker without any.
 ShownName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
@@ -174,7 +176,7 @@ class SegmentOut(BaseModel):
 
 
 class SegmentUpdate(BaseModel):
-    text: str = Field(min_length=0, max_length=5000)
+    text: str = Field(min_length=0, max_length=MAX_SEGMENT_CHARS)
     expected_text: str  # the text the edit was made from; a different stored text is refused
 
 
