@@ -49,6 +49,10 @@
     frontend_tls_port: 443
     frontend_tls_cert: "{{ tls_cert_dir }}/server-cert.pem"
     frontend_tls_key: "{{ tls_cert_dir }}/server-key.pem"
+    nginx_enabled_sites: /etc/nginx/sites-enabled
+    frontend_site_path: "{{ nginx_enabled_sites }}/autobot-frontend"
+    # Serves both on a node shared with the SLM (#2829)
+    slm_site_path: "{{ nginx_enabled_sites }}/{{ slm_nginx_config | default('autobot-slm') }}"
 
   tasks:
     - name: Verify TLS certificates exist
@@ -81,10 +85,10 @@
     # the settings that role renders the site from, so it only changes the certificate the site names.
     - name: Look for the nginx sites that can serve the frontend (#23862)
       ansible.builtin.stat:
-        path: "/etc/nginx/sites-enabled/{{ item }}"
+        path: "{{ item }}"
       loop:
-        - autobot-frontend
-        - autobot-slm  # serves both on a node shared with the SLM (#2829)
+        - "{{ frontend_site_path }}"
+        - "{{ slm_site_path }}"
       register: frontend_sites
 
     - name: Fail if nginx does not serve the frontend here (#23862)
@@ -95,16 +99,24 @@
     # Not changed here: the SLM's own role writes that site and decides which certificate it names.
     - name: Read the SLM's nginx site (#23862)
       ansible.builtin.slurp:
-        src: /etc/nginx/sites-enabled/autobot-slm
+        src: "{{ slm_site_path }}"
       register: slm_site
       when: not frontend_sites.results[0].stat.exists
 
-    - name: Fail if the SLM's site serves another certificate (#23862)
+    # Only the co-located form of that site has a "location /"; the other one redirects "/" to the SLM.
+    - name: Fail if the SLM's site does not serve the frontend with this certificate (#23862)
       ansible.builtin.assert:
-        that: (slm_site.content | b64decode) is search('ssl_certificate\s+' ~ (frontend_tls_cert | regex_escape) ~ ';')
+        that:
+          - slm_site_text is search('(?m)^[ \t]*location / [{]')
+          - slm_site_certs == [frontend_tls_cert]
         fail_msg: >-
-          The SLM's nginx site serves the frontend on {{ inventory_hostname }} and does not name {{ frontend_tls_cert }}.
-          Set autobot_tls_remote_cert_dir for this node and deploy the SLM role again.
+          {{ slm_site_path }} must serve the frontend on {{ inventory_hostname }} with {{ frontend_tls_cert }}.
+          It names {{ slm_site_certs | join(', ') or 'no certificate' }}. Set autobot_tls_remote_cert_dir for this
+          node and run playbooks/provision-fleet-roles.yml, which writes that site for both.
+      vars:
+        slm_site_text: "{{ slm_site.content | b64decode }}"
+        slm_site_certs: >-
+          {{ slm_site_text | regex_findall('(?m)^[ \t]*ssl_certificate[ \t]+([^;]+);') | unique | list }}
       when: not frontend_sites.results[0].stat.exists
 
     # The frontend role writes this site again from autobot_tls_remote_cert_dir. Set that too when the certificates
@@ -113,13 +125,13 @@
       block:
         - name: Read the frontend's nginx site
           ansible.builtin.slurp:
-            src: /etc/nginx/sites-enabled/autobot-frontend
+            src: "{{ frontend_site_path }}"
           register: frontend_site_before
           when: frontend_sites.results[0].stat.exists
 
         - name: Point the frontend's nginx site at the certificate and key
           ansible.builtin.replace:
-            path: /etc/nginx/sites-enabled/autobot-frontend
+            path: "{{ frontend_site_path }}"
             regexp: '^(\s*{{ item.directive }})\s+[^;]+;'
             replace: '\1 {{ item.file }};'
           loop:
@@ -137,7 +149,7 @@
         - name: Put the frontend's nginx site back
           ansible.builtin.copy:
             content: "{{ frontend_site_before.content | b64decode }}"
-            dest: /etc/nginx/sites-enabled/autobot-frontend
+            dest: "{{ frontend_site_path }}"
             mode: "0644"
             follow: true  # the enabled site is a link to the one in sites-available
           when: frontend_site_before.content is defined

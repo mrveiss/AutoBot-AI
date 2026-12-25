@@ -8,6 +8,7 @@
 ``manage_services.yml`` started it. The second half covers ``manage_services.yml``'s own actions (#23867).
 """
 
+import base64
 import re
 from pathlib import Path
 
@@ -140,12 +141,34 @@ def test_enabling_tls_points_the_site_at_the_certificate_and_loads_it() -> None:
     assert tasks.index(change) < tasks.index(stop) < tasks.index(reload)
 
 
-def test_a_site_of_the_slm_is_checked_for_the_certificate() -> None:
+_CO_LOCATED = "    ssl_certificate /new.pem;\n    ssl_certificate_key /new.key;\n    location / {\n"
+
+
+@pytest.mark.parametrize(
+    ("site", "accepted"),
+    [
+        (_CO_LOCATED, True),
+        (_CO_LOCATED.replace("/new.pem", "/old.pem"), False),
+        ("    # ssl_certificate /new.pem;\n" + _CO_LOCATED.replace("/new.pem", "/old.pem"), False),
+        (_CO_LOCATED + "    ssl_certificate /old.pem;\n", False),
+        (_CO_LOCATED.replace("location / {", "location = / {"), False),  # the SLM alone: "/" redirects to it
+    ],
+)
+def test_the_site_of_the_slm_has_to_serve_the_frontend_with_the_certificate(site: str, accepted: bool) -> None:
+    (task,) = [t for t in _tls_tasks()[0] if "slm_site_text" in t.get("vars", {})]
+    known = {"slm_site": {"content": base64.b64encode(site.encode())}, "frontend_tls_cert": "/new.pem"}
+    for name in ("slm_site_text", "slm_site_certs"):
+        known[name] = _evaluate(task["vars"][name], **known)
+    assert all(_evaluate(condition, **known) for condition in task["ansible.builtin.assert"]["that"]) is accepted
+
+
+def test_the_site_of_the_slm_is_read_before_anything_changes() -> None:
     tasks, change = _tls_tasks()
     (read,) = [t for t in tasks if t.get("register") == "slm_site"]
-    (verdict,) = [t for t in tasks if "slm_site" in str(t.get("ansible.builtin.assert", {}).get("that"))]
-    assert read["ansible.builtin.slurp"]["src"].endswith("/autobot-slm")
-    assert "frontend_tls_cert" in verdict["ansible.builtin.assert"]["that"]
+    (verdict,) = [t for t in tasks if "slm_site_text" in t.get("vars", {})]
+    (play,) = [p for p in _load(_ANSIBLE / "enable-tls.yml")[0] if p["hosts"] == "frontend"]
+    assert read["ansible.builtin.slurp"]["src"] == "{{ slm_site_path }}"
+    assert "slm_nginx_config | default('autobot-slm')" in play["vars"]["slm_site_path"]  # the role's own setting
     assert read["when"] == verdict["when"] == f"not {change['block'][1]['when']}"
     assert tasks.index(read) < tasks.index(verdict) < tasks.index(change)
 
@@ -156,7 +179,7 @@ def test_a_site_nginx_refuses_is_put_back_and_the_run_fails() -> None:
     restore, stop = change["rescue"]
     path = edit["ansible.builtin.replace"]["path"]
     # nginx loads the enabled site, a link; "replace" follows it by itself, "copy" only when told to.
-    assert path == "/etc/nginx/sites-enabled/autobot-frontend" and restore["ansible.builtin.copy"]["follow"] is True
+    assert path == "{{ frontend_site_path }}" and restore["ansible.builtin.copy"]["follow"] is True
     assert before["ansible.builtin.slurp"]["src"] == restore["ansible.builtin.copy"]["dest"] == path
     assert f"{before['register']}.content" in restore["ansible.builtin.copy"]["content"]
     assert "ansible.builtin.fail" in stop
@@ -190,6 +213,8 @@ def test_every_action_reaches_systemd(action: str, state: str) -> None:
 def _evaluate(text: str, **known):
     environment = jinja2.Environment(undefined=jinja2.StrictUndefined)  # noqa: S701 - evaluates expressions, no HTML
     environment.filters["flatten"] = lambda lists: [item for one in lists for item in one]  # Ansible's filter
+    environment.filters["b64decode"] = lambda value: base64.b64decode(value).decode()  # Ansible's filter
+    environment.filters["regex_findall"] = lambda value, pattern: re.findall(pattern, value)  # Ansible's filter
     environment.tests["search"] = lambda value, pattern: re.search(pattern, value) is not None  # Ansible's test
     return environment.compile_expression(text.strip().removeprefix("{{").removesuffix("}}"))(**known)
 

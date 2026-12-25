@@ -52,7 +52,9 @@
         state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
       loop:
-        - nginx  # serves the built frontend; no role installs a frontend unit (#23862)
+        # Serves the built frontend; no role installs a frontend unit (#23862). On a node shared with the SLM the same
+        # nginx serves the SLM's pages too, so stopping the frontend there stops them as well.
+        - nginx
       when: is_frontend | bool
       register: frontend_service_result
       ignore_errors: true
