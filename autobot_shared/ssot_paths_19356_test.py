@@ -31,10 +31,14 @@ def _undeterminable():
 
 paths.project_root = _undeterminable
 import autobot_shared.ssot_config as ssot_config
+from autobot_shared.ssot_constants import PathConstants
+from autobot_shared.ssot_hosted_models import _HostedModelOverrides
 from autobot_shared.ssot_tls import TLSConfig
 
 for model in (ssot_config.AutoBotConfig, ssot_config.MiscConfig, ssot_config.FeatureConfig, TLSConfig):
     print(model.model_config["env_file"])
+print(_HostedModelOverrides.model_config["env_file"])
+print(PathConstants.PROJECT_ROOT)
 """
 
 
@@ -49,9 +53,10 @@ def test_the_ssot_imports_without_a_project_root_and_logs_once() -> None:
         cwd="/",
         capture_output=True,
         text=True,
+        timeout=120,
     )
     assert result.returncode == 0, result.stderr[-2000:]
-    assert result.stdout.split() == [f"{FLEET_INSTALL_ROOT}/.env"] * 4
+    assert result.stdout.split() == [f"{FLEET_INSTALL_ROOT}/.env"] * 5 + [FLEET_INSTALL_ROOT]
     assert result.stderr.count("No project root is determinable") == 1, result.stderr[-2000:]
 
 
@@ -89,15 +94,28 @@ def test_an_override_naming_another_checkout_still_raises(monkeypatch) -> None:
         ssot_paths.ssot_project_root()
 
 
+#: The resolvers in ``autobot_shared.paths`` that raise when no root is determinable.
+_RAISING = frozenset({"project_root", "install_base_dir", "infrastructure_dir", "backend_templates_dir"})
+_NAMED_FALLBACKS = frozenset({"fallback_root", "when_undeterminable"})
+
+
+def _raises_without_a_root(node: ast.AST) -> bool:
+    """A call to a raising resolver that names no fallback of its own."""
+    if not isinstance(node, ast.Call):
+        return False
+    name = getattr(node.func, "id", getattr(node.func, "attr", ""))
+    return name in _RAISING and not _NAMED_FALLBACKS & {keyword.arg for keyword in node.keywords}
+
+
 def _import_time_root_calls(source: str) -> list[int]:
-    """Lines where ``project_root()`` runs while the module is imported (not inside a function or lambda)."""
+    """Lines where a raising resolver runs while the module is imported (not inside a function or lambda)."""
     found: list[int] = []
     stack: list[ast.AST] = [ast.parse(source)]
     while stack:
         node = stack.pop()
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             continue
-        if isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) == "project_root":
+        if _raises_without_a_root(node):
             found.append(node.lineno)
         stack.extend(ast.iter_child_nodes(node))
     return sorted(found)
@@ -112,4 +130,6 @@ def test_no_ssot_module_calls_the_raising_resolver_at_import() -> None:
 def test_the_import_time_detector_sees_the_retired_forms() -> None:
     assert _import_time_root_calls("PROJECT_ROOT = project_root()\n") == [1]
     assert _import_time_root_calls("class C:\n    env = str(project_root() / '.env')\n") == [2]
+    assert _import_time_root_calls("class C:\n    base = install_base_dir()\n") == [2]
+    assert _import_time_root_calls("class C:\n    c = infrastructure_dir(fallback_root=ROOT)\n") == []
     assert _import_time_root_calls("class C:\n    d = Field(default_factory=lambda: project_root())\n") == []

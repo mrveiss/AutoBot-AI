@@ -8,8 +8,10 @@
 called it at import therefore could not be imported at all in, say, a container holding only ``/app/config``.
 The settings modules ask here instead: the same resolver, with the fleet install root named as the fallback.
 
-Only the location of ``.env`` and paths relative to the root use the fallback. ``config.path.base_dir`` and
-``config.path.code_source_dir`` still raise when no root is determinable: they name where data is written.
+The fallback decides where ``.env`` is read and every path built on :func:`ssot_project_root`: the TLS certificate
+paths, ``PathConstants`` (its data and temp directories included) and the state-tracking export.
+``config.path.base_dir`` and ``config.path.code_source_dir`` do not use it and still raise when no root is
+determinable, as does a relative ``AUTOBOT_LOGS_DIR``, which is relative to that base.
 """
 
 from __future__ import annotations
