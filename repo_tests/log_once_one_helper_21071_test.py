@@ -43,6 +43,7 @@ from pathlib import Path
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.ast_own_scope import scope_nodes
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -223,19 +224,11 @@ def _only_logs_and_remembers(stmts: list[ast.stmt]) -> bool:
     return any(is_log(st) for st in stmts) and all(is_log(st) or is_noop(st) for st in stmts)
 
 
-def _own_nodes(fn: ast.AST):
-    """*fn* and the nodes that run as part of it: stops at a nested ``def`` / ``async def`` / ``lambda``, whose
-    nodes belong to that function's own visit (``ast.walk`` would count them again for every enclosing one)."""
-    stack = [fn]
-    while stack:
-        node = stack.pop()
-        yield node
-        stack.extend(c for c in ast.iter_child_nodes(node) if not isinstance(c, _SCOPES))
-
-
 def _blocks(fn: ast.AST):
     """Statement lists of *fn* itself (inside if/for/while/with/try/match and class bodies, not nested functions)."""
-    for n in _own_nodes(fn):
+    for n in (fn, *scope_nodes(fn, enter=(ast.ClassDef,))):
+        if n is not fn and isinstance(n, _SCOPES):
+            continue
         for field in ("body", "orelse", "finalbody"):
             block = getattr(n, field, None)
             if isinstance(block, list) and block and isinstance(block[0], ast.stmt):
@@ -250,7 +243,7 @@ def _decorator_name(dec: ast.AST) -> str:
 def _is_cache_dedupe(fn: ast.AST) -> bool:
     """``@lru_cache`` / ``@cache`` on a function that logs and returns no value: memoised "log once"."""
     cached = any(_decorator_name(d) in {"lru_cache", "cache"} for d in fn.decorator_list)
-    valued = any(isinstance(n, ast.Return) and n.value is not None for n in _own_nodes(fn))
+    valued = any(isinstance(n, ast.Return) and n.value is not None for n in scope_nodes(fn))
     return cached and _logs(fn) and not valued
 
 

@@ -326,6 +326,7 @@ services:
       - AUTOBOT_LEGACY_TRANSCRIPTS_DIR=${AUTOBOT_LEGACY_TRANSCRIPTS_DIR:-/app/data/conversation_transcripts}
       # No AI Stack VM ships with compose — disable the poll to stop the per-boot
       # connection-error warning flood (#9782). Set to true if you run an AI Stack.
+      # Off is this Docker profile's own choice; the default elsewhere is on (#19826).
       - AUTOBOT_AI_STACK_ENABLED=${AUTOBOT_AI_STACK_ENABLED:-false}
       - AUTOBOT_LOG_LEVEL=${AUTOBOT_LOG_LEVEL:-INFO}
       - AUTOBOT_REDIS_HOST=autobot-redis
@@ -491,6 +492,7 @@ services:
       - AUTOBOT_WORKSPACES_DIR=${AUTOBOT_WORKSPACES_DIR:-/var/lib/autobot-workspaces}
       # No AI Stack VM ships with compose — disable the poll to stop the per-boot
       # connection-error warning flood (#9782). Set to true if you run an AI Stack.
+      # Off is this Docker profile's own choice; the default elsewhere is on (#19826).
       - AUTOBOT_AI_STACK_ENABLED=${AUTOBOT_AI_STACK_ENABLED:-false}
       - AUTOBOT_LOG_LEVEL=${AUTOBOT_LOG_LEVEL:-INFO}
       - AUTOBOT_REDIS_HOST=autobot-redis
@@ -621,6 +623,7 @@ services:
       - AUTOBOT_LOGS_DIR=${AUTOBOT_LOGS_DIR:-/app/logs}
       # No AI Stack VM ships with compose — disable the poll to stop the per-boot
       # connection-error warning flood (#9782). Set to true if you run an AI Stack.
+      # Off is this Docker profile's own choice; the default elsewhere is on (#19826).
       - AUTOBOT_AI_STACK_ENABLED=${AUTOBOT_AI_STACK_ENABLED:-false}
       - AUTOBOT_LOG_LEVEL=${AUTOBOT_LOG_LEVEL:-INFO}
       - AUTOBOT_REDIS_HOST=autobot-redis

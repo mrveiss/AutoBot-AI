@@ -10,10 +10,11 @@ from autobot_shared.ssot_config import config
 from orchestration.orchestrator_config import OrchestratorConfig
 
 
-def _manager(llm_config: dict) -> MagicMock:
+def _manager(llm_config: dict, nested: dict | None = None) -> MagicMock:
     manager = MagicMock()
     manager.get_llm_config.return_value = llm_config
     manager.get.side_effect = lambda _key, default=None: default
+    manager.get_nested.side_effect = lambda path, default=None: (nested or {}).get(path, default)
     return manager
 
 
@@ -31,3 +32,16 @@ def test_a_gui_selected_or_settings_model_does_not_drive_planning() -> None:
 def test_the_task_model_still_follows_the_configured_task_llm() -> None:
     llm_config = {"task_llm": "ollama_x", "ollama": {"selected_model": "gui-selected:7b"}}
     assert OrchestratorConfig(_manager(llm_config)).task_llm_model == "ollama_x"
+
+
+def test_configured_limits_reach_the_orchestrator() -> None:
+    """#23767: the limits were read with the flat ``get()``, which never finds a dotted key."""
+    limits = {"orchestrator.max_parallel_tasks": 7, "orchestrator.enable_streaming": False}
+    configured, unset = OrchestratorConfig(_manager({}, limits)), OrchestratorConfig(_manager({}))
+    assert (configured.max_parallel_tasks, configured.enable_streaming) == (7, False)
+    assert (unset.max_parallel_tasks, unset.enable_streaming) == (3, True)
+
+
+def test_zero_retries_is_kept() -> None:
+    configured = OrchestratorConfig(_manager({}, {"orchestrator.retry_attempts": 0}))
+    assert (configured.retry_attempts, OrchestratorConfig(_manager({})).retry_attempts) == (0, 3)
