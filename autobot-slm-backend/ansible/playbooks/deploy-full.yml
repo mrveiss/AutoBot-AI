@@ -161,7 +161,32 @@
   import_playbook: deploy-aiml.yml
   vars:
     deployment_phase: "aiml"
-    phase_description: "AI Stack, NPU Worker, Intel OpenVINO"
+    phase_description: "ChromaDB and the AI Stack API"
+
+# Phase 4b: NPU and TTS Workers -- the same steps as provision-fleet-roles.yml (#23836)
+- name: "Phase 4b: NPU and TTS Workers"
+  hosts: all
+  become: true
+  gather_facts: true
+  vars:
+    deployment_phase: "workers"
+    phase_description: "NPU worker and TTS worker, on the nodes with those roles"
+  tasks:
+    - name: Deploy the NPU worker
+      ansible.builtin.include_role:
+        name: npu-worker
+        apply:
+          tags: ['npu-worker']
+      when: role_npu_worker_active | default(false) | bool
+      tags: ['npu-worker']
+
+    - name: Deploy the TTS worker
+      ansible.builtin.include_role:
+        name: tts-worker
+        apply:
+          tags: ['tts-worker']
+      when: role_tts_worker_active | default(false) | bool
+      tags: ['tts-worker']
 
 # Phase 5: Frontend Services
 - name: "Phase 5: Frontend Infrastructure"
@@ -170,8 +195,13 @@
   gather_facts: true
   vars:
     deployment_phase: "frontend"
-    phase_description: "Vue.js frontend, nginx, DNS cache"
+    phase_description: "Node.js, nginx and the Vue.js frontend it serves"
   roles:
+    # The frontend role builds with Node.js and configures nginx; it installs neither (#23836).
+    - role: nodejs
+      tags: ['frontend']
+    - role: nginx
+      tags: ['frontend']
     - role: frontend
       tags: ['frontend']
 
@@ -182,8 +212,10 @@
   gather_facts: true
   vars:
     deployment_phase: "browser"
-    phase_description: "Playwright and its browser"
+    phase_description: "Node.js, Playwright and its browser"
   roles:
+    - role: nodejs
+      tags: ['browser']
     - role: browser
       tags: ['browser']
 
@@ -280,16 +312,22 @@
       when: inventory_hostname in groups['aiml']
       become: true
 
-    - name: Start NPU and TTS services (Phase 2)
+    - name: Start the NPU worker (Phase 2)
       systemd:
-        name: "{{ item }}"
+        name: "autobot-npu-worker"
         state: started
         enabled: true
         daemon_reload: true
-      loop:
-        - "autobot-npu-worker"
-        - "autobot-tts-worker"
-      when: inventory_hostname in groups['npu']
+      when: role_npu_worker_active | default(false) | bool
+      become: true
+
+    - name: Start the TTS worker (Phase 2)
+      systemd:
+        name: "autobot-tts-worker"
+        state: started
+        enabled: true
+        daemon_reload: true
+      when: role_tts_worker_active | default(false) | bool
       become: true
 
     - name: Wait for backend readiness
@@ -300,15 +338,13 @@
       delegate_to: localhost
       run_once: true
 
+    # nginx serves the built frontend; the role stops and disables the old autobot-frontend unit.
     - name: Start frontend services (Phase 3)
       systemd:
-        name: "{{ item }}"
+        name: "nginx"
         state: started
         enabled: true
         daemon_reload: true
-      loop:
-        - "nginx"
-        - "autobot-frontend"
       when: inventory_hostname in groups['frontend']
       become: true
 
