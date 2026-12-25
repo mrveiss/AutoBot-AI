@@ -48,10 +48,13 @@
   become: true
   gather_facts: false
 
+  vars_files:
+    - vars/backend-env.yml  # backend_port: the port the updater renders the unit with (#23807)
+
   tasks:
     - name: Wait for backend to be ready
       ansible.builtin.uri:
-        url: "http://127.0.0.1:8001/api/health"
+        url: "http://127.0.0.1:{{ backend_port }}/api/health"
         validate_certs: false
         return_content: true
       register: health_check

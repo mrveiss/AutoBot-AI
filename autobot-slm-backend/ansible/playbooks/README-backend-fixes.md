@@ -154,10 +154,10 @@ All fix playbooks automatically verify the fix, but you can manually check:
 ansible autobot-backend -m shell -a "systemctl status autobot-backend --no-pager"
 
 # Check if listening on port
-ansible autobot-backend -m shell -a "ss -tlnp | grep 8443"
+ansible autobot-backend -m shell -a "ss -tlnp | grep :8001"
 
 # Test health endpoint
-ansible autobot-backend -m shell -a "curl -s http://localhost:8443/api/health"
+ansible autobot-backend -m shell -a "curl -s http://127.0.0.1:8001/api/health"
 
 # Monitor logs
 ansible autobot-backend -m shell -a "journalctl -u autobot-backend -n 50 --no-pager"
@@ -182,7 +182,7 @@ ansible autobot-backend -m shell -a "journalctl -u autobot-backend -n 50 --no-pa
    ssh autobot@172.16.168.20
    cd /opt/autobot/autobot-user-backend
    source /opt/autobot/autobot-backend/venv/bin/activate
-   uvicorn main:app --host 0.0.0.0 --port 8443
+   uvicorn main:app --host 127.0.0.1 --port 8001
    ```
 
 2. Look for specific error messages in:
