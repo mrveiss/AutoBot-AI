@@ -28,6 +28,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
+from knowledge.own_store import own_store_path, with_own_store
 from utils.async_chromadb_client import get_async_chromadb_client
 
 logger = get_logger(__name__)
@@ -52,6 +53,11 @@ _NOT_FOUND_MARKERS = ("does not exist", "not found", "not exist")
 def _is_collection_not_found(exc: Exception) -> bool:
     """True when the exception indicates the collection genuinely doesn't exist."""
     return any(marker in str(exc).lower() for marker in _NOT_FOUND_MARKERS)
+
+
+async def _explorer_client():
+    """The default store, plus the knowledge base's own store when that is a separate one (#23775)."""
+    return await with_own_store(await get_async_chromadb_client(), own_store_path())
 
 
 # ============================================================================
@@ -84,7 +90,7 @@ async def list_collections(
         HTTPException: 500 if ChromaDB connection fails
     """
     try:
-        client = await get_async_chromadb_client()
+        client = await _explorer_client()
         collection_names = await client.list_collections()
 
         collections_data = []
@@ -138,7 +144,7 @@ async def get_collection_detail(
         HTTPException: 404 if collection not found, 500 on connection error
     """
     try:
-        client = await get_async_chromadb_client()
+        client = await _explorer_client()
         collection = await client.get_collection(name)
         count = await collection.count()
 
@@ -194,7 +200,7 @@ async def list_documents(
         HTTPException: 404 if collection not found, 500 on error
     """
     try:
-        client = await get_async_chromadb_client()
+        client = await _explorer_client()
         collection = await client.get_collection(name)
 
         # Get documents with pagination
@@ -291,7 +297,7 @@ async def search_collection(
                 detail="Query text cannot be empty",
             )
 
-        client = await get_async_chromadb_client()
+        client = await _explorer_client()
         collection = await client.get_collection(name)
 
         # Perform search using query_texts (ChromaDB will handle embedding)

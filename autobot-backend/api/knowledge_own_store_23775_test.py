@@ -1,0 +1,153 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Explorer, graph sections and empty-collection cleanup with two local stores (#23775).
+
+The real client factory, its cache and the async wrapper run; only the sync store under them is a fake,
+because ``conftest.py`` stubs ``chromadb``. The same rule runs on real stores in
+``repo_tests/knowledge_own_store_23775_test.py``.
+"""
+
+from types import SimpleNamespace
+
+import pytest
+from chromadb.errors import NotFoundError
+from fastapi import HTTPException
+
+import utils.async_chromadb_client as async_mod
+import utils.chromadb_client as sync_mod
+from api.knowledge_chroma import get_collection_detail, list_collections
+from api.knowledge_graph_sections import _built_buckets
+from api.schemas_knowledge_graph import GraphRequest
+from knowledge import own_store
+from knowledge.backends.async_chromadb_adapter import AsyncChromaDBClient
+from services import chroma_empty_collections as cleanup
+from tests.fixtures.graph_buckets_fakes_20945 import ALICE, TENANT_A, viewer
+
+_MINE = {"user_id": ALICE, "tenant_id": TENANT_A}
+_COMPANY = "company_tenant-a"
+
+
+class _Collection:
+    def __init__(self, name, ids):
+        self.name, self.ids, self.metadata = name, list(ids), {}
+
+    def count(self):
+        return len(self.ids)
+
+    def get(self, ids=None, include=None, limit=None, offset=None, **_):
+        start = offset or 0
+        rows = [i for i in self.ids if ids is None or i in ids][start : start + limit if limit else None]
+        return {"ids": rows, "documents": [f"doc {i}" for i in rows], "metadatas": [dict(_MINE) for _ in rows]}
+
+
+class _Store:
+    def __init__(self, records):
+        self.collections = {name: _Collection(name, ids) for name, ids in records.items()}
+
+    def list_collections(self):
+        return list(self.collections.values())
+
+    def get_collection(self, name, embedding_function=None):
+        if name not in self.collections:
+            raise NotFoundError(f"Collection {name} does not exist")
+        return self.collections[name]
+
+
+@pytest.fixture
+def stores(tmp_path, monkeypatch):
+    """A default store and a configured one, told apart by path."""
+    monkeypatch.chdir(tmp_path)
+    own = tmp_path / "own"
+    own.mkdir()
+    (own / "chroma.sqlite3").touch()
+    opened = {
+        "data/chromadb": _Store({"autobot_memory": [], _COMPANY: ["c1"], "autobot_docs": ["live-doc"]}),
+        str(own): _Store({"autobot_memory": ["m1", "m2", "m3"], "autobot_docs": []}),
+    }
+    for module in (async_mod, sync_mod):
+        monkeypatch.setattr(module, "_CHROMADB_HOST", "")
+    monkeypatch.setattr(async_mod, "_async_client_cache", {})
+    monkeypatch.setattr(sync_mod, "get_chromadb_client", lambda path, *_a, **_k: opened[path])
+    monkeypatch.setattr(own_store, "own_collection_names", lambda: {"autobot_memory"})
+    configured = {"memory.chromadb.path": str(own)}
+    monkeypatch.setattr(own_store, "get_config_manager", lambda: configured)
+    return SimpleNamespace(own=str(own), configured=configured, opened=opened)
+
+
+async def _listed():
+    return {c.name: c.count for c in (await list_collections(_=True)).data}
+
+
+async def test_the_explorer_lists_the_main_collection_with_its_real_count(stores):
+    assert (await _listed())["autobot_memory"] == 3
+    assert (await get_collection_detail(name="autobot_memory", _=True)).data.count == 3
+
+
+async def test_the_explorer_still_reaches_default_store_collections(stores):
+    listed = await _listed()
+    assert listed == {"autobot_docs": 1, "autobot_memory": 3, _COMPANY: 1}, "default wins for a name it writes"
+    assert (await get_collection_detail(name=_COMPANY, _=True)).data.count == 1
+    with pytest.raises(HTTPException) as missing:
+        await get_collection_detail(name="absent", _=True)
+    assert missing.value.status_code == 404
+
+
+async def test_a_collection_only_the_own_store_holds_is_shown(stores):
+    stores.opened[stores.own].collections["autobot_memory_optimized"] = _Collection("autobot_memory_optimized", ["o"])
+    assert (await _listed())["autobot_memory_optimized"] == 1
+
+
+@pytest.mark.parametrize("path", ["data/chromadb", "./data/chromadb"])
+async def test_the_default_path_is_one_store_listed_once(stores, path):
+    stores.configured["memory.chromadb.path"] = path
+    names = [c.name for c in (await list_collections(_=True)).data]
+    assert names == ["autobot_memory", _COMPANY, "autobot_docs"], "the default client, unchanged"
+
+
+async def test_a_configured_directory_with_no_store_is_not_opened(stores, tmp_path):
+    stores.configured["memory.chromadb.path"] = str(tmp_path / "nothing-here")
+    assert (await _listed())["autobot_memory"] == 0
+    assert not (tmp_path / "nothing-here").exists()
+
+
+async def test_the_graph_memory_section_reads_the_main_collection(stores):
+    default = AsyncChromaDBClient(await async_mod.get_async_chromadb_client())
+    kb = SimpleNamespace(_async_chroma_client=default, chromadb_path=stores.own, ownership_manager=None)
+    built = await _built_buckets(kb, GraphRequest(), viewer(admin=True))
+    ids = {node["id"] for node in built["nodes"]}
+    assert {f"bucket:autobot_memory:m{i}" for i in (1, 2, 3)} <= ids
+    assert f"bucket:{_COMPANY}:c1" in ids, "company collections stay reachable"
+    assert "bucket:autobot_docs:live-doc" in ids
+
+
+async def test_cleanup_never_touches_the_default_copy_of_the_main_collection(stores):
+    assert "autobot_memory" not in (await cleanup.scan_empty_collections()).empty
+    done, reason = await cleanup.delete_empty_collection("autobot_memory")
+    assert not done and "nothing deleted" in reason
+
+
+def test_the_path_is_the_one_the_knowledge_base_opens(tmp_path, monkeypatch):
+    """Fails when the two stop reading the setting the same way."""
+    from knowledge import base
+
+    nested = {"memory": {"chromadb": {"path": str(tmp_path)}}}
+
+    class _Manager:
+        def get(self, key, default=None):
+            return nested.get(key, default)
+
+        def get_nested(self, path, default=None):
+            current = nested
+            for key in path.split("."):
+                if not isinstance(current, dict) or key not in current:
+                    return default
+                current = current[key]
+            return current
+
+    monkeypatch.setattr(own_store, "get_config_manager", _Manager)
+    monkeypatch.setattr(base, "initial_collection", lambda _kb, configured: configured)
+    kb = SimpleNamespace(config_manager=_Manager())
+    base.KnowledgeBaseCore._init_chromadb_config(kb)
+    assert own_store.own_store_path() == kb.chromadb_path

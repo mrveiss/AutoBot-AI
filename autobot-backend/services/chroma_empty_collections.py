@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from autobot_shared.coordination.collection_lease import CollectionLeaseUnavailable
 from autobot_shared.logging_manager import get_logger
 from knowledge.graph_buckets import FACT_VECTOR_COLLECTIONS, section_for
+from knowledge.own_store import names_shadowed_in_default, own_store_path
 from services.approval_execution import register_post_approval_action
 from services.kb_cleanup_proposals import record_cleanup_outcome, require_context
 from utils.async_chromadb_client import get_async_chromadb_client
@@ -56,10 +57,15 @@ class EmptyCollectionReport:
 
 
 async def scan_empty_collections() -> EmptyCollectionReport:
-    """Count every knowledge-base collection and name those holding zero vectors (read-only)."""
+    """Count every knowledge-base collection and name those holding zero vectors (read-only).
+
+    Only the default store is read. A name the explorer shows from the knowledge base's own store is left
+    out (#23775), so nothing is proposed for deletion on the strength of another store's copy.
+    """
     client = await get_async_chromadb_client()
+    shadowed = await names_shadowed_in_default(own_store_path())
     report = EmptyCollectionReport()
-    for name in sorted(n for n in await client.list_collections() if is_kb_collection(n)):
+    for name in sorted(n for n in await client.list_collections() if is_kb_collection(n) and n not in shadowed):
         report.total += 1
         try:
             count = await (await client.get_collection(name)).count()
@@ -76,6 +82,8 @@ async def delete_empty_collection(name: str) -> tuple[bool, str | None]:
     """Delete *name* if it exists and is still empty; (done, reason). Only the approval handler calls this."""
     if not is_kb_collection(name):  # defence in depth: an approval's context is data, not a registry
         return False, "the collection is not a knowledge-base collection; nothing deleted"
+    if name in await names_shadowed_in_default(own_store_path()):
+        return False, "the name is the knowledge base's own collection, in another store; nothing deleted"
     client = await get_async_chromadb_client()
     collection = await client.get_collection_or_none(name)
     if collection is None:

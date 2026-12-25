@@ -10,8 +10,10 @@ from api.knowledge_graph_codebase import codebase_count_for_graph, codebase_node
 from api.knowledge_graph_facts import FactsPage
 from api.schemas_knowledge_graph import GraphRequest
 from autobot_shared.logging_manager import get_logger
+from knowledge.backends.async_chromadb_adapter import AsyncChromaDBClient
 from knowledge.graph_bucket_visibility import viewer_for
 from knowledge.graph_buckets import CODE_SECTION_KEY, attach_section_nodes, build_bucket_sections, section_report
+from knowledge.own_store import with_own_store
 
 logger = get_logger(__name__)
 
@@ -34,9 +36,18 @@ def facts_section(page: FactsPage, offset: int) -> Dict[str, Any]:
     return report
 
 
+async def _bucket_client(kb: Any) -> Any:
+    """The default store's client, plus the knowledge base's own store when its path is a separate one (#23775)."""
+    client = getattr(kb, "_async_chroma_client", None)
+    path = getattr(kb, "chromadb_path", None)
+    if client is None or not isinstance(path, str):
+        return client
+    return await with_own_store(client, path, wrap=AsyncChromaDBClient)
+
+
 async def _built_buckets(kb: Any, body: GraphRequest, viewer: Any) -> Dict[str, Any]:
     """The bucket sections of the request; empty when the KB has no ChromaDB client."""
-    client = getattr(kb, "_async_chroma_client", None)
+    client = await _bucket_client(kb)
     built: Dict[str, Any] = {"nodes": [], "edges": [], "sections": [], "unmapped": []}
     if client is not None:
         built = await build_bucket_sections(
