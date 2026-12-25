@@ -138,14 +138,16 @@ class VLLMBaseProvider(BaseProvider):
         # ``temperature`` is the resolved default (#23428); an unset ``top_p`` (None) falls back to VLLM_UNSET_TOP_P.
         api_kwargs = request.metadata.get("api_kwargs", {})
         request_top_p = request.top_p if request.top_p is not None else VLLM_UNSET_TOP_P
+        # Only a caller's own cap replaces the engine default; a task default is not a cap to send (#23416, #23832).
+        own_cap = request.max_tokens if request.max_tokens_explicit and request.max_tokens else 512
         kwargs: Dict[str, Any] = {
             "temperature": api_kwargs.get("temperature", request.temperature),
-            "max_tokens": api_kwargs.get("max_tokens", 512),
+            "max_tokens": api_kwargs.get("max_tokens", own_cap),
             "top_p": vllm_top_p(api_kwargs.get("top_p", request_top_p)),
             "top_k": api_kwargs.get("top_k", -1),
-            "frequency_penalty": api_kwargs.get("frequency_penalty", 0.0),
-            "presence_penalty": api_kwargs.get("presence_penalty", 0.0),
-            "stop": api_kwargs.get("stop", None),
+            "frequency_penalty": api_kwargs.get("frequency_penalty", request.frequency_penalty),
+            "presence_penalty": api_kwargs.get("presence_penalty", request.presence_penalty),
+            "stop": api_kwargs.get("stop", request.stop),
         }
         chat_template = request.metadata.get("chat_template")
         if chat_template:

@@ -26,7 +26,7 @@ logger = get_logger(__name__)
 
 #: The "Time: HH:MM:SS" line of the per-second dynamic prompt block
 #: (``resources/prompts/default/agent.system.dynamic_context.md``).
-_LIVE_CLOCK = re.compile(r"\bTime:\s*\d{1,2}:\d{2}:\d{2}\b")
+_LIVE_CLOCK = re.compile(r"\btime:\s*\d{1,2}:\d{2}:\d{2}\b", re.IGNORECASE)
 
 #: ``LLMRequest`` fields that are ``generate_cache_key`` arguments of their own.
 _KEY_ARGUMENT_FIELDS = ("messages", "model_name", "temperature", "top_p", "max_tokens", "structured_output")
@@ -65,7 +65,7 @@ def _holds_live_clock(messages: List[Dict[str, str]]) -> bool:
 
 
 def _keyed_options(request: LLMRequest) -> Dict[str, Any]:
-    """Everything besides ``generate_cache_key``'s own arguments that changes what is request."""
+    """Everything besides ``generate_cache_key``'s own arguments that changes what is sent."""
     options: Dict[str, Any] = {name: getattr(request, name) for name in _KEY_OPTION_FIELDS}
     options["metadata"] = {name: request.metadata[name] for name in _KEYED_METADATA if name in request.metadata}
     options["message_extras"] = [

@@ -55,13 +55,12 @@ async def test_an_unset_top_p_is_keyed_as_the_default_that_is_sent(service):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "first,second",
-    [({"top_p": 0.5}, {"top_p": 0.6}), ({"temperature": 0.1}, {"temperature": 0.2})],
-    ids=["top_p", "temperature"],
+    [
+        ({"top_p": 0.5}, {"top_p": 0.6}),
+        ({"temperature": 0.1}, {"temperature": 0.2}),
+        ({"max_tokens": 64}, {"max_tokens": 1024}),  # the caller's own cap is sent (#23832)
+    ],
+    ids=["top_p", "temperature", "max_tokens"],
 )
 async def test_requests_differing_in_what_is_sent_get_different_keys(service, first, second):
     assert await _keyed(service, **first) != await _keyed(service, **second)
-
-
-@pytest.mark.asyncio
-async def test_a_field_vllm_does_not_send_does_not_split_the_key(service):
-    assert await _keyed(service, max_tokens=64) == await _keyed(service, max_tokens=1024)

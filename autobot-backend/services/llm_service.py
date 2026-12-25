@@ -512,7 +512,8 @@ class LLMService(LLMResponseCacheMixin):
                 provider="vllm",  # type: ignore[arg-type]
                 model_name=model_name,
                 request_id=request_id,
-                **llm_params,
+                # every limit given here is the caller's own: this path applies no task default (#23832)
+                **{"max_tokens_explicit": llm_params.get("max_tokens") is not None, **llm_params},
             )
             provider = self._registry.get_provider_by_name("vllm")
             cached, cache_slot = await self._optimized_lookup(request, provider, start_time)
