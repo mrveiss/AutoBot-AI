@@ -54,7 +54,7 @@ migrations:
   - 'autobot_shared/db_url.py'
   - 'autobot_shared/async_compat.py'
   - 'autobot_shared/env_utils.py'
-  - 'autobot_shared/log_flood.py'
+  - 'autobot_shared/log_flood.py'  # #23781
   - 'autobot_shared/logging_manager.py'
   - 'autobot-backend/user_management/config.py'
   # #17219: the model and row builder the chain test inserts through
@@ -147,7 +147,7 @@ migrations_pure:
   - 'autobot_shared/db_url.py'
   - 'autobot_shared/async_compat.py'
   - 'autobot_shared/env_utils.py'
-  - 'autobot_shared/log_flood.py'
+  - 'autobot_shared/log_flood.py'  # #23781
   - 'autobot_shared/logging_manager.py'
   - 'autobot-backend/user_management/config.py'
 
