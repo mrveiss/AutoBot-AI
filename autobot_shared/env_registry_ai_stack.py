@@ -53,23 +53,11 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_KB_AUDIO_MAX_SECONDS",
-        type=float,
-        default=21600.0,
-        description=(
-            "Longest recording, in seconds, knowledge ingest decodes and transcribes; ffmpeg stops one second "
-            "past it and a longer recording is refused (media/audio/recording_energy.py, #23678)."
-        ),
-        component="voice",
-    )
-)
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_KB_AUDIO_CHUNK_SECONDS",
         type=float,
         default=30.0,
         description=(
-            "Longest piece of a recording knowledge ingest transcribes in one inference; the speech model is "
+            "Longest piece of a recording transcribed in one inference; the speech model is "
             "free for other callers between pieces (media/audio/chunked_transcription.py, #23678)."
         ),
         component="voice",

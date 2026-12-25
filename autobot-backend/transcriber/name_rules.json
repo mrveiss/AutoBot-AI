@@ -1,0 +1,16 @@
+{
+  "default": {"min_similarity": 0.85, "min_stem": 3, "endings": [], "fold": {}},
+  "en": {"min_similarity": 0.85, "min_stem": 3, "endings": ["'s"], "fold": {}},
+  "lv": {
+    "min_similarity": 0.75,
+    "min_stem": 3,
+    "endings": ["iem", "ām", "ēm", "īm", "am", "im", "um", "em", "as", "es", "is", "us", "os", "ai", "ei", "a", "e", "i", "u", "s", "š"],
+    "fold": {"ā": "a", "č": "c", "ē": "e", "ģ": "g", "ī": "i", "ķ": "k", "ļ": "l", "ņ": "n", "š": "s", "ū": "u", "ž": "z"}
+  },
+  "ru": {
+    "min_similarity": 0.75,
+    "min_stem": 3,
+    "endings": ["ому", "ему", "ого", "его", "ой", "ей", "ым", "им", "ую", "а", "я", "у", "ю", "е", "ы", "и", "й", "ь"],
+    "fold": {"ё": "е"}
+  }
+}
