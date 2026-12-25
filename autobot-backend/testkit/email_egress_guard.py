@@ -20,6 +20,8 @@ import ast
 import re
 from dataclasses import dataclass, field, replace
 
+from tools.lint._own_scope import scope_nodes
+
 _GOVERNOR_CALLS = {"gate", "evaluate"}
 _SMTP_MODULES = {"smtplib", "aiosmtplib"}
 _GRAPH_MESSAGES = re.compile(r"/teams/[^/]*/channels/[^/]*/messages\b|(?<!/api)/chats/[^/]*/messages\b")
@@ -98,23 +100,13 @@ def _gate_lines(func: ast.FunctionDef | ast.AsyncFunctionDef, names: set[str], m
     return [c.lineno for c in awaited if _is_governor_call(c) or _is_helper_call(c, names, methods)]
 
 
-def _own_nodes(func: ast.FunctionDef | ast.AsyncFunctionDef):
-    """Nodes of *func*'s own body, not those of a nested def, class or lambda."""
-    stack = list(func.body)
-    while stack:
-        n = stack.pop()
-        yield n
-        if not isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Lambda):
-            stack.extend(ast.iter_child_nodes(n))
-
-
 def _is_governed_def(func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     """Whether every normal return of *func* follows an awaited governor call (so calling it yields a verdict)."""
     awaited = (n.value for n in _unconditional_nodes(func.body) if isinstance(n, ast.Await))
     gates = [c.lineno for c in awaited if _is_governor_call(c)]
     if not gates:
         return False
-    return not any(isinstance(n, ast.Return) and n.lineno < min(gates) for n in _own_nodes(func))
+    return not any(isinstance(n, ast.Return) and n.lineno < min(gates) for n in scope_nodes(func))
 
 
 def _local_bindings(func: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:

@@ -13,6 +13,7 @@ import ast
 import re
 from pathlib import Path
 
+from tools.lint._own_scope import block_nodes
 from tools.lint.canonical.context import Context
 from tools.lint.canonical.diagnostic import Diagnostic
 
@@ -25,18 +26,6 @@ FIX_HINT = "Replace requests.* with aiohttp/httpx.AsyncClient and await the call
 
 _METHODS = frozenset({"get", "post", "put", "delete", "patch", "head", "options", "request"})
 _WAIVER = re.compile(r"#\s*canonical:\s*ignore\s+py-sync-requests-in-async\b")
-
-
-def _calls_excluding_nested_funcs(fn: ast.AST):
-    """Yield Call nodes inside fn, not descending into nested function scopes."""
-    stack = list(getattr(fn, "body", []))
-    while stack:
-        node = stack.pop()
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            continue
-        if isinstance(node, ast.Call):
-            yield node
-        stack.extend(ast.iter_child_nodes(node))
 
 
 def _is_requests_call(node: ast.Call) -> bool:
@@ -58,7 +47,8 @@ def check(file_path: Path, tree: ast.AST, ctx: Context) -> list[Diagnostic]:
     for fn in ast.walk(tree):
         if not isinstance(fn, ast.AsyncFunctionDef):
             continue
-        for call in _calls_excluding_nested_funcs(fn):
+        ran = block_nodes(fn.body, enter=(ast.ClassDef,))
+        for call in (node for node in ran if isinstance(node, ast.Call)):
             if not _is_requests_call(call):
                 continue
             idx = call.lineno - 1

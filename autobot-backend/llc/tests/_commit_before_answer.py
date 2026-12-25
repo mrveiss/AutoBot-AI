@@ -31,6 +31,7 @@ from autobot_shared.api_routing.router_routes import effective_routes
 from autobot_shared.paths import project_root
 from autobot_shared.testfile_names import is_test_filename
 from llc.deps import get_session
+from tools.lint._own_scope import block_nodes
 from user_management.database import get_async_session
 
 LLC_ROOT = project_root() / "autobot-backend" / "llc"
@@ -157,21 +158,9 @@ def _no_return_names(tree: ast.AST) -> dict[str, bool]:
     }
 
 
-def _returns_inside(nodes: list[ast.AST]) -> bool:
-    """A `return` reachable in *nodes*: one in a nested function or class is not the handler's own."""
-    for node in nodes:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-            continue
-        if isinstance(node, ast.Return):
-            return True
-        if _returns_inside(list(ast.iter_child_nodes(node))):
-            return True
-    return False
-
-
 def _ends_by_raising(handler: ast.ExceptHandler, no_return: dict[str, bool]) -> bool:
     """The handler raises on every path: it ends with a raise and has no `return` that leaves before it."""
-    if _returns_inside(handler.body):
+    if any(isinstance(node, ast.Return) for node in block_nodes(handler.body)):
         return False
     last = handler.body[-1]
     if isinstance(last, ast.Raise):

@@ -11,6 +11,8 @@ from __future__ import annotations
 import ast
 from typing import Iterable
 
+from tools.lint._own_scope import block_nodes, comprehension_target_ids
+
 FuncNode = ast.FunctionDef | ast.AsyncFunctionDef
 Host = tuple[ast.ClassDef, ...]
 # One way the runner reaches a line: the functions run, the test/hook/fixture it enters by, the classes serving it.
@@ -80,20 +82,16 @@ def _own_scope(fn: FuncNode) -> tuple[set[str], set[str], set[str]]:
     found: set[str] = set()
     declared_global: set[str] = set()
     declared_nonlocal: set[str] = set()
-    pending: list[ast.AST] = list(fn.body)
-    while pending:
-        node = pending.pop()
+    nodes = list(block_nodes(fn.body))
+    loop_targets = comprehension_target_ids(nodes)
+    for node in nodes:
         found |= _declared_names(node)
-        if isinstance(node, (*_FUNCS, ast.ClassDef, ast.Lambda)):
-            continue
         if isinstance(node, ast.Global):
             declared_global.update(node.names)
         elif isinstance(node, ast.Nonlocal):
             declared_nonlocal.update(node.names)
-        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and id(node) not in loop_targets:
             found.add(node.id)
-        is_loop = isinstance(node, ast.comprehension)
-        pending += [node.iter, *node.ifs] if is_loop else ast.iter_child_nodes(node)
     return found, declared_global, declared_nonlocal
 
 

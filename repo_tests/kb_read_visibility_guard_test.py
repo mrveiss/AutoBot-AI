@@ -53,6 +53,7 @@ from repo_tests._reach import declare
 from repo_tests.kb_read_visibility_allowlist import ALLOWLIST
 
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._own_scope import scope_nodes
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 REPO_ROOT = repo_root()
@@ -281,16 +282,8 @@ def _dotted(node: ast.AST) -> str | None:
 
 
 def _own_calls(func: ast.AST) -> list[ast.Call]:
-    """Calls in *func*'s own body -- nested functions and classes are attributed to themselves."""
-    calls, stack = [], list(ast.iter_child_nodes(func))
-    while stack:
-        node = stack.pop()
-        if isinstance(node, _NESTED):
-            continue
-        if isinstance(node, ast.Call):
-            calls.append(node)
-        stack.extend(ast.iter_child_nodes(node))
-    return calls
+    """Calls in *func*'s own body, its lambdas' included -- nested functions and classes are attributed to themselves."""
+    return [node for node in scope_nodes(func, enter=(ast.Lambda,)) if isinstance(node, ast.Call)]
 
 
 def _called_name(call: ast.Call) -> str | None:
@@ -353,14 +346,10 @@ def _is_kb_handle(receiver: str) -> bool:
 
 def _handle_aliases(func: ast.AST) -> frozenset[str]:
     """Locals assigned from a KB handle in *func*'s own body (``c = self.vector_store._collection``)."""
-    names, stack = set(), list(ast.iter_child_nodes(func))
-    while stack:
-        node = stack.pop()
-        if isinstance(node, _NESTED):
-            continue
+    names = set()
+    for node in scope_nodes(func):
         if isinstance(node, ast.Assign) and _is_kb_handle(_dotted(node.value) or ""):
             names.update(t.id for t in node.targets if isinstance(t, ast.Name))
-        stack.extend(ast.iter_child_nodes(node))
     return frozenset(names)
 
 

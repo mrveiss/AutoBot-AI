@@ -33,6 +33,7 @@ from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._own_scope import scope_nodes
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _CANONICAL = "autobot-backend/utils/command_utils.py"
@@ -54,16 +55,6 @@ _RESULT_NODES = (ast.Dict, ast.Tuple)
 def _is_source_python(rel: str) -> bool:
     name = rel.rsplit("/", 1)[-1]
     return rel.endswith(".py") and not (name.endswith("_test.py") or name.startswith("test_") or "/tests/" in rel)
-
-
-def _own_nodes(fn: ast.AST):
-    """Nodes of `fn` excluding nested function bodies: each function is judged on its own."""
-    stack = list(ast.iter_child_nodes(fn))
-    while stack:
-        node = stack.pop()
-        yield node
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            stack.extend(ast.iter_child_nodes(node))
 
 
 def _is_subprocess_run(node: ast.AST) -> bool:
@@ -101,7 +92,7 @@ def _mapping_functions(source: str) -> set[str]:
     for fn in ast.walk(parse_cache.parse(source)):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        own = list(_own_nodes(fn))
+        own = list(scope_nodes(fn, enter=(ast.ClassDef,)))
         if not any(_is_subprocess_run(n) for n in own):
             continue
         handlers = [n for n in own if isinstance(n, ast.ExceptHandler)]

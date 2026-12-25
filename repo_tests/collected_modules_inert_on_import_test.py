@@ -131,6 +131,7 @@ def _parse_module(path: Path) -> ast.Module:
         ) from exc
 
 
+# scope-walk: statements reachable at import time, filtered by the __main__ guard as it descends
 def _exit_calls(tree: ast.Module, *, guarded: bool) -> list[tuple[str, int]]:
     """Interpreter-killing statements reachable at import time.
 

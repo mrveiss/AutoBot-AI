@@ -31,6 +31,7 @@ from repo_tests._paths import repo_root
 
 from autobot_shared.paths import scrubbed_git_env
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._own_scope import scope_nodes
 
 REPO_ROOT = repo_root()
 
@@ -383,16 +384,11 @@ def _function_bindings(node: ast.AST) -> Set[str]:
     the bug it exists to find.
     """
     bound = set(_parameter_names(node.args))
-    pending = list(node.body)
-    while pending:
-        inner = pending.pop()
-        if isinstance(inner, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
-            continue
+    for inner in scope_nodes(node):
         if isinstance(inner, ast.Name) and isinstance(inner.ctx, ast.Store):
             bound.add(inner.id)
         elif isinstance(inner, ast.ExceptHandler) and inner.name:
             bound.add(inner.name)
-        pending.extend(ast.iter_child_nodes(inner))
     return bound
 
 

@@ -41,6 +41,7 @@ from repo_tests.collected_test_model import TRY_NODES
 
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._own_scope import scope_nodes
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 #: The trees the two root-from-depth guards cover (`root_constant_single_source_18101_test._ROOTS`).
@@ -213,13 +214,9 @@ def _functions(tree: ast.AST) -> Iterator[tuple[str, ast.AST]]:
 
 def _own_tries(fn: ast.AST) -> Iterator[ast.Try | ast.TryStar | ast.With]:
     """The `try`, `try/except*` and `with` statements of *fn* itself, not of a function nested in it."""
-    stack = list(ast.iter_child_nodes(fn))
-    while stack:
-        node = stack.pop()
+    for node in scope_nodes(fn, enter=(ast.ClassDef,)):
         if isinstance(node, (*TRY_NODES, ast.With)):
             yield node
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            stack.extend(ast.iter_child_nodes(node))
 
 
 def _swallow_sites(node: ast.Try | ast.TryStar | ast.With) -> list[ast.AST]:

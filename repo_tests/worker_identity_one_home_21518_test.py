@@ -31,6 +31,7 @@ from repo_tests._reach import declare
 
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._own_scope import scope_nodes
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOT = repo_root()
@@ -113,26 +114,14 @@ def _is_pid_read(node: ast.AST) -> bool:
     )
 
 
-def _own_nodes(scope: ast.AST) -> list[ast.AST]:
-    """The nodes of *scope*, not those inside a nested function (that is its own scope)."""
-    found: list[ast.AST] = []
-    pending = list(ast.iter_child_nodes(scope))
-    while pending:
-        node = pending.pop()
-        if isinstance(node, _FUNCTIONS):
-            continue
-        found.append(node)
-        pending.extend(ast.iter_child_nodes(node))
-    return found
-
-
 def identity_sites(source: str) -> list[int]:
     """Line numbers of each scope that reads a host name and a pid, as the first pid read."""
     tree = parse_cache.parse(source)
     scopes = [tree, *(n for n in ast.walk(tree) if isinstance(n, _FUNCTIONS))]
     lines: list[int] = []
     for scope in scopes:
-        nodes = _own_nodes(scope)
+        # Lambdas and class bodies are not scopes of their own here: their reads count where they are written.
+        nodes = list(scope_nodes(scope, enter=(ast.Lambda, ast.ClassDef)))
         pids = sorted(n.lineno for n in nodes if _is_pid_read(n))
         if pids and any(_is_host_read(n) for n in nodes):
             lines.append(pids[0])

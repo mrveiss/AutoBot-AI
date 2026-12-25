@@ -29,6 +29,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
+from tools.lint._own_scope import block_nodes
 from tools.lint.canonical.context import Context
 from tools.lint.canonical.diagnostic import Diagnostic
 
@@ -94,7 +95,6 @@ def _dotted(node: ast.AST) -> str | None:
 
 
 _FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
-_NEW_SCOPES = (*_FUNCS, ast.ClassDef, ast.Lambda)
 
 
 def _bind(node: ast.AST, table: dict[str, str]) -> None:
@@ -111,14 +111,10 @@ def _scan_scope(body: list[ast.stmt]) -> tuple[dict[str, str], set[str]]:
     names that body declares ``global``/``nonlocal``."""
     table: dict[str, str] = {}
     outer: set[str] = set()
-    stack: list[ast.AST] = list(reversed(body))
-    while stack:
-        node = stack.pop()
+    for node in block_nodes(body):
         _bind(node, table)
         if isinstance(node, (ast.Global, ast.Nonlocal)):
             outer.update(node.names)
-        if not isinstance(node, _NEW_SCOPES):
-            stack.extend(reversed(list(ast.iter_child_nodes(node))))
     return table, outer
 
 
@@ -150,14 +146,8 @@ def _global_imports(tree: ast.AST) -> dict[str, str]:
 
 def _declared_global(fn: ast.AST, name: str) -> bool:
     """True when ``fn``'s own body declares ``name`` with ``global`` (not ``nonlocal``)."""
-    stack: list[ast.AST] = list(getattr(fn, "body", []))
-    while stack:
-        node = stack.pop()
-        if isinstance(node, ast.Global) and name in node.names:
-            return True
-        if not isinstance(node, _NEW_SCOPES):
-            stack.extend(ast.iter_child_nodes(node))
-    return False
+    declared = block_nodes(getattr(fn, "body", []))
+    return any(isinstance(node, ast.Global) and name in node.names for node in declared)
 
 
 def alias_table(tree: ast.AST) -> dict[str, str]:

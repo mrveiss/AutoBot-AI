@@ -45,6 +45,7 @@ import pytest
 from repo_tests._paths import repo_root
 
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._own_scope import scope_nodes
 from tools.lint._scan_helpers import tracked_paths
 
 #: Call targets that execute a program. `shell=True` forms are out of scope:
@@ -88,27 +89,6 @@ _SPAWN = frozenset(
 _PENDING: dict[str, str] = {}
 
 
-def _scope_nodes(scope: ast.AST):
-    """Nodes belonging to *scope*, not descending into a nested scope.
-
-    `ast.walk` from the module would collect a nested function's assignments as
-    though they bound names in the enclosing scope (CodeRabbit, #13916).
-    """
-    stack = list(getattr(scope, "body", []))
-    while stack:
-        node = stack.pop(0)
-        yield node
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            # Its BODY is a different scope, so it is not walked here. Its
-            # decorators and argument defaults ARE evaluated in this scope.
-            stack.extend(node.decorator_list)
-            stack.extend(getattr(getattr(node, "args", None), "defaults", []) or [])
-            continue
-        if isinstance(node, ast.Lambda):
-            continue
-        stack.extend(ast.iter_child_nodes(node))
-
-
 def _bare_interpreter_spawns(tree: ast.AST) -> list[int]:
     """Line numbers where a spawn call's argv[0] is the literal `python3`.
 
@@ -124,7 +104,7 @@ def _bare_interpreter_spawns(tree: ast.AST) -> list[int]:
     for scope in scopes:
         # name -> [(lineno, is_bare_python3), ...], in source order
         bindings: dict[str, list[tuple[int, bool]]] = {}
-        for node in _scope_nodes(scope):
+        for node in scope_nodes(scope):
             if not isinstance(node, ast.Assign):
                 continue
             bare, at = False, node.lineno
@@ -144,7 +124,7 @@ def _bare_interpreter_spawns(tree: ast.AST) -> list[int]:
             at, bare = prior[-1]
             return at if bare else None
 
-        for node in _scope_nodes(scope):
+        for node in scope_nodes(scope):
             if not isinstance(node, ast.Call):
                 continue
             func = node.func

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from autobot_shared.ssot_config import config
 from npu_semantic_search import NPUSemanticSearch
+from tools.lint._own_scope import SCOPE_NODES, scope_nodes
 
 HELD = {"collection": config.research_quarantine_collection}
 CASES = {"good": {}, "held": HELD}
@@ -139,20 +140,6 @@ def _target_pairs(target: ast.AST, value: ast.AST) -> list:
     return [(name, value)] if name else []
 
 
-_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef)
-
-
-def _scope_nodes(scope: ast.AST) -> list:
-    """Every node of one lexical scope; a nested function is listed but not entered (it is its own scope)."""
-    out, stack = [], list(ast.iter_child_nodes(scope))
-    while stack:
-        node = stack.pop()
-        out.append(node)
-        if not isinstance(node, _SCOPES):
-            stack.extend(ast.iter_child_nodes(node))
-    return out
-
-
 def _bindings(nodes: list) -> list:
     """(dotted name, value) for every ``x = v``, ``x: T = v``, ``(x := v)``, unpacking and attribute target."""
     pairs = []
@@ -193,11 +180,11 @@ def _uses_kb_search(call: ast.Call, aliases: set) -> bool:
 
 def _scope_calls(scope: ast.AST, inherited: frozenset = frozenset()) -> list:
     """KB.search uses in ``scope``, then in each nested function with the aliases this scope bound (#22798)."""
-    nodes = _scope_nodes(scope)
+    nodes = list(scope_nodes(scope))
     aliases = frozenset(_kb_search_aliases(nodes, inherited))
     calls = [n for n in nodes if isinstance(n, ast.Call) and _uses_kb_search(n, aliases)]
     for n in nodes:
-        if isinstance(n, _SCOPES):
+        if isinstance(n, SCOPE_NODES):
             calls += _scope_calls(n, aliases)
     return calls
 

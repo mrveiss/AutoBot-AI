@@ -51,6 +51,7 @@ from typing import Dict, List, Optional, Tuple, Union
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from _own_scope import scope_nodes  # noqa: E402
 from _scan_helpers import PY_FLOOR, enforce_reach, project_root, scan_python_files  # noqa: E402
 
 HOOK_ID = "response-model-data-response"
@@ -85,15 +86,6 @@ ALLOWLIST = {
 }
 
 _FuncNode = Union[ast.FunctionDef, ast.AsyncFunctionDef]
-
-
-def _scope_walk(node: ast.AST):
-    """Walk AST descendants without entering nested function/class definitions."""
-    yield node
-    for child in ast.iter_child_nodes(node):
-        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            continue
-        yield from _scope_walk(child)
 
 
 def _checked_schema(decorator: ast.expr) -> str | None:
@@ -198,7 +190,7 @@ def _var_dict_keys(node: _FuncNode) -> dict[str, set[str]]:
         return result
     """
     var_keys: dict[str, set[str]] = {}
-    for child in _scope_walk(node):
+    for child in scope_nodes(node):
         if not isinstance(child, ast.Assign):
             continue
         if not isinstance(child.value, ast.Dict):
@@ -216,7 +208,7 @@ def _var_dict_keys(node: _FuncNode) -> dict[str, set[str]]:
 def _returned_var_names(node: _FuncNode) -> set[str]:
     """Return the set of local variable names that appear in bare return statements."""
     names: set[str] = set()
-    for child in _scope_walk(node):
+    for child in scope_nodes(node):
         if isinstance(child, ast.Return) and isinstance(child.value, ast.Name):
             names.add(child.value.id)
     return names

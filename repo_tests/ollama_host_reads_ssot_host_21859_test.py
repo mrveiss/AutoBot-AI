@@ -33,6 +33,7 @@ from repo_tests._reach import declare
 
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._own_scope import scope_nodes
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 ROOTS = ("autobot-backend", "autobot-slm-backend", "autobot_shared")
@@ -91,9 +92,7 @@ def _own_bindings(scope: ast.AST) -> frozenset[str]:
     """Names a function or lambda binds itself: parameters, stores, imports, nested defs; nested scopes are skipped."""
     args = scope.args
     bound = {a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg] if a}
-    stack = list(ast.iter_child_nodes(scope))
-    while stack:
-        node = stack.pop()
+    for node in scope_nodes(scope):
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
             bound.add(node.id)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -102,8 +101,6 @@ def _own_bindings(scope: ast.AST) -> frozenset[str]:
             bound.add(node.name)
         elif isinstance(node, ast.ExceptHandler) and node.name:
             bound.add(node.name)
-        if not isinstance(node, (*_SCOPES, ast.ClassDef)):
-            stack.extend(ast.iter_child_nodes(node))
     return frozenset(bound)
 
 

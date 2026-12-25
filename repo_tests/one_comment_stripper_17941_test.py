@@ -63,6 +63,7 @@ from repo_tests._comment_regex_pending import PENDING_REGEX_STRIPPERS
 from repo_tests._paths import repo_root
 
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._own_scope import scope_nodes
 from tools.lint._scan_helpers import tracked_paths
 
 _ROOT = repo_root()
@@ -177,18 +178,8 @@ def _resolve_prefixes(arg: ast.expr, consts: dict[str, ast.expr]) -> ast.expr:
 
 
 def _scopes(tree: ast.AST) -> list[ast.AST]:
-    """The module plus every function: the units a name's assignments are judged within."""
-    return [tree] + [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
-
-
-def _scope_nodes(scope: ast.AST):
-    """Nodes of one scope, not descending into nested functions (they are scopes of their own)."""
-    stack = list(ast.iter_child_nodes(scope))
-    while stack:
-        node = stack.pop()
-        yield node
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            stack.extend(ast.iter_child_nodes(node))
+    """The module plus every function and class: the units a name's assignments are judged within."""
+    return [tree] + [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
 
 
 def _is_marker_check(
@@ -224,7 +215,8 @@ def _strips_comments_by_hand(tree: ast.AST) -> bool:
         good, bad, content_vars = _bindings(scope)
         path_vars = good - bad
         if any(
-            id(n) not in asserted and _is_marker_check(n, consts, path_vars, content_vars) for n in _scope_nodes(scope)
+            id(n) not in asserted and _is_marker_check(n, consts, path_vars, content_vars)
+            for n in scope_nodes(scope, enter=(ast.Lambda,))
         ):
             return True
     return False
@@ -293,7 +285,7 @@ def _is_path_valued(value: ast.AST, path_vars: set[str] = frozenset(), content_v
 
 def _param_names(scope: ast.AST) -> set[str]:
     """Parameters of a function scope (and everything nested), or of the lambdas in a module scope."""
-    roots = [scope] if _is_function(scope) else [n for n in _scope_nodes(scope) if isinstance(n, ast.Lambda)]
+    roots = [scope] if _is_function(scope) else [n for n in scope_nodes(scope) if isinstance(n, ast.Lambda)]
     return {a.arg for root in roots for a in ast.walk(root) if isinstance(a, ast.arg)}
 
 
@@ -325,7 +317,7 @@ def _bindings(scope: ast.AST) -> tuple[set[str], set[str], set[str]]:
     content: set[str] = set()
     bad: set[str] = _param_names(scope)
     simple: set[int] = set()
-    for node in _scope_nodes(scope):
+    for node in scope_nodes(scope):
         targets = (
             node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
         )
@@ -338,7 +330,7 @@ def _bindings(scope: ast.AST) -> tuple[set[str], set[str], set[str]]:
                     content.add(t.id)
     bad.update(
         n.id
-        for n in _scope_nodes(scope)
+        for n in scope_nodes(scope)
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and id(n) not in simple
     )
     return good, bad, content
