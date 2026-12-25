@@ -46,6 +46,7 @@ _Site = Tuple[int, str]
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
 
+# scope-walk: imports run at load time (class bodies too), or, with into_defs, every import
 def _imports_in(nodes: Sequence[ast.stmt], *, into_defs: bool = False) -> Iterator[_Site]:
     """``(line, dotted module)`` for each import under *nodes*; function bodies only with ``into_defs``."""
     todo: List[ast.AST] = list(nodes)
