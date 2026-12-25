@@ -38,6 +38,8 @@ class TranscriptSegment:
     confidence: float
     language: Optional[str] = None
     speaker: Optional[str] = None
+    #: ``[{"word", "start", "end"}]`` when the engine times words; never invented (#23662).
+    words: Optional[List[dict]] = None
 
 
 class SpeechProvider(ABC):
@@ -139,6 +141,21 @@ class ProviderTranscription:
     segments: List[TranscriptSegment]
 
 
+@dataclass
+class ExternalSession:
+    """The one third party a recording's audio may reach, held across all of its turns (#23662)."""
+
+    provider: Optional[SpeechProvider] = None
+
+    def refuses(self, candidate: SpeechProvider) -> bool:
+        """True for a second external provider: one recording reaches one third party at most."""
+        return candidate.is_external and self.provider is not None and candidate is not self.provider
+
+    def note(self, candidate: SpeechProvider, status: str) -> None:
+        if candidate.is_external and status != _UNAVAILABLE:
+            self.provider = candidate
+
+
 _ONE_READ: ContextVar[Optional[dict]] = ContextVar("speech_choice_read", default=None)
 
 
@@ -201,6 +218,17 @@ class SpeechProviderRegistry:
         self._providers: Dict[str, List[SpeechProvider]] = {}
         self._opt_in: Dict[SpeechProvider, Callable[[], bool]] = {}
         self.defaults_registered = False
+
+    @contextmanager
+    def all_or_nothing(self) -> Iterator[None]:
+        """Undo every registration of the block if it raises, so a retry registers each provider once (#23504)."""
+        providers = {language: list(chain) for language, chain in self._providers.items()}
+        opt_in = dict(self._opt_in)
+        try:
+            yield
+        except BaseException:
+            self._providers, self._opt_in = providers, opt_in
+            raise
 
     def declare_opt_in(self, provider: SpeechProvider, chosen: Callable[[], bool]) -> None:
         """Say how to tell whether the user has chosen an external *provider* (#18233).
@@ -284,7 +312,9 @@ class SpeechProviderRegistry:
         """
         return [p for p, _ in self._chain(language)]
 
-    async def transcribe_with_fallback(self, audio_path: str, language: str) -> ProviderTranscription:
+    async def transcribe_with_fallback(
+        self, audio_path: str, language: str, session: Optional[ExternalSession] = None
+    ) -> ProviderTranscription:
         """Transcribe with the first provider that RUNS for *language* (#17778, #17781, #18233).
 
         Fall through ONLY when a provider is unavailable or raised; the first provider that ran ends
@@ -307,15 +337,29 @@ class SpeechProviderRegistry:
         reasons: List[str] = []
         external_attempted = False
         for provider in providers:
-            if provider.is_external and external_attempted:
+            second = external_attempted or (session is not None and session.refuses(provider))
+            if provider.is_external and second:
                 reasons.append(f"{provider.provider_name}: external fallthrough refused")
                 continue
             status, segments = await self._attempt(provider, audio_path, language, reasons, self._withdrawn)
+            if session is not None:
+                session.note(provider, status)
             if status == _RAN:
                 return ProviderTranscription(provider, segments)
             external_attempted = external_attempted or provider.is_external
         hint = "" if any(p.is_external for p in providers) else CHOOSE_CLOUD_HINT
         raise TranscriptionUnavailableError(language, reasons or ["no local speech engine for this language"], hint)
+
+    async def transcribe_local(self, audio_path: str, language: str) -> ProviderTranscription:
+        """Transcribe on this host only: audio of undecided language never leaves it (#23663)."""
+        reasons: List[str] = []
+        for provider in await asyncio.to_thread(self.get_all_providers, AUTO_LANGUAGE):
+            if provider.is_external:
+                continue
+            status, segments = await self._attempt(provider, audio_path, language, reasons)
+            if status == _RAN:
+                return ProviderTranscription(provider, segments)
+        raise TranscriptionUnavailableError(language, reasons or ["no local speech provider"])
 
     @staticmethod
     async def _attempt(
