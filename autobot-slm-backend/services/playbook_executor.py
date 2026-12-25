@@ -104,9 +104,8 @@ SYSTEMD_RUN_ENV_ALLOWLIST_EXACT = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "SS
 
 # Invariant: no ANSIBLE_* var may carry a secret (e.g. ANSIBLE_VAULT_PASSWORD)
 # through this allowlist — secrets ride via `-e @file` (#11735), never env.
-# Enumerated exactly (not a prefix match) to the keys this module itself sets
-# (_build_ansible_env's set plus ANSIBLE_INVENTORY), so an inherited
-# ANSIBLE_VAULT_PASSWORD/-style var never slips through by starting with "ANSIBLE_".
+# Enumerated exactly, never a prefix match, so an inherited ANSIBLE_VAULT_PASSWORD never slips through: the
+# keys _build_ansible_env sets, ANSIBLE_INVENTORY, and the media install limit the playbooks look up (#23661).
 ANSIBLE_ENV_ALLOWLIST_EXACT = (
     "ANSIBLE_FORCE_COLOR",
     "ANSIBLE_NOCOLOR",
@@ -115,6 +114,7 @@ ANSIBLE_ENV_ALLOWLIST_EXACT = (
     "ANSIBLE_LOCAL_TEMP",
     "ANSIBLE_CONFIG",
     "ANSIBLE_INVENTORY",
+    "AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S",
 )
 
 # File-backed output for detached self-update runs (#11492). A pipe's read

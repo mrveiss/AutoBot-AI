@@ -8,7 +8,7 @@ Google Cloud STT v2 adapter (Issue #10147).
 Vault credential: GOOGLE_SPEECH_SERVICE_ACCOUNT_JSON (the service-account JSON itself, no key file on disk;
          distinct from the SDK's GOOGLE_APPLICATION_CREDENTIALS key-file path, which this module never reads)
 API:     google-cloud-speech v2 (SpeechClient) with DiarizationConfig
-Privacy: Audio is sent to Google's Cloud — opt-in only.
+Privacy: Audio is sent to Google's Cloud, only while it is the chosen provider; a stored key is not a choice (#18233).
 
 Import guard: if google-cloud-speech is absent, is_configured returns False
 and the class is never registered.  Pattern mirrors diarization_service.py.
@@ -139,6 +139,7 @@ class GoogleSpeechProvider(CloudSpeechProvider):
                     confidence=float(getattr(w, "confidence", 0.0)),
                     language=language,
                     speaker=speaker,
+                    words=[{"word": w.word, "start": float(start), "end": float(end)}],
                 )
             )
         return segments
