@@ -32,6 +32,7 @@ from autobot_shared.redis_management.types import DATABASE_MAPPING
 from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config as ssot_config
 from config.manager import get_config_manager
+from knowledge import chroma_settings
 from knowledge.backends import BaseCollection, get_async_default_client, get_default_client
 from knowledge.embedding_space_binding import initial_collection
 from knowledge.fact_stream import FACT_KEY_PATTERN, fact_keys_only, is_fact_key
@@ -87,14 +88,10 @@ class KnowledgeBaseCore:
 
     def _init_chromadb_config(self) -> None:
         """Initialize ChromaDB configuration (Issue #398: extracted)."""
-        self.chromadb_path = self.config_manager.get("memory.chromadb.path", "data/chromadb")
-        configured = self.config_manager.get("memory.chromadb.collection_name", "autobot_memory")
+        self.chromadb_path, configured = chroma_settings.settings_for_start(self.config_manager)
         self.chromadb_collection = initial_collection(self, configured)  # a switched space wins (#19379)
-        # Issue #72: HNSW parameters optimized for 545K+ vectors
-        self.hnsw_space = self.config_manager.get("memory.chromadb.hnsw.space", "cosine")
-        self.hnsw_construction_ef = self.config_manager.get("memory.chromadb.hnsw.construction_ef", 300)
-        self.hnsw_search_ef = self.config_manager.get("memory.chromadb.hnsw.search_ef", 100)
-        self.hnsw_m = self.config_manager.get("memory.chromadb.hnsw.M", 32)
+        hnsw = chroma_settings.hnsw_settings(self.config_manager)
+        self.hnsw_space, self.hnsw_construction_ef, self.hnsw_search_ef, self.hnsw_m = hnsw
         # Issue #8155: SQ8 scalar quantization — opt-in via AUTOBOT_HNSW_QUANTIZATION_TYPE=sq.
         # Empty string (default) disables quantization (safe for ChromaDB 1.5.x which rejects
         # the key; non-empty value is added to hnsw_metadata and tried at collection creation).
@@ -404,7 +401,8 @@ class KnowledgeBaseCore:
         try:
             chroma_path = Path(self.chromadb_path)
             logger.info("Initializing ChromaDB at path: %s", chroma_path)
-
+            named = chroma_settings.configured_collection(self.config_manager)
+            await chroma_settings.refuse_if_vectors_would_be_hidden(self.chromadb_path, named, self.chromadb_collection)
             chroma_client = get_default_client(db_path=str(chroma_path), allow_reset=False, anonymized_telemetry=False)
 
             hnsw_metadata = self._build_hnsw_metadata()

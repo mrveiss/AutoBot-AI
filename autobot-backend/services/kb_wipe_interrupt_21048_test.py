@@ -205,7 +205,7 @@ def _unreadable():
 
 @pytest.fixture
 def configured(monkeypatch):
-    manager = types.SimpleNamespace(get=lambda key, default=None: default)
+    manager = types.SimpleNamespace(get_nested=lambda path, default=None: default)
     monkeypatch.setattr("config.manager.get_config_manager", lambda: manager)
 
 

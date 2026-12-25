@@ -207,8 +207,8 @@ _REQUIRE_WS_AUTH_ENV = "AUTOBOT_REQUIRE_WS_AUTH"
 
 
 async def authenticate_ws_admin(websocket: WebSocket) -> bool:
-    """Fail-closed auth+authz for admin WS endpoints: a valid human user (JWT, session
-    or dev header) AND admin role — matching the REST ``Depends(check_admin_permission)``.
+    """Fail-closed auth+authz for admin WS endpoints: a valid human user (JWT or
+    session) AND admin role — matching the REST ``Depends(check_admin_permission)``.
     The internal service key is not an admin (#16333).
 
     A WebSocket exposes the same ``headers`` interface as a Request (headers, subprotocol
