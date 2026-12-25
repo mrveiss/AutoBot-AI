@@ -101,6 +101,7 @@ async def record_recopy(*, ok: bool, body: str) -> None:
     """Comment and audit entry on the approval for the copy taken again at startup (#23459).
 
     When the configured paths have changed since the approval, none matches: the audit entry is made without one.
+    Raises ``RuntimeError`` when nothing could be stored, so that the caller keeps the outcome and tries again.
     """
     from user_management.database import get_async_session_factory
 
@@ -108,9 +109,11 @@ async def record_recopy(*, ok: bool, body: str) -> None:
         approval = await _approved_proposal(db)
         if approval is None:
             logger.error("No approved relocation request to record the startup copy on: %s", body)
-            await record_without_approval(ok=ok, body=body)
-            return
-        await record_on_approval(approval, db, ok=ok, body=body)
+            recorded = await record_without_approval(ok=ok, body=body)
+        else:
+            recorded = await record_on_approval(approval, db, ok=ok, body=body)
+    if not recorded:
+        raise RuntimeError("neither the approval nor the audit log took the record")
 
 
 async def _create_proposal(db, old: Path, new: Path, kind: str) -> str:

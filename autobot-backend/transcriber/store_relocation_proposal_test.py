@@ -190,3 +190,21 @@ async def test_a_copy_with_no_matching_request_is_still_recorded(monkeypatch):
     await proposal.record_recopy(ok=False, body="Copying the store again failed")
     outcome = {"approval_id": None, "outcome": "Copying the store again failed"}
     assert entries == [(action.AuditAction.TRANSCRIBER_STORE_RELOCATE.value, "failed", outcome)]
+
+
+@pytest.mark.asyncio
+async def test_a_copy_that_nothing_could_record_is_reported_so_that_it_is_tried_again(monkeypatch):
+    monkeypatch.setattr(proposal, "legacy_data_dir", lambda: pathlib.Path("/moved"))
+    monkeypatch.setattr(proposal, "transcriber_data_dir", lambda: pathlib.Path("/new"))
+    session = FakeAsyncSession(results=[FakeResult([])])
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
+    waited_for = []
+
+    async def _audit(_operation, result="success", *, durable=False, **_details):
+        waited_for.append(durable)
+        return False
+
+    monkeypatch.setattr(action, "audit_log", _audit)
+    with pytest.raises(RuntimeError):
+        await proposal.record_recopy(ok=True, body="Copied the store again")
+    assert waited_for == [True]  # the only record: its row is awaited, not scheduled

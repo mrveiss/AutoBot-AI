@@ -53,11 +53,12 @@ _KEEP_VERSION_SQL = """INSERT OR IGNORE INTO transcript_versions (recording_id, 
     speech_model_revision, speech_model_note) SELECT id, transcript_version, engine_used,
     language_detected, separation_status, separation_reason, failed_turns, noise_turns, speech_model,
     speech_model_revision, speech_model_note FROM recordings WHERE id=?"""
-#: An upload that no run has finished has nothing to list; a finished run is listed even when nothing was said.
+#: An upload that no run has finished has nothing to list; a finished run is listed even when nothing was said,
+#: also one from before versions were kept.
 _KEEP_SHOWN_SQL = (
-    _KEEP_VERSION_SQL + " AND EXISTS "  # nosec B608  # constants only
+    _KEEP_VERSION_SQL + " AND (status='complete' OR EXISTS "  # nosec B608  # constants only
     "(SELECT 1 FROM segments s WHERE s.recording_id=recordings.id "
-    "AND s.version=recordings.transcript_version)"
+    "AND s.version=recordings.transcript_version))"
 )
 _HAS_RESULT = (
     "(EXISTS (SELECT 1 FROM transcript_versions v WHERE v.recording_id=recordings.id "

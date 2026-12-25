@@ -68,6 +68,7 @@ _CHANGED = "The transcript changed since it was read."
 #: What the user is told for a ``StaleTranscript.code``; the store's own words go to the log (#17601).
 _REFUSALS = {
     "already_named": "This speaker has already been named.",
+    "name_taken": "This project already has a speaker with this name. Link to that speaker instead.",
     "already_running": "This recording is being processed.",
     "old_version": "This belongs to an earlier transcript.",
 }
