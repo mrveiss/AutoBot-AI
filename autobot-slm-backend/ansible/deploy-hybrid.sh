@@ -22,7 +22,7 @@ source "$SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.
 }
 INVENTORY_FILE="$SCRIPT_DIR/inventory/production.yml"
 PLAYBOOK_FILE="$SCRIPT_DIR/playbooks/deploy-hybrid-docker.yml"
-# RedisInsight has no shared setting; the inventory is its one home, and the playbook reads it there (#23823).
+# RedisInsight has no shared setting; the playbook takes its port from the inventory, so this does too (#23823).
 REDIS_INSIGHT_PORT="$(sed -n 's/^ *redis_insight_port: *\([0-9]*\).*/\1/p' "$INVENTORY_FILE" 2>/dev/null || true)"
 LOG_DIR="/tmp/autobot-deployment"
 LOG_FILE="$LOG_DIR/hybrid-deployment-$(date +%Y%m%d-%H%M%S).log"

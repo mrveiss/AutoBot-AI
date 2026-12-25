@@ -120,7 +120,6 @@
             - { name: 'Playwright', port: playwright_port }
             - { name: 'VNC', port: vnc_rfb_port }
 
----
 # Deploy Redis Stack on VM3 (Database VM)
 - name: Deploy Redis Stack
   hosts: database
@@ -173,7 +172,7 @@
         group: autobot
 
     - name: Start Redis Stack
-      docker_compose:
+      community.docker.docker_compose_v2:
         project_src: "{{ autobot_dir }}/compose"
         files:
           - redis-docker-compose.yml
@@ -201,7 +200,6 @@
       debug:
         msg: "Redis Status: {{ redis_test.stdout }}"
 
----
 # Deploy Frontend on VM1
 - name: Deploy Frontend
   hosts: frontend
@@ -269,11 +267,11 @@
       delegate_to: localhost
 
     - name: Build and start Frontend
-      docker_compose:
+      community.docker.docker_compose_v2:
         project_src: "{{ autobot_dir }}/compose"
         files:
           - frontend-docker-compose.yml
-        build: true
+        build: always
         state: present
       become_user: autobot
 
@@ -284,7 +282,6 @@
         delay: 10
         timeout: 120
 
----
 # Deploy AI Stack and NPU Worker on VM4
 - name: Deploy AI Stack and NPU Worker
   hosts: aiml
@@ -406,11 +403,11 @@
       delegate_to: localhost
 
     - name: Build and start AI Stack and NPU Worker
-      docker_compose:
+      community.docker.docker_compose_v2:
         project_src: "{{ autobot_dir }}/compose"
         files:
           - aiml-docker-compose.yml
-        build: true
+        build: always
         state: present
       become_user: autobot
 
@@ -440,7 +437,6 @@
         - "{{ npu_worker_port }}"
         - "{{ ollama_port }}"
 
----
 # Deploy Browser Service on VM5
 - name: Deploy Browser Service
   hosts: browser
@@ -507,7 +503,7 @@
         group: autobot
 
     - name: Start Browser Service
-      docker_compose:
+      community.docker.docker_compose_v2:
         project_src: "{{ autobot_dir }}/compose"
         files:
           - browser-docker-compose.yml
@@ -521,7 +517,6 @@
         delay: 10
         timeout: 120
 
----
 # Final validation and configuration
 - name: Validate All Services
   hosts: all

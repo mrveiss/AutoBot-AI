@@ -23,6 +23,8 @@ _HOMES = (f"{_ANSIBLE}/inventory/production.yml", f"{_ANSIBLE}/inventory/group_v
 _VNC_HOME = f"{_ANSIBLE}/roles/vnc/vars/main.yml"
 #: RedisInsight has no shared setting: the script and the playbook both read the inventory's.
 _FROM_INVENTORY = "redis_insight_port"
+#: The port a container's own server listens on; the ``target:`` side, not a deployment's choice.
+_INSIDE = ("REDISINSIGHT_PORT", "AI_SERVER_PORT", "NPU_SERVER_PORT")
 _NAME = re.compile(r"\{\{ (\w+) \}\}")
 
 
@@ -42,7 +44,9 @@ def _ports(playbook: str) -> list[str]:
     named = re.findall(r"^\s+- \{.*?\bport: ([^,}]+?),? ", playbook, re.MULTILINE)
     waited = re.findall(r'^\s+port: "?([^"\n]+?)"?$', playbook, re.MULTILINE)
     looped = re.findall(r'^        - "?(\{\{ \w+_port \}\}|\d+)"?', playbook, re.MULTILINE)
-    return [port for port in published + named + waited + looped if "item" not in port]
+    given = re.findall(r"^\s+- (\w+_PORT)=(.+)$", playbook, re.MULTILINE)
+    told = [port for name, port in given if name not in _INSIDE]
+    return [port for port in published + named + waited + looped + told if "item" not in port]
 
 
 def _name(port: str) -> str:
@@ -58,7 +62,7 @@ def _disagreements(script: str, playbook: str) -> list[str]:
 def test_the_playbook_uses_only_ports_the_script_hands_over() -> None:
     names = {_name(port) for port in _ports(_text(_PLAYBOOK))}
     assert _disagreements(_text(_SCRIPT), _text(_PLAYBOOK)) == []
-    assert names == set(_passed(_text(_SCRIPT))) - {"backend_port"} | {_FROM_INVENTORY}, "a port is handed over unused"
+    assert names == set(_passed(_text(_SCRIPT))) | {_FROM_INVENTORY}, "a port is handed over unused"
 
 
 def test_a_disagreement_is_reported() -> None:
@@ -72,6 +76,8 @@ def test_a_disagreement_is_reported() -> None:
     assert _disagreements(script, "            - { name: 'Redis', port: '6379' }\n") == ["'6379'"]
     assert _disagreements(script, "            - { port: other_port, name: 'Other' }\n") == ["other_port"]
     assert _disagreements(script, "        port: 6379\n") == ["6379"]
+    assert _disagreements(script, "                - REDIS_PORT=6379\n") == ["6379"]
+    assert _disagreements(script, "                - AI_SERVER_PORT=8080\n") == []
     assert _disagreements(script, "        - 6379  # Redis\n") == ["6379"]
 
 
@@ -89,8 +95,7 @@ def test_the_playbook_has_every_port_without_the_script() -> None:
     given = {name for name in names if re.search(rf"^\s*{name}: \S", homes, re.MULTILINE)}
     assert names - given == {"vnc_rfb_port"}
     assert "vnc_rfb_port" in yaml.safe_load(_text(_VNC_HOME))
-    plays = [play for document in yaml.safe_load_all(_text(_PLAYBOOK)) for play in document or []]
-    using = [play for play in plays if "vnc_rfb_port" in str(play["tasks"])]
+    using = [play for play in yaml.safe_load(_text(_PLAYBOOK)) if "vnc_rfb_port" in str(play["tasks"])]
     assert len(using) == 2
     assert all("../roles/vnc/vars/main.yml" in play["vars_files"] for play in using)
 
