@@ -8,19 +8,18 @@ Cost + duration telemetry wired in (GH#7421).
 
 Accepts a WebRTC SDP offer (or websocket handshake blob) from the browser and
 dispatches it to the *selected* realtime voice provider via the provider
-registry (#9025). The default provider is OpenAI Realtime, so behaviour is
-unchanged unless AUTOBOT_VOICE_REALTIME_PROVIDER (or a per-conversation
-override) selects another provider. Upstream credentials never reach the
-browser.
+registry (#9025). There is no default provider: AUTOBOT_VOICE_REALTIME_PROVIDER
+or an administrator's override has to choose one (#17736). Upstream credentials
+never reach the browser.
 """
 
 from __future__ import annotations
 
 import asyncio
 import uuid
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -30,7 +29,9 @@ from api.voice_bundle_helpers import voice_bundle_user_id
 from auth_middleware import check_admin_permission
 from autobot_shared.auth.permissions import Role, is_admin_role
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.realtime_headers import REALTIME_PROVIDER_HEADER, REALTIME_SESSION_ID_HEADER
 from autobot_shared.ssot_config import get_config
+from services.voice_realtime_access import may_write_session
 from voice_processing.realtime.base import RealtimeProviderError
 from voice_processing.realtime.registry import (
     get_active_provider_id,
@@ -43,9 +44,21 @@ logger = get_logger(__name__)
 
 # #16375: every route here spends something on the caller's behalf — an upstream
 # realtime negotiation, a billed token budget, or an MCP tool invocation — so the
-# router authenticates. The browser already sends credentials (useRealtimeVoice.ts
-# calls fetchWithAuth), so this gate adds no client change.
+# router authenticates. The browser sends credentials (useRealtimeVoice.ts, ApiClient).
 router = APIRouter(dependencies=[Depends(get_current_user)])
+
+#: Largest page ``GET /sessions`` serves.
+_MAX_SESSION_LIST_LIMIT = 100
+
+#: What the client is told when a negotiation fails, by status; the provider's own words are only logged.
+_NEGOTIATION_FAILURES = {503: "Voice service is not available"}
+_NEGOTIATION_FAILED = "Could not reach the voice service"
+
+#: What the client is told when a usage cap ends a session, by reason; the exact limit is only logged.
+_CAP_BREACH_ANSWERS = {
+    "duration_cap": {"status": "cap_breach", "reason": "duration_cap", "message": "session ended: time limit reached"},
+    "cost_cap": {"status": "cap_breach", "reason": "cost_cap", "message": "session ended: cost limit reached"},
+}
 
 
 # ── Telemetry endpoint models (Issue #7421) ───────────────────────────────────
@@ -97,37 +110,33 @@ def _get_model() -> str:
     return cfg.misc.voice_realtime_model or "gpt-realtime-2"
 
 
-@router.post("/session")
-async def create_realtime_session(
-    sdp: str = Form(..., media_type="text/plain"),
-    session: str = Form(..., media_type="application/json"),
-) -> Response:
-    """
-    SDP offer proxy for realtime voice, dispatched to the selected provider.
-
-    Accepts multipart form fields:
-      - sdp (text/plain): WebRTC SDP offer from the browser
-      - session (application/json): session configuration JSON
-
-    Returns the provider's negotiation answer. For WebRTC providers this is the
-    SDP answer with Content-Type: application/sdp. Provider errors map to 503
-    (not configured) or 502 (upstream failure).
-    """
-    session_id = str(uuid.uuid4())
-    provider = await asyncio.to_thread(get_active_realtime_provider)  # #23409: is_configured reads the vault
-
+async def _start_telemetry(session_id: str, user_id: str | None) -> None:
+    """Record the session and its owner (#7421, #23695); a telemetry failure never breaks the session."""
     try:
-        negotiation = await provider.negotiate(
-            offer=sdp,
-            session_config=session,
-            session_id=session_id,
-        )
+        from services.voice_realtime_telemetry import get_voice_realtime_telemetry
+
+        await get_voice_realtime_telemetry().session_start(session_id=session_id, user_id=user_id, model=_get_model())
+    except Exception as exc:
+        logger.warning("voice_realtime telemetry start failed: %s", exc)
+
+
+async def _select_provider() -> Any:
+    """The chosen provider; without a usable one, 503 before any audio or SDP leaves (#17736)."""
+    try:
+        return await asyncio.to_thread(get_active_realtime_provider)  # #23409: is_configured reads the vault
+    except RealtimeProviderError as exc:
+        logger.warning("Realtime voice refused: %s", exc)
+        raise HTTPException(status_code=503, detail={"success": False, "message": _NEGOTIATION_FAILURES[503]})
+
+
+async def _negotiate(provider: Any, offer: str, session_config: str, session_id: str) -> Any:
+    """The provider's answer to the offer; a provider failure becomes its HTTP error."""
+    try:
+        return await provider.negotiate(offer=offer, session_config=session_config, session_id=session_id)
     except RealtimeProviderError as exc:
         logger.warning("Realtime provider %r negotiation failed: %s", provider.provider_id, exc)
-        raise HTTPException(
-            status_code=exc.status,
-            detail={"success": False, "message": str(exc)},
-        )
+        message = _NEGOTIATION_FAILURES.get(exc.status, _NEGOTIATION_FAILED)
+        raise HTTPException(status_code=exc.status, detail={"success": False, "message": message})
     except Exception as exc:
         logger.error("Unexpected error negotiating realtime session: %s", exc)
         raise HTTPException(
@@ -135,15 +144,32 @@ async def create_realtime_session(
             detail={"success": False, "message": "Internal error in voice service"},
         )
 
-    # Issue #7421: start telemetry for this session (must never break the session)
-    try:
-        from services.voice_realtime_telemetry import get_voice_realtime_telemetry
 
-        await get_voice_realtime_telemetry().session_start(session_id=session_id, model=_get_model())
-    except Exception as exc:
-        logger.warning("voice_realtime telemetry start failed: %s", exc)
+@router.post("/session")
+async def create_realtime_session(
+    sdp: str = Form(..., media_type="text/plain"),
+    session: str = Form(..., media_type="application/json"),
+    current_user: dict = Depends(get_current_user),
+) -> Response:
+    """
+    SDP offer proxy for realtime voice, dispatched to the selected provider.
 
-    headers = {"X-Realtime-Session-Id": session_id, "X-Realtime-Provider": provider.provider_id}
+    Accepts multipart form fields:
+      - sdp (text/plain): WebRTC SDP offer from the browser
+      - session (application/json): required; a provider decides which of it to honour
+        (OpenAI: none, the server builds the session configuration)
+
+    Returns the provider's negotiation answer. For WebRTC providers this is the
+    SDP answer with Content-Type: application/sdp. Provider errors map to 503
+    (not configured) or 502 (upstream failure).
+    """
+    session_id = str(uuid.uuid4())
+    provider = await _select_provider()
+
+    negotiation = await _negotiate(provider, sdp, session, session_id)
+    await _start_telemetry(session_id, voice_bundle_user_id(current_user))
+
+    headers = {REALTIME_SESSION_ID_HEADER: session_id, REALTIME_PROVIDER_HEADER: provider.provider_id}
     headers.update(negotiation.headers)
     return Response(content=negotiation.answer, media_type=negotiation.media_type, headers=headers)
 
@@ -168,12 +194,13 @@ async def set_provider(body: SetRealtimeProviderRequest) -> dict:
     """Set the active realtime provider (in-process; doc'd restart limitation).
 
     Pass {"provider": null} to clear the override and fall back to the
-    AUTOBOT_VOICE_REALTIME_PROVIDER config / default.
+    configured choice (none when AUTOBOT_VOICE_REALTIME_PROVIDER is unset).
     """
     try:
         set_active_provider(body.provider)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        logger.warning("Realtime provider selection refused: %s", exc)
+        raise HTTPException(status_code=422, detail="Unknown realtime provider") from exc
     return {"selected": get_active_provider_id(), "providers": await asyncio.to_thread(list_realtime_providers)}
 
 
@@ -181,7 +208,9 @@ async def set_provider(body: SetRealtimeProviderRequest) -> dict:
 
 
 @router.post("/session/{session_id}/end")
-async def end_realtime_session(session_id: str, body: SessionEndRequest) -> dict:
+async def end_realtime_session(
+    session_id: str, body: SessionEndRequest, current_user: dict = Depends(get_current_user)
+) -> dict:
     """Finalise telemetry for a Realtime session; a telemetry failure is logged, never a 500."""
     from services.voice_realtime_telemetry import DisconnectReason, get_voice_realtime_telemetry
 
@@ -189,9 +218,10 @@ async def end_realtime_session(session_id: str, body: SessionEndRequest) -> dict
         reason = DisconnectReason(body.reason)
     except ValueError:
         reason = DisconnectReason.NORMAL
-    await _telemetry_call(
-        "end", session_id, get_voice_realtime_telemetry().session_end(session_id=session_id, reason=reason)
-    )
+    if await may_write_session(session_id, voice_bundle_user_id(current_user)):
+        await _telemetry_call(
+            "end", session_id, get_voice_realtime_telemetry().session_end(session_id=session_id, reason=reason)
+        )
     return {"status": "ok", "session_id": session_id}
 
 
@@ -203,12 +233,8 @@ async def _telemetry_call(what: str, session_id: str, call) -> None:
         logger.warning("voice_realtime telemetry %s failed session_id=%s: %s", what, session_id, exc)
 
 
-@router.post("/session/{session_id}/response_done")
-async def ingest_response_done(session_id: str, body: ResponseDoneRequest) -> dict:
-    """Ingest a response.done payload and enforce soft-caps, even when the usage write fails."""
-    from services.voice_realtime_telemetry import CapBreachError, get_voice_realtime_telemetry
-
-    telemetry = get_voice_realtime_telemetry()
+async def _record_usage(telemetry: Any, session_id: str, body: ResponseDoneRequest) -> None:
+    """Write one response.done's usage; a failed write is logged, not raised."""
     await _telemetry_call(
         "response_done",
         session_id,
@@ -221,27 +247,44 @@ async def ingest_response_done(session_id: str, body: ResponseDoneRequest) -> di
             audio_out_s=body.audio_out_s,
         ),
     )
+
+
+@router.post("/session/{session_id}/response_done")
+async def ingest_response_done(
+    session_id: str, body: ResponseDoneRequest, current_user: dict = Depends(get_current_user)
+) -> dict:
+    """Ingest a response.done payload and enforce soft-caps, even when the usage write fails."""
+    from services.voice_realtime_telemetry import CapBreachError, get_voice_realtime_telemetry
+
+    if not await may_write_session(session_id, voice_bundle_user_id(current_user)):
+        return {"status": "ok"}  # the answer an unknown session gets, so it says nothing about this one
+    telemetry = get_voice_realtime_telemetry()
+    await _record_usage(telemetry, session_id, body)
     try:
         await telemetry.check_caps(session_id)
     except CapBreachError as exc:
         await _telemetry_call(
             "cap_breach end", session_id, telemetry.session_end(session_id=session_id, reason=exc.reason)
         )
-        # CapBreachError carries an intentional, hardcoded
-        # client-facing cap-breach notice (e.g. "session ended: N minute limit reached"), not a stack trace.
-        return {"status": "cap_breach", "reason": exc.reason.value, "message": str(exc)}
+        logger.info("voice_realtime cap reached session_id=%s: %s", session_id, exc)
+        return _CAP_BREACH_ANSWERS[exc.reason.value]
     return {"status": "ok"}
 
 
+async def _own_session_id(session_id: str | None, user_id: str | None) -> str | None:
+    """*session_id* when the caller may write to it, else None: the call runs, unattributed to that session."""
+    if session_id and await may_write_session(session_id, user_id):
+        return session_id
+    return None
+
+
 @router.post("/tools/call")
-async def call_realtime_tool(
-    body: ToolCallRequest, request: Request, current_user: dict = Depends(get_current_user)
-) -> dict:
+async def call_realtime_tool(body: ToolCallRequest, current_user: dict = Depends(get_current_user)) -> dict:
     """The one handler for ``POST /api/voice/realtime/tools/call`` (#7343, #18721).
 
     Only a tool in the caller's active voice bundle may run (403 otherwise), and the call carries the
-    authenticated session, user and company, never the model's (#18430). ``X-Session-Id`` stands in when the
-    body names no session.
+    authenticated session, user and company, never the model's (#18430). The session is the body's
+    ``session_id`` only: the ``X-Session-ID`` header is a login credential and is never read here.
     """
     from services.realtime_mcp_bridge import get_realtime_bridge
 
@@ -251,10 +294,11 @@ async def call_realtime_tool(
     allowed = {t.name for t in await bridge.list_realtime_tools(user_id=user_id, role=role)}
     if body.name not in allowed:
         raise HTTPException(status_code=403, detail="Tool not permitted in active voice bundle")
+    session_id = await _own_session_id(body.session_id, user_id)
     result = await bridge.call_tool(
         name=body.name,
         arguments=body.arguments,
-        session_id=body.session_id or request.headers.get("X-Session-Id"),
+        session_id=session_id,
         user_id=user_id,
         company_id=current_user.get("org_id"),
     )
@@ -262,27 +306,17 @@ async def call_realtime_tool(
 
 
 @router.get("/sessions", response_model=list[RealtimeSessionSummary])
-async def list_realtime_sessions(user_id: str | None = None, limit: int = 20) -> list[RealtimeSessionSummary]:
+async def list_realtime_sessions(
+    user_id: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=_MAX_SESSION_LIST_LIMIT)] = 20,
+    current_user: dict = Depends(get_current_user),
+) -> list[RealtimeSessionSummary]:
     """Return recent Realtime sessions for the UsageView (#7421)."""
     from services.voice_realtime_telemetry import get_voice_realtime_telemetry
 
-    telemetry = get_voice_realtime_telemetry()
-    records = await telemetry.list_recent_sessions(user_id=user_id, limit=limit)
-    return [
-        RealtimeSessionSummary(
-            session_id=r.session_id,
-            user_id=r.user_id,
-            model=r.model,
-            started_at=r.started_at,
-            ended_at=r.ended_at,
-            duration_s=r.duration_s,
-            audio_in_s=r.audio_in_s,
-            audio_out_s=r.audio_out_s,
-            input_tokens=r.input_tokens,
-            output_tokens=r.output_tokens,
-            tool_calls=r.tool_calls,
-            estimated_cost_usd=r.estimated_cost_usd,
-            disconnect_reason=r.disconnect_reason,
-        )
-        for r in records
-    ]
+    if not is_admin_role(current_user.get("role") or Role.USER.value):
+        user_id = voice_bundle_user_id(current_user)  # whatever was asked for, only their own (#23695)
+        if not user_id:
+            return []
+    records = await get_voice_realtime_telemetry().list_recent_sessions(user_id=user_id, limit=limit)
+    return [RealtimeSessionSummary.model_validate(r.to_dict()) for r in records]

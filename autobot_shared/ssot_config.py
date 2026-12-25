@@ -1615,11 +1615,11 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     voice_disabled_tools: str = Field(default="", alias="AUTOBOT_VOICE_DISABLED_TOOLS")
     voice_realtime_model: str = Field(default="gpt-realtime-2", alias="AUTOBOT_VOICE_REALTIME_MODEL")
     voice_realtime_provider: str = Field(
-        default="openai",
+        default="",
         alias="AUTOBOT_VOICE_REALTIME_PROVIDER",
         description=(
-            "Active realtime voice provider (#9025): openai | gemini | elevenlabs | ultravox. "
-            "Default openai keeps current behaviour; unconfigured/unknown selections fall back to openai."
+            "Realtime voice provider (#9025): openai | gemini | elevenlabs | ultravox. Unset means none: "
+            "audio goes only to a provider chosen here, with no default and no fallback (#17736)."
         ),
     )
     voice_realtime_max_seconds: int = Field(

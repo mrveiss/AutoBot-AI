@@ -10,9 +10,8 @@
  * Extracted from useCodeIntelAnalysis (Issue #2260).
  * Routed through useFetchEndpoint<T> (Issue #5153 wave 2).
  *
- * The two backing endpoints live under `/api/code-intelligence/*` and are
- * NOT source-scoped (they take the repo root path directly), so both
- * endpoints opt out of source scoping via `scopeToSource: false`.
+ * Both backing endpoints analyse one registered source (#23164): they are
+ * scoped with `requireSource`, and nothing is requested when none is selected.
  */
 
 import { ref, computed } from 'vue'
@@ -23,17 +22,21 @@ import type {
 } from './codeIntelTypes'
 import { useFetchEndpoint } from '@/composables/api/useFetchEndpoint'
 import { runTimed } from '@/composables/api/useTimedNotify'
+import { hasSourceIdInUrl } from '@/utils/sourceIdInUrl'
 
 interface AnalyzeResponse {
   report?: CodeSmellsReportData
 }
 
-const LOCAL_PATH_MARKER = '/data/code-sources/'
-
 export function useCodeSmellAnalysis(deps: UseCodeIntelAnalysisDeps) {
-  const { rootPath, t, notify } = deps
-  // Never source-scoped: /api/code-intelligence/* takes the raw repo path.
-  const withSourceId = (url: string) => url
+  const { t, notify, withSourceId } = deps
+
+  /** True when a source is selected; otherwise says so, and the caller makes no request. */
+  const requireSelectedSource = (): boolean => {
+    if (hasSourceIdInUrl(withSourceId('/'))) return true
+    notify(t('analytics.codebase.impact.needsSource'), 'warning')
+    return false
+  }
 
   const codeSmellsReport = ref<CodeSmellsReportData | null>(null)
   const codeHealthScore = ref<CodeHealthScoreData | null>(null)
@@ -54,9 +57,9 @@ export function useCodeSmellAnalysis(deps: UseCodeIntelAnalysisDeps) {
     {
       path: '/api/code-intelligence/analyze',
       method: 'POST',
-      scopeToSource: false,
+      scopeToSource: true,
+      requireSource: true,
       body: () => ({
-        path: rootPath.value,
         exclude_dirs: [
           'node_modules',
           '.venv',
@@ -85,7 +88,8 @@ export function useCodeSmellAnalysis(deps: UseCodeIntelAnalysisDeps) {
   >(
     {
       path: '/api/code-intelligence/health-score',
-      scopeToSource: false,
+      scopeToSource: true,
+      requireSource: true,
       pickData: (raw) => raw,
       onSuccess: (data) => {
         codeHealthScore.value = data
@@ -100,13 +104,7 @@ export function useCodeSmellAnalysis(deps: UseCodeIntelAnalysisDeps) {
 
   const runCodeSmellAnalysis = async () => {
     codeSmellsAnalysisType.value = 'smells'
-    if (rootPath.value.includes(LOCAL_PATH_MARKER)) {
-      notify(
-        t('analytics.codebase.notify.codeIntelLocalPathRequired'),
-        'warning',
-      )
-      return
-    }
+    if (!requireSelectedSource()) return
     await runTimed(
       async () => {
         await smellsEndpoint.load()
@@ -148,16 +146,10 @@ export function useCodeSmellAnalysis(deps: UseCodeIntelAnalysisDeps) {
 
   const getCodeHealthScore = async () => {
     codeSmellsAnalysisType.value = 'health'
-    if (rootPath.value.includes(LOCAL_PATH_MARKER)) {
-      notify(
-        t('analytics.codebase.notify.healthScoreLocalPathRequired'),
-        'warning',
-      )
-      return
-    }
+    if (!requireSelectedSource()) return
     await runTimed(
       async () => {
-        await healthEndpoint.load({ path: rootPath.value })
+        await healthEndpoint.load()
         if (healthEndpoint.error.value) {
           throw new Error(healthEndpoint.error.value)
         }
