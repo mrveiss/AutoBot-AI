@@ -17,7 +17,7 @@ from repo_tests._paths import repo_root
 _HOOKS = repo_root() / "autobot-infrastructure/shared/scripts/hooks"
 _HOOK = _HOOKS / "slm-post-commit"
 #: An IPv4 address, or a URL with a port written as a number.
-_ENDPOINT = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|https?://[^\s\"'/]*:\d+")
+_ENDPOINT = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|http://[^\s\"'/]*:\d+|https://[^\s\"'/]*:\d+")
 
 #: Stands in for curl: records what it is asked to send, and answers as the SLM server does.
 _CURL = """#!/bin/bash
