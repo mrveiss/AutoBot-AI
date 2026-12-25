@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from typing import List
 
+from autobot_shared.env_utils import env_raw
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_hosted_models import hosted_default_model
 from constants.model_constants import (
@@ -73,6 +74,13 @@ class GroqProvider(KeyRotatingClientMixin, OpenAICompatibleProvider):
     def _resolve_api_key(self) -> str | None:
         """Explicit ``api_key`` first, else the vault resolved on every call so a rotation applies (#22628)."""
         return resolve_llm_api_key(self.settings, lambda: resolve_provider_key("GROQ_API_KEY", config.groq_api_key))
+
+    def _resolve_base_url(self) -> str | None:
+        """What the Groq SDK really calls: ``GROQ_BASE_URL``, else its own endpoint (None).
+
+        A ``base_url`` setting is not passed to the client, so it is not the endpoint either (#23834).
+        """
+        return env_raw("GROQ_BASE_URL")
 
     def _create_client(self):
         """Lazily construct the async Groq client (mirrors the openai SDK surface)."""

@@ -42,11 +42,11 @@ Moved from llm_providers/ as part of Phase 2 consolidation (MVA-178 / GH#7637).
 
 from __future__ import annotations
 
-import os
 import re
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional
 
+from autobot_shared.env_utils import env_raw
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_claude_models import CLAUDE_MODEL_IDS, requires_adaptive_thinking
 
@@ -282,7 +282,7 @@ class AnthropicProvider(BaseProvider):
         ``None`` means the SDK's own (public) endpoint. The same value is handed to the client and read by
         the AUTOBOT_DISABLE_EXTERNAL_APIS gate, so the gate judges the destination the client really uses (#19822).
         """
-        return self._get_setting("base_url") or os.environ.get("ANTHROPIC_BASE_URL") or None
+        return self._get_setting("base_url") or env_raw("ANTHROPIC_BASE_URL")
 
     def _ensure_client(self):
         """Lazily initialize the async Anthropic client."""

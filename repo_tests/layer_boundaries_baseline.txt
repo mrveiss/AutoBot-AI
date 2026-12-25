@@ -113,7 +113,6 @@ autobot-backend/llc/storage_root.py	env-read-outside-ssot	1
 autobot-backend/llm_shared/cross_worker_rate_limiter.py	env-read-outside-ssot	2
 autobot-backend/llm_shared/fallback_chain.py	env-read-outside-ssot	2
 autobot-backend/llm_shared/pricing/sync_cache_scheduler.py	imports-module	1
-autobot-backend/llm_shared/providers/anthropic.py	env-read-outside-ssot	1
 autobot-backend/llm_shared/providers/bedrock.py	env-read-outside-ssot	3
 autobot-backend/llm_shared/providers/bootstrap.py	env-read-outside-ssot	3
 autobot-backend/llm_shared/tiered_routing/registry.py	env-read-outside-ssot	1
