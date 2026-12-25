@@ -547,9 +547,8 @@ class TimeoutConfig(RedactedSettings, PositiveSecondsSettings):
     """
     Timeout configuration — all values in seconds unless noted.
 
-    Fields are env-overridable via AUTOBOT_TIMEOUT_* variables.  The
-    existing AUTOBOT_API_TIMEOUT / AUTOBOT_LLM_TIMEOUT / … aliases are
-    preserved for backward compatibility.
+    Fields are env-overridable via AUTOBOT_TIMEOUT_* variables. The existing AUTOBOT_API_TIMEOUT /
+    AUTOBOT_LLM_TIMEOUT / … aliases are preserved for backward compatibility.
     """
 
     model_config = SettingsConfigDict(
