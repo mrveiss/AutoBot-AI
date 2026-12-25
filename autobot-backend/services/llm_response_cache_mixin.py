@@ -89,10 +89,10 @@ def _answering(request: LLMRequest, provider: Any) -> tuple[str, str] | None:
     return answer if isinstance(answer, tuple) else None
 
 
-async def _on_own_credential(provider: Any) -> bool:
-    """Whether *provider* says this call runs on one run's or one user's own credential (#23834)."""
-    check = getattr(type(provider), "uses_own_credential", None)
-    return check is not None and await check(provider)
+async def _credential_source(provider: Any) -> str | None:
+    """Whose credential *provider* says this call runs on; None when its reply must not be shared (#23876)."""
+    ask = getattr(type(provider), "credential_source", None)
+    return "" if ask is None else await ask(provider)
 
 
 class LLMResponseCacheMixin:
@@ -150,11 +150,12 @@ class LLMResponseCacheMixin:
             return False
         return temperature is not None and temperature <= config.llm_cache_max_temperature
 
-    def _response_key(self, request: LLMRequest, provider: Any) -> str | None:
+    def _response_key(self, request: LLMRequest, provider: Any, source: str = "") -> str | None:
         """The key of *request* as *provider* will send it, None when the provider cannot say what answers it.
 
         It holds the model that answers and a digest of the endpoint, so another default model or another endpoint
-        under the same provider name is another key (#23834).
+        under the same provider name is another key (#23834). *source* is whose credential answers, when it is not
+        the shared one: two organisations' sign-ins are two keys (#23876).
 
         An unset ``top_p`` keys as ``None``, distinct from any explicit value, unless the provider states what it
         sends instead (vLLM, #23499): providers resolve an unset value differently (the OpenAI-compatible wire sends
@@ -166,6 +167,9 @@ class LLMResponseCacheMixin:
         if answer is None:
             return None
         model, endpoint = answer
+        options = {**_keyed_options(sent), "endpoint": content_digest(endpoint)}
+        if source:  # absent without a sign-in, so those keys do not change
+            options["credential"] = source
         return self._response_cache.generate_cache_key(
             messages=sent.messages,
             model=model,
@@ -174,21 +178,22 @@ class LLMResponseCacheMixin:
             max_tokens=sent.max_tokens,
             structured_output=sent.structured_output,
             provider=provider.provider_name,
-            options={**_keyed_options(sent), "endpoint": content_digest(endpoint)},
+            options=options,
         )
 
     async def _lookup_response(self, request: LLMRequest, provider: Any, start_time: float) -> tuple:
         """``(LLMResponse, slot)`` on a hit, ``(None, slot)`` on a miss, ``(None, None)`` when nothing may be shared.
 
-        The slot is ``(key, provider name, model name, answer)``: where a reply may be stored, and whose reply it
-        must be.
+        The slot is ``(key, provider name, model name, answer, credential source)``: where a reply may be stored,
+        and whose reply it must be.
         """
-        if provider is None or await _on_own_credential(provider):
+        source = None if provider is None else await _credential_source(provider)
+        if source is None:
             return None, None
-        cache_key = self._response_key(request, provider)
+        cache_key = self._response_key(request, provider, source)
         if cache_key is None:
             return None, None
-        slot = (cache_key, provider.provider_name, request.model_name, _answering(request, provider))
+        slot = (cache_key, provider.provider_name, request.model_name, _answering(request, provider), source)
         cached = await self._response_cache.get(cache_key)
         if cached is None:
             return None, slot
@@ -215,9 +220,8 @@ class LLMResponseCacheMixin:
         if not slot or response.error or response.fallback_used or not response.content:
             return
         cache_key, *keyed_for = slot
-        if [provider.provider_name, request.model_name, _answering(request, provider)] != keyed_for:
-            return
-        if await _on_own_credential(provider):
+        answered_by = [provider.provider_name, request.model_name, _answering(request, provider)]
+        if [*answered_by, await _credential_source(provider)] != keyed_for:
             return
         await self._response_cache.set(
             cache_key,

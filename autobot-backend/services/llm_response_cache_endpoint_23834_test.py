@@ -208,3 +208,78 @@ async def test_a_default_model_changed_during_the_call_stores_nothing(service):
     await _ask(service, provider)
 
     assert service._response_cache.size == 0
+
+
+def _system_sign_ins(monkeypatch, orgs: set[str]) -> None:
+    """Sign-in is configured; each organisation in *orgs* connected the provider at system scope."""
+    _sign_in_of(monkeypatch, "nobody")
+    signed_in = {oauth_mod.org_vault_subject(org) for org in orgs}
+
+    async def read(_session, _provider_name, subject):
+        return {"access_token": f"token-of-{subject}"} if subject in signed_in else None
+
+    monkeypatch.setattr(oauth_mod, "_read", read)
+    monkeypatch.setattr(oauth_mod, "_refresh_strategy", lambda *_a: MagicMock(needs_refresh=lambda _d: False))
+
+
+async def _ask_as(service, provider, user_id: str, org_id: str) -> None:
+    with llm_principal_scope(user_id, org_id):
+        await _ask(service, provider)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "signed_in,second_org,provider_calls",
+    [({"org-a", "org-b"}, "org-b", 2), ({"org-a"}, "org-b", 2), ({"org-a"}, "org-a", 1), (set(), "org-b", 1)],
+    ids=["two_sign_ins", "sign_in_and_api_key", "one_organisation", "api_key_only"],
+)
+async def test_a_reply_is_shared_only_on_the_same_credential(
+    service, monkeypatch, signed_in, second_org, provider_calls
+):
+    _system_sign_ins(monkeypatch, signed_in)
+    provider = _provider("http://one.internal/v1")
+
+    await _ask_as(service, provider, "u1", "org-a")
+    await _ask_as(service, provider, "u2", second_org)
+
+    assert provider.chat_completion.await_count == provider_calls
+
+
+@pytest.mark.asyncio
+async def test_the_key_names_the_sign_in_and_never_its_token(service, monkeypatch):
+    _system_sign_ins(monkeypatch, {"org-a"})
+    keys = MagicMock(return_value="k")
+    service._response_cache.generate_cache_key = keys
+
+    await _ask_as(service, _provider("http://one.internal/v1"), "u1", "org-a")
+
+    assert keys.call_args.kwargs["options"]["credential"] == oauth_mod.org_vault_subject("org-a")
+    assert "token-of-" not in repr(keys.call_args)
+
+
+@pytest.mark.asyncio
+async def test_without_configured_sign_in_nothing_is_read_and_replies_are_shared(service, monkeypatch):
+    _system_sign_ins(monkeypatch, {"org-a"})
+    monkeypatch.setattr(oauth_mod, "sign_in_configured", lambda _name: False)
+    read = AsyncMock()
+    monkeypatch.setattr(oauth_mod, "_read", read)
+    provider = _provider("http://one.internal/v1")
+
+    await _ask_as(service, provider, "u1", "org-a")
+    await _ask_as(service, provider, "u2", "org-b")
+
+    assert provider.chat_completion.await_count == 1
+    read.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_sign_in_lookup_shares_nothing(service, monkeypatch):
+    _system_sign_ins(monkeypatch, {"org-a"})
+    monkeypatch.setattr(oauth_mod, "_read", AsyncMock(side_effect=RuntimeError("vault down")))
+    provider = _provider("http://one.internal/v1")
+
+    await _ask_as(service, provider, "u1", "org-a")
+    await _ask_as(service, provider, "u1", "org-a")
+
+    assert provider.chat_completion.await_count == 2
+    assert service._response_cache.size == 0

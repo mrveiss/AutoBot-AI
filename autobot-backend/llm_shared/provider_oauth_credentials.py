@@ -217,14 +217,20 @@ async def _token_for_subject(session: Any, provider_name: str, source: str, subj
 
 
 async def first_usable_token(session: Any, provider_name: str, user_id: str, org_id: str) -> str | None:
-    """Walk :func:`candidate_subjects` and return the first usable token."""
+    """The token :func:`first_usable_sign_in` finds, or None."""
+    found = await first_usable_sign_in(session, provider_name, user_id, org_id)
+    return found[1] if found else None
+
+
+async def first_usable_sign_in(session: Any, provider_name: str, user_id: str, org_id: str) -> tuple[str, str] | None:
+    """Walk :func:`candidate_subjects`; ``(subject, token)`` of the first usable one, or None."""
     for source, subject in candidate_subjects(user_id, org_id):
         if subject == LEGACY_SUBJECT and await _legacy_fallback_stopped(session, provider_name, org_id):
             break
         token = await _token_for_subject(session, provider_name, source, subject)
         if token:
             logger.debug("%s call uses the %s sign-in token", provider_name, source)
-            return token
+            return subject, token
     return None
 
 
@@ -233,21 +239,27 @@ def sign_in_configured(provider_name: str) -> bool:
     return provider_name in LLM_OAUTH_PROVIDER_LABELS and not missing_settings(build_provider(provider_name))
 
 
-async def user_has_own_sign_in(provider_name: str) -> bool:
-    """True when this call's user holds their own sign-in for *provider_name*, or when that cannot be told (#23834)."""
-    user_id, _org_id = request_principal()
-    if not user_id:
-        return False
+async def sign_in_source(provider_name: str) -> str | None:
+    """Whose credential a call for this task's principal runs on, for whoever wants to share its reply (#23876).
+
+    ``""`` is the configured API key; otherwise the vault subject of the organisation's (or the legacy system)
+    sign-in, never a token. None means do not share: the user holds a sign-in of their own, or the lookup failed.
+    It walks the same :func:`first_usable_sign_in` the send does, and reads nothing where sign-in is not configured.
+    """
+    user_id, org_id = request_principal()
     try:
         if not sign_in_configured(provider_name):
-            return False
+            return ""
         from user_management.database import db_session_context  # noqa: PLC0415  # heavy import
 
         async with db_session_context() as session:
-            return _usable(await _read(session, provider_name, user_vault_subject(user_id)))
-    except Exception as exc:  # unknown counts as their own: the reply is then not shared
-        logger.warning("%s: own sign-in could not be checked (%s)", provider_name, type(exc).__name__)
-        return True
+            if user_id and _usable(await _read(session, provider_name, user_vault_subject(user_id))):
+                return None
+            found = await first_usable_sign_in(session, provider_name, "", org_id)
+    except Exception as exc:  # unknown source: the reply is then not shared
+        logger.warning("%s: the sign-in in use could not be told (%s)", provider_name, type(exc).__name__)
+        return None
+    return found[0] if found else ""
 
 
 async def resolve_signed_in_token(provider_name: str) -> str | None:
@@ -267,9 +279,10 @@ async def resolve_signed_in_token(provider_name: str) -> str | None:
 
 __all__ = [
     "candidate_subjects",
+    "first_usable_sign_in",
     "first_usable_token",
     "request_principal",
     "resolve_signed_in_token",
     "sign_in_configured",
-    "user_has_own_sign_in",
+    "sign_in_source",
 ]

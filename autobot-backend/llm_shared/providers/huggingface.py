@@ -79,6 +79,12 @@ class HuggingFaceProvider(BaseProvider):
             return None
         return await super()._signed_in_token()
 
+    async def credential_source(self) -> str | None:
+        """With a caller ``base_url`` no sign-in token is sent, so none is the source either (#23876)."""
+        if self._get_setting("base_url") and not self.settings.get("scoped_credentials"):
+            return ""
+        return await super().credential_source()
+
     def _build_headers(self, signed_in_token: str | None = None) -> Dict[str, str]:
         """Build request headers: a signed-in token (#19241) wins over the configured HF token."""
         headers = {"Content-Type": "application/json"}
