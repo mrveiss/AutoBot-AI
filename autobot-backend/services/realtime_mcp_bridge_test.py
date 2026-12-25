@@ -491,8 +491,10 @@ class TestTransportDown:
         assert "tool_on_b" in names
 
     @pytest.mark.asyncio
-    async def test_all_servers_down_returns_empty(self):
-        """If all servers are unreachable, list_realtime_tools returns empty list."""
+    async def test_all_servers_down_is_a_failure_not_an_empty_list(self):
+        """No server answering is not "no tools": the caller must be able to tell (#17734)."""
+        from services.realtime_mcp_bridge import ToolDiscoveryError
+
         uris = ["http://dead-a:9999", "http://dead-b:9999"]
         bridge = _make_bridge(server_uris=uris)
 
@@ -508,9 +510,8 @@ class TestTransportDown:
                 "services.realtime_mcp_bridge._get_filter_tools_for_bundle",
                 return_value=lambda tools, **_: tools,
             ):
-                result = await bridge.list_realtime_tools()
-
-        assert result == []
+                with pytest.raises(ToolDiscoveryError):
+                    await bridge.list_realtime_tools()
 
     @pytest.mark.asyncio
     async def test_transport_exception_on_call_returns_is_error(self):

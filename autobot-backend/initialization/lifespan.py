@@ -33,6 +33,7 @@ from config.manager import get_config_manager
 from initialization.background_workers import start_background_workers
 from initialization.mesh_reembed_startup import start_mesh_reembed_consumer
 from initialization.neural_mesh_wiring import wire_neural_mesh_components
+from initialization.speech_startup import register_speech_providers
 from initialization.startup_error_file import persist_startup_error
 from initialization.system_knowledge_import import start_system_knowledge_import
 from knowledge_factory import get_or_create_knowledge_base
@@ -541,7 +542,7 @@ async def _init_builtin_extensions(app: FastAPI) -> None:
 
 
 async def _init_transcriber_db(app: FastAPI) -> None:
-    """Initialize the transcriber SQLite database and speech providers (GH#9044, #10128).
+    """Initialize the transcriber SQLite database (GH#9044, #10128).
 
     Non-critical: a failure logs a warning but does not block startup.
     Skipped entirely when TRANSCRIBER_ENABLED != true.
@@ -558,16 +559,6 @@ async def _init_transcriber_db(app: FastAPI) -> None:
     from transcriber.store_startup import init_transcriber_store
 
     await init_transcriber_store(app)  # opens the store, then proposes relocating an old one (#23526)
-
-    # Register speech providers (GH#10128 F3). Non-critical — a single bad provider must not abort startup.
-    try:
-        await asyncio.to_thread(__import__, "voice_processing.providers.registry_init")  # #23409: importing registers
-        from voice_processing.providers.registry_init import initialize_providers  # cached: the thread imported it
-
-        await asyncio.to_thread(initialize_providers)  # idempotent; is_configured reads the vault, so off the loop
-        logger.info("Speech provider registry initialized")
-    except Exception as _prov_err:
-        logger.warning("Speech provider registry init failed (non-critical): %s", _prov_err)
 
 
 async def initialize_critical_services(app: FastAPI):
@@ -649,6 +640,7 @@ async def initialize_critical_services(app: FastAPI):
             _init_skills(app),
             _init_builtin_extensions(app),
             _init_transcriber_db(app),
+            register_speech_providers(),  # #23678: whatever TRANSCRIBER_ENABLED says
         )
 
         logger.info("✅ [ 60%] PHASE 1 COMPLETE: All critical services operational")
@@ -1553,7 +1545,7 @@ async def _wire_npu_task_queue() -> None:
 async def _init_voice_interface(app: FastAPI) -> None:
     """Initialize the optional local VoiceInterface and attach it to app.state (#3848).
 
-    NON-CRITICAL and OPTIONAL: this is the legacy local (pyttsx3) interface for
+    NON-CRITICAL and OPTIONAL: this is the server's own microphone and speakers, for
     *server-side* speak + speech-to-text (/voice/listen). Text-to-speech for
     clients is served by the pocket-tts worker (tts_client) regardless, so its
     absence does NOT disable TTS — /voice/synthesize, /voice/speak and
@@ -2257,13 +2249,13 @@ def create_lifespan_manager():
 
         # Phase 1: Critical initialization (BLOCKING)
         await initialize_critical_services(app)
+        from config.registry import ConfigRegistry
 
-        # Phase 2: Background initialization (NON-BLOCKING)
-        # Issue #11679: track the task on app.state so cleanup_services() can
-        # cancel+await it FIRST on shutdown, before any resource is torn down.
-        # Without this, a fast shutdown during phase-2 init can race resource
-        # creation (e.g. Redis subscriptions, background loops), voiding the
-        # "Redis closed LAST" cleanup ordering for those late-created resources.
+        await ConfigRegistry.start_serving()  # from here config reads never block the event loop (#18998)
+
+        # Phase 2: Background initialization (NON-BLOCKING). Issue #11679: track the task on app.state so
+        # cleanup_services() can cancel+await it FIRST on shutdown. Otherwise a fast shutdown during phase-2
+        # init races resource creation (Redis subscriptions, background loops), voiding "Redis closed LAST".
         logger.info("🔄 Starting background services initialization...")
         app.state.background_init_task = asyncio.create_task(
             initialize_background_services(app), name="phase2_background_init"

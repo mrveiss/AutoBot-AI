@@ -565,6 +565,11 @@ requires `now <= base`; it keeps no recorded number at all.
     base with main (#19466) -- else `HEAD^1`. For a pull request that is `HEAD^1` of the PR merge
     ref (`refs/pull/N/merge`), i.e. the base branch tip; the checkout uses `fetch-depth: 2` so it is
     readable.
+  - *A dispatched run* (`workflow_dispatch`) with no `AUTOBOT_RATCHET_BASE_SHA` refuses (#20825): it
+    tests a branch head, whose `HEAD^1` is the branch's previous commit, not its base. The one
+    exception is a nightly of main (#23643, `AUTOBOT_NIGHTLY=true` on `refs/heads/main`), which tests
+    main's tip, so `HEAD^1` is main before its last merge. Workflow code never spells `HEAD^1`
+    (`repo_tests/pr_event_fields_are_gone_test.py`), so `base_commit` is the rule's one home.
   - *Why those agree:* the merge ref's tree is the base tip plus the PR's changes. A file the PR
     did not touch is identical at `HEAD` and at `HEAD^1` (main's newer content is in both), and a
     file it did touch differs by exactly the PR's edit. Locally `HEAD` is the unmerged branch, so

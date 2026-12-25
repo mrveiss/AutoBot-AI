@@ -25,7 +25,7 @@ from api.schemas_knowledge import (
 )
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.embedding_model import active_embedding_model
-from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_embeddings_url
 from autobot_shared.ssot_config import DEFAULT_EMBEDDING_MODEL
@@ -56,14 +56,14 @@ async def get_embedding_settings(
     """
     try:
         # Get embedding configuration from unified config manager
-        embedding_config = config_manager.get_nested("backend.llm.unified.embedding", {})
+        embedding_config = config_manager.get_nested_copy("backend.llm.unified.embedding", {})
 
         if not embedding_config:
             # Return default configuration if none exists
             from autobot_shared.ssot_config import config
 
             embedding_config = {
-                "provider": ModelConstants.PROVIDER_OLLAMA,
+                "provider": config.llm.llamaindex_embedding_provider,  # what /status reports too
                 "providers": {
                     ModelConstants.PROVIDER_OLLAMA: {
                         "endpoint": ollama_embeddings_url(config.ollama_url),
@@ -205,6 +205,8 @@ async def refresh_embedding_models(
                 },
             )
 
+    except PassThroughError:
+        raise  # a refused config write says which file (#23738)
     except Exception as e:
         logger.error("Failed to refresh embedding models for %s: %s", provider_name, e)
         raise HTTPException(status_code=500, detail="Failed to refresh embedding models")

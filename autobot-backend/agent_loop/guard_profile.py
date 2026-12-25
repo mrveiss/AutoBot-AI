@@ -43,7 +43,7 @@ GH#11148) are controlled separately by design.
 
 import os
 
-from autobot_shared.env_utils import truthy
+from autobot_shared.env_utils import env_flag
 from autobot_shared.logging_manager import get_logger
 
 logger = get_logger(__name__)
@@ -71,16 +71,12 @@ GUARD_PROFILES: dict[str, dict[str, object]] = {
 }
 
 
-def _as_bool(raw: str) -> bool:
-    return truthy(raw)
-
-
 # env var -> (config field, parser)
 _ENV_OVERRIDES: dict[str, tuple[str, object]] = {
-    "AUTOBOT_GUARD_REQUIRE_APPROVAL": ("require_approval_for_sensitive", _as_bool),
-    "AUTOBOT_GUARD_VERIFIER": ("pre_action_verifier_enabled", _as_bool),
-    "AUTOBOT_GUARD_STAGNATION_HALT": ("halt_on_stagnation", _as_bool),
-    "AUTOBOT_GUARD_ABSTAIN": ("abstain_on_low_confidence", _as_bool),
+    "AUTOBOT_GUARD_REQUIRE_APPROVAL": ("require_approval_for_sensitive", bool),
+    "AUTOBOT_GUARD_VERIFIER": ("pre_action_verifier_enabled", bool),
+    "AUTOBOT_GUARD_STAGNATION_HALT": ("halt_on_stagnation", bool),
+    "AUTOBOT_GUARD_ABSTAIN": ("abstain_on_low_confidence", bool),
     "AUTOBOT_GUARD_MAX_IDENTICAL": ("max_identical_tool_calls", int),
 }
 
@@ -111,7 +107,8 @@ def resolve_guard_config_overrides() -> dict[str, object]:
         if raw is None or raw.strip() == "":
             continue
         try:
-            overrides[field_name] = parser(raw)  # type: ignore[operator]
+            # A typo raises, so it is ignored below instead of switching a guard off.
+            overrides[field_name] = env_flag(env_var, on_invalid="raise") if parser is bool else int(raw)
         except (ValueError, TypeError) as exc:
             logger.warning("Ignoring invalid %s=%r: %s", env_var, raw, exc)
     return overrides

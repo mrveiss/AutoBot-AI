@@ -4,9 +4,8 @@
 
 NEVER deletes the GitHub repo. A source shared with other users is unlinked, not deleted.
 
-Import strategy: ``get_source`` and ``delete_source_and_cleanup`` are lazy-imported inside
-``_dispose_source`` to avoid heavy/circular imports from codebase_analytics.  Tests patch
-them at their source modules:
+The source removal is a durable outbox entry (``llc.services.code_source_removal``, #22642): the
+source-store calls are lazy-imported there. Tests patch them at their source modules:
   patch("api.codebase_analytics.source_storage.get_source", ...)
   patch("api.codebase_analytics.source_service.delete_source_and_cleanup", ...)
 """
@@ -22,6 +21,7 @@ from llc.models.sprint import LLCProject, LLCSprint
 from llc.models.work_item import LLCWorkItem
 from llc.services.accessors import get_attachment_service
 from llc.services.after_commit import defer_until_commit
+from llc.services.code_source_removal import drain_source_removals, enqueue_source_removal
 
 logger = logging.getLogger(__name__)
 
@@ -34,13 +34,19 @@ async def _child_ids(session: AsyncSession, project_id: uuid.UUID) -> tuple[list
     return list(work_items), list(sprints)
 
 
-async def dispose(project: LLCProject, session: AsyncSession) -> tuple[Path, list[uuid.UUID]]:
+#: What one disposal owes after its commit: the attachment store root, the attachment removal ids, and the
+#: code-source outbox ids.
+Removals = tuple[Path, list[uuid.UUID], list[uuid.UUID]]
+
+
+async def dispose(project: LLCProject, session: AsyncSession) -> Removals:
     """Delete the project's work-items, sprints, the project row, and — when the
     linked CodeSource is not shared with other users — that source's clone + index.
     Idempotent; caller owns the surrounding transaction/commit. The KB collections are dropped only after
-    that commit succeeds (#22587). The source drop stays inline: a failure aborts the batch and is retried.
+    that commit succeeds (#22587); the source removal is a durable outbox entry written in this transaction
+    and drained after the commit with retry (#22642).
 
-    Returns ``(root, entry_ids)``: the attachment-file removals recorded in this transaction (#20160).
+    Returns ``(root, entry_ids, source_entry_ids)``: the removals recorded in this transaction (#20160, #22642).
     The caller commits through ``commit_and_drain``."""
     project_id = project.id
     code_source_id = project.code_source_id
@@ -57,21 +63,34 @@ async def dispose(project: LLCProject, session: AsyncSession) -> tuple[Path, lis
     await session.execute(delete(LLCSprint).where(LLCSprint.project_id == project_id))
     await session.execute(delete(LLCProject).where(LLCProject.id == project_id))
 
-    # #22587: KB collections (never raise) wait for the commit; the source drop stays inline so a failure retries.
-    if code_source_id:
-        await _dispose_source(code_source_id)
+    # #22642: the source removal is recorded here and performed after the commit, retried until it succeeds.
+    source_entry_ids = [enqueue_source_removal(session, project, code_source_id).id] if code_source_id else []
     _drop_kb_after_commit(session, project_id, list(child_work_items), list(child_sprints))
     logger.info("Disposed project %s (source=%s)", project_id, code_source_id)
-    return root, entry_ids
+    return root, entry_ids, source_entry_ids
 
 
-async def commit_and_drain(session: AsyncSession, removals: list[tuple[Path, list[uuid.UUID]]]) -> None:
-    """Commit the disposal, then unlink the attachment files it recorded (#20160).
+async def commit_and_drain(session: AsyncSession, removals: list[Removals]) -> None:
+    """Commit the disposal, then unlink the attachment files and drop the code sources it recorded (#20160, #22642).
 
     A failed commit raises before any unlink; the outbox rows roll back with it."""
     await session.commit()
-    for root, entry_ids in removals:
+    for root, entry_ids, _ in removals:
         await get_attachment_service().drain_after_work_item_delete(session, root, entry_ids)
+    await _drain_sources_best_effort(session, [entry_id for *_, ids in removals for entry_id in ids])
+
+
+async def _drain_sources_best_effort(session: AsyncSession, entry_ids: list[uuid.UUID]) -> None:
+    """Drain the entries this disposal enqueued, and no others, right after the commit (#22642).
+
+    The disposal is already durable, so a failure here is logged and the entries stay for the sweep."""
+    if not entry_ids:
+        return
+    try:
+        await drain_source_removals(session, only_ids=entry_ids)
+    except Exception:  # noqa: BLE001 - the commit succeeded; the outbox entries remain for the sweep
+        logger.exception("#22642: immediate code source removal failed; the sweep will retry")
+        await session.rollback()
 
 
 def _drop_kb_after_commit(session: AsyncSession, project_id, work_item_ids, sprint_ids) -> None:
@@ -102,17 +121,3 @@ async def _drop_kb_collections(project_id, work_item_ids, sprint_ids) -> None:
             await manager.drop_collection(entity_type, entity_id)
         except Exception:  # noqa: BLE001 - defensive; drop_collection does not raise
             logger.warning("Could not drop KB collection for %s %s", entity_type, entity_id, exc_info=True)
-
-
-async def _dispose_source(code_source_id: str) -> None:
-    """Delete the linked source's clone+index only when it is not shared with others."""
-    from api.codebase_analytics.source_service import delete_source_and_cleanup  # noqa: PLC0415
-    from api.codebase_analytics.source_storage import get_source  # noqa: PLC0415
-
-    source = await get_source(code_source_id)
-    if source is None:
-        return
-    if getattr(source, "shared_with", None):
-        logger.info("Source %s is shared; unlinking only (not deleting)", code_source_id)
-        return
-    await delete_source_and_cleanup(code_source_id)

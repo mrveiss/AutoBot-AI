@@ -1,0 +1,189 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Transcribe a long recording piece by piece with the one pinned pipeline (#23678).
+
+One inference over an hour of audio holds the shared Whisper lock (live voice waits behind it), takes memory
+in proportion to the length, and lets one click vouch for an hour of silence. So the decoded WAV is cut at
+quiet points into bounded pieces; each is checked against the silence floor, transcribed and filtered on its own,
+and the lock is released in between. Stretches that yield no text are reported, never dropped silently.
+"""
+
+import asyncio
+import threading
+from dataclasses import dataclass
+from typing import Any, Callable
+
+import numpy as np
+
+from autobot_shared.env_registry import env
+from autobot_shared.logging_manager import get_logger
+from media.audio import pipeline
+from media.audio.recording_energy import AudioEnergy
+from media.audio.wav_slices import turn_slice
+from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD
+
+logger = get_logger(__name__)
+
+#: A final piece shorter than this joins the one before it (never more than half a piece).
+_MIN_TAIL_SECONDS = 2.0
+
+#: ``(text, peak_rms) -> text to keep``.
+Keep = Callable[[str, float], str]
+
+
+class _Abandoned(Exception):
+    """The caller stopped waiting before this piece reached the model."""
+
+
+@dataclass(frozen=True)
+class PieceTranscript:
+    """The text of a recording, and the ``(start, end)`` seconds in which no speech was found."""
+
+    text: str
+    no_speech: tuple[tuple[float, float], ...] = ()
+
+    def no_speech_text(self) -> str:
+        """``"12:30-13:00, ..."`` (no words, so every locale can show it); ``""`` when nothing is missing."""
+        return ", ".join(f"{_clock(start)}-{_clock(end)}" for start, end in self.no_speech)
+
+
+def _clock(seconds: float) -> str:
+    hours, rest = divmod(int(seconds), 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def plan_pieces(energy: AudioEnergy) -> list[tuple[int, int]]:
+    """``(first, last)`` window indexes of each piece, cut at the quietest window before each boundary.
+
+    The search covers at most half a piece, so a wide setting cannot shrink pieces to single windows.
+    """
+    size = max(1, round(float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS")) / energy.window_seconds))
+    search = round(float(env("AUTOBOT_KB_AUDIO_CUT_SEARCH_SECONDS")) / energy.window_seconds)
+    search = min(max(1, search), size // 2)
+    pieces, first, total = [], 0, len(energy.levels)
+    while total - first > size:
+        low = first + size - search
+        cut = low + int(np.argmin(energy.levels[low : first + size])) if search else first + size
+        pieces.append((first, cut))
+        first = cut
+    if total > first:
+        pieces.append((first, total))
+    return _merge_short_tail(pieces, min(round(_MIN_TAIL_SECONDS / energy.window_seconds), size // 2))
+
+
+def _merge_short_tail(pieces: list[tuple[int, int]], shortest: int) -> list[tuple[int, int]]:
+    """*pieces*, with a final one under *shortest* windows joined to its predecessor."""
+    if len(pieces) > 1 and pieces[-1][1] - pieces[-1][0] < shortest:
+        return pieces[:-2] + [(pieces[-2][0], pieces[-1][1])]
+    return pieces
+
+
+def holds_speech(levels: np.ndarray) -> bool:
+    """False only below the silence floor: anything louder goes to the model and the hallucination filter."""
+    return bool(levels.size) and bool(levels.max() >= SILENCE_RMS_THRESHOLD)
+
+
+def _add_gap(gaps: list[tuple[float, float]], span: tuple[float, float]) -> None:
+    """Record *span* as holding no speech, joined to the previous stretch when they touch."""
+    if gaps and gaps[-1][1] == span[0]:
+        gaps[-1] = (gaps[-1][0], span[1])
+    else:
+        gaps.append(span)
+
+
+def _run_piece(
+    pipe: Any, wav_path: str, span: tuple[float, float], language: str, stop: threading.Event, started: Callable
+) -> tuple[str, float]:
+    """Transcribe one stretch of *wav_path*. BLOCKING; owns its slice file until the model is done."""
+
+    def model(inputs: Any, **kwargs: Any) -> Any:  # called with the shared Whisper lock held
+        if stop.is_set():
+            raise _Abandoned
+        started()
+        return pipe(inputs, **kwargs)
+
+    with turn_slice(wav_path, *span) as (path, rms):
+        return pipeline.transcribe_path(model, path, language=language, timestamps=True).text, rms
+
+
+async def _wait_for_model(task: asyncio.Task, started: asyncio.Event) -> None:
+    """Until the piece holds the model (or has already finished), within the lock-wait limit."""
+    waiter = asyncio.ensure_future(started.wait())
+    try:
+        done, _ = await asyncio.wait(
+            {task, waiter},
+            timeout=float(env("AUTOBOT_KB_AUDIO_LOCK_WAIT_SECONDS")),
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+    finally:
+        waiter.cancel()
+    if not done:
+        raise asyncio.TimeoutError("Timed out waiting for the speech model")
+
+
+async def _bounded_piece(
+    pipe: Any, wav_path: str, span: tuple[float, float], language: str, timeout: float
+) -> tuple[str, float]:
+    """:func:`_run_piece` in a thread, with *timeout* counted from the moment the model is held."""
+    loop, started, stop = asyncio.get_running_loop(), asyncio.Event(), threading.Event()
+    task = asyncio.ensure_future(
+        asyncio.to_thread(
+            _run_piece, pipe, wav_path, span, language, stop, lambda: loop.call_soon_threadsafe(started.set)
+        )
+    )
+    try:
+        await _wait_for_model(task, started)
+        return await asyncio.wait_for(asyncio.shield(task), timeout)
+    except BaseException:
+        # A running thread cannot be killed: it finishes on its own slice file, a queued one never starts.
+        stop.set()
+        task.add_done_callback(lambda done: done.cancelled() or done.exception())
+        raise
+
+
+_loading: asyncio.Task | None = None
+
+
+async def _load_model() -> Any | None:
+    """The pinned pipeline, or None when it cannot load within the configured limit.
+
+    Loading (a first download included) holds the pipeline's load lock, never the inference lock. A stalled load
+    is shared by later callers instead of each one parking another thread on it.
+    """
+    global _loading  # noqa: PLW0603
+    if _loading is None or _loading.done() or _loading.get_loop() is not asyncio.get_running_loop():
+        _loading = asyncio.ensure_future(asyncio.to_thread(pipeline.get_whisper_pipeline))
+        _loading.add_done_callback(lambda done: done.cancelled() or done.exception())
+    try:
+        return await asyncio.wait_for(asyncio.shield(_loading), float(env("AUTOBOT_KB_AUDIO_MODEL_LOAD_SECONDS")))
+    except asyncio.TimeoutError:
+        logger.warning("The speech model did not load in time")
+        return None
+
+
+async def transcribe_in_pieces(
+    wav_path: str, energy: AudioEnergy, *, language: str, piece_timeout: float, keep: Keep
+) -> PieceTranscript | None:
+    """The transcript of *wav_path*, piece by piece; None when the model cannot load.
+
+    Raises ``asyncio.TimeoutError`` when a piece overruns; no later piece is started then, or after a cancel.
+    """
+    pipe = await _load_model()
+    if pipe is None:
+        return None
+    texts, gaps = [], []
+    for first, last in plan_pieces(energy):
+        span = (first * energy.window_seconds, last * energy.window_seconds)
+        text = ""
+        if holds_speech(energy.levels[first:last]):
+            heard, rms = await _bounded_piece(pipe, wav_path, span, language, piece_timeout)
+            text = keep(heard.strip(), rms)
+        if text:
+            texts.append(text)
+        else:
+            logger.info("No speech found between %.1fs and %.1fs", *span)
+            _add_gap(gaps, span)
+    return PieceTranscript(" ".join(texts), tuple(gaps))

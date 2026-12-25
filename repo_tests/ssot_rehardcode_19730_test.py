@@ -16,21 +16,26 @@ a subscript, and one a blank setting falls back to: ``x.name or literal``, ``x.n
 NOT seen: a literal under a name the SSOT does not use (``l1_size`` for ``cache_l1_size``), an environment
 variable's own default (``os.getenv("AUTOBOT_X", "3")``), and a default inside a longer expression.
 
-``DISTINCT`` and ``DISTINCT_ARGUMENTS`` hold the matches that are a different concept: a public
-name (an API field, an enum member) whose rename would change a wire contract, or an argument
-whose name belongs to the function it is passed to. Neither holds a copy that waits to be fixed.
+``DISTINCT`` and ``DISTINCT_ARGUMENTS`` hold the matches that are a different concept. The names in
+``DISTINCT`` can be renamed, and #19730 stays open until they are. A recorded argument is a call keyword,
+parameter default or fallback whose value means something different from the SSOT setting of the same name.
+Neither holds a copy of an SSOT value that waits to be fixed.
 """
 
 from __future__ import annotations
 
 import ast
+import os
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
+from unittest.mock import patch
 
+import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.ssot_config import LLMConfig, TimeoutConfig
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
@@ -99,6 +104,7 @@ DISTINCT_ARGUMENTS: dict[str, tuple[int, str]] = {
     "autobot-backend/agents/web_researcher.py::timeout=120": (1, "how long a CAPTCHA solver may take, not an LLM call"),
     "autobot-backend/api/analytics.py::timeout=10.0": (1, "how often an idle analytics socket wakes, not a call limit"),
     "autobot-backend/api/llm.py::provider='ollama'": (1, "the vendor of a local model, not the configured provider"),
+    "autobot-backend/background_vectorization.py::provider='ollama'": (1, "what embedded the batch, not the setting"),
     "autobot-backend/chat_history/message_schema.py::default='default'": (1, "a message type, not a permission mode"),
     "autobot-backend/integrations/database_integration.py::timeout=10.0": (3, _DATABASE),
     "autobot-backend/integrations/database_integration.py::timeout=30.0": (1, _DATABASE),
@@ -112,7 +118,6 @@ DISTINCT_ARGUMENTS: dict[str, tuple[int, str]] = {
     "autobot-backend/services/npu_worker_manager.py::check_interval=30": (1, "dead-worker polling, not cache pressure"),
     "autobot-backend/utils/async_stream_processor.py::provider='ollama'": (3, "picks a stream parser, not a provider"),
     "autobot-backend/utils/request_batcher.py::similarity_threshold=0.7": (2, "request grouping, not vision"),
-    "autobot-backend/voice_interface.py::timeout=10.0": (1, "how long the microphone waits for speech"),
     "autobot-slm-backend/api/code_sync.py::timeout=10.0": (1, _COMMAND),
     "autobot-slm-backend/api/code_sync.py::timeout=120.0": (5, _COMMAND),
     "autobot-slm-backend/api/llm_config.py::provider='ollama'": (3, _VENDOR),
@@ -134,7 +139,6 @@ DISTINCT_ARGUMENTS: dict[str, tuple[int, str]] = {
     "autobot-backend/npu_semantic_search.py::similarity_threshold=0.7": (2, "search result relevance, not vision"),
     "autobot-backend/utils/degradation_cache.py::similarity_threshold=0.7": (1, "request text similarity, not vision"),
     "autobot-backend/utils/monitoring_alerts.py::check_interval=30": (1, "alert rule evaluation, not cache pressure"),
-    "autobot-backend/utils/service_registry.py::domain='autobot.local'": (1, "a host domain, not the email domain"),
     "autobot_shared/live_service_probe.py::redis=6379": (1, "the port a redis:// URL implies, not the configured one"),
     "autobot_shared/tracing.py::namespace='autobot'": (1, "OpenTelemetry's, not the Redis key prefix"),
 }
@@ -253,16 +257,35 @@ def arguments(source: str) -> list[tuple[str, object]]:
     return [(name, value) for name, value in literals if value is not None]
 
 
-def argument_copies(sources: dict[str, str]) -> Counter[str]:
-    """``path::name=value`` -> occurrences, for every argument that repeats a value an SSOT file defines."""
-    defined = {(normalise(n), repr(v)) for rel in SSOT & sources.keys() for n, v in bindings(sources[rel])}
+def argument_occurrences(sources: dict[str, str]) -> Counter[str]:
+    """How many times each ``path::name=value`` literal argument occurs, SSOT files excluded."""
     return Counter(
         f"{rel}::{name}={value!r}"
         for rel, source in sources.items()
         if rel not in SSOT
         for name, value in arguments(source)
-        if (normalise(name), repr(value)) in defined
     )
+
+
+def argument_copies(sources: dict[str, str]) -> Counter[str]:
+    """``path::name=value`` -> occurrences, for every argument that repeats a value an SSOT file defines."""
+    defined = {(normalise(n), repr(v)) for rel in SSOT & sources.keys() for n, v in bindings(sources[rel])}
+    copies = Counter()
+    for key, count in argument_occurrences(sources).items():
+        name, value = key.split("::", 1)[1].split("=", 1)
+        if (normalise(name), value) in defined:
+            copies[key] = count
+    return copies
+
+
+def argument_ratchet(sources: dict[str, str], recorded: dict[str, int]) -> tuple[list[str], list[str]]:
+    """``(new, stale)``: copies beyond their recorded count, and records whose argument is gone or converted.
+
+    Stale is read from every literal argument, so a record does not go stale when only the SSOT value moved.
+    """
+    found, every = argument_copies(sources), argument_occurrences(sources)
+    new = sorted(f"{k} x{n}" for k, n in found.items() if n > recorded.get(k, 0))
+    return new, sorted(f"{k} x{n}, now {every[k]}" for k, n in recorded.items() if every[k] < n)
 
 
 def occurrences(sources: dict[str, str]) -> Counter[str]:
@@ -330,10 +353,8 @@ def test_no_ssot_value_is_rehardcoded_on_the_live_tree() -> None:
 
 
 def test_no_argument_repeats_an_ssot_value_on_the_live_tree() -> None:
-    found = argument_copies(_live_sources())
     recorded = {key: count for key, (count, _why) in DISTINCT_ARGUMENTS.items()}
-    new = sorted(f"{k} x{n}" for k, n in found.items() if n > recorded.get(k, 0))
-    stale = sorted(f"{k} x{n}, now {found[k]}" for k, n in recorded.items() if found[k] < n)
+    new, stale = argument_ratchet(_live_sources(), recorded)
     assert not new, "read the SSOT symbol, or record why it is a different concept:\n" + "\n".join(new)
     assert not stale, "fixed or gone -- lower or delete the record entry:\n" + "\n".join(stale)
 
@@ -420,6 +441,19 @@ def test_a_recorded_copy_stays_recorded_when_the_ssot_value_moves() -> None:
     assert occurrences(sources)["autobot-backend/s.py::quality_threshold=0.7"] == 1
 
 
+def test_a_recorded_argument_stays_recorded_when_the_ssot_value_moves() -> None:
+    """The argument is still there after the SSOT changes 0.6 -> 0.65; only removing it may clear the entry."""
+    key = "autobot-backend/s.py::quality_threshold=0.6"
+    call = {"autobot-backend/s.py": "refine(quality_threshold=0.6)\n"}
+    before = {"autobot_shared/ssot_constants.py": "QUALITY_THRESHOLD = 0.6\n"}
+    after = {"autobot_shared/ssot_constants.py": "QUALITY_THRESHOLD = 0.65\n"}
+    assert argument_ratchet(before | call, {}) == ([f"{key} x1"], [])
+    assert argument_ratchet(before | call, {key: 1}) == ([], [])
+    assert argument_ratchet(after | call, {key: 1}) == ([], []), "only the SSOT value moved"
+    removed = {"autobot-backend/s.py": "refine(quality_threshold=limit)\n"}
+    assert argument_ratchet(after | removed, {key: 1}) == ([], [f"{key} x1, now 0"])
+
+
 def test_a_value_no_ssot_file_defines_is_not_a_rehardcode() -> None:
     sources = {"autobot-backend/a.py": 'STATUS = "failed"\n', "autobot-backend/b.py": 'status = "failed"\n'}
     assert rehardcodes(sources) == {}
@@ -427,3 +461,30 @@ def test_a_value_no_ssot_file_defines_is_not_a_rehardcode() -> None:
 
 def test_every_record_entry_says_why() -> None:
     assert all(n >= 1 and why.strip() for n, why in (*DISTINCT.values(), *DISTINCT_ARGUMENTS.values()))
+
+
+@pytest.mark.parametrize("unusable", ["0", "-1", "nan", "inf"])
+def test_an_unusable_number_of_seconds_falls_back_to_the_default(unusable, caplog) -> None:
+    """The copies now read ``TimeoutConfig``: zero switches an aiohttp deadline off and ``int(nan)`` raises."""
+    fields = {f.alias: name for name, f in TimeoutConfig.model_fields.items() if f.annotation is float}
+    assert {"AUTOBOT_TIMEOUT_HTTP", "AUTOBOT_TIMEOUT_CONNECT", "AUTOBOT_TIMEOUT_MCP_CALL"} <= set(fields)
+    with patch.dict(os.environ, dict.fromkeys(fields, unusable), clear=True), caplog.at_level("WARNING"):
+        config = TimeoutConfig(_env_file=None)
+    for alias, name in fields.items():
+        assert getattr(config, name) == TimeoutConfig.model_fields[name].default, alias
+        assert alias in caplog.text
+
+
+def test_a_usable_number_of_seconds_is_kept() -> None:
+    """A sub-second override is valid, and the int fields are not durations in seconds."""
+    env = {"AUTOBOT_TIMEOUT_CONNECT": "0.25", "AUTOBOT_API_RETRY_ATTEMPTS": "0"}
+    with patch.dict(os.environ, env, clear=True):
+        config = TimeoutConfig(_env_file=None)
+    assert config.connect == 0.25
+    assert config.api_retry_attempts == 0
+
+
+def test_the_embedding_provider_is_lowercase() -> None:
+    """Readers compare it with lowercase names."""
+    with patch.dict(os.environ, {"AUTOBOT_LLAMAINDEX_EMBEDDING_PROVIDER": " Ollama "}, clear=True):
+        assert LLMConfig(_env_file=None).llamaindex_embedding_provider == "ollama"

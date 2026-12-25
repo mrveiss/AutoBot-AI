@@ -20,6 +20,7 @@ with nothing to check -- a guard that cannot tell "nothing registered" from
 "did not look" is the defect it exists to catch (MEASUREMENT_DISCIPLINE).
 """
 
+import ast
 import importlib
 import pathlib
 import types
@@ -32,8 +33,9 @@ from services.approval_execution import registered_action_proposers
 
 _BACKEND = pathlib.Path(__file__).resolve().parent.parent
 _REGISTER_CALL = "register_post_approval_action("
-#: How a proposer creates its approval: the service call, or the shared helper that makes it (#23514).
-_CREATE_CALLS = ("create_approval(", "create_proposal_or_none(")
+#: How a proposer files its approval: the general gate service's call, the shared helper that makes it
+#: (#23514), or the company-scoped LLC service (#22587).
+_CREATE_CALLS = ("create_approval(", "create_proposal_or_none(", "ApprovalService().request_approval(")
 #: Where the function is DEFINED -- not a registration, so never a call site.
 _DEFINITION = _BACKEND / "services" / "approval_execution.py"
 _SKIP_DIRS = {"__pycache__", "node_modules", ".venv", "venv", ".git"}
@@ -169,6 +171,23 @@ def test_the_shared_proposal_helper_creates_the_approval():
     source = (_BACKEND / "services" / "kb_cleanup_proposals.py").read_text(encoding="utf-8")
     helper = source.partition("async def create_proposal_or_none(")[2].partition("\nasync def ")[0]
     assert "service.create_approval(" in helper
+
+
+def _calls_create_approval(source: str) -> bool:
+    calls = (node.func for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call))
+    return any(isinstance(func, ast.Attribute) and func.attr == "create_approval" for func in calls)
+
+
+def test_no_service_proposer_hand_writes_the_create_call():
+    """A ``services/**/*_proposals.py`` module files through the shared helper, never ``create_approval`` (#23552).
+
+    Limit: the singular ``*_proposal.py`` modules (AI line change, collection space, project backfill) are not
+    covered -- they still call ``create_approval`` themselves.
+    """
+    modules = [p for p in (_BACKEND / "services").rglob("*_proposals.py") if p.name != "kb_cleanup_proposals.py"]
+    assert modules, "no proposer module found: the sweep is looking in the wrong place"
+    own = sorted(p.name for p in modules if _calls_create_approval(p.read_text(encoding="utf-8")))
+    assert not own, f"use services.kb_cleanup_proposals.create_proposal_or_none in {own}"
 
 
 def test_the_action_object_guard_rejects_an_unrelated_object_with_a_matching_name():

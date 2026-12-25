@@ -14,7 +14,7 @@ guard checks it does); what is shared here is what every such proposal and every
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING, Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, NoReturn
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -267,6 +267,7 @@ async def create_proposal_or_none(
 
     The read-then-create can race; the partial unique index of the action (``uq_approvals_pending_*``) makes the
     loser's insert fail, which is read as "already proposed" after the session is rolled back.
+    ``create_approval`` commits *db* (no savepoint can isolate it): call with no uncommitted work on *db*.
     """
     try:
         return await service.create_approval(
@@ -282,6 +283,14 @@ async def create_proposal_or_none(
             raise  # a foreign-key, not-null or check failure is a defect, not "already proposed"
         logger.info("Cleanup proposal %s already pending (raised concurrently)", context.get("action"))
         return None
+
+
+async def refuse_duplicate_pending(db: "AsyncSession", exc: IntegrityError) -> NoReturn:
+    """For a write back to PENDING that hit a one-pending index: roll back and answer 409; else re-raise *exc*."""
+    await db.rollback()
+    if not _is_unique_violation(exc):
+        raise exc
+    raise HTTPException(status.HTTP_409_CONFLICT, "Another pending proposal already covers this target") from None
 
 
 async def propose_logged(proposal: Awaitable[Any], what: str, kept: str) -> Any:

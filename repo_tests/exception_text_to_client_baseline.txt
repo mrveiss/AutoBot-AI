@@ -80,9 +80,6 @@ autobot-backend/api/provider_auth.py::_resolve_client::HTTPException::9205ea50
 autobot-backend/api/provider_auth.py::_resolve_client::HTTPException::f198836b
 autobot-backend/api/provider_auth.py::_resolve_client::HTTPException::f198836b#2
 autobot-backend/api/provider_auth.py::_validate_outbound_url::HTTPException::f198836b
-autobot-backend/api/realtime_session.py::create_realtime_session::HTTPException::f198836b
-autobot-backend/api/realtime_session.py::ingest_response_done::return-dict::f198836b
-autobot-backend/api/realtime_session.py::set_provider::HTTPException::f198836b
 autobot-backend/api/redis_service.py::get_redis_status::HTTPException::760f6653
 autobot-backend/api/sandbox_files.py::_validate_path::HTTPException::f198836b
 autobot-backend/api/skills.py::enable_skill_bundle::HTTPException::f198836b
@@ -216,7 +213,3 @@ autobot-backend/utils/gpu_optimization/optimization_strategies.py::optimize_batc
 autobot-backend/utils/gpu_optimization/optimization_strategies.py::optimize_memory_allocation::return-dict::c65a6a29
 autobot-backend/utils/gpu_optimization/optimization_strategies.py::optimize_model_compilation::return-dict::eb8103c0
 autobot-backend/utils/gpu_optimization/optimization_strategies.py::optimize_tensor_cores::return-dict::64f48f4e
-autobot-backend/voice_interface.py::VoiceInterface._listen_vosk::return-dict::9a4741d9
-autobot-backend/voice_interface.py::VoiceInterface._speak_coqui_tts::return-dict::3fcf2b2d
-autobot-backend/voice_interface.py::VoiceInterface._speak_gtts::return-dict::dce781ec
-autobot-backend/voice_interface.py::VoiceInterface.speak_text::return-dict::bb592556

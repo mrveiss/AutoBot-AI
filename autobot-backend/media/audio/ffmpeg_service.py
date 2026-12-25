@@ -56,6 +56,10 @@ EXTENSION_TO_FORMAT = {
 }
 
 
+class FFmpegTimeoutError(RuntimeError, TimeoutError):
+    """ffmpeg ran out of time. A ``RuntimeError`` too: callers handle every other ffmpeg failure as one."""
+
+
 async def _communicate_bounded(process: asyncio.subprocess.Process) -> tuple[bytes, bytes]:
     """``communicate()`` under :data:`FFMPEG_TIMEOUT_SECONDS`; kill and reap on timeout OR cancel.
 
@@ -71,7 +75,7 @@ async def _communicate_bounded(process: asyncio.subprocess.Process) -> tuple[byt
         return await asyncio.wait_for(process.communicate(), timeout=FFMPEG_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
         await kill_and_reap(process, bounded=True)
-        raise RuntimeError(f"FFmpeg extraction timed out after {FFMPEG_TIMEOUT_SECONDS:.0f}s") from None
+        raise FFmpegTimeoutError(f"FFmpeg extraction timed out after {FFMPEG_TIMEOUT_SECONDS:.0f}s") from None
     except asyncio.CancelledError:
         await kill_and_reap(process, bounded=True)
         raise
@@ -220,6 +224,27 @@ class FFmpegService:
                 except OSError:
                     pass
             raise
+
+    async def has_video_stream(self, file_path: str) -> bool | None:
+        """True when the file has a moving picture; embedded cover art does not count (#23668).
+
+        None, never an error, when it cannot be probed: unknown, to be asked again.
+        """
+        if Path(file_path).suffix.lower() not in ALLOWED_EXTENSIONS or os.path.islink(file_path):
+            return None
+        cmd = ["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries"]
+        cmd += ["stream_disposition=attached_pic", "-of", "default=noprint_wrappers=1:nokey=1", file_path]
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            )
+            stdout, _ = await _communicate_bounded(process)
+        except (OSError, asyncio.TimeoutError, RuntimeError) as exc:
+            logger.warning("Could not probe for a video stream: %s", type(exc).__name__)
+            return None
+        if process.returncode != 0:
+            return None
+        return "0" in stdout.decode("utf-8", errors="replace").split()
 
     async def get_audio_duration(self, file_path: str) -> float:
         """Get audio duration in seconds using FFprobe.

@@ -9,7 +9,6 @@ Handles audio file upload for speech-to-text and text-to-speech synthesis,
 bridging the FastAPI layer with the TTS/STT backend services.
 """
 
-import asyncio
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from typing import Any, Dict, List
@@ -183,26 +182,19 @@ async def voice_listen_api(request: Request, current_user: dict = Depends(get_cu
 SERVER_PLAYBACK_HEADER = "X-Server-Playback"
 
 
-async def _play_on_server(request: Request, text: str) -> str:
-    """Speak *text* on the server's own speakers. Returns the header value.
+async def _play_on_server(request: Request, text: str, audio: bytes) -> str:
+    """Play *audio*, the speech client's rendering of *text*, on the server's speakers. Returns the header value.
 
-    The optional pyttsx3 ``voice_interface`` is the only thing that can do this,
-    and it is absent whenever that import failed at boot. Absence and failure are
-    both *reported*, not raised: the caller still receives the synthesized audio
-    and can play it itself. Raising here would put the boot accident back in
-    charge of the response, which is the whole defect (#17779).
-
-    DELIBERATE RESERVE (#17783): this calls ``speak_text`` (pyttsx3, on-device) and not
-    ``VoiceInterface.speak_with_fallback`` (nor ``listen_with_fallback``, which has no caller either).
-    The fallback chain ends in gTTS, which sends the text to a third party outside the guarded
-    fetch and its egress policy, so wiring it here would let a failed local engine silently
-    egress what the user asked to be spoken. The chain stays until its online backend goes through the guard.
+    ``voice_interface`` falls back to the offline engine when the audio cannot be played, and to nothing
+    else: no playback path sends the text off this host (#23678). Absence and failure are both *reported*,
+    not raised: the caller still receives the synthesized audio and can play it itself. Raising here would
+    put a boot accident back in charge of the response, which is the whole defect (#17779).
     """
     voice_interface = getattr(request.app.state, "voice_interface", None)
     if voice_interface is None:
         logger.warning("#17779: play_locally requested but no local voice interface is loaded")
         return "unavailable"
-    result = await voice_interface.speak_text(text)
+    result = await voice_interface.speak_text(text, audio)
     if result.get("status") == "success":
         return "played"
     logger.warning("#17779: server-side playback failed: %s", result.get("message"))
@@ -267,7 +259,7 @@ async def voice_speak_api(
     # Canonical TTS is the pocket-tts worker, always available and the only
     # synthesizer this route uses. Audit after synthesis — see voice_synthesize_api.
     response = await _synthesized_audio_response(text, voice_id, language, stream)
-    playback = await _play_on_server(request, text) if play_locally else "not-requested"
+    playback = await _play_on_server(request, text, response.body) if play_locally else "not-requested"
     response.headers[SERVER_PLAYBACK_HEADER] = playback
     security_layer.audit_log(
         "voice_speak",
@@ -482,7 +474,7 @@ class TranscriptionFailed(RuntimeError):
 
 
 def _whisper_sync(pipe, audio_bytes: bytes, mime: str, language: str = "") -> dict:
-    """Blocking Whisper inference for this route — call via asyncio.to_thread (#1030).
+    """Blocking Whisper inference for this route — call via run_inference (#1030, #23121).
 
     The inference itself is `media.audio.pipeline.transcribe_bytes` (#17780);
     this function is now only what is SPECIFIC to `/voice/transcribe`:
@@ -504,10 +496,12 @@ def _whisper_sync(pipe, audio_bytes: bytes, mime: str, language: str = "") -> di
     # module level pulls in a chain that writes a temp file during import. The
     # original code had this import function-local too -- that was a hermeticity
     # boundary, not laziness, and #17780 briefly mistook it for one.
-    from media.audio.pipeline import transcribe_bytes  # noqa: PLC0415
+    from media.audio.pipeline import TranscriptionEngineHung, transcribe_bytes  # noqa: PLC0415
 
     try:
         result = transcribe_bytes(pipe, audio_bytes, mime=mime, language=language)
+    except TranscriptionEngineHung:
+        raise
     except Exception as exc:
         logger.warning("Whisper transcription failed: %s", exc)
         raise TranscriptionFailed("Speech transcription failed", 500) from exc
@@ -535,8 +529,13 @@ async def _transcribe_with_whisper(audio_bytes: bytes, content_type: str, langua
 
     The first call downloads and loads the model, so the load must not run on the loop.
     """
+    from media.audio.pipeline import TranscriptionEngineHung, run_inference  # noqa: PLC0415 -- see _whisper_sync
+
     ct = content_type.split(";")[0].strip()
-    return await asyncio.to_thread(_load_and_transcribe, audio_bytes, ct, language)
+    try:
+        return await run_inference(_load_and_transcribe, audio_bytes, ct, language)
+    except TranscriptionEngineHung as exc:  # #23121
+        raise TranscriptionFailed("Speech recognition is not responding; a restart may be needed", 503) from exc
 
 
 @router.post("/transcribe", response_model=VoiceTranscribeResponse)

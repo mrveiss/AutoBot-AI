@@ -33,6 +33,7 @@ from autobot_shared.ssot_config import config
 from autobot_shared.store_authority import system_of_record
 from autobot_shared.time_utils import now_utc
 from services.telemetry_settings import get_telemetry_settings
+from services.voice_realtime_access import newest_sessions
 from services.voice_realtime_usage import EndedSession, EndStep, SessionLocks, UsageDelta, update_in_redis, usage_view
 
 logger = get_logger(__name__)
@@ -295,39 +296,36 @@ class VoiceRealtimeTelemetry(AsyncRedisClientMixin):
         """Return the current (or completed) record for a session."""
         return await self._load_record(session_id)
 
+    async def get_session_strict(self, session_id: str) -> RealtimeSessionRecord | None:
+        """The record for an ownership check: with telemetry on, an unreadable Redis raises unless a local copy (or
+        the queued end of a session that ended during an outage) answers."""
+        queued = self._ended_unflushed.get(session_id)
+        local = self._in_memory_sessions.get(session_id) or (queued.ended if queued else None)
+        if not get_telemetry_settings()["enabled"]:
+            return local
+        try:
+            redis = await self._get_redis()
+            if redis is None:
+                raise ConnectionError("no Redis client")
+            raw = await redis.get(_session_key(session_id))
+        except Exception:
+            if local is None:
+                raise
+            return local
+        return _parse_record(raw, session_id) or local
+
     async def list_recent_sessions(
         self,
         user_id: str | None = None,
         limit: int = 20,
     ) -> list[RealtimeSessionRecord]:
-        """Return recent session records, optionally filtered by user."""
+        """The newest session records, filtered by user before the limit is applied (#23695)."""
         redis = await self._get_redis()
         if redis is None:
             return []
-
-        pattern = f"{_KEY_PREFIX}:*"
-        keys = []
-        async for key in redis.scan_iter(match=pattern, count=100):
-            keys.append(key)
-            if len(keys) >= limit * 5:  # fetch extra for filtering
-                break
-
-        records = []
-        for key in keys:
-            raw = await redis.get(key)
-            if raw is None:
-                continue
-            try:
-                data = json.loads(raw)
-                rec = RealtimeSessionRecord.from_dict(data)
-                if user_id is not None and rec.user_id != user_id:
-                    continue
-                records.append(rec)
-            except Exception:
-                logger.debug("voice_realtime: failed to parse record key=%s", key)
-
-        records.sort(key=lambda r: r.started_at, reverse=True)
-        return records[:limit]
+        return await newest_sessions(
+            redis, pattern=f"{_KEY_PREFIX}:*", parse=_parse_record, user_id=user_id, limit=limit
+        )
 
     # ── Private helpers ───────────────────────────────────────────────────────
 
@@ -533,7 +531,9 @@ def _parse_record(raw: str | bytes | None, session_id: str) -> RealtimeSessionRe
     if raw is None:
         return None
     try:
-        return RealtimeSessionRecord.from_dict(json.loads(raw))
+        record = RealtimeSessionRecord.from_dict(json.loads(raw))
+        _parse_iso(record.started_at)  # an unreadable start time is an unreadable record
+        return record
     except Exception as exc:
         logger.warning("voice_realtime: failed to parse record session_id=%s: %s", session_id, exc)
         return None

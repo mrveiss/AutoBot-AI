@@ -14,6 +14,7 @@ from llc.models.attachment import LLCWorkItemAttachment
 from llc.models.attachment_deletion import LLCAttachmentFileDeletion
 from llc.services import attachment_files as files
 from llc.services import attachment_outbox as outbox
+from llc.services import removal_outbox
 from llc.services.attachment_service import AttachmentNotFound, AttachmentService
 from llc.services.attachment_test_support_19756 import (  # noqa: F401
     _COMPANY,
@@ -107,9 +108,8 @@ async def test_a_lost_race_drains_nothing_and_unlinks_nothing(root):
 def test_the_claim_is_skip_locked_oldest_attempt_first_and_excludes_stuck_and_foreign_entries(root):
     from sqlalchemy.dialects import postgresql
 
-    sql = str(
-        outbox.claim_statement("node-a").compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
-    )
+    claim = removal_outbox.claim_statement(outbox._policy("node-a"))
+    sql = str(claim.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
     assert "FOR UPDATE SKIP LOCKED" in sql and "NULLS FIRST" in sql
     assert "root_id = 'node-a'" in sql and "stuck_at IS NULL" in sql and "last_attempt_at <=" in sql
 
@@ -141,7 +141,7 @@ async def test_the_claim_runs_on_sqlite_and_selects_only_what_this_node_may_drai
     async with made() as session:
         session.add_all([*mine, foreign])
         await session.commit()
-        claimed = (await session.execute(outbox.claim_statement("me"))).scalars().all()
+        claimed = (await session.execute(removal_outbox.claim_statement(outbox._policy("me")))).scalars().all()
     await engine.dispose()
     # never-attempted first, then the older attempt; not the just-tried one (backoff), the stuck one or the foreign one
     assert [e.storage_path for e in claimed] == ["/x/0", "/x/1"]

@@ -84,6 +84,7 @@ router = APIRouter(
 
 from autobot_shared.proxy_utils import get_client_ip
 from autobot_shared.rate_limiter_window import WindowFailurePolicy, WindowQuota
+from autobot_shared.redis_utils import decode_redis_value
 
 _a2a_limiter = WindowQuota.for_scope(
     "a2a",
@@ -332,8 +333,7 @@ async def _pubsub_reader(pubsub, queue: BoundedEventQueue, task_id: str) -> None
         async for msg in pubsub.listen():
             if msg["type"] == "message":
                 data = msg["data"]
-                if isinstance(data, bytes):
-                    data = data.decode("utf-8")
+                data = decode_redis_value(data)
                 if await enqueue_pubsub_data(queue, data, task_id):
                     return
     except Exception as exc:

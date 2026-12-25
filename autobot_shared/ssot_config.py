@@ -56,6 +56,8 @@ from autobot_shared.log_dir import DEFAULT_LOG_LEVEL, LOGS_DIR_DEFAULT, resolve_
 from autobot_shared.paths import install_base_dir, project_root
 from autobot_shared.secret_redaction import RedactedReprMixin
 from autobot_shared.ssot_chat_graph_settings import ChatGraphSettings
+from autobot_shared.ssot_checked_values import LowerCase, PositiveSecondsSettings
+from autobot_shared.ssot_claude_cli import ClaudeCliSettings
 from autobot_shared.ssot_company_os_flags import CompanyOsFeatureFlags
 from autobot_shared.ssot_llm_oauth_config import LlmOAuthConfig
 from autobot_shared.ssot_misc_settings import MiscSplitSettings
@@ -164,18 +166,18 @@ class VMConfig(RedactedSettings):
     )
 
     # Issue #2953: Defaults changed to 127.0.0.1 for single-host installs.
-    # Distributed installs override these via AUTOBOT_*_HOST env vars in .env.
+    # Distributed installs override these via AUTOBOT_*_HOST env vars in .env; .env.base ships them blank (#23766).
     main: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_BACKEND_HOST")
     main_bind: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_BACKEND_BIND_HOST")  # listen address (#18810)
-    frontend: str = Field(default="127.0.0.1", alias="AUTOBOT_FRONTEND_HOST")
-    npu: str = Field(default="127.0.0.1", alias="AUTOBOT_NPU_WORKER_HOST")
-    redis: str = Field(default="127.0.0.1", alias="AUTOBOT_REDIS_HOST")
-    aistack: str = Field(default="127.0.0.1", alias="AUTOBOT_AI_STACK_HOST")
-    chromadb: str = Field(default="127.0.0.1", alias="AUTOBOT_CHROMADB_HOST")
-    browser: str = Field(default="127.0.0.1", alias="AUTOBOT_BROWSER_SERVICE_HOST")
+    frontend: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_FRONTEND_HOST")
+    npu: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_NPU_WORKER_HOST")
+    redis: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_REDIS_HOST")
+    aistack: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_AI_STACK_HOST")
+    chromadb: str = Field(default="127.0.0.1", alias="AUTOBOT_CHROMADB_HOST")  # blank = the local store
+    browser: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_BROWSER_SERVICE_HOST")
     tts: str = Field(default="127.0.0.1", alias="AUTOBOT_TTS_WORKER_HOST")
     slm: str = Field(default="127.0.0.1", alias="AUTOBOT_SLM_HOST")  # Issue #768, #2953
-    ollama: str = Field(default="127.0.0.1", alias="AUTOBOT_OLLAMA_HOST")
+    ollama: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_OLLAMA_HOST")
 
 
 class PortConfig(RedactedSettings):
@@ -340,7 +342,7 @@ class LLMConfig(RedactedSettings, ChatGraphSettings):
     llamaindex_llm_provider: str = Field(default="ollama", alias="AUTOBOT_LLAMAINDEX_LLM_PROVIDER")
     llamaindex_llm_endpoint: str = Field(default="http://127.0.0.1:11434", alias="AUTOBOT_LLAMAINDEX_LLM_ENDPOINT")
     llamaindex_llm_model: str = Field(default=DEFAULT_LLM_MODEL, alias="AUTOBOT_LLAMAINDEX_LLM_MODEL")
-    llamaindex_embedding_provider: str = Field(default="ollama", alias="AUTOBOT_LLAMAINDEX_EMBEDDING_PROVIDER")
+    llamaindex_embedding_provider: LowerCase = Field(default="ollama", alias="AUTOBOT_LLAMAINDEX_EMBEDDING_PROVIDER")
     llamaindex_embedding_endpoint: str = Field(
         default="http://127.0.0.1:11434", alias="AUTOBOT_LLAMAINDEX_EMBEDDING_ENDPOINT"
     )
@@ -541,13 +543,12 @@ class LLMConfig(RedactedSettings, ChatGraphSettings):
         return self.get_endpoint_for_provider(provider)
 
 
-class TimeoutConfig(RedactedSettings):
+class TimeoutConfig(RedactedSettings, PositiveSecondsSettings):
     """
     Timeout configuration — all values in seconds unless noted.
 
-    Fields are env-overridable via AUTOBOT_TIMEOUT_* variables.  The
-    existing AUTOBOT_API_TIMEOUT / AUTOBOT_LLM_TIMEOUT / … aliases are
-    preserved for backward compatibility.
+    Fields are env-overridable via AUTOBOT_TIMEOUT_* variables. The existing AUTOBOT_API_TIMEOUT /
+    AUTOBOT_LLM_TIMEOUT / … aliases are preserved for backward compatibility.
     """
 
     model_config = SettingsConfigDict(
@@ -1217,7 +1218,7 @@ class DatabasePoolConfig(RedactedSettings):
     )
 
 
-class PathConfig(RedactedSettings, SSHIdentitySettings):
+class PathConfig(RedactedSettings, SSHIdentitySettings, ClaudeCliSettings):
     """File-system path configuration.
 
     Provides a single source of truth for well-known AutoBot directories so
@@ -1281,13 +1282,7 @@ class PathConfig(RedactedSettings, SSHIdentitySettings):
         validation_alias=AliasChoices("AUTOBOT_SSH_KEY_PATH", "SLM_SSH_KEY"),
     )
 
-    # Override for the `claude` CLI binary (LLC claude_code adapter, GH#12478); empty =
-    # PATH, then per-user install locations (set it when ~/.local/bin is off the service PATH).
-    claude_cli_path: str = Field(default="", alias="AUTOBOT_CLAUDE_CLI_PATH")
-    # Claude Code user-level config dir (agents/, skills/); empty = ~/.claude of the backend account.
-    claude_config_dir: str = Field(
-        default="", validation_alias=AliasChoices("AUTOBOT_CLAUDE_CONFIG_DIR", "CLAUDE_CONFIG_DIR")
-    )
+    system_config_dir: str = Field(default="/etc/autobot", alias="AUTOBOT_SYSTEM_CONFIG_DIR")  # secret env files
 
     def resolve(self, relative: str) -> Path:
         """Resolve a path relative to base_dir."""
@@ -1620,11 +1615,11 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     voice_disabled_tools: str = Field(default="", alias="AUTOBOT_VOICE_DISABLED_TOOLS")
     voice_realtime_model: str = Field(default="gpt-realtime-2", alias="AUTOBOT_VOICE_REALTIME_MODEL")
     voice_realtime_provider: str = Field(
-        default="openai",
+        default="",
         alias="AUTOBOT_VOICE_REALTIME_PROVIDER",
         description=(
-            "Active realtime voice provider (#9025): openai | gemini | elevenlabs | ultravox. "
-            "Default openai keeps current behaviour; unconfigured/unknown selections fall back to openai."
+            "Realtime voice provider (#9025): openai | gemini | elevenlabs | ultravox. Unset means none: "
+            "audio goes only to a provider chosen here, with no default and no fallback (#17736)."
         ),
     )
     voice_realtime_max_seconds: int = Field(

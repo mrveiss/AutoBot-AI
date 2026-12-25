@@ -27,11 +27,11 @@ source "$SCRIPT_DIR/lib/ssot-config.sh" 2>/dev/null || source "$SCRIPT_DIR/../li
 }
 
 # Assign SSOT variables with fallbacks
-BACKEND_HOST="${AUTOBOT_BACKEND_HOST:-localhost}"
+BACKEND_HOST="${AUTOBOT_BACKEND_HOST}"
 BACKEND_PORT="${AUTOBOT_BACKEND_PORT:-8001}"
-FRONTEND_HOST="${AUTOBOT_FRONTEND_HOST:-localhost}"
+FRONTEND_HOST="${AUTOBOT_FRONTEND_HOST}"
 FRONTEND_PORT="${AUTOBOT_FRONTEND_PORT:-5173}"
-REDIS_HOST="${AUTOBOT_REDIS_HOST:-localhost}"
+REDIS_HOST="${AUTOBOT_REDIS_HOST}"
 
 echo ""
 echo "PTY Collaboration - System Status Check"

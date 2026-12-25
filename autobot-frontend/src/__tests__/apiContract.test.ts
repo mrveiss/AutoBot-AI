@@ -109,7 +109,9 @@ const FROZEN: FrozenEntry[] = [
 // 186 less 1: batch-jobs cancel is no longer a dynamic family (#22613); it resolves to the served
 // POST /api/batch-jobs/{id}/cancel (#18751), so the screen's Cancel adds no unresolved site.
 // Main's later shrink to 184 is adopted. 181: the cleanup cards name their routes as literals (#23456).
-const UNRESOLVED_COUNT = 181
+// 180: the visual browser's worker calls name their routes as literals in useBrowserWorkerApi (#22142).
+// 179: getHealthScore names its route as a literal ApiClient.call instead of a built URL (#23164).
+const UNRESOLVED_COUNT = 179
 
 function only(modules: Record<string, string>, what: string): string {
   const text = Object.values(modules)[0]

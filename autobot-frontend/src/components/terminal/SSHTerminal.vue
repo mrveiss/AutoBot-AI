@@ -9,7 +9,7 @@
         class="reconnect-btn"
         @click="connect"
       >
-        <Icon name="sync-alt" /> Reconnect
+        <Icon name="sync-alt" /> {{ t('terminal.reconnect') }}
       </button>
     </div>
 
@@ -25,11 +25,13 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import '@xterm/xterm/css/xterm.css'
+import { useI18n } from 'vue-i18n'
 import { createLogger } from '@/utils/debugUtils'
 import { buildAuthenticatedWsSubprotocols } from '@/utils/buildAuthenticatedWsUrl'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { useWebSocket } from '@/composables/useWebSocket'
 
+const { t } = useI18n()
 const logger = createLogger('SSHTerminal')
 
 // Props
@@ -94,8 +96,8 @@ const { send: wsSend, connect: wsConnect, disconnect: wsDisconnect, isConnected:
   },
   onError: () => {
     connectionState.value = 'error'
-    errorMessage.value = 'Connection error'
-    emit('error', 'Connection error')
+    errorMessage.value = t('terminal.connectionError')
+    emit('error', t('terminal.connectionError'))
   },
   onClose: (event, info) => {
     logger.info('SSH WebSocket closed:', { code: event.code, reason: event.reason })
@@ -109,13 +111,13 @@ const { send: wsSend, connect: wsConnect, disconnect: wsDisconnect, isConnected:
 const statusText = computed(() => {
   switch (connectionState.value) {
     case 'connecting':
-      return 'Connecting to host...'
+      return t('terminal.connecting')
     case 'connected':
-      return 'Connected'
+      return t('terminal.connected')
     case 'error':
-      return `Error: ${errorMessage.value}`
+      return t('terminal.statusError', { message: errorMessage.value })
     default:
-      return 'Disconnected'
+      return t('terminal.disconnected')
   }
 })
 
@@ -193,8 +195,8 @@ const connect = () => {
   if (subprotocols === null) {
     logger.warn('No auth token available, cannot connect to SSH WebSocket')
     connectionState.value = 'error'
-    errorMessage.value = 'Not authenticated'
-    emit('error', 'Not authenticated')
+    errorMessage.value = t('terminal.notAuthenticated')
+    emit('error', t('terminal.notAuthenticated'))
     return
   }
   logger.info('Connecting to SSH WebSocket')
@@ -238,7 +240,7 @@ const handleMessage = (message: SSHTerminalMessage) => {
       logger.error('SSH error:', message.content)
       errorMessage.value = message.content ?? ''
       if (terminal) {
-        terminal.write(`\r\n\x1b[31mError: ${message.content}\x1b[0m\r\n`)
+        terminal.write(`\r\n\x1b[31m${t('terminal.statusError', { message: message.content })}\x1b[0m\r\n`)
       }
       break
 

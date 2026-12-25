@@ -24,7 +24,7 @@ source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
 LOCAL_FRONTEND_DIR="${PROJECT_ROOT}/autobot-slm-frontend"
 
 # Remote Configuration
-FRONTEND_VM="${AUTOBOT_FRONTEND_HOST:-localhost}"
+FRONTEND_VM="${AUTOBOT_FRONTEND_HOST}"
 FRONTEND_USER="${AUTOBOT_SSH_USER:-autobot}"
 SSH_KEY="${AUTOBOT_SSH_KEY:-$HOME/.ssh/autobot_key}"
 
@@ -215,7 +215,7 @@ restart_frontend_service() {
         cd /opt/autobot/src/autobot-slm-frontend
 
         # Set environment variables
-        export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST:-localhost}
+        export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST}
         export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT:-8001}
         export NODE_ENV=development
 

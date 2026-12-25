@@ -26,6 +26,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import AsyncIterable, Awaitable, Callable, Iterator, List, Optional
 
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 
@@ -221,18 +222,8 @@ async def _stage(handle, chunks: AsyncIterable[bytes], limit: int) -> tuple[int,
         if written > limit:
             raise UploadRejected(f"a chunk here may hold at most {limit} bytes")
         digest.update(piece)
-        await _finish_even_if_cancelled(handle.write, piece)
+        await finish_through_cancel(asyncio.to_thread(handle.write, piece), name="upload chunk write")
     return written, digest.hexdigest()
-
-
-async def _finish_even_if_cancelled(function, *args) -> None:
-    """A thread can't be stopped, so a cancelled request waits for its write before anything cuts back."""
-    task = asyncio.ensure_future(asyncio.to_thread(function, *args))
-    try:
-        await asyncio.shield(task)
-    except asyncio.CancelledError:
-        await asyncio.gather(task, return_exceptions=True)
-        raise
 
 
 def _cap(session: UploadSession, offset: int) -> int:
@@ -271,7 +262,7 @@ async def write_chunk(
                 raise UploadChunkChecksum("the chunk's checksum doesn't match, so it wasn't kept")
             if not written:
                 raise UploadRejected("the chunk is empty")
-            await _finish_even_if_cancelled(_flush_to_disk, handle)
+            await finish_through_cancel(asyncio.to_thread(_flush_to_disk, handle), name="upload chunk flush")
         except BaseException as exc:  # a dropped connection too: only whole chunks count
             _cut_back(handle, offset)  # not awaited: a cancelled request must still cut back
             if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:

@@ -3,12 +3,20 @@
 // #22349: the presentational parts the voice panel and the voice overlay share -- state ring, mic button, notices,
 // hands-free controls and the mode controls.
 import { describe, it, expect, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { BaseSelectMenu } from '@autobot/ui'
 vi.mock('vue-i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('vue-i18n')>()),
   useI18n: () => ({ t: (k: string) => k, locale: { value: 'en' } }),
 }))
+
+const providers = vi.hoisted(() => ({ body: { selected: '', providers: [] as unknown[] }, down: false }))
+vi.mock('@/utils/ApiClient', () => ({ default: {
+  call: async () => {
+    if (providers.down) throw new Error('offline')
+    return providers.body
+  },
+} }))
 
 import VoiceStateRing from '../VoiceStateRing.vue'
 import VoiceMicButton from '../VoiceMicButton.vue'
@@ -118,6 +126,39 @@ describe('VoiceModeControls (#22349)', () => {
     expect(select.props('label')).toBe('chat.voice.conversationMode')
     select.vm.$emit('update:modelValue', 'full-duplex')
     expect(wrapper.emitted('update:mode')?.[0]).toEqual(['full-duplex'])
+  })
+
+  it.each([
+    ['nothing is selected', '', true, 'webrtc'],
+    ['the chosen provider has no key', 'openai', false, 'webrtc'],
+    ['the chosen provider cannot take a WebRTC call', 'openai', true, 'websocket'],
+    ['the provider is chosen and configured', 'openai', true, 'webrtc'],
+  ])('offers realtime by provider name, or disabled: %s', async (label, selected, configured, transport) => {
+    providers.body = { selected, providers: [{ id: 'openai', name: 'OpenAI Realtime', configured, transport }] }
+    const wrapper = mountModes()
+    await flushPromises()
+
+    const options = wrapper.findComponent(BaseSelectMenu).props('options') as { label: string; disabled?: boolean }[]
+    const usable = label === 'the provider is chosen and configured'
+    expect(options[3].label.includes('OpenAI Realtime')).toBe(usable)
+    expect(Boolean(options[3].disabled)).toBe(!usable)
+  })
+
+  it('says that the provider lookup failed, and offers realtime after a retry', async () => {
+    providers.body = { selected: 'openai', providers: [{ id: 'openai', name: 'OpenAI Realtime', configured: true, transport: 'webrtc' }] }
+    providers.down = true
+    const wrapper = mountModes()
+    await flushPromises()
+    const notice = wrapper.get('[data-testid="voice-provider-failed"]')
+    expect(notice.text()).toContain('common.errorBoundary.fetchError')
+
+    providers.down = false
+    await notice.get('button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="voice-provider-failed"]').exists()).toBe(false)
+    const options = wrapper.findComponent(BaseSelectMenu).props('options') as { label: string }[]
+    expect(options[3].label).toContain('OpenAI Realtime')
   })
 
   it('shows the language upper-cased', () => {

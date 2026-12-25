@@ -15,8 +15,9 @@ import pytest
 from fastapi import HTTPException
 
 from api import user_provider_credentials as routes
+from autobot_shared.fake_credentials import openai_api_key
 
-_KEY = "sk-USER-PROVIDER-VALUE-22627"  # pragma: allowlist secret
+_KEY = openai_api_key(body="USER-PROVIDER-VALUE-22627")
 _USER = uuid.uuid4()
 _NAME = "provider_credential_openai"
 

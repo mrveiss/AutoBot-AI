@@ -24,6 +24,7 @@ from autobot_shared.leader_lease import LeaderLease
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.redis_scan import scan_keys
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge.connectors.sync_lease import ConnectorSyncBusy, ConnectorSyncUnavailable, connector_sync_lease
 
 logger = get_logger(__name__)
@@ -81,7 +82,7 @@ _LEADER_KEY = "connector:scheduler:leader"
 
 def _decode(val: object) -> str:
     """Decode bytes to str; pass-through str."""
-    return val.decode() if isinstance(val, bytes) else val  # type: ignore[return-value]
+    return decode_redis_value(val)
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,68 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""Helpers of the knowledge audio routes in ``api/knowledge.py`` (#18014, #23209, #23678)."""
+
+import asyncio
+
+from fastapi import HTTPException
+
+from api.schemas_knowledge_audio import AudioIngestRequest
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_SIZE, whisper_size
+
+logger = get_logger(__name__)
+
+
+def form_whisper_model(value: object) -> str:
+    """The multipart ``whisper_model`` field, checked like the URL route's; an unknown size is a 400."""
+    try:
+        return whisper_size(value)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Unknown whisper_model size") from exc
+
+
+def audio_ingest_message(requested: str, word_count: int) -> str:
+    """The success message, naming the model that transcribed whatever size was requested."""
+    used = f"Whisper {SPEECH_TO_TEXT_SIZE}"
+    if requested != SPEECH_TO_TEXT_SIZE:
+        used += f"; the requested size {requested} is not available"
+    return f"Audio transcribed with {used}, and indexed ({word_count} words)"
+
+
+def audio_ingest_result(requested: str, word_count: int, metadata: dict) -> dict:
+    """The response fields that describe the transcription: the message, and any stretch without speech."""
+    message = audio_ingest_message(requested, word_count)
+    gaps = metadata.get("no_speech")
+    if gaps:
+        message += f". No speech found in {gaps}"
+    return {"message": message, "no_speech": gaps}
+
+
+async def fetch_transcript(connector, source_id: str):
+    """``connector.fetch_content``, with each way of failing answered by its status and a fixed message."""
+    # Imported here: these packages pull the decode and speech stacks (#17138).
+    from knowledge.connectors.audio_connector import SpeechModelUnavailableError
+    from media.audio.recording_energy import UnmeasurableAudioError
+
+    try:
+        return await connector.fetch_content(source_id)
+    except UnmeasurableAudioError as exc:
+        logger.warning("Audio ingest refused: %s", exc)
+        raise HTTPException(status_code=422, detail="The recording could not be decoded or is too long") from exc
+    except SpeechModelUnavailableError as exc:
+        logger.warning("Audio ingest has no speech recognition: %s", exc)
+        raise HTTPException(status_code=503, detail="Speech recognition is not available") from exc
+    except asyncio.TimeoutError as exc:
+        logger.warning("Audio ingest timed out: %s", exc)
+        raise HTTPException(status_code=504, detail="Transcription timed out") from exc
+
+
+__all__ = [
+    "AudioIngestRequest",
+    "audio_ingest_message",
+    "audio_ingest_result",
+    "fetch_transcript",
+    "form_whisper_model",
+]

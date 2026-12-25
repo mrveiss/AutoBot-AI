@@ -1528,7 +1528,15 @@
         "analysisCompareFirst": "First file",
         "analysisCompareSecond": "Second file",
         "analysisCompareAction": "Compare",
-        "analysisCompareResult": "Similarity {similarity}%, quality change {change}"
+        "analysisCompareResult": "Similarity {similarity}%, quality change {change}",
+        "criticalCount": "{count} critical",
+        "highCount": "{count} high",
+        "issuesCount": "{count} issue | {count} issues",
+        "findingsCount": "{count} finding | {count} findings",
+        "suggestionsCount": "{count} suggestion | {count} suggestions",
+        "technicalDebtHours": "{hours}h debt",
+        "owaspCategory": "OWASP: {category}",
+        "metricTesting": "Testing"
       },
       "duplicates": {
         "title": "Duplicate Code Detection",
@@ -1759,10 +1767,8 @@
         "apiTestResults": "API Tests: {passed}/{total} passed",
         "apiTestSkippedNoSource": "{name}: skipped (no source selected)",
         "apiTestsFailed": "API tests failed: {error}",
-        "codeIntelLocalPathRequired": "Code intelligence analysis requires a local path. Code sources are stored on the SLM server — use a custom path on the analysis backend.",
         "codeSmellsFound": "Found {count} code smells in {files} files ({time}ms)",
         "codeSmellsFailed": "Code smell analysis failed: {error} ({time}ms)",
-        "healthScoreLocalPathRequired": "Health score requires a local path. Code sources are stored on the SLM server — use a custom path on the analysis backend.",
         "healthScoreResult": "Health Score: {score}/100 (Grade: {grade}) - {issues} issues ({time}ms)",
         "healthScoreFailed": "Health score failed: {error} ({time}ms)",
         "reportExported": "Report exported successfully",
@@ -3127,6 +3133,7 @@
       "uploadFiles": "Upload files",
       "uploadedSuccessfully": "Uploaded successfully",
       "uploading": "Uploading",
+      "noSpeechRanges": "No speech recognised in: {ranges}",
       "urlLabel": "URL",
       "useAutoDetected": "Use auto detected",
       "visGroup": "Vis group",
@@ -5789,7 +5796,13 @@
       "interrupted": "^C (Process interrupted by user)",
       "error": "Error: {error}"
     },
-    "urlCopied": "Terminal URL copied to clipboard!"
+    "urlCopied": "Terminal URL copied to clipboard!",
+    "connectionError": "Connection error",
+    "connecting": "Connecting to host...",
+    "connected": "Connected",
+    "disconnected": "Disconnected",
+    "statusError": "Error: {message}",
+    "notAuthenticated": "Not authenticated"
   },
   "llm": {
     "unavailable": "Unavailable",

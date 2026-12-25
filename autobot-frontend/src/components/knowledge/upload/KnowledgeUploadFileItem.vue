@@ -41,6 +41,9 @@
     <p v-if="item.status === 'completed'" class="file-status success m-0 flex items-center gap-2 text-sm text-[var(--ok-fg)]">
       <Icon name="check-circle" aria-hidden="true" />{{ $t('knowledge.upload.uploadedSuccessfully') }}
     </p>
+    <p v-if="item.status === 'completed' && item.noSpeech" class="file-no-speech m-0 flex items-center gap-2 text-sm text-[var(--muted)]">
+      <Icon name="info-circle" aria-hidden="true" />{{ $t('knowledge.upload.noSpeechRanges', { ranges: item.noSpeech }) }}
+    </p>
     <p v-if="item.status === 'failed'" class="file-status error m-0 flex items-center gap-2 text-sm text-[var(--bad-fg)]">
       <Icon name="exclamation-circle" aria-hidden="true" />{{ item.errorMessage || $t('knowledge.upload.uploadFailed') }}
     </p>

@@ -372,6 +372,7 @@
       "contentLabel": "Content label",
       "titleLabel": "Title label",
       "accessUser": "Access user",
+      "noSpeechRanges": "در این بازه‌ها گفتاری تشخیص داده نشد: {ranges}",
       "urlLabel": "Url label",
       "accessHint": "Access hint",
       "visibilityHint": "Visibility hint",
@@ -618,7 +619,14 @@
       "interrupted": "^C (فرایند توسط کاربر قطع شد)",
       "error": "خطا: {error}"
     },
-    "urlCopied": "نشانی URL ترمینال در کلیپ‌بورد کپی شد!"
+    "urlCopied": "نشانی URL ترمینال در کلیپ‌بورد کپی شد!",
+    "connectionError": "خطای اتصال",
+    "reconnect": "اتصال دوباره",
+    "connecting": "در حال اتصال به میزبان...",
+    "connected": "متصل",
+    "disconnected": "قطع‌شده",
+    "statusError": "خطا: {message}",
+    "notAuthenticated": "احراز هویت نشده"
   },
   "desktop": {
     "interface": {

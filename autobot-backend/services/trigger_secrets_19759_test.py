@@ -13,6 +13,7 @@ import pytest
 from fastapi import HTTPException
 
 from api.triggers import create_trigger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_constants import TTL_1_HOUR
 from services import trigger_secrets
 from services.trigger_secrets import (
@@ -265,9 +266,7 @@ async def test_a_failed_trigger_write_leaves_neither_trigger_nor_secret(with_enc
         with pytest.raises(ConnectionError):
             await svc.register_trigger(_webhook())
         remaining = {t.id for t in await svc.list_triggers()}
-        by_workflow = {
-            i.decode() if isinstance(i, bytes) else i for i in redis.smembers("workflows:triggers:by_workflow:wf-1")
-        }
+        by_workflow = {decode_redis_value(i) for i in redis.smembers("workflows:triggers:by_workflow:wf-1")}
     assert remaining == {keeper} == by_workflow
     assert redis.get(f"{_PREFIX}{keeper}") is not None
     stored_secrets = [c.args[0] for c in redis.setex.call_args_list if c.args[0].startswith(_PREFIX)]

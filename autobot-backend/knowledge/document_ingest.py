@@ -27,6 +27,7 @@ from autobot_shared.content_digest import content_digest
 from autobot_shared.doc_chunking import chunk_plain_text
 from autobot_shared.env_utils import env_int, env_int_clamped
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.status_enums import OperationOutcome
 from knowledge.chunk_provenance import chunk_page_metadata, locate_chunks
 from knowledge.fact_delete import FACT_NOT_FOUND
@@ -57,10 +58,7 @@ def _record_key(doc_id: str) -> str:
 async def read_ingest_record(kb, doc_id: str) -> Dict[str, str]:
     """Return the ingest record for *doc_id* (empty dict if none)."""
     raw = await asyncio.to_thread(kb.redis_client.hgetall, _record_key(doc_id))
-    return {
-        (k.decode() if isinstance(k, bytes) else k): (v.decode() if isinstance(v, bytes) else v)
-        for k, v in (raw or {}).items()
-    }
+    return {decode_redis_value(k): decode_redis_value(v) for k, v in (raw or {}).items()}
 
 
 async def _write_record(
