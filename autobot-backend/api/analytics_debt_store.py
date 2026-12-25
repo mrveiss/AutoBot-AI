@@ -85,8 +85,7 @@ async def get_antipatterns_from_redis(redis_client, scan_root) -> List[Dict[str,
         ap_data = await asyncio.to_thread(redis_client.get, root_report_key(scan_root))
         if not ap_data:
             return []
-        if isinstance(ap_data, bytes):
-            ap_data = ap_data.decode("utf-8")
+        ap_data = _decode_redis_value(ap_data)
         return [detector_record_to_debt_input(r) for r in json.loads(ap_data).get("anti_patterns", [])]
     except Exception as e:
         logger.warning("Redis anti-pattern fetch failed: %s", e)

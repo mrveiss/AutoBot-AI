@@ -19,7 +19,7 @@
 
     <div v-else-if="context" class="context-sections">
       <!-- System Info -->
-      <div class="context-section">
+      <div v-if="Object.keys(context.system).length > 0" class="context-section">
         <h4 class="section-title">{{ $t('desktop.contextPanel.system') }}</h4>
         <div class="info-grid">
           <div class="info-item">
@@ -47,9 +47,9 @@
             <span class="info-label">{{ $t('desktop.contextPanel.resolution') }}</span>
             <span class="info-value">{{ context.desktop.resolution || $t('desktop.contextPanel.na') }}</span>
           </div>
-          <div class="info-item">
+          <div v-if="context.desktop.active_window" class="info-item">
             <span class="info-label">{{ $t('desktop.contextPanel.activeWindow') }}</span>
-            <span class="info-value text-truncate">{{ context.desktop.active_window || $t('desktop.contextPanel.none') }}</span>
+            <span class="info-value text-truncate">{{ context.desktop.active_window }}</span>
           </div>
           <div v-if="context.desktop.window_count" class="info-item">
             <span class="info-label">{{ $t('desktop.contextPanel.windows') }}</span>
@@ -90,37 +90,19 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import ApiClient from '@/utils/ApiClient'
+import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { usePollingJob } from '@/composables/usePollingJob'
 import { createDateFormatter } from '@/utils/formatHelpers'
+import type { components } from '@/types/generated/api'
 
 const { t } = useI18n()
 const logger = createLogger('DesktopContextPanel')
 
-interface DesktopContext {
-  system: {
-    cpu_load_1min?: string
-    cpu_load_5min?: string
-    cpu_load_15min?: string
-    memory_used_mb?: string
-    memory_total_mb?: string
-    memory_percent?: string
-    uptime?: string
-  }
-  desktop: {
-    resolution?: string
-    active_window?: string
-    window_count?: string
-  }
-  processes?: Array<{
-    pid: string
-    cpu: string
-    mem: string
-    command: string
-  }>
-  timestamp: string
-}
+/** The route's own reply type (#22142): a hand-written copy disagreed with it and failed the type check. */
+type DesktopContext = components['schemas']['VncDesktopContextResponse']
+
+const props = defineProps<{ hostId: string }>()
 
 const context = ref<DesktopContext | null>(null)
 const loading = ref(false)
@@ -131,7 +113,9 @@ const { start: startContextPolling } = usePollingJob<DesktopContext | null>(
     loading.value = true
     error.value = null
     try {
-      const data = await ApiClient.get<DesktopContext>('/api/vnc/desktop/context')
+      const data: DesktopContext = await apiClient.call('get', '/api/vnc/desktop/context', {
+        query: { host_id: props.hostId }
+      })
       context.value = data
       return data
     } catch (err: unknown) {

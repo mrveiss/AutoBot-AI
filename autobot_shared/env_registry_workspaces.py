@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""The workspace env vars (#23105) and the Company OS secrets master key (#23110), registered apart from the large
-backend registry."""
+"""The workspace env vars (#23105), the task-container limits (#17920) and the Company OS secrets master key
+(#23110), registered apart from the large backend registry."""
 
 from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
@@ -97,5 +97,84 @@ register_env_var(
             "process kill) before it releases the chat's workspace hold anyway (api/overseer_handlers.py, #23105)."
         ),
         component="backend",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKSPACE_MAX_COUNT",
+        type=int,
+        default=20,
+        description=(
+            "Maximum number of concurrent task workspace containers allowed "
+            "(GH#10544). Raising it allows more concurrent workspaces at the "
+            "cost of more host resource usage; lowering it caps concurrent "
+            "workspace count more tightly (services/docker_task_workspace.py)."
+        ),
+        component="workspace",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKSPACE_DISK_MB",
+        type=int,
+        default=2048,
+        description=(
+            "Disk quota, in MB, applied to a task workspace's storage_opt "
+            "size where the storage driver honours it (GH#10544, GH#11694). "
+            "Raising it allows a workspace to use more disk; lowering it "
+            "caps it more tightly (services/docker_task_workspace.py)."
+        ),
+        component="workspace",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKSPACE_IDLE_SECONDS",
+        type=int,
+        default=4 * 3600,
+        description=(
+            "Idle-expiry window, in seconds, after which an unused task "
+            "workspace container is torn down (GH#10544). Raising it keeps "
+            "an idle workspace around longer for reuse; lowering it "
+            "reclaims idle workspace resources sooner "
+            "(services/docker_task_workspace.py)."
+        ),
+        component="workspace",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKSPACE_CPU_QUOTA",
+        type=int,
+        default=100000,
+        description=(
+            "CPU quota (Docker cpu-quota microseconds per 100ms period) "
+            "applied to a task workspace container (GH#10544). Raising it "
+            "allows a workspace container more CPU time per period; "
+            "lowering it throttles it more tightly "
+            "(services/docker_task_workspace.py)."
+        ),
+        component="workspace",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORKSPACE_PIDS_LIMIT",
+        type=int,
+        default=512,
+        description=(
+            "PID-count limit (Linux pids cgroup) applied to a task workspace "
+            "container, capping process count so a fork-bomb inside it "
+            "cannot exhaust host PIDs (GH#11059). Raising it allows more "
+            "processes inside a workspace; lowering it hardens against a "
+            "fork-bomb more tightly, at the risk of limiting legitimate "
+            "parallelism (services/docker_task_workspace.py)."
+        ),
+        component="workspace",
     )
 )

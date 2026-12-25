@@ -35,11 +35,11 @@ SSH_KEY="${AUTOBOT_SSH_KEY:-$HOME/.ssh/autobot_key}"
 
 # VM Configuration - Using SSOT env vars
 declare -A VMS=(
-    ["frontend"]="${AUTOBOT_FRONTEND_HOST:-localhost}"
-    ["npu-worker"]="${AUTOBOT_NPU_WORKER_HOST:-localhost}"
-    ["redis"]="${AUTOBOT_REDIS_HOST:-localhost}"
-    ["ai-stack"]="${AUTOBOT_AI_STACK_HOST:-localhost}"
-    ["browser"]="${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}"
+    ["frontend"]="${AUTOBOT_FRONTEND_HOST}"
+    ["npu-worker"]="${AUTOBOT_NPU_WORKER_HOST}"
+    ["redis"]="${AUTOBOT_REDIS_HOST}"
+    ["ai-stack"]="${AUTOBOT_AI_STACK_HOST}"
+    ["browser"]="${AUTOBOT_BROWSER_SERVICE_HOST}"
 )
 
 # Expected timezone

@@ -92,7 +92,8 @@ _DIST_ALIASES = {
 # claims. THIS DICT ONLY SHRINKS.
 #
 # EMPTY as of #15035, which cleared the five this shipped with:
-#   * librosa and transformers -> autobot-backend/requirements-media.txt
+#   * librosa                  -> autobot-backend/requirements-media.txt
+#   * transformers             -> autobot-backend/requirements.txt (#19863)
 #   * modal                    -> autobot-backend/requirements-modal.txt
 #   * flask, flask-cors        -> autobot-infrastructure/shared/scripts/requirements.txt
 #   * diskann                  -> not a hard dependency after all. knowledge/tiering.py

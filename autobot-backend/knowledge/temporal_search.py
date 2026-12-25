@@ -15,6 +15,7 @@ from uuid import UUID
 from redis.exceptions import RedisError
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import parse_utc_iso
 
 logger = get_logger(__name__)
@@ -238,7 +239,7 @@ class TemporalSearchService:
         entity_id = await self.redis.get(name_key)
         if not entity_id:
             return None
-        return entity_id.decode() if isinstance(entity_id, bytes) else entity_id
+        return decode_redis_value(entity_id)
 
     async def _get_event(self, event_id: str) -> dict | None:
         """Retrieve event data from Redis JSON."""

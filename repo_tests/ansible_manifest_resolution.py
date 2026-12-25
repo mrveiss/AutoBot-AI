@@ -63,10 +63,10 @@ _ANSIBLE_ROOT = _REPO_ROOT / "autobot-slm-backend" / "ansible"
 # fails `test_every_declared_manifest_exists` rather than resolving to nothing.
 AI_STACK = "autobot-infrastructure/shared/docker/ai-stack/requirements-ai.txt"
 BACKEND = "autobot-backend/requirements.txt"
+BACKEND_MEDIA = "autobot-backend/requirements-media.txt"
 BROWSER = "autobot-browser-worker/requirements.txt"
 NPU = "autobot-npu-worker/requirements.txt"
 NPU_DOCKER = "autobot-infrastructure/autobot-npu-worker/docker/requirements-npu.txt"
-
 TTS = "autobot-tts-worker/requirements.txt"
 GPU_TORCH = "requirements-gpu-torch.txt"
 GPU = "requirements-gpu.txt"
@@ -136,9 +136,9 @@ SITE_MANIFESTS: dict[tuple[str, str], Resolution] = {
         "scripts/build-filtered-requirements.sh and installs the result into this venv (#14272, #14809)",
     ),
     (f"{_ROLES}/backend/tasks/main.yml", "{{ backend_code_dir }}/venv"): Resolution(
-        (BACKEND, GPU_TORCH, GPU, GPU_FAISS),
-        "the role rsyncs autobot-backend/ to the code dir, filters its manifest into the venv, and "
-        "adds the three repo-root GPU manifests on a GPU host (#11134, #15162, #10288, #15163)",
+        (BACKEND, BACKEND_MEDIA, GPU_TORCH, GPU, GPU_FAISS),
+        "filters autobot-backend/'s manifest into the venv, then the optional media libraries in a step that only "
+        "warns (#23661), and the three repo-root GPU manifests on a GPU host (#11134, #15162, #10288, #15163)",
     ),
     # #15684: the role's own pip task moved from a `name:` list to reading
     # autobot-browser-worker/requirements.txt (with chdir, #15733), so it no

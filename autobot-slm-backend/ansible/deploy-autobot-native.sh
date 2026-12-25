@@ -7,11 +7,10 @@ set -e
 # Seamless deployment - user provides credentials once, everything else is automated
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_PROJECT_ROOT="$SCRIPT_DIR"
-while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
-    _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
-done
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" 2>/dev/null || true; : "${AUTOBOT_AI_STACK_PORT:?ssot-config.sh not loaded — AUTOBOT_AI_STACK_PORT unset}"
+source "$SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 cd "$SCRIPT_DIR"
 
 # Colors for output
@@ -56,12 +55,12 @@ main() {
     echo "========================================================="
     echo "  AutoBot Native VM Infrastructure Deployment"
     echo "========================================================="
-    echo "• WSL Host (${AUTOBOT_BACKEND_HOST:-localhost}): Backend + Terminal + noVNC"
-    echo "• VM1 (${AUTOBOT_FRONTEND_HOST:-localhost}): Frontend (Vue.js + Nginx)"
-    echo "• VM2 (${AUTOBOT_NPU_WORKER_HOST:-localhost}): NPU Worker + OpenVINO"
-    echo "• VM3 (${AUTOBOT_REDIS_HOST:-localhost}): Redis Stack + RedisInsight"
-    echo "• VM4 (${AUTOBOT_AI_STACK_HOST:-localhost}): AI Stack + Ollama"
-    echo "• VM5 (${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}): Browser + Playwright + VNC"
+    echo "• WSL Host (${AUTOBOT_BACKEND_HOST}): Backend + Terminal + noVNC"
+    echo "• VM1 (${AUTOBOT_FRONTEND_HOST}): Frontend (Vue.js + Nginx)"
+    echo "• VM2 (${AUTOBOT_NPU_WORKER_HOST}): NPU Worker + OpenVINO"
+    echo "• VM3 (${AUTOBOT_REDIS_HOST}): Redis Stack + RedisInsight"
+    echo "• VM4 (${AUTOBOT_AI_STACK_HOST}): AI Stack + Ollama"
+    echo "• VM5 (${AUTOBOT_BROWSER_SERVICE_HOST}): Browser + Playwright + VNC"
     echo "========================================================="
     echo
 
@@ -103,14 +102,14 @@ main() {
     log "SUCCESS" "🎉 AutoBot Native Deployment Complete!"
     echo
     echo "========================================================="
-    echo "  PRIMARY ACCESS POINT: http://${AUTOBOT_FRONTEND_HOST:-localhost}"
+    echo "  PRIMARY ACCESS POINT: http://${AUTOBOT_FRONTEND_HOST}"
     echo "========================================================="
-    echo "• AutoBot Application: http://${AUTOBOT_FRONTEND_HOST:-localhost}"
-    echo "• Backend API: http://${AUTOBOT_BACKEND_HOST:-localhost}:${AUTOBOT_BACKEND_PORT:-8001}"
-    echo "• Terminal: http://${AUTOBOT_BACKEND_HOST:-localhost}:7681"
-    echo "• noVNC Desktop: http://${AUTOBOT_BACKEND_HOST:-localhost}:${AUTOBOT_VNC_PORT:-6080}"
-    echo "• RedisInsight: http://${AUTOBOT_REDIS_HOST:-localhost}:8002"
-    echo "• AI Stack: http://${AUTOBOT_AI_STACK_HOST:-localhost}:${AUTOBOT_AI_STACK_PORT}"
+    echo "• AutoBot Application: http://${AUTOBOT_FRONTEND_HOST}"
+    echo "• Backend API: http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_BACKEND_PORT:-8001}"
+    echo "• Terminal: http://${AUTOBOT_BACKEND_HOST}:7681"
+    echo "• noVNC Desktop: http://${AUTOBOT_BACKEND_HOST}:${AUTOBOT_VNC_PORT:-6080}"
+    echo "• RedisInsight: http://${AUTOBOT_REDIS_HOST}:8002"
+    echo "• AI Stack: http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}"
     echo "========================================================="
     echo
 }
@@ -132,7 +131,7 @@ setup_ssh_keys() {
 
     # Copy SSH keys to all VMs
     log "INFO" "Installing SSH keys on all VMs (automated after this)..."
-    for ip in "${AUTOBOT_FRONTEND_HOST:-localhost}" "${AUTOBOT_NPU_WORKER_HOST:-localhost}" "${AUTOBOT_REDIS_HOST:-localhost}" "${AUTOBOT_AI_STACK_HOST:-localhost}" "${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}"; do
+    for ip in "${AUTOBOT_FRONTEND_HOST}" "${AUTOBOT_NPU_WORKER_HOST}" "${AUTOBOT_REDIS_HOST}" "${AUTOBOT_AI_STACK_HOST}" "${AUTOBOT_BROWSER_SERVICE_HOST}"; do
         log "INFO" "Setting up SSH key for $ip..."
         sshpass -p "$VM_PASSWORD" ssh-copy-id -i "${AUTOBOT_SSH_KEY:-$HOME/.ssh/autobot_key}" "${AUTOBOT_SSH_USER:-autobot}@$ip" &>/dev/null
     done
@@ -196,13 +195,13 @@ configure_backend() {
     log "INFO" "Configuring environment for native VM deployment..."
     cat > ../.env.native << EOF
 # Native VM Deployment Configuration
-AUTOBOT_DEPLOYMENT_MODE=native
-AUTOBOT_BACKEND_HOST=${AUTOBOT_BACKEND_HOST:-localhost}
-AUTOBOT_REDIS_HOST=${AUTOBOT_REDIS_HOST:-localhost}
-AUTOBOT_AI_STACK_HOST=${AUTOBOT_AI_STACK_HOST:-localhost}
-AUTOBOT_NPU_WORKER_HOST=${AUTOBOT_NPU_WORKER_HOST:-localhost}
-AUTOBOT_BROWSER_SERVICE_HOST=${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}
-AUTOBOT_FRONTEND_HOST=${AUTOBOT_FRONTEND_HOST:-localhost}
+# No AUTOBOT_DEPLOYMENT_MODE: unset is auto-detect, which keeps the hosts below (#19316)
+AUTOBOT_BACKEND_HOST=${AUTOBOT_BACKEND_HOST}
+AUTOBOT_REDIS_HOST=${AUTOBOT_REDIS_HOST}
+AUTOBOT_AI_STACK_HOST=${AUTOBOT_AI_STACK_HOST}
+AUTOBOT_NPU_WORKER_HOST=${AUTOBOT_NPU_WORKER_HOST}
+AUTOBOT_BROWSER_SERVICE_HOST=${AUTOBOT_BROWSER_SERVICE_HOST}
+AUTOBOT_FRONTEND_HOST=${AUTOBOT_FRONTEND_HOST}
 
 # Service Ports
 BACKEND_PORT=8001
@@ -227,11 +226,11 @@ validate_deployment() {
     # Test service endpoints
     log "INFO" "Testing service endpoints..."
     local services=(
-        "${AUTOBOT_FRONTEND_HOST:-localhost}:80:Frontend"
-        "${AUTOBOT_REDIS_HOST:-localhost}:${AUTOBOT_REDIS_PORT:-6379}:Redis"
-        "${AUTOBOT_AI_STACK_HOST:-localhost}:${AUTOBOT_AI_STACK_PORT}:AI-Stack"
-        "${AUTOBOT_NPU_WORKER_HOST:-localhost}:${AUTOBOT_NPU_WORKER_PORT:-8081}:NPU-Worker"
-        "${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}:Browser"
+        "${AUTOBOT_FRONTEND_HOST}:80:Frontend"
+        "${AUTOBOT_REDIS_HOST}:${AUTOBOT_REDIS_PORT:-6379}:Redis"
+        "${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}:AI-Stack"
+        "${AUTOBOT_NPU_WORKER_HOST}:${AUTOBOT_NPU_WORKER_PORT:-8081}:NPU-Worker"
+        "${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}:Browser"
     )
 
     for service in "${services[@]}"; do

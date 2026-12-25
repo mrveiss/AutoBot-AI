@@ -36,6 +36,7 @@ import json
 from autobot_shared.env_utils import env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import utc_timestamp
 
 logger = get_logger(__name__)
@@ -176,8 +177,7 @@ async def release_human_control(session_id: str, owner: str) -> dict:
                 "message": "Redis unavailable; control lock could not be released",
             }
         result = await redis.eval(_RELEASE_LUA_SCRIPT, 1, key, owner)
-        if isinstance(result, bytes):
-            result = result.decode("utf-8")
+        result = decode_redis_value(result)
 
         if result == "OK":
             logger.info("desktop_control_lock: released session=%s owner=%s", session_id, owner)

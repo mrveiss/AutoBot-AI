@@ -56,8 +56,6 @@ _OWNERS = {
     "autobot-backend/multimodal_processor/processors/voice.py": "Wav2Vec2: embeddings and a second transcript",
     "autobot-backend/ai_hardware_accelerator.py": "Wav2Vec2 audio embeddings",
 }
-#: Owners that arrive with another branch (#23665); not required to exist.
-_PENDING_OWNERS = frozenset({"autobot-backend/media/audio/recorded_model.py"})
 
 
 def _imported_roots(node: ast.AST) -> list[str]:
@@ -168,7 +166,7 @@ def _engine_modules() -> set[str]:
 
 
 def test_only_the_owners_load_a_speech_engine() -> None:
-    extra = sorted(_engine_modules() - set(_OWNERS) - _PENDING_OWNERS)
+    extra = sorted(_engine_modules() - set(_OWNERS))
     assert not extra, (
         f"{extra} load a speech engine. Use media/audio/pipeline.py or the speech provider registry to "
         "transcribe, and services/tts_client.py (or services/offline_speech.py) to speak (#23678)."

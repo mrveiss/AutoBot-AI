@@ -25,28 +25,18 @@ class TestConfigurationMigration:
     # consumes config via its provider registry; equivalent migration coverage
     # is tracked separately.
 
-    def test_hardware_acceleration_config_usage(self):
-        """Test that hardware acceleration uses centralized configuration"""
-        from hardware_acceleration import HardwareAccelerationManager
+    def test_hardware_acceleration_configures_this_process_and_no_setting(self):
+        """The thread limits go to this process's environment; the shared configuration is untouched (#23728)."""
+        import hardware_acceleration
 
-        # Create test config with custom hardware settings
-        test_config = ConfigManager()
-        test_config.set(
-            "runtime.environment_overrides",
-            {"CUDA_DEVICE_ORDER": "PCI_BUS_ID", "OMP_NUM_THREADS": "8"},
-        )
+        with patch.dict(os.environ):
+            for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+                os.environ.pop(name, None)
+            hardware_acceleration.HardwareAccelerationManager().configure_system_environment()
+            assert int(os.environ["OMP_NUM_THREADS"]) >= 1
+            assert os.environ["OMP_NUM_THREADS"] == os.environ["MKL_NUM_THREADS"] == os.environ["OPENBLAS_NUM_THREADS"]
 
-        with patch("hardware_acceleration.config_manager", test_config):
-            hw_manager = HardwareAccelerationManager()
-
-            # Configure environment - should store in config
-            hw_manager.configure_system_environment()
-
-            # Verify environment overrides are stored in config
-            env_overrides = test_config.get("runtime.environment_overrides", {})
-            assert isinstance(env_overrides, dict)
-            # Should have some environment variables set
-            assert len(env_overrides) > 0
+        assert not hasattr(hardware_acceleration, "config_manager"), "it has nothing to write settings with"
 
     @pytest.mark.asyncio
     async def test_desktop_streaming_passes_the_process_environment(self, monkeypatch):
@@ -70,9 +60,9 @@ class TestConfigurationMigration:
 
         # Create test config with Redis settings
         test_config = ConfigManager()
-        test_config.set("redis.host", "test-redis-host")
-        test_config.set("redis.port", 9999)
-        test_config.set("redis.password", "test-password")
+        test_config.set_nested("redis.host", "test-redis-host")
+        test_config.set_nested("redis.port", 9999)
+        test_config.set_nested("redis.password", "test-password")
 
         # The redis client patch target `utils.redis_client.config_manager`
         # never existed (canonical module is autobot_shared.redis_client, and
@@ -80,9 +70,9 @@ class TestConfigurationMigration:
         # original `with patch(...)` wrapper raised ModuleNotFoundError; the
         # assertions below don't depend on the patch — they just verify
         # ConfigManager.get/set round-trip. Wrapper removed; behavior preserved.
-        assert test_config.get("redis.host") == "test-redis-host"
-        assert test_config.get("redis.port") == 9999
-        assert test_config.get("redis.password") == "test-password"
+        assert test_config.get_nested("redis.host") == "test-redis-host"
+        assert test_config.get_nested("redis.port") == 9999
+        assert test_config.get_nested("redis.password") == "test-password"
 
     def test_the_secrets_service_ignores_a_key_in_the_configuration(self, tmp_path, monkeypatch):
         """AUTOBOT_SECRETS_KEY and the key file are the only sources; ``security.secrets_key`` is not one (#23767)."""

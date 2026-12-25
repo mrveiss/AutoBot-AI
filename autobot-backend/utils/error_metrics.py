@@ -37,6 +37,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.error_boundaries import ErrorCategory
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 
@@ -319,7 +320,7 @@ class ErrorMetricsCollector:
             return set()
         try:
             members = await asyncio.to_thread(redis.smembers, _REDIS_RESOLVED_KEY)
-            return {m.decode() if isinstance(m, bytes) else str(m) for m in (members or [])}
+            return {decode_redis_value(m) for m in (members or [])}
         except Exception:
             return set()
 
