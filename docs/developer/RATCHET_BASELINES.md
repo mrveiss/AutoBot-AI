@@ -767,3 +767,20 @@ strongly connected component of the module-level import graph that is not in its
 - [ ] Both the detector and the re-derivation have a known positive they must find before their output is read
 - [ ] The pinned quantity is the one the rule limits, so a change the rule should welcome cannot move it
 - [ ] If the baseline can shrink to zero, its tests use a synthetic instance of it — never the live baseline as the test fixture
+
+## Backend layer imports and raw environment reads (#22290)
+
+`tools/lint/check_layer_boundaries.py` holds `repo_tests/layer_boundaries_baseline.txt`: one
+`path, rule, count` row per file and rule. The matrix, the rules and what the detector cannot see are
+in its docstring; the baseline's header points there.
+
+- **Boundary:** non-test `.py` files under `autobot-backend/` and `autobot_shared/`. Calls to the
+  typed readers in `env_utils.py` are allowed on purpose and are not counted.
+- **Exact against the tree:** more findings than a row records fails, and so do fewer. A full sweep
+  also refuses a layer prefix that matches no file, and a file count under `SCAN_FLOOR`.
+- **Down-only against the base:** `repo_tests/layer_boundaries_ratchet_22290_test.py` fails a raised
+  count or a new row (#19283). A moved or split file is a new row and is not grandfathered, as for the
+  size ratchets (#22759).
+- **Second derivation (rule 3), at freeze time, 2026-12-25:** a separate throwaway script, with its own
+  enumeration, matching and layer table, gave the same `(path, rule, count)` set as the baseline for all
+  four rules (symmetric difference empty). A change to what the detector matches needs it again.

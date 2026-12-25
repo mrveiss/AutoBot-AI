@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # AutoBot - AI-Powered Automation Platform
 # Author: mrveiss
-"""#22290: backend layers import downwards only, and only the config SSOT reads the environment.
+"""#22290: backend layers import downwards only, and raw environment reads stay in the config SSOT.
 
 THE MATRIX (:data:`LAYERS` and :data:`RULES` are the machine copy; paths are prefixes)
 
@@ -14,23 +14,24 @@ foundation              ``autobot_shared/``, backend ``config/`` and ``constants
 base                    chat, knowledge, ``llm_shared/``, login (``user_management/``,
                         ``security/``, ``auth_*``), ``events/``, the agent registry (#23841)
 services                ``services/``
-api                     ``api/`` except the module below
-module                  ``llc/`` (Company OS) and ``api/codebase_analytics/``
+api                     ``api/`` except what is in the module layer
+module                  ``llc/`` (Company OS), ``api/codebase_analytics/`` and
+                        ``services/ai_line_view.py`` (only ``llc/`` calls it)
+(no layer)              every other backend file: agents, utils, initialization, tasks, ...
 ======================  ==================================================================
-
-A backend file in none of these is in no layer: the import rules do not apply to it.
 
 ===========================  ====================  =========================================
 rule                         may not happen        why
 ===========================  ====================  =========================================
 foundation-imports-backend   foundation -> any     ``autobot_shared`` is a package of its own,
                              other backend code    used where the backend is not installed
-base-imports-module          base -> module        #23839 rule 2: the base never imports a
-                                                   module (#23842 removes the ``llc`` sites)
-services-imports-module      services -> module    the base imports services, so a module
-                                                   behind a service is one behind the base
-imports-api                  base, services ->     ``api/`` is the HTTP surface; what is below
-                             api                   it must be callable without a request
+imports-module               anything outside the  #23839 rule 2: the base never imports a
+                             module layer ->       module. A module behind a service, a route
+                             module                or an unlayered file is still behind the
+                                                   base (#23849; #23842 removes the base's)
+imports-api                  base, services ->     #22290's own matrix, not #23839: ``api/``
+                             api                   is the HTTP surface, and what is below it
+                                                   must be callable without a request
 env-read-outside-ssot        anything outside the  one home for settings (``ssot_config``)
                              SSOT reads the env
 ===========================  ====================  =========================================
@@ -39,18 +40,27 @@ THE CONFIG SSOT is the top-level ``autobot_shared/ssot_*.py`` modules (``ssot_co
 settings groups split out of it), ``env_utils.py`` (the typed readers) and ``env_registry*.py``.
 Backend ``config/`` is not: it is a consumer of those, and its reads are baselined.
 
-AN ENVIRONMENT READ is any use of ``os.environ``/``os.environb``/``os.getenv``/``os.getenvb``,
+A RAW ENVIRONMENT READ is any use of ``os.environ``/``os.environb``/``os.getenv``/``os.getenvb``,
 under any import alias, that is not purely a write (``environ[k] = v``, ``del environ[k]``,
-``.update``, ``.clear``). Handing a copy of the environment to a subprocess counts.
+``.update``, ``.clear``). ``environ[k] += v`` reads. Handing a copy of the environment to a
+subprocess counts.
 
-NOT SEEN, stated so a clean result is not read as more: transitive imports, relative imports,
-a module name built at run time, ``TYPE_CHECKING``-only imports (they never execute), and code
-outside ``autobot-backend/`` and ``autobot_shared/``. Tests (and ``tests/``, ``testkit/``) are
-excluded.
+NOT SEEN, stated so a clean result is not read as more:
+
+- calls to the typed readers in ``autobot_shared/env_utils.py``, ALLOWED on purpose because that
+  module is part of the settings home; and pydantic ``BaseSettings`` classes, which read the
+  environment without naming it;
+- ``import_module(".kb", "llc")``, ``from os import *``, ``__import__("os")``,
+  ``getattr(os, "getenv")``, and any module name built or looked up at run time (the router
+  registry's ``"llc.api"`` strings, the celery task list);
+- transitive imports, ``TYPE_CHECKING``-only imports (they never execute), and code outside
+  ``autobot-backend/`` and ``autobot_shared/``. Tests (and ``tests/``, ``testkit/``) are excluded.
 
 BASELINE: ``repo_tests/layer_boundaries_baseline.txt``, ``path<TAB>rule<TAB>count``. It ONLY
 SHRINKS. Counts are exact: more findings than recorded fails, and so do fewer, so a fixed
-violation cannot stay listed. There is no inline waiver.
+violation cannot stay listed. ``repo_tests/layer_boundaries_ratchet_22290_test.py`` fails a raised
+count or a new row against the base commit; a moved or split file is a new row, so it is fixed
+rather than re-listed. There is no inline waiver.
 
 Usage: ``python3 tools/lint/check_layer_boundaries.py [files...]``; no files sweeps the tree.
 Exit ``0`` clean, ``1`` findings, ``2`` the sweep proved nothing.
@@ -83,7 +93,7 @@ SCAN_FLOOR = 3200
 #: Layer -> repo-relative path prefixes. ``module`` is listed first so it wins over ``api``.
 #: Every prefix must match a file in a full sweep, so a renamed package cannot leave its layer unseen.
 LAYERS: dict[str, tuple[str, ...]] = {
-    "module": (f"{BACKEND}/llc/", f"{BACKEND}/api/codebase_analytics/"),
+    "module": (f"{BACKEND}/llc/", f"{BACKEND}/api/codebase_analytics/", f"{BACKEND}/services/ai_line_view.py"),
     "foundation": (f"{SHARED}/", f"{BACKEND}/config/", f"{BACKEND}/constants/"),
     "base": tuple(
         f"{BACKEND}/{name}"
@@ -107,13 +117,15 @@ LAYERS: dict[str, tuple[str, ...]] = {
 
 ENV_RULE = "env-read-outside-ssot"
 
-#: Import rule -> (source layers, forbidden target kind).
-RULES: dict[str, tuple[tuple[str, ...], str]] = {
+#: Import rule -> (source layers, forbidden target kind). ``None`` is a backend file in no layer.
+RULES: dict[str, tuple[tuple[str | None, ...], str]] = {
     "foundation-imports-backend": (("foundation",), "backend"),
-    "base-imports-module": (("base",), "module"),
-    "services-imports-module": (("services",), "module"),
+    "imports-module": (("foundation", "base", "services", "api", None), "module"),
     "imports-api": (("base", "services"), "api"),
 }
+
+_DOWNWARDS = "import downwards, or have the module (or the layer above) register what is needed here"
+_SSOT_ADVICE = "read the value through autobot_shared.ssot_config"
 
 #: Backend packages that are themselves foundation, so foundation may import them.
 _FOUNDATION_PACKAGES = frozenset({"config", "constants"})
@@ -121,11 +133,13 @@ _ENV_NAMES = frozenset({"environ", "environb", "getenv", "getenvb"})
 _ENV_WRITERS = frozenset({"update", "clear"})
 
 
-def _dotted(prefix: str) -> str:
-    return prefix.removeprefix(f"{BACKEND}/").rstrip("/").replace("/", ".")
+def _layer_dotted_package(prefix: str) -> str:
+    return prefix.removeprefix(f"{BACKEND}/").rstrip("/").removesuffix(".py").replace("/", ".")
 
 
-_MODULE_PACKAGES = tuple(_dotted(prefix) for prefix in LAYERS["module"])
+_MODULE_PACKAGES = tuple(_layer_dotted_package(prefix) for prefix in LAYERS["module"])
+#: A file outside the three lower layers can only break a rule by naming one of these.
+_MODULE_WORDS = tuple(package.rpartition(".")[2] for package in _MODULE_PACKAGES)
 
 
 def layer_of(rel: str) -> str | None:
@@ -139,7 +153,7 @@ def is_ssot(rel: str) -> bool:
     return head == SHARED and (name.startswith(("ssot_", "env_registry")) or name == "env_utils.py")
 
 
-def in_scope(rel: str) -> bool:
+def layer_in_scope(rel: str) -> bool:
     """A non-test ``.py`` file under the backend or the shared package."""
     parts = rel.split("/")
     if parts[0] not in (BACKEND, SHARED) or not rel.endswith(".py"):
@@ -150,16 +164,12 @@ def in_scope(rel: str) -> bool:
 
 
 def backend_namespace(root: Path) -> frozenset[str]:
-    """Top-level import names under the backend, derived so a new package is covered the day it lands."""
-    entries = (root / BACKEND).iterdir() if (root / BACKEND).is_dir() else ()
-    return frozenset(
-        entry.stem if entry.suffix == ".py" else entry.name
-        for entry in entries
-        if (entry.is_dir() or entry.suffix == ".py") and not entry.name.startswith((".", "__"))
-    )
+    """Top-level import names of the tracked backend files; untracked directories do not count."""
+    parts = (rel.split("/")[1] for rel in tracked_paths(root, f"{BACKEND}/*.py"))
+    return frozenset(part.removesuffix(".py") for part in parts)
 
 
-def _is_type_checking(test: ast.expr) -> bool:
+def _is_type_checking_guard(test: ast.expr) -> bool:
     return getattr(test, "id", getattr(test, "attr", None)) == "TYPE_CHECKING"
 
 
@@ -169,24 +179,41 @@ def _runtime_nodes(tree: ast.AST) -> Iterator[ast.AST]:
     while stack:
         node = stack.pop()
         yield node
-        if isinstance(node, ast.If) and _is_type_checking(node.test):
+        if isinstance(node, ast.If) and _is_type_checking_guard(node.test):
             stack.extend(node.orelse)
         else:
             stack.extend(ast.iter_child_nodes(node))
 
 
-def _imported_names(node: ast.AST) -> list[str]:
-    """Absolute dotted names one node imports; ``from a import b`` yields ``a.b``."""
+def _import_functions(tree: ast.AST) -> set[str]:
+    """Names that import a module by string, ``from importlib import import_module as x`` included."""
+    names = {"import_module", "__import__"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "importlib":
+            names.update(a.asname for a in node.names if a.name == "import_module" and a.asname)
+    return names
+
+
+def _string_import(node: ast.Call, functions: set[str]) -> list[str]:
+    """The literal module name a ``import_module("x")`` or ``import_module(name="x")`` call loads."""
+    if getattr(node.func, "id", getattr(node.func, "attr", None)) not in functions:
+        return []
+    values = [*node.args[:1], *(kw.value for kw in node.keywords if kw.arg == "name")]
+    return [v.value for v in values if isinstance(v, ast.Constant) and isinstance(v.value, str)]
+
+
+def _imported_dotted_names(node: ast.AST, rel: str, functions: set[str]) -> list[str]:
+    """Dotted names one node of *rel* imports; ``from a import b`` yields ``a.b``."""
     if isinstance(node, ast.Import):
         return [alias.name for alias in node.names]
     if isinstance(node, ast.ImportFrom):
-        return [f"{node.module}.{alias.name}" for alias in node.names] if node.level == 0 else []
-    if isinstance(node, ast.Call) and node.args:
-        func = getattr(node.func, "id", getattr(node.func, "attr", None))
-        arg = node.args[0]
-        if func in ("import_module", "__import__") and isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-            return [arg.value]
-    return []
+        base = node.module
+        if node.level:
+            package = rel.removeprefix(f"{BACKEND}/").split("/")[:-1]
+            anchor = package[: len(package) - node.level + 1]
+            base = ".".join([*anchor, *([node.module] if node.module else [])])
+        return [f"{base}.{alias.name}" for alias in node.names]
+    return _string_import(node, functions) if isinstance(node, ast.Call) else []
 
 
 def _target_kinds(dotted: str, namespace: frozenset[str]) -> set[str]:
@@ -208,8 +235,9 @@ def import_findings(rel: str, tree: ast.AST, namespace: frozenset[str]) -> Itera
     rules = [(rule, kind) for rule, (sources, kind) in RULES.items() if layer in sources]
     if not rules:
         return
+    functions = _import_functions(tree)
     for node in _runtime_nodes(tree):
-        names = _imported_names(node)
+        names = _imported_dotted_names(node, rel, functions)
         for rule, kind in rules:
             hit = next((name for name in names if kind in _target_kinds(name, namespace)), None)
             if hit:
@@ -240,27 +268,33 @@ def _is_write(parent: ast.AST) -> bool:
 
 
 def env_read_lines(tree: ast.AST) -> list[int]:
-    """Line of every environment read."""
+    """Line of every raw environment read."""
     modules, members = _os_bindings(tree)
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    augmented = {node.target for node in ast.walk(tree) if isinstance(node, ast.AugAssign)}
     return sorted(
-        node.lineno for node in parents if _is_env_ref(node, modules, members) and not _is_write(parents[node])
+        node.lineno
+        for node in parents
+        if _is_env_ref(node, modules, members) and (parents[node] in augmented or not _is_write(parents[node]))
     )
 
 
 def file_findings(rel: str, source: str, namespace: frozenset[str]) -> list[tuple[str, int, str]]:
     """Every ``(rule, line, detail)`` in one in-scope file."""
     reads_env = not is_ssot(rel) and ("environ" in source or "getenv" in source)
-    if not reads_env and layer_of(rel) is None:
-        return []  # neither rule can apply, so the parse (most of the sweep's time) is skipped
+    layer = layer_of(rel)
+    lower = layer in ("foundation", "base", "services")
+    names_module = layer != "module" and any(word in source for word in _MODULE_WORDS)
+    if not (reads_env or lower or names_module):
+        return []  # no rule can apply, so the parse (most of the sweep's time) is skipped
     tree = parse(source, filename=rel)
     found = list(import_findings(rel, tree, namespace))
     if reads_env:
-        found.extend((ENV_RULE, line, "environment read") for line in env_read_lines(tree))
+        found.extend((ENV_RULE, line, "raw environment read") for line in env_read_lines(tree))
     return found
 
 
-def scan(root: Path, files: list[str]) -> dict[tuple[str, str], list[tuple[int, str]]]:
+def scan_layers(root: Path, files: list[str]) -> dict[tuple[str, str], list[tuple[int, str]]]:
     """``(path, rule) -> [(line, detail)]``. An unreadable file is refused, never skipped."""
     namespace = backend_namespace(root)
     found: dict[tuple[str, str], list[tuple[int, str]]] = {}
@@ -274,12 +308,10 @@ def scan(root: Path, files: list[str]) -> dict[tuple[str, str], list[tuple[int, 
     return found
 
 
-def load_baseline(path: Path) -> dict[tuple[str, str], int]:
+def parse_layer_baseline(text: str) -> dict[tuple[str, str], int]:
     """``(path, rule) -> count``; a malformed, unknown or repeated row is refused."""
-    if not path.is_file():
-        raise VacuousScan(f"{BASELINE_REL} is missing")
     allowed: dict[tuple[str, str], int] = {}
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for number, line in enumerate(text.splitlines(), start=1):
         if not line.strip() or line.startswith("#"):
             continue
         parts = line.split("\t")
@@ -290,7 +322,19 @@ def load_baseline(path: Path) -> dict[tuple[str, str], int]:
     return allowed
 
 
-def compare(found: dict, allowed: dict[tuple[str, str], int], checked: set[str] | None) -> list[str]:
+def load_layer_baseline(path: Path) -> dict[tuple[str, str], int]:
+    if not path.is_file():
+        raise VacuousScan(f"{BASELINE_REL} is missing")
+    return parse_layer_baseline(path.read_text(encoding="utf-8"))
+
+
+def _stale_row(rel: str, rule: str, limit: int, found: int) -> str:
+    """The message for a row above what the file holds, naming the edit that fixes it."""
+    fix = f"write this row instead: {rel}\t{rule}\t{found}" if found else "delete it"
+    return f"{BASELINE_REL}: stale row {rel} [{rule}] records {limit}, found {found}: {fix}"
+
+
+def compare_layer_counts(found: dict, allowed: dict[tuple[str, str], int], checked: set[str] | None) -> list[str]:
     """Finding lines for every count that differs. *checked* limits a changed-files run; None is all."""
     findings = []
     for key in sorted(set(found) | set(allowed)):
@@ -298,22 +342,20 @@ def compare(found: dict, allowed: dict[tuple[str, str], int], checked: set[str] 
         if checked is not None and rel not in checked:
             continue
         hits, limit = sorted(found.get(key, [])), allowed.get(key, 0)
+        advice = _SSOT_ADVICE if rule == ENV_RULE else _DOWNWARDS
         if len(hits) > limit:
             findings.extend(
-                format_finding(rel, line, f"[{rule}] {detail} (baseline allows {limit}, found {len(hits)})")
+                format_finding(rel, line, f"[{rule}] {detail} (baseline allows {limit}, found {len(hits)}): {advice}")
                 for line, detail in hits
             )
         elif len(hits) < limit:
-            findings.append(
-                f"{BASELINE_REL}: stale: {rel} [{rule}] records {limit}, found {len(hits)} -- "
-                "lower the count, or delete the row at 0"
-            )
+            findings.append(_stale_row(rel, rule, limit, len(hits)))
     return findings
 
 
 def _full_sweep_files(root: Path) -> list[str]:
     """Every tracked in-scope file, after proving each layer prefix still matches one."""
-    files = [rel for rel in tracked_paths(root, f"{BACKEND}/*.py", f"{SHARED}/*.py") if in_scope(rel)]
+    files = [rel for rel in tracked_paths(root, f"{BACKEND}/*.py", f"{SHARED}/*.py") if layer_in_scope(rel)]
     empty = [p for prefixes in LAYERS.values() for p in prefixes if not any(f.startswith(p) for f in files)]
     if empty:
         raise VacuousScan(f"layer prefix(es) match no file: {', '.join(empty)}")
@@ -325,29 +367,29 @@ def is_full_run(argv: list[str]) -> bool:
     return not argv or any(arg.endswith(BASELINE_REL.rpartition("/")[2]) for arg in argv)
 
 
-def collect(argv: list[str], root: Path) -> tuple[int, list[str]]:
+def collect_layer_findings(argv: list[str], root: Path) -> tuple[int, list[str]]:
     """``(files examined, finding lines)``."""
-    allowed = load_baseline(root / BASELINE_REL)
+    allowed = load_layer_baseline(root / BASELINE_REL)
     if is_full_run(argv):
         files, checked = _full_sweep_files(root), None
     else:
-        files = [rel for rel in argv if in_scope(rel) and (root / rel).is_file()]
+        files = [rel for rel in argv if layer_in_scope(rel) and (root / rel).is_file()]
         checked = set(files)
-    return len(files), compare(scan(root, files), allowed, checked)
+    return len(files), compare_layer_counts(scan_layers(root, files), allowed, checked)
 
 
-def _summary(count: int) -> str:
+def _layer_summary(count: int) -> str:
     return f"[{HOOK_ID}] {count} finding(s). The matrix is in tools/lint/check_layer_boundaries.py (#22290)."
 
 
 def main(argv: list[str] | None = None) -> int:
     return run_anchored(
         HOOK_ID,
-        collect,
+        collect_layer_findings,
         sys.argv[1:] if argv is None else argv,
         anchor=Path(__file__),
         floor=SCAN_FLOOR,
-        summary=_summary,
+        summary=_layer_summary,
         full_repo_of=is_full_run,
     )
 

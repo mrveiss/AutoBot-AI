@@ -17,9 +17,7 @@ from tools.lint import check_layer_boundaries as guard
 # The guard's own copies: it imports its siblings bare, and a `tools.lint.` twin has a different VacuousScan.
 from _check_harness import VacuousScan, run_check  # isort: skip
 
-_NAMESPACE = frozenset(
-    {"api", "llc", "services", "chat_workflow", "knowledge", "config", "constants", "utils", "agents"}
-)
+_NAMESPACE = frozenset({"api", "llc", "services", "chat_workflow", "knowledge", "config", "constants", "utils"})
 _CHAT = "autobot-backend/chat_workflow/x.py"
 _SERVICE = "autobot-backend/services/x.py"
 _SHARED = "autobot_shared/x.py"
@@ -35,19 +33,32 @@ def _rules(rel: str, source: str) -> list[str]:
     [
         pytest.param(_SHARED, "from services.a import b", [_FOUNDATION_RULE], id="shared-service"),
         pytest.param("autobot-backend/config/x.py", "import utils.a", [_FOUNDATION_RULE], id="config-utils"),
-        pytest.param(_CHAT, "from llc.agent_tools import X", ["base-imports-module"], id="base-llc"),
-        pytest.param(_CHAT, "def f():\n    import llc.kb", ["base-imports-module"], id="base-lazy"),
-        pytest.param(_CHAT, "from api import codebase_analytics", ["base-imports-module"], id="base-analytics"),
-        pytest.param(_CHAT, "importlib.import_module('llc.kb')", ["base-imports-module"], id="base-by-string"),
+        pytest.param(_CHAT, "from llc.agent_tools import X", ["imports-module"], id="base-llc"),
+        pytest.param(_CHAT, "def f():\n    import llc.kb", ["imports-module"], id="base-lazy"),
+        pytest.param(_CHAT, "from api import codebase_analytics", ["imports-module"], id="base-analytics"),
+        pytest.param(_CHAT, "importlib.import_module('llc.kb')", ["imports-module"], id="base-by-string"),
         pytest.param(
             "autobot-backend/orchestration/agent_registry.py",
             "import llc",
-            ["base-imports-module"],
+            ["imports-module"],
             id="agent-registry",
         ),
-        pytest.param(_SERVICE, "from llc.models import x", ["services-imports-module"], id="service-llc"),
+        pytest.param(_SERVICE, "from llc.models import x", ["imports-module"], id="service-llc"),
         pytest.param(_SERVICE, "from api.schemas import x", ["imports-api"], id="service-api"),
         pytest.param(_CHAT, "import api.chat", ["imports-api"], id="base-api"),
+        pytest.param(_SHARED, "import llc", [_FOUNDATION_RULE, "imports-module"], id="foundation-llc"),
+        pytest.param("autobot-backend/agents/x.py", "from llc import a", ["imports-module"], id="unlayered-llc"),
+        pytest.param("autobot-backend/celery_app.py", "import llc.storage_root", ["imports-module"], id="flat-llc"),
+        pytest.param("autobot-backend/api/x.py", "from llc import a", ["imports-module"], id="api-llc"),
+        pytest.param("autobot-backend/api/x.py", "from .codebase_analytics import a", ["imports-module"], id="rel"),
+        pytest.param(_CHAT, "from services.ai_line_view import a", ["imports-module"], id="module-file"),
+        pytest.param(
+            _CHAT, "from importlib import import_module as im\nim('llc.kb')", ["imports-module"], id="alias-string"
+        ),
+        pytest.param(_CHAT, "import_module(name='llc.kb')", ["imports-module"], id="keyword-string"),
+        pytest.param(
+            _CHAT, "if TYPE_CHECKING:\n    pass\nelse:\n    import llc", ["imports-module"], id="type-checking-else"
+        ),
     ],
 )
 def test_a_planted_violation_is_flagged(rel: str, source: str, expected: list[str]) -> None:
@@ -63,8 +74,9 @@ def test_a_planted_violation_is_flagged(rel: str, source: str, expected: list[st
         pytest.param(_CHAT, "from .llc import x", id="relative"),
         pytest.param(_CHAT, "if TYPE_CHECKING:\n    from llc.models import X", id="type-checking"),
         pytest.param("autobot-backend/llc/x.py", "from api.a import b\nfrom llc import c", id="module-anything"),
-        pytest.param("autobot-backend/api/x.py", "from llc import a\nfrom services import b", id="api-anything"),
-        pytest.param("autobot-backend/agents/x.py", "from llc import a", id="unlayered"),
+        pytest.param("autobot-backend/api/x.py", "from api.a import b\nfrom services import c", id="api-anything"),
+        pytest.param("autobot-backend/agents/x.py", "from api.a import b", id="unlayered-api"),
+        pytest.param(_CHAT, "if typing.TYPE_CHECKING:\n    import llc", id="typing-type-checking"),
     ],
 )
 def test_an_allowed_import_is_not_flagged(rel: str, source: str) -> None:
@@ -81,6 +93,7 @@ def test_an_allowed_import_is_not_flagged(rel: str, source: str) -> None:
         pytest.param("import os as _os\n_os.getenv('A')", id="module-alias"),
         pytest.param("from os import getenv as read\nread('A')", id="member-alias"),
         pytest.param("from os import environ\nx = 'A' in environ", id="environ-member"),
+        pytest.param("import os\nos.environ['A'] += ':x'", id="augmented"),
     ],
 )
 def test_every_spelling_of_an_environment_read_is_flagged(source: str) -> None:
@@ -95,6 +108,7 @@ def test_every_spelling_of_an_environment_read_is_flagged(source: str) -> None:
         pytest.param(_SERVICE, "# os.getenv('A')\nx = 'os.environ'", id="text"),
         pytest.param("autobot_shared/ssot_config.py", "import os\nos.getenv('A')", id="ssot-config"),
         pytest.param("autobot_shared/env_utils.py", "import os\nos.getenv('A')", id="env-utils"),
+        pytest.param(_SERVICE, "from autobot_shared.env_utils import env_bool\nenv_bool('A')", id="typed-reader"),
     ],
 )
 def test_a_write_or_an_ssot_read_is_not_flagged(rel: str, source: str) -> None:
@@ -116,7 +130,7 @@ def test_only_top_level_shared_modules_are_the_ssot() -> None:
     ],
 )
 def test_tests_and_other_trees_are_out_of_scope(rel: str) -> None:
-    assert not guard.in_scope(rel)
+    assert not guard.layer_in_scope(rel)
 
 
 _KEY = (_SERVICE, guard.ENV_RULE)
@@ -133,13 +147,13 @@ _KEY = (_SERVICE, guard.ENV_RULE)
 )
 def test_a_count_that_differs_from_the_baseline_fails(found: int, allowed: int, marker: str) -> None:
     hits = {_KEY: [(line, "read") for line in range(1, found + 1)]} if found else {}
-    findings = guard.compare(hits, {_KEY: allowed} if allowed else {}, None)
+    findings = guard.compare_layer_counts(hits, {_KEY: allowed} if allowed else {}, None)
     assert findings and marker in findings[0]
 
 
 def test_an_exact_count_passes_and_a_changed_files_run_ignores_other_rows() -> None:
-    assert guard.compare({_KEY: [(1, "read")]}, {_KEY: 1}, None) == []
-    assert guard.compare({}, {_KEY: 1}, {_CHAT}) == []
+    assert guard.compare_layer_counts({_KEY: [(1, "read")]}, {_KEY: 1}, None) == []
+    assert guard.compare_layer_counts({}, {_KEY: 1}, {_CHAT}) == []
 
 
 @pytest.mark.parametrize(
@@ -155,7 +169,7 @@ def test_a_bad_baseline_row_is_refused(tmp_path: Path, row: str) -> None:
     baseline = tmp_path / "baseline.txt"
     baseline.write_text(row + "\n", encoding="utf-8")
     with pytest.raises(VacuousScan):
-        guard.load_baseline(baseline)
+        guard.load_layer_baseline(baseline)
 
 
 def _tree(root: Path, files: dict[str, str], baseline: str = "") -> Path:
@@ -176,21 +190,40 @@ def _tree(root: Path, files: dict[str, str], baseline: str = "") -> Path:
 def test_the_full_sweep_and_a_changed_files_run_both_fail_on_a_new_violation(tmp_path: Path) -> None:
     root = _tree(tmp_path, {_CHAT: "from llc import a\n", "autobot-backend/llc/a.py": ""})
     for argv in ([], [_CHAT]):
-        _reached, findings = guard.collect(argv, root)
-        assert len(findings) == 1 and f"{_CHAT}:1: [base-imports-module]" in findings[0]
+        _reached, findings = guard.collect_layer_findings(argv, root)
+        assert len(findings) == 1 and f"{_CHAT}:1: [imports-module]" in findings[0]
 
 
 def test_a_changed_baseline_runs_the_full_sweep(tmp_path: Path) -> None:
-    root = _tree(tmp_path, {}, baseline=f"{_CHAT}\tbase-imports-module\t1\n")
-    _reached, findings = guard.collect([guard.BASELINE_REL], root)
+    root = _tree(tmp_path, {}, baseline=f"{_CHAT}\timports-module\t1\n")
+    _reached, findings = guard.collect_layer_findings([guard.BASELINE_REL], root)
     assert len(findings) == 1 and "stale" in findings[0]
+
+
+def test_a_changed_files_run_on_a_fixed_file_fails_and_names_the_edit(tmp_path: Path) -> None:
+    root = _tree(tmp_path, {_CHAT: ""}, baseline=f"{_CHAT}\timports-module\t1\n")
+    _reached, findings = guard.collect_layer_findings([_CHAT], root)
+    assert len(findings) == 1 and findings[0].endswith("delete it")
+
+
+def test_a_stale_row_above_zero_names_the_new_row() -> None:
+    findings = guard.compare_layer_counts({_KEY: [(1, "read")]}, {_KEY: 2}, None)
+    assert findings[0].endswith(f"{_SERVICE}\t{guard.ENV_RULE}\t1")
+
+
+def test_an_untracked_directory_is_not_part_of_the_backend_namespace(tmp_path: Path) -> None:
+    root = _tree(tmp_path, {})
+    (root / "autobot-backend/stray").mkdir()
+    (root / "autobot-backend/stray/x.py").write_text("", encoding="utf-8")
+    assert "stray" not in guard.backend_namespace(root)
+    assert "llc" in guard.backend_namespace(root)
 
 
 def test_a_layer_prefix_that_matches_nothing_is_refused(tmp_path: Path) -> None:
     root = _tree(tmp_path, {})
     git(root, "rm", "-q", "-r", "-f", "autobot-backend/llc")
     with pytest.raises(VacuousScan, match="autobot-backend/llc/"):
-        guard.collect([], root)
+        guard.collect_layer_findings([], root)
 
 
 @pytest.mark.parametrize("seeded", [pytest.param(False, id="empty"), pytest.param(True, id="under-floor")])
@@ -201,4 +234,4 @@ def test_an_empty_or_shrunken_enumeration_fails(tmp_path: Path, seeded: bool) ->
         root = make_repo(tmp_path)
         (root / "repo_tests").mkdir()
         (root / guard.BASELINE_REL).write_text("", encoding="utf-8")
-    assert run_check(guard.HOOK_ID, guard.collect, [], root=root, floor=guard.SCAN_FLOOR) == 2
+    assert run_check(guard.HOOK_ID, guard.collect_layer_findings, [], root=root, floor=guard.SCAN_FLOOR) == 2
