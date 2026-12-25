@@ -4968,8 +4968,8 @@
       "exportWithTranscript": "Word z transkrypcją",
       "saved": "Zapisane wyniki",
       "failed": "Analiza nie powiodła się. Spróbuj ponownie.",
-      "failedWithReason": "Analiza nie powiodła się: {reason}",
-      "exportFailed": "Eksport nie powiódł się. Spróbuj ponownie."
+      "exportFailed": "Eksport nie powiódł się. Spróbuj ponownie.",
+      "budgetReached": "Osiągnięto limit wydatków. Spróbuj po jego odnowieniu lub poproś administratora o podniesienie."
     },
     "player": {
       "refused": "Odmówiono odtwarzania. Zaloguj się ponownie lub odśwież stronę.",
@@ -5078,7 +5078,14 @@
       "nameRequired": "Nazwa projektu jest wymagana."
     },
     "failure": {
-      "stopped": "Przetwarzanie zatrzymało się bez wyniku."
+      "stopped": "Przetwarzanie zatrzymało się bez wyniku. Uruchom ponownie.",
+      "diskFull": "Za mało wolnego miejsca na dysku. Zwolnij miejsce i uruchom ponownie.",
+      "tooLong": "Nagranie jest zbyt długie, aby je zdekodować (maksymalnie około 37 godzin). Podziel je na krótsze części i prześlij.",
+      "decodingStalled": "Dekodowanie pliku przestało postępować. Sprawdź, czy plik się odtwarza, i uruchom ponownie.",
+      "modelStalled": "Ładowanie modelu mowy przestało postępować. Sprawdź sieć i uruchom ponownie.",
+      "engineHung": "Silnik mowy nie odpowiada. Poproś administratora o jego ponowne uruchomienie i uruchom ponownie.",
+      "noProvider": "Żaden dostawca mowy nie zdołał przepisać tego nagrania. Sprawdź język i ustawienia dostawcy i uruchom ponownie.",
+      "undecodable": "Nie udało się odczytać pliku jako audio ani wideo. Prześlij go w innym formacie."
     }
   },
   "systemStatus": {

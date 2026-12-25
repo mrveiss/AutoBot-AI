@@ -3,25 +3,38 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 /**
- * A recording's `failure_reason` is server text: it is never shown. The reasons the backend is known to store,
- * by their exact wording, have a locale key; anything else gets the general one.
+ * Why a recording failed, in the reader's language. `failure_reason` is server text and is never shown:
+ * `failure_stage` says what happened, as an exception's class name or a fixed stage of the backend.
  */
 
-const KNOWN_REASONS: Record<string, string> = {
+export const STAGE_KEYS: Readonly<Record<string, string>> = {
+  DiskReserveError: 'transcriber.failure.diskFull',
+  AudioTooLongError: 'transcriber.failure.tooLong',
+  DecodingStalledError: 'transcriber.failure.decodingStalled',
+  FFmpegTimeoutError: 'transcriber.failure.decodingStalled',
+  SpeechModelStalledError: 'transcriber.failure.modelStalled',
+  TranscriptionEngineHung: 'transcriber.failure.engineHung',
+  TranscriptionUnavailableError: 'transcriber.failure.noProvider',
+  UndecodableAudioError: 'transcriber.failure.undecodable',
+  Abandoned: 'transcriber.failure.stopped',
+  KnowledgeBase: 'transcriber.kbPush.handoverFailed',
+  QueueUnavailable: 'transcriber.rerun.queueUnavailable',
+  Cancelled: 'transcriber.rerun.cancelled',
+}
+
+/** The one stage with several reasons; these are told apart by the backend's exact wording. */
+export const KNOWLEDGE_BASE_REASON_KEYS: Readonly<Record<string, string>> = {
   'The knowledge base kept an earlier, nearly identical text, so this version was not added. Remove or edit the earlier entry, then push again.':
     'transcriber.kbPush.similarKept',
-  'The transcript is ready, but adding it to the knowledge base failed. Push it again.':
-    'transcriber.kbPush.handoverFailed',
-  'The run stopped without a result.': 'transcriber.failure.stopped',
 }
 
-export function knownReasonKey(reason: string | null | undefined): string | undefined {
-  return KNOWN_REASONS[reason ?? '']
-}
+// Own keys only: a stage is server text, and "constructor" is not one. (`Object.hasOwn` is past this build's lib.)
+const has = (map: object, key: string) => Object.prototype.hasOwnProperty.call(map, key)
 
-/** Why a recording's run failed, as a locale key. */
 export function failureKey(recording: { failure_stage?: string | null; failure_reason?: string | null }): string {
-  if (recording.failure_stage === 'QueueUnavailable') return 'transcriber.rerun.queueUnavailable'
-  if (recording.failure_stage === 'Cancelled') return 'transcriber.rerun.cancelled'
-  return knownReasonKey(recording.failure_reason) ?? 'transcriber.view.failed'
+  const { failure_stage: stage, failure_reason: reason } = recording
+  if (stage === 'KnowledgeBase' && reason && has(KNOWLEDGE_BASE_REASON_KEYS, reason)) {
+    return KNOWLEDGE_BASE_REASON_KEYS[reason]
+  }
+  return stage && has(STAGE_KEYS, stage) ? STAGE_KEYS[stage] : 'transcriber.view.failed'
 }

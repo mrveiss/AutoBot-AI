@@ -5358,8 +5358,8 @@
       "exportWithTranscript": "Word com a transcrição",
       "saved": "Resultados guardados",
       "failed": "A análise falhou. Tente novamente.",
-      "failedWithReason": "A análise falhou: {reason}",
-      "exportFailed": "A exportação falhou. Tente novamente."
+      "exportFailed": "A exportação falhou. Tente novamente.",
+      "budgetReached": "Atingiu o limite de despesas. Tente novamente após a reposição ou peça a um administrador que o aumente."
     },
     "player": {
       "refused": "A reprodução foi recusada. Inicie sessão novamente ou recarregue a página.",
@@ -5468,7 +5468,14 @@
       "nameRequired": "O nome do projeto é obrigatório."
     },
     "failure": {
-      "stopped": "O processamento parou sem resultado."
+      "stopped": "O processamento parou sem resultado. Execute novamente.",
+      "diskFull": "Não há espaço livre suficiente no disco. Liberte espaço e execute novamente.",
+      "tooLong": "A gravação é demasiado longa para descodificar (no máximo cerca de 37 horas). Divida-a em partes mais curtas e carregue-as.",
+      "decodingStalled": "A descodificação do ficheiro deixou de avançar. Verifique se o ficheiro é reproduzido e execute novamente.",
+      "modelStalled": "O carregamento do modelo de voz deixou de avançar. Verifique a rede e execute novamente.",
+      "engineHung": "O motor de voz não responde. Peça a um administrador que o reinicie e execute novamente.",
+      "noProvider": "Nenhum fornecedor de voz conseguiu transcrever esta gravação. Verifique o idioma e as definições do fornecedor e execute novamente.",
+      "undecodable": "Não foi possível ler o ficheiro como áudio ou vídeo. Carregue-o noutro formato."
     }
   },
   "systemStatus": {

@@ -5650,8 +5650,8 @@
       "exportWithTranscript": "Word avec la transcription",
       "saved": "Résultats enregistrés",
       "failed": "L'analyse a échoué. Veuillez réessayer.",
-      "failedWithReason": "L'analyse a échoué : {reason}",
-      "exportFailed": "L'exportation a échoué. Veuillez réessayer."
+      "exportFailed": "L'exportation a échoué. Veuillez réessayer.",
+      "budgetReached": "Votre limite de dépenses est atteinte. Réessayez après sa réinitialisation ou demandez à un administrateur de la relever."
     },
     "player": {
       "refused": "La lecture a été refusée. Reconnectez-vous ou rechargez la page.",
@@ -5760,7 +5760,14 @@
       "nameRequired": "Le nom du projet est obligatoire."
     },
     "failure": {
-      "stopped": "Le traitement s’est arrêté sans résultat."
+      "stopped": "Le traitement s’est arrêté sans résultat. Relancez-le.",
+      "diskFull": "L’espace disque libre est insuffisant. Libérez de l’espace, puis relancez le traitement.",
+      "tooLong": "L’enregistrement est trop long pour être décodé (environ 37 heures au maximum). Divisez-le en parties plus courtes et téléversez-les.",
+      "decodingStalled": "Le décodage du fichier n’avançait plus. Vérifiez que le fichier se lit, puis relancez le traitement.",
+      "modelStalled": "Le chargement du modèle vocal n’avançait plus. Vérifiez le réseau, puis relancez le traitement.",
+      "engineHung": "Le moteur vocal ne répond pas. Demandez à un administrateur de le redémarrer, puis relancez le traitement.",
+      "noProvider": "Aucun fournisseur vocal n’a pu transcrire cet enregistrement. Vérifiez la langue et les réglages du fournisseur, puis relancez le traitement.",
+      "undecodable": "Le fichier n’a pas pu être lu comme audio ou vidéo. Téléversez-le dans un autre format."
     }
   },
   "systemStatus": {

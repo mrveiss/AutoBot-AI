@@ -4985,8 +4985,8 @@
       "exportWithTranscript": "Word ar atšifrējumu",
       "saved": "Saglabātie rezultāti",
       "failed": "Analīze neizdevās. Mēģiniet vēlreiz.",
-      "failedWithReason": "Analīze neizdevās: {reason}",
-      "exportFailed": "Eksportēšana neizdevās. Mēģiniet vēlreiz."
+      "exportFailed": "Eksportēšana neizdevās. Mēģiniet vēlreiz.",
+      "budgetReached": "Sasniegts jūsu tēriņu ierobežojums. Mēģiniet vēlreiz pēc tā atiestatīšanas vai lūdziet administratoram to paaugstināt."
     },
     "player": {
       "refused": "Atskaņošana tika atteikta. Piesakieties vēlreiz vai pārlādējiet lapu.",
@@ -5095,7 +5095,14 @@
       "nameRequired": "Projekta nosaukums ir obligāts."
     },
     "failure": {
-      "stopped": "Apstrāde apstājās bez rezultāta."
+      "stopped": "Apstrāde apstājās bez rezultāta. Palaidiet vēlreiz.",
+      "diskFull": "Diskā nepietiek brīvas vietas. Atbrīvojiet vietu un palaidiet vēlreiz.",
+      "tooLong": "Ieraksts ir pārāk garš, lai to atkodētu (ne vairāk kā aptuveni 37 stundas). Sadaliet to īsākās daļās un augšupielādējiet tās.",
+      "decodingStalled": "Faila atkodēšana vairs nevirzījās uz priekšu. Pārbaudiet, vai failu var atskaņot, un palaidiet vēlreiz.",
+      "modelStalled": "Runas modeļa ielāde vairs nevirzījās uz priekšu. Pārbaudiet tīklu un palaidiet vēlreiz.",
+      "engineHung": "Runas dzinējs neatbild. Lūdziet administratoram to restartēt un palaidiet vēlreiz.",
+      "noProvider": "Neviens runas pakalpojumu sniedzējs nevarēja atšifrēt šo ierakstu. Pārbaudiet valodu un sniedzēja iestatījumus un palaidiet vēlreiz.",
+      "undecodable": "Failu neizdevās nolasīt kā audio vai video. Augšupielādējiet to citā formātā."
     }
   },
   "systemStatus": {

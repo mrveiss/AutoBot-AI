@@ -89,8 +89,27 @@ describe('useAiAnalysis', () => {
     const { ask, content, failure } = useAiAnalysis(1)
     await ask({ action: 'summarize' })
 
-    expect(failure.value).toEqual({ reason: 'No model is selected' })
+    expect(failure.value).toEqual({ code: null })
     expect(content.value).toBe('')
+  })
+
+  it.each([
+    ['a stream event', () => sseResponse(['data: {"error":"server words","error_code":"chat_budget_exhausted"}\n'])],
+    [
+      'a refused request',
+      () =>
+        new Response(JSON.stringify({ detail: { error_code: 'chat_budget_exhausted', message: 'server words' } }), {
+          status: 402,
+          headers: { 'content-type': 'application/json' },
+        }),
+    ],
+  ])('keeps the code of %s and none of its text', async (_kind, response) => {
+    fetchWithAuthMock.mockResolvedValue(response())
+
+    const { ask, failure } = useAiAnalysis(1)
+    await ask({ action: 'summarize' })
+
+    expect(failure.value).toEqual({ code: 'chat_budget_exhausted' })
   })
 
   it('passes the custom question only for the custom action', async () => {
@@ -114,7 +133,7 @@ describe('useAiAnalysis', () => {
     const { ask, content, failure, streaming } = useAiAnalysis(1)
     await ask({ action: 'key_facts' })
 
-    expect(failure.value).toEqual({ reason: 'boom' })
+    expect(failure.value).toEqual({ code: null })
     expect(content.value).toBe('')
     expect(streaming.value).toBe(false)
   })
@@ -125,7 +144,7 @@ describe('useAiAnalysis', () => {
     const { ask, content, failure, streaming } = useAiAnalysis(1)
     await ask({ action: 'protocol' })
 
-    expect(failure.value).toEqual({ reason: null })
+    expect(failure.value).toEqual({ code: null })
     expect(content.value).toBe('')
     expect(streaming.value).toBe(false)
   })

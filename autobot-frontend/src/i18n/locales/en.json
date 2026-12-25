@@ -11528,8 +11528,8 @@
       "exportWithTranscript": "Word with transcript",
       "saved": "Saved results",
       "failed": "The analysis failed. Please try again.",
-      "failedWithReason": "The analysis failed: {reason}",
-      "exportFailed": "The export failed. Please try again."
+      "exportFailed": "The export failed. Please try again.",
+      "budgetReached": "Your spending limit has been reached. Try again after it resets, or ask an administrator to raise it."
     },
     "player": {
       "refused": "Playback was refused. Sign in again or reload the page.",
@@ -11626,7 +11626,14 @@
       "nameRequired": "A project name is required."
     },
     "failure": {
-      "stopped": "The run stopped without a result."
+      "stopped": "The run stopped without a result. Run it again.",
+      "diskFull": "There is not enough free disk space. Free up space, then run it again.",
+      "tooLong": "The recording is too long to decode (about 37 hours at most). Split it into shorter parts and upload them.",
+      "decodingStalled": "Decoding the file stopped making progress. Check that the file plays, then run it again.",
+      "modelStalled": "Loading the speech model stopped making progress. Check the network, then run it again.",
+      "engineHung": "The speech engine is not responding. Ask an administrator to restart it, then run it again.",
+      "noProvider": "No speech provider could transcribe this recording. Check the language and the speech provider settings, then run it again.",
+      "undecodable": "The file could not be read as audio or video. Upload it in another format."
     }
   },
   "systemStatus": {

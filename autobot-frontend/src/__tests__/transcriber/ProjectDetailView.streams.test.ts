@@ -107,12 +107,12 @@ describe('ProjectDetailView: live and polled recordings', () => {
 
   it('shows a known failure in the reader\'s words and never the server text', async () => {
     const wrapper = await open([
-      { ...recording(5, 'error'), failure_reason: 'The run stopped without a result.' },
-      { ...recording(6, 'error'), failure_reason: 'Traceback: boom' },
+      { ...recording(5, 'error'), failure_stage: 'DiskReserveError', failure_reason: 'server words' },
+      { ...recording(6, 'error'), failure_stage: 'ValueError', failure_reason: 'Traceback: boom' },
     ] as never)
 
     expect(wrapper.findAll('.recording-failure').map((line) => line.text())).toEqual([
-      en.transcriber.failure.stopped,
+      en.transcriber.failure.diskFull,
       en.transcriber.view.failed,
     ])
     wrapper.unmount()

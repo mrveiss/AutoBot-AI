@@ -4,7 +4,7 @@
 import { BaseBadge, BaseButton } from '@autobot/ui'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { knownReasonKey } from '@/composables/transcriber/failureReason'
+import { failureKey } from '@/composables/transcriber/failureReason'
 import { useKbCollections } from '@/composables/transcriber/useKbCollections'
 import { useKbStatus } from '@/composables/transcriber/useKbStatus'
 import { useTranscriberApi, type KbPushResult } from '@/composables/transcriber/useTranscriberApi'
@@ -32,7 +32,7 @@ const collectionId = ref('') // '' is no collection
 const result = ref<KbPushResult | null>(null)
 const pushFailed = ref(false)
 
-const failedText = computed(() => t(knownReasonKey(props.failureReason) ?? 'transcriber.kbPush.handoverFailed'))
+const failedText = computed(() => t(failureKey({ failure_stage: 'KnowledgeBase', failure_reason: props.failureReason })))
 
 /** What the last push did, from its counts: `partial` and `failed` are answers, not exceptions (#17533). */
 const messages = computed(() => {

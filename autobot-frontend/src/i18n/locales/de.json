@@ -6149,8 +6149,8 @@
       "exportWithTranscript": "Word mit Transkript",
       "saved": "Gespeicherte Ergebnisse",
       "failed": "Die Analyse ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
-      "failedWithReason": "Die Analyse ist fehlgeschlagen: {reason}",
-      "exportFailed": "Der Export ist fehlgeschlagen. Bitte versuchen Sie es erneut."
+      "exportFailed": "Der Export ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
+      "budgetReached": "Ihr Ausgabenlimit ist erreicht. Versuchen Sie es nach dem Zurücksetzen erneut oder bitten Sie Ihre Administration, es anzuheben."
     },
     "player": {
       "refused": "Die Wiedergabe wurde abgelehnt. Melden Sie sich erneut an oder laden Sie die Seite neu.",
@@ -6259,7 +6259,14 @@
       "nameRequired": "Ein Projektname ist erforderlich."
     },
     "failure": {
-      "stopped": "Der Durchlauf wurde ohne Ergebnis beendet."
+      "stopped": "Der Lauf wurde ohne Ergebnis beendet. Starten Sie ihn erneut.",
+      "diskFull": "Es ist nicht genug freier Speicherplatz vorhanden. Geben Sie Speicherplatz frei und starten Sie den Lauf erneut.",
+      "tooLong": "Die Aufnahme ist zu lang zum Dekodieren (höchstens etwa 37 Stunden). Teilen Sie sie in kürzere Teile und laden Sie diese hoch.",
+      "decodingStalled": "Das Dekodieren der Datei kam nicht mehr voran. Prüfen Sie, ob sich die Datei abspielen lässt, und starten Sie den Lauf erneut.",
+      "modelStalled": "Das Laden des Sprachmodells kam nicht mehr voran. Prüfen Sie das Netzwerk und starten Sie den Lauf erneut.",
+      "engineHung": "Die Sprachengine reagiert nicht. Bitten Sie Ihre Administration, sie neu zu starten, und starten Sie den Lauf erneut.",
+      "noProvider": "Kein Sprachanbieter konnte diese Aufnahme transkribieren. Prüfen Sie die Sprache und die Anbietereinstellungen und starten Sie den Lauf erneut.",
+      "undecodable": "Die Datei konnte nicht als Audio oder Video gelesen werden. Laden Sie sie in einem anderen Format hoch."
     }
   },
   "systemStatus": {
