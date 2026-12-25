@@ -19,6 +19,7 @@ from repo_tests._paths import repo_root
 
 from autobot_shared.redis_management.endpoint import RedisEndpoint, resolve_redis_endpoint
 from autobot_shared.testkit.module_loader import load_module_from_path
+from tools.lint._scan_helpers import tracked_paths
 
 _ROOT = repo_root()
 _SCRIPTS = "autobot-infrastructure/shared/scripts"
@@ -33,34 +34,30 @@ _ALLOWED = {
     "logging/log_forwarder.py": "the example in an option's help text",
     "generate-env-files.py": "the container network, written to a deployment's .env",
     "hooks/pre-commit-hardcoded-values_test.py": "input for the hardcoded value hook",
-    "security/mtls-migrate.py": "#23851 rewrites this file; its part of #23865 goes there",
-    "test_alertmanager.py": "#23809 changes this file; its part of #23865 follows it",
 }
 
 
-def _scripts(root: Path) -> list[Path]:
-    return [
-        *sorted(root.glob("autobot-infrastructure/shared/scripts/**/*.py")),
-        *sorted(root.glob("autobot-infrastructure/shared/scripts/**/*.sh")),
-    ]
+def _scripts() -> list[str]:
+    return tracked_paths(_ROOT, f"{_SCRIPTS}/*.py", f"{_SCRIPTS}/*.sh")
 
 
-def _stating(root: Path) -> set[str]:
+def _stating(root: Path, files: list[str]) -> set[str]:
     return {
-        p.relative_to(root / _SCRIPTS).as_posix()
-        for p in _scripts(root)
-        if _PRIVATE.search(p.read_text(encoding="utf-8", errors="replace"))
+        name.removeprefix(f"{_SCRIPTS}/")
+        for name in files
+        if _PRIVATE.search((root / name).read_text(encoding="utf-8", errors="replace"))
     }
 
 
 def test_no_script_states_a_private_host_address() -> None:
-    assert len(_scripts(_ROOT)) >= 200, "the scan did not reach the script tree"
-    new = sorted(_stating(_ROOT) - set(_ALLOWED))
+    files = _scripts()
+    assert len(files) >= 200, "the scan did not reach the script tree"
+    new = sorted(_stating(_ROOT, files) - set(_ALLOWED))
     assert not new, f"read the host from autobot_shared.ssot_config instead: {new}"
 
 
 def test_every_listed_script_still_states_one() -> None:
-    stale = sorted(set(_ALLOWED) - _stating(_ROOT))
+    stale = sorted(set(_ALLOWED) - _stating(_ROOT, _scripts()))
     assert not stale, f"no private address left; delete from _ALLOWED: {stale}"
 
 
@@ -69,7 +66,7 @@ def test_a_stated_private_address_is_seen(tmp_path: Path, address: str) -> None:
     tool = tmp_path / _SCRIPTS / "debug" / "x.py"
     tool.parent.mkdir(parents=True)
     tool.write_text(f'URL = "http://{address}:1234"\n', encoding="utf-8")
-    assert _stating(tmp_path) == {"debug/x.py"}
+    assert _stating(tmp_path, [f"{_SCRIPTS}/debug/x.py"]) == {"debug/x.py"}
 
 
 @pytest.mark.parametrize("text", ["127.0.0.1", "172.32.0.1", "8.10.0.0.4", "version 10.0.4"])

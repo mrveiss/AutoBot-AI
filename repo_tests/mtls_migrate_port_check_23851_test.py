@@ -62,3 +62,16 @@ def test_a_failed_check_changes_nothing_and_rolls_nothing_back(mod) -> None:
         assert asyncio.run(migration._execute_disable_password_cutover()) is False
     conn.run.assert_awaited_once_with(mod._plain_port_check(mod.REDIS_STACK_CONFIG_PATH))
     migration.rollback_redis_full.assert_not_awaited()
+
+
+def test_without_a_redis_address_the_tool_stops_before_any_change(mod, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It used an invented address instead (#23865)."""
+    monkeypatch.setattr(mod, "VM_DEFINITIONS", {"redis": "redis.invalid"})
+    assert mod._redis_host() == "redis.invalid"
+    migration = MagicMock()
+    monkeypatch.setattr(mod, "VM_DEFINITIONS", {})
+    monkeypatch.setattr(mod, "MTLSMigration", lambda: migration)
+    monkeypatch.setattr("sys.argv", ["mtls-migrate.py", "--phase", "redis-dual-auth"])
+    with pytest.raises(SystemExit, match="No Redis address is defined"):
+        asyncio.run(mod.main())
+    assert migration.mock_calls == []

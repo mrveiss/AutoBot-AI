@@ -77,6 +77,14 @@ def _plain_port_check(config_path: str) -> str:
     )
 
 
+def _redis_host() -> str:
+    """The configured Redis host; without one the tool stops instead of guessing (#23865)."""
+    host = VM_DEFINITIONS.get("redis")
+    if not host:
+        raise SystemExit("No Redis address is defined: set AUTOBOT_REDIS_HOST. Nothing was changed.")
+    return host
+
+
 class MTLSMigration:
     """Orchestrates mTLS migration phases."""
 
@@ -153,7 +161,7 @@ class MTLSMigration:
 
         import asyncssh
 
-        redis_ip = VM_DEFINITIONS.get("redis", "10.0.0.4")
+        redis_ip = _redis_host()
         admin_user = "autobot_admin"
         admin_password = self._generate_admin_password()
 
@@ -347,7 +355,7 @@ class MTLSMigration:
         """Test both plain and TLS Redis connections."""
         import redis
 
-        redis_ip = VM_DEFINITIONS.get("redis", "10.0.0.4")
+        redis_ip = _redis_host()
 
         # Test plain connection
         try:
@@ -461,7 +469,7 @@ class MTLSMigration:
         """Check number of active connections on the plain Redis port."""
         import asyncssh
 
-        redis_ip = VM_DEFINITIONS.get("redis", "10.0.0.4")
+        redis_ip = _redis_host()
 
         try:
             async with asyncssh.connect(
@@ -537,7 +545,7 @@ class MTLSMigration:
         logger.info("\n[4/4] Executing final cutover...")
         import asyncssh
 
-        redis_ip = VM_DEFINITIONS.get("redis", "10.0.0.4")
+        redis_ip = _redis_host()
 
         try:
             async with asyncssh.connect(
@@ -631,7 +639,7 @@ class MTLSMigration:
         """Test TLS connection with current password (pre-cutover check)."""
         import redis
 
-        redis_ip = VM_DEFINITIONS.get("redis", "10.0.0.4")
+        redis_ip = _redis_host()
         cert_dir = self.config.cert_dir_path / "main-host"
         password = self._get_redis_password()
 
@@ -654,7 +662,7 @@ class MTLSMigration:
         """Test TLS connection without password (post-cutover check)."""
         import redis
 
-        redis_ip = VM_DEFINITIONS.get("redis", "10.0.0.4")
+        redis_ip = _redis_host()
         cert_dir = self.config.cert_dir_path / "main-host"
 
         # Use explicit SSL params for redis-py (Issue #725)
@@ -679,7 +687,7 @@ class MTLSMigration:
 
         import asyncssh
 
-        redis_ip = VM_DEFINITIONS.get("redis", "10.0.0.4")
+        redis_ip = _redis_host()
 
         try:
             async with asyncssh.connect(
@@ -721,7 +729,7 @@ class MTLSMigration:
 
         import asyncssh
 
-        redis_ip = VM_DEFINITIONS.get("redis", "10.0.0.4")
+        redis_ip = _redis_host()
 
         try:
             async with asyncssh.connect(
@@ -842,6 +850,9 @@ async def main():
     if args.check_certs:
         success = migration.check_certificates()
         sys.exit(0 if success else 1)
+
+    if args.setup_admin or args.rollback or args.phase:
+        _redis_host()  # stop before the first change
 
     if args.setup_admin:
         success = await migration.setup_admin_user()
