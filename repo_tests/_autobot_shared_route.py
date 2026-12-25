@@ -41,9 +41,7 @@ _PATH_METHODS = frozenset({"insert", "append", "extend"})
 _PATH_CALLS = frozenset({"addsitedir", "syspath_prepend"})
 _PATH_WRAPPERS = frozenset({"str", "fspath", "Path"})
 
-_DIR_VARIABLE = re.compile(
-    r"""^\s*([A-Za-z_]\w*_(?:dir|path|root)):\s*["']?[^#\n]*/autobot_shared/?["']?\s*(?:#.*)?$""", re.MULTILINE
-)
+_DIR_VARIABLE = re.compile(r"""^\s*([A-Za-z_]\w*_(?:dir|path|root)):\s*["']?[^#\n]*/autobot_shared/?["']?\s*$""")
 _PATH_SETTING = re.compile(r"""(?i)(?:\bENV\s+PYTHONPATH\s+|\w*python_?path\w*["']?\s*[=:])(?P<value>.*)$""")
 _ROUTE_JINJA = re.compile(r"\{\{(.*?)\}\}")
 #: Every file kind the guard reads for a path setting comments with ``#``.
@@ -214,7 +212,8 @@ def python_path_entries(tree: ast.AST) -> list[int]:
 
 def directory_variables(text: str) -> frozenset[str]:
     """Ansible variables whose value is the ``autobot_shared`` directory."""
-    return frozenset(_DIR_VARIABLE.findall(text))
+    matches = (_DIR_VARIABLE.match(strip_trailing_comment(line, _HASH_MARKER)) for line in text.splitlines())
+    return frozenset(match.group(1) for match in matches if match)
 
 
 def _setting_value(lines: list[str], index: int, value: str) -> str:
