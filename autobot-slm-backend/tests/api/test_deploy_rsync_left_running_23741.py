@@ -11,15 +11,14 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from ._code_sync_import import import_code_sync
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _code_sync_import import import_code_sync  # noqa: E402
 
 import_code_sync()  # installs the models.schemas stand-ins, so it comes before anything from api.code_sync
 
 from api import _rsync_paths  # noqa: E402
 from api._rsync_paths import communicate_or_leave_running  # noqa: E402
 from api.code_sync import _rsync_component, _rsync_component_local  # noqa: E402
-
-from .test_code_sync_deploy_bugs import _run  # noqa: E402
 
 #: conftest.py blocks the spawn while a test runs, so the real one is captured at import (as in #13851's test).
 _REAL_SUBPROCESS_EXEC = asyncio.create_subprocess_exec
@@ -32,6 +31,11 @@ sys.stdout.write("x" * 1_000_000)
 sys.stdout.flush()
 pathlib.Path(sys.argv[1]).write_text("done")
 """
+
+
+def _run(coro):
+    """Run *coro* on a loop of its own and leave the thread's current event loop as it is."""
+    return asyncio.run(coro, loop_factory=asyncio.new_event_loop)
 
 
 async def _spawn_child(marker: Path) -> asyncio.subprocess.Process:

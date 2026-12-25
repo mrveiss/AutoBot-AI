@@ -9,18 +9,23 @@ dumps and snapshots by age, so a partial one would push out a complete one; a pa
 """
 
 import asyncio
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from ._code_sync_import import import_code_sync, patch_real_deployed_root
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _code_sync_import import import_code_sync, patch_real_deployed_root  # noqa: E402
 
 import_code_sync()  # installs the models.schemas stand-ins, so it comes before anything from api.code_sync
 
 from api.code_sync import _pg_dump_before_migration, _recreate_venv, _snapshot_component  # noqa: E402
 
-from .test_code_sync_deploy_bugs import _run  # noqa: E402
+
+def _run(coro):
+    """Run *coro* on a loop of its own and leave the thread's current event loop as it is."""
+    return asyncio.run(coro, loop_factory=asyncio.new_event_loop)
 
 
 class _Child:

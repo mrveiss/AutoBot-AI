@@ -15,11 +15,17 @@ again, the patch misses, the stub leaks back in, and this fails rather than
 passing vacuously.
 """
 
+import asyncio
+import sys
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from api._rsync_paths import _restore_component_snapshot
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _code_sync_import import import_code_sync  # noqa: E402
 
-from .test_code_sync_deploy_bugs import _run
+import_code_sync()  # installs the models.schemas stand-ins, so it comes before anything from api
+
+from api._rsync_paths import _restore_component_snapshot  # noqa: E402
 
 
 def test_restore_component_snapshot_returns_false_on_timeout(tmp_path) -> None:
@@ -48,7 +54,9 @@ def test_restore_component_snapshot_returns_false_on_timeout(tmp_path) -> None:
         patch("asyncio.create_subprocess_exec", side_effect=_fake_exec),
     ):
         steps: list[str] = []
-        result = _run(_restore_component_snapshot("autobot-backend", str(tmp_path / "snap"), steps))
+        restore = _restore_component_snapshot("autobot-backend", str(tmp_path / "snap"), steps)
+        # a loop of its own: the thread's current event loop stays as it is
+        result = asyncio.run(restore, loop_factory=asyncio.new_event_loop)
 
     assert result is False
     assert any("timed out" in s for s in steps)
