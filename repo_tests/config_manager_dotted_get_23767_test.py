@@ -8,7 +8,7 @@
 it and the configured value was ignored. The scan flags a dotted literal, or an f-string with a dot,
 passed to ``get()`` on a name bound to the config manager. A key held in a variable is not seen.
 
-``PENDING`` holds the calls not repaired yet, each with the reason. It only shrinks.
+``PENDING`` is for a call that cannot be repaired yet, with the reason. It is empty: every call is repaired.
 """
 
 from __future__ import annotations
@@ -28,10 +28,7 @@ _ROOT = repo_root()
 _ROOTS = ("autobot-backend",)
 _TEST_PATH = re.compile(r"(^|/)(tests?|testing|fixtures)/|_test\.py$|(^|/)(test_[^/]*|conftest)\.py$")
 
-PENDING: dict[str, tuple[int, str]] = {
-    "autobot-backend/api/llm.py": (1, "an open PR edits this file (#23769)"),
-    "autobot-backend/api/llm_optimization.py": (3, "an open PR edits this file (#23769)"),
-}
+PENDING: dict[str, tuple[int, str]] = {}
 
 
 def _python_files(root: Path) -> list[str]:

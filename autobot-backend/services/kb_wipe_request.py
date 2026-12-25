@@ -18,6 +18,7 @@ from fastapi import HTTPException, status
 
 from autobot_shared.approval_four_eyes import requester_id
 from autobot_shared.auth.permissions import is_admin_role
+from knowledge.chroma_settings import VectorsWouldBeHidden
 from services.kb_wipe_action import ACTION, plan_kb_wipe, propose_kb_wipe
 
 if TYPE_CHECKING:
@@ -44,12 +45,20 @@ def require_human_requester(current_user: dict) -> str:
     return str(requester)
 
 
+async def planned_kb_wipe() -> dict:
+    """What a wipe would delete; 409 with the reason where the ``memory.chromadb`` settings hide vectors (#23767)."""
+    try:
+        return await plan_kb_wipe()
+    except VectorsWouldBeHidden as refused:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(refused)) from refused
+
+
 async def request_kb_wipe(current_user: dict, session: "AsyncSession") -> dict:
     """Propose (or reuse) the pending wipe approval for an admin user and return its reference. Deletes nothing."""
     if not is_admin_role(current_user.get("role")):
         raise _refuse("Requesting a knowledge wipe needs the admin role")
     requester = require_human_requester(current_user)
-    approval = await propose_kb_wipe(session, requester, await plan_kb_wipe())
+    approval = await propose_kb_wipe(session, requester, await planned_kb_wipe())
     return {"approval_id": str(approval.id), "status": approval.status, "action": ACTION}
 
 

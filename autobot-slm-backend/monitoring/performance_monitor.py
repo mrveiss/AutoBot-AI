@@ -40,18 +40,16 @@ config = ConfigManager()
 # Performance monitoring configuration
 MONITORING_INTERVAL = 30  # seconds
 
-# Load alert thresholds from config with defaults
-ALERT_THRESHOLDS = config.get(
-    "monitoring.alert_thresholds",
-    {
-        "cpu_percent": 80.0,
-        "memory_percent": 85.0,
-        "disk_percent": 90.0,
-        "api_response_time": 5.0,  # seconds
-        "db_query_time": 1.0,  # seconds
-        "websocket_latency": 500,  # milliseconds
-    },
-)
+# Alert thresholds: a configured one replaces its default, the others keep theirs (#23767)
+ALERT_THRESHOLDS = {
+    "cpu_percent": 80.0,
+    "memory_percent": 85.0,
+    "disk_percent": 90.0,
+    "api_response_time": 5.0,  # seconds
+    "db_query_time": 1.0,  # seconds
+    "websocket_latency": 500,  # milliseconds
+    **(config.get_nested("monitoring.alert_thresholds") or {}),
+}
 
 # Distributed VM configuration
 VMS = {

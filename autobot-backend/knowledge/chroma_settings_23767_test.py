@@ -8,9 +8,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from fastapi import HTTPException
 
 from knowledge import chroma_settings
-from services import kb_wipe_action, kb_wipe_chroma
+from services import kb_wipe_action, kb_wipe_chroma, kb_wipe_request
 
 
 def _manager(**values):
@@ -154,3 +155,24 @@ async def test_a_wipe_is_refused_where_the_knowledge_base_would_not_start(defaul
         await kb_wipe_action.plan_kb_wipe()
     with pytest.raises(chroma_settings.VectorsWouldBeHidden):
         await kb_wipe_action._frozen_scope(approval)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_wipe_answers_409_with_the_reason(default_store, wipe):
+    wipe.update(collection_name="typo")
+    default_store.vectors["autobot_memory"] = 7
+    with pytest.raises(HTTPException, match="'typo', which does not exist") as refused:
+        await kb_wipe_request.planned_kb_wipe()
+    assert refused.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_a_wipe_after_a_switched_embedding_space_ignores_a_configured_name_that_is_missing(
+    default_store, wipe, monkeypatch
+):
+    """The knowledge base opens the switched space's collection, so the configured name hides nothing."""
+    monkeypatch.setattr(kb_wipe_chroma, "read_embedding_space_strict", lambda: SimpleNamespace(collection="space_b"))
+    wipe.update(collection_name="typo")
+    default_store.vectors.update({"autobot_memory": 7, "space_b": 9})
+    plan = await kb_wipe_action.plan_kb_wipe()
+    assert "space_b" in [item["name"] for item in plan["chroma_collections"]]
