@@ -51,8 +51,9 @@ logger = get_logger(__name__)
 #: The ``context["action"]`` value a proposal names to route here.
 ACTION = "transcriber_store_relocate"
 
-#: ``context["kind"]``: a request to copy (the default, unnamed), or a notice about data in two places.
-KIND_COPY, KIND_SPLIT = "copy", "split"
+#: ``context["kind"]``: a request to copy (the default, unnamed), a notice about data in two places, or a notice
+#: about an emptied new store. Each is its own question, so a "no" to one does not silence another (#23764).
+KIND_COPY, KIND_SPLIT, KIND_EMPTIED = "copy", "split", "emptied"
 
 #: The production module that PROPOSES this action (#17315).
 PROPOSED_BY = "transcriber.store_relocation_proposal"

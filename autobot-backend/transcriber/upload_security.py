@@ -195,6 +195,13 @@ def _warn_if_legacy_store_unmoved() -> None:
         )
 
 
+def _keep_store(store: Path) -> None:
+    """From here on this process stays with *store*, and a store chosen beside an older one stays chosen."""
+    _keep_choice(store)
+    if not os.getenv("TRANSCRIBER_DATA_DIR"):
+        _opened[(transcriber_data_dir(), legacy_data_dir())] = store
+
+
 def transcriber_db_path() -> Path:
     """The transcriber's SQLite file: the one path the backend and the Celery pipeline both open (#23454).
 
@@ -205,12 +212,11 @@ def transcriber_db_path() -> Path:
     configured = (env("AUTOBOT_TRANSCRIBER_DB_PATH") or "").strip()
     if configured:
         path = config.path.resolve(configured).resolve()
+        _keep_store(active_store_dir())  # uploads and exports still go by the store, wherever the database is
     else:
         _warn_if_legacy_store_unmoved()
         path = active_store_dir() / TRANSCRIBER_DB_NAME
-        _keep_choice(path.parent)
-        if not os.getenv("TRANSCRIBER_DATA_DIR"):
-            _opened[(transcriber_data_dir(), legacy_data_dir())] = path.parent
+        _keep_store(path.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 

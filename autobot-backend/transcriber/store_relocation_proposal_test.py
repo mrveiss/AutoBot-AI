@@ -109,6 +109,51 @@ async def test_an_approved_notice_about_data_in_two_places_is_not_raised_again(m
     assert created == []
 
 
+@pytest.mark.asyncio
+async def test_a_refused_notice_about_two_places_does_not_silence_one_about_an_emptied_store(monkeypatch):
+    session = FakeAsyncSession(results=[FakeResult([])])
+    created = _wire(monkeypatch, session)
+    monkeypatch.setattr(proposal, "pending_relocation", lambda: None)
+    monkeypatch.setattr(proposal, "split_stores", lambda: None)
+    monkeypatch.setattr(proposal, "emptied_beside_old", lambda: (pathlib.Path("/old"), pathlib.Path("/new")))
+    await proposal.propose_store_relocation()
+    sql = str(session.statements[0].compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert "'emptied'" in sql and "'split'" not in sql
+    assert created[0]["context"]["kind"] == "emptied"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("comments, written", [([], 1), ([("comment-1",)], 0)])
+async def test_a_run_whose_record_a_restart_lost_is_recorded_again(monkeypatch, comments, written):
+    records = []
+
+    async def _approved(_db):
+        return "approval"
+
+    async def _record(approval, _db, *, ok, body):
+        records.append((approval, ok, body.startswith("Staged")))
+        return True
+
+    session = FakeAsyncSession(results=[FakeResult(comments)])
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
+    monkeypatch.setattr(proposal, "is_staged", lambda _new: True)
+    monkeypatch.setattr(proposal, "_approved_proposal", _approved)
+    monkeypatch.setattr(proposal, "record_on_approval", _record)
+
+    await proposal.recover_run_record()
+    assert records == [("approval", True, True)] * written
+
+
+@pytest.mark.asyncio
+async def test_with_no_copy_on_disk_nothing_is_recorded_again(monkeypatch, tmp_path):
+    monkeypatch.setattr(proposal, "transcriber_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(proposal, "is_staged", lambda _new: False)
+    session = FakeAsyncSession()
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
+    await proposal.recover_run_record()
+    assert session.statements == []
+
+
 class _Scope:
     def __init__(self, session):
         self._session = session
@@ -231,4 +276,4 @@ async def test_an_emptied_new_store_beside_the_one_in_use_is_put_to_the_owner(mo
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
 
     assert await proposal.propose_store_relocation() == "gate"
-    assert created == [(*pair, proposal.KIND_SPLIT, "An emptied transcriber store lies beside the one in use")]
+    assert created == [(*pair, proposal.KIND_EMPTIED, "An emptied transcriber store lies beside the one in use")]

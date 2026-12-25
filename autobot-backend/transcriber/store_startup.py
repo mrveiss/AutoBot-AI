@@ -256,6 +256,12 @@ async def _open_and_propose(app) -> None:
     except Exception as _tc_err:
         logger.warning("Transcriber DB init failed (non-critical): %s", _tc_err)
     try:
+        from transcriber.store_relocation_proposal import recover_run_record
+
+        await recover_run_record()
+    except Exception as _record_err:
+        logger.warning("The relocation record could not be checked (non-critical): %s", _record_err)
+    try:
         from transcriber.store_relocation_proposal import propose_store_relocation
 
         await propose_store_relocation()

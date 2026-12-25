@@ -22,12 +22,14 @@ from autobot_shared.logging_manager import get_logger
 from services.transcriber_store_relocation_action import (
     ACTION,
     KIND_COPY,
+    KIND_EMPTIED,
     KIND_SPLIT,
     pending_relocation,
     record_on_approval,
     record_without_approval,
     register_transcriber_store_relocation,
 )
+from services.transcriber_store_transfer import STAGED_MARKER, is_staged
 from transcriber.upload_security import emptied_beside_old, legacy_data_dir, split_stores, transcriber_data_dir
 
 logger = get_logger(__name__)
@@ -45,7 +47,7 @@ async def _prior_proposal(db, old: Path, new: Path, kind: str) -> tuple[str, str
     from models.approval import Approval, ApprovalStatus
 
     answered = [ApprovalStatus.REJECTED.value]
-    if kind == KIND_SPLIT:
+    if kind != KIND_COPY:
         answered.append(ApprovalStatus.APPROVED.value)
     query = select(Approval.id, Approval.status).where(
         or_(
@@ -124,6 +126,34 @@ async def record_recopy(*, ok: bool, body: str) -> None:
         raise RuntimeError("neither the approval nor the audit log took the record")
 
 
+#: How the comment of a successful run begins; the action writes it.
+_STAGED_WORD = "Staged"
+
+
+async def recover_run_record() -> None:
+    """Write again the record of a run whose retry a restart lost (#23526).
+
+    What is stored says it ran: the verified copy, staged or already in place, and an approved request with no
+    comment about it. A failed run leaves nothing on disk; the approval dispatcher records that one.
+    """
+    from models.approval import ApprovalComment
+    from user_management.database import get_async_session_factory
+
+    new = transcriber_data_dir()
+    if not (is_staged(new) or (new / STAGED_MARKER).is_file()):
+        return
+    async with get_async_session_factory()() as db:
+        approval = await _approved_proposal(db)
+        if approval is None:
+            return
+        query = select(ApprovalComment.id).where(
+            ApprovalComment.approval_id == approval.id, ApprovalComment.body.startswith(_STAGED_WORD)
+        )
+        if (await db.execute(query)).first() is None:
+            body = f"{_STAGED_WORD} a verified copy of the store; this record was written again after a restart."
+            await record_on_approval(approval, db, ok=True, body=body)
+
+
 async def _create_proposal(db, old: Path, new: Path, kind: str, text: tuple[str, str]) -> str:
     from models.approval import ApprovalType
     from services.approval_gate_service import ApprovalGateService
@@ -147,7 +177,7 @@ async def propose_store_relocation() -> str | None:
     if plan is None:
         plan, kind, text = split_stores(), KIND_SPLIT, _SPLIT_TEXT
     if plan is None:
-        plan, text = emptied_beside_old(), _EMPTIED_TEXT  # a notice like the split one: approving does nothing
+        plan, kind, text = emptied_beside_old(), KIND_EMPTIED, _EMPTIED_TEXT  # a notice: approving does nothing
     if plan is None:
         return None
     from models.approval import ApprovalStatus

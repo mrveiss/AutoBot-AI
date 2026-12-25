@@ -226,6 +226,16 @@ def test_a_new_store_emptied_before_the_choice_was_kept_still_shows_the_old_data
     assert upload_security.emptied_beside_old() == (old.resolve(), new.resolve())
 
 
+def test_a_configured_database_path_still_pins_the_upload_dir(scratch_config: Path, monkeypatch) -> None:
+    old, new = scratch_config / "code" / "data" / "transcriber", scratch_config / "state" / "transcriber"
+    _database(old, projects=1)
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_DB_PATH", str(scratch_config / "db" / "own.db"))
+    upload_security.transcriber_db_path()
+    _database(new, projects=1)  # what would choose the new store for a process that starts now
+
+    assert upload_security.get_upload_base_dir() == old.resolve() / "uploads"
+
+
 def test_the_database_and_the_uploads_of_one_process_stay_in_one_store(scratch_config) -> None:
     old, new = scratch_config / "code" / "data" / "transcriber", scratch_config / "state" / "transcriber"
     _database(old, projects=1)
