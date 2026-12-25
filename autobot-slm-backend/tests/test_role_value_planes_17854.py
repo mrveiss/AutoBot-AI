@@ -1,0 +1,57 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+"""A role states each value in one place: ``defaults/`` if an inventory may change it, else ``vars/`` (#17854).
+
+Role ``vars/`` outranks group_vars and inventory, so a key that is in both files looks like a default and is
+frozen. The check compares presence, not values: six of the keys found had equal values and still discarded
+what the inventory set.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+yaml = pytest.importorskip("yaml")
+
+_ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
+_ROLES = _ANSIBLE / "roles"
+
+
+def _keys(role: Path, plane: str) -> set[str]:
+    path = role / plane / "main.yml"
+    return set(yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.is_file() else set()
+
+
+def keys_in_both_planes(roles: Path) -> dict[str, list[str]]:
+    shared = {role.name: sorted(_keys(role, "defaults") & _keys(role, "vars")) for role in roles.iterdir()}
+    return {role: keys for role, keys in shared.items() if keys}
+
+
+def test_no_role_states_a_key_in_both_planes() -> None:
+    with_vars = {role.name for role in _ROLES.iterdir() if _keys(role, "vars")}
+    assert {"frontend", "redis", "vnc"} <= with_vars, "the scan does not reach the roles"
+    assert keys_in_both_planes(_ROLES) == {}
+
+
+def test_a_key_in_both_planes_is_reported_even_with_equal_values(tmp_path: Path) -> None:
+    for plane in ("defaults", "vars"):
+        (tmp_path / "r" / plane).mkdir(parents=True)
+        (tmp_path / "r" / plane / "main.yml").write_text(f"port: 1\n{plane}_only: 2\n", encoding="utf-8")
+    assert keys_in_both_planes(tmp_path) == {"r": ["port"]}
+
+
+def _browser_settings(node: object):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "browser" and isinstance(value, dict) and "vars" in value:
+                yield value["vars"]
+            yield from _browser_settings(value)
+
+
+def test_what_the_inventory_sets_for_the_browser_node_is_not_discarded() -> None:
+    inventory = yaml.safe_load((_ANSIBLE / "inventory" / "production.yml").read_text(encoding="utf-8"))
+    (settings,) = _browser_settings(inventory)
+    assert {"headless_mode", "playwright_port"} <= set(settings)
+    assert set(settings) & _keys(_ROLES / "browser", "vars") == set()
