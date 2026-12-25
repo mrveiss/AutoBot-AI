@@ -26,7 +26,6 @@ INIT_PATH_MODULES: list[Path] = [
     CONFIG_ROOT / "manager.py",
     CONFIG_ROOT / "__init__.py",
     CONFIG_ROOT / "manager_stub.py",
-    CONFIG_ROOT / "logger_repair.py",
     CONFIG_ROOT / "async_ops.py",
     CONFIG_ROOT / "loader.py",
     CONFIG_ROOT / "file_watcher.py",

@@ -105,7 +105,6 @@ def load(*args, **kwargs):
 
 config.manager.load_configuration = load
 {build}
-config.config_manager
 assert made, "the patched load never ran"
 assert made[0].level == logging.DEBUG, made[0].level
 made[0].debug("hello")
@@ -134,9 +133,48 @@ def test_a_name_kept_from_a_failed_build_works_after_a_later_one() -> None:
     _run(_FAILED_BUILD)
 
 
-@pytest.mark.parametrize("build", ["config.config_manager", "get_config_manager()"], ids=["by-name", "direct"])
+_TRIGGERS = {
+    "by-name": "config.config_manager",
+    "direct": "get_config_manager()",
+    "direct-then-get-logger": (
+        "get_config_manager()\nfrom autobot_shared.logging_manager import get_logger\nget_logger('after.build')"
+    ),
+}
+
+
+@pytest.mark.parametrize("build", _TRIGGERS.values(), ids=_TRIGGERS.keys())
 def test_a_logger_made_during_the_build_gets_the_configured_settings(build: str, tmp_path) -> None:
     _run(_LOGGER, build=build, log=str(tmp_path / "configured.log"))
+
+
+_REENTRY = """
+def init(self, *args, **kwargs):
+    kept.append(get_config_manager())
+    try:
+        get_config_manager(config_dir="other")
+    except RuntimeError:
+        kept.append("refused")
+    real_init(self, *args, **kwargs)
+
+ConfigManager.__init__ = init
+manager = get_config_manager()
+again, refused = kept
+assert refused == "refused" and type(again) is config._ConfigStub
+again.probe_attribute = 4
+assert manager.probe_attribute == 4
+assert get_config_manager() is manager and config.get_config_manager is get_config_manager
+print("OK")
+"""
+
+
+def test_the_building_thread_can_ask_for_the_manager_again() -> None:
+    _run(_REENTRY)
+
+
+def test_a_stand_in_is_never_taken_for_the_manager(monkeypatch) -> None:
+    assert config.config_manager is config.get_config_manager.peek(), "no built manager to fall back to"
+    monkeypatch.setitem(config._lazy_cache, "config_manager", config._ConfigStub())
+    assert manager_stub._real_manager() is config.get_config_manager.peek()
 
 
 @pytest.fixture

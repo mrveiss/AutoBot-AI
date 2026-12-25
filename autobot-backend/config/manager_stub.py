@@ -5,19 +5,25 @@
 """What ``config.config_manager`` is while the manager is being built (#1862, #23781).
 
 A module that imports the name then keeps the stand-in, so it forwards every read and write to the
-manager once one exists. Before that, reads get defaults and writes raise. Nothing here logs: this
-runs while a logger may be being built.
+manager once one exists. Before that, the reads in ``_ANSWERS`` get defaults; its writers (``set``,
+``set_nested``, ``save_config_async``, ``set_config_value_async``) and attribute assignment or deletion
+raise ``ConfigNotReadyError``; any other name raises ``AttributeError``. Nothing here logs: this runs
+while a logger may be being built.
 """
 
 import functools
 import inspect
 import sys
-from typing import Any, Callable
+import threading
+from contextlib import contextmanager
+from copy import deepcopy
+from typing import Any, Callable, Iterator
 
 from autobot_shared.ssot_config import config as _ssot_config
 
-# True once a logger may have been built from a default here; config.logger_repair rebuilds it.
+# True once a logger may have been built from a default here; repair_loggers_if_due() rebuilds it.
 defaults_used_for_logging = False
+_builder_thread: "int | None" = None  # the thread building the manager; it holds the singleton lock
 
 
 class ConfigNotReadyError(RuntimeError):
@@ -28,12 +34,60 @@ def _real_manager() -> Any:
     """The built manager, or None. Never builds one and never waits for a lock."""
     package = sys.modules.get(__package__ or "config")
     cached = getattr(package, "_lazy_cache", {}).get("config_manager")
-    if cached is not None:
-        return cached
     # A direct get_config_manager() build does not fill the package cache.
     getter = getattr(sys.modules.get("config.manager"), "get_config_manager", None)
     peek = getattr(getter, "peek", None)
-    return peek() if peek else None
+    for found in (cached, peek() if peek else None):
+        # Never a stand-in: forwarding to one would recurse.
+        if found is not None and type(found) is not _ConfigStub:
+            return found
+    return None
+
+
+@contextmanager
+def recording_builder() -> Iterator[None]:
+    """Remember which thread is building, so ``guard_reentry`` does not let it wait for itself."""
+    global _builder_thread
+    previous, _builder_thread = _builder_thread, threading.get_ident()
+    try:
+        yield
+    finally:
+        _builder_thread = previous
+
+
+def guard_reentry(get: Callable[..., Any]) -> Callable[..., Any]:
+    """``get_config_manager`` that answers the building thread with a stand-in (#23781).
+
+    The singleton's lock is not re-entrant, so that thread would wait for itself. The stand-in cannot
+    honour arguments, so a re-entrant call with any raises ``RuntimeError``.
+    """
+
+    @functools.wraps(get)  # carries reset, set_for_test and peek
+    def guarded(*args: Any, **kwargs: Any) -> Any:
+        if get.peek() is not None:  # type: ignore[attr-defined]
+            return get(*args, **kwargs)
+        if _builder_thread == threading.get_ident():
+            if args or kwargs:
+                raise RuntimeError("get_config_manager() takes no arguments while the manager is being built")
+            return _ConfigStub()
+        manager = get(*args, **kwargs)
+        repair_loggers_if_due()
+        return manager
+
+    return guarded
+
+
+def repair_loggers_if_due() -> None:
+    """Reconfigure the loggers once a manager exists, if one may have read a default (#23781)."""
+    global defaults_used_for_logging
+    if not defaults_used_for_logging:
+        return
+    loggers = getattr(sys.modules.get("autobot_shared.logging_manager"), "LoggingManager", None)
+    if loggers is None:
+        return
+    defaults_used_for_logging = False  # first: the reads below come back here
+    if not loggers.reapply_configuration():
+        defaults_used_for_logging = True  # the logging lock was busy: the next caller tries again
 
 
 def _not_ready(what: str) -> ConfigNotReadyError:
@@ -53,6 +107,10 @@ def _get_nested(path, default=None):
 
 def _get_nested_loaded(path, default=None):
     return default
+
+
+def _get_nested_copy(path, default=None):
+    return deepcopy(default)
 
 
 def _get_redis_config():
@@ -116,6 +174,7 @@ _ANSWERS: "dict[str, Callable[..., Any]]" = {
     "get": _get,
     "get_nested": _get_nested,
     "get_nested_loaded": _get_nested_loaded,
+    "get_nested_copy": _get_nested_copy,
     "get_redis_config": _get_redis_config,
     "get_llm_config": _get_llm_config,
     "reload": _reload,

@@ -38,8 +38,7 @@ from typing import TYPE_CHECKING, Iterator
 # No public ``config`` here (#21570): it was the SSOT proxy, which has no manager methods, and callers
 # took it for ``config_manager``. Import the SSOT settings from ``autobot_shared.ssot_config`` and the
 # runtime settings as ``from config import config_manager``.
-from config.logger_repair import repair_if_due
-from config.manager_stub import ConfigNotReadyError, _ConfigStub
+from config.manager_stub import ConfigNotReadyError, _ConfigStub, recording_builder, repair_loggers_if_due
 
 # Use stdlib logging here to avoid circular import:
 # constants → network_constants → autobot_shared/network_constants → config.registry →
@@ -71,7 +70,8 @@ def building_manager() -> Iterator[None]:
     global _manager_building
     _manager_building = True
     try:
-        yield
+        with recording_builder():
+            yield
     finally:
         _manager_building = False
 
@@ -120,7 +120,7 @@ def _get_cached_config_manager():
     # Still absent during the build, and when another thread started on it in between.
     if "config_manager" not in _lazy_cache:
         return _ConfigStub()
-    repair_if_due()
+    repair_loggers_if_due()  # again here: the logging lock may have been busy after the build
     return _lazy_cache["config_manager"]
 
 
