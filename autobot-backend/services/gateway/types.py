@@ -67,7 +67,7 @@ class GatewaySessionStatus(str, Enum):
     ACTIVE = "active"
     IDLE = "idle"
     PAUSED = "paused"
-    CLOSED = "closed"
+    SESSION_CLOSED = "closed"
     ERROR = "error"
 
 

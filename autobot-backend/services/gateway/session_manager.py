@@ -171,7 +171,7 @@ class GatewaySessionManager:
             if not session:
                 return False
 
-            session.status = GatewaySessionStatus.CLOSED
+            session.status = GatewaySessionStatus.SESSION_CLOSED
 
             # Remove from user sessions
             if session.user_id in self._user_sessions:

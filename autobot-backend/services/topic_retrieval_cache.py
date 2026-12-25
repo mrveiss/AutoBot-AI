@@ -46,7 +46,7 @@ _COLLECTION_NAME = "topic_retrieval_cache"
 _REDIS_KEY_PREFIX = "topic_cache:"
 _REDIS_DATABASE = "cache"
 _SCOPE_FIELD = "scope"  # ChromaDB metadata key holding the visibility scope of a topic (#16664)
-_DEFAULT_SIMILARITY_THRESHOLD = 0.70
+_DEFAULT_TOPIC_SIMILARITY = 0.70
 _DEFAULT_MAX_TOPICS = 500
 _DEFAULT_TTL = 1800  # 30 minutes (shorter than LLM cache)
 
@@ -55,7 +55,7 @@ _DEFAULT_TTL = 1800  # 30 minutes (shorter than LLM cache)
 class TopicCacheConfig:
     """Runtime-tunable knobs for the topic retrieval cache."""
 
-    similarity_threshold: float = _DEFAULT_SIMILARITY_THRESHOLD
+    similarity_threshold: float = _DEFAULT_TOPIC_SIMILARITY
     max_topics: int = _DEFAULT_MAX_TOPICS
     ttl: int = _DEFAULT_TTL
     enabled: bool = True

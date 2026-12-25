@@ -858,7 +858,7 @@ async def get_sprint(
     return sprint
 
 
-_LIFECYCLE_STATUSES = frozenset([SprintStatus.ACTIVE, SprintStatus.CLOSED])
+_LIFECYCLE_STATUSES = frozenset([SprintStatus.ACTIVE, SprintStatus.SPRINT_CLOSED])
 
 
 @router.patch("/sprints/{sprint_id}", response_model=SprintResponse)

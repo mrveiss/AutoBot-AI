@@ -7,7 +7,7 @@
 ``security.session_ownership.validate_session_ownership`` is the only validator. It takes a
 ``SessionPosture``:
 
-* ``DEFAULT`` -- the flag-aware chat posture: auth-disabled and enforcement-mode fast paths,
+* ``FLAG_AWARE`` -- the chat posture, the default: auth-disabled and enforcement-mode fast paths,
   ``log_only`` rollout, org-admin and shared-session grants, legacy claim of an unowned session.
 * ``STRICT`` -- the conversation-file posture, which never consults a flag: a role is required,
   a global admin is allowed, everyone else must be the recorded owner, and there are no shared or
@@ -20,7 +20,7 @@ recorded owner that is not a string alike. "Unknown" is never "unowned"; an ``ex
 there only sends the check on to the durable lookup.
 
 ``posture`` is hidden from FastAPI, so a client can never choose it, and it must be a
-``SessionPosture`` -- anything else is a ``TypeError``, never a silent ``DEFAULT``. A new private
+``SessionPosture`` -- anything else is a ``TypeError``, never a silent ``FLAG_AWARE``. A new private
 ownership validator beside this one is a finding.
 
 Its own module because ``session_ownership.py`` is at its recorded size ceiling (#14236).
@@ -45,7 +45,7 @@ logger = get_logger(__name__)
 class SessionPosture(enum.Enum):
     """Which rules ``validate_session_ownership`` applies."""
 
-    DEFAULT = "default"
+    FLAG_AWARE = "default"
     STRICT = "strict"
 
 
@@ -94,7 +94,7 @@ def deny_unreadable_owner(session_id: str, username: str | None) -> HTTPExceptio
 
 
 def require_posture(posture: object) -> SessionPosture:
-    """*posture* itself; anything else (e.g. the string "strict") is a bug, not a silent DEFAULT."""
+    """*posture* itself; anything else (e.g. the string "strict") is a bug, not a silent FLAG_AWARE."""
     if not isinstance(posture, SessionPosture):
         raise TypeError(f"posture must be a SessionPosture, not {type(posture).__name__}")
     return posture
@@ -105,7 +105,7 @@ async def read_owner(session_id: str, request: Request, username: str | None = N
 
     A raising lookup, no manager, or a recorded owner that is not a string is an unknown owner, and
     an unknown owner is never "unowned" -- claiming it would hand the session to the caller.
-    An empty string is returned as recorded: STRICT denies it, DEFAULT reads it as unowned.
+    An empty string is returned as recorded: STRICT denies it, FLAG_AWARE reads it as unowned.
     """
     from utils.chat_utils import get_chat_history_manager  # noqa: PLC0415
 

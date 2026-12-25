@@ -129,7 +129,7 @@ class SprintStatus(str, Enum):
     ACTIVE = "active"
     REVIEW = "review"
     RETROSPECTIVE = "retrospective"
-    CLOSED = "closed"
+    SPRINT_CLOSED = "closed"
     CANCELLED = "cancelled"
 
 
@@ -388,7 +388,7 @@ class WorkProductType(str, Enum):
     CODE = "code"
     DOCUMENT = "document"
     REPORT = "report"
-    PLAN = "plan"
+    PLAN_DOCUMENT = "plan"
     SCREENSHOT = "screenshot"
     PR_LINK = "pr_link"
     OTHER = "other"

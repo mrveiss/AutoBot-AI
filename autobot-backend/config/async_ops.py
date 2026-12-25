@@ -128,7 +128,7 @@ class AsyncOperationsMixin:
                 await redis_client.set(
                     cache_key,
                     json.dumps(filtered_data, default=str),
-                    ex=self.settings.cache_ttl,
+                    ex=self.settings.config_cache_ttl,
                 )
                 logger.debug(
                     "Saved %s config to Redis cache (sensitive data filtered)",

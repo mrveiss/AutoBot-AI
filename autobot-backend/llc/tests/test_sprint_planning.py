@@ -169,13 +169,13 @@ class TestGetVelocityHistory:
         s1 = _make_sprint(
             id=uuid.uuid4(),
             name="Sprint 3",
-            status=SprintStatus.CLOSED,
+            status=SprintStatus.SPRINT_CLOSED,
             end_date=(_NOW - timedelta(days=1)).date(),
         )
         s2 = _make_sprint(
             id=uuid.uuid4(),
             name="Sprint 2",
-            status=SprintStatus.CLOSED,
+            status=SprintStatus.SPRINT_CLOSED,
             end_date=(_NOW - timedelta(days=15)).date(),
         )
 

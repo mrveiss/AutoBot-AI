@@ -51,7 +51,7 @@ _ORDINARY_KEYS = ["ssl_cert_path", "keybindings", "seed", "primary_key", "bypass
 
 class _Cache(AsyncOperationsMixin):
     def __init__(self) -> None:
-        self.settings = SimpleNamespace(use_redis_cache=True, redis_key_prefix="cfg:", cache_ttl=60)
+        self.settings = SimpleNamespace(use_redis_cache=True, redis_key_prefix="cfg:", config_cache_ttl=60)
 
 
 class _FakeRedis:

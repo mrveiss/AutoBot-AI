@@ -23,7 +23,7 @@ _EVICTION_POLL_SECONDS = 5.0  # max time to wait for oldest entry to vacate befo
 
 from autobot_shared.logging_manager import get_logger
 from constants.threshold_constants import TimingConstants
-from services.workflow_automation.safety_limits import DEFAULT_MAX_CONCURRENT
+from services.workflow_automation.safety_limits import DEFAULT_CONCURRENT_EXECUTIONS
 
 logger = get_logger(__name__)
 
@@ -89,7 +89,7 @@ class ConcurrentWorkflowLimiter:
 
     def __init__(
         self,
-        max_concurrent: int = DEFAULT_MAX_CONCURRENT,
+        max_concurrent: int = DEFAULT_CONCURRENT_EXECUTIONS,
         overflow_policy: OverflowPolicy = OverflowPolicy.REJECT,
         cancel_callback: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
@@ -321,7 +321,7 @@ _limiter: ConcurrentWorkflowLimiter | None = None
 
 
 def get_concurrent_limiter(
-    max_concurrent: int = DEFAULT_MAX_CONCURRENT,
+    max_concurrent: int = DEFAULT_CONCURRENT_EXECUTIONS,
     overflow_policy: OverflowPolicy = OverflowPolicy.REJECT,
     cancel_callback: Callable[[str], Awaitable[None]] | None = None,
 ) -> ConcurrentWorkflowLimiter:

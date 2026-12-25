@@ -28,13 +28,13 @@ logger = logging.getLogger(__name__)
 # #8240: suggestion cache TTL (seconds).
 # Override via AUTOBOT_AC_SUGGESTER_CACHE_TTL for environments where 5 min
 # is too short (low-traffic dev) or too long (high-churn grooming sessions).
-_DEFAULT_CACHE_TTL = 300
+_DEFAULT_SUGGESTION_TTL = 300
 
 
 def _resolve_cache_ttl() -> int:
     raw = os.environ.get("AUTOBOT_AC_SUGGESTER_CACHE_TTL")
     if raw is None:
-        return _DEFAULT_CACHE_TTL
+        return _DEFAULT_SUGGESTION_TTL
     try:
         val = int(raw)
         if val > 0:
@@ -44,9 +44,9 @@ def _resolve_cache_ttl() -> int:
     logger.warning(
         "Invalid AUTOBOT_AC_SUGGESTER_CACHE_TTL=%r — using default %d s",
         raw,
-        _DEFAULT_CACHE_TTL,
+        _DEFAULT_SUGGESTION_TTL,
     )
-    return _DEFAULT_CACHE_TTL
+    return _DEFAULT_SUGGESTION_TTL
 
 
 _CACHE_TTL: int = _resolve_cache_ttl()

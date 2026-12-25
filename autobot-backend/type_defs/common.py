@@ -106,7 +106,7 @@ class MessageTypes(str, Enum):
     # System message types
     SYSTEM = "system"
     ERROR = "error"
-    DEFAULT = "default"
+    UNTYPED = "default"
 
     # User message types
     USER = "user"

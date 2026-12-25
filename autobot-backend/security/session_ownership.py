@@ -722,7 +722,7 @@ class SessionOwnershipValidator:
 
 # Dependency function for FastAPI endpoints
 async def validate_session_ownership(
-    session_id: str, request: Request, posture: SessionPosture = SessionPosture.DEFAULT
+    session_id: str, request: Request, posture: SessionPosture = SessionPosture.FLAG_AWARE
 ) -> Dict:
     """
     The ONE endpoint ownership dependency (#14016), with feature flag support.

@@ -27,7 +27,7 @@ class SkillState(str, Enum):
 class RepoType(str, Enum):
     GIT = "git"
     LOCAL = "local"
-    HTTP = "http"
+    HTTP_CATALOG = "http"
     MCP = "mcp"
 
 

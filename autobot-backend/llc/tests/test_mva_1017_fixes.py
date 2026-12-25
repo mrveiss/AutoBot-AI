@@ -155,7 +155,7 @@ def test_lifecycle_guard_blocks_active_and_closed_in_source() -> None:
     assert "_LIFECYCLE_STATUSES" in source, "lifecycle guard constant missing"
     assert "with_for_update" in source, "SELECT FOR UPDATE missing from sprints.py"
     assert "SprintStatus.ACTIVE" in source, "ACTIVE not in lifecycle set"
-    assert "SprintStatus.CLOSED" in source, "CLOSED not in lifecycle set"
+    assert "SprintStatus.SPRINT_CLOSED" in source, "SPRINT_CLOSED not in lifecycle set"
 
 
 # ---------------------------------------------------------------------------
