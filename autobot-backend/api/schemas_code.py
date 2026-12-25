@@ -26,8 +26,8 @@ from api.schemas_playwright import (  # noqa: F401 - re-exported for existing im
     PlaywrightSessionRequest,
 )
 from autobot_shared.git_refs import is_safe_ref, is_safe_rev_pathspec
-from autobot_shared.ssot_config import PROJECT_ROOT
 from autobot_shared.ssot_config import config as _ssot_config
+from autobot_shared.ssot_paths import ssot_project_root
 from constants.threshold_constants import LLMDefaults, QueryDefaults
 from type_defs.common import JSONObject
 
@@ -2443,7 +2443,7 @@ class OAIModelListResponse(BaseModel):
 # unchanged — the same form schemas_analytics.py:1084 already uses.
 def _git_default_repo_path() -> str:
     """Return the server's project root, resolved per request."""
-    return str(PROJECT_ROOT)
+    return str(ssot_project_root())
 
 
 _GIT_MAX_LOG_ENTRIES = 100

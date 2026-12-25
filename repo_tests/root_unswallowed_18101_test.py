@@ -117,10 +117,6 @@ LEDGER: dict[str, tuple[str, str]] = {
         "RERAISES-UNLESS-NAMED",
         "returns the caller's explicit fallback_root, and re-raises when the caller named none",
     ),
-    "autobot_shared/paths.py::install_base_dir": (
-        "RERAISES-UNLESS-NAMED",
-        "returns the caller's explicit when_undeterminable path, and re-raises when the caller named none",
-    ),
     "autobot_shared/paths.py::_inside_the_code": (
         "SILENT-BY-DESIGN",
         "the question is 'is this cache path inside the code'; with no project root the checkout answer alone "

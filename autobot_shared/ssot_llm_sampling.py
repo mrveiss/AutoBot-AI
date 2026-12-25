@@ -27,7 +27,7 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
 from autobot_shared.logging_once import log_once
-from autobot_shared.paths import project_root
+from autobot_shared.ssot_paths import ssot_env_file
 
 # stdlib logger: this is a leaf under ssot_config, and get_logger reads config (an import cycle, #23026)
 logger = logging.getLogger(__name__)
@@ -134,7 +134,7 @@ def coerce_sampling(value: Any, default: float, name: str) -> float:
 class LlmSamplingSettings(LegacySamplingSettings):
     """``config.misc.llm_temperature`` / ``llm_top_p``; read as ``config.llm_temperature`` / ``config.llm_top_p``."""
 
-    model_config = SettingsConfigDict(env_file=str(project_root() / ".env"), env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
 
     llm_temperature: float = Field(default=DEFAULT_TEMPERATURE, validation_alias="AUTOBOT_LLM_TEMPERATURE")
     llm_top_p: float = Field(default=DEFAULT_TOP_P, validation_alias="AUTOBOT_LLM_TOP_P")

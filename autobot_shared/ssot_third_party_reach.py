@@ -16,12 +16,12 @@ from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from autobot_shared.env_registry_agent_tools import THIRD_PARTY_URL_DEFAULTS
-from autobot_shared.paths import project_root
+from autobot_shared.ssot_paths import ssot_env_file
 
 
 class ThirdPartyReachSettings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=str(project_root() / ".env"), env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
+        env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
     )
 
     # Default for the user-visible opt-in. Off: no URL or query leaves for a third party unasked.

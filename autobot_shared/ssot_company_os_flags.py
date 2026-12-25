@@ -14,12 +14,12 @@ for the same size reason); ``FeatureConfig`` supplies the redacted repr.
 from pydantic import Field
 from pydantic_settings import SettingsConfigDict
 
-from autobot_shared.paths import project_root
+from autobot_shared.ssot_paths import ssot_env_file
 from autobot_shared.ssot_third_party_reach import ThirdPartyReachSettings
 
 
 class CompanyOsFeatureFlags(ThirdPartyReachSettings):
-    model_config = SettingsConfigDict(env_file=str(project_root() / ".env"), env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
 
     # Issue #16950/#16974: enforce each Company OS agent's org-role tool bound at
     # dispatch. Off by default -- copilot_local/copilot_subscription take no

@@ -61,6 +61,7 @@ from autobot_shared.ssot_claude_cli import ClaudeCliSettings
 from autobot_shared.ssot_company_os_flags import CompanyOsFeatureFlags
 from autobot_shared.ssot_llm_oauth_config import LlmOAuthConfig
 from autobot_shared.ssot_misc_settings import MiscSplitSettings
+from autobot_shared.ssot_paths import ssot_env_file
 from autobot_shared.ssot_reachable_host import HostOrDefault
 from autobot_shared.ssot_role_mirrors import (  # #19319: SSOT defaults an Ansible role mirrors
     NOVNC_PATH_DEFAULT,
@@ -76,11 +77,6 @@ from autobot_shared.ssot_tls import TLSConfig, TLSMode
 _Env = Annotated[str, BeforeValidator(_profile.env_field), Field(validation_alias=AliasChoices(*_profile.ENV_NAMES))]
 # A root-relative URL path: one leading slash however the env value is written (#22144).
 _RootPath = Annotated[str, BeforeValidator(lambda v: "/" + str(v).lstrip("/"))]
-# Determine project root for .env file location. The resolution itself lives in ``autobot_shared.paths``
-# (#13149) so that the 50-odd standalone tooling scripts that also need the project root can ask for it
-# without importing this module, which builds every pydantic settings model. Keeping one implementation
-# is the point: the same defect was fixed in isolation twice (#4945, #13092) and both times failed to propagate.
-PROJECT_ROOT = project_root()
 
 
 # Default model constants - single source of truth for fallback values (#2553)
@@ -160,7 +156,7 @@ class VMConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -183,7 +179,7 @@ class VMConfig(RedactedSettings):
 class PortConfig(RedactedSettings):
     """Service port configuration."""
 
-    model_config = SettingsConfigDict(env_file=str(PROJECT_ROOT / ".env"), env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
 
     backend: int = Field(default=8001, alias="AUTOBOT_BACKEND_PORT")
     frontend: int = Field(default=5173, alias="AUTOBOT_FRONTEND_PORT")  # Vite dev server only (#19326)
@@ -552,7 +548,7 @@ class TimeoutConfig(RedactedSettings, PositiveSecondsSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -700,7 +696,7 @@ class RedisConfig(RedactedSettings):
     """Redis database configuration."""
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -742,7 +738,7 @@ class CacheCoordinatorConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -775,7 +771,7 @@ class CacheRedisConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -809,7 +805,7 @@ class CacheL1Config(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -869,7 +865,7 @@ class CacheL2Config(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -939,7 +935,7 @@ class CacheConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -959,7 +955,7 @@ class AuthConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -1104,7 +1100,7 @@ class PermissionConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -1183,7 +1179,7 @@ class DatabasePoolConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -1227,7 +1223,7 @@ class PathConfig(RedactedSettings, SSHIdentitySettings, ClaudeCliSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -1354,7 +1350,7 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     NON_CREDENTIAL_FIELDS: ClassVar[FrozenSet[str]] = frozenset({"speculation_num_tokens"})
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -2014,7 +2010,7 @@ class FeatureConfig(RedactedSettings, CompanyOsFeatureFlags):
     """Feature flags configuration."""
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -2094,7 +2090,7 @@ class CostModelConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -2199,7 +2195,7 @@ class TelemetryConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -2238,7 +2234,7 @@ class AutoBotConfig(RedactedSettings):
     """
 
     model_config = SettingsConfigDict(  # type: ignore[typeddict-unknown-key]  # GH#7105: env_ignore valid pydantic-settings key, not yet in stubs  # noqa: E501
-        env_file=str(PROJECT_ROOT / ".env"),
+        env_file=ssot_env_file(),
         env_file_encoding="utf-8",
         extra="ignore",
         # Issue #858: Ignore uvicorn's env vars to prevent conflicts
@@ -3098,7 +3094,6 @@ __all__ = [
     "get_ollama_url",
     "get_ollama_url_for_model",
     "get_default_llm_model",
-    "PROJECT_ROOT",
     # Agent-specific configuration (EXPLICIT - NO FALLBACKS)
     "AgentConfigurationError",
     "get_agent_llm_config_explicit",
