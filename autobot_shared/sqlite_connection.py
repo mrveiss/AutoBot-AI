@@ -8,6 +8,12 @@ The rule, held by ``repo_tests/sqlite_pragmas_one_home_test.py`` (#23400): a pro
 call or directly above it. A marked connection stays on SQLite's defaults on purpose: a database AutoBot does not
 own, one that is copied as a single file, or one where these settings would change durability or what a delete does.
 
+This set can lose the last commits on a power loss (``synchronous = NORMAL`` with WAL). The secrets store, the
+security audit logs (secrets, A2A trust), events not yet delivered anywhere else and operator decisions must keep
+FULL, so their connections stay marked. State that is rebuilt, and samples where the next cycle records a persisting
+condition again (host monitoring and its alerts), may use NORMAL. ``conversation_files.db``, its access log included,
+has run on this set since #22328.
+
 ``cache_size`` is negative: SQLite reads a negative value as KiB of memory, so -64000 is about 64 MB whatever the
 page size. A positive value is a page count whose memory depends on the page size (10000 pages is about 40 MB at the
 default 4 KiB), which is why the former pool value of 10000 and the migration's -64000 were not the same cache.

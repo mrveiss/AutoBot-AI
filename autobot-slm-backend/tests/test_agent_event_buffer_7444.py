@@ -49,24 +49,6 @@ class TestRoundTrip:
             conn.close()
         assert "event_buffer" in names
 
-    def test_a_buffer_from_before_the_pragmas_keeps_its_events(self, tmp_path: Path) -> None:
-        """A node upgrades onto an existing rollback-journal file; it becomes WAL with its rows intact (#23400)."""
-        path = str(tmp_path / "events.db")
-        old = sqlite3.connect(path)
-        old.execute(event_buffer._SCHEMA)
-        old.execute("INSERT INTO event_buffer (timestamp, event_type, data) VALUES ('t', 'boot', '{}')")
-        old.commit()
-        old.close()
-
-        event_buffer.initialize(path)
-
-        assert [r[1] for r in event_buffer.read_unsynced(path)] == ["boot"]
-        conn = sqlite3.connect(path)
-        try:
-            assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-        finally:
-            conn.close()
-
     def test_initialize_is_idempotent(self, tmp_path: Path) -> None:
         path = _db(tmp_path)
         event_buffer.append(path, "boot", {"n": 1})
@@ -101,7 +83,7 @@ class TestRoundTrip:
 
         opened: list = []
         real_connect = sqlite3.connect
-        monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: opened.append(a) or real_connect(*a, **k))
+        monkeypatch.setattr(event_buffer.sqlite3, "connect", lambda *a, **k: opened.append(a) or real_connect(*a, **k))
         event_buffer.mark_synced(path, [])
 
         assert opened == []

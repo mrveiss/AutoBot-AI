@@ -9,7 +9,7 @@
 
 * it is in the home file;
 * the connection it is bound to is handed to ``apply_sqlite_pragmas`` / ``apply_sqlite_pragmas_async`` later in
-  the same function;
+  the same function, before the name is bound again (bindings are read in source order, not by branch);
 * a comment on the call, or directly above it, reads ``# sqlite-defaults: <reason>`` with a non-empty reason.
 
 ``connect_sqlite`` in the home is the opener for the common case. The tolerance is ZERO and there is no file
@@ -103,20 +103,35 @@ def _bound_name(node: ast.AST) -> tuple[ast.expr | None, ast.expr | None]:
     return None, None
 
 
-def _applied_calls(scope: ast.AST, aliases: dict[str, str]) -> set[int]:
-    """``id()`` of each opener call in *scope* whose connection a canonical helper receives later."""
-    bound: list[tuple[str, ast.Call]] = []
-    applied: list[tuple[str, int]] = []
+def _position(node: ast.AST) -> tuple[int, int]:
+    return node.lineno, node.col_offset
+
+
+def _bindings_and_applies(scope: ast.AST, aliases: dict[str, str]) -> tuple[list, list]:
+    """``(name, value)`` for each single-name binding in *scope*, and ``(name, apply call)`` for each helper call."""
+    bound: list[tuple[str, ast.expr]] = []
+    applied: list[tuple[str, ast.Call]] = []
     for node in _scope_nodes(scope):
         target, value = _bound_name(node)
         value = value.value if isinstance(value, ast.Await) else value
-        if target is not None and isinstance(value, ast.Call):
+        if target is not None and value is not None:
             bound.append((ast.unparse(target), value))
         if isinstance(node, ast.Call) and node.args:
             module, _, name = _origin(node.func, aliases).rpartition(".")
             if module == "autobot_shared.sqlite_connection" and name in _HELPERS:
-                applied.append((ast.unparse(node.args[0]), node.lineno))
-    return {id(call) for name, call in bound for seen, line in applied if seen == name and line >= call.lineno}
+                applied.append((ast.unparse(node.args[0]), node))
+    return bound, applied
+
+
+def _applied_calls(scope: ast.AST, aliases: dict[str, str]) -> set[int]:
+    """``id()`` of each value in *scope* a canonical helper receives: the NEAREST binding before the apply only."""
+    bound, applied = _bindings_and_applies(scope, aliases)
+    credited: set[int] = set()
+    for name, apply in applied:
+        earlier = [value for seen, value in bound if seen == name and _position(value) <= _position(apply)]
+        if earlier:
+            credited.add(id(max(earlier, key=_position)))
+    return credited
 
 
 def _comments(text: str) -> dict[int, tuple[str, bool]]:
@@ -214,6 +229,9 @@ def test_a_bare_connection_is_flagged_however_it_is_spelled() -> None:
         "import sqlite3\nrun(sqlite3.connect, 'a.db')\n",
         "import sqlite3\nconn = sqlite3.connect(\n    'a.db'\n)\n",
         # applied to another connection, in another function, or by a local function of the same name
+        # the name is bound again before the apply: only the second connection receives the pragmas
+        _APPLY + "import sqlite3\ndef f():\n    c = sqlite3.connect('a')\n    c = sqlite3.connect('b')\n"
+        "    apply_sqlite_pragmas(c)\n",
         _APPLY + "import sqlite3\ndef f(other):\n    c = sqlite3.connect('a.db')\n    apply_sqlite_pragmas(other)\n",
         _APPLY + "import sqlite3\ndef f():\n    c = sqlite3.connect('a.db')\ndef g(c):\n    apply_sqlite_pragmas(c)\n",
         "import sqlite3\ndef f():\n    c = sqlite3.connect('a.db')\n    apply_sqlite_pragmas(c)\n",

@@ -257,7 +257,7 @@ def _execute_sqlite_query_sync(db_path: Path, query: str, params: list | None, l
     """Execute SQLite SELECT query synchronously (Issue #357: for use with asyncio.to_thread)."""
     conn = None
     try:
-        conn = sqlite3.connect(str(db_path))  # sqlite-defaults: ad-hoc query bridge, not this database's owner
+        conn = sqlite3.connect(str(db_path))  # sqlite-defaults: admin SQL must not change journal mode or FKs
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
@@ -289,7 +289,7 @@ def _execute_sqlite_statement_sync(db_path: Path, statement: str, params: list |
     """Execute SQLite DML statement synchronously (Issue #357: for use with asyncio.to_thread)."""
     conn = None
     try:
-        conn = sqlite3.connect(str(db_path))  # sqlite-defaults: ad-hoc query bridge, not this database's owner
+        conn = sqlite3.connect(str(db_path))  # sqlite-defaults: admin SQL must not change journal mode or FKs
         cursor = conn.cursor()
 
         if params:
@@ -318,7 +318,7 @@ def _list_tables_sync(db_path: Path) -> list[dict]:
     """
     conn = None
     try:
-        conn = sqlite3.connect(str(db_path))  # sqlite-defaults: ad-hoc query bridge, not this database's owner
+        conn = sqlite3.connect(str(db_path))  # sqlite-defaults: admin SQL must not change journal mode or FKs
         cursor = conn.cursor()
 
         cursor.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
@@ -355,7 +355,7 @@ def _describe_schema_sync(db_path: Path, table: str | None) -> dict:
     """Get schema info synchronously (Issue #357: for use with asyncio.to_thread)."""
     conn = None
     try:
-        conn = sqlite3.connect(str(db_path))  # sqlite-defaults: ad-hoc query bridge, not this database's owner
+        conn = sqlite3.connect(str(db_path))  # sqlite-defaults: admin SQL must not change journal mode or FKs
         cursor = conn.cursor()
 
         schemas = {}
@@ -419,7 +419,7 @@ def _get_db_statistics_sync(db_path: Path) -> dict:
         size_bytes = stat_info.st_size
         last_modified = datetime.fromtimestamp(stat_info.st_mtime, tz=timezone.utc)
 
-        conn = sqlite3.connect(str(db_path))  # sqlite-defaults: ad-hoc query bridge, not this database's owner
+        conn = sqlite3.connect(str(db_path))  # sqlite-defaults: admin SQL must not change journal mode or FKs
         cursor = conn.cursor()
 
         cursor.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table'")
