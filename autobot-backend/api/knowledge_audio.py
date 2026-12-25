@@ -54,7 +54,7 @@ async def fetch_transcript(connector, source_id: str):
         raise HTTPException(status_code=422, detail="The recording could not be decoded") from exc
     except MediaLimitError as exc:
         logger.error("Audio ingest stopped: %s", exc)
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        raise HTTPException(status_code=exc.status_code, detail=exc.user_message) from exc
     except SpeechModelUnavailableError as exc:
         logger.warning("Audio ingest has no speech recognition: %s", exc)
         raise HTTPException(status_code=503, detail="Speech recognition is not available") from exc

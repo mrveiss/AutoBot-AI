@@ -23,7 +23,7 @@ from autobot_shared.logging_manager import get_logger
 from config import get_config_section
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available
 from media.audio.chunked_transcription import transcribe_long_recording
-from media.audio.decode import decode_audio_bytes, decoded_audio
+from media.audio.decode import UndecodableAudioError, decode_audio_bytes, decoded_audio
 from media.audio.disk_reserve import MediaLimitError
 from media.audio.pipeline import (
     get_whisper_pipeline,
@@ -256,10 +256,10 @@ class VoiceProcessor(BaseModalProcessor):
                 f"Voice processing exceeded the configured {self.processing_timeout}s timeout",
             )
 
-        except MediaLimitError as e:  # its message is for the user, not only for the log
+        except MediaLimitError as e:  # answered in its own words, not only logged
             self.logger.error("Voice processing stopped: %s", e)
             result = self._failure_result(input_data, time.time() - start_time, str(e))
-            result.metadata[USER_ERROR_KEY] = {"status": e.status_code, "detail": str(e)}
+            result.metadata[USER_ERROR_KEY] = {"status": e.status_code, "detail": e.user_message}
             return result
 
         except Exception as e:
@@ -273,11 +273,16 @@ class VoiceProcessor(BaseModalProcessor):
         """
         if not (isinstance(input_data.data, bytes) and input_data.data):
             return await asyncio.wait_for(self._process_audio(input_data), timeout=self.processing_timeout)
-        async with decoded_audio(input_data.data) as audio:
-            if isinstance(audio, str):
-                return await self._process_recording(audio)
-            clip = dataclasses.replace(input_data, data=audio)
-            return await asyncio.wait_for(self._process_audio(clip), timeout=self.processing_timeout)
+        try:
+            async with decoded_audio(input_data.data) as audio:
+                if isinstance(audio, str):
+                    return await self._process_recording(audio)
+                clip = dataclasses.replace(input_data, data=audio)
+                return await asyncio.wait_for(self._process_audio(clip), timeout=self.processing_timeout)
+        except UndecodableAudioError:
+            # Without the models no other format would help either, so that is what the user is told (#466).
+            self._validate_audio_models_available()
+            raise
 
     async def _process_recording(self, wav_path: str) -> Dict[str, Any]:
         """The transcript of a long recording on disk, piece by piece: no command, no embedding of the whole."""
