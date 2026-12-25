@@ -115,7 +115,7 @@ class TestEnsureAsyncPoolLockScope:
     @pytest.mark.asyncio
     async def test_deadline_cancelled_caller_does_not_kill_creation(self):
         """A caller cancelled by its own asyncio.wait_for must not cancel the
-        shared creation for everyone else (shield semantics, #11449)."""
+        shared creation for everyone else (#11449)."""
         m = _bare_manager()
         pool = object()
 

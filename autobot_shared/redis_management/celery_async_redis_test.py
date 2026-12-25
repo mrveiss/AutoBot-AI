@@ -323,3 +323,29 @@ async def test_a_build_that_finishes_after_a_reset_serves_its_caller_and_is_not_
         assert await caller is old_pool
 
     assert mgr._async_pools == {}
+
+
+@pytest.mark.asyncio
+async def test_a_build_that_finishes_while_the_manager_closes_is_not_stored():
+    mgr = _private_manager()
+    late_pool, sync_pool = MagicMock(), MagicMock()
+    release = asyncio.Event()
+
+    async def _build(name, decode_responses=None):
+        await release.wait()
+        return late_pool
+
+    async def _close():
+        release.set()
+        await caller  # the build ends while close_all waits for this pool
+
+    mgr._async_pools["other"] = MagicMock(aclose=_close)
+    mgr._sync_pools["main"] = sync_pool
+    with patch.object(mgr, "_create_async_pool", _build):
+        caller = asyncio.ensure_future(mgr._ensure_async_pool_exists("main"))
+        await asyncio.sleep(0)
+        await mgr.close_all()
+
+    assert await caller is late_pool
+    assert mgr._async_pools == {}
+    sync_pool.disconnect.assert_called_once()

@@ -858,6 +858,8 @@ class RedisConnectionManager(PoolParamsMixin):
     ) -> async_redis.ConnectionPool:
         """One shared pool build; it stores the pool only while it still holds its slot (#23777).
 
+        A pool it does not store is not closed here: the callers of this build still use it.
+
         A failure is logged here, so its reason is kept when every waiter's deadline has passed (#11451).
         A RedisConfigurationError was already logged once by _validate_config_host (#14299).
         """
@@ -1223,7 +1225,8 @@ class RedisConnectionManager(PoolParamsMixin):
             except asyncio.CancelledError:
                 logger.debug("Redis cleanup task cancelled during shutdown")
 
-        for pool in self._async_pools.values():
+        self._async_pool_builds = SingleFlight()  # a build still running then stores nothing (#23777)
+        for pool in list(self._async_pools.values()):
             try:
                 await pool.aclose()  # type: ignore[attr-defined]
             except Exception as e:
