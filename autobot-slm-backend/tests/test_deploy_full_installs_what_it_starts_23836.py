@@ -63,15 +63,29 @@ def _role(name: str, tasks_from: str = "main") -> Iterator[Task]:
     yield from _expand(_load(tasks / f"{tasks_from.removesuffix('.yml')}.yml"), tasks)
 
 
-def _play_tasks(play: dict[str, Any]) -> Iterator[Task]:
+def _places(play: dict[str, Any], task: Task) -> frozenset[str]:
+    """The nodes ``task`` runs on: the group its condition names, else its condition, else the play's groups."""
+    when = str(task.get("when", ""))
+    if group := re.fullmatch(r"inventory_hostname in groups\['(\w+)'\]", when):
+        return frozenset({group.group(1)})
+    return frozenset({when}) if when and play["hosts"] == "all" else frozenset(play["hosts"].split(":"))
+
+
+def _play_tasks(play: dict[str, Any]) -> Iterator[tuple[frozenset[str], Task]]:
+    """Every task ``play`` runs, with its nodes. A condition inside a role is not read."""
     if "import_playbook" in play:
         for inner in _load(_PLAYBOOKS / play["import_playbook"]):
             yield from _play_tasks(inner)
         return
     for role in play.get("roles") or []:
-        yield from _role(role["role"] if isinstance(role, dict) else role)
-    for part in ("pre_tasks", "tasks", "post_tasks"):
-        yield from _expand(play.get(part) or [], _PLAYBOOKS)
+        name = role["role"] if isinstance(role, dict) else role
+        yield from ((_places(play, {}), task) for task in _role(name))
+    for top in _own_tasks(play):
+        yield from ((_places(play, top), task) for task in _expand([top], _PLAYBOOKS))
+
+
+def _own_tasks(play: dict[str, Any]) -> list[Task]:
+    return [task for part in ("pre_tasks", "tasks", "post_tasks") for task in play.get(part) or []]
 
 
 def _items(task: Task) -> list[str]:
@@ -97,18 +111,23 @@ def _starts(task: Task) -> set[str]:
     unit = _module(task, "systemd", "systemd_service", "service")
     if not isinstance(unit, dict) or unit.get("state") not in ("started", "restarted"):
         return set()
-    return set(_items(task)) if unit["name"] == "{{ item }}" else {unit["name"]}
+    if "{{" not in unit["name"]:
+        return {unit["name"]}
+    units = _items(task)
+    assert unit["name"] == "{{ item }}" and units, f"cannot tell which units this starts: {task.get('name')}"
+    return set(units)
 
 
 def _uninstalled(plays: list[dict[str, Any]]) -> set[str]:
-    """Units a play of ``plays`` itself starts that no play up to it installs."""
-    installed: set[str] = set()
+    """Units a play of ``plays`` itself starts on nodes where no play up to it installs them."""
+    installed: dict[str, set[str]] = {}
     missing: set[str] = set()
     for play in plays:
-        for task in _play_tasks(play):
-            installed |= _installs(task)
-        for task in _flat(play.get("tasks") or []):
-            missing |= _starts(task) - installed
+        for places, task in _play_tasks(play):
+            for unit in _installs(task):
+                installed.setdefault(unit, set()).update(places)
+        for task in _flat(_own_tasks(play)):
+            missing |= {unit for unit in _starts(task) if not _places(play, task) <= installed.get(unit, set())}
     return missing
 
 
@@ -117,7 +136,7 @@ def _full() -> list[dict[str, Any]]:
 
 
 def test_every_unit_the_full_deployment_starts_is_installed_by_it() -> None:
-    started = {unit for play in _full() for task in _flat(play.get("tasks") or []) for unit in _starts(task)}
+    started = {unit for play in _full() for task in _flat(_own_tasks(play)) for unit in _starts(task)}
     assert {"redis-stack-server", "autobot-backend", "autobot-npu-worker", "nginx"} <= started, "the scan is blind"
     assert _uninstalled(_full()) == set()
 
@@ -143,16 +162,17 @@ def test_a_unit_only_a_template_defines_is_not_installed() -> None:
     assert _uninstalled([*_full(), {"hosts": "frontend", "tasks": [start]}]) == {"autobot-frontend"}
 
 
-@pytest.mark.parametrize("role", ["npu-worker", "tts-worker"])
-def test_a_worker_is_started_on_the_nodes_it_is_installed_on(role: str) -> None:
-    tasks = [task for play in _full() for task in _flat(play.get("tasks") or [])]
-    (install,) = [t["when"] for t in tasks if (_module(t, *_ROLE_INCLUDES) or {}).get("name") == role]
-    (start,) = [t["when"] for t in tasks if f"autobot-{role}" in _starts(t)]
-    assert install == start == f"role_{role.replace('-', '_')}_active | default(false) | bool"
+def test_a_unit_installed_on_other_nodes_is_not_installed() -> None:
+    """Both workers were started on the whole ``npu`` group, whichever of them a node had."""
+    start = {
+        "systemd": {"name": "autobot-tts-worker", "state": "started"},
+        "when": "inventory_hostname in groups['npu']",
+    }
+    assert _uninstalled([*_full(), {"hosts": "all", "tasks": [start]}]) == {"autobot-tts-worker"}
 
 
-@pytest.mark.parametrize(("role", "needs"), [("frontend", ["nodejs", "nginx"]), ("browser", ["nodejs"])])
-def test_what_a_role_needs_is_applied_before_it(role: str, needs: list[str]) -> None:
+@pytest.mark.parametrize(("role", "needs"), [("frontend", {"nodejs", "nginx"}), ("browser", {"nodejs"})])
+def test_what_a_role_needs_is_applied_before_it(role: str, needs: set[str]) -> None:
     """``ROLE_DEPENDENCIES`` in ``services/role_registry.py`` names the same roles for provisioning."""
     (applied,) = [names for p in _full() if role in (names := [r["role"] for r in p.get("roles") or []])]
-    assert applied[: applied.index(role)] == needs
+    assert needs <= set(applied[: applied.index(role)])

@@ -338,7 +338,7 @@
       delegate_to: localhost
       run_once: true
 
-    # nginx serves the built frontend; the role removes the old autobot-frontend unit.
+    # nginx serves the built frontend; the role stops and disables the old autobot-frontend unit.
     - name: Start frontend services (Phase 3)
       systemd:
         name: "nginx"
