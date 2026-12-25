@@ -11,13 +11,12 @@ import logging
 import os
 import sys
 import threading
-import time
-from collections import OrderedDict
+from contextlib import contextmanager
 from pathlib import Path, PurePath
-from typing import TYPE_CHECKING, Any, Dict
+from typing import TYPE_CHECKING, Dict, Iterator
 
-from autobot_shared.env_utils import env_flag, env_float, env_int_clamped
 from autobot_shared.log_dir import DEFAULT_LOG_LEVEL, FirstWriteFileHandler, resolve_logs_dir
+from autobot_shared.log_flood import LogFloodSuppressionFilter, get_flood_filter  # noqa: F401  (re-export)
 from autobot_shared.logging_once import first_time
 from autobot_shared.stream_logging import EmitOnceFilter, build_stderr_handler, build_stdout_handler
 
@@ -35,110 +34,6 @@ _LOG_TYPES = ("backend", "frontend", "llm", "debug", "audit")
 _DEFAULT_MAX_BYTES = 10485760  # 10MB
 _DEFAULT_BACKUP_COUNT = 5
 _DEFAULT_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-
-# Log-flood suppression (#15774). A hot failure path -- a retry loop against a
-# dependency that is down -- logs once per attempt with no ceiling, so a
-# recoverable outage fills the disk and takes every other service on the node
-# with it. Bound how much one repeating call site can emit per window.
-# ssot-config-exempt: pre-init logging -- this module must not import config
-# (see _get_config_manager), so the knobs are env-var-backed module constants.
-_FLOOD_ENABLED = env_flag("AUTOBOT_LOG_FLOOD_ENABLED", default=True)
-_FLOOD_THRESHOLD = env_int_clamped("AUTOBOT_LOG_FLOOD_THRESHOLD", 5, min_v=1)
-_FLOOD_WINDOW_SECONDS = env_float("AUTOBOT_LOG_FLOOD_WINDOW_SECONDS", 60.0)
-_FLOOD_MAX_KEYS = env_int_clamped("AUTOBOT_LOG_FLOOD_MAX_KEYS", 2048, min_v=1)
-
-
-class LogFloodSuppressionFilter(logging.Filter):
-    """Cap the records one repeating log site emits per window (#15774).
-
-    Applied to WARNING and ERROR only: DEBUG/INFO are already rate-limited by
-    the level itself, and CRITICAL is never suppressed -- losing the one line
-    that explains an outage is worse than the disk cost of printing it.
-
-    A record carrying ``extra={"flood_exempt": True}`` is never suppressed
-    either. That escape hatch exists because of a defect found in review of
-    #15777: an audit line for a destructive operation is emitted from ONE call
-    site with ONE template, so every delete -- different path, different actor
-    -- collapsed to a single key and the sixth in a window was dropped. The
-    alternative fix, keying on the interpolated message, was rejected: a retry
-    loop logging ``"redis down: attempt %s"`` is the exact shape this guard
-    exists to collapse, and keying on the formatted string would mint a fresh
-    key per attempt and suppress nothing. The distinction that matters is not
-    how varied the text is, it is whether losing a line is acceptable -- and
-    for an audit record it never is.
-
-    The suppression key is the message *template* plus the call site, never the
-    formatted message, so ``logger.error("redis down: %s", attempt)`` collapses
-    to one key instead of minting a new one per attempt.
-    """
-
-    def __init__(
-        self,
-        threshold: int = _FLOOD_THRESHOLD,
-        window_seconds: float = _FLOOD_WINDOW_SECONDS,
-        max_keys: int = _FLOOD_MAX_KEYS,
-    ) -> None:
-        super().__init__()
-        self._threshold = max(1, threshold)
-        self._window = window_seconds
-        self._max_keys = max(1, max_keys)
-        # key -> [window_start, seen_in_window, emitted_in_window]
-        self._state: "OrderedDict[tuple[object, ...], list[Any]]" = OrderedDict()
-        self._lock = threading.Lock()
-
-    @staticmethod
-    def _key(record: logging.LogRecord) -> tuple[object, ...]:
-        return (record.name, record.levelno, str(record.msg), record.pathname, record.lineno)
-
-    def _evict(self) -> None:
-        """Bound the state map so the guard cannot itself leak memory."""
-        while len(self._state) > self._max_keys:
-            self._state.popitem(last=False)
-
-    @staticmethod
-    def _annotate(record: logging.LogRecord, suppressed: int) -> None:
-        """Carry the suppressed count on the first record of the next window."""
-        record.flood_suppressed = suppressed
-        if isinstance(record.msg, str):
-            record.msg = f"{record.msg} [log-flood guard: {suppressed} identical records suppressed]"
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        if record.levelno >= logging.CRITICAL or record.levelno < logging.WARNING:
-            return True
-        if getattr(record, "flood_exempt", False):
-            return True
-
-        now = time.monotonic()
-        key = self._key(record)
-        with self._lock:
-            entry = self._state.get(key)
-            if entry is None or (now - entry[0]) >= self._window:
-                suppressed = 0 if entry is None else entry[1] - entry[2]
-                self._state[key] = [now, 1, 1]
-                self._state.move_to_end(key)
-                self._evict()
-                if suppressed > 0:
-                    self._annotate(record, suppressed)
-                return True
-
-            entry[1] += 1
-            # Refresh recency, or _evict is insertion-order rather than
-            # least-recent: an actively noisy key would be evicted ahead of an
-            # idle one and immediately granted a fresh threshold allowance,
-            # which is the flood the guard exists to stop.
-            self._state.move_to_end(key)
-            if entry[2] < self._threshold:
-                entry[2] += 1
-                return True
-            return False
-
-
-_flood_filter: LogFloodSuppressionFilter | None = LogFloodSuppressionFilter() if _FLOOD_ENABLED else None
-
-
-def get_flood_filter() -> LogFloodSuppressionFilter | None:
-    """The process-wide flood guard, or ``None`` when disabled by env."""
-    return _flood_filter
 
 
 def _config_manager_is_absent(exc: ImportError) -> bool:
@@ -302,6 +197,11 @@ def _config_log_level() -> int:
     return logging.INFO
 
 
+def _is_console_handler(handler: logging.Handler) -> bool:
+    """True for the stdout and stderr handlers ``LoggingManager`` builds."""
+    return any(isinstance(f, EmitOnceFilter) and f.sink in ("stdout", "stderr") for f in handler.filters)
+
+
 class LoggingManager:
     """
     Centralized logging manager that standardizes logging across all components
@@ -327,6 +227,9 @@ class LoggingManager:
     # -> monitoring) calls get_logger() again on the same thread. A plain Lock
     # self-deadlocks there (#10632); RLock lets the same thread re-acquire.
     _lock = threading.RLock()
+    # Both guarded by ``_lock``: how deep in ``_building()`` its holder is, and whether to reapply at the end.
+    _building_depth = 0
+    _reapply_due = False
 
     @classmethod
     def get_logger(cls, name: str, log_type: str = "backend") -> logging.Logger:
@@ -352,7 +255,7 @@ class LoggingManager:
                 cls._setup_logging_internal()
 
         # Create and configure logger under lock
-        with cls._lock:
+        with cls._building():
             # Double-check after acquiring lock
             if logger_key in cls._loggers:
                 return cls._loggers[logger_key]
@@ -393,8 +296,9 @@ class LoggingManager:
 
             # Flood guard (#15774): attached to the logger, not the handlers,
             # so one filter covers the file, stdout and stderr handlers at once.
-            if _flood_filter is not None and not getattr(logger, "_autobot_flood_guarded", False):
-                logger.addFilter(_flood_filter)
+            flood_filter = get_flood_filter()
+            if flood_filter is not None and not getattr(logger, "_autobot_flood_guarded", False):
+                logger.addFilter(flood_filter)
                 logger._autobot_flood_guarded = True  # type: ignore[attr-defined]
 
             cls._loggers[logger_key] = logger
@@ -406,6 +310,76 @@ class LoggingManager:
         with cls._lock:
             cls._level_override = level
             for logger in cls._loggers.values():
+                logger.setLevel(level)
+
+    @classmethod
+    @contextmanager
+    def _building(cls) -> Iterator[None]:
+        """Hold the lock while loggers get their handlers; a reapply asked for meanwhile runs at the end (#23781).
+
+        The lock is re-entrant and the settings are read one by one, so a reapply could otherwise run
+        between two reads of one handler, which would then be built from the old and the new settings.
+        """
+        with cls._lock:
+            cls._building_depth += 1
+            try:
+                yield
+            finally:
+                cls._building_depth -= 1
+                if cls._reapply_due and not cls._building_depth:
+                    cls._reapply()
+
+    @classmethod
+    def reapply_configuration(cls) -> bool:
+        """Give every logger made so far the configured format, file and level (#23781).
+
+        For loggers made before the configuration could be read. False when the logging lock is busy:
+        it is never waited for, as the caller may hold a lock that its holder needs.
+        """
+        if not cls._lock.acquire(blocking=False):
+            return False
+        try:
+            if cls._building_depth:
+                cls._reapply_due = True  # this thread is inside _building(), which runs it at its end
+            else:
+                cls._reapply()
+        finally:
+            cls._lock.release()
+        return True
+
+    @classmethod
+    def _reapply(cls) -> None:
+        """Rebuild handlers, then levels (called under ``_lock``)."""
+        cls._reapply_due = False
+        cls._reapply_handlers()
+        cls._reapply_levels()
+
+    @classmethod
+    def _reapply_handlers(cls) -> None:
+        """Rebuild the file handlers and re-format the console ones (called under ``_lock``)."""
+        stale = set(cls._file_handlers.values())
+        cls._file_handlers.clear()  # a cached handler keeps the path, format and rotation it was built with
+        formatter = cls._get_formatter()
+        for logger, log_type in list(cls._managed.values()):
+            file_handler = cls._get_file_handler(log_type) if cls._file_logging_enabled else None
+            handlers = [h for h in logger.handlers if h not in stale]
+            for handler in filter(_is_console_handler, handlers):
+                handler.setFormatter(formatter)
+            if file_handler is not None and file_handler not in handlers:
+                handlers.append(file_handler)
+            logger.handlers = handlers  # one assignment: a record being logged meanwhile sees the old list or the new
+        for old_handler in stale:
+            old_handler.retire()
+
+    @classmethod
+    def _reapply_levels(cls) -> None:
+        """The configured level for every logger at the default, set or not (called under ``_lock``)."""
+        if cls._level_override is not None:
+            return  # set_level() wins, and has already applied itself
+        level = _config_log_level()
+        default = _known_level(DEFAULT_LOG_LEVEL)
+        for logger in list(cls._loggers.values()):
+            if logger.level == default:  # another level is the module's own choice
                 logger.setLevel(level)
 
     @classmethod
@@ -430,13 +404,13 @@ class LoggingManager:
     @classmethod
     def _setup_logging(cls) -> None:
         """Start file logging for every logger made so far and every later one; idempotent (#20894)."""
-        with cls._lock:
+        with cls._building():
             if not cls._initialized:
                 cls._setup_logging_internal()
             if cls._file_logging_enabled:
                 return
             cls._file_logging_enabled = True
-            for logger, log_type in cls._managed.values():
+            for logger, log_type in list(cls._managed.values()):  # reading the settings may make loggers
                 cls._attach_file_handler(logger, log_type)
 
     @classmethod
