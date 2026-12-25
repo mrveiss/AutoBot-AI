@@ -22,6 +22,7 @@ import pytest
 from repo_tests._paths import repo_root
 
 from autobot_shared.redis_management.types import DECLARED_DATABASES
+from tools.lint import _parse_cache as parse_cache
 
 _ROOT = repo_root()
 _SCRIPTS = _ROOT / "autobot-infrastructure" / "shared" / "scripts"
@@ -34,7 +35,7 @@ _CACHE_SCRIPTS = ("clear-all-caches.sh", "clear-backend-cache.sh", "clear-system
 
 
 def _clearable() -> list[str]:
-    for node in ast.parse(_CACHE_API.read_text(encoding="utf-8")).body:
+    for node in parse_cache.parse(_CACHE_API.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "_CLEARABLE_DATABASE_NAMES":
             return list(ast.literal_eval(node.value))
     raise AssertionError("_CLEARABLE_DATABASE_NAMES moved")
