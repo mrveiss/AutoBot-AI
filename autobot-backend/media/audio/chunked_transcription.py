@@ -11,18 +11,21 @@ and the lock is released in between. Stretches that yield no text are reported, 
 """
 
 import asyncio
+import os
 import threading
+import wave
 from dataclasses import dataclass
 from typing import Any, Callable
 
 import numpy as np
 
+from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio import pipeline
-from media.audio.recording_energy import AudioEnergy
+from media.audio.recording_energy import AudioEnergy, measure_wav_levels
 from media.audio.wav_slices import turn_slice
-from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD
+from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD, is_silence_hallucination
 
 logger = get_logger(__name__)
 
@@ -31,6 +34,10 @@ _MIN_TAIL_SECONDS = 2.0
 
 #: ``(text, peak_rms) -> text to keep``.
 Keep = Callable[[str, float], str]
+
+
+class SpeechModelNotLoadedError(RuntimeError):
+    """The speech model could not be loaded, so nothing was transcribed."""
 
 
 class _Abandoned(Exception):
@@ -79,6 +86,21 @@ def _merge_short_tail(pieces: list[tuple[int, int]], shortest: int) -> list[tupl
     if len(pieces) > 1 and pieces[-1][1] - pieces[-1][0] < shortest:
         return pieces[:-2] + [(pieces[-2][0], pieces[-1][1])]
     return pieces
+
+
+def long_recording_spans(wav_path: str) -> list[tuple[float, float]] | None:
+    """``(start, end)`` seconds of each piece of a mono 16-bit WAV too long to take whole; None otherwise. BLOCKING."""
+    try:
+        with wave.open(wav_path, "rb") as wav:
+            plain = wav.getnchannels() == 1 and wav.getsampwidth() == 2
+            seconds = wav_duration_seconds(wav, file_bytes=os.path.getsize(wav_path))
+    except (wave.Error, EOFError, OSError):
+        return None
+    if not plain or seconds <= float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS")):
+        return None
+    energy = measure_wav_levels(wav_path)
+    window = energy.window_seconds
+    return [(first * window, last * window) for first, last in plan_pieces(energy)]
 
 
 def holds_speech(levels: np.ndarray) -> bool:
@@ -187,3 +209,21 @@ async def transcribe_in_pieces(
             logger.info("No speech found between %.1fs and %.1fs", *span)
             _add_gap(gaps, span)
     return PieceTranscript(" ".join(texts), tuple(gaps))
+
+
+async def transcribe_long_recording(wav_path: str, *, language: str) -> tuple[PieceTranscript, float]:
+    """``(transcript, seconds)`` of the WAV of a long upload, silence hallucinations left out (#23731).
+
+    No limit on the whole: each piece has its own inference budget.
+    """
+    energy = await asyncio.to_thread(measure_wav_levels, wav_path)
+    transcript = await transcribe_in_pieces(
+        wav_path,
+        energy,
+        language=language,
+        piece_timeout=pipeline.inference_budget_seconds(float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS"))),
+        keep=lambda text, rms: "" if is_silence_hallucination(text, language or None, rms=rms) else text,
+    )
+    if transcript is None:
+        raise SpeechModelNotLoadedError("Voice processing unavailable: the Whisper pipeline could not be loaded.")
+    return transcript, energy.seconds
