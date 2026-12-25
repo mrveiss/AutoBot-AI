@@ -46,14 +46,20 @@ def audio_ingest_result(requested: str, word_count: int, metadata: dict) -> dict
 
 def _write_temp(data: bytes, suffix: str) -> str:
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        tmp.write(data)
+        try:
+            tmp.write(data)
+        except BaseException:
+            os.unlink(tmp.name)  # this partial file only
+            raise
         return tmp.name
 
 
 @contextlib.asynccontextmanager
 async def temp_media_file(data: bytes, suffix: str) -> AsyncIterator[str]:
     """*data* in a file the connector can read by path, removed on exit; written off the event loop."""
-    path = await asyncio.to_thread(_write_temp, data, suffix)
+    from media.audio.work_dir import write_file  # the media package is not inert (#17138)
+
+    path = await write_file(lambda: _write_temp(data, suffix))
     try:
         yield path
     finally:

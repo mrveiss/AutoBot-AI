@@ -4,15 +4,18 @@
 # Author: mrveiss
 """A long upload or a link becomes a transcriber recording and is followed there (#23731)."""
 
-import contextlib
+import asyncio
+import os
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import pytest_asyncio
+from fastapi import HTTPException
 
 from api.queued_transcription import queued_if_long
-from media.audio import long_upload
+from media.audio import long_upload, work_dir
 from tasks import transcriber_tasks
 from transcriber import handover, handover_run
 from transcriber.database import Database
@@ -35,6 +38,11 @@ async def store(tmp_path, monkeypatch):
     state = SimpleNamespace(transcriber_db=db, transcriber_upload_dir=str(tmp_path))
     yield db, SimpleNamespace(app=SimpleNamespace(state=state))
     await db.close()
+
+
+@pytest.fixture(autouse=True)
+def broker(monkeypatch):
+    monkeypatch.setattr(handover, "_broker_reachable", lambda: True)
 
 
 @pytest.fixture
@@ -86,15 +94,15 @@ async def test_a_clip_and_an_installation_without_the_store_are_answered_directl
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("decoded", "expected"), [("/a/path.wav", True), (object(), False)])
-async def test_long_means_longer_than_a_clip_once_decoded(monkeypatch, decoded, expected):
-    @contextlib.asynccontextmanager
-    async def audio(data):
-        yield decoded
-
+@pytest.mark.parametrize(
+    ("stated", "expected"), [(3600.0, True), (None, True), (5.0, False), (RuntimeError("unreadable"), False)]
+)
+async def test_long_is_read_from_the_header_and_a_missing_length_counts_as_long(monkeypatch, stated, expected):
+    probe = AsyncMock(side_effect=stated) if isinstance(stated, Exception) else AsyncMock(return_value=stated)
     monkeypatch.setattr(long_upload, "may_exceed_clip_limit", lambda data: True)
-    monkeypatch.setattr(long_upload, "decoded_audio", audio)
-    assert await long_upload.is_long_upload(b"x") is expected
+    monkeypatch.setattr(long_upload, "get_ffmpeg_service", lambda: SimpleNamespace(header_duration=probe))
+    monkeypatch.setattr(long_upload, "decoded_audio", MagicMock(side_effect=AssertionError("decoded")))
+    assert await long_upload.is_long_upload(_WAV) is expected
 
 
 @pytest.mark.parametrize(
@@ -160,6 +168,15 @@ async def test_a_failed_add_leaves_the_recording_not_pushed(store, long):
     with patch("knowledge.get_knowledge_base", AsyncMock(side_effect=RuntimeError("down"))):
         assert await handover_run.deliver_to_kb(db, recording_id) is True
     assert await db.get_latest_kb_push(recording_id) is None
+    recording = await db.get_recording(recording_id)
+    assert (recording["status"], recording["failure_reason"]) == ("complete", handover_run.KB_FAILURE_REASON)
+    ingest = AsyncMock(return_value={"status": "success", "fact_id": "f1"})
+    with patch("knowledge.get_knowledge_base", AsyncMock(return_value=MagicMock())):
+        with patch("knowledge.kb_ingest_result.ingest_in_kb", ingest):
+            assert await handover_run.deliver_to_kb(db, recording_id) is True
+    assert ingest.await_args.args[2]["tags"] == ["a"]
+    assert await db.get_latest_kb_push(recording_id)
+    assert (await db.get_recording(recording_id))["failure_reason"] is None
 
 
 @pytest.mark.asyncio
@@ -212,7 +229,7 @@ class _Engine(SpeechProvider):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("note", "expected"), [("{}", (0, 1)), (None, (1, 0))])
+@pytest.mark.parametrize(("note", "expected"), [("{}", (0, 1)), ("not json", (0, 1)), (None, (1, 0))])
 async def test_a_handed_over_recording_is_not_sent_to_an_external_provider(note, expected):
     external, local = _Engine(True), _Engine(False)
     registry = SpeechProviderRegistry()
@@ -226,4 +243,95 @@ async def test_a_handed_over_recording_is_not_sent_to_an_external_provider(note,
     await orchestrator._build_draft({"id": 1, "handover": note}, "a.wav", "en", "en")
 
     assert (external.calls, local.calls) == expected
-    assert orchestrator._diarize.await_count == (0 if note else 1)
+    assert orchestrator._diarize.await_count == (0 if note is not None else 1)
+
+
+async def _only_recording(db):
+    (project,) = await db.list_projects("u1")
+    (recording,) = await db.list_recordings(project["id"])
+    return recording
+
+
+@pytest.mark.asyncio
+async def test_the_note_and_the_language_are_written_with_the_row(store, long):
+    """One write: there is no moment at which the row could be taken for a page upload."""
+    db, request = store
+    with patch.object(db, "update_recording_fields", AsyncMock(side_effect=AssertionError)):
+        with patch(_TASK):
+            await handover.queue_if_long(request, _USER, _WAV, "a.wav", _KB, "lv-LV")
+    recording = await _only_recording(db)
+    assert recording["requested_language"] == "lv"
+    assert handover_run.handover_of(recording)["kb"]["title"] == "Talk"
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_cannot_be_queued_is_answered_503_and_kept(store, long):
+    db, request = store
+    with patch(_TASK) as task:
+        task.delay.side_effect = ConnectionError("broker down")
+        with pytest.raises(HTTPException) as refused:
+            await handover.queue_if_long(request, _USER, _WAV, "a.wav")
+    recording = await _only_recording(db)
+    assert refused.value.status_code == 503
+    assert refused.value.detail["recording_id"] == recording["id"]
+    assert recording["status"] == "error" and os.path.isfile(recording["filepath"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [RuntimeError("database"), asyncio.CancelledError()])
+async def test_after_the_row_exists_the_file_is_never_deleted(store, long, monkeypatch, error):
+    db, request = store
+    monkeypatch.setattr(handover, "enqueue_transcription", AsyncMock(side_effect=error))
+    with pytest.raises(type(error)):
+        await handover.queue_if_long(request, _USER, _WAV, "a.wav")
+    recording = await _only_recording(db)
+    assert recording["status"] == "error" and os.path.isfile(recording["filepath"])
+
+
+@pytest.mark.asyncio
+async def test_a_link_without_a_broker_is_left_to_the_request(store, monkeypatch):
+    db, request = store
+    monkeypatch.setattr(handover, "_broker_reachable", lambda: False)
+    assert await handover.queue_link(request, _USER, "https://media.example.com/a.mp3", _KB) is None
+    assert await db.list_projects("u1") == []
+
+
+@pytest.mark.asyncio
+async def test_the_fetched_title_names_a_link_given_none(store):
+    db, request = store
+    with patch(_TASK):
+        rid = await handover.queue_link(
+            request, _USER, "https://media.example.com/a.mp3", handover.KbEntry("", "audio", [])
+        )
+
+    async def download(_link, dest_dir):
+        with open(f"{dest_dir}/a.mp3", "wb") as fh:
+            fh.write(b"ID3 data")
+        return f"{dest_dir}/a.mp3", {"title": "Budget talk"}
+
+    with patch("knowledge.connectors.audio_connector.download_source", download):
+        await handover_run.fetch_source(db, await db.get_recording(rid))
+    recording = await db.get_recording(rid)
+    assert recording["filename"] == "Budget talk"
+    assert handover_run.handover_of(recording)["kb"]["title"] == "Budget talk"
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_write_leaves_no_file(tmp_path):
+    release, written = threading.Event(), threading.Event()
+
+    def write():
+        release.wait(10)
+        (tmp_path / "partial").write_bytes(b"x")
+        written.set()
+        return str(tmp_path / "partial")
+
+    task = asyncio.ensure_future(work_dir.write_file(write))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    release.set()
+    assert await asyncio.to_thread(written.wait, 10)
+    await asyncio.sleep(0.1)  # the clean-up runs on the loop once the thread has returned
+    assert not (tmp_path / "partial").exists()

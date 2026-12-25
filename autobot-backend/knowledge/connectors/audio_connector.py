@@ -105,8 +105,9 @@ async def _transcribe_with_pipeline(audio_path: str, language: str | None, timeo
     from media.audio.chunked_transcription import transcribe_in_pieces
     from media.audio.pipeline import TranscriptionEngineHung
     from media.audio.recording_energy import decode_and_measure
+    from media.audio.work_dir import decode_work_dir
 
-    with tempfile.TemporaryDirectory() as work_dir:
+    with decode_work_dir() as work_dir:
         wav_path, energy = await decode_and_measure(audio_path, work_dir)
         try:
             transcript = await transcribe_in_pieces(

@@ -24,7 +24,7 @@ logger = get_logger(__name__)
 _WRITABLE_RECORDING_FIELDS = frozenset(
     {"separation_status", "separation_reason", "expected_speakers", "failed_turns", "noise_turns"}
     | {"speech_model", "speech_model_revision", "speech_model_note"}
-    | {"run_requested_at", "has_video", "handover", "filepath"}
+    | {"run_requested_at", "has_video", "handover", "filepath", "filename", "failure_stage", "failure_reason"}
 )
 
 
@@ -160,12 +160,22 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
 
     # ── Recordings ────────────────────────────────────────────────────────────
 
-    async def create_recording(self, project_id: int, filename: str, filepath: str, user_id: str) -> int:
+    async def create_recording(
+        self,
+        project_id: int,
+        filename: str,
+        filepath: str,
+        user_id: str,
+        *,
+        handover: str | None = None,
+        requested_language: str | None = None,
+    ) -> int:
         if not os.path.isabs(filepath):
             raise ValueError(f"filepath must be absolute, got: {filepath!r}")
         cur = await self._db().execute(
-            "INSERT INTO recordings (project_id, filename, filepath, user_id) VALUES (?,?,?,?)",
-            (project_id, filename, filepath, user_id),
+            "INSERT INTO recordings (project_id, filename, filepath, user_id, handover, requested_language) "
+            "VALUES (?,?,?,?,?,?)",
+            (project_id, filename, filepath, user_id, handover, requested_language),
         )
         await self._db().commit()
         return cur.lastrowid

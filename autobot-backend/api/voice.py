@@ -580,7 +580,7 @@ async def voice_transcribe_api(
             content={"text": "", "error": "Empty audio file."},
         )
 
-    if queued := await queued_if_long(request, current_user, audio_bytes, audio.filename):
+    if queued := await queued_if_long(request, current_user, audio_bytes, audio.filename, language):
         return queued
     try:
         result = await _transcribe_with_whisper(audio_bytes, audio.content_type or "audio/webm", language)

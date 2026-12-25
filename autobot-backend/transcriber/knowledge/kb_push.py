@@ -80,7 +80,7 @@ async def _store_documents(kb, documents: list[dict]) -> tuple[list[str], dict]:
     return fact_ids, tally
 
 
-async def _route_to_collection(kb, collection_id: str, fact_ids: list[str]) -> dict:
+async def route_to_collection(kb, collection_id: str, fact_ids: list[str]) -> dict:
     """Join the stored facts to the requested collection.
 
     ``add_document`` takes no collection parameter, so the collection this push
@@ -132,7 +132,7 @@ async def push_to_kb(
     kb = await get_knowledge_base()
 
     fact_ids, tally = await _store_documents(kb, documents)
-    collection = await _route_to_collection(kb, collection_id, fact_ids)
+    collection = await route_to_collection(kb, collection_id, fact_ids)
 
     logger.info(
         "KB push: recording=%s collection=%s segments=%d indexed=%d duplicate=%d failed=%d "

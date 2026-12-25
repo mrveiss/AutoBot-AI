@@ -14,12 +14,21 @@ work runs on the worker loop via ``run_in_worker_loop`` (#20887), like
 import logging
 import os
 
+from celery.signals import worker_ready
+
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.worker_loop import NO_TIMEOUT, run_in_worker_loop
 from celery_app import celery_app
 
 logger = get_logger(__name__)
+
+
+@worker_ready.connect
+def _prepare_media_at_startup(**_kwargs) -> None:
+    from media.audio.work_dir import prepare_media_processing
+
+    prepare_media_processing()
 
 
 @celery_app.task(

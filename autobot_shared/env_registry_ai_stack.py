@@ -81,11 +81,50 @@ register_env_var(
         type=float,
         default=900.0,
         description=(
-            "Longest the first load of the speech model may go without its model cache changing, for knowledge "
-            "ingest and the transcriber alike. A download that keeps arriving has no time limit; reading a "
-            "downloaded model into memory changes nothing there, so keep this above that time (#23783)."
+            "Longest a speech model load may go without the model's repository folder changing, for knowledge ingest "
+            "and the transcriber alike. A download that keeps arriving has no time limit. Bytes held only in the "
+            "shared transfer cache are not seen, and reading a downloaded model into memory changes nothing, so "
+            "keep this above both times (#23783)."
         ),
         component="voice",
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_KB_AUDIO_MODEL_LOAD_SECONDS",
+        type=str,
+        default="",
+        description=(
+            "No longer read; setting it logs a warning at startup. AUTOBOT_WHISPER_LOAD_STALL_SECONDS replaces it "
+            "with a different meaning (#23783)."
+        ),
+        component="voice",
+        deprecated_since="#23783",
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_MEDIA_WORK_DIR",
+        type=str,
+        default="",
+        description=(
+            "Directory audio and video are decoded into, on a disk with room for hours of 16 kHz audio; empty: "
+            "the system temporary directory (media/audio/work_dir.py, #23731)."
+        ),
+        component="voice",
+    )
+)
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_QUEUE_CHECK_SECONDS",
+        type=float,
+        default=3.0,
+        description=(
+            "Longest a link to the knowledge base waits for the task broker before it is served in the request "
+            "instead (transcriber/handover.py, #23731)."
+        ),
+        component="voice",
+        range=(0.1, 60.0),
     )
 )
 register_env_var(

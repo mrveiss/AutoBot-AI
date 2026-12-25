@@ -1385,7 +1385,7 @@ async def ingest_audio_url(
         raise InternalError("Knowledge base not initialized")
 
     logger.info("Audio URL ingest requested: url=%s model=%s", request.url, request.whisper_model)
-    if queued := await queued_knowledge_link(req, request.url, request.title, request.category, request.tags):
+    if queued := await queued_knowledge_link(req, request):
         return queued
     return await _ingest_audio_source(
         kb_to_use=kb_to_use,
@@ -1452,7 +1452,7 @@ async def upload_audio_file(
     language = form.get("language") or None
     tags = _parse_upload_tags(form.get("tags", "[]"))
 
-    if queued := await queued_knowledge_upload(req, file_bytes, filename, title, category, tags):
+    if queued := await queued_knowledge_upload(req, file_bytes, filename, title, category, tags, language):
         return queued
     async with temp_media_file(file_bytes, ext) as tmp_path:
         logger.info("Audio file upload: filename=%s size=%d", filename, len(file_bytes))

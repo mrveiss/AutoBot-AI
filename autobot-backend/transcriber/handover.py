@@ -5,12 +5,14 @@
 """A long upload or a link, stored as a transcriber recording for the background run (#23731).
 
 The request side; :mod:`transcriber.handover_run` is the worker's. A recording with a ``handover`` note was
-not made on the transcriber page: its audio goes to no external speech provider.
+not made on the transcriber page: its audio goes to no external speech provider. The note is written with the
+row itself, and once the row exists its file is never deleted here.
 """
 
 import asyncio
 import json
 import os
+import re
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -18,18 +20,26 @@ from urllib.parse import urlparse
 
 from fastapi import HTTPException, Request
 
+from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio.disk_reserve import MediaLimitError, require_disk_reserve
 from media.audio.long_upload import is_long_upload
+from media.audio.work_dir import write_file
 from transcriber.database import Database
 from transcriber.deps import resolve_user_id
 from transcriber.handover_run import HEAD_BYTES, stored_suffix
-from transcriber.routes.runs import enqueue_transcription
+from transcriber.routes.runs import QUEUE_FAILURE_STAGE, enqueue_transcription
 
 logger = get_logger(__name__)
 
 #: The project, one per user, that holds what was handed over, so its owner finds it on the transcriber page.
 HANDOVER_PROJECT = "Long uploads"
+_LANGUAGE = re.compile(r"[a-z]{2,3}")
+_NOT_SENT = "The recording was saved but not sent for processing; run it again."
+_QUEUE_UNAVAILABLE = (
+    "The recording was saved, but the task queue is unavailable. Run it again from the transcriber page once it "
+    "is back."
+)
 
 
 @dataclass(frozen=True)
@@ -41,18 +51,34 @@ class KbEntry:
     tags: list
 
 
+@dataclass(frozen=True)
+class _NewRecording:
+    user_id: str
+    dest: Path
+    filename: str
+    note: dict
+    language: str | None
+
+
+def _language_code(value: str | None) -> str | None:
+    """The language the user asked for, as a code a run takes; None for none, ``auto`` or anything else."""
+    code = (value or "").strip().split("-")[0].lower()
+    return code if _LANGUAGE.fullmatch(code) else None
+
+
 def _new_path(request: Request, suffix: str) -> Path:
     # Absolute: create_recording refuses a relative path, and the path guard allows only this directory.
     return Path(request.app.state.transcriber_upload_dir).resolve() / f"{uuid.uuid4().hex}{suffix}"
 
 
-def _write(dest: Path, data: bytes) -> None:
+def _write(dest: Path, data: bytes) -> str:
     require_disk_reserve(str(dest.parent), len(data))
     try:
         dest.write_bytes(data)
-    except OSError:
-        dest.unlink(missing_ok=True)
+    except BaseException:
+        dest.unlink(missing_ok=True)  # this partial file only
         raise
+    return str(dest)
 
 
 async def _project_of(db: Database, user_id: str) -> int:
@@ -62,19 +88,57 @@ async def _project_of(db: Database, user_id: str) -> int:
     return await db.create_project(HANDOVER_PROJECT, "", user_id=user_id)
 
 
-async def _queue(db: Database, user_id: str, dest: Path, filename: str, note: dict) -> int:
-    """Create the recording for *dest* and send it to the worker; a failed send shows on the recording."""
-    project_id = await _project_of(db, user_id)
-    recording_id = await db.create_recording(project_id, filename, str(dest), user_id=user_id)
-    await db.update_recording_fields(recording_id, handover=json.dumps(note))
+async def _mark_not_sent(db: Database, recording_id: int) -> None:
+    """Show on the recording that no run of it is queued; one a worker already took is left alone."""
     recording = await db.get_recording(recording_id)
-    await enqueue_transcription(db, recording_id, recording["run_id"])
+    await db.fail_unsent_run(recording_id, recording["run_id"], QUEUE_FAILURE_STAGE, _NOT_SENT)
+
+
+async def _create(db: Database, new: _NewRecording) -> int:
+    """The recording row, note and language in the same write."""
+    try:
+        project_id = await _project_of(db, new.user_id)
+    except BaseException:
+        new.dest.unlink(missing_ok=True)  # no row can name it yet
+        raise
+    insert = asyncio.ensure_future(
+        db.create_recording(
+            project_id,
+            new.filename,
+            str(new.dest),
+            user_id=new.user_id,
+            handover=json.dumps(new.note),
+            requested_language=new.language,
+        )
+    )
+    try:
+        return await asyncio.shield(insert)
+    except asyncio.CancelledError:
+        await _mark_not_sent(db, await insert)
+        raise
+    except Exception:
+        new.dest.unlink(missing_ok=True)  # the row was not written
+        raise
+
+
+async def _queue(db: Database, new: _NewRecording) -> int:
+    """Create the recording and send it to the worker; 503 when it cannot be sent, the recording kept."""
+    recording_id = await _create(db, new)
+    try:
+        recording = await db.get_recording(recording_id)
+        sent = await enqueue_transcription(db, recording_id, recording["run_id"])
+    except BaseException:
+        await asyncio.shield(_mark_not_sent(db, recording_id))
+        raise
+    if not sent:
+        detail = {"code": "queue_unavailable", "message": _QUEUE_UNAVAILABLE, "recording_id": recording_id}
+        raise HTTPException(status_code=503, detail=detail)
     logger.info("Handed recording_id=%s over to the background run", recording_id)
     return recording_id
 
 
 async def queue_if_long(
-    request: Request, user: dict, data: bytes, filename: str, kb: KbEntry | None = None
+    request: Request, user: dict, data: bytes, filename: str, kb: KbEntry | None = None, language: str | None = None
 ) -> int | None:
     """The new recording's id for a long upload; None when the caller is to take it itself."""
     db = getattr(request.app.state, "transcriber_db", None)
@@ -84,23 +148,39 @@ async def queue_if_long(
         if not await is_long_upload(data):
             return None
         dest = _new_path(request, stored_suffix(data[:HEAD_BYTES], filename))
-        await asyncio.to_thread(_write, dest, data)
+        await write_file(lambda: _write(dest, data))
     except MediaLimitError as exc:
         logger.error("A long upload was not taken: %s", exc)
         raise HTTPException(status_code=exc.status_code, detail=exc.user_message) from exc
     note = {"kb": asdict(kb)} if kb else {}
+    new = _NewRecording(resolve_user_id(user), dest, filename or dest.name, note, _language_code(language))
+    return await _queue(db, new)
+
+
+def _broker_reachable() -> bool:
+    """Whether the task broker takes a connection now. BLOCKING."""
+    from celery_app import celery_app
+
+    wait = float(env("AUTOBOT_TRANSCRIBER_QUEUE_CHECK_SECONDS"))
     try:
-        return await _queue(db, resolve_user_id(user), dest, filename or dest.name, note)
-    except BaseException:
-        dest.unlink(missing_ok=True)  # no recording names it
-        raise
+        with celery_app.connection_for_write(connect_timeout=wait) as connection:
+            connection.ensure_connection(max_retries=1, interval_start=0, interval_step=0, timeout=wait)
+    except Exception as exc:
+        logger.warning("The task broker is not reachable: %s", type(exc).__name__)
+        return False
+    return True
 
 
-async def queue_link(request: Request, user: dict, url: str, kb: KbEntry) -> int | None:
-    """The new recording's id for a link; its file appears when the worker has fetched it."""
+async def queue_link(request: Request, user: dict, url: str, kb: KbEntry, language: str | None = None) -> int | None:
+    """The new recording's id for a link; its file appears when the worker has fetched it.
+
+    None when there is no store or no broker: the caller then serves the link itself, so that a short one does
+    not depend on the queue.
+    """
     db = getattr(request.app.state, "transcriber_db", None)
-    if db is None:
+    if db is None or not await asyncio.to_thread(_broker_reachable):
         return None
     name = kb.title or os.path.basename(urlparse(url).path) or "recording"
     note = {"kb": asdict(kb), "url": url}
-    return await _queue(db, resolve_user_id(user), _new_path(request, ".link"), name, note)
+    new = _NewRecording(resolve_user_id(user), _new_path(request, ".link"), name, note, _language_code(language))
+    return await _queue(db, new)

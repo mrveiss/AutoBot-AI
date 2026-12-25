@@ -9,7 +9,7 @@
 """Orchestration service for the transcription pipeline."""
 
 import asyncio
-import tempfile
+import os
 import time
 from pathlib import Path
 from typing import List, Optional
@@ -21,6 +21,7 @@ from media.audio.disk_reserve import MediaLimitError
 from media.audio.ffmpeg_service import get_ffmpeg_service
 from media.audio.pipeline import SpeechModelStalledError
 from media.audio.recorded_model import tracking_models
+from media.audio.work_dir import decode_work_dir
 from transcriber.database import Database, get_transcriber_db
 from transcriber.db_people import seed_placeholders
 from transcriber.draft import (
@@ -121,12 +122,13 @@ class TranscriberOrchestrator:
                 logger.warning("Heartbeat for recording %d was not written", recording_id, exc_info=True)
 
     async def _run(self, recording: dict, run_id: int) -> dict:
-        recording_id, start_ts, wav_path = recording["id"], time.monotonic(), None
+        recording_id, start_ts = recording["id"], time.monotonic()
         try:
             recording = {**recording, "filepath": await fetch_source(self.db, recording)}
             _validate_file_path(recording["filepath"])  # after the claim, so a refusal is recorded
-            wav_path = await self._extract_audio(recording_id, recording["filepath"])
-            return await self._process_audio(recording, run_id, wav_path, start_ts)
+            with decode_work_dir() as work_dir:
+                wav_path = await self._extract_audio(recording_id, recording["filepath"], work_dir)
+                return await self._process_audio(recording, run_id, wav_path, start_ts)
         except asyncio.CancelledError:
             await asyncio.shield(self._record_cancelled(recording_id, run_id, time.monotonic() - start_ts))
             raise
@@ -137,9 +139,6 @@ class TranscriberOrchestrator:
                 recording_id, run_id, failure_stage, _failure_reason(exc), time.monotonic() - start_ts
             )
             raise
-        finally:
-            if wav_path:
-                Path(wav_path).unlink(missing_ok=True)
 
     async def _process_audio(self, recording: dict, run_id: int, wav_path: str, start_ts: float) -> dict:
         recording_id = recording["id"]
@@ -201,11 +200,10 @@ class TranscriberOrchestrator:
 
     # ── private helpers ───────────────────────────────────────────────────────
 
-    async def _extract_audio(self, recording_id: int, filepath: str) -> str:
-        """Extract audio to a temporary WAV file; return the tmp path."""
+    async def _extract_audio(self, recording_id: int, filepath: str, work_dir: str) -> str:
+        """Extract audio to a WAV file in *work_dir*; return its path."""
         logger.info("Recording %d: extracting audio from %s", recording_id, filepath)
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-            tmp_path = tmp.name
+        tmp_path = os.path.join(work_dir, "extracted.wav")
         await self.ffmpeg_service.extract_audio(input_path=filepath, output_path=tmp_path)
         return tmp_path
 

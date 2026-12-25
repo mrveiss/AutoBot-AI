@@ -7,12 +7,15 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from autobot_shared.logging_manager import get_logger
 from transcriber.database import Database
 from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_transcriber_db_from_request
 from transcriber.export.segments import build_segment_list, missing_transcript_detail
-from transcriber.knowledge.kb_push import push_to_kb
+from transcriber.handover_run import add_handed_over, handover_of
+from transcriber.knowledge.kb_push import push_to_kb, route_to_collection
 from transcriber.models import KbPushOutcome, KbPushRequest, KbPushStatus
 
+logger = get_logger(__name__)
 router = APIRouter(tags=["transcriber-kb"], dependencies=[Depends(authenticate)])
 
 
@@ -32,6 +35,26 @@ def _push_outcome(result: dict, collection_id: str) -> str:
     return "ok"
 
 
+async def _push_handed_over(db: Database, recording: dict, collection_id: str, caller: str) -> dict:
+    """Add the entry a recording was handed over for; one already stored is not stored twice."""
+    counts = {"segments": 1, "indexed": 0, "duplicate": 0, "failed": 0}
+    collection = {"added": 0, "already_present": 0, "missing": 0}
+    try:
+        result = await add_handed_over(db, recording, collection_id, caller)
+    except Exception:
+        logger.error("Recording %s was not added to the knowledge base", recording["id"], exc_info=True)
+        return {"status": "failed", **counts, "failed": 1, "collection": collection}
+    if result is None:
+        return {"status": "ok", **counts, "segments": 0, "collection": collection}
+    counts["duplicate" if result.get("status") == "duplicate" else "indexed"] = 1
+    from knowledge import get_knowledge_base  # the knowledge stack is not loaded to mount a route
+
+    fact_id = result.get("fact_id")
+    collection = await route_to_collection(await get_knowledge_base(), collection_id, [fact_id] if fact_id else [])
+    outcome = {**counts, "collection": collection}
+    return {"status": _push_outcome(outcome, collection_id), **outcome}
+
+
 @router.post("/recordings/{recording_id}/kb/push", response_model=KbPushOutcome)
 async def kb_push(
     recording_id: int,
@@ -45,6 +68,8 @@ async def kb_push(
     if not rec["has_transcript"]:  # a failed later run leaves the earlier transcript shown
         raise HTTPException(400, missing_transcript_detail(rec))
     caller = caller_id_of(request)
+    if "kb" in (handover_of(rec) or {}):  # its own entry, with its title, category and tags (#23731)
+        return await _push_handed_over(db, rec, body.collection_id, caller)
     segments = await build_segment_list(recording_id, db)
     result = await push_to_kb(
         recording_id=recording_id,

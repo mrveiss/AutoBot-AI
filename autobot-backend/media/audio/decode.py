@@ -26,7 +26,6 @@ import contextlib
 import io
 import math
 import os
-import tempfile
 import wave
 from typing import AsyncIterator
 
@@ -38,6 +37,7 @@ from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio.disk_reserve import DecodingStalledError, MediaLimitError, require_disk_reserve
 from media.audio.ffmpeg_service import get_ffmpeg_service
+from media.audio.work_dir import decode_work_dir
 
 logger = get_logger(__name__)
 
@@ -122,7 +122,7 @@ async def decoded_audio(data: bytes, target_rate: int = STT_SAMPLE_RATE) -> Asyn
     if stated is not None and stated <= limit:
         yield await asyncio.to_thread(decode_audio_bytes, data, target_rate)
         return
-    with tempfile.TemporaryDirectory(prefix="decoded_") as work_dir:
+    with decode_work_dir() as work_dir:
         wav_path = await _decode_to_wav(data, work_dir, target_rate)
         with wave.open(wav_path, "rb") as wav:
             seconds = wav_duration_seconds(wav, file_bytes=os.path.getsize(wav_path))

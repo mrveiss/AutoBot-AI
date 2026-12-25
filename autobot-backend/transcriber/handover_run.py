@@ -22,14 +22,29 @@ logger = get_logger(__name__)
 
 #: Enough of a file to name its container.
 HEAD_BYTES = 16
+#: What a recording shows when its transcript is there and the knowledge base add is not.
+KB_FAILURE_STAGE = "KnowledgeBase"
+KB_FAILURE_REASON = "The transcript is ready, but adding it to the knowledge base failed. Push it again."
 #: Suffixes one demuxer reads alike, so the uploader's own name for the container is kept.
 _SAME_CONTAINER = ({".mp4", ".m4a"}, {".webm", ".mkv"})
 
 
 def handover_of(recording: dict) -> dict | None:
-    """The note of a handed-over recording; None for one uploaded on the transcriber page."""
+    """The note of a handed-over recording; None for one uploaded on the transcriber page.
+
+    A note that cannot be read is still a note: ``{}``, so the recording stays on this host.
+    """
     note = recording.get("handover")
-    return None if note is None else json.loads(note)
+    if note is None:
+        return None
+    try:
+        value = json.loads(note)
+    except ValueError:
+        value = None
+    if not isinstance(value, dict):
+        logger.warning("Recording %s: its handover note cannot be read", recording.get("id"))
+        return {}
+    return value
 
 
 def stored_suffix(head: bytes, filename: str) -> str:
@@ -52,6 +67,16 @@ def _read_head(path: str) -> bytes:
         return fh.read(HEAD_BYTES)
 
 
+def _title_fields(recording: dict, extra: dict) -> dict:
+    """The fields that take the fetched title, when the caller gave none."""
+    note = handover_of(recording) or {}
+    title = str(extra.get("title") or "").strip()
+    if not title or "kb" not in note or note["kb"].get("title"):
+        return {}
+    note["kb"]["title"] = title
+    return {"filename": title, "handover": json.dumps(note)}
+
+
 async def fetch_source(db: Database, recording: dict) -> str:
     """The recording's file, downloading it first when only a link was handed over.
 
@@ -65,20 +90,21 @@ async def fetch_source(db: Database, recording: dict) -> str:
     from knowledge.connectors.audio_connector import download_source
 
     with tempfile.TemporaryDirectory(dir=path.parent) as work_dir:  # beside the store, never in memory
-        fetched, _extra = await download_source(url, work_dir)
+        fetched, extra = await download_source(url, work_dir)
         head = await asyncio.to_thread(_read_head, fetched)
         dest = path.with_suffix(stored_suffix(head, fetched))
         await asyncio.to_thread(os.replace, fetched, dest)
-    await db.update_recording_fields(recording["id"], filepath=str(dest))
+    await db.update_recording_fields(recording["id"], filepath=str(dest), **_title_fields(recording, extra))
     return str(dest)
 
 
-async def _add_to_kb(db: Database, recording: dict, note: dict) -> None:
+async def _add_to_kb(db: Database, recording: dict, note: dict) -> dict | None:
+    """What the ingest answered; None when no speech was found."""
     segments = await build_segment_list(recording["id"], db)
     text = " ".join(s["text"].strip() for s in segments if s["text"].strip())
     if not text:
         logger.info("Recording %s: no speech was found, nothing to add to the knowledge base", recording["id"])
-        return
+        return None
     from knowledge import get_knowledge_base
     from knowledge.kb_ingest_result import ingest_in_kb
 
@@ -94,14 +120,33 @@ async def _add_to_kb(db: Database, recording: dict, note: dict) -> None:
     }
     kb = await get_knowledge_base()
     with internal_write_scope():  # the admin routes that hand over set no owner on their direct writes either
-        await ingest_in_kb(kb, text, metadata)
-    await db.create_kb_push(recording["id"], "", recording["user_id"])
+        return await ingest_in_kb(kb, text, metadata)
+
+
+async def add_handed_over(db: Database, recording: dict, collection_id: str, pushed_by: str) -> dict | None:
+    """Add the entry the recording was handed over for, and keep the outcome on the recording.
+
+    Raises when it was not stored whole; adding it again stores the same text once.
+    """
+    try:
+        result = await _add_to_kb(db, recording, handover_of(recording))
+        if result and result.get("status") == "partial":
+            raise RuntimeError("only part of the transcript was stored")
+    except Exception:
+        await db.update_recording_fields(
+            recording["id"], failure_stage=KB_FAILURE_STAGE, failure_reason=KB_FAILURE_REASON
+        )
+        raise
+    if result:
+        await db.create_kb_push(recording["id"], collection_id, pushed_by)
+    await db.update_recording_fields(recording["id"], failure_stage=None, failure_reason=None)
+    return result
 
 
 async def deliver_to_kb(db: Database, recording_id: int) -> bool:
     """True when the recording is transcribed and was to go to the knowledge base; it is added once.
 
-    A failure is logged and leaves the recording "not pushed" (``/kb/status``), where the user can push it.
+    A failure shows on the recording (``failure_reason``) and leaves it "not pushed", where the user can push it.
     """
     recording = await db.get_recording(recording_id)
     if not recording or recording["status"] != "complete":
@@ -111,7 +156,7 @@ async def deliver_to_kb(db: Database, recording_id: int) -> bool:
         return False
     if await db.get_latest_kb_push(recording_id) is None:
         try:
-            await _add_to_kb(db, recording, note)
+            await add_handed_over(db, recording, "", recording["user_id"])
         except Exception:
             logger.error("Recording %s was not added to the knowledge base", recording_id, exc_info=True)
     return True

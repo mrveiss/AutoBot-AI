@@ -14,6 +14,7 @@ The transcriber is imported inside each function: its packages pull the decode a
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
+from api.schemas_knowledge_audio import AudioIngestRequest
 from api.schemas_queued_transcription import QUEUED_RESPONSES, TranscriptionQueuedResponse
 
 
@@ -23,33 +24,35 @@ def _answer(recording_id: int | None) -> JSONResponse | None:
     return JSONResponse(status_code=202, content=TranscriptionQueuedResponse(recording_id=recording_id).model_dump())
 
 
-async def queued_if_long(request: Request, user: dict, data: bytes, filename: str | None) -> JSONResponse | None:
+async def queued_if_long(
+    request: Request, user: dict, data: bytes, filename: str | None, language: str | None = None
+) -> JSONResponse | None:
     """For a route made for clips: hand a long upload over."""
     from transcriber.handover import queue_if_long
 
-    return _answer(await queue_if_long(request, user, data, filename or ""))
+    return _answer(await queue_if_long(request, user, data, filename or "", language=language))
 
 
 async def queued_knowledge_upload(
-    request: Request, data: bytes, filename: str, title: str, category: str, tags: list
+    request: Request, data: bytes, filename: str, title: str, category: str, tags: list, language: str | None
 ) -> JSONResponse | None:
     """A long upload to the knowledge base: added there once it is transcribed."""
     from auth_middleware import get_current_user
     from transcriber.handover import KbEntry, queue_if_long
 
     user = await get_current_user(request)
-    return _answer(await queue_if_long(request, user, data, filename, KbEntry(title, category, tags)))
+    entry = KbEntry(title, category, tags)
+    return _answer(await queue_if_long(request, user, data, filename, entry, language))
 
 
-async def queued_knowledge_link(
-    request: Request, url: str, title: str, category: str, tags: list
-) -> JSONResponse | None:
+async def queued_knowledge_link(request: Request, ingest: AudioIngestRequest) -> JSONResponse | None:
     """A link to the knowledge base. Its length is unknown until fetched, so the background run fetches it."""
     from auth_middleware import get_current_user
     from transcriber.handover import KbEntry, queue_link
 
     user = await get_current_user(request)
-    return _answer(await queue_link(request, user, url, KbEntry(title, category, tags)))
+    entry = KbEntry(ingest.title, ingest.category, ingest.tags)
+    return _answer(await queue_link(request, user, ingest.url, entry, ingest.language))
 
 
 __all__ = [

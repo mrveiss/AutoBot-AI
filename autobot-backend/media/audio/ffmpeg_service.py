@@ -300,6 +300,27 @@ class FFmpegService:
             return None
         return "0" in stdout.decode("utf-8", errors="replace").split()
 
+    async def header_duration(self, file_path: str) -> float | None:
+        """Seconds the container's header states, without decoding; None when it states none.
+
+        Raises ``RuntimeError`` when FFprobe cannot read the file.
+        """
+        cmd = ["ffprobe", "-v", "error", "-show_entries", "format=duration"]
+        cmd += ["-of", "default=noprint_wrappers=1:nokey=1", file_path]
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            )
+        except OSError as exc:
+            raise RuntimeError(f"FFprobe could not run: {exc}") from exc
+        stdout, _stderr = await _communicate_bounded(process)
+        if process.returncode != 0:
+            raise RuntimeError("FFprobe could not read the file")
+        try:
+            return float(stdout.decode("utf-8").strip())
+        except ValueError:
+            return None
+
     async def get_audio_duration(self, file_path: str) -> float:
         """Get audio duration in seconds using FFprobe.
 

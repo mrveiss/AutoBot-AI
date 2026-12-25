@@ -550,8 +550,10 @@ async def _init_transcriber_db(app: FastAPI) -> None:
     and ``app.state.transcriber_export_dir`` for use by the dependency
     injection layer (``transcriber.deps.get_transcriber_db_from_request``).
     """
+    from media.audio.work_dir import prepare_media_processing
     from transcriber.store_startup import init_transcriber_store
 
+    await asyncio.to_thread(prepare_media_processing)  # leftover decode files, renamed settings
     await init_transcriber_store(app)  # opens the store, then proposes relocating an old one (#23526)
 
 
