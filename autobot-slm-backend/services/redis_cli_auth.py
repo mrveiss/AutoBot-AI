@@ -10,6 +10,8 @@ which ``roles/redis`` never renders (#16625). It is sent as ``--user <name>`` wi
 secret on the SSH session's stdin: the remote shell reads it into ``REDISCLI_AUTH``,
 so it never appears in the argv of ``ssh`` on this host or of ``redis-cli`` on the
 node, where any local user could read it from the process list.
+
+Every command names the configured port: without ``-p``, ``redis-cli`` asks 6379 (#23851).
 """
 
 from __future__ import annotations
@@ -33,7 +35,8 @@ class RedisCliAuth:
     def remote(self, *redis_args: str) -> str:
         """The remote shell command running ``redis-cli <args>`` for each of *redis_args*."""
         prefix = _STDIN_TO_REDISCLI_ENV if self.stdin else ""
-        return prefix + " && ".join(f"redis-cli {self.user_flag}{args}" for args in redis_args)
+        client = f"redis-cli -p {ssot_config.port.redis} {self.user_flag}"
+        return prefix + " && ".join(f"{client}{args}" for args in redis_args)
 
 
 def redis_cli_auth(secret: str | None = None) -> RedisCliAuth:

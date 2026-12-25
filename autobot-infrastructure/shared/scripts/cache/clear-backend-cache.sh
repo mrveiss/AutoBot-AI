@@ -6,6 +6,13 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
+
 echo "🧹 AutoBot Backend Cache Clearing Started..."
 echo "============================================"
 
@@ -71,9 +78,9 @@ if [ "$1" = "--redis" ] || [ "$1" = "--full" ]; then
     # Check if Redis is running
     if command -v redis-cli >/dev/null 2>&1; then
         # Clear specific Redis databases used for caching
-        run_command "redis-cli -n 2 FLUSHDB" "Clearing Redis database 2 (cache)"
-        run_command "redis-cli -n 4 FLUSHDB" "Clearing Redis database 4 (sessions)"
-        run_command "redis-cli -n 5 FLUSHDB" "Clearing Redis database 5 (temporary)"
+        run_command "redis-cli -p ${AUTOBOT_REDIS_PORT} -n 2 FLUSHDB" "Clearing Redis database 2 (cache)"
+        run_command "redis-cli -p ${AUTOBOT_REDIS_PORT} -n 4 FLUSHDB" "Clearing Redis database 4 (sessions)"
+        run_command "redis-cli -p ${AUTOBOT_REDIS_PORT} -n 5 FLUSHDB" "Clearing Redis database 5 (temporary)"
     else
         echo "⚠️  Redis CLI not available - skipping Redis cache clear"
     fi

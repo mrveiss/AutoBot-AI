@@ -26,6 +26,7 @@ from fastapi import APIRouter, HTTPException, status
 
 from autobot_shared.subprocess_reap import communicate_or_kill, kill_and_reap
 from autobot_shared.time_utils import utc_timestamp
+from services.redis_cli_auth import redis_cli_auth
 
 logger = logging.getLogger(__name__)
 
@@ -95,18 +96,18 @@ async def get_redis_status() -> dict:
 
 
 async def _fetch_redis_info() -> tuple[int | None, int | None, int | None, int | None]:
-    """Fetch uptime/memory/clients from redis-cli INFO; return Nones on any failure."""
+    """Fetch uptime/memory/clients with redis-cli; return Nones on any failure."""
     try:
+        auth = redis_cli_auth()
         proc = await asyncio.create_subprocess_exec(
-            "/usr/bin/redis-cli",
-            "INFO",
-            "server",
-            "memory",
-            "clients",
+            "/bin/sh",
+            "-c",
+            auth.remote("INFO server memory clients"),
+            stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        raw_out, _ = await communicate_or_kill(proc, timeout=5.0)
+        raw_out, _ = await communicate_or_kill(proc, timeout=5.0, input=auth.stdin)
     except Exception:
         return None, None, None, None
 

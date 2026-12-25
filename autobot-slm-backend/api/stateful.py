@@ -36,6 +36,7 @@ from models.schemas import (
 )
 from services.auth import get_current_user
 from services.database import get_db
+from services.redis_cli_auth import redis_cli_auth
 from services.replication import replication_service
 from services.replication_jobs import setup_replication
 from services.secrets_store_snapshot import secrets_runner
@@ -599,14 +600,16 @@ async def _run_restore(job_id: str, backup_id: str, node_id: str) -> None:
 
 async def _run_redis_ssh_check(host: str):
     """Helper for _verify_redis. Ref: #1088."""
+    auth = redis_cli_auth()
     cmd = [
         "ssh",
         *ssh_options("StrictHostKeyChecking=accept-new", "ConnectTimeout=10"),
         *ssh_destination_args(effective_ssh_user(), host),
-        "redis-cli PING && redis-cli INFO keyspace && redis-cli DBSIZE",
+        auth.remote("PING", "INFO keyspace", "DBSIZE"),
     ]
-    process = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-    out = await communicate_or_kill(process, timeout=15)
+    pipe = asyncio.subprocess.PIPE
+    process = await asyncio.create_subprocess_exec(*cmd, stdin=pipe, stdout=pipe, stderr=pipe)
+    out = await communicate_or_kill(process, timeout=15, input=auth.stdin)
     return process.returncode, *out
 
 

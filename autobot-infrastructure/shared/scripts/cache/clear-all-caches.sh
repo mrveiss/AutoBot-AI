@@ -6,6 +6,13 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
+
 echo "🧹 AutoBot Master Cache Clearing Started..."
 echo "============================================"
 echo "This script will clear ALL caches across the entire system"
@@ -197,9 +204,9 @@ if [ "$REDIS_CACHE" = true ] && [ "$BACKEND_CACHE" = false ]; then
 
     if command -v redis-cli >/dev/null 2>&1; then
         echo "Clearing Redis cache databases..."
-        redis-cli -n 2 FLUSHDB || echo "⚠️  Redis DB 2 flush failed"
-        redis-cli -n 4 FLUSHDB || echo "⚠️  Redis DB 4 flush failed"
-        redis-cli -n 5 FLUSHDB || echo "⚠️  Redis DB 5 flush failed"
+        redis-cli -p "${AUTOBOT_REDIS_PORT}" -n 2 FLUSHDB || echo "⚠️  Redis DB 2 flush failed"
+        redis-cli -p "${AUTOBOT_REDIS_PORT}" -n 4 FLUSHDB || echo "⚠️  Redis DB 4 flush failed"
+        redis-cli -p "${AUTOBOT_REDIS_PORT}" -n 5 FLUSHDB || echo "⚠️  Redis DB 5 flush failed"
         echo "✅ Redis cache databases cleared"
     else
         echo "❌ Redis CLI not available - skipping Redis cache operations"

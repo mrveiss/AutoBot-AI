@@ -21,6 +21,7 @@ from typing import Dict
 import asyncssh
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config as ssot_config
 from pki.config import REDIS_STACK_CONFIG_PATH, VM_DEFINITIONS, TLSConfig
 
 logger = get_logger(__name__)
@@ -59,10 +60,10 @@ def _build_redis_tls_config(
     Returns:
         Redis TLS configuration string
     """
-    plain_port = "0" if disable_plain_port else "6379"
+    plain_port = 0 if disable_plain_port else ssot_config.port.redis
     return f"""
 # TLS Configuration (AutoBot PKI)
-tls-port 6380
+tls-port {ssot_config.tls.redis_tls_port}
 port {plain_port}
 tls-cert-file {remote_cert_dir}/server-cert.pem
 tls-key-file {remote_cert_dir}/server-key.pem
