@@ -17,7 +17,11 @@ def missing_transcript_detail(recording: dict) -> str:
 
 async def build_segment_list(recording_id: int, db: Database) -> list[dict]:
     """Join segments with speaker display names and per-segment notes."""
-    listed, segments, notes = await db.read_transcript(recording_id)
+    return joined_segments(*await db.read_transcript(recording_id))
+
+
+def joined_segments(listed: list[dict], segments: list[dict], notes: list[dict]) -> list[dict]:
+    """What :func:`build_segment_list` returns, from a transcript that has been read."""
     speakers = {s["id"]: s for s in listed}
     notes_by_seg: dict[int, list] = {}
     for n in notes:

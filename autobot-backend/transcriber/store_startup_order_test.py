@@ -266,8 +266,11 @@ async def test_a_copy_is_recorded_even_when_the_store_is_then_not_opened_and_kep
     monkeypatch.setattr(store_startup, "_open_later", lambda _app: None)
     monkeypatch.setattr("transcriber.store_relocation_proposal.record_recopy", _record)
 
-    await store_startup.init_transcriber_store(types.SimpleNamespace())
+    monkeypatch.setattr(store_startup, "_RECORD_FIRST_PAUSE_SECONDS", 0)
+    app = types.SimpleNamespace(state=types.SimpleNamespace())
+
+    await store_startup.init_transcriber_store(app)
     assert store_startup._recopies == [(True, "copied again")] and not recorded  # not lost by a failed write
 
-    await store_startup._record_recopies()
+    await asyncio.wait_for(app.state.transcriber_recopy_task, 5)  # startup itself has arranged the next attempt
     assert recorded == [(True, "copied again")] and not store_startup._recopies

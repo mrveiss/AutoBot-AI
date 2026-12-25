@@ -102,19 +102,30 @@ async def record_without_approval(*, ok: bool, body: str) -> None:
     )
 
 
+async def _make_usable_again(approval: "Approval", session: "AsyncSession") -> None:
+    """End the failed transaction and load *approval* again: the dispatcher still reads it."""
+    try:
+        await session.rollback()
+        await session.refresh(approval)
+    except Exception:
+        logger.exception("The session of a relocation approval could not be recovered")
+
+
 async def record_on_approval(approval: "Approval", session: "AsyncSession", *, ok: bool, body: str) -> None:
     """The comment on the approval and the audit entry, written for every run (a failed comment keeps the audit)."""
+    approval_id, decided_by = approval.id, approval.decided_by_user  # a failed write leaves *approval* unreadable
     try:
-        session.add(ApprovalComment(approval_id=approval.id, author="system", author_type="system", body=body))
+        session.add(ApprovalComment(approval_id=approval_id, author="system", author_type="system", body=body))
         await session.commit()
     except Exception:
-        logger.exception("Could not write the relocation comment on approval %s", approval.id)
+        logger.exception("Could not write the relocation comment on approval %s", approval_id)
+        await _make_usable_again(approval, session)
     await audit_log(
         AuditAction.TRANSCRIBER_STORE_RELOCATE.value,
         result="success" if ok else "failed",
-        user_id=approval.decided_by_user,
+        user_id=decided_by,
         resource="transcriber_store",
-        details={"approval_id": str(approval.id), "outcome": body},
+        details={"approval_id": str(approval_id), "outcome": body},
     )
 
 

@@ -19,6 +19,7 @@ from api import transcripts
 from api.schemas_transcripts import AnalysisType, TranscriptAnalyzeRequest
 from llm_shared.allowed_providers import only_allowed
 from services.llm_fallback_chain import ProviderNotAllowed, only_external, resolve_attempt_provider
+from transcriber import database
 from transcriber.ai.context import SELECTED_MODEL_UNAVAILABLE, Transcript, fingerprint, main_language
 from transcriber.database import Database
 from transcriber.export.segments import build_segment_list
@@ -272,3 +273,24 @@ def test_the_hosted_inference_service_is_not_taken_for_a_local_model():
         assert only_allowed(["huggingface", "ollama", "openai"]) == ["ollama", "openai"]
     with only_external("huggingface"):
         assert only_allowed(["huggingface"]) == ["huggingface"]
+
+
+@pytest.mark.asyncio
+async def test_a_correction_between_the_two_reads_does_not_mark_a_fresh_analysis_outdated(db, monkeypatch):
+    """The transcript and its analyses are read as of one moment, so the pair always belongs together."""
+    _model(monkeypatch)
+    rid = await _recording(db)
+    await _ask(db, rid)
+    read = database.shown_segments
+
+    async def then_corrected(conn, recording_id, limit, offset):
+        rows = await read(conn, recording_id, limit, offset)
+        monkeypatch.setattr(database, "shown_segments", read)
+        first = rows[0]
+        await db.update_segment_text(first["id"], "corrected", expected_text=first["text"])
+        await _ask(db, rid)  # an analysis of the corrected text replaces the first one
+        return rows
+
+    monkeypatch.setattr(database, "shown_segments", then_corrected)
+    assert [row["outdated"] for row in await ai.ai_results(rid, _as("u1"), db)] == [False]
+    assert [row["outdated"] for row in await ai.ai_results(rid, _as("u1"), db)] == [False]  # and after it

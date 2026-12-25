@@ -155,15 +155,56 @@ async def test_a_transcript_is_not_shown_when_it_cannot_be_listed_as_a_version(c
 
 
 @pytest.mark.asyncio
-async def test_a_failure_to_list_the_speakers_leaves_the_shown_transcript_complete(ctx, monkeypatch):
+async def test_a_failure_to_list_the_speakers_leaves_the_shown_transcript_complete(ctx):
     db, rid = ctx
     orchestrator, run_id, draft = await _run_ready_to_publish(db, rid)
-    monkeypatch.setattr(db, "seed_project_speakers", AsyncMock(side_effect=OSError("database is locked")))
+    draft.segments.append(DraftSegment("SPEAKER_01", 1.0, 2.0, "answered"))
+    await db._db().execute(  # the first placeholder is written, the second is refused
+        "CREATE TRIGGER no_room BEFORE INSERT ON project_speakers WHEN (SELECT COUNT(*) FROM project_speakers) > 0 "
+        "BEGIN SELECT RAISE(FAIL, 'disk full'); END"
+    )
+    await db._db().commit()
     assert await orchestrator._publish(rid, run_id, draft, [], "en", 0.0)
-    db.seed_project_speakers.assert_awaited_once_with(rid)
+    project = (await db.get_recording(rid))["project_id"]
+    assert await db.list_project_speakers(project) == []  # all or none
+    assert [s["project_speaker_id"] for s in await db.list_speakers(rid)] == [None, None]
+    assert [s["text"] for s in await db.list_segments(rid)] == ["said", "answered"]
     await db.fail_run(rid, run_id, "Cancelled", "late", 1.0)  # a cancellation after publishing changes nothing either
     recording = await db.get_recording(rid)
     assert (recording["status"], recording["failure_stage"]) == ("complete", None)
+
+
+@pytest.mark.asyncio
+async def test_two_first_transcripts_shown_at_once_still_give_the_project_its_placeholders(ctx):
+    db, first = ctx
+    project = (await db.get_recording(first))["project_id"]
+    second = await db.create_recording(project, "b.webm", "/tmp/b.webm", "u1")
+    ready = [(rid, *await _run_ready_to_publish(db, rid)) for rid in (first, second)]
+    await asyncio.gather(*(o._publish(rid, run, draft, [], "en", 0.0) for rid, o, run, draft in ready))
+    assert [p["name"] for p in await db.list_project_speakers(project)] == ["SPEAKER_00"]
+    linked = [(await db.list_speakers(rid))[0]["project_speaker_id"] for rid in (first, second)]
+    assert len([person for person in linked if person is not None]) == 1  # the later one is left to the user
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_heard_no_speech_is_a_version_that_can_be_shown_again(ctx):
+    db, rid = ctx
+    orchestrator, run_id, _ = await _run_ready_to_publish(db, rid)
+    assert await orchestrator._publish(rid, run_id, Draft([], SeparationResult("ran")), [], "en", 0.0)
+    silent = (await db.get_recording(rid))["transcript_version"]
+    assert [v["version"] for v in await db.list_versions(rid)] == [silent]
+
+    window = {"stale_after": 1.0, "stuck_after": 1.0, "expected_speakers": None, "language": None}
+    await db.queue_run(rid, now=1.0, **window)
+    assert await db.cancel_queued_run(rid)
+    assert (await db.get_recording(rid))["status"] == "complete"  # its result, though empty, is still there
+
+    await db.queue_run(rid, now=2.0, **window)
+    run_id = await db.claim_run(rid, 3.0)
+    spoken = Draft([DraftSegment("SPEAKER_00", 0.0, 1.0, "said")], SeparationResult("ran"))
+    assert await orchestrator._publish(rid, run_id, spoken, [], "en", 0.0)
+    assert await db.restore_version(rid, silent, now=4.0, stale_after=1.0)
+    assert await db.list_segments(rid) == []
 
 
 @pytest.mark.asyncio

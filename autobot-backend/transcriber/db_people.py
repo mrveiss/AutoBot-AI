@@ -10,8 +10,11 @@ the project name, so transcripts and exports show it, and keep it after the proj
 
 import aiosqlite
 
+from autobot_shared.logging_manager import get_logger
 from transcriber.db_runs import CURRENT_VERSION
 from transcriber.db_schema import StaleTranscript
+
+logger = get_logger(__name__)
 
 
 class PeopleStore:
@@ -89,31 +92,6 @@ class PeopleStore:
                 "UPDATE speakers SET project_speaker_id=NULL, display_name=? WHERE id=?", (name, speaker_id)
             )
 
-    async def seed_project_speakers(self, recording_id: int) -> None:
-        """On a project's first transcript, one placeholder per separated speaker, linked (#23669).
-
-        Later recordings are left unlinked: who is who there is not something to guess.
-        """
-        async with self._write() as conn:
-            cur = await conn.execute(
-                "SELECT r.project_id, (SELECT COUNT(*) FROM project_speakers p WHERE p.project_id=r.project_id) "
-                "+ (SELECT COUNT(*) FROM segments s JOIN recordings o ON o.id=s.recording_id "
-                "AND s.version=o.transcript_version "  # a draft no one has seen is not a transcript
-                "WHERE o.project_id=r.project_id AND o.id<>r.id) FROM recordings r WHERE r.id=?",
-                (recording_id,),
-            )
-            row = await cur.fetchone()
-            if row is None or row[1]:
-                return
-            for speaker in await shown_speakers(conn, recording_id, None, 0):
-                added = await conn.execute(
-                    "INSERT INTO project_speakers (project_id, name, is_placeholder) VALUES (?,?,1)",
-                    (row[0], speaker["display_name"]),
-                )
-                await conn.execute(
-                    "UPDATE speakers SET project_speaker_id=? WHERE id=?", (added.lastrowid, speaker["id"])
-                )
-
 
 async def _rename_person(conn: aiosqlite.Connection, person_id: int, name: str) -> None:
     await conn.execute("UPDATE project_speakers SET name=?, is_placeholder=0 WHERE id=?", (name, person_id))
@@ -127,6 +105,41 @@ async def shown_speakers(conn: aiosqlite.Connection, recording_id: int, limit: i
         (recording_id, recording_id, -1 if limit is None else limit, offset),
     )
     return [dict(r) for r in await cur.fetchall()]
+
+
+async def seed_placeholders(conn: aiosqlite.Connection, recording_id: int) -> None:
+    """On a project's first transcript, one placeholder per separated speaker, linked (#23669).
+
+    For the transaction that shows the transcript: of two shown at once, one is then the first. Later recordings
+    are left unlinked: who is who there is not something to guess. A failure here undoes only the placeholders,
+    so it does not take the transcript with it.
+    """
+    await conn.execute("SAVEPOINT placeholders")
+    try:
+        await _add_placeholders(conn, recording_id)
+    except aiosqlite.Error:
+        logger.exception("Recording %d is transcribed, but its project speakers were not listed", recording_id)
+        await conn.execute("ROLLBACK TO placeholders")
+    await conn.execute("RELEASE placeholders")
+
+
+async def _add_placeholders(conn: aiosqlite.Connection, recording_id: int) -> None:
+    cur = await conn.execute(
+        "SELECT r.project_id, (SELECT COUNT(*) FROM project_speakers p WHERE p.project_id=r.project_id) "
+        "+ (SELECT COUNT(*) FROM segments s JOIN recordings o ON o.id=s.recording_id "
+        "AND s.version=o.transcript_version "  # a draft no one has seen is not a transcript
+        "WHERE o.project_id=r.project_id AND o.id<>r.id) FROM recordings r WHERE r.id=?",
+        (recording_id,),
+    )
+    row = await cur.fetchone()
+    if row is None or row[1]:
+        return
+    for speaker in await shown_speakers(conn, recording_id, None, 0):
+        added = await conn.execute(
+            "INSERT INTO project_speakers (project_id, name, is_placeholder) VALUES (?,?,1)",
+            (row[0], speaker["display_name"]),
+        )
+        await conn.execute("UPDATE speakers SET project_speaker_id=? WHERE id=?", (added.lastrowid, speaker["id"]))
 
 
 async def _merge_side(conn: aiosqlite.Connection, speaker_id: int) -> aiosqlite.Row:

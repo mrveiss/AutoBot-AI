@@ -12,7 +12,7 @@ Every state change is one conditional UPDATE, so two requests or two workers can
 import contextlib
 import json
 import time
-from typing import AsyncIterator
+from typing import AsyncIterator, Awaitable, Callable
 
 import aiosqlite
 
@@ -52,8 +52,25 @@ _KEEP_VERSION_SQL = """INSERT OR IGNORE INTO transcript_versions (recording_id, 
     language_detected, separation_status, separation_reason, failed_turns, noise_turns, speech_model,
     speech_model_revision, speech_model_note) SELECT id, transcript_version, engine_used,
     language_detected, separation_status, separation_reason, failed_turns, noise_turns, speech_model,
-    speech_model_revision, speech_model_note FROM recordings WHERE id=? AND EXISTS
-    (SELECT 1 FROM segments s WHERE s.recording_id=recordings.id AND s.version=transcript_version)"""
+    speech_model_revision, speech_model_note FROM recordings WHERE id=?"""
+#: An upload that no run has finished has nothing to list; a finished run is listed even when nothing was said.
+_KEEP_SHOWN_SQL = (
+    _KEEP_VERSION_SQL + " AND EXISTS "  # nosec B608  # constants only
+    "(SELECT 1 FROM segments s WHERE s.recording_id=recordings.id "
+    "AND s.version=recordings.transcript_version)"
+)
+_HAS_RESULT = (
+    "(EXISTS (SELECT 1 FROM transcript_versions v WHERE v.recording_id=recordings.id "
+    "AND v.version=recordings.transcript_version) OR EXISTS (SELECT 1 FROM segments s "
+    "WHERE s.recording_id=recordings.id AND s.version=recordings.transcript_version))"
+)
+_CANCEL_SQL = (
+    "UPDATE recordings SET run_id=run_id+1, run_requested_at=NULL, "  # nosec B608  # constants only
+    f"status=CASE WHEN {_HAS_RESULT} THEN 'complete' ELSE 'error' END, "
+    f"failure_stage=CASE WHEN {_HAS_RESULT} THEN NULL ELSE 'Cancelled' END, "
+    f"failure_reason=CASE WHEN {_HAS_RESULT} THEN NULL ELSE 'The queued run was cancelled.' END "
+    "WHERE id=? AND status='pending' AND run_requested_at IS NOT NULL"
+)
 _RESTORE_SQL = """UPDATE recordings SET transcript_version=?, status='complete', run_id=run_id+1,
     failure_stage=NULL, failure_reason=NULL,
     speaker_count=(SELECT COUNT(*) FROM speakers WHERE recording_id=? AND version=?),
@@ -198,16 +215,7 @@ class RunStore:
 
     async def cancel_queued_run(self, recording_id: int) -> bool:
         """Take back a run no worker has started; False if none is queued. An earlier transcript is kept (#23666)."""
-        queued = "WHERE id=? AND status='pending' AND run_requested_at IS NOT NULL"
-        shown = "EXISTS (SELECT 1 FROM segments WHERE recording_id=recordings.id AND version=transcript_version)"
-        taken_back = "UPDATE recordings SET run_id=run_id+1, run_requested_at=NULL, "
-        if await self._change(f"{taken_back} status='complete' {queued} AND {shown}", (recording_id,)):  # nosec B608
-            return True
-        return await self._change(
-            f"{taken_back} status='error', failure_stage='Cancelled', "  # nosec B608  # constants only
-            f"failure_reason='The queued run was cancelled.' {queued}",
-            (recording_id,),
-        )
+        return await self._change(_CANCEL_SQL, (recording_id,))
 
     async def claim_run(self, recording_id: int, now: float, *, queued_run: int | None = None) -> int | None:
         """A worker takes a pending recording; returns its run id, or None if it was not pending.
@@ -235,12 +243,21 @@ class RunStore:
 
     async def keep_current_version(self, recording_id: int) -> None:
         """List the current transcript as a version, with the metadata of the run that made it."""
-        await self._change(_KEEP_VERSION_SQL, (recording_id,))
+        await self._change(_KEEP_SHOWN_SQL, (recording_id,))
 
-    async def publish_run(self, recording_id: int, run_id: int, version: int, done: dict) -> bool:
+    async def publish_run(
+        self,
+        recording_id: int,
+        run_id: int,
+        version: int,
+        done: dict,
+        *,
+        also: Callable[[aiosqlite.Connection, int], Awaitable[None]] | None = None,
+    ) -> bool:
         """Show *version* and list it, with its metadata, unless a later run has taken the recording.
 
-        One transaction: a transcript is never shown without being in the list of versions.
+        One transaction: a transcript is never shown without being in the list of versions. *also* is given that
+        transaction and the recording once the version is shown.
         """
         values = tuple(done.get(name) for name in _DONE_FIELDS)
         async with self._write() as conn:
@@ -248,6 +265,8 @@ class RunStore:
             if cur.rowcount != 1:
                 return False
             await conn.execute(_KEEP_VERSION_SQL, (recording_id,))
+            if also is not None:
+                await also(conn, recording_id)
         return True
 
     async def fail_run(
@@ -300,7 +319,9 @@ class AnalysisStore:
         await self._db().commit()
 
     async def list_analyses(self, recording_id: int) -> list[dict]:
-        cur = await self._db().execute(
-            "SELECT * FROM transcript_analyses WHERE recording_id=? ORDER BY action", (recording_id,)
-        )
-        return [{**dict(r), "missing": json.loads(r["missing"] or "[]")} for r in await cur.fetchall()]
+        return await saved_analyses(self._db(), recording_id)
+
+
+async def saved_analyses(conn: aiosqlite.Connection, recording_id: int) -> list[dict]:
+    cur = await conn.execute("SELECT * FROM transcript_analyses WHERE recording_id=? ORDER BY action", (recording_id,))
+    return [{**dict(r), "missing": json.loads(r["missing"] or "[]")} for r in await cur.fetchall()]
