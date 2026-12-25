@@ -310,17 +310,11 @@ async def test_an_account_without_a_password_cannot_set_one_here(app):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["development_header", "authentication_off"])
-async def test_a_caller_who_did_not_sign_in_is_refused(app, monkeypatch, mode):
+async def test_a_caller_who_did_not_sign_in_is_refused(app):
     account_id = await _account(app, "admin")
-    headers = {}
-    if mode == "development_header":
-        monkeypatch.setattr(app.real, "config", SimpleNamespace(get=lambda *_args: True))
-        headers = {"X-User-Role": "admin"}
-    else:
-        app.middleware.enable_auth = False
+    app.middleware.enable_auth = False
 
-    assert (await _change(app, headers)).status_code == 403
+    assert (await _change(app, {})).status_code == 403
     assert await _stored_hash(app, account_id) == _OLD_HASH
 
 

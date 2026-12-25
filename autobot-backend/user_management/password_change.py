@@ -76,7 +76,7 @@ async def resolve_own_account(session, user_data: dict) -> tuple[UserService, Us
         HTTPException: 401 the token names two subjects, 403 the sign-in is not to an account or the
             account may not sign in, 404 no such account, 400 the account has no password here
     """
-    if user_data.get("auth_method") not in _ACCOUNT_AUTH_METHODS:  # development header, authentication off
+    if user_data.get("auth_method") not in _ACCOUNT_AUTH_METHODS:  # authentication is off
         raise HTTPException(status_code=403, detail="Sign in with your password to change it")
     username, subject = user_data.get("username"), user_data.get("sub")
     if not username or (subject and subject != username):  # revocation reads ``sub`` first (#19174)
