@@ -29,6 +29,10 @@ HOLD_RETRY_SECONDS = float(env("AUTOBOT_TRANSCRIBER_STORE_HOLD_RETRY_SECONDS"))
 #: Longest pause between attempts to open a store that was still being moved at startup, in seconds.
 _REOPEN_MAX_PAUSE_SECONDS = 5.0
 
+#: The first and the longest pause between attempts to record a copy on its approval, in seconds.
+_RECORD_FIRST_PAUSE_SECONDS = 5.0
+_RECORD_MAX_PAUSE_SECONDS = 300.0
+
 #: The open descriptor of this process's hold on the store; closing it would release the hold (#23526).
 _held_fd: int | None = None
 
@@ -135,9 +139,10 @@ def _refresh_copy(store: Path) -> None:
         _recopies.append((True, text))
 
 
-async def _record_recopies() -> None:
+async def _record_recopies() -> bool:
+    """Record what is waiting; False when some of it still is."""
     if not _recopies:
-        return
+        return True
     try:
         from transcriber.store_relocation_proposal import record_recopy
 
@@ -146,6 +151,17 @@ async def _record_recopies() -> None:
             _recopies.pop(0)  # only once it is on the approval
     except Exception as exc:
         logger.error("Could not record the startup copy on its approval: %s", exc)
+    return not _recopies
+
+
+async def _record_until_done() -> None:
+    """Try again, less and less often, until the approval database has taken what a restart would lose."""
+    pause = _RECORD_FIRST_PAUSE_SECONDS
+    while True:
+        await asyncio.sleep(pause)
+        if await _record_recopies():
+            return
+        pause = min(pause * 2, _RECORD_MAX_PAUSE_SECONDS)
 
 
 def _apply_staged_relocation() -> bool:
@@ -238,7 +254,8 @@ async def init_transcriber_store(app) -> None:
     except Exception as _swap_err:
         logger.error("Applying the staged transcriber store failed; the store opens as it is: %s", _swap_err)
         may_open = await _hold_after_failed_swap()
-    await _record_recopies()
+    if not await _record_recopies():  # ``lifespan_shutdown.stop_state_services`` cancels this task
+        app.state.transcriber_recopy_task = asyncio.create_task(_record_until_done(), name="transcriber-recopy-record")
     if may_open:
         await _open_and_propose(app)
     else:

@@ -13,7 +13,7 @@ import pytest_asyncio
 from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
 
-from transcriber.corrections import join_segments, split_segment
+from transcriber.corrections import JOINED_TOO_LONG, MAX_SEGMENT_CHARS, join_segments, split_segment
 from transcriber.database import Database
 from transcriber.db_schema import StaleTranscript
 from transcriber.deps import authenticate, get_transcriber_db_from_request
@@ -98,6 +98,22 @@ async def test_join_keeps_notes_and_refuses_non_neighbours(ctx):
     joined = await ctx.client.post("/api/transcriber/segments/join", json={"segment_ids": [second, third]})
     assert joined.json()["text"] == "four five"
     assert [n["segment_id"] for n in await ctx.db.list_notes(ctx.rid)] == [second]
+
+
+@pytest.mark.asyncio
+async def test_a_joined_segment_can_still_be_edited(ctx):
+    _, second, third = ctx.segments
+    long = "x" * (MAX_SEGMENT_CHARS - len("four") - 1)  # with the space between them, exactly the limit
+    await ctx.db.update_segment_text(third, long + "x", expected_text="five")
+    body = {"segment_ids": [second, third]}
+    refused = await ctx.client.post("/api/transcriber/segments/join", json=body)
+    assert (refused.status_code, refused.json()["detail"]) == (400, JOINED_TOO_LONG)
+    assert (await ctx.db.get_segment(third))["text"] == long + "x"
+
+    await ctx.db.update_segment_text(third, long, expected_text=long + "x")
+    joined = (await ctx.client.post("/api/transcriber/segments/join", json=body)).json()["text"]
+    edited = {"text": "F" + joined[1:], "expected_text": joined}
+    assert (await ctx.client.patch(f"/api/transcriber/segments/{second}", json=edited)).status_code == 200
 
 
 @pytest.mark.asyncio

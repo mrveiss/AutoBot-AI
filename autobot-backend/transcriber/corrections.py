@@ -9,6 +9,9 @@ segment has been edited, the first half keeps the whole engine text and the seco
 join concatenates the two, so nothing the engine said is lost either way.
 """
 
+#: The longest text a segment may hold after a correction; a longer one could not be edited again.
+MAX_SEGMENT_CHARS = 5000
+JOINED_TOO_LONG = f"Together the two segments are longer than {MAX_SEGMENT_CHARS} characters."
 SPLIT_NEEDS_WORDS = "The split point must leave words on both sides."
 
 
