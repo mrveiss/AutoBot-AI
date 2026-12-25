@@ -118,6 +118,10 @@ class VLLMBaseProvider(BaseProvider):
         """
         return str(raw["message"]["content"])
 
+    def model_sent_for(self, request: LLMRequest) -> str:
+        """The loaded model: the engine answers with it whatever model the request names (#23834)."""
+        return str(self.settings["model"])
+
     @classmethod
     def request_as_sent(cls, request: LLMRequest) -> LLMRequest:
         """*request* carrying the sampling values the engine really gets, for whoever has to key on them (#23499)."""
