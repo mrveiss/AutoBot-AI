@@ -7,7 +7,7 @@
 ``ssot_config.py`` is over the file-size ceiling and may not grow. The fetch bounds, the research budget
 and the third-party reader/search settings are declared here, in two classes because they have two access paths:
 
-- ``WebResearchSettings``: ``config.misc.<name>`` -- the ``web_fetch_*`` fetch bounds, the link pipeline's
+- ``WebResearchLimitSettings``: ``config.misc.<name>`` -- the ``web_fetch_*`` fetch bounds, the link pipeline's
   download cap and the ``research_*`` budget of a ``/research`` run. ``MiscConfig`` inherits it.
 - ``ThirdPartyReachSettings``: ``config.feature.<name>`` -- the third-party reader and search services (#21850).
   They receive every URL and search query a fast path sends them, so they are opt-in:
@@ -22,7 +22,7 @@ from autobot_shared.env_registry_agent_tools import THIRD_PARTY_URL_DEFAULTS
 from autobot_shared.ssot_paths import ssot_env_file
 
 
-class WebResearchSettings(BaseSettings):
+class WebResearchLimitSettings(BaseSettings):
     """How much of the web one fetch, one link and one research run may take."""
 
     model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")

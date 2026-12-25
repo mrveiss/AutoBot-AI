@@ -14,7 +14,7 @@ from autobot_shared.ssot_jwt_secret_file import JwtSecretFileSettings
 from autobot_shared.ssot_llm_sampling import LlmSamplingSettings
 from autobot_shared.ssot_slm_admin import SlmAdminSettings
 from autobot_shared.ssot_tracing_settings import TracingSettings
-from autobot_shared.ssot_web_research import WebResearchSettings
+from autobot_shared.ssot_web_research import WebResearchLimitSettings
 
 
 class MiscSplitSettings(
@@ -24,6 +24,6 @@ class MiscSplitSettings(
     JwtSecretFileSettings,
     LlmSamplingSettings,
     ChatTimeoutSettings,
-    WebResearchSettings,
+    WebResearchLimitSettings,
 ):
     """The ``config.misc`` fields defined outside ``ssot_config.py``."""

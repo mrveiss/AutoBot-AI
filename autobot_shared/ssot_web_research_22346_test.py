@@ -10,7 +10,7 @@ import pytest
 
 from autobot_shared.ssot_company_os_flags import CompanyOsFeatureFlags
 from autobot_shared.ssot_config import FeatureConfig, MiscConfig
-from autobot_shared.ssot_web_research import ThirdPartyReachSettings, WebResearchSettings
+from autobot_shared.ssot_web_research import ThirdPartyReachSettings, WebResearchLimitSettings
 
 #: Written out, not derived from the group: a field that left it, or was renamed in it, must fail here.
 _MISC_FIELDS = frozenset(
@@ -48,7 +48,7 @@ _FEATURE_FIELDS = frozenset(
 
 
 def test_the_group_owns_exactly_these_settings() -> None:
-    assert set(WebResearchSettings.model_fields) == _MISC_FIELDS
+    assert set(WebResearchLimitSettings.model_fields) == _MISC_FIELDS
     assert set(ThirdPartyReachSettings.model_fields) == _FEATURE_FIELDS
 
 
