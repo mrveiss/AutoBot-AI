@@ -23,6 +23,7 @@ from repo_tests._paths import repo_root
 
 from autobot_shared.redis_management.types import DECLARED_DATABASES
 from tools.lint import _parse_cache as parse_cache
+from tools.lint._scan_helpers import tracked_paths
 
 _ROOT = repo_root()
 _SCRIPTS = _ROOT / "autobot-infrastructure" / "shared" / "scripts"
@@ -46,25 +47,20 @@ def test_the_scripts_clear_what_the_cache_api_may_clear() -> None:
     assert names.split() == _clearable()
 
 
-def _shell_scripts(root: Path) -> list[Path]:
-    return sorted(root.glob("autobot-infrastructure/shared/scripts/**/*.sh"))
-
-
-def _flushing(root: Path) -> list[str]:
-    paths = [p for p in _shell_scripts(root) if _FLUSH.search(p.read_text(encoding="utf-8", errors="replace"))]
-    return [p.relative_to(root).as_posix() for p in paths]
+def _flushing(scripts: list[Path]) -> list[Path]:
+    return [p for p in scripts if _FLUSH.search(p.read_text(encoding="utf-8", errors="replace"))]
 
 
 def test_only_the_library_flushes_a_database() -> None:
-    assert len(_shell_scripts(_ROOT)) >= 60, "the scan did not reach the script tree"
-    assert _flushing(_ROOT) == ["autobot-infrastructure/shared/scripts/lib/redis-caches.sh"]
+    scripts = [_ROOT / rel for rel in tracked_paths(_ROOT, "autobot-infrastructure/shared/scripts/*.sh")]
+    assert len(scripts) >= 60, "the scan did not reach the script tree"
+    assert _flushing(scripts) == [_LIB]
 
 
 def test_a_script_that_flushes_by_itself_is_seen(tmp_path: Path) -> None:
-    script = tmp_path / _SCRIPTS.relative_to(_ROOT) / "cache" / "x.sh"
-    script.parent.mkdir(parents=True)
+    script = tmp_path / "x.sh"
     script.write_text("redis-cli -n 2 flushdb\n", encoding="utf-8")
-    assert _flushing(tmp_path) == ["autobot-infrastructure/shared/scripts/cache/x.sh"]
+    assert _flushing([script]) == [script]
 
 
 def _top_level_locals(text: str) -> list[int]:
