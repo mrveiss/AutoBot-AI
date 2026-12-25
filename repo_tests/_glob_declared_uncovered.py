@@ -89,7 +89,6 @@ GLOB_DECLARED_UNCOVERED: dict[str, tuple[set[str], str]] = {
         {
             "repo_tests/ansible_inventory_path_exists_test.py",
             "repo_tests/browser_port_single_home_19324_test.py",
-            "repo_tests/cache_scripts_flush_only_caches_23855_test.py",
             "repo_tests/chromadb_bind_not_hardcoded_15317_test.py",
             "repo_tests/deployment_script_scan.py",
             "repo_tests/embedded_python_dependency_declared_test.py",

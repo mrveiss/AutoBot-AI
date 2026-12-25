@@ -47,7 +47,7 @@ def test_the_scripts_clear_what_the_cache_api_may_clear() -> None:
 
 
 def _shell_scripts(root: Path) -> list[Path]:
-    return sorted(root.rglob("*.sh"))
+    return sorted(root.glob("autobot-infrastructure/shared/scripts/**/*.sh"))
 
 
 def _flushing(root: Path) -> list[str]:
@@ -56,13 +56,15 @@ def _flushing(root: Path) -> list[str]:
 
 
 def test_only_the_library_flushes_a_database() -> None:
-    assert len(_shell_scripts(_SCRIPTS)) >= 60, "the scan did not reach the script tree"
-    assert _flushing(_SCRIPTS) == ["lib/redis-caches.sh"]
+    assert len(_shell_scripts(_ROOT)) >= 60, "the scan did not reach the script tree"
+    assert _flushing(_ROOT) == ["autobot-infrastructure/shared/scripts/lib/redis-caches.sh"]
 
 
 def test_a_script_that_flushes_by_itself_is_seen(tmp_path: Path) -> None:
-    (tmp_path / "x.sh").write_text("redis-cli -n 2 flushdb\n", encoding="utf-8")
-    assert _flushing(tmp_path) == ["x.sh"]
+    script = tmp_path / _SCRIPTS.relative_to(_ROOT) / "cache" / "x.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text("redis-cli -n 2 flushdb\n", encoding="utf-8")
+    assert _flushing(tmp_path) == ["autobot-infrastructure/shared/scripts/cache/x.sh"]
 
 
 def _top_level_locals(text: str) -> list[int]:
