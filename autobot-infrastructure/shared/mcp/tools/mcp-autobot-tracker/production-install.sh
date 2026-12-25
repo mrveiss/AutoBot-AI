@@ -8,13 +8,9 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_PROJECT_ROOT="$SCRIPT_DIR"
-while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
-    _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
-done
 # shellcheck source=/dev/null
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
-    echo "FATAL: $_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+source "$SCRIPT_DIR/../../../scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $SCRIPT_DIR/../../../scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
     return 1 2>/dev/null || exit 1
 }
 
@@ -38,7 +34,7 @@ node -e "
 const { createClient } = require('redis');
 (async () => {
     try {
-        const redis = createClient({ socket: { host: process.env.REDIS_HOST || '${AUTOBOT_REDIS_HOST:-localhost}', port: parseInt(process.env.REDIS_PORT || '${AUTOBOT_REDIS_PORT:-6379}') } });
+        const redis = createClient({ socket: { host: process.env.REDIS_HOST || '${AUTOBOT_REDIS_HOST}', port: parseInt(process.env.REDIS_PORT || '${AUTOBOT_REDIS_PORT:-6379}') } });
         await redis.connect();
         await redis.ping();
         await redis.quit();
@@ -148,6 +144,6 @@ echo "   • Insights: Use 'get_insights' MCP tool"
 echo ""
 echo "📊 Monitoring:"
 echo "   • Check logs with: journalctl -u mcp-autobot-tracker -f"
-echo "   • Monitor Redis: redis-cli -h ${AUTOBOT_REDIS_HOST:-localhost} monitor"
+echo "   • Monitor Redis: redis-cli -h ${AUTOBOT_REDIS_HOST} monitor"
 echo ""
 echo "✨ Your AutoBot system now has comprehensive chat tracking and task correlation!"

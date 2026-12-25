@@ -36,6 +36,11 @@ SECRET_FILE_GLOBS: tuple[str, ...] = (
     ".my.cnf", ".s3cfg", ".boto", ".dockercfg", ".terraformrc",
     # Directories whose ordinary-looking files (``.kube/config``) hold credentials: a path check tests each part.
     ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker",
+    # Names the SLM node command check refused from its own list (#23659).
+    "*.secret", "*.passwd", "*.password", "*.credentials", "*.token", "*.htpasswd", "*.netrc",
+    "authorized_keys", "known_hosts",
+    # The same, and private keys, behind a separator: ``my_id_rsa``, but not ``valid_rsa``.
+    *(f"*[._-]{name}" for name in ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "authorized_keys", "known_hosts")),
 )  # fmt: skip
 #: Suffixes of plain data files, where a bare ``key`` stem is a key file rather than prose.
 _KEY_DATA_SUFFIXES: frozenset[str] = frozenset({"json", "yaml", "yml", "txt", "toml", "ini", "conf", "cfg"})

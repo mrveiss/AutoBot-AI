@@ -36,6 +36,7 @@ from api.codebase_analytics.index_dedup import (
     run_ownership,
     source_key,
 )
+from autobot_shared.async_compat import finish_through_cancel
 from autobot_shared.env_registry_analytics import (
     CODEBASE_CACHE_DELETE_CHUNK_DEFAULT,
     CODEBASE_CACHE_DELETE_CHUNK_MAX,
@@ -225,19 +226,8 @@ class InflightWrite:
     async def __aexit__(self, *_exc) -> None:
         if self._renewer is None:
             return
-        cleanup, cancelled = asyncio.ensure_future(self._unmark()), False
-        while not cleanup.done():  # a further cancel never abandons the zrem: it is re-raised once the cleanup is done
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                cancelled = True
-            except Exception:
-                if cancelled:  # the cancel outranks a cleanup error, which is logged instead of replacing it
-                    logger.warning("In-flight cleanup of task %s on %s failed", self.task_id, self.key, exc_info=True)
-                    raise asyncio.CancelledError
-                raise
-        if cancelled:
-            raise asyncio.CancelledError
+        # A further cancel never abandons the zrem: it is raised once the cleanup is done.
+        await finish_through_cancel(self._unmark(), name=f"in-flight cleanup of task {self.task_id} on {self.key}")
 
     async def _unmark(self) -> None:
         self._renewer.cancel()

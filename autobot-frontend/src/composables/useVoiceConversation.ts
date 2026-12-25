@@ -786,16 +786,16 @@ export function _resetForTests(): void {
 const { isSpeaking } = useVoiceOutput()
 const { language: prefLanguage } = usePreferences()
 
-// #6823: single source of truth for TTS-completion handling. Routes
-// through `_resumeAutoListening` (not the redundant `_onSpeakingDone`)
-// so the hands-free TTS cooldown timer is set exactly once per burst
-// — was previously fired by both the inner `_dispatchTranscript`
-// watcher AND this outer one.
+// #6823: the one TTS-completion handler; `_resumeAutoListening` sets the
+// hands-free TTS cooldown timer exactly once per burst.
 watch(isSpeaking, (speaking) => {
   if (!speaking && state.value === 'speaking') {
     _resumeAutoListening()
   }
 })
+
+// #23697: show a refused or lost realtime handshake in the voice error state
+watch(_realtimeVoice.connectionState, (rtc) => { if (rtc === 'failed') errorMessage.value = _realtimeVoice.errorMessage.value }, { flush: 'sync' })
 
 // #1334: Update STT language when preference changes mid-conversation
 watch(prefLanguage, (newLang) => {
