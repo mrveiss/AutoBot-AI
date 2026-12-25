@@ -9,18 +9,24 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from httpx import ASGITransport, AsyncClient
 
 from transcriber import media_ticket
 from transcriber.database import Database
 from transcriber.deps import authenticate, get_transcriber_db_from_request
+from transcriber.routes import media
 from transcriber.routes.media import router, ticket_cookie
 
 
 @pytest_asyncio.fixture
 async def ctx(tmp_path, monkeypatch):
     monkeypatch.setattr(media_ticket, "_key", lambda: b"test-key")
+
+    async def no_login(_request):
+        raise HTTPException(401, "Authentication required")
+
+    monkeypatch.setattr(media, "get_current_user", no_login)
     db = Database(str(tmp_path / "t.db"))
     await db.connect()
     uploads = tmp_path / "uploads"
@@ -48,7 +54,7 @@ async def ctx(tmp_path, monkeypatch):
     await db.close()
 
 
-def _url(recording_id, tail="media"):
+def _url(recording_id, tail="audio/chunks"):
     return f"/api/transcriber/recordings/{recording_id}/{tail}"
 
 
@@ -72,6 +78,25 @@ async def test_no_ticket_an_expired_one_and_another_user_are_refused(ctx, monkey
     assert media_ticket.read(expired, ctx.rid) is None
     ctx.who.id = "u2"
     assert (await ctx.client.post(_url(ctx.rid, "media-ticket"))).status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signature", ["0" * 64, "\u0101" * 64, ""])
+async def test_a_forged_signature_is_no_ticket_and_no_error(ctx, signature):
+    payload = media_ticket.issue("u1", ctx.rid, is_admin=False).split(".")[0]
+    assert media_ticket.read(f"{payload}.{signature}", ctx.rid) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("user_id", "status"), [("u1", 200), ("u2", 404)])
+async def test_a_login_reaches_the_file_without_a_ticket_under_the_same_ownership_rule(
+    ctx, monkeypatch, user_id, status
+):
+    async def signed_in(_request):
+        return {"user_id": user_id, "role": "user"}
+
+    monkeypatch.setattr(media, "get_current_user", signed_in)
+    assert (await ctx.client.get(_url(ctx.rid))).status_code == status
 
 
 @pytest.mark.asyncio

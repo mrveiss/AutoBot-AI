@@ -318,18 +318,8 @@ async def _file_iterator(path: Path) -> AsyncIterator[bytes]:
 # ── Audio endpoints ───────────────────────────────────────────────────────────
 
 
-@router.get("/recordings/{recording_id}/audio/chunks")
-async def audio_chunks(recording_id: int, request: Request, db: Database = Depends(get_transcriber_db_from_request)):
-    """Stream audio file with HTTP Range support (RFC 7233)."""
-    rec = await db.get_recording(recording_id)
-    if not rec or not caller_can_access(rec, request):
-        raise HTTPException(404, "Recording not found")
-
-    return stream_recording(rec, request)
-
-
 def stream_recording(rec: dict, request: Request) -> Response:
-    """The recording's file, whole or the asked range, after the same path checks for every caller."""
+    """The recording's file, whole or the asked range (RFC 7233), after the path checks; for ``routes/media.py``."""
     audio_path = _resolve_audio_path(rec["filepath"], _upload_dir(request))
     file_size = audio_path.stat().st_size
     content_type, _ = mimetypes.guess_type(str(audio_path))

@@ -7588,14 +7588,14 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/transcriber/recordings/{recording_id}/media": {
+    "/api/transcriber/recordings/{recording_id}/audio/chunks": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get: operations["media_api_transcriber_recordings__recording_id__media_get"];
+        get: operations["audio_chunks_api_transcriber_recordings__recording_id__audio_chunks_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7756,22 +7756,6 @@ export interface paths {
             cookie?: never;
         };
         get: operations["stream_recording_progress_api_transcriber_recordings__recording_id__progress_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/transcriber/recordings/{recording_id}/audio/chunks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["audio_chunks_api_transcriber_recordings__recording_id__audio_chunks_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -97473,7 +97457,7 @@ export interface operations {
             };
         };
     };
-    media_api_transcriber_recordings__recording_id__media_get: {
+    audio_chunks_api_transcriber_recordings__recording_id__audio_chunks_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -98010,35 +97994,6 @@ export interface operations {
         };
     };
     stream_recording_progress_api_transcriber_recordings__recording_id__progress_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                recording_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": unknown;
-                };
-            };
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    audio_chunks_api_transcriber_recordings__recording_id__audio_chunks_get: {
         parameters: {
             query?: never;
             header?: never;

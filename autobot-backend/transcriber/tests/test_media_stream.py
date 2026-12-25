@@ -11,13 +11,14 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from autobot_shared.ssot_constants import SecurityConstants
 from transcriber.database import Database
-from transcriber.deps import authenticate, get_transcriber_db_from_request
-from transcriber.routes.recordings import router
+from transcriber.deps import get_transcriber_db_from_request
+from transcriber.media_ticket import TicketHolder
+from transcriber.routes.media import playback_caller, router
 
 _UPLOAD_MODAL = (
     Path(__file__).resolve().parents[3] / "autobot-frontend" / "src" / "components" / "transcriber" / "UploadModal.vue"
@@ -41,13 +42,13 @@ async def ctx(tmp_path):
     app = FastAPI()
     app.state.transcriber_upload_dir = str(uploads)
 
-    def as_caller(request: Request) -> None:
-        request.state.user = who
+    def as_caller() -> TicketHolder:
+        return TicketHolder(who.id, who.is_admin)
 
     async def the_db():
         return db
 
-    app.dependency_overrides[authenticate] = as_caller
+    app.dependency_overrides[playback_caller] = as_caller
     app.dependency_overrides[get_transcriber_db_from_request] = the_db
     app.include_router(router, prefix="/api/transcriber")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:

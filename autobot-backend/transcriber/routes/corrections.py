@@ -6,7 +6,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from transcriber.corrections import CorrectionError, join_segments, split_segment
+from transcriber.corrections import SPLIT_NEEDS_WORDS, CorrectionError, join_segments, split_segment
 from transcriber.database import Database
 from transcriber.deps import authenticate, get_transcriber_db_from_request
 from transcriber.models import SegmentJoin, SegmentOut, SegmentSpeaker, SegmentSplit
@@ -49,7 +49,7 @@ async def split(
     try:
         first, second = split_segment(segment, body.position)
     except CorrectionError as exc:
-        raise HTTPException(400, str(exc))
+        raise HTTPException(400, SPLIT_NEEDS_WORDS) from exc
     with correction_refusals():
         new_id = await db.apply_split(segment, first, second)
     return [present_row(SegmentOut, await db.get_segment(i)) for i in (segment_id, new_id)]
