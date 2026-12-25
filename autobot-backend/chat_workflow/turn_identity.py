@@ -19,7 +19,6 @@ from typing import Any, List, Mapping
 
 from autobot_shared.ai_lines import VERIFIED_COMPANY_KEY, VERIFIED_USER_KEY
 from autobot_shared.async_compat import fire_and_forget
-from chat_workflow.models import filter_internal_prompts
 
 #: Context key of a turn that must leave nothing behind (the live eval's throwaway turns): the stop hook is not run.
 #: A request that sets it only stops its own turn being saved.
@@ -59,12 +58,10 @@ def start_stop_hook(
     """Start the stop hook of one completed turn, without blocking it. Both chat paths save through here.
 
     *identity* is the turn's context, or the graph's ``turn_asker``. The company is the tenant of what is saved.
-    Echoed internal prompts are filtered from *response* here: the graph path hands it over unfiltered.
     """
     if (identity or {}).get(EPHEMERAL_TURN_KEY):
         return
     user_id, company_id = turn_identity(identity)
     turn = len([m for m in workflow_messages if m.type == "response"])
-    reply = filter_internal_prompts(response)
-    hook = manager._fire_stop_hook(session_id, message, reply, user_id or None, turn, company_id or None)
+    hook = manager._fire_stop_hook(session_id, message, response, user_id or None, turn, company_id or None)
     fire_and_forget(hook, name=f"chat-stop-hook:{session_id}")

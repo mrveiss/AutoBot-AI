@@ -51,6 +51,7 @@ from chat_workflow.graph_tool_dispatch import (
 )
 from chat_workflow.invalid_call_abort import abort_invalid_tools, should_abort
 from chat_workflow.manual_lookup import with_command_manuals
+from chat_workflow.models import filter_internal_prompts
 from chat_workflow.reflection_gate import (
     evaluate_with_one_retry,
     reflection_update,
@@ -980,7 +981,7 @@ async def persist_conversation(state: ChatState, config: RunnableConfig) -> dict
 
     manager = config["configurable"]["manager"]
     session_id = state.get("session_id", "")
-    all_llm_responses = state.get("all_llm_responses", [])
+    all_llm_responses = [filter_internal_prompts(r) for r in state.get("all_llm_responses", [])]  # #23893
     # Review B3: ``all_llm_responses`` carries "" for an iteration with no prose; drop the blanks here or a stray
     # "\n\n" reaches conversation_history (the NEXT turn's LLM context), the transcript and the response hooks.
     combined_response = "\n\n".join(r for r in all_llm_responses if r)
