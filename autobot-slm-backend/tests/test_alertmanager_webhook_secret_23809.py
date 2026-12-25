@@ -119,50 +119,73 @@ def test_the_address_follows_the_scrape_topology(loopback: bool, variables: dict
     assert address == f"{expected}/api/webhook/alertmanager"
 
 
-def _is_ours(unit: bool, config: bool, marker: int, checksum: str) -> bool:
-    """The updater's decision, evaluated from the role's own expression."""
-    (task,) = [t for t in _tasks("alertmanager_update.yml") if "ansible.builtin.set_fact" in t]
-    expression = task["ansible.builtin.set_fact"]["_alertmanager_config_is_ours"]
+def _is_ours(checksum: str, recorded: str = "", missing: int | None = None) -> bool:
+    """The updater's decision, evaluated from the role's own expression.
+
+    ``missing`` is the position in the stat loop of a file the host does not have.
+    """
+    tasks = _tasks("alertmanager_update.yml")
+    (task,) = [t for t in tasks if "ansible.builtin.set_fact" in t]
+    (stat,) = [t for t in tasks if "ansible.builtin.stat" in t]
+    results = [{"stat": {"exists": i != missing, "checksum": checksum}} for i in range(len(stat["loop"]))]
     rendered = (
         _environment()
-        .from_string(expression)
+        .from_string(task["ansible.builtin.set_fact"]["_alertmanager_config_is_ours"])
         .render(
-            _alertmanager_unit={"stat": {"exists": unit}},
-            _alertmanager_installed_config={"stat": {"exists": config, "checksum": checksum}},
-            _alertmanager_marker={"rc": marker},
-            alertmanager_shipped_config_checksums=_yaml(_MON / "defaults" / "main.yml")[
-                "alertmanager_shipped_config_checksums"
-            ],
+            _alertmanager_installed={"results": results},
+            _alertmanager_recorded={"stdout": recorded},
+            alertmanager_shipped_config_checksums=_shipped_checksums(),
         )
     )
     return {"True": True, "False": False}[rendered.strip()]
 
 
-def test_an_update_replaces_only_a_config_we_wrote() -> None:
-    shipped = _yaml(_MON / "defaults" / "main.yml")["alertmanager_shipped_config_checksums"][0]
-    assert _is_ours(True, True, 1, shipped)
-    assert _is_ours(True, True, 0, "rendered-earlier")
-    assert _is_ours(True, False, 1, "")
-    assert not _is_ours(True, True, 1, "edited-by-hand")
-    assert not _is_ours(False, True, 1, shipped)
-    marker = next(
-        t["ansible.builtin.command"]["argv"][2]
-        for t in _tasks("alertmanager_update.yml")
-        if "ansible.builtin.command" in t
-    )
-    assert marker in (_MON / "templates" / "alertmanager.yml.j2").read_text(encoding="utf-8")
+def _shipped_checksums() -> list[str]:
+    return _yaml(_MON / "defaults" / "main.yml")["alertmanager_shipped_config_checksums"]
 
 
-def test_a_kept_config_still_gets_the_secret_file() -> None:
+def test_an_update_replaces_only_a_config_the_role_wrote() -> None:
+    shipped = _shipped_checksums()[0]
+    assert _is_ours(shipped)
+    assert _is_ours("rendered", recorded="rendered\n")
+    assert not _is_ours("edited", recorded="rendered"), "a rendered config that was edited since is kept"
+    assert not _is_ours("edited")
+    for position in range(3):  # the unit, amtool (an install from elsewhere has none there) and the config
+        assert not _is_ours(shipped, missing=position)
+
+
+def test_the_update_reads_the_files_its_decision_names() -> None:
+    (stat,) = [t for t in _tasks("alertmanager_update.yml") if "ansible.builtin.stat" in t]
+    assert stat["loop"] == [
+        "/etc/systemd/system/alertmanager.service",
+        "{{ alertmanager_install_dir }}/amtool",
+        "{{ alertmanager_config_dir }}/alertmanager.yml",
+    ]
     (include,) = [t for t in _tasks("alertmanager_update.yml") if "ansible.builtin.include_tasks" in t]
-    assert include["vars"] == {"alertmanager_render_config": "{{ _alertmanager_config_is_ours }}"}
-    (template,) = [t for t in _tasks("alertmanager_config.yml") if "ansible.builtin.template" in t]
-    assert template["when"] == "alertmanager_render_config | bool"
-    assert template["ansible.builtin.template"]["backup"] is True
+    assert include["when"] == "_alertmanager_config_is_ours | bool"
+
+
+def test_the_role_records_what_it_wrote() -> None:
+    tasks = _tasks("alertmanager_config.yml")
+    (template,) = [i for i, t in enumerate(tasks) if "ansible.builtin.template" in t]
+    assert tasks[template]["ansible.builtin.template"]["backup"] is True
+    (record,) = [
+        i
+        for i, t in enumerate(tasks)
+        if t.get("ansible.builtin.copy", {}).get("dest") == "{{ alertmanager_config_record }}"
+    ]
+    assert template < record
+    assert "_alertmanager_written_config.stat.checksum" in tasks[record]["ansible.builtin.copy"]["content"]
+    (read,) = [t for t in _tasks("alertmanager_update.yml") if "ansible.builtin.command" in t]
+    assert read["ansible.builtin.command"]["argv"] == ["cat", "{{ alertmanager_config_record }}"]
 
 
 def test_the_secret_file_is_private_and_kept_when_a_run_carries_none() -> None:
-    (task,) = [t for t in _tasks("alertmanager_config.yml") if "ansible.builtin.copy" in t]
+    (task,) = [
+        t
+        for t in _tasks("alertmanager_config.yml")
+        if "alertmanager_webhook_secret " in t.get("ansible.builtin.copy", {}).get("content", "")
+    ]
     copy = task["ansible.builtin.copy"]
     assert copy["dest"] == "{{ alertmanager_webhook_secret_file }}"
     assert (copy["mode"], copy["owner"], copy["group"]) == ("0640", "root", "{{ alertmanager_group }}")
@@ -267,13 +290,13 @@ def test_an_install_fails_without_a_secret() -> None:
     defaults = _yaml(_MON / "defaults" / "main.yml")
     assert defaults["alertmanager_webhook_verify"] is True
     assert defaults["alertmanager_webhook_allow_undelivered"] is False
-    assert defaults["alertmanager_render_config"] is True
     first = _check_block()["block"][0]
     assert first["ansible.builtin.assert"]["that"] == "_alertmanager_secret_file.stat.exists"
 
 
 def test_the_install_ends_with_the_check() -> None:
-    last = _tasks("main.yml")[-1]
+    flush, last = _tasks("main.yml")[-2:]
+    assert flush["ansible.builtin.meta"] == "flush_handlers", "a refusal would drop a pending restart"
     assert last["ansible.builtin.include_tasks"] == "alertmanager_webhook_check.yml"
     assert last["when"] == "monitoring_install_alertmanager | bool"
     assert "alertmanager_config.yml" in [t.get("ansible.builtin.include_tasks") for t in _tasks("alertmanager.yml")]
@@ -289,19 +312,26 @@ def _steps(play: dict) -> list[str]:
 
 def test_the_updater_delivers_then_restarts_then_checks() -> None:
     plays = _yaml(_ANSIBLE / "playbooks" / "update-all-nodes.yml")
-    (deliver,) = [i for i, p in enumerate(plays) if "alertmanager_update" in _steps({"tasks": p.get("tasks") or []})]
-    (check,) = [
-        i for i, p in enumerate(plays) if "alertmanager_webhook_check" in _steps({"tasks": p.get("tasks") or []})
-    ]
-    steps = _steps(plays[deliver])
-    assert (
-        steps.index("prometheus_config") < steps.index("alertmanager_update") < steps.index("flush_handlers")
-    ), "the check would ask an Alertmanager that has not read its new config"
-    assert deliver < check
-    assert plays[deliver]["hosts"] == plays[check]["hosts"] == "monitoring_vm"
-    (task,) = plays[check]["tasks"]
+    (deliver,) = [p for p in plays if "alertmanager_update" in _steps({"tasks": p.get("tasks") or []})]
+    assert _steps(deliver)[-4:] == ["prometheus_config", "flush_handlers", "alertmanager_update", "flush_handlers"]
+    # A play whose every host fails ends the run, so the check comes after all the others.
+    check = plays[-1]
+    assert _steps(check) == ["alertmanager_webhook_check"]
+    assert deliver["hosts"] == check["hosts"] == "monitoring_vm"
+    (task,) = check["tasks"]
     assert task["vars"] == {"alertmanager_webhook_allow_undelivered": True}
     assert task["when"] == "_alertmanager_config_is_ours | default(false) | bool"
+
+
+def test_the_slm_deploy_checks_once_the_fleet_roles_exist() -> None:
+    play = _yaml(_ANSIBLE / "playbooks" / "deploy-slm-manager.yml")[-1]
+    assert _steps(play) == [
+        "prometheus_config.yml",
+        "alertmanager_config.yml",
+        "flush_handlers",
+        "alertmanager_webhook_check.yml",
+    ]
+    assert play["tasks"][-1]["vars"] == {"alertmanager_webhook_allow_undelivered": True}
 
 
 def test_the_slm_generates_and_delivers_the_secret() -> None:

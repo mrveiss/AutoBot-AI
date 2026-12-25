@@ -2588,7 +2588,11 @@
           become: true
           tags: [monitoring, prometheus]
 
-    # #23809: only on a host that already runs Alertmanager, and never over a config edited by hand.
+    # Same reasoning as Play 2b: a queued handler is discarded if a later play aborts.
+    - name: "[PLAY 2c] Monitoring | Apply a pending Prometheus restart (#18994)"
+      ansible.builtin.meta: flush_handlers
+
+    # #23809: only an Alertmanager this role installed, and never over a config edited on the host.
     - name: "[PLAY 2c] Monitoring | Update an installed Alertmanager's config and webhook secret (#23809)"
       ansible.builtin.include_role:
         name: monitoring
@@ -2597,14 +2601,13 @@
           become: true
           tags: [monitoring, prometheus]
 
-    # Same reasoning as Play 2b: a queued handler is discarded if a later play aborts.
-    - name: "[PLAY 2c] Monitoring | Apply a pending Prometheus or Alertmanager restart (#18994)"
+    - name: "[PLAY 2c] Monitoring | Apply a pending Alertmanager restart (#23809)"
       ansible.builtin.meta: flush_handlers
 
 # =============================================================================
 # PLAY 2d: Grafana (#19661)
 # =============================================================================
-# Late in the run: a package outage here fails this host's Grafana step visibly, after its
+# Last before Play 3: a package outage here fails this host's Grafana step visibly, after its
 # code and services are already updated. Hosts without Grafana are left without it.
 - name: "Play 2d - Move Grafana to its pinned version"
   hosts: slm_server:monitoring_vm
@@ -2622,27 +2625,6 @@
           tags: [monitoring, grafana]
       vars:
         grafana_fresh_install: false
-
-# =============================================================================
-# PLAY 2e: Alertmanager webhook (#23809)
-# =============================================================================
-# After every other change to this host, so a refusal fails visibly without cutting any of them off.
-- name: "Play 2e - Check the Alertmanager webhook"
-  hosts: monitoring_vm
-  gather_facts: false
-  tags: [monitoring, prometheus]
-
-  tasks:
-    - name: "[PLAY 2e] Monitoring | Check that the backend accepts the Alertmanager webhook (#23809)"
-      ansible.builtin.include_role:
-        name: monitoring
-        tasks_from: alertmanager_webhook_check
-        apply:
-          become: true
-          tags: [monitoring, prometheus]
-      vars:
-        alertmanager_webhook_allow_undelivered: true
-      when: _alertmanager_config_is_ours | default(false) | bool
 
 # =============================================================================
 # PLAY 3: Verify + Cleanup
@@ -2742,3 +2724,24 @@
           - "  Media libraries: {{ groups['backend'] | default([]) | map('extract', hostvars, 'media_install_warning') | select('defined') | join(' | ') or 'no failure recorded' }}"
           - "  Credential re-alignment: {{ internal_key_realign_lines | default([]) | join(' | ') or 'nothing pending' }}"
           - ""
+
+# =============================================================================
+# PLAY 4: Alertmanager webhook (#23809)
+# =============================================================================
+# The last play: a failure on the only monitoring host ends the run, and must not skip Play 3's cleanup and reports.
+- name: "Play 4 - Check the Alertmanager webhook"
+  hosts: monitoring_vm
+  gather_facts: false
+  tags: [monitoring, prometheus]
+
+  tasks:
+    - name: "[PLAY 4] Monitoring | Check that the backend accepts the Alertmanager webhook (#23809)"
+      ansible.builtin.include_role:
+        name: monitoring
+        tasks_from: alertmanager_webhook_check
+        apply:
+          become: true
+          tags: [monitoring, prometheus]
+      vars:
+        alertmanager_webhook_allow_undelivered: true
+      when: _alertmanager_config_is_ours | default(false) | bool

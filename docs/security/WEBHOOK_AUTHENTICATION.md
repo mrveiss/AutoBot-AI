@@ -120,21 +120,23 @@ On hosts the SLM deploys, the SLM generates and delivers the secret (#23809):
 1. The SLM generates `alertmanager_webhook_secret` once at startup and keeps it in its secret store.
 2. A deploy or update started from the SLM writes it to the backend's environment, and on a host that runs Alertmanager to a
    file only root and the `alertmanager` group can read.
-3. The monitoring role then posts an empty alert group to the webhook, and the play fails when the backend refuses it.
-   The check is skipped when `autobot_restart_services` is false.
+3. The run then posts an empty alert group to the webhook and fails when the backend refuses it. The check is skipped when
+   `autobot_restart_services` is false.
 
 After a first install, or the first update to a release with this feature, run one more update from the SLM: the secret is
-generated when the new SLM starts, after that run began. Until both sides have it, updates report the missing secret
-instead of failing.
+generated when the new SLM starts, after that run began. For that reason an update, and `deploy-slm-manager.yml`, never fail
+on a missing secret. They print a message saying which side lacks it; a wrong secret still fails them. `deploy-monitoring.yml`
+fails on both.
 
 A deploy replaces an `ALERTMANAGER_WEBHOOK_SECRET` set by hand in the backend's environment. To choose the value, set
 `alertmanager_webhook_secret` in the SLM Secrets UI.
 
-An update keeps an `alertmanager.yml` that was edited on the host. It writes the secret file, and you add the `http_config`
-below to each webhook yourself.
+An update changes nothing when `alertmanager.yml` was edited on the host, or when the monitoring role did not install the
+Alertmanager, and does not check the webhook there. Running the role again (`deploy-monitoring.yml`, `deploy-slm-manager.yml`)
+does replace an edited file and leaves a backup next to it.
 
-For an Alertmanager you run yourself, put the backend's `ALERTMANAGER_WEBHOOK_SECRET` in a file Alertmanager can read and name
-that file:
+For an Alertmanager you maintain yourself, put the backend's `ALERTMANAGER_WEBHOOK_SECRET` in a file Alertmanager can read and
+name that file:
 
 ```yaml
 # alertmanager.yml

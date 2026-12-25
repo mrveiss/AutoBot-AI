@@ -61,8 +61,11 @@
   ansible.builtin.include_tasks: health_check_cron.yml
   when: monitoring_install_health_check_cron | bool
 
-# #23809: a healthy Alertmanager whose alerts the backend refuses delivers nothing. Last, so that a refusal does not
-# cut off the rest of the install.
+# #23809: a healthy Alertmanager whose alerts the backend refuses delivers nothing. Last, and after the pending
+# restarts, so that a refusal does not cut off the rest of the install.
+- name: "Alertmanager | Apply pending restarts before the webhook check (#23809)"
+  ansible.builtin.meta: flush_handlers
+
 - name: "Alertmanager | Check that the backend accepts its webhook (#23809)"
   ansible.builtin.include_tasks: alertmanager_webhook_check.yml
   when: monitoring_install_alertmanager | bool

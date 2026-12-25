@@ -31,5 +31,20 @@
     mode: "0644"
     validate: "{{ alertmanager_install_dir }}/amtool check-config %s"
     backup: true
-  when: alertmanager_render_config | bool
   notify: Restart alertmanager
+
+# alertmanager_update.yml compares the installed file with this record, so that an update keeps later edits.
+- name: "Alertmanager | Read the checksum of the config just written (#23809)"
+  ansible.builtin.stat:
+    path: "{{ alertmanager_config_dir }}/alertmanager.yml"
+    checksum_algorithm: sha1
+  register: _alertmanager_written_config
+
+- name: "Alertmanager | Record the checksum of the config just written (#23809)"
+  ansible.builtin.copy:
+    content: "{{ _alertmanager_written_config.stat.checksum }}\n"
+    dest: "{{ alertmanager_config_record }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: _alertmanager_written_config.stat.exists
