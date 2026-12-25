@@ -26,7 +26,7 @@ from api.schemas_knowledge_graph import GraphRequest
 from knowledge import chroma_settings, own_store
 from knowledge.backends.async_chromadb_adapter import AsyncChromaDBClient
 from services import chroma_empty_collections as cleanup
-from tests.fixtures.graph_buckets_fakes_20945 import ALICE, TENANT_A, viewer
+from tests.fixtures.graph_buckets_fakes_20945 import ALICE, TENANT_A, manager, viewer
 
 _MINE = {"user_id": ALICE, "tenant_id": TENANT_A}
 _COMPANY = "company_tenant-a"
@@ -183,7 +183,7 @@ async def test_the_graph_memory_section_reads_the_main_collection(stores):
 async def _graph(stores, bound):
     default = AsyncChromaDBClient(await async_mod.get_async_chromadb_client())
     kb = SimpleNamespace(
-        _async_chroma_client=default, chromadb_path=stores.own, chromadb_collection=bound, ownership_manager=None
+        _async_chroma_client=default, chromadb_path=stores.own, chromadb_collection=bound, ownership_manager=manager()
     )
     return await _built_buckets(kb, GraphRequest(), viewer(admin=True))
 
