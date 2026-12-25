@@ -191,12 +191,18 @@ def test_the_environment_wins_over_the_config_files(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_refused_wipe_answers_409_with_the_reason(default_store, wipe):
+async def test_a_refused_wipe_answers_409_and_logs_the_details(default_store, wipe, monkeypatch):
+    """The client learns which settings to check; the exception's own text goes only to the log (#17601)."""
     wipe.update(collection_name="typo")
     default_store.vectors["autobot_memory"] = 7
-    with pytest.raises(HTTPException, match="'typo', which does not exist") as refused:
+    log = Mock()
+    monkeypatch.setattr(kb_wipe_request, "logger", log)
+    with pytest.raises(HTTPException) as refused:
         await kb_wipe_request.planned_kb_wipe()
     assert refused.value.status_code == 409
+    assert "memory.chromadb.collection_name" in refused.value.detail
+    assert "typo" not in refused.value.detail
+    assert "'typo', which does not exist" in str(log.warning.call_args.args[1])
 
 
 @pytest.mark.asyncio
