@@ -67,14 +67,19 @@ monitoring_backend_host: >-
   if (groups['backend'] | default([]))
   else monitoring_local_host) }}
 # #23809: where Alertmanager posts its alerts. The host that runs both reaches uvicorn on loopback, any other
-# host only the backend's TLS front: the decision prometheus_config.yml makes for the scrape target.
+# host only the backend's TLS front: the decision prometheus_config.yml makes for the scrape target. Not
+# monitoring_local_host, which may be routable while uvicorn listens on loopback only.
 alertmanager_webhook_url: >-
-  {{ ('http://' ~ monitoring_local_host ~ ':' ~ backend_port)
+  {{ ('http://' ~ slm_loopback_ipv4 ~ ':' ~ backend_port)
   if (_backend_metrics_on_loopback | bool)
   else ('https://' ~ monitoring_backend_host ~ ':' ~ backend_nginx_port) }}/api/webhook/alertmanager
 # The file Alertmanager reads the webhook secret from. Written from `alertmanager_webhook_secret`, which the SLM
 # delivers from its secret store; never set a literal here.
 alertmanager_webhook_secret_file: "{{ alertmanager_config_dir }}/autobot-webhook-secret"
+# The fleet CA, copied from the node's certificate directory where it is installed. On another host than the backend,
+# the secret is sent only over a connection whose certificate verifies: against this file, or without it against the
+# system's CAs. Verification is never switched off.
+alertmanager_backend_ca_file: "{{ alertmanager_config_dir }}/autobot-ca.pem"
 # Fail the play when the backend refuses the webhook. False only in the first play of deploy-slm-manager.yml: no
 # backend is installed yet.
 alertmanager_webhook_verify: true

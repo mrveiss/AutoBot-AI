@@ -123,8 +123,12 @@ receivers:
             credentials_file: '{{ alertmanager_webhook_secret_file }}'
           # The credential is added to every request, a redirected one included.
           follow_redirects: false
+{% if _alertmanager_backend_ca.stat.exists %}
+          # The secret is sent only after the backend's certificate verifies. Named only where the file exists:
+          # Alertmanager does not start with a CA file it cannot read. Without it the system's CAs decide.
           tls_config:
-            insecure_skip_verify: true  # nginx's node certificate is self-signed, as for Prometheus (#944)
+            ca_file: '{{ alertmanager_backend_ca_file }}'
+{% endif %}
 # The rest is Alertmanager's own template syntax, not Ansible's. {% raw %}
 
   # Critical alerts - WebSocket + optional email/Slack

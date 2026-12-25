@@ -28,9 +28,23 @@
   failed_when: false  # absent until the role has written the config from its template
   check_mode: false
 
+# A hand-installed Alertmanager can have the same three files, so their presence is no proof of who made them.
+- name: "Alertmanager | Look for its unit among the paths the role recorded as its own (#18556, #23809)"
+  ansible.builtin.command:
+    argv: [grep, -qxF, created_path=/etc/systemd/system/alertmanager.service, "{{ autobot_install_record }}"]
+  register: _alertmanager_unit_recorded
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
 - name: "Alertmanager | Decide whether the install, and the config, are the role's (#23809)"
   ansible.builtin.set_fact:
-    _alertmanager_is_ours: "{{ _alertmanager_installed.results | rejectattr('stat.exists') | list | length == 0 }}"
+    # Ours by the install record, by the record of a config the role wrote, or by a config only AutoBot shipped.
+    _alertmanager_is_ours: >-
+      {{ _alertmanager_installed.results | rejectattr('stat.exists') | list | length == 0
+      and (_alertmanager_unit_recorded.rc | default(1) == 0
+      or _alertmanager_recorded.stdout | default('') | trim | length > 0
+      or _alertmanager_installed.results[2].stat.checksum in alertmanager_shipped_config_checksums) }}
     _alertmanager_config_is_ours: >-
       {{ _alertmanager_installed.results | rejectattr('stat.exists') | list | length == 0
       and _alertmanager_installed.results[2].stat.checksum

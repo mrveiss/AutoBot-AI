@@ -30,7 +30,7 @@ def main() -> int:
 
     print("\n✓ AlertManager Configuration Files Created:")
     print("  - config/prometheus/alertmanager_rules.yml (23 alert rules)")
-    print("  - ansible/roles/monitoring/templates/alertmanager.yml.j2 (notification config)")
+    print("  - autobot-slm-backend/ansible/roles/monitoring/templates/alertmanager.yml.j2 (notification config)")
     print("  - Prometheus config updated with AlertManager integration")
 
     print("\n✓ WebSocket Webhook Endpoint Created:")

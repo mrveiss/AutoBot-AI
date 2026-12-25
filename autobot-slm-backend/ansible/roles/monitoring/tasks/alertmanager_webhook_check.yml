@@ -5,7 +5,8 @@
 #
 # Post to the backend's webhook what Alertmanager posts, with the installed secret, and fail when the backend refuses
 # it (#23809). The payload carries no alerts, so nothing is shown to users.
-# With alertmanager_webhook_allow_undelivered, a secret missing on either side is reported instead.
+# With alertmanager_webhook_allow_undelivered, a secret missing on either side is reported instead, and so is a backend
+# whose certificate does not verify: the secret is not sent to it.
 ---
 
 - name: "Alertmanager | Stat the webhook secret file (#23809)"
@@ -38,6 +39,11 @@
       register: _alertmanager_installed_secret
       no_log: true
 
+    - name: "Alertmanager | Stat the CA it verifies the backend against (#23809)"
+      ansible.builtin.stat:
+        path: "{{ alertmanager_backend_ca_file }}"
+      register: _alertmanager_backend_ca
+
     - name: "Alertmanager | Post an empty alert group to the backend (#23809)"
       ansible.builtin.uri:
         url: "{{ alertmanager_webhook_url }}"
@@ -56,14 +62,32 @@
           externalURL: "http://{{ alertmanager_listen_address }}:{{ alertmanager_port }}"
           alerts: []
         follow_redirects: none
-        validate_certs: false
+        validate_certs: true
+        ca_path: "{{ alertmanager_backend_ca_file if _alertmanager_backend_ca.stat.exists else omit }}"
       register: _alertmanager_webhook_check
       retries: "{{ alertmanager_health_check_retries }}"
       delay: "{{ alertmanager_health_check_delay }}"
-      until: _alertmanager_webhook_check.status | default(0) in [200, 401, 403, 503]
+      until: >-
+        _alertmanager_webhook_check.status | default(0) in [200, 401, 403, 503]
+        or 'certificate' in _alertmanager_webhook_check.msg | default('') | lower
       failed_when: false
       changed_when: false
       no_log: true  # the request carries the secret; the next task reports the outcome
+
+    - name: "Alertmanager | Decide whether the backend's certificate was refused (#23809)"
+      ansible.builtin.set_fact:
+        _alertmanager_backend_unverified: >-
+          {{ _alertmanager_webhook_check.status | default(0) not in [200, 401, 403, 503]
+          and 'certificate' in _alertmanager_webhook_check.msg | default('') | lower }}
+
+    - name: "Alertmanager | Report a backend whose certificate does not verify (#23809)"
+      ansible.builtin.debug:
+        msg: >-
+          The certificate of {{ alertmanager_webhook_url }} does not verify, so the webhook secret was not sent and
+          Alertmanager delivers no alerts. Install the CA that signed it as
+          {{ autobot_tls_remote_cert_dir }}/ca-cert.pem on this host, with a certificate on the backend that names the
+          address above, then update again (docs/security/WEBHOOK_AUTHENTICATION.md).
+      when: _alertmanager_backend_unverified | bool
 
     - name: "Alertmanager | Report a backend that has no webhook secret yet (#23809)"
       ansible.builtin.debug:
@@ -78,8 +102,10 @@
       ansible.builtin.assert:
         that: >-
           _alertmanager_webhook_check.status | default(0) == 200
-          or (alertmanager_webhook_allow_undelivered | bool and _alertmanager_webhook_check.status | default(0) == 503)
+          or (alertmanager_webhook_allow_undelivered | bool
+          and (_alertmanager_webhook_check.status | default(0) == 503 or _alertmanager_backend_unverified | bool))
         fail_msg: >-
           {{ alertmanager_webhook_url }} answered {{ _alertmanager_webhook_check.status | default('nothing') }}, so
           alerts are not delivered. 503: the backend has no ALERTMANAGER_WEBHOOK_SECRET. 403: it has a different one.
-          Update the backend's node from the SLM, then run this again. -1: the backend did not answer.
+          Update the backend's node from the SLM, then run this again. -1: the backend did not
+          answer, or its certificate did not verify.

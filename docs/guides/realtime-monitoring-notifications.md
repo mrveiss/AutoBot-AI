@@ -1976,7 +1976,7 @@ receivers:
             credentials_file: '/etc/alertmanager/autobot-webhook-secret'  # docs/security/WEBHOOK_AUTHENTICATION.md
           follow_redirects: false
           tls_config:
-            insecure_skip_verify: true
+            ca_file: '/etc/alertmanager/autobot-ca.pem'  # the CA that signed the backend's certificate
         send_resolved: true
 ```
 

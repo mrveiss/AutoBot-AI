@@ -9,6 +9,7 @@ install reported success. One secret now reaches both sides, as the Prometheus s
 """
 
 import ast
+import re
 from pathlib import Path
 
 import jinja2
@@ -20,7 +21,9 @@ _ANSIBLE = _SLM / "ansible"
 _MON = _ANSIBLE / "roles" / "monitoring"
 _BACKEND = _ANSIBLE / "roles" / "backend"
 _DELIVERED = "value-under-test"
+_CHECK = "check_alertmanager_webhook_credential.yml"
 _FILE = "/etc/alertmanager/autobot-webhook-secret"
+_CA = "/etc/alertmanager/autobot-ca.pem"
 _URL = "https://backend/api/webhook/alertmanager"
 
 
@@ -46,9 +49,15 @@ def _render(text: str, **variables) -> str:
     return jinja2.Environment(undefined=jinja2.StrictUndefined, trim_blocks=True).from_string(text).render(**variables)
 
 
-def _config() -> dict:
+def _config(ca_installed: bool = True) -> dict:
     text = (_MON / "templates" / "alertmanager.yml.j2").read_text(encoding="utf-8")
-    return yaml.safe_load(_render(text, alertmanager_webhook_url=_URL, alertmanager_webhook_secret_file=_FILE))
+    known = {
+        "alertmanager_webhook_url": _URL,
+        "alertmanager_webhook_secret_file": _FILE,
+        "alertmanager_backend_ca_file": _CA,
+        "_alertmanager_backend_ca": {"stat": {"exists": ca_installed}},
+    }
+    return yaml.safe_load(_render(text, **known))
 
 
 def _webhooks_without_credentials(config: dict) -> list[str]:
@@ -71,6 +80,28 @@ def test_every_webhook_presents_the_secret_file() -> None:
     assert all(hook["http_config"]["follow_redirects"] is False for hook in webhooks)
 
 
+@pytest.mark.parametrize(("ca_installed", "tls"), [(True, {"ca_file": _CA}), (False, None)])
+def test_no_webhook_turns_certificate_verification_off(ca_installed: bool, tls: dict | None) -> None:
+    """A missing CA file stops Alertmanager from starting, so it is named only where it exists."""
+    config = _config(ca_installed)
+    settings = [hook["http_config"].get("tls_config") for r in config["receivers"] for hook in r["webhook_configs"]]
+    assert len(settings) == 10 and all(setting == tls for setting in settings)
+    assert "insecure_skip_verify" not in str(config)
+
+
+def test_the_ca_file_is_in_place_before_the_config_names_it() -> None:
+    tasks = _tasks("alertmanager_credential.yml")
+    (copy,) = [i for i, t in enumerate(tasks) if t.get("ansible.builtin.copy", {}).get("remote_src")]
+    assert tasks[copy]["ansible.builtin.copy"]["dest"] == "{{ alertmanager_backend_ca_file }}"
+    assert tasks[-1]["register"] == "_alertmanager_backend_ca" and copy < len(tasks) - 1
+    steps = _tasks("alertmanager_config.yml")
+    (render,) = [i for i, t in enumerate(steps) if "ansible.builtin.template" in t]
+    (credential,) = [
+        i for i, t in enumerate(steps) if t.get("ansible.builtin.include_tasks") == "alertmanager_credential.yml"
+    ]
+    assert credential < render
+
+
 def test_a_webhook_without_credentials_is_reported() -> None:
     """Control: the receiver shape the config had before."""
     bare = {"receivers": [{"name": "default", "webhook_configs": [{"url": _URL, "send_resolved": True}]}]}
@@ -91,7 +122,8 @@ def _environment() -> jinja2.Environment:
 @pytest.mark.parametrize(
     ("loopback", "variables", "expected"),
     [
-        (True, {}, "http://localhost:8001"),
+        (True, {}, "http://loopback-address:8001"),
+        (True, {"monitoring_local_host": "routable-name"}, "http://loopback-address:8001"),
         (False, {"backend_host": "backend-node"}, "https://backend-node:8443"),
         (False, {"infrastructure": {"hosts": {"backend": "backend-node"}}}, "https://backend-node:8443"),
         (
@@ -105,6 +137,7 @@ def _environment() -> jinja2.Environment:
 def test_the_address_follows_the_scrape_topology(loopback: bool, variables: dict, expected: str) -> None:
     defaults = _yaml(_MON / "defaults" / "main.yml")
     variables = {"groups": {}, "hostvars": {}, "monitoring_local_host": "localhost", **variables}
+    variables["slm_loopback_ipv4"] = "loopback-address"
     address = (
         _environment()
         .from_string(defaults["alertmanager_webhook_url"])
@@ -119,7 +152,9 @@ def test_the_address_follows_the_scrape_topology(loopback: bool, variables: dict
     assert address == f"{expected}/api/webhook/alertmanager"
 
 
-def _decide(checksum: str, recorded: str = "", missing: int | None = None, names_file: bool = True) -> dict[str, bool]:
+def _decide(
+    checksum: str, recorded: str = "", missing: int | None = None, names_file: bool = True, unit_recorded: bool = False
+) -> dict[str, bool]:
     """The updater's facts, evaluated from the role's own expressions.
 
     ``missing`` is the position in the stat loop of a file the host does not have.
@@ -130,6 +165,7 @@ def _decide(checksum: str, recorded: str = "", missing: int | None = None, names
     known = {
         "_alertmanager_installed": {"results": results},
         "_alertmanager_recorded": {"stdout": recorded},
+        "_alertmanager_unit_recorded": {"rc": 0 if unit_recorded else 1},
         "_alertmanager_names_credential": {"rc": 0 if names_file else 1},
         "alertmanager_shipped_config_checksums": _shipped_checksums(),
     }
@@ -202,6 +238,19 @@ def test_only_a_webhook_that_sends_the_secret_is_checked() -> None:
     assert not foreign["_alertmanager_is_ours"] and not foreign["_alertmanager_webhook_expected"]
 
 
+def test_an_install_with_the_same_files_is_ours_only_with_evidence() -> None:
+    assert not any(_decide("edited").values()), "the three files alone do not show who installed them"
+    assert _decide("edited", unit_recorded=True)["_alertmanager_is_ours"]
+    assert not _decide("edited", unit_recorded=True)["_alertmanager_config_is_ours"]
+    assert _decide(_shipped_checksums()[0])["_alertmanager_is_ours"]
+    recorded = "created_path=/etc/systemd/system/alertmanager.service"
+    (look,) = [t for t in _tasks("alertmanager_update.yml") if t.get("register") == "_alertmanager_unit_recorded"]
+    assert look["ansible.builtin.command"]["argv"] == ["grep", "-qxF", recorded, "{{ autobot_install_record }}"]
+    install = (_MON / "tasks" / "alertmanager.yml").read_text(encoding="utf-8")
+    assert 'line: "created_path={{ item.item }}"' in install
+    assert recorded.split("=")[1] in _yaml(_MON / "defaults" / "main.yml")["alertmanager_owned_paths"]
+
+
 def test_the_role_records_what_it_wrote() -> None:
     tasks = _tasks("alertmanager_config.yml")
     (template,) = [i for i, t in enumerate(tasks) if "ansible.builtin.template" in t]
@@ -231,7 +280,63 @@ def test_the_secret_file_is_private_and_kept_when_a_run_carries_none() -> None:
     assert copy["dest"] == "{{ alertmanager_webhook_secret_file }}"
     assert (copy["mode"], copy["owner"], copy["group"]) == ("0640", "root", "{{ alertmanager_group }}")
     assert task["no_log"] is True
-    assert "length > 0" in task["when"]
+    assert "length > 0" in task["when"][0]
+
+
+@pytest.mark.parametrize(
+    ("restarts", "exists", "written"),
+    [(True, True, True), (True, False, True), (False, False, True), (False, True, False)],
+)
+def test_a_run_without_restarts_keeps_the_secret_the_backend_still_has(
+    restarts: bool, exists: bool, written: bool
+) -> None:
+    (task,) = [t for t in _tasks("alertmanager_credential.yml") if "ansible.builtin.copy" in t]
+    decide = _environment().compile_expression(task["when"][1])
+    before = {"stat": {"exists": exists}}
+    assert bool(decide(autobot_restart_services=restarts, _alertmanager_secret_before_write=before)) is written
+
+
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    [
+        ("plain-token_1.2~3+4/5==", True),
+        ('"quoted"', False),
+        ("a b", False),
+        ("a#b", False),
+        ("a$b", False),
+        ("a=b", False),
+    ],
+)
+def test_a_secret_the_two_sides_would_read_differently_is_refused(value: str, accepted: bool) -> None:
+    (task,) = _yaml(_ANSIBLE / "_shared" / "tasks" / _CHECK)
+    environment = _environment()
+    environment.tests["match"] = lambda text, pattern: re.match(pattern, text) is not None  # Ansible's test
+    allowed = environment.compile_expression(task["ansible.builtin.assert"]["that"])
+    assert bool(allowed(alertmanager_webhook_secret=value)) is accepted
+    assert "alertmanager_webhook_secret" in task["when"] and "{{" not in task["ansible.builtin.assert"]["fail_msg"]
+
+
+def test_both_sides_check_the_supplied_secret_first() -> None:
+    keep = _yaml(_ANSIBLE / "_shared" / "tasks" / "keep_alertmanager_webhook_credential.yml")
+    for tasks in (keep, _tasks("alertmanager_credential.yml")):
+        assert Path(tasks[0]["ansible.builtin.import_tasks"]).name == _CHECK
+
+
+def test_a_full_deploy_reads_the_env_file_the_backend_loads_first() -> None:
+    """An env-only update renders only that file, so the other one can hold an older secret."""
+    loaded = "{{ backend_code_dir | default(backend_install_dir) }}/.env"
+    unit = (_BACKEND / "templates" / "autobot-backend.service.j2").read_text(encoding="utf-8")
+    assert f"EnvironmentFile={loaded}\n" in unit
+    keeps = [t["vars"] for t in _walk(_yaml(_BACKEND / "tasks" / "main.yml")) if "vars" in t]
+    for name in ("webhook_secret_env_files", "scrape_token_env_files"):
+        (files,) = [v[name] for v in keeps if name in v]
+        assert files == [loaded, "{{ autobot_backend_env_file }}"]
+
+
+def test_the_cron_only_playbook_installs_no_alertmanager() -> None:
+    (play,) = _yaml(_ANSIBLE / "setup-health-check-cron.yml")
+    variables = play["roles"][0]["vars"]
+    assert variables["monitoring_install_prometheus"] is variables["monitoring_install_alertmanager"] is False
 
 
 @pytest.mark.parametrize("supplied", ["", _DELIVERED])
@@ -264,8 +369,8 @@ def test_every_backend_env_render_keeps_a_deployed_secret(path: str) -> None:
 
 def test_the_keep_task_is_silent_and_never_replaces_a_supplied_secret() -> None:
     tasks = _yaml(_ANSIBLE / "_shared" / "tasks" / "keep_alertmanager_webhook_credential.yml")
-    assert len(tasks) == 2
-    for task in tasks:
+    assert len(tasks) == 3
+    for task in tasks[1:]:
         assert task["no_log"] is True
         assert "alertmanager_webhook_secret | default('') | trim) | length == 0" in str(task["when"])
 
@@ -282,31 +387,43 @@ def test_the_check_posts_the_secret_and_prints_none() -> None:
     assert request["url"] == "{{ alertmanager_webhook_url }}"
     assert request["headers"]["Authorization"].startswith("Bearer {{ _alertmanager_installed_secret.content")
     assert request["body"]["alerts"] == []
+    assert request["validate_certs"] is True
+    assert "alertmanager_backend_ca_file" in request["ca_path"]
     assert post["no_log"] is True
     (read,) = [t for t in tasks if "ansible.builtin.slurp" in t]
     assert read["no_log"] is True
 
 
 @pytest.mark.parametrize(
-    ("status", "allow_undelivered", "passes"),
+    ("status", "message", "allow_undelivered", "passes"),
     [
-        (200, False, True),
-        (503, False, False),
-        (403, False, False),
-        (200, True, True),
-        (503, True, True),
-        (403, True, False),
-        (-1, True, False),
+        (200, "OK", False, True),
+        (503, "", False, False),
+        (403, "", False, False),
+        (200, "OK", True, True),
+        (503, "", True, True),
+        (403, "", True, False),
+        (-1, "Connection refused", True, False),
+        (-1, "[SSL: CERTIFICATE_VERIFY_FAILED] self-signed certificate", True, True),
+        (-1, "[SSL: CERTIFICATE_VERIFY_FAILED] self-signed certificate", False, False),
+        (403, "certificate", True, False),
     ],
 )
-def test_a_refused_webhook_fails_the_play(status: int, allow_undelivered: bool, passes: bool) -> None:
+def test_a_refused_webhook_fails_the_play(status: int, message: str, allow_undelivered: bool, passes: bool) -> None:
+    """An unverified backend gets no secret: an update reports that, an install fails."""
+    check = {"status": status, "msg": message}
+    (decide,) = [t for t in _check_block()["block"] if "ansible.builtin.set_fact" in t]
+    ((fact, expression),) = decide["ansible.builtin.set_fact"].items()
+    unverified = _environment().from_string(expression).render(_alertmanager_webhook_check=check).strip() == "True"
     outcome = _check_block()["block"][-1]
     assert "failed_when" not in outcome and "ignore_errors" not in outcome
     verdict = _environment().compile_expression(outcome["ansible.builtin.assert"]["that"])
     assert (
         bool(
             verdict(
-                _alertmanager_webhook_check={"status": status}, alertmanager_webhook_allow_undelivered=allow_undelivered
+                _alertmanager_webhook_check=check,
+                alertmanager_webhook_allow_undelivered=allow_undelivered,
+                **{fact: unverified},
             )
         )
         is passes
