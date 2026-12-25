@@ -27,6 +27,8 @@ import posixpath
 import re
 from typing import Callable, Iterable, Iterator
 
+from tools.lint import _parse_cache as parse_cache
+
 _SHARED_PACKAGE = "autobot_shared"
 #: Trees that run as their own service: a bare name there resolves against that tree only.
 SERVICE_TREES = frozenset({"autobot-backend", "autobot-slm-backend"})
@@ -59,7 +61,7 @@ def shared_top_level_names(tracked: Iterable[str]) -> frozenset[str]:
 def _is_shim(source: str) -> bool:
     """True when *source* only re-exports from ``autobot_shared``."""
     reexports = False
-    for node in ast.parse(source).body:
+    for node in parse_cache.parse(source).body:
         if isinstance(node, ast.ImportFrom) and (node.module or "").startswith(f"{_SHARED_PACKAGE}."):
             reexports = True
         elif isinstance(node, ast.ImportFrom) and node.module == "__future__":
@@ -118,6 +120,11 @@ def bare_imports(tree: ast.AST, names: frozenset[str]) -> list[tuple[int, str]]:
     return found
 
 
+def _holds_package_dir(text: str) -> bool:
+    """Whether any ``:``-separated entry of *text* is the ``autobot_shared`` directory."""
+    return any(part.rstrip("/").rsplit("/", 1)[-1] == _SHARED_PACKAGE for part in text.split(":"))
+
+
 def _is_package_dir(expr: ast.AST, assigned: dict[str, list[ast.AST]], seen: frozenset[str]) -> bool:
     """Whether *expr* evaluates to the ``autobot_shared`` directory (``.parent`` of it does not)."""
 
@@ -125,11 +132,16 @@ def _is_package_dir(expr: ast.AST, assigned: dict[str, list[ast.AST]], seen: fro
         return _is_package_dir(inner, assigned, seen)
 
     if isinstance(expr, ast.Constant):
-        return isinstance(expr.value, str) and expr.value.rstrip("/").rsplit("/", 1)[-1] == _SHARED_PACKAGE
+        return isinstance(expr.value, str) and _holds_package_dir(expr.value)
     if isinstance(expr, ast.BinOp):
         return isinstance(expr.op, ast.Div) and again(expr.right)
     if isinstance(expr, ast.JoinedStr):
-        return bool(expr.values) and again(expr.values[-1])
+        # Render the string: a formatted value is either the directory or opaque text.
+        rendered = "".join(
+            str(part.value) if isinstance(part, ast.Constant) else (_SHARED_PACKAGE if again(part.value) else "\0")
+            for part in expr.values
+        )
+        return _holds_package_dir(rendered)
     if isinstance(expr, (ast.Tuple, ast.List)):
         return any(again(item) for item in expr.elts)
     if isinstance(expr, ast.Name) and expr.id not in seen:
@@ -215,7 +227,9 @@ def path_entries(text: str, variables: frozenset[str]) -> list[int]:
     """Lines of a config or shell file whose Python path holds the ``autobot_shared`` directory."""
 
     def expand(match: re.Match[str]) -> str:
-        return _SHARED_PACKAGE if match.group(1).strip() in variables else "J"
+        head, *filters = (part.strip() for part in match.group(1).split("|"))
+        is_dir = head in variables and not any(f.startswith("dirname") for f in filters)
+        return _SHARED_PACKAGE if is_dir else "J"
 
     lines = text.splitlines()
     found = []

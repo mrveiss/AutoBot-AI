@@ -6,15 +6,14 @@
 
 from __future__ import annotations
 
-import ast
 import configparser
 import functools
 import os
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from repo_tests import _hang_guard
 from repo_tests._autobot_shared_route import (
     bare_imports,
     directory_variables,
@@ -32,8 +31,11 @@ from tools.lint._scan_helpers import tracked_paths
 _REPO_ROOT = repo_root()
 _ROOTS = (
     ".claude",
+    ".coderabbit.yaml",
     ".env",
     ".github",
+    ".pre-commit",
+    ".semgrep",
     "autobot-backend",
     "autobot-browser-worker",
     "autobot-frontend",
@@ -44,24 +46,39 @@ _ROOTS = (
     "autobot-slm-frontend",
     "autobot-tts-worker",
     "autobot_shared",
+    "check-grafana-health.sh",
+    "cliff.toml",
+    "codecov.yml",
+    "cognition_seed.yaml",
     "conftest.py",
+    "data/",
+    "debug/",
     "docker",
+    "docker-compose",
     "docs",
+    "install.sh",
     "libs",
+    "main.py",
     "pipeline-scripts",
     "plugins",
     "pyproject.toml",
     "pytest.ini",
     "repo_tests",
+    "run_agent.sh",
     "scripts",
+    "security/",
+    "site/",
+    "sync-frontend.sh",
     "tools",
+    "verify_causal_extractor.py",
 )
 _SUFFIXES = (".py", ".j2", ".service", ".yml", ".yaml", ".ini", ".toml", ".cfg", ".conf", ".sh")
 _PATTERNS = tuple(f"*{suffix}" for suffix in _SUFFIXES) + ("*Dockerfile*", "*.env*")
 
-#: Bare names that are a route on purpose. plugin_sdk is the SDK's published name: the plugin loader binds it
-#: in ``sys.modules`` to the canonical package, so it is one module object, not two.
-_IMPORT_NAMES_ALLOWED = {"plugin_sdk": "published SDK name, aliased to the canonical package by the loader"}
+#: plugin_sdk is the SDK's published name: the plugin loader binds it in ``sys.modules`` to the canonical
+#: package, so it is one module object, not two. Only plugins and the SDK's own tests may spell it bare.
+_SDK_NAME = "plugin_sdk"
+_SDK_SHIM_TEST = "autobot-backend/tests/test_plugin_sdk_shim.py"
 _IMPORTS_ALLOWED = {
     ("autobot-backend/async_chat_workflow.py", "retry_mechanism"): (
         "held by open PR #23799 when #23161 landed; the backend shim makes it the same objects"
@@ -73,10 +90,13 @@ _IMPORTS_ALLOWED = {
         "imports the backend shim to prove one CircuitState class"
     ),
 }
-_PATHS_ALLOWED = {
-    "docker/backend/Dockerfile": "not edited by #23161 (held); remove the entry and this line together",
-    ".github/workflows/ci.yml": "held by open PR #22872; remove the entry and this line together",
-}
+
+
+def _sdk_name_allowed(rel: str, name: str) -> bool:
+    if name != _SDK_NAME:
+        return False
+    sdk_test = rel.startswith("autobot_shared/plugin_sdk/") and rel.endswith("_test.py")
+    return rel.startswith("plugins/") or sdk_test or rel == _SDK_SHIM_TEST
 
 
 def _listing(root: Path, *patterns: str) -> list[str]:
@@ -134,22 +154,21 @@ def test_no_shared_module_is_imported_by_its_bare_name() -> None:
     found = [
         f"{rel}:{line} imports {name}"
         for rel, line, name in _findings()[0]
-        if name not in _IMPORT_NAMES_ALLOWED and (rel, name) not in _IMPORTS_ALLOWED
+        if not _sdk_name_allowed(rel, name) and (rel, name) not in _IMPORTS_ALLOWED
     ]
     assert not found, "import it as autobot_shared.<module> (#23161):\n" + "\n".join(found)
 
 
 def test_nothing_puts_the_shared_directory_on_the_path() -> None:
-    found = [f"{rel}:{line}" for rel, line in _findings()[1] if rel not in _PATHS_ALLOWED]
+    found = [f"{rel}:{line}" for rel, line in _findings()[1]]  # no allowance: none is needed
     assert not found, "put the PARENT of autobot_shared on the path, never the package (#23161):\n" + "\n".join(found)
 
 
 def test_every_allowance_is_still_needed() -> None:
-    imports, paths = _findings()
+    imports, _ = _findings()
     used = {(rel, name) for rel, _, name in imports}
     assert not set(_IMPORTS_ALLOWED) - used, "stale import allowance: delete it"
-    assert not set(_IMPORT_NAMES_ALLOWED) - {name for _, name in used}, "stale name allowance: delete it"
-    assert not set(_PATHS_ALLOWED) - {rel for rel, _ in paths}, "stale path allowance: delete it"
+    assert any(_sdk_name_allowed(rel, name) for rel, name in used), "stale plugin_sdk allowance: delete it"
 
 
 def test_the_sweep_reads_the_files_that_carried_the_defect() -> None:
@@ -176,7 +195,7 @@ def test_the_sweep_reads_the_files_that_carried_the_defect() -> None:
     ],
 )
 def test_a_planted_bare_import_is_found(source: str) -> None:
-    assert bare_imports(ast.parse(source), frozenset({"redis_client", "retry_mechanism"}))
+    assert bare_imports(parse_cache.parse(source), frozenset({"redis_client", "retry_mechanism"}))
 
 
 @pytest.mark.parametrize(
@@ -188,7 +207,21 @@ def test_a_planted_bare_import_is_found(source: str) -> None:
     ],
 )
 def test_a_dotted_or_relative_import_is_not_found(source: str) -> None:
-    assert not bare_imports(ast.parse(source), frozenset({"redis_client"}))
+    assert not bare_imports(parse_cache.parse(source), frozenset({"redis_client"}))
+
+
+@pytest.mark.parametrize(
+    "rel, allowed",
+    [
+        ("plugins/core-plugins/x/main.py", True),
+        ("autobot_shared/plugin_sdk/loader_test.py", True),
+        (_SDK_SHIM_TEST, True),
+        ("autobot_shared/plugin_sdk/loader.py", False),
+        ("autobot-backend/services/x.py", False),
+    ],
+)
+def test_the_sdk_name_is_allowed_only_to_plugins_and_sdk_tests(rel: str, allowed: bool) -> None:
+    assert _sdk_name_allowed(rel, _SDK_NAME) is allowed
 
 
 def test_own_module_is_told_from_the_shared_one() -> None:
@@ -213,6 +246,8 @@ def test_own_module_is_told_from_the_shared_one() -> None:
         "pythonpath = . autobot-backend autobot_shared",
         "pythonpath =\n    .\n    autobot_shared\n",
         'export PYTHONPATH="${ROOT}/autobot_shared:${PYTHONPATH:-}"',
+        "PYTHONPATH=/app/autobot_shared:/app",
+        'PYTHONPATH: "{{ slm_shared_dir | default(x) }}"',
     ],
 )
 def test_a_planted_path_entry_is_found(text: str) -> None:
@@ -227,6 +262,8 @@ def test_a_planted_path_entry_is_found(text: str) -> None:
         "# PYTHONPATH=/opt/autobot/autobot_shared was the defect",
         "pythonpath = . autobot-backend\ntestpaths = autobot_shared",
         'chdir: "{{ base }}/autobot_shared"',
+        'PYTHONPATH: "{{ slm_shared_dir | default(x) | dirname }}"',
+        "PYTHONPATH=/app/autobot_shared_extra:/app",
     ],
 )
 def test_a_parent_entry_or_unrelated_mention_is_not_found(text: str) -> None:
@@ -245,10 +282,13 @@ def test_a_directory_variable_is_recognised() -> None:
         "for p in (str(a), str(root / 'autobot_shared')):\n    sys.path.insert(0, p)",
         "sys.path.insert(0, os.path.join(root, 'autobot_shared'))",
         "env = {'PYTHONPATH': str(root / 'autobot_shared')}",
+        "env = {'PYTHONPATH': '/app/autobot_shared:/app'}",
+        "env['PYTHONPATH'] = f'{a}:{root}/autobot_shared:{b}'",
+        "shared = root / 'autobot_shared'\nenv['PYTHONPATH'] = f'{a}:{shared}'",
     ],
 )
 def test_a_planted_sys_path_addition_is_found(source: str) -> None:
-    assert python_path_entries(ast.parse(source))
+    assert python_path_entries(parse_cache.parse(source))
 
 
 @pytest.mark.parametrize(
@@ -257,10 +297,12 @@ def test_a_planted_sys_path_addition_is_found(source: str) -> None:
         "sys.path.insert(0, str(root))",
         "sys.path.insert(0, str((root / 'autobot_shared').parent))",
         "path = root / 'autobot_shared' / 'paths.py'",
+        "sys.path.insert(0, f'{root}/autobot_shared/{name}')",
+        "env = {'PYTHONPATH': '/app/autobot_shared_extra:/app'}",
     ],
 )
 def test_a_parent_addition_is_not_found(source: str) -> None:
-    assert not python_path_entries(ast.parse(source))
+    assert not python_path_entries(parse_cache.parse(source))
 
 
 #: Runs under pytest.ini's own path entries, in a clean interpreter, so no earlier test's imports answer for it.
@@ -280,13 +322,9 @@ def test_each_listed_module_is_one_object_or_has_no_bare_route() -> None:
     ini = configparser.ConfigParser(interpolation=None)
     ini.read(_REPO_ROOT / "pytest.ini", encoding="utf-8")
     entries = [str(_REPO_ROOT / p) for p in ini["pytest"]["pythonpath"].split()]
-    done = subprocess.run(
+    done = _hang_guard.run_guarded(
         [sys.executable, "-c", _PROBE],
-        capture_output=True,
-        text=True,
         cwd=_REPO_ROOT / "docs",
         env={**os.environ, "PYTHONPATH": os.pathsep.join(entries)},
-        timeout=120,
-        check=False,
     )
     assert done.returncode == 0, done.stderr[-3000:]
