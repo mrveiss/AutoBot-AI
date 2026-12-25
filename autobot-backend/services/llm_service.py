@@ -42,6 +42,7 @@ from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import ModelConfig
 from autobot_shared.tracing import get_tracer
 from llm_shared import ProviderRegistry, get_provider_registry
 from llm_shared.cache import get_llm_cache
@@ -129,12 +130,10 @@ class LLMService(LLMResponseCacheMixin):
         # Shared response cache (L1 in-memory + L2 Redis) for clear_cache /
         # get_cache_metrics and the optimized chat path (#3185).
         self._response_cache = get_llm_cache()
-        # Extractive prompt compression for chat()/stream() (#16526). The
-        # enabled/min-chars config is read LIVE in _compress_messages, not
-        # baked in here -- this is a process-wide singleton, so a flag read
-        # only at construction would miss every later config change. Pinned
-        # to min_length_to_compress=0 so this instance never gates on a stale
-        # threshold of its own.
+        # Extractive prompt compression for chat()/stream() (#16526). The enabled/min-chars config is read LIVE in
+        # _compress_messages, not baked in here -- this is a process-wide singleton, so a flag read only at construction
+        # would miss every later config change. Pinned to min_length_to_compress=0 so this instance never gates on a
+        # stale threshold of its own.
         self._prompt_compressor = PromptCompressor(CompressionConfig(min_length_to_compress=0))
         # Runtime provider override set via switch_provider() (#3185).
         self._active_provider: str | None = None
@@ -291,7 +290,7 @@ class LLMService(LLMResponseCacheMixin):
         llm_type: str | LLMType | None = None,
         temperature: float | None = None,
         max_tokens: int | None = None,
-        timeout: int = 120,
+        timeout: int = ModelConfig.DEFAULT_TIMEOUT,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
         """

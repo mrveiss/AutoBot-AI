@@ -24,6 +24,7 @@ from autobot_shared.error_boundaries import (
     with_error_boundary,
 )
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import RetryConfig
 from constants.threshold_constants import TimingConstants  # noqa: E402
 
 logger = get_logger(__name__)
@@ -48,7 +49,7 @@ def risky_calculation(a: int, b: int) -> float:
     component="async_service",
     function="fetch_data",
     recovery_strategy=RecoveryStrategy.FALLBACK,
-    max_retries=3,
+    max_retries=RetryConfig.DEFAULT_RETRIES,
 )
 async def fetch_external_data(url: str) -> Dict[str, Any]:
     """Example async function with error boundary"""
