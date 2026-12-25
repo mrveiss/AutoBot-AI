@@ -46,8 +46,6 @@ HOME = "autobot_shared/redis_utils.py"
 
 #: Copies in files an open PR holds: path -> (copies, why). Convert and delete the entry once the PR lands.
 PENDING_COPIES = {
-    "autobot-backend/desktop_streaming_manager.py": (1, "held by open PR #23801"),
-    "autobot-backend/knowledge/base.py": (1, "held by open PR #23801"),
     "autobot-backend/services/npu_worker_manager.py": (1, "held by open PR #23819"),
 }
 

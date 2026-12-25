@@ -580,12 +580,7 @@ class KnowledgeBaseCore:
             return []
 
         try:
-            keys = []
-            async for key in self.redis().scan_iter(match=pattern):
-                if isinstance(key, bytes):
-                    keys.append(key.decode("utf-8"))
-                else:
-                    keys.append(str(key))
+            keys = [decode_redis_value(key) async for key in self.redis().scan_iter(match=pattern)]
 
             logger.debug("Scanned %d keys matching pattern '%s'", len(keys), pattern)
             return fact_keys_only(keys) if pattern == FACT_KEY_PATTERN else keys
