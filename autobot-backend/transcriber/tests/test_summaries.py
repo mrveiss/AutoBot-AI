@@ -19,7 +19,7 @@ from api import transcripts
 from api.schemas_transcripts import AnalysisType, TranscriptAnalyzeRequest
 from llm_shared.allowed_providers import only_allowed
 from services.llm_fallback_chain import ProviderNotAllowed, only_external, resolve_attempt_provider
-from transcriber.ai.context import Transcript, fingerprint, main_language
+from transcriber.ai.context import SELECTED_MODEL_UNAVAILABLE, Transcript, fingerprint, main_language
 from transcriber.database import Database
 from transcriber.export.segments import build_segment_list
 from transcriber.models import AiAskRequest, TranscriberExportRequest
@@ -224,7 +224,7 @@ async def test_the_summary_route_refuses_an_unselected_external_fallback(db, mon
 
     events = await _ask(db, rid)
 
-    assert not sent and any("openai" in event.get("error", "") for event in events if isinstance(event, dict))
+    assert not sent and {"error": SELECTED_MODEL_UNAVAILABLE} in events
 
 
 @pytest.mark.asyncio
@@ -237,13 +237,10 @@ async def test_the_analyze_socket_refuses_an_unselected_external_fallback(db, mo
     request = TranscriptAnalyzeRequest(analysis_type=AnalysisType.SUMMARIZE)
     out: list = []
 
-    try:
-        async for token in transcripts._stream_analysis(content, request, user_id="u1", recording_id=rid):
-            out.append(token)
-    except ProviderNotAllowed as exc:
-        out.append(str(exc))
+    async for token in transcripts._stream_analysis(content, request, user_id="u1", recording_id=rid):
+        out.append(token)
 
-    assert not sent and "openai" in "".join(out)
+    assert not sent and SELECTED_MODEL_UNAVAILABLE in "".join(out)
 
 
 @pytest.mark.asyncio

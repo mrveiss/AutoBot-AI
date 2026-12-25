@@ -23,6 +23,7 @@ from services.llm_fallback_chain import ProviderNotAllowed, only_external
 from services.llm_service import get_llm_service
 from services.llm_usage_recording import spend_attribution
 from transcriber.ai.context import (
+    SELECTED_MODEL_UNAVAILABLE,
     analyse_parts,
     build_context,
     chosen_llm_provider,
@@ -111,7 +112,8 @@ async def _sse(events, principal: tuple, recording_id: int, provider: str):
     except ChatBudgetExceeded as exc:
         yield f"data: {json.dumps({'error': exc.message, **exc.detail})}\n\n"
     except ProviderNotAllowed as exc:
-        yield f"data: {json.dumps({'error': str(exc)})}\n\n"
+        logger.warning("AI analysis refused for recording=%s: %s", recording_id, exc)
+        yield f"data: {json.dumps({'error': SELECTED_MODEL_UNAVAILABLE})}\n\n"
     except Exception:
         logger.exception("AI analysis failed for recording=%s", recording_id)
         yield f"data: {json.dumps({'error': 'AI analysis failed'})}\n\n"
