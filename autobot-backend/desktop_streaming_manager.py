@@ -34,7 +34,6 @@ from autobot_shared.logging_once import first_time
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 from autobot_shared.subprocess_reap import kill_and_reap
-from config import config_manager
 from constants.network_constants import NetworkConstants
 from constants.threshold_constants import TimingConstants
 from desktop_novnc_urls import NOVNC_URL_SCHEME, novnc_client_host
@@ -175,7 +174,7 @@ async def _run_xdotool_command(display: int, *args: str) -> bool:
     """
     try:
         env = {
-            **config_manager.get("system.environment", os.environ),
+            **os.environ,
             "DISPLAY": f":{display}",
         }
         proc = await asyncio.create_subprocess_exec("xdotool", *args, env=env)

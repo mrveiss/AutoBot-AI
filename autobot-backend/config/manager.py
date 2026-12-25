@@ -37,6 +37,7 @@ from autobot_shared.singleton_factory import lazy_singleton
 from config.async_ops import AsyncOperationsMixin
 from config.file_watcher import FileWatcherMixin
 from config.loader import config_layer_failures, load_configuration
+from config.manager_stub import guard_reentry
 from config.model_config import ModelConfigMixin
 from config.service_config import ServiceConfigMixin
 from config.settings import ConfigSettings
@@ -123,4 +124,4 @@ def _build_config_manager(*args: Any, **kwargs: Any) -> ConfigManager:
         return ConfigManager(*args, **kwargs)
 
 
-get_config_manager = lazy_singleton(_build_config_manager)
+get_config_manager = guard_reentry(lazy_singleton(_build_config_manager))

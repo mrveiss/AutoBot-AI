@@ -191,18 +191,6 @@ def named_resolvers(source: str) -> list[str]:
     ]
 
 
-def _own_nodes(fn: ast.AST) -> list[ast.AST]:
-    """Every node of *fn* that is not inside a nested function (that one is judged as its own function)."""
-    out: list[ast.AST] = []
-    stack = list(ast.iter_child_nodes(fn))
-    while stack:
-        node = stack.pop()
-        out.append(node)
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            stack.extend(ast.iter_child_nodes(node))
-    return out
-
-
 def _stmt_nodes(stmt: ast.stmt) -> list[ast.AST]:
     """The expression nodes of *stmt* itself, not of statements nested in it (those carry their own bindings)."""
     out: list[ast.AST] = []

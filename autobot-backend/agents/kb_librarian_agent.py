@@ -61,13 +61,13 @@ class KBLibrarianAgent(StandardizedAgent):
         self.llm_endpoint = get_agent_endpoint_explicit(self.AGENT_ID)
         self.model_name = get_agent_model_explicit(self.AGENT_ID)
 
-        self.auto_learning_enabled = config_manager.get("agents.kb_librarian.auto_learning_enabled", True)
+        self.auto_learning_enabled = config_manager.get_nested("agents.kb_librarian.auto_learning_enabled", True)
 
         # Runtime-configurable parameters (used by api/kb_librarian.py overrides)
         self.enabled: bool = True
-        self.max_results: int = config_manager.get("agents.kb_librarian.max_results", 5)
-        self.similarity_threshold: float = config_manager.get("agents.kb_librarian.similarity_threshold", 0.6)
-        self.auto_summarize: bool = config_manager.get("agents.kb_librarian.auto_summarize", False)
+        self.max_results: int = config_manager.get_nested("agents.kb_librarian.max_results", 5)
+        self.similarity_threshold: float = config_manager.get_nested("agents.kb_librarian.similarity_threshold", 0.6)
+        self.auto_summarize: bool = config_manager.get_nested("agents.kb_librarian.auto_summarize", False)
 
         # Register action handlers for StandardizedAgent routing
         self.register_actions(

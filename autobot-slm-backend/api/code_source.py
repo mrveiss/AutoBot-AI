@@ -25,6 +25,7 @@ from typing_extensions import Annotated
 from api._code_source_paths import _confined_repo_path, _similar_path_parent
 from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.security.upload_filename_policy import TARBALL_EXTENSIONS, is_safe_file
+from autobot_shared.subprocess_reap import communicate_or_kill
 from autobot_shared.time_utils import utc_timestamp
 from models.database import CodeStatus, Node, NodeCodeSource, NodeCodeVersion, NodeRole, RoleStatus, Setting
 from services.auth import get_current_user
@@ -203,8 +204,7 @@ async def _find_similar_paths(node: Node, target_path: str) -> str | None:
         proc = await asyncio.create_subprocess_exec(
             *ssh_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
-
+        stdout, _ = await communicate_or_kill(proc, timeout=15)
         if proc.returncode == 0 and stdout:
             entries = stdout.decode().strip().split("\n")
             for entry in entries:
@@ -244,7 +244,7 @@ async def _validate_repo_path(node: Node, repo_path: str) -> None:
         proc = await asyncio.create_subprocess_exec(
             *ssh_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=15)
+        stdout, stderr = await communicate_or_kill(proc, timeout=15)
 
         if proc.returncode != 0 or stdout.decode().strip() != "exists":
             # #17300: same disclosure as the local branch above -- a real filename
