@@ -17,6 +17,7 @@ from autobot_shared import env_registry_host_binding  # noqa: F401
 from autobot_shared import env_registry_knowledge  # noqa: F401
 from autobot_shared import env_registry_llm_fallback  # noqa: F401
 from autobot_shared import (  # noqa: F401
+    env_registry_account_access,
     env_registry_admin_files,
     env_registry_agent_tools,
     env_registry_ai,
@@ -27,10 +28,13 @@ from autobot_shared import (  # noqa: F401
     env_registry_chat_attachments,
     env_registry_chat_history,
     env_registry_chat_lease,
+    env_registry_code_execution,
+    env_registry_embedding,
     env_registry_gateway,
     env_registry_kb_graph,
     env_registry_ledger,
     env_registry_llc,
+    env_registry_llc_attachments,
     env_registry_llc_outbox,
     env_registry_logging,
     env_registry_mcp_bridges,
@@ -39,9 +43,12 @@ from autobot_shared import (  # noqa: F401
     env_registry_npu,
     env_registry_otel,
     env_registry_postgres,
+    env_registry_pricing,
     env_registry_rag,
     env_registry_rate_limit,
+    env_registry_remediation,
     env_registry_restart,
+    env_registry_rum,
     env_registry_security,
     env_registry_self_model,
     env_registry_slm,
@@ -57,6 +64,7 @@ from autobot_shared import (  # noqa: F401
     env_registry_transcriber,
     env_registry_vnc,
     env_registry_voice,
+    env_registry_work_claims,
     env_registry_worker_loop,
     env_registry_workspaces,
 )
@@ -724,86 +732,6 @@ register_env_var(
             "long — what it waits for is a person, and expiring sooner discards the "
             "approval rather than the wait (#13478)."
         ),
-        component="execution",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CODEEXEC_APPROVAL_POLL_SECONDS",
-        type=int,
-        default=2,
-        description=("Seconds between polls while waiting for a code-execution approval decision."),
-        component="execution",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CODEEXEC_APPROVAL_WAIT_SECONDS",
-        type=int,
-        default=1800,
-        description=(
-            "Seconds a code-execution request waits for approval before expiring. Expiry is "
-            "a decision the caller can act on, not a side effect of how long a coroutine "
-            "lives (GH#11568)."
-        ),
-        component="execution",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CODEEXEC_AUTOAPPROVE_READONLY",
-        type=bool,
-        default=True,
-        description=(
-            "Auto-approve code-execution calls limited to the read-only tool set. The "
-            "eligible set is fixed in code, not configurable here (GH#11568, GH#11662)."
-        ),
-        component="execution",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CODEEXEC_ENABLED",
-        type=bool,
-        default=False,
-        description=("Master switch for the compose/code-execution tool. Ships off (GH#11568)."),
-        component="execution",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CODEEXEC_MAX_SCRIPT_RETRIES",
-        type=int,
-        default=1,
-        description=("How many times a failed generated script may be retried within one " "code-execution call."),
-        component="execution",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CODEEXEC_MAX_TOOL_CALLS",
-        type=int,
-        default=50,
-        description=(
-            "Ceiling on tool calls a single code-execution script may make, bounding a "
-            "runaway loop inside the sandbox."
-        ),
-        component="execution",
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
-        name="AUTOBOT_CODEEXEC_TIMEOUT_SECONDS",
-        type=int,
-        default=120,
-        description=("Seconds a compose-tool sandbox execution may run (GH#11568)."),
         component="execution",
     )
 )

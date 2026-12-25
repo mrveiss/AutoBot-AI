@@ -88,6 +88,8 @@ backend:
   # catch.
   - 'autobot-slm-backend/ansible/roles/backend/tasks/**'
   - '.github/actions/**'
+  # #23650: the runner audit checks every workflow's self-hosted labels against the inventory.
+  - '.github/workflows/**'
   # #15309: the watchdog inventory + systemd templates
   # tools/lint/check_runner_watchdog_schedule.py --audit reads.
   - 'scripts/runner-watchdog-inventory.yaml'

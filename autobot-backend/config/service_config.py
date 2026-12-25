@@ -25,16 +25,20 @@ _lmstudio_parsed = urlparse(ssot_config.llm.lmstudio_host)
 _LMSTUDIO_HOST = _lmstudio_parsed.hostname or "127.0.0.1"
 _LMSTUDIO_PORT = _lmstudio_parsed.port or 1234
 
-# Issue #380: Module-level cached maps to avoid repeated dictionary creation
-_HOST_SERVICE_MAP = {
-    "slm": NetworkConstants.SLM_VM_IP,
-    "backend": NetworkConstants.MAIN_MACHINE_IP,
-    "redis": NetworkConstants.REDIS_VM_IP,
-    "frontend": NetworkConstants.FRONTEND_VM_IP,
-    "npu_worker": NetworkConstants.NPU_WORKER_VM_IP,
-    "ai_stack": NetworkConstants.AI_STACK_VM_IP,
-    "browser": NetworkConstants.BROWSER_VM_IP,
-    "browser_service": NetworkConstants.BROWSER_VM_IP,
+# Issue #380: Module-level maps to avoid repeated dictionary creation.
+# #23610: they hold NetworkConstants attribute *names*; reading the value is a
+# ConfigRegistry lookup (which dials Redis), so it happens per call, never at import.
+_HOST_SERVICE_ATTRS = {
+    "slm": "SLM_VM_IP",
+    "backend": "MAIN_MACHINE_IP",
+    "redis": "REDIS_VM_IP",
+    "frontend": "FRONTEND_VM_IP",
+    "npu_worker": "NPU_WORKER_VM_IP",
+    "ai_stack": "AI_STACK_VM_IP",
+    "browser": "BROWSER_VM_IP",
+    "browser_service": "BROWSER_VM_IP",
+}
+_STATIC_HOSTS = {
     "openai": "api.openai.com",
     "anthropic": "api.anthropic.com",
     "vllm": "localhost",
@@ -56,21 +60,39 @@ _DYNAMIC_HOST_RESOLVERS = {
     "ollama": lambda: ConfigRegistry.get("vm.ollama", "127.0.0.1"),
 }
 
-_PORT_SERVICE_MAP = {
-    "slm": NetworkConstants.SLM_PORT,
-    "backend": NetworkConstants.BACKEND_PORT,
-    "redis": NetworkConstants.REDIS_PORT,
-    "frontend": NetworkConstants.FRONTEND_PORT,
-    "npu_worker": NetworkConstants.NPU_WORKER_PORT,
-    "ai_stack": NetworkConstants.AI_STACK_PORT,
-    "browser": NetworkConstants.BROWSER_SERVICE_PORT,
-    "ollama": NetworkConstants.OLLAMA_PORT,
-    "browser_service": NetworkConstants.BROWSER_SERVICE_PORT,
+_PORT_SERVICE_ATTRS = {
+    "slm": "SLM_PORT",
+    "backend": "BACKEND_PORT",
+    "redis": "REDIS_PORT",
+    "frontend": "FRONTEND_PORT",
+    "npu_worker": "NPU_WORKER_PORT",
+    "ai_stack": "AI_STACK_PORT",
+    "browser": "BROWSER_SERVICE_PORT",
+    "ollama": "OLLAMA_PORT",
+    "browser_service": "BROWSER_SERVICE_PORT",
+}
+_STATIC_PORTS = {
     "openai": 443,
     "anthropic": 443,
     "vllm": 8000,
     "lmstudio": _LMSTUDIO_PORT,
 }
+
+
+def _fallback_host(service: str) -> str:
+    """The last-tier host for *service*, resolved now."""
+    attr = _HOST_SERVICE_ATTRS.get(service)
+    if attr:
+        return getattr(NetworkConstants, attr)
+    return _STATIC_HOSTS.get(service, "localhost")
+
+
+def _fallback_port(service: str) -> int:
+    """The last-tier port for *service*, resolved now."""
+    attr = _PORT_SERVICE_ATTRS.get(service)
+    if attr:
+        return getattr(NetworkConstants, attr)
+    return _STATIC_PORTS.get(service, 8000)
 
 
 class ServiceConfigMixin:
@@ -111,8 +133,8 @@ class ServiceConfigMixin:
         if resolver is not None:
             return resolver()
 
-        # 4. Fallback to module-level cached map (Issue #380)
-        return _HOST_SERVICE_MAP.get(service, "localhost")
+        # 4. Fallback map (Issue #380)
+        return _fallback_host(service)
 
     def get_port(self, service: str) -> int:
         """
@@ -143,8 +165,8 @@ class ServiceConfigMixin:
         if port:
             return int(port)
 
-        # 3. Fallback to module-level cached map (Issue #380)
-        return _PORT_SERVICE_MAP.get(service, 8000)
+        # 3. Fallback map (Issue #380)
+        return _fallback_port(service)
 
     def get_service_url(self, service: str, endpoint: str = None) -> str:
         """

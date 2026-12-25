@@ -4252,27 +4252,9 @@ async def sync_role(
         }
 
     # Sync each node through the same plan path as POST /nodes/{node_id}/sync (#17455)
-    from api.node_post_sync import sync_role_on_nodes
+    from api.node_post_sync import sync_role_and_answer
 
-    results, success_count, run_id, actions = await sync_role_on_nodes(node_roles, role_name, commit, restart)
-
-    logger.info(
-        "Role sync complete: %s - %d/%d successful",
-        role_name,
-        success_count,
-        len(node_roles),
-    )
-
-    return {
-        "success": success_count > 0,
-        "message": f"Synced {success_count}/{len(node_roles)} nodes",
-        "role_name": role_name,
-        "commit": commit,
-        "nodes_synced": success_count,
-        "results": results,
-        "run_id": run_id,
-        "actions": actions,
-    }
+    return await sync_role_and_answer(node_roles, role_name, commit, restart)
 
 
 # =============================================================================

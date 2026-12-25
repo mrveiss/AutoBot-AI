@@ -592,10 +592,8 @@ python:
   # exists to avoid (owner decision, #17930 review). Same shape as the
   # `auto-fix-generated-types.yml` and `stylelint-tokens.yml` entries above.
   - '.github/workflows/docs-liquid-tags.yml'
-  # #21713: the same arrangement for the promotion-base wiring guard. `_glob_declared_uncovered.py`
-  # names this workflow by concrete literal as the dedicated route that runs the guard on every
-  # workflow change, and `glob_declared_reads_15900_test.py` parses it to verify that claim. ONE FILE,
-  # not `.github/workflows/**`, for the reason given above.
+  # #21713: actionlint.yml runs the promotion-base wiring guard; named here before #23643 added
+  # `.github/workflows/**` below.
   - '.github/workflows/actionlint.yml'
   # #19178: `user_docs_stay_consistent_19178_test.py` reads the docs index by
   # concrete literal to check the user-doc set it links stays consistent. ONE
@@ -658,3 +656,20 @@ python:
 # retired #18208: '.github/workflows/_changes.yml'
 # retired #18208: '.github/workflows/migration-gate.yml'
 # retired #18208: '.github/workflows/verify-generated-types.yml'
+  # #23643: every path pipeline-scripts/targeted_scope.py FULL_SUITE_GLOBS sends to the full suite starts the suite,
+  # or a stack changing only that path runs no test at all. python_filter_covers_full_suite_globs_23643_test.py
+  # holds the two lists together. Those globs are fnmatch (`*` crosses `/`), so a `*` there is `**` here.
+  - '.github/workflows/**'  # #23643
+  - '.github/actions/**'  # #23643
+  - '.github/filters/**'  # #23643
+  - '**/testkit/**'  # #23643
+  - '**/*requirements*.txt'  # #23643
+  - '**/*requirements*/**/*.txt'  # #23643
+  - 'constraints/**'  # #23643
+  - '**/*constraints*.txt'  # #23643
+  - '**/*constraints*/**/*.txt'  # #23643
+  - '**/*pyproject.toml'  # #23643
+  - 'setup.cfg'  # #23643
+  - 'tox.ini'  # #23643
+  - 'pipeline-scripts/targeted_*'  # #23643
+  - 'pipeline-scripts/targeted_*/**'  # #23643
