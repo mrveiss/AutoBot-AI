@@ -133,7 +133,7 @@ class NPUInferenceRequest:
 
     model_id: str
     input_text: str
-    max_tokens: int = LLMDefaults.DEFAULT_MAX_TOKENS
+    max_tokens: int = LLMDefaults.BRIEF_ANSWER_MAX_TOKENS
     temperature: float = LLMDefaults.DEFAULT_TEMPERATURE
     top_p: float = LLMDefaults.DEFAULT_TOP_P
 
@@ -294,7 +294,7 @@ class NPUWorkerClient:
         self,
         model_id: str,
         input_text: str,
-        max_tokens: int = LLMDefaults.DEFAULT_MAX_TOKENS,
+        max_tokens: int = LLMDefaults.BRIEF_ANSWER_MAX_TOKENS,
         temperature: float = LLMDefaults.DEFAULT_TEMPERATURE,
         top_p: float = LLMDefaults.DEFAULT_TOP_P,
     ) -> Dict[str, Any]:

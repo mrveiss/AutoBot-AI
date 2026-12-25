@@ -21,7 +21,7 @@ import pytest
 from tests.helpers._llm_service_double import make_llm_service_double
 
 _MODULE = "async_chat_workflow"
-_SVC_MODULE = "services.knowledge.service"
+_GROUNDING_MODULE = "services.knowledge.grounding"
 
 
 def _make_workflow_kb_result(content: str = "AutoBot fact", source: str = "doc-1", score: float = 0.9) -> dict:
@@ -104,7 +104,7 @@ class TestGenerateLlmResponseGrounding:
         mock_cfg = MagicMock()
         mock_cfg.chat_citation_instruction_enabled = False
 
-        with patch(f"{_SVC_MODULE}.config", mock_cfg):
+        with patch(f"{_GROUNDING_MODULE}.config", mock_cfg):
             await workflow._generate_llm_response("question", mock_llm, kb_results)
 
         call_messages = mock_llm.chat.call_args[0][0]

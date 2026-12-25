@@ -17,7 +17,7 @@ from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Any, Dict
 
 from autobot_shared.env_utils import env_flag, env_float, env_int_clamped
-from autobot_shared.log_dir import FirstWriteFileHandler, resolve_logs_dir
+from autobot_shared.log_dir import DEFAULT_LOG_LEVEL, FirstWriteFileHandler, resolve_logs_dir
 from autobot_shared.logging_once import first_time
 from autobot_shared.stream_logging import EmitOnceFilter, build_stderr_handler, build_stdout_handler
 
@@ -35,7 +35,6 @@ _LOG_TYPES = ("backend", "frontend", "llm", "debug", "audit")
 _DEFAULT_MAX_BYTES = 10485760  # 10MB
 _DEFAULT_BACKUP_COUNT = 5
 _DEFAULT_FORMAT = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-_DEFAULT_LOG_LEVEL = "INFO"
 
 # Log-flood suppression (#15774). A hot failure path -- a retry loop against a
 # dependency that is down -- logs once per attempt with no ceiling, so a
@@ -295,11 +294,11 @@ def _config_log_level() -> int:
     config/validation.py, mapped from AUTOBOT_LOG_LEVEL); there has never been a "logging.level" key.
     """
     key = "logging.log_level"
-    value = _get_config_manager().get_nested(key, _DEFAULT_LOG_LEVEL)
+    value = _get_config_manager().get_nested(key, DEFAULT_LOG_LEVEL)
     level = _known_level(value)
     if level is not None:
         return level
-    _warn_config_fallback(key, value, _DEFAULT_LOG_LEVEL)
+    _warn_config_fallback(key, value, DEFAULT_LOG_LEVEL)
     return logging.INFO
 
 

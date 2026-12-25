@@ -5,8 +5,7 @@
 """
 LLM configuration and model-listing endpoints.
 
-Exposes GET/POST routes for querying available language models, reading
-current LLM config, and selecting the active model.
+GET/POST routes for querying available language models, reading current LLM config, and selecting the active model.
 """
 
 import asyncio
@@ -39,6 +38,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_nested
 from autobot_shared.ssot_config import config as ssot_config
+from autobot_shared.ssot_constants import ModelConfig
 from autobot_shared.time_utils import now_utc
 from config.manager import get_config_manager
 
@@ -432,8 +432,8 @@ async def get_comprehensive_llm_status(
             "active_provider": _build_active_provider_info(provider_type, local_config, cloud_config),
             "settings": {
                 "streaming": llm_config.get("streaming", False),
-                "timeout": llm_config.get("timeout", 60),
-                "max_retries": llm_config.get("max_retries", 3),
+                "timeout": llm_config.get("timeout", int(ssot_config.timeout.llm_request)),
+                "max_retries": llm_config.get("max_retries", ModelConfig.MAX_RETRIES),
             },
         }
 

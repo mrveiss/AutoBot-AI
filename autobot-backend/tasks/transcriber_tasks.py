@@ -12,6 +12,7 @@ work runs on the worker loop via ``run_in_worker_loop`` (#20887), like
 """
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.worker_loop import run_in_worker_loop
 from celery_app import celery_app
 
@@ -21,7 +22,7 @@ logger = get_logger(__name__)
 @celery_app.task(
     name="tasks.transcribe_recording",
     acks_late=True,
-    max_retries=3,
+    max_retries=RetryConfig.DEFAULT_RETRIES,
 )
 def transcribe_recording(recording_id: int) -> dict:
     """Enqueue-and-forget task: run the transcription pipeline for *recording_id*.

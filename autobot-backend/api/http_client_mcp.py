@@ -34,6 +34,8 @@ from urllib.parse import urlparse
 import aiohttp
 from fastapi import APIRouter, Depends, HTTPException
 
+from api.schemas_workflows import HTTP_CLIENT_DEFAULT_TIMEOUT as DEFAULT_TIMEOUT
+from api.schemas_workflows import HTTP_CLIENT_MAX_TIMEOUT as MAX_TIMEOUT
 from api.schemas_workflows import (
     HTTPClientMCPTool,
     HTTPDeleteRequest,
@@ -124,8 +126,6 @@ _RATE_LIMIT_KEY = "global"
 # Request limits
 MAX_REQUEST_BODY_SIZE = 10 * 1024 * 1024  # 10 MB
 MAX_RESPONSE_SIZE = 50 * 1024 * 1024  # 50 MB
-DEFAULT_TIMEOUT = 30  # seconds
-MAX_TIMEOUT = 120  # seconds
 
 
 def _try_parse_json(body: str | None) -> JSONObject | None:

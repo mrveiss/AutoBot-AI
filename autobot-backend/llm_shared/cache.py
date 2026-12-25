@@ -23,6 +23,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import ModelConfig
 
 logger = get_logger(__name__)
 
@@ -125,7 +126,7 @@ class LLMResponseCache:
         messages: List[Dict[str, str]],
         model: str,
         temperature: float,
-        top_k: int = 40,
+        top_k: int = ModelConfig.DEFAULT_TOP_K,
         top_p: float | None = None,
         max_tokens: int | None = None,
         structured_output: bool = False,

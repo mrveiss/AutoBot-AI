@@ -19,7 +19,7 @@ from autobot_shared.ssot_config import (
     get_agent_model_explicit,
     get_agent_provider_explicit,
 )
-from constants.threshold_constants import LLMDefaults
+from constants.threshold_constants import LLMDefaults, QueryDefaults
 from knowledge.search_filters import filter_for_user_id
 from knowledge_base import get_knowledge_base
 from services.llm_service import get_llm_service
@@ -128,7 +128,7 @@ class KnowledgeRetrievalAgent(StandardizedAgent):
     async def _handle_find_similar(self, request) -> Dict[str, Any]:
         """Handle find_similar action via StandardizedAgent routing."""
         query = request.payload["query"]
-        top_k = request.payload.get("top_k", 10)
+        top_k = request.payload.get("top_k", QueryDefaults.DEFAULT_TOP_K)
         min_score = request.payload.get("min_score", 0.5)
         return await self.find_similar_documents(query, top_k, min_score, user_id=request_user_id(request))
 
@@ -261,7 +261,7 @@ class KnowledgeRetrievalAgent(StandardizedAgent):
             return self._build_error_response(query, e)
 
     async def find_similar_documents(
-        self, query: str, top_k: int = 10, min_score: float = 0.5, user_id: str | None = None
+        self, query: str, top_k: int = QueryDefaults.DEFAULT_TOP_K, min_score: float = 0.5, user_id: str | None = None
     ) -> Dict[str, Any]:
         """
         Find documents similar to the query without LLM processing.
@@ -507,7 +507,7 @@ If the information is not in the provided text, respond with "Information not fo
                 messages=messages,
                 llm_type="knowledge_retrieval",
                 temperature=0.2,
-                max_tokens=LLMDefaults.DEFAULT_MAX_TOKENS,
+                max_tokens=LLMDefaults.BRIEF_ANSWER_MAX_TOKENS,
                 top_p=0.7,
             )
 
