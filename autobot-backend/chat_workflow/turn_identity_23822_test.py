@@ -143,14 +143,14 @@ async def _older_turn(manager, context: dict) -> None:
 
 async def test_two_users_at_once_in_one_session_each_look_up_only_their_own(collection):
     await _past(collection, _ALICE, "alice restarted the web node")
-    await _past(collection, _BOB, "bob rotated the database password")
+    await _past(collection, _BOB, "bob pruned the old backups")
     both_stamped = asyncio.Barrier(2)
     manager, session = _prompting_manager(both_stamped.wait), _session()
 
     alice, bob = await _prompts(manager, session, _signed_in(_ALICE), _signed_in(_BOB))
 
-    assert "alice restarted" in alice and "bob rotated" not in alice
-    assert "bob rotated" in bob and "alice restarted" not in bob
+    assert "alice restarted" in alice and "bob pruned" not in alice
+    assert "bob pruned" in bob and "alice restarted" not in bob
     hooked = [call.kwargs["user_id"] for call in manager._fire_pre_compact_hook.call_args_list]
     assert sorted(hooked) == [_ALICE, _BOB]
 
@@ -185,6 +185,7 @@ async def test_the_older_path_runs_the_stop_hook_once_and_only_for_a_completed_t
 async def test_a_turn_through_the_chat_graph_runs_the_stop_hook_exactly_once():
     manager = _manager()
     manager._apply_session_role = AsyncMock(return_value=_signed_in(_ALICE))
+    manager._persist_turn = AsyncMock(return_value=None)  # the borrowed fake session has no cache to write
     manager._process_message_stream_legacy = MagicMock(side_effect=AssertionError("the graph path fell back"))
 
     with patch("chat_workflow.plan_runner.planner_enabled", return_value=False):
