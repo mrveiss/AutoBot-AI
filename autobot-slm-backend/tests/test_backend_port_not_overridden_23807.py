@@ -22,7 +22,7 @@ _PORT_NAMES = ("backend_port", "backend_nginx_port")
 _STILL_SET = {("setup-browser-worker.yml", "backend_port"), ("setup-user-frontend.yml", "backend_port")}
 _ROLE_DEFAULTS = "roles/backend/defaults/main.yml"
 # A host may be a Jinja expression, which holds spaces and quotes.
-_PLAIN_HTTP_TO_TLS = re.compile(r"http://(?:\{\{.*?\}\}|[^\s\"'/{])*:8443\b")
+_PLAIN_HTTP_TO_TLS = re.compile(r"http://(?:\{\{[^{}\n]*\}\}|[^\s\"'/{])*:8443\b")
 _UVICORN_ON_TLS = re.compile(r"uvicorn\b.*--port[ =]8443\b")
 # Plays that run the whole backend role: they bind loopback (the role widens that on WSL2), and take the port
 # from the inventory or the role.
