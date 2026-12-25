@@ -523,6 +523,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
 
     async def _retrieve_knowledge_context(self, message: str, session: WorkflowSession, model_name: str) -> tuple:
         """Retrieve knowledge context for RAG, fitted to the model's budget. Returns (context, citations)."""
+        session.metadata.pop("last_citations", None)  # #23773: never the previous turn's sources
         try:
             (
                 knowledge_context,

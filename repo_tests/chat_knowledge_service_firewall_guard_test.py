@@ -103,6 +103,22 @@ def test_inspect_and_quarantine_itself_calls_the_firewall() -> None:
     )
 
 
+def test_budget_grounded_context_passes_through_the_helper() -> None:
+    """Pins the budget branch of conversation_aware_retrieve (#23773).
+
+    That branch leaves the inspection to budget_grounded_context, so the
+    ``inspect_and_quarantine(`` match in the entry point's source (its other
+    branch) says nothing about it.
+    """
+    from services.knowledge.grounding import budget_grounded_context
+
+    source = inspect.getsource(budget_grounded_context)
+    assert "inspect_and_quarantine(" in source, (
+        "grounding.budget_grounded_context no longer calls inspect_and_quarantine -- "
+        "the chat's budgeted context would reach the model unfirewalled."
+    )
+
+
 def test_negative_control_a_method_that_skips_the_firewall_is_caught() -> None:
     """Proves the assertion above can fail, not just always pass.
 

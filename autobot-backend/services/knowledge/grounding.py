@@ -29,9 +29,9 @@ CITATION_INSTRUCTION = (
 def build_grounded_context(contents: List[str]) -> str:
     """Build the KB context block: optional grounding instruction + [Source N] labels (#10652).
 
-    Shared by ChatKnowledgeService.format_knowledge_context and the chat
-    compression rebuild (llm_handler) so the format + grounding instruction
-    never drift between the two paths.
+    Shared by ChatKnowledgeService.format_knowledge_context and
+    budget_grounded_context so the format + grounding instruction never drift
+    between the two paths.
     """
     if not contents:
         return ""
@@ -52,7 +52,8 @@ async def budget_grounded_context(
 ) -> Tuple[str, List[Dict[str, Any]]]:
     """Estimate tokens, compress when over budget, rebuild via build_grounded_context. (#10837)
 
-    Shared by llm_handler.py and async_chat_workflow._budget_kb_context so the
+    Shared by ChatKnowledgeService.conversation_aware_retrieve and
+    async_chat_workflow._budget_kb_context so the
     compress+rebuild sequence is never duplicated.  Each dict in kb_results must
     have a ``"content"`` key; dicts without content are silently skipped.
 

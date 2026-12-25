@@ -75,7 +75,8 @@ async def _turn(mock_rag_service, template, *texts):
     mock_rag_service.advanced_search.return_value = (results, RAGMetrics())
     handler = LLMHandlerMixin.__new__(LLMHandlerMixin)
     handler.knowledge_service = ChatKnowledgeService(mock_rag_service, enable_doc_search=False)
-    session = MagicMock(conversation_history=[], metadata={})
+    stale = [{"content": "a previous turn's source"}]
+    session = MagicMock(conversation_history=[], metadata={"last_citations": stale})
     session.kb_principal.return_value = SYSTEM_SCOPE
     context, citations = await handler._retrieve_prompt_knowledge(session, QUESTION, "test-model", True, False)
     return context, citations, session.metadata
@@ -119,3 +120,11 @@ async def test_an_inspection_that_raises_gives_the_model_nothing(mock_rag_servic
 
     assert (context, citations) == ("", [])
     assert "last_citations" not in metadata and metadata["used_knowledge"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_retrieves_nothing_drops_the_previous_sources(mock_rag_service, sample_search_results):
+    context, citations, metadata = await _turn(mock_rag_service, sample_search_results[0])
+
+    assert (context, citations) == ("", [])
+    assert "last_citations" not in metadata
