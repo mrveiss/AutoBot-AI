@@ -208,3 +208,27 @@ async def test_a_copy_that_nothing_could_record_is_reported_so_that_it_is_tried_
     with pytest.raises(RuntimeError):
         await proposal.record_recopy(ok=True, body="Copied the store again")
     assert waited_for == [True]  # the only record: its row is awaited, not scheduled
+
+
+@pytest.mark.asyncio
+async def test_an_emptied_new_store_beside_the_one_in_use_is_put_to_the_owner(monkeypatch):
+    created = []
+
+    async def _none(*_args):
+        return None
+
+    async def _create(_db, old, new, kind, text):
+        created.append((old, new, kind, text[0]))
+        return "gate"
+
+    pair = (pathlib.Path("/old"), pathlib.Path("/new"))
+    monkeypatch.setattr(proposal, "pending_relocation", lambda: None)
+    monkeypatch.setattr(proposal, "split_stores", lambda: None)
+    monkeypatch.setattr(proposal, "emptied_beside_old", lambda: pair)
+    monkeypatch.setattr(proposal, "_prior_proposal", _none)
+    monkeypatch.setattr(proposal, "_create_proposal", _create)
+    session = FakeAsyncSession()
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
+
+    assert await proposal.propose_store_relocation() == "gate"
+    assert created == [(*pair, proposal.KIND_SPLIT, "An emptied transcriber store lies beside the one in use")]

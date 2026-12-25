@@ -28,7 +28,7 @@ from services.transcriber_store_relocation_action import (
     record_without_approval,
     register_transcriber_store_relocation,
 )
-from transcriber.upload_security import legacy_data_dir, split_stores, transcriber_data_dir
+from transcriber.upload_security import emptied_beside_old, legacy_data_dir, split_stores, transcriber_data_dir
 
 logger = get_logger(__name__)
 
@@ -79,6 +79,14 @@ _SPLIT_TEXT = (
 )
 
 
+_EMPTIED_TEXT = (
+    "An emptied transcriber store lies beside the one in use",
+    "The new transcriber store was used and holds no project or recording now; the old one holds data and is in "
+    "use. Nothing is merged or deleted, and the old data is not copied over the new directory. Approving changes "
+    "nothing and records a refusal: clear or keep the new directory by hand, then reject this request (#23764).",
+)
+
+
 async def _approved_proposal(db):
     """The newest approved request to copy between the configured stores: the one whose staged copy is refreshed."""
     from models.approval import Approval, ApprovalStatus
@@ -116,11 +124,10 @@ async def record_recopy(*, ok: bool, body: str) -> None:
         raise RuntimeError("neither the approval nor the audit log took the record")
 
 
-async def _create_proposal(db, old: Path, new: Path, kind: str) -> str:
+async def _create_proposal(db, old: Path, new: Path, kind: str, text: tuple[str, str]) -> str:
     from models.approval import ApprovalType
     from services.approval_gate_service import ApprovalGateService
 
-    text = _SPLIT_TEXT if kind == KIND_SPLIT else _COPY_TEXT
     approval = await ApprovalGateService(db).create_approval(
         title=text[0],
         approval_type=ApprovalType.DESTRUCTIVE_ACTION.value,
@@ -136,9 +143,11 @@ async def propose_store_relocation() -> str | None:
     Also ``None`` when a human already rejected this pair. A relocation that succeeded leaves a used store at
     the destination, so :func:`pending_relocation` is already ``None`` and nothing is proposed.
     """
-    plan, kind = pending_relocation(), KIND_COPY
+    plan, kind, text = pending_relocation(), KIND_COPY, _COPY_TEXT
     if plan is None:
-        plan, kind = split_stores(), KIND_SPLIT
+        plan, kind, text = split_stores(), KIND_SPLIT, _SPLIT_TEXT
+    if plan is None:
+        plan, text = emptied_beside_old(), _EMPTIED_TEXT  # a notice like the split one: approving does nothing
     if plan is None:
         return None
     from models.approval import ApprovalStatus
@@ -149,7 +158,7 @@ async def propose_store_relocation() -> str | None:
             gate_id, status = prior
             return gate_id if status == ApprovalStatus.PENDING.value else None
         try:
-            gate_id = await _create_proposal(db, *plan, kind)
+            gate_id = await _create_proposal(db, *plan, kind, text)
         except IntegrityError:
             await db.rollback()  # uq_approvals_pending_transcriber_store_relocate: another worker's proposal won
             winner = await _prior_proposal(db, *plan, kind)

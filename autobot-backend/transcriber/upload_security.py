@@ -29,6 +29,8 @@ LEGACY_TRANSCRIBER_DATA_SUBDIR = "data/transcriber"
 TRANSCRIBER_DB_NAME = "transcriber.db"
 #: In a store that was in use beside an older one with data; see _keep_choice.
 _CHOSEN_MARKER = ".store-in-use"
+#: ``(new, old)`` default locations -> the store this process opened its database in; see active_store_dir.
+_opened: dict[tuple[Path, Path], Path] = {}
 
 # Allowed audio file extensions — canonical set, shared with the route guard
 # and the ffmpeg processing guard so the three cannot drift (#13512).
@@ -110,12 +112,15 @@ def active_store_dir() -> Path:
     holds no project or recording and was never in use beside the old one; otherwise
     :func:`transcriber_data_dir`. An explicit ``TRANSCRIBER_DATA_DIR`` always wins. Nothing is moved, merged or
     deleted by choosing: the backend and Celery both ask here, so neither opens an empty store beside data a
-    human has not yet approved moving (#17038).
+    human has not yet approved moving (#17038). Once this process opened its database in a store, that stays the
+    answer until it restarts, so its database and upload paths never part (#23764).
     """
     new = transcriber_data_dir()
     if os.getenv("TRANSCRIBER_DATA_DIR"):
         return new
     legacy = legacy_data_dir()
+    if opened := _opened.get((new, legacy)):
+        return opened
     if legacy == new or not (legacy / TRANSCRIBER_DB_NAME).is_file():
         return new
     if _relocated(new) or _chosen(new) or _holds_data(new):
@@ -131,6 +136,21 @@ def split_stores() -> tuple[Path, Path] | None:
     if legacy == new or _relocated(new) or not ((_chosen(new) or _holds_data(new)) and _holds_data(legacy)):
         return None
     return legacy, new
+
+
+def emptied_beside_old() -> tuple[Path, Path] | None:
+    """``(old, new)`` when the old store is in use beside a new one that was used and holds no data now (#23764).
+
+    Such a new store is not copied over, since it holds files, so the owner is told instead.
+    """
+    from services.transcriber_store_transfer import destination_is_unused
+
+    if store_location_overridden():
+        return None
+    legacy, new = legacy_data_dir(), transcriber_data_dir()
+    if legacy == new or _relocated(new) or _chosen(new) or _holds_data(new) or destination_is_unused(new):
+        return None
+    return (legacy, new) if _holds_data(legacy) else None
 
 
 def _warn_if_legacy_store_unmoved() -> None:
@@ -189,6 +209,8 @@ def transcriber_db_path() -> Path:
         _warn_if_legacy_store_unmoved()
         path = active_store_dir() / TRANSCRIBER_DB_NAME
         _keep_choice(path.parent)
+        if not os.getenv("TRANSCRIBER_DATA_DIR"):
+            _opened[(transcriber_data_dir(), legacy_data_dir())] = path.parent
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 

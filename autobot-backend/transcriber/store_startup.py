@@ -108,12 +108,13 @@ async def _open_store(app) -> None:
     from transcriber.database import Database
     from transcriber.upload_security import active_store_dir, get_upload_base_dir, transcriber_db_path
 
+    db_path = transcriber_db_path()  # first: it settles which store this process uses (#23764)
     data_dir = active_store_dir()  # the old location until an approved relocation took effect (#23459)
     data_dir.mkdir(parents=True, exist_ok=True)
     upload_dir = get_upload_base_dir()  # the one the path guard allows (#19823)
     (data_dir / "processed").mkdir(exist_ok=True)
     (data_dir / "exports").mkdir(exist_ok=True)
-    db = Database(str(transcriber_db_path()))  # the one file Celery opens too (#23454)
+    db = Database(str(db_path))  # the one file Celery opens too (#23454)
     await db.connect()
     app.state.transcriber_db = db
     app.state.transcriber_upload_dir = str(upload_dir)
