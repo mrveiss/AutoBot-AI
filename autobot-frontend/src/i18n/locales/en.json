@@ -11521,7 +11521,11 @@
     },
     "upload": {
       "failed": "The upload failed. Please try again.",
-      "speakerRange": "Enter a whole number from 1 to {max}."
+      "speakerRange": "Enter a whole number from 1 to {max}.",
+      "title": "Upload recording",
+      "drop": "Drag an audio or video file here, or choose one",
+      "submit": "Upload and process",
+      "uploading": "Uploading…"
     },
     "unsaved": {
       "title": "Text that is not saved",
@@ -11537,7 +11541,9 @@
       "runningAgain": "This recording is being run again. Until that ends, the earlier transcript is shown and cannot be corrected. If it is stuck, start it again from the project page.",
       "failed": "Transcription failed.",
       "failedWithReason": "Transcription failed: {reason}",
-      "noSegments": "No transcript segments were produced for this recording."
+      "noSegments": "No transcript segments were produced for this recording.",
+      "backToProject": "Back to the project",
+      "speakerCount": "Speakers: {count}"
     },
     "project": {
       "loadFailed": "Failed to load this project.",
@@ -11579,6 +11585,26 @@
     "speaker": {
       "rename": "Rename {name}",
       "failed": "The name could not be saved."
+    },
+    "projects": {
+      "title": "Transcriber projects",
+      "subtitle": "Upload audio or video and get a transcript with the speakers told apart.",
+      "new": "New project",
+      "name": "Name",
+      "namePlaceholder": "e.g. Q3 customer interviews",
+      "description": "Description (optional)",
+      "create": "Create project",
+      "creating": "Creating…",
+      "loading": "Loading projects…",
+      "loadFailed": "Failed to load projects.",
+      "empty": "No projects yet.",
+      "emptyHint": "Create a project to upload audio or video.",
+      "created": "Created {date}",
+      "delete": "Delete project {name}",
+      "confirmDelete": "Delete project \"{name}\" and all its recordings?",
+      "deleteFailed": "Failed to delete project.",
+      "createFailed": "Failed to create project.",
+      "nameRequired": "A project name is required."
     }
   },
   "systemStatus": {

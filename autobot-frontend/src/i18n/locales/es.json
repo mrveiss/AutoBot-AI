@@ -6149,7 +6149,11 @@
     },
     "upload": {
       "failed": "La subida ha fallado. Inténtelo de nuevo.",
-      "speakerRange": "Introduzca un número entero del 1 al {max}."
+      "speakerRange": "Introduzca un número entero del 1 al {max}.",
+      "title": "Subir grabación",
+      "drop": "Arrastre aquí un archivo de audio o vídeo, o elija uno",
+      "submit": "Subir y procesar",
+      "uploading": "Subiendo…"
     },
     "asr": {
       "heading": "Proveedor de voz a texto",
@@ -6177,7 +6181,9 @@
       "runningAgain": "Esta grabación se está procesando de nuevo. Hasta que termine se muestra la transcripción anterior y no se puede corregir. Si se ha quedado bloqueada, iníciela de nuevo desde la página del proyecto.",
       "failed": "La transcripción ha fallado.",
       "failedWithReason": "La transcripción ha fallado: {reason}",
-      "noSegments": "No se produjo ningún segmento para esta grabación."
+      "noSegments": "No se produjo ningún segmento para esta grabación.",
+      "backToProject": "Volver al proyecto",
+      "speakerCount": "Hablantes: {count}"
     },
     "project": {
       "loadFailed": "No se pudo cargar este proyecto.",
@@ -6219,6 +6225,26 @@
     "speaker": {
       "rename": "Cambiar el nombre de {name}",
       "failed": "No se pudo guardar el nombre."
+    },
+    "projects": {
+      "title": "Proyectos de transcripción",
+      "subtitle": "Suba audio o vídeo y obtenga una transcripción con los hablantes diferenciados.",
+      "new": "Nuevo proyecto",
+      "name": "Nombre",
+      "namePlaceholder": "p. ej. Entrevistas con clientes del T3",
+      "description": "Descripción (opcional)",
+      "create": "Crear proyecto",
+      "creating": "Creando…",
+      "loading": "Cargando proyectos…",
+      "loadFailed": "No se pudieron cargar los proyectos.",
+      "empty": "Todavía no hay proyectos.",
+      "emptyHint": "Cree un proyecto para subir audio o vídeo.",
+      "created": "Creado el {date}",
+      "delete": "Eliminar el proyecto {name}",
+      "confirmDelete": "¿Eliminar el proyecto «{name}» y todas sus grabaciones?",
+      "deleteFailed": "No se pudo eliminar el proyecto.",
+      "createFailed": "No se pudo crear el proyecto.",
+      "nameRequired": "El nombre del proyecto es obligatorio."
     }
   },
   "systemStatus": {

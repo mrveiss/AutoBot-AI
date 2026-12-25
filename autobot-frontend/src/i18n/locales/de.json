@@ -6141,7 +6141,11 @@
     },
     "upload": {
       "failed": "Das Hochladen ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
-      "speakerRange": "Geben Sie eine ganze Zahl von 1 bis {max} ein."
+      "speakerRange": "Geben Sie eine ganze Zahl von 1 bis {max} ein.",
+      "title": "Aufnahme hochladen",
+      "drop": "Audio- oder Videodatei hierher ziehen oder auswählen",
+      "submit": "Hochladen und verarbeiten",
+      "uploading": "Wird hochgeladen…"
     },
     "asr": {
       "heading": "Anbieter für Spracherkennung",
@@ -6169,7 +6173,9 @@
       "runningAgain": "Diese Aufnahme wird erneut verarbeitet. Bis dahin wird das frühere Transkript angezeigt und kann nicht korrigiert werden. Hängt die Verarbeitung, starten Sie sie auf der Projektseite erneut.",
       "failed": "Die Transkription ist fehlgeschlagen.",
       "failedWithReason": "Die Transkription ist fehlgeschlagen: {reason}",
-      "noSegments": "Für diese Aufnahme wurden keine Abschnitte erzeugt."
+      "noSegments": "Für diese Aufnahme wurden keine Abschnitte erzeugt.",
+      "backToProject": "Zurück zum Projekt",
+      "speakerCount": "Sprecher: {count}"
     },
     "project": {
       "loadFailed": "Dieses Projekt konnte nicht geladen werden.",
@@ -6211,6 +6217,26 @@
     "speaker": {
       "rename": "{name} umbenennen",
       "failed": "Der Name konnte nicht gespeichert werden."
+    },
+    "projects": {
+      "title": "Transkriptionsprojekte",
+      "subtitle": "Laden Sie Audio oder Video hoch und erhalten Sie ein Transkript mit unterschiedenen Sprechern.",
+      "new": "Neues Projekt",
+      "name": "Bezeichnung",
+      "namePlaceholder": "z. B. Kundeninterviews Q3",
+      "description": "Beschreibung (optional)",
+      "create": "Projekt anlegen",
+      "creating": "Wird angelegt…",
+      "loading": "Projekte werden geladen…",
+      "loadFailed": "Die Projekte konnten nicht geladen werden.",
+      "empty": "Noch keine Projekte.",
+      "emptyHint": "Legen Sie ein Projekt an, um Audio oder Video hochzuladen.",
+      "created": "Angelegt am {date}",
+      "delete": "Projekt {name} löschen",
+      "confirmDelete": "Projekt „{name}“ mit allen Aufnahmen löschen?",
+      "deleteFailed": "Das Projekt konnte nicht gelöscht werden.",
+      "createFailed": "Das Projekt konnte nicht angelegt werden.",
+      "nameRequired": "Ein Projektname ist erforderlich."
     }
   },
   "systemStatus": {

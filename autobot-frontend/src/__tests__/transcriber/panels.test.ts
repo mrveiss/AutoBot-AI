@@ -13,6 +13,7 @@ import ExportMenu from '@/components/transcriber/ExportMenu.vue'
 import KbPushButton from '@/components/transcriber/KbPushButton.vue'
 import AiAnalysisPanel from '@/components/transcriber/AiAnalysisPanel.vue'
 import SpeakerLabel from '@/components/transcriber/SpeakerLabel.vue'
+import RerunDialog from '@/components/transcriber/RerunDialog.vue'
 import TranscriptView from '@/views/transcriber/TranscriptView.vue'
 
 const api = {
@@ -74,6 +75,25 @@ describe('the transcript page mounts its panels', () => {
     expect(wrapper.findComponent(SpeakerLabel).props('name')).toBe('Alice')
     await wrapper.find('.ai-open').trigger('click')
     expect(wrapper.findComponent(AiAnalysisPanel).exists()).toBe(true)
+  })
+})
+
+describe('a recording that did not get a transcript', () => {
+  it('says why in the reader\'s words and offers to run it again', async () => {
+    api.getRecording.mockResolvedValue({
+      ...recording, status: 'error', has_transcript: false, failure_stage: 'QueueUnavailable',
+    })
+    const wrapper = mount(TranscriptView, { global: { plugins: [i18n()], components: { RouterLink } } })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(en.transcriber.rerun.queueUnavailable)
+    expect(wrapper.text()).not.toContain('server text')
+    expect(wrapper.findComponent(RouterLink).props('to')).toEqual({
+      name: 'transcriber-project-detail',
+      params: { projectId: '1' },
+    })
+    await wrapper.find('.transcript-rerun').trigger('click')
+    expect(wrapper.findComponent(RerunDialog).props('recording')).toMatchObject({ id: 7 })
   })
 })
 

@@ -113,7 +113,7 @@ describe('ProjectDetailView.vue', () => {
     await flushPromises()
 
     // The first card (recording 10, complete) has an enabled "View transcript".
-    const viewBtn = wrapper.findAll('.recording-card')[0].find('.recording-actions .btn')
+    const viewBtn = wrapper.findAll('.recording-card')[0].find('.recording-actions .view-transcript')
     expect(viewBtn.attributes('disabled')).toBeUndefined()
     await viewBtn.trigger('click')
 
@@ -127,7 +127,7 @@ describe('ProjectDetailView.vue', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    const processingBtn = wrapper.findAll('.recording-card')[1].find('.recording-actions .btn')
+    const processingBtn = wrapper.findAll('.recording-card')[1].find('.recording-actions .view-transcript')
     expect(processingBtn.attributes('disabled')).toBeDefined()
   })
 

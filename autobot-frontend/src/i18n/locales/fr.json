@@ -5642,7 +5642,11 @@
     },
     "upload": {
       "failed": "Le téléversement a échoué. Veuillez réessayer.",
-      "speakerRange": "Saisissez un nombre entier de 1 à {max}."
+      "speakerRange": "Saisissez un nombre entier de 1 à {max}.",
+      "title": "Importer un enregistrement",
+      "drop": "Déposez ici un fichier audio ou vidéo, ou choisissez-en un",
+      "submit": "Importer et traiter",
+      "uploading": "Importation…"
     },
     "asr": {
       "heading": "Fournisseur de reconnaissance vocale",
@@ -5670,7 +5674,9 @@
       "runningAgain": "Cet enregistrement est retraité. D’ici la fin, la transcription précédente est affichée et ne peut pas être corrigée. S’il reste bloqué, relancez-le depuis la page du projet.",
       "failed": "La transcription a échoué.",
       "failedWithReason": "La transcription a échoué : {reason}",
-      "noSegments": "Aucun segment n’a été produit pour cet enregistrement."
+      "noSegments": "Aucun segment n’a été produit pour cet enregistrement.",
+      "backToProject": "Retour au projet",
+      "speakerCount": "Intervenants : {count}"
     },
     "project": {
       "loadFailed": "Impossible de charger ce projet.",
@@ -5712,6 +5718,26 @@
     "speaker": {
       "rename": "Renommer {name}",
       "failed": "Impossible d'enregistrer le nom."
+    },
+    "projects": {
+      "title": "Projets de transcription",
+      "subtitle": "Importez un fichier audio ou vidéo et obtenez une transcription qui distingue les intervenants.",
+      "new": "Nouveau projet",
+      "name": "Nom",
+      "namePlaceholder": "p. ex. Entretiens clients du T3",
+      "description": "Description (facultative)",
+      "create": "Créer le projet",
+      "creating": "Création…",
+      "loading": "Chargement des projets…",
+      "loadFailed": "Impossible de charger les projets.",
+      "empty": "Aucun projet pour l'instant.",
+      "emptyHint": "Créez un projet pour importer de l'audio ou de la vidéo.",
+      "created": "Créé le {date}",
+      "delete": "Supprimer le projet {name}",
+      "confirmDelete": "Supprimer le projet « {name} » et tous ses enregistrements ?",
+      "deleteFailed": "Impossible de supprimer le projet.",
+      "createFailed": "Impossible de créer le projet.",
+      "nameRequired": "Le nom du projet est obligatoire."
     }
   },
   "systemStatus": {

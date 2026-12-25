@@ -4960,7 +4960,11 @@
     },
     "upload": {
       "failed": "Przesyłanie nie powiodło się. Spróbuj ponownie.",
-      "speakerRange": "Wpisz liczbę całkowitą od 1 do {max}."
+      "speakerRange": "Wpisz liczbę całkowitą od 1 do {max}.",
+      "title": "Prześlij nagranie",
+      "drop": "Przeciągnij tu plik audio lub wideo albo go wybierz",
+      "submit": "Prześlij i przetwórz",
+      "uploading": "Przesyłanie…"
     },
     "asr": {
       "heading": "Dostawca zamiany mowy na tekst",
@@ -4988,7 +4992,9 @@
       "runningAgain": "To nagranie jest przetwarzane ponownie. Do tego czasu widoczna jest wcześniejsza transkrypcja, której nie można poprawiać. Jeśli przetwarzanie utknęło, uruchom je ponownie na stronie projektu.",
       "failed": "Transkrypcja nie powiodła się.",
       "failedWithReason": "Transkrypcja nie powiodła się: {reason}",
-      "noSegments": "Dla tego nagrania nie powstały żadne fragmenty."
+      "noSegments": "Dla tego nagrania nie powstały żadne fragmenty.",
+      "backToProject": "Wróć do projektu",
+      "speakerCount": "Mówcy: {count}"
     },
     "project": {
       "loadFailed": "Nie udało się wczytać tego projektu.",
@@ -5030,6 +5036,26 @@
     "speaker": {
       "rename": "Zmień nazwę: {name}",
       "failed": "Nie udało się zapisać nazwy."
+    },
+    "projects": {
+      "title": "Projekty transkrypcji",
+      "subtitle": "Prześlij dźwięk lub wideo i otrzymaj transkrypcję z rozróżnieniem mówców.",
+      "new": "Nowy projekt",
+      "name": "Nazwa",
+      "namePlaceholder": "np. Wywiady z klientami w III kw.",
+      "description": "Opis (opcjonalnie)",
+      "create": "Utwórz projekt",
+      "creating": "Tworzenie…",
+      "loading": "Wczytywanie projektów…",
+      "loadFailed": "Nie udało się wczytać projektów.",
+      "empty": "Nie ma jeszcze projektów.",
+      "emptyHint": "Utwórz projekt, aby przesłać dźwięk lub wideo.",
+      "created": "Utworzono {date}",
+      "delete": "Usuń projekt {name}",
+      "confirmDelete": "Usunąć projekt „{name}” i wszystkie jego nagrania?",
+      "deleteFailed": "Nie udało się usunąć projektu.",
+      "createFailed": "Nie udało się utworzyć projektu.",
+      "nameRequired": "Nazwa projektu jest wymagana."
     }
   },
   "systemStatus": {
