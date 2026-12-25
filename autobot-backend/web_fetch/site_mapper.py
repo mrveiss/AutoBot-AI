@@ -26,6 +26,7 @@ from typing import List
 from urllib.parse import urlparse
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_config import config as _ssot_config
 
 logger = get_logger(__name__)
 
@@ -189,7 +190,7 @@ async def _crawl_fallback(seed: str, max_urls: int) -> List[SiteMapEntry]:
         entries.append(SiteMapEntry(url=url, title=None, depth=depth))
         if len(entries) >= max_urls:
             break
-        html, status = await WebFetcher.fetch_raw_html(url, timeout=10.0)
+        html, status = await WebFetcher.fetch_raw_html(url, timeout=_ssot_config.timeout.http)
         if html and status is not None and status < 400:
             links = extract_links(html, url, same_origin_only=True)
             frontier.add_links(links, depth + 1)
@@ -225,7 +226,7 @@ async def _crawl_fallback_with_robots(seed: str, max_urls: int, respect_robots: 
         entries.append(SiteMapEntry(url=url, title=None, depth=depth))
         if len(entries) >= max_urls:
             break
-        html, status = await WebFetcher.fetch_raw_html(url, timeout=10.0)
+        html, status = await WebFetcher.fetch_raw_html(url, timeout=_ssot_config.timeout.http)
         if html and status is not None and status < 400:
             links = extract_links(html, url, same_origin_only=True)
             frontier.add_links(links, depth + 1)

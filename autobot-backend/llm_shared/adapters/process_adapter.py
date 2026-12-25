@@ -15,6 +15,7 @@ import time
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import ModelConfig
 
 from ..models import LLMRequest, LLMResponse
 from .base import (
@@ -42,7 +43,7 @@ class ProcessAdapter(AdapterBase):
     def __init__(self, config: AdapterConfig | None = None):
         super().__init__("process", config)
         self._tools: Dict[str, Dict[str, Any]] = self.config.settings.get("tools", DEFAULT_ALLOWED_TOOLS)
-        self._timeout = self.config.settings.get("timeout", 120)
+        self._timeout = self.config.settings.get("timeout", ModelConfig.DEFAULT_TIMEOUT)
 
     def _get_tool_config(self, tool_name: str | None = None) -> Dict[str, Any]:
         """Get configuration for a specific tool."""

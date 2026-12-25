@@ -26,6 +26,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Set, TypeVar
 from autobot_shared.datetime_utils import datetime_now
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.time_utils import parse_utc_iso
 from knowledge.connectors.job_state import job_key
 from knowledge.connectors.models import (
@@ -89,9 +90,8 @@ class AbstractConnector(ABC):
     __legacy_credential_fields__: frozenset = frozenset()  # aliases old records still hold a credential under (#22629)
     config_version: int = 1
 
-    # Issue #12659: Redis key prefix used by _load_ts()/_store_ts(). Defaults
-    # to "connector:<connector_type>:ts:"; override when a connector's Redis
-    # namespace differs from its connector_type (e.g. GiteaConnector shares
+    # Issue #12659: Redis key prefix used by _load_ts()/_store_ts(). Defaults to "connector:<connector_type>:ts:";
+    # override when a connector's Redis namespace differs from its connector_type (e.g. GiteaConnector shares
     # GitLabConnector's "connector:gitlab:ts:" prefix).
     _ts_redis_prefix: str | None = None
 
@@ -168,7 +168,7 @@ class AbstractConnector(ABC):
         self,
         fetch_fn: Callable[[], Awaitable[T]],
         max_attempts: int = 5,
-        backoff_base: float = 2.0,
+        backoff_base: float = RetryConfig.BACKOFF_BASE,
         retryable_status: tuple = _DEFAULT_RETRYABLE_STATUS,
     ) -> T:
         """Call *fetch_fn* with exponential backoff on transient failures.

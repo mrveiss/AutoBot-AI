@@ -31,6 +31,7 @@ from redis.exceptions import WatchError
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.ssot_constants import RetryConfig
 from autobot_shared.time_utils import now_utc
 
 logger = get_logger(__name__)
@@ -81,7 +82,7 @@ class SharedRuntimeBag(Generic[T]):
 
         # Stream changes from any worker
         async for event in bag.subscribe_changes():
-            print(event.key, event.operation, event.value)
+            logger.info("%s %s %s", event.key, event.operation, event.value)
     """
 
     def __init__(
@@ -139,7 +140,7 @@ class SharedRuntimeBag(Generic[T]):
         self,
         key: str,
         mutator: Callable[[T], T],
-        retries: int = 3,
+        retries: int = RetryConfig.DEFAULT_RETRIES,
         ttl_s: int | None = None,
     ) -> T:
         """Atomically read-modify-write *key* using optimistic locking (CAS).

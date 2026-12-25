@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Set
 
 from autobot_shared.error_boundaries import error_boundary
 from autobot_shared.logging_manager import get_logger
-from constants.threshold_constants import CategoryDefaults
+from constants.threshold_constants import CategoryDefaults, QueryDefaults
 from knowledge.embedding_space_binding import current_space, snapshot
 from knowledge.quarantine import gate_response, require_audit_actor, store_side_where
 
@@ -224,7 +224,7 @@ class SearchMixin(BasicVectorSearchMixin):
     async def _dispatch_search(  # noqa: PLR0913
         self,
         query: str,
-        top_k: int = 10,
+        top_k: int = QueryDefaults.DEFAULT_TOP_K,
         similarity_top_k: int = None,
         filters: Dict[str, Any] | None = None,
         mode: str = CategoryDefaults.SEARCH_MODE_AUTO,

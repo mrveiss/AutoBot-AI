@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.ssot_config import config as _ssot_config
 
 logger = get_logger(__name__)
 
@@ -45,7 +46,7 @@ def _parse_robots(robots_text: str, domain: str) -> urllib.robotparser.RobotFile
     return parser
 
 
-async def _fetch_robots_text(domain: str, timeout: float = 10.0) -> str:
+async def _fetch_robots_text(domain: str, timeout: float = _ssot_config.timeout.http) -> str:
     """Fetch robots.txt for domain, returning empty string on any error."""
     try:
         import aiohttp

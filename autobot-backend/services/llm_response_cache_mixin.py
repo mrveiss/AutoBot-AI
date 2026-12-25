@@ -15,6 +15,7 @@ from typing import Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
+from autobot_shared.ssot_constants import LLMDefaults
 from llm_shared.cache import CachedResponse
 from llm_shared.models import LLMRequest, LLMResponse
 
@@ -98,7 +99,7 @@ class LLMResponseCacheMixin:
         provider: str,
         request_id: str,
         start_time: float,
-        temperature: float = 0.7,
+        temperature: float = LLMDefaults.DEFAULT_TEMPERATURE,
         max_tokens: int | None = None,
         structured_output: bool = False,
         top_p: float | None = None,
