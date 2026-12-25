@@ -545,17 +545,11 @@ async def _init_transcriber_db(app: FastAPI) -> None:
     """Initialize the transcriber SQLite database (GH#9044, #10128).
 
     Non-critical: a failure logs a warning but does not block startup.
-    Skipped entirely when TRANSCRIBER_ENABLED != true.
+    Skipped entirely when the transcriber is switched off (``store_startup``).
     Sets ``app.state.transcriber_db``, ``app.state.transcriber_upload_dir``,
     and ``app.state.transcriber_export_dir`` for use by the dependency
     injection layer (``transcriber.deps.get_transcriber_db_from_request``).
     """
-    import os
-
-    enabled = os.getenv("TRANSCRIBER_ENABLED", "true").lower() == "true"
-    if not enabled:
-        logger.info("Transcriber DB init skipped (TRANSCRIBER_ENABLED != true)")
-        return
     from transcriber.store_startup import init_transcriber_store
 
     await init_transcriber_store(app)  # opens the store, then proposes relocating an old one (#23526)

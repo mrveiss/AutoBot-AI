@@ -48,6 +48,16 @@ async def _noop():
     return None
 
 
+@pytest.mark.asyncio
+async def test_switched_off_the_store_is_neither_moved_nor_opened(monkeypatch):
+    touched = []
+    monkeypatch.setenv("TRANSCRIBER_ENABLED", "false")
+    monkeypatch.setattr(store_startup, "_apply_staged_relocation", lambda: touched.append("swap"))
+    monkeypatch.setattr(store_startup, "_open_store", lambda _app: touched.append("open"))
+    await store_startup.init_transcriber_store(types.SimpleNamespace())
+    assert touched == []
+
+
 def test_a_worker_that_finds_the_store_held_never_swaps(tmp_path, monkeypatch):
     """CodeRabbit on #23538: a replacement worker must not swap under the workers that still have the store open."""
     import fcntl

@@ -13,6 +13,19 @@ from autobot_shared.env_registry_core import EnvVarSpec, register_env_var
 
 register_env_var(
     EnvVarSpec(
+        name="TRANSCRIBER_ENABLED",
+        type=bool,
+        default=True,
+        description=(
+            "Whether the backend opens the transcriber store at startup. Off: the store is not opened, moved or "
+            "proposed for relocation. Read in one place, transcriber/store_startup.py."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_TRANSCRIBER_DB_PATH",
         type=str,
         default="",

@@ -247,6 +247,9 @@ async def _open_and_propose(app) -> None:
 
 async def init_transcriber_store(app) -> None:
     """Apply a staged relocation, open the store, then propose one if an old store is left behind (#23526)."""
+    if not env("TRANSCRIBER_ENABLED"):  # the one place the setting is read
+        logger.info("Transcriber store not opened: TRANSCRIBER_ENABLED is off")
+        return
     may_open = True
     try:
         await asyncio.to_thread(_apply_staged_relocation)
