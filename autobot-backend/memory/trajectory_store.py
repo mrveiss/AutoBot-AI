@@ -37,13 +37,15 @@ score from the workflow result dict when no explicit reward is given:
         duration=12.4,
         agent_id="deploy_agent",
         plan_id="plan-abc",
+        user_id="user-1",
     )
 
-    # Retrieve for planner
+    # Retrieve for planner: a search naming nobody returns nothing (#23812)
     similar = await store.find_similar_trajectories(
         task_text="Deploy service Y to staging",
         top_k=5,
         min_reward=0.7,
+        user_id="user-1",
     )
 """
 
@@ -254,6 +256,19 @@ def _stale_delete_ids(
     return drop
 
 
+def _scope_conditions(tenant_id: Optional[str], user_id: Optional[str]) -> List[Dict[str, str]]:
+    """Metadata conditions that bound a search; empty means "search nothing" (#23812).
+
+    With user scoping on, a tenant alone is not a bound: it would return every user's turns.
+    """
+    if _USER_SCOPED_RETRIEVAL and not user_id:
+        return []
+    conditions = [{"tenant_id": tenant_id}] if tenant_id else []
+    if _USER_SCOPED_RETRIEVAL:
+        conditions.append({"user_id": user_id})
+    return conditions
+
+
 # ---------------------------------------------------------------------------
 # Store
 # ---------------------------------------------------------------------------
@@ -404,46 +419,32 @@ class TrajectoryStore:
                 ``top_k * 4`` candidates internally to absorb reward filtering.
             min_reward: Only return trajectories with ``reward >= min_reward``.
             tenant_id: When set, restrict matches to this tenant (#11015).
-            user_id: When set and ``AUTOBOT_TRAJECTORY_USER_SCOPED`` is enabled
-                (default), also restrict matches to this user — strict
-                intra-tenant isolation so one user's trajectory cannot surface in
-                another's plan (#11089).
+            user_id: Required while ``AUTOBOT_TRAJECTORY_USER_SCOPED`` is enabled
+                (default); matches are restricted to this user (#11089). With it
+                disabled, ``tenant_id`` is required instead (#23812).
 
         Returns:
             List of dicts (subset of :class:`Trajectory`.to_dict()) plus a
             ``similarity`` key (float in [0.0, 1.0]).  Ordered by descending
-            similarity.  Empty list on empty query or no matches.
+            similarity.  Empty list on empty query, no scope, or no matches.
         """
         if not task_text or not task_text.strip():
             return []
         if top_k <= 0:
             raise ValueError("top_k must be positive")
+        scope = _scope_conditions(tenant_id, user_id)
+        if not scope:
+            return []
 
         collection = await self._get_collection()
         # Fetch extra candidates so min_reward filtering doesn't starve top_k
         fetch_k = max(top_k * 4, 20)
-        # #11015: when a tenant is supplied, isolate the query to that tenant so
-        # one org's trajectories can never surface in another's plan. A None/empty
-        # tenant_id keeps the un-scoped behaviour (backward compatible for callers
-        # and legacy trajectories that predate tenant tagging).
-        # #11089: additionally scope by user_id when supplied and user-scoping is
-        # enabled (default) — closes intra-tenant cross-user leakage, which
-        # tenant-only scoping misses when org_id is empty/shared.
         query_kwargs: Dict[str, Any] = {
             "query_texts": [task_text],
             "n_results": fetch_k,
             "include": ["documents", "metadatas", "distances"],
+            "where": scope[0] if len(scope) == 1 else {"$and": scope},
         }
-        scope_user = bool(user_id) and _USER_SCOPED_RETRIEVAL
-        where_conditions: List[Dict[str, Any]] = []
-        if tenant_id:
-            where_conditions.append({"tenant_id": tenant_id})
-        if scope_user:
-            where_conditions.append({"user_id": user_id})
-        if len(where_conditions) == 1:
-            query_kwargs["where"] = where_conditions[0]
-        elif len(where_conditions) > 1:
-            query_kwargs["where"] = {"$and": where_conditions}
         t0 = time.perf_counter()
         try:
             raw = await collection.query(**query_kwargs)
@@ -470,9 +471,7 @@ class TrajectoryStore:
             # primary guard, but enforce again here so a version whose metadata
             # filter is lenient can never leak another tenant's (#11015) or another
             # user's (#11089) trajectory.
-            if tenant_id and meta.get("tenant_id", "") != tenant_id:
-                continue
-            if scope_user and meta.get("user_id", "") != user_id:
+            if any(meta.get(key, "") != value for condition in scope for key, value in condition.items()):
                 continue
             reward = float(meta.get("reward", 0.0))
             if reward < min_reward:
