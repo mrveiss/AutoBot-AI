@@ -25,6 +25,8 @@ const emit = defineEmits<{
   (e: 'split', segmentId: number, position: number, text: string): void
   (e: 'join', firstId: number, secondId: number): void
   (e: 'saved'): void
+  /** A speaker was renamed in a row. */
+  (e: 'renamed'): void
   /** The server did not take a text because the transcript is no longer the one shown. */
   (e: 'outdated'): void
 }>()
@@ -120,6 +122,7 @@ defineExpose({ drafts: edit.drafts, settle: edit.settle, discardAll: edit.discar
       @reassign="onReassign"
       @split="onSplit"
       @join="onJoin"
+      @renamed="emit('renamed')"
     />
   </div>
 </template>

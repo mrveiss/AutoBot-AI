@@ -6012,11 +6012,19 @@
       "inKnowledgeBase": "In der Wissensdatenbank",
       "reindex": "Neu indexieren",
       "push": "An Wissensdatenbank senden",
-      "collectionIdPlaceholder": "Sammlungs-ID",
       "pushing": "Wird gesendet…",
       "confirm": "Bestätigen",
       "pushFailed": "Diese Aufnahme konnte nicht zur Wissensdatenbank hinzugefügt werden. Bitte erneut versuchen.",
-      "collectionNotJoined": "Gespeichert, aber die angegebene Sammlung wurde nicht gefunden — das Transkript ist in der Wissensdatenbank, aber nicht in dieser Sammlung."
+      "collectionNotJoined": "Gespeichert, aber die angegebene Sammlung wurde nicht gefunden — das Transkript ist in der Wissensdatenbank, aber nicht in dieser Sammlung.",
+      "collection": "Sammlung",
+      "noCollection": "Keine Sammlung",
+      "collectionsFailed": "Die Sammlungen konnten nicht geladen werden.",
+      "added": "Zur Wissensdatenbank hinzugefügt: {indexed} neu, {duplicate} bereits vorhanden.",
+      "alreadyStored": "Diese Aufnahme ist bereits in der Wissensdatenbank.",
+      "addedNoCollection": "Zur Wissensdatenbank hinzugefügt, ohne Sammlung.",
+      "partialFailed": "Nur ein Teil wurde hinzugefügt: {failed} von {segments} Segmenten sind fehlgeschlagen.",
+      "allFailed": "Es konnte nichts zur Wissensdatenbank hinzugefügt werden.",
+      "handoverFailed": "Das Transkript ist fertig, konnte aber nicht zur Wissensdatenbank hinzugefügt werden."
     },
     "notices": {
       "separation": {
@@ -6188,6 +6196,18 @@
       "failed": "Die Transkription ist derzeit nicht verfügbar. Bitte versuchen Sie es erneut.",
       "open": "Aufnahme öffnen",
       "dismiss": "Ausblenden"
+    },
+    "export": {
+      "menu": "Exportieren",
+      "exporting": "Wird exportiert…",
+      "docx": "Word-Dokument (.docx)",
+      "pdf": "PDF-Dokument (.pdf)",
+      "srt": "Untertitel (.srt)",
+      "vtt": "WebVTT-Untertitel (.vtt)"
+    },
+    "speaker": {
+      "rename": "{name} umbenennen",
+      "failed": "Der Name konnte nicht gespeichert werden."
     }
   },
   "systemStatus": {

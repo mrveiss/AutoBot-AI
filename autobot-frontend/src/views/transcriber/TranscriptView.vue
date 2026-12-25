@@ -7,6 +7,8 @@ import AiAnalysisPanel from '@/components/transcriber/AiAnalysisPanel.vue'
 import WaveformPlayer from '@/components/transcriber/WaveformPlayer.vue'
 import VideoPlayer from '@/components/transcriber/VideoPlayer.vue'
 import SegmentTable from '@/components/transcriber/SegmentTable.vue'
+import ExportMenu from '@/components/transcriber/ExportMenu.vue'
+import KbPushButton from '@/components/transcriber/KbPushButton.vue'
 import RecordingNotices from '@/components/transcriber/RecordingNotices.vue'
 import TranscriptVersions from '@/components/transcriber/TranscriptVersions.vue'
 import SpeakersPanel from '@/components/transcriber/SpeakersPanel.vue'
@@ -148,6 +150,15 @@ async function onRestored() {
   readingRestored.value = false
 }
 
+// After a push: the recording may no longer carry the failure of its background run (#23731).
+async function onPushed() {
+  try {
+    recording.value = await api.getRecording(recordingId.value)
+  } catch (err) {
+    logger.warn('Failed to read the recording after the push', err)
+  }
+}
+
 const endedRuns = ref(0)
 async function pollRun() {
   try {
@@ -238,6 +249,15 @@ onMounted(load)
         />
       </fieldset>
       <RecordingNotices v-if="recording" :recording="recording" />
+      <div v-if="recording && segments.length && !isRunningAgain" class="transcript-actions flex flex-wrap items-start gap-3">
+        <KbPushButton
+          :key="recordingId"
+          :recording-id="recordingId"
+          :add-failed="recording.failure_stage === 'KnowledgeBase'"
+          @pushed="onPushed"
+        />
+        <ExportMenu :recording-id="recordingId" :filename="recording.filename" />
+      </div>
       <p v-if="playbackRefused" class="transcript-error" role="alert">{{ t('transcriber.player.refused') }}</p>
       <VideoPlayer
         v-if="mediaUrl && recording?.has_video"
@@ -267,7 +287,7 @@ onMounted(load)
           @seek="onSegmentSeek"
         />
       </fieldset>
-      <button v-if="segments.length && !showAi" type="button" class="btn btn-sm" @click="showAi = true">
+      <button v-if="segments.length && !showAi" type="button" class="ai-open btn btn-sm" @click="showAi = true">
         {{ t('transcriber.ai.title') }}
       </button>
       <AiAnalysisPanel
@@ -298,6 +318,7 @@ onMounted(load)
         :locked="isLocked"
         @seek="onSegmentSeek"
         @saved="onTextSaved"
+        @renamed="refresh"
         @outdated="refresh"
         @reassign="(id, speaker) => correct(() => api.setSegmentSpeaker(id, speaker))"
         @split="(id, position, text) => correct(() => api.splitSegment(id, position, text))"

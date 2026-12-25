@@ -2012,11 +2012,19 @@
       "inKnowledgeBase": "במסד הידע",
       "reindex": "אינדוקס מחדש",
       "push": "שלח למסד הידע",
-      "collectionIdPlaceholder": "מזהה אוסף",
       "pushing": "שולח…",
       "confirm": "אישור",
       "pushFailed": "לא ניתן היה להוסיף הקלטה זו למסד הידע. נסה שוב.",
-      "collectionNotJoined": "נשמר, אך האוסף שציינת לא נמצא — התמלול נמצא במאגר הידע אך לא באוסף הזה."
+      "collectionNotJoined": "נשמר, אך האוסף שציינת לא נמצא — התמלול נמצא במאגר הידע אך לא באוסף הזה.",
+      "collection": "אוסף",
+      "noCollection": "ללא אוסף",
+      "collectionsFailed": "לא ניתן היה לטעון את האוספים.",
+      "added": "נוסף למאגר הידע: {indexed} חדשים, {duplicate} כבר היו שם.",
+      "alreadyStored": "ההקלטה כבר נמצאת במאגר הידע.",
+      "addedNoCollection": "נוסף למאגר הידע, ללא אוסף.",
+      "partialFailed": "רק חלק נוסף: {failed} מתוך {segments} מקטעים נכשלו.",
+      "allFailed": "לא ניתן היה להוסיף דבר למאגר הידע.",
+      "handoverFailed": "התמלול מוכן, אך ההוספה למאגר הידע נכשלה."
     },
     "notices": {
       "separation": {
@@ -2188,6 +2196,18 @@
       "failed": "התמלול אינו זמין כרגע. נסו שוב.",
       "open": "פתיחת ההקלטה",
       "dismiss": "סגירה"
+    },
+    "export": {
+      "menu": "ייצוא",
+      "exporting": "מייצא…",
+      "docx": "מסמך Word ‏(.docx)",
+      "pdf": "מסמך PDF ‏(.pdf)",
+      "srt": "כתוביות (.srt)",
+      "vtt": "כתוביות WebVTT ‏(.vtt)"
+    },
+    "speaker": {
+      "rename": "שינוי השם {name}",
+      "failed": "לא ניתן היה לשמור את השם."
     }
   },
   "systemStatus": {

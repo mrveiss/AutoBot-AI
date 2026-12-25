@@ -11392,11 +11392,19 @@
       "inKnowledgeBase": "In Knowledge Base",
       "reindex": "Re-index",
       "push": "Push to KB",
-      "collectionIdPlaceholder": "Collection ID",
       "pushing": "Pushing…",
       "confirm": "Confirm",
       "pushFailed": "Could not add this recording to the knowledge base. Please try again.",
-      "collectionNotJoined": "Stored, but the collection you named was not found — the transcript is in the Knowledge Base and is not in that collection."
+      "collectionNotJoined": "Stored, but the collection you named was not found — the transcript is in the Knowledge Base and is not in that collection.",
+      "collection": "Collection",
+      "noCollection": "No collection",
+      "collectionsFailed": "The collections could not be loaded.",
+      "added": "Added to the knowledge base: {indexed} new, {duplicate} already there.",
+      "alreadyStored": "This recording is already in the knowledge base.",
+      "addedNoCollection": "Added to the knowledge base, not to any collection.",
+      "partialFailed": "Only part was added: {failed} of {segments} segments failed.",
+      "allFailed": "Nothing could be added to the knowledge base.",
+      "handoverFailed": "The transcript is ready, but adding it to the knowledge base failed."
     },
     "notices": {
       "separation": {
@@ -11556,6 +11564,18 @@
       "failed": "Transcription is not available right now. Please try again.",
       "open": "Open the recording",
       "dismiss": "Dismiss"
+    },
+    "export": {
+      "menu": "Export",
+      "exporting": "Exporting…",
+      "docx": "Word document (.docx)",
+      "pdf": "PDF document (.pdf)",
+      "srt": "Subtitles (.srt)",
+      "vtt": "WebVTT subtitles (.vtt)"
+    },
+    "speaker": {
+      "rename": "Rename {name}",
+      "failed": "The name could not be saved."
     }
   },
   "systemStatus": {

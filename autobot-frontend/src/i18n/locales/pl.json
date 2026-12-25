@@ -4831,11 +4831,19 @@
       "inKnowledgeBase": "W bazie wiedzy",
       "reindex": "Zindeksuj ponownie",
       "push": "Wyślij do bazy wiedzy",
-      "collectionIdPlaceholder": "Identyfikator kolekcji",
       "pushing": "Wysyłanie…",
       "confirm": "Potwierdź",
       "pushFailed": "Nie udało się dodać tego nagrania do bazy wiedzy. Spróbuj ponownie.",
-      "collectionNotJoined": "Zapisano, ale nie znaleziono wskazanej kolekcji — transkrypcja jest w bazie wiedzy, ale nie w tej kolekcji."
+      "collectionNotJoined": "Zapisano, ale nie znaleziono wskazanej kolekcji — transkrypcja jest w bazie wiedzy, ale nie w tej kolekcji.",
+      "collection": "Kolekcja",
+      "noCollection": "Bez kolekcji",
+      "collectionsFailed": "Nie udało się wczytać kolekcji.",
+      "added": "Dodano do bazy wiedzy: nowe: {indexed}, już obecne: {duplicate}.",
+      "alreadyStored": "To nagranie jest już w bazie wiedzy.",
+      "addedNoCollection": "Dodano do bazy wiedzy, bez kolekcji.",
+      "partialFailed": "Dodano tylko część: nie powiodło się {failed} z {segments} segmentów.",
+      "allFailed": "Niczego nie udało się dodać do bazy wiedzy.",
+      "handoverFailed": "Transkrypcja jest gotowa, ale nie udało się dodać jej do bazy wiedzy."
     },
     "notices": {
       "separation": {
@@ -5007,6 +5015,18 @@
       "failed": "Transkrypcja jest teraz niedostępna. Spróbuj ponownie.",
       "open": "Otwórz nagranie",
       "dismiss": "Zamknij"
+    },
+    "export": {
+      "menu": "Eksportuj",
+      "exporting": "Eksportowanie…",
+      "docx": "Dokument Word (.docx)",
+      "pdf": "Dokument PDF (.pdf)",
+      "srt": "Napisy (.srt)",
+      "vtt": "Napisy WebVTT (.vtt)"
+    },
+    "speaker": {
+      "rename": "Zmień nazwę: {name}",
+      "failed": "Nie udało się zapisać nazwy."
     }
   },
   "systemStatus": {

@@ -5,6 +5,7 @@ import { computed, inject, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SegmentActions from '@/components/transcriber/SegmentActions.vue'
 import SegmentWords from '@/components/transcriber/SegmentWords.vue'
+import SpeakerLabel from '@/components/transcriber/SpeakerLabel.vue'
 import {
   MAX_SEGMENT_TEXT,
   SEGMENT_EDITING,
@@ -28,6 +29,7 @@ const emit = defineEmits<{
   (e: 'reassign', segmentId: number, speakerId: number): void
   (e: 'split', segmentId: number, position: number, text: string): void
   (e: 'join', firstId: number, secondId: number): void
+  (e: 'renamed'): void
 }>()
 
 const { t } = useI18n()
@@ -44,6 +46,7 @@ const hasDraft = computed(
   () => draftIds.value.has(props.segment.id) || (props.partner !== undefined && draftIds.value.has(props.partner)),
 )
 const speakerName = computed(() => store.speakerName(props.segment.speaker_id))
+const speaker = computed(() => props.speakers.find((s) => s.id === props.segment.speaker_id))
 // Words are highlighted only while they still spell the segment: a correction drops back to plain text.
 const timedWords = computed(() => timedPieces(props.segment.text, props.segment.words))
 
@@ -135,7 +138,9 @@ function fmt(s: number) {
       'segment-edited': segment.is_edited,
     }"
   >
-    <span class="segment-speaker">{{ speakerName }}</span>
+    <span class="segment-speaker">
+      <SpeakerLabel :speaker="speaker" :name="speakerName" :locked="locked" @renamed="emit('renamed')" />
+    </span>
     <button type="button" class="segment-time btn-link" @click="emit('seek', segment.start_time)">
       {{ fmt(segment.start_time) }}
     </button>

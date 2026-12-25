@@ -5221,11 +5221,19 @@
       "inKnowledgeBase": "Na base de conhecimento",
       "reindex": "Reindexar",
       "push": "Enviar para a base de conhecimento",
-      "collectionIdPlaceholder": "ID da coleção",
       "pushing": "Enviando…",
       "confirm": "Confirmar",
       "pushFailed": "Não foi possível adicionar esta gravação à base de conhecimento. Tente novamente.",
-      "collectionNotJoined": "Guardado, mas a coleção indicada não foi encontrada — a transcrição está na base de conhecimento e não nessa coleção."
+      "collectionNotJoined": "Guardado, mas a coleção indicada não foi encontrada — a transcrição está na base de conhecimento e não nessa coleção.",
+      "collection": "Coleção",
+      "noCollection": "Sem coleção",
+      "collectionsFailed": "Não foi possível carregar as coleções.",
+      "added": "Adicionado à base de conhecimento: {indexed} novos, {duplicate} já existentes.",
+      "alreadyStored": "Esta gravação já está na base de conhecimento.",
+      "addedNoCollection": "Adicionado à base de conhecimento, sem qualquer coleção.",
+      "partialFailed": "Só foi adicionada uma parte: {failed} de {segments} segmentos falharam.",
+      "allFailed": "Não foi possível adicionar nada à base de conhecimento.",
+      "handoverFailed": "A transcrição está pronta, mas não foi possível adicioná-la à base de conhecimento."
     },
     "notices": {
       "separation": {
@@ -5397,6 +5405,18 @@
       "failed": "A transcrição não está disponível de momento. Tente novamente.",
       "open": "Abrir a gravação",
       "dismiss": "Dispensar"
+    },
+    "export": {
+      "menu": "Exportar",
+      "exporting": "A exportar…",
+      "docx": "Documento Word (.docx)",
+      "pdf": "Documento PDF (.pdf)",
+      "srt": "Legendas (.srt)",
+      "vtt": "Legendas WebVTT (.vtt)"
+    },
+    "speaker": {
+      "rename": "Mudar o nome de {name}",
+      "failed": "Não foi possível guardar o nome."
     }
   },
   "systemStatus": {

@@ -35,6 +35,10 @@ vi.mock('@/utils/debugUtils', () => ({
   createLogger: () => ({ warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() }),
 }))
 
+vi.mock('@/stores/useUserStore', () => ({ useUserStore: () => ({ isAdmin: true }) }))
+const listCollections = vi.fn()
+vi.mock('@/utils/ApiClient', () => ({ default: { call: (...args: unknown[]) => listCollections(...args) } }))
+
 import KbPushButton from '@/components/transcriber/KbPushButton.vue'
 
 const KB = en.transcriber.kbPush
@@ -62,10 +66,72 @@ function byText(wrapper: ReturnType<typeof mount>, text: string) {
   return wrapper.findAll('button').find(b => b.text().includes(text))
 }
 
+function outcome(over: Record<string, unknown>) {
+  const collection = { added: 0, already_present: 0, missing: 0 }
+  return { status: 'ok', segments: 3, indexed: 2, duplicate: 1, failed: 0, collection, ...over }
+}
+
+async function pushInto(collection: string, answer: unknown) {
+  kbPush.mockResolvedValue(answer)
+  const wrapper = await mountButton(false)
+  await byText(wrapper, KB.push)!.trigger('click')
+  await wrapper.find('select').setValue(collection)
+  await byText(wrapper, KB.confirm)!.trigger('click')
+  await flushPromises()
+  return wrapper.findAll('.kb-outcome').map((line) => line.text())
+}
+
+describe('KbPushButton: what each push answer says (#22861)', () => {
+  beforeEach(() => {
+    kbPush.mockReset()
+    listCollections.mockResolvedValue({ collections: [{ id: 'c-1', name: 'Meetings' }] })
+  })
+
+  it('ok counts what was added', async () => {
+    const lines = await pushInto('c-1', outcome({ collection: { added: 3, already_present: 0, missing: 0 } }))
+    expect(lines).toEqual(['Added to the knowledge base: 2 new, 1 already there.'])
+  })
+
+  it('ok with nothing to add says it is already stored', async () => {
+    const lines = await pushInto('c-1', outcome({ segments: 0, indexed: 0, duplicate: 0 }))
+    expect(lines).toEqual([KB.alreadyStored])
+  })
+
+  it('partial says which part failed and that the collection was not joined', async () => {
+    const lines = await pushInto('c-1', outcome({ status: 'partial', failed: 1 }))
+    expect(lines).toEqual(['Only part was added: 1 of 3 segments failed.', KB.collectionNotJoined])
+  })
+
+  it('partial without a chosen collection is not reported as a lost collection', async () => {
+    const lines = await pushInto('none', outcome({ status: 'partial', collection: { added: 0, already_present: 0, missing: 3 } }))
+    expect(lines).toEqual([KB.addedNoCollection])
+  })
+
+  it('failed says nothing was added', async () => {
+    const lines = await pushInto('c-1', outcome({ status: 'failed', indexed: 0, duplicate: 0, failed: 3 }))
+    expect(lines).toEqual([KB.allFailed])
+  })
+
+  it('offers a retry when the background run could not add the recording (#23731)', async () => {
+    kbStatus.mockResolvedValue({ pushed: false })
+    kbPush.mockResolvedValue(outcome({}))
+    const wrapper = mount(KbPushButton, { props: { recordingId: 7, addFailed: true }, global: { plugins: [i18n] } })
+    await flushPromises()
+
+    expect(wrapper.find('.kb-add-failed').text()).toContain(KB.handoverFailed)
+    await wrapper.find('.kb-retry').trigger('click')
+    await flushPromises()
+    expect(kbPush).toHaveBeenCalledExactlyOnceWith(7, 'none')
+    expect(wrapper.emitted('pushed')).toHaveLength(1)
+  })
+})
+
 describe('KbPushButton strings and failure reporting (#17535)', () => {
   beforeEach(() => {
     kbPush.mockReset()
     kbStatus.mockReset()
+    listCollections.mockReset()
+    listCollections.mockResolvedValue({ collections: [{ id: 'c-1', name: 'Meetings' }] })
   })
 
   it('renders the not-yet-pushed label from the locale file', async () => {
@@ -92,7 +158,7 @@ describe('KbPushButton strings and failure reporting (#17535)', () => {
     expect(wrapper.text()).not.toContain(KB.inKnowledgeBase)
 
     await byText(wrapper, DE.reindex)!.trigger('click')
-    expect(wrapper.find('input').attributes('placeholder')).toBe(DE.collectionIdPlaceholder)
+    expect(wrapper.find('label').text()).toContain(DE.collection)
     expect(byText(wrapper, DE.confirm)).toBeDefined()
   })
 
@@ -103,11 +169,19 @@ describe('KbPushButton strings and failure reporting (#17535)', () => {
     expect(byText(wrapper, KB.reindex)).toBeDefined()
   })
 
-  it('translates the collection placeholder, which the text detector cannot see', async () => {
+  it('offers the collections by name and sends the chosen id (#17533)', async () => {
+    kbPush.mockResolvedValue(outcome({}))
     const wrapper = await mountButton(false)
     await byText(wrapper, KB.push)!.trigger('click')
 
-    expect(wrapper.find('input').attributes('placeholder')).toBe(KB.collectionIdPlaceholder)
+    expect(wrapper.find('input').exists()).toBe(false)
+    expect(wrapper.findAll('option').map((o) => o.text())).toEqual([KB.noCollection, 'Meetings'])
+    await wrapper.find('select').setValue('c-1')
+    await byText(wrapper, KB.confirm)!.trigger('click')
+    await flushPromises()
+
+    expect(kbPush).toHaveBeenCalledExactlyOnceWith(7, 'c-1')
+    expect(wrapper.emitted('pushed')).toHaveLength(1)
   })
 
   it('translates the confirm label and its pending form, both interpolated literals before', async () => {

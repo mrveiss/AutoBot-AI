@@ -537,11 +537,6 @@
   "b038cc60",
   "fd678690"
  ],
- "autobot-frontend/src/components/transcriber/ExportMenu.vue": [
-  "22ea305b",
-  "2e7389f6",
-  "dad71c60"
- ],
  "autobot-frontend/src/components/transcriber/UploadModal.vue": [
   "1d4ef8aa",
   "bb7a1e2b"

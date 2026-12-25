@@ -4848,11 +4848,19 @@
       "inKnowledgeBase": "Zināšanu bāzē",
       "reindex": "Pārindeksēt",
       "push": "Nosūtīt uz zināšanu bāzi",
-      "collectionIdPlaceholder": "Kolekcijas ID",
       "pushing": "Nosūta…",
       "confirm": "Apstiprināt",
       "pushFailed": "Neizdevās pievienot šo ierakstu zināšanu bāzei. Lūdzu, mēģiniet vēlreiz.",
-      "collectionNotJoined": "Saglabāts, bet norādītā kolekcija netika atrasta — transkripts ir zināšanu bāzē, taču nav šajā kolekcijā."
+      "collectionNotJoined": "Saglabāts, bet norādītā kolekcija netika atrasta — transkripts ir zināšanu bāzē, taču nav šajā kolekcijā.",
+      "collection": "Kolekcija",
+      "noCollection": "Bez kolekcijas",
+      "collectionsFailed": "Kolekcijas neizdevās ielādēt.",
+      "added": "Pievienots zināšanu bāzei: {indexed} jauni, {duplicate} jau bija.",
+      "alreadyStored": "Šis ieraksts jau ir zināšanu bāzē.",
+      "addedNoCollection": "Pievienots zināšanu bāzei, nevienā kolekcijā neievietojot.",
+      "partialFailed": "Pievienota tikai daļa: neizdevās {failed} no {segments} segmentiem.",
+      "allFailed": "Zināšanu bāzei neko neizdevās pievienot.",
+      "handoverFailed": "Atšifrējums ir gatavs, bet to neizdevās pievienot zināšanu bāzei."
     },
     "notices": {
       "separation": {
@@ -5024,6 +5032,18 @@
       "failed": "Transkripcija pašlaik nav pieejama. Lūdzu, mēģiniet vēlreiz.",
       "open": "Atvērt ierakstu",
       "dismiss": "Aizvērt"
+    },
+    "export": {
+      "menu": "Eksportēt",
+      "exporting": "Eksportē…",
+      "docx": "Word dokuments (.docx)",
+      "pdf": "PDF dokuments (.pdf)",
+      "srt": "Subtitri (.srt)",
+      "vtt": "WebVTT subtitri (.vtt)"
+    },
+    "speaker": {
+      "rename": "Pārdēvēt {name}",
+      "failed": "Vārdu neizdevās saglabāt."
     }
   },
   "systemStatus": {

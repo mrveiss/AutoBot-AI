@@ -5513,11 +5513,19 @@
       "inKnowledgeBase": "Dans la base de connaissances",
       "reindex": "Réindexer",
       "push": "Envoyer à la base de connaissances",
-      "collectionIdPlaceholder": "ID de collection",
       "pushing": "Envoi…",
       "confirm": "Confirmer",
       "pushFailed": "Impossible d'ajouter cet enregistrement à la base de connaissances. Veuillez réessayer.",
-      "collectionNotJoined": "Enregistré, mais la collection indiquée est introuvable — la transcription est dans la base de connaissances et non dans cette collection."
+      "collectionNotJoined": "Enregistré, mais la collection indiquée est introuvable — la transcription est dans la base de connaissances et non dans cette collection.",
+      "collection": "Collection cible",
+      "noCollection": "Aucune collection",
+      "collectionsFailed": "Impossible de charger les collections.",
+      "added": "Ajouté à la base de connaissances : {indexed} nouveaux, {duplicate} déjà présents.",
+      "alreadyStored": "Cet enregistrement est déjà dans la base de connaissances.",
+      "addedNoCollection": "Ajouté à la base de connaissances, sans collection.",
+      "partialFailed": "Ajout partiel : {failed} segments sur {segments} ont échoué.",
+      "allFailed": "Rien n'a pu être ajouté à la base de connaissances.",
+      "handoverFailed": "La transcription est prête, mais son ajout à la base de connaissances a échoué."
     },
     "notices": {
       "separation": {
@@ -5689,6 +5697,18 @@
       "failed": "La transcription est momentanément indisponible. Veuillez réessayer.",
       "open": "Ouvrir l'enregistrement",
       "dismiss": "Ignorer"
+    },
+    "export": {
+      "menu": "Exporter",
+      "exporting": "Exportation…",
+      "docx": "Document Word (.docx)",
+      "pdf": "Document PDF (.pdf)",
+      "srt": "Sous-titres (.srt)",
+      "vtt": "Sous-titres WebVTT (.vtt)"
+    },
+    "speaker": {
+      "rename": "Renommer {name}",
+      "failed": "Impossible d'enregistrer le nom."
     }
   },
   "systemStatus": {
