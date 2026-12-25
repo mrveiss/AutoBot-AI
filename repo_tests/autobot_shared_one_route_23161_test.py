@@ -284,6 +284,7 @@ def test_a_directory_variable_is_recognised() -> None:
         "env = {'PYTHONPATH': str(root / 'autobot_shared')}",
         "env = {'PYTHONPATH': '/app/autobot_shared:/app'}",
         "env['PYTHONPATH'] = f'{a}:{root}/autobot_shared:{b}'",
+        "env['PYTHONPATH'] = f'{root}/autobot_shared{os.pathsep}{b}'",
         "shared = root / 'autobot_shared'\nenv['PYTHONPATH'] = f'{a}:{shared}'",
     ],
 )

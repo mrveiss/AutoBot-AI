@@ -15,8 +15,9 @@ A bare name that resolves to the importer's own module (the backend's ``models``
 module, not this defect (#23094 covers shared names); :func:`is_own_module` decides that from tracked files. A
 re-export shim is not "own": it is the shared module under its bare name.
 
-Not seen, stated rather than discovered later: a module name or path built at run time, a YAML list that holds
-the path one item per line, and Celery or log-config dotted strings (none named a shared module when written).
+Not seen, stated rather than discovered later: a module name or path built at run time or joined with ``+``, a
+module name held in a list or table and imported from there (``startup_validator`` had one), a YAML list that holds
+the path one item per line, and Celery or log-config dotted strings.
 """
 
 from __future__ import annotations
@@ -125,6 +126,15 @@ def _holds_package_dir(text: str) -> bool:
     return any(part.rstrip("/").rsplit("/", 1)[-1] == _SHARED_PACKAGE for part in text.split(":"))
 
 
+def _rendered(part: ast.AST, is_package_dir: Callable[[ast.AST], bool]) -> str:
+    """One part of an f-string as text: the directory, the path separator, or opaque text."""
+    if isinstance(part, ast.Constant):
+        return str(part.value)
+    if isinstance(part.value, ast.Attribute) and part.value.attr == "pathsep":
+        return ":"
+    return _SHARED_PACKAGE if is_package_dir(part.value) else "\0"
+
+
 def _is_package_dir(expr: ast.AST, assigned: dict[str, list[ast.AST]], seen: frozenset[str]) -> bool:
     """Whether *expr* evaluates to the ``autobot_shared`` directory (``.parent`` of it does not)."""
 
@@ -136,12 +146,7 @@ def _is_package_dir(expr: ast.AST, assigned: dict[str, list[ast.AST]], seen: fro
     if isinstance(expr, ast.BinOp):
         return isinstance(expr.op, ast.Div) and again(expr.right)
     if isinstance(expr, ast.JoinedStr):
-        # Render the string: a formatted value is either the directory or opaque text.
-        rendered = "".join(
-            str(part.value) if isinstance(part, ast.Constant) else (_SHARED_PACKAGE if again(part.value) else "\0")
-            for part in expr.values
-        )
-        return _holds_package_dir(rendered)
+        return _holds_package_dir("".join(_rendered(part, again) for part in expr.values))
     if isinstance(expr, (ast.Tuple, ast.List)):
         return any(again(item) for item in expr.elts)
     if isinstance(expr, ast.Name) and expr.id not in seen:
