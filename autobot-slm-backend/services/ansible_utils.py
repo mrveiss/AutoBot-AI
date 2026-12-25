@@ -68,12 +68,13 @@ _RECAP_LINE_RE = re.compile(
 def ansible_config_env(ansible_dir) -> dict:
     """``ANSIBLE_CONFIG`` naming the repo's ansible.cfg, so its inventory settings always apply (#19475).
 
-    ``AUTOBOT_REDIS_PORT`` goes with it: ``inventory/group_vars/all.yml`` reads the Redis port from the
-    environment and outranks the generated inventory, and the SSOT may have it from ``.env`` only (#23838).
+    The Redis ports go with it: ``inventory/group_vars/all.yml`` and the Redis role read them from the
+    environment, the first outranks the generated inventory, and the SSOT may have them from ``.env`` only (#23838).
     """
     return {
         "ANSIBLE_CONFIG": str(Path(ansible_dir) / "ansible.cfg"),
         "AUTOBOT_REDIS_PORT": str(config.port.redis),
+        "AUTOBOT_REDIS_TLS_PORT": str(config.tls.redis_tls_port),
     }
 
 

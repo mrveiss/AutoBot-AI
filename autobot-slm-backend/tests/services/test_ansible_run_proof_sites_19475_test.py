@@ -76,7 +76,11 @@ def test_multi_host_check_fails_on_any_bad_recap_line_or_marker_but_needs_no_tar
 
 
 def test_ansible_config_env_names_the_repo_cfg(utils, tmp_path) -> None:
-    expected = {"ANSIBLE_CONFIG": str(tmp_path / "ansible.cfg"), "AUTOBOT_REDIS_PORT": str(utils.config.port.redis)}
+    expected = {
+        "ANSIBLE_CONFIG": str(tmp_path / "ansible.cfg"),
+        "AUTOBOT_REDIS_PORT": str(utils.config.port.redis),
+        "AUTOBOT_REDIS_TLS_PORT": str(utils.config.tls.redis_tls_port),
+    }
     assert utils.ansible_config_env(tmp_path) == expected
     assert utils.ansible_subprocess_env(tmp_path, X="1")["ANSIBLE_CONFIG"] == str(tmp_path / "ansible.cfg")
 

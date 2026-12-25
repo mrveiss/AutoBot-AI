@@ -157,6 +157,9 @@ def test_the_shared_builders_carry_the_ssot_port(monkeypatch, tmp_path) -> None:
     utils = _ansible_utils()
     monkeypatch.setattr(config.port, "redis", 6400)
     assert utils.ansible_config_env(tmp_path)["AUTOBOT_REDIS_PORT"] == "6400"
-    assert "AUTOBOT_REDIS_PORT" in _detached_allowlist(), "a detached self-update would lose it"
+    monkeypatch.setattr(config.tls, "redis_tls_port", 6401)
+    assert utils.ansible_config_env(tmp_path)["AUTOBOT_REDIS_TLS_PORT"] == "6401"
+    lost = {"AUTOBOT_REDIS_PORT", "AUTOBOT_REDIS_TLS_PORT"} - set(_detached_allowlist())
+    assert not lost, f"a detached self-update would lose {lost}"
     bare = utils.bare_inventory_args("node-a")
     assert json.loads(bare[bare.index("-e") + 1])["redis_port"] == 6400
