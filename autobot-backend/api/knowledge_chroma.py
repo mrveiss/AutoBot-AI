@@ -28,8 +28,9 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
-from knowledge.own_store import OWN_STORE_UNAVAILABLE, explorer_view
+from knowledge.own_store import OWN_STORE_UNAVAILABLE, OwnStoreUnavailable, explorer_view
 from utils.async_chromadb_client import get_async_chromadb_client
+from utils.catalog_http_exceptions import raise_service_unavailable
 
 logger = get_logger(__name__)
 
@@ -163,6 +164,8 @@ async def get_collection_detail(
             error=_store_note(client),
         )
 
+    except OwnStoreUnavailable:
+        raise_service_unavailable(context=OWN_STORE_UNAVAILABLE)
     except Exception as e:
         if _is_collection_not_found(e):
             logger.warning(f"Collection not found: {name}")
@@ -250,6 +253,8 @@ async def list_documents(
 
     except HTTPException:
         raise
+    except OwnStoreUnavailable:
+        raise_service_unavailable(context=OWN_STORE_UNAVAILABLE)
     except Exception as e:
         # ChromaDB signals a genuinely missing collection differently across
         # versions (ValueError in <1.0, NotFoundError in 1.x) — detect by
@@ -346,6 +351,8 @@ async def search_collection(
 
     except HTTPException:
         raise
+    except OwnStoreUnavailable:
+        raise_service_unavailable(context=OWN_STORE_UNAVAILABLE)
     except Exception as e:
         if _is_collection_not_found(e):
             logger.warning(f"Collection not found: {name}")

@@ -19,8 +19,9 @@ import knowledge_factory
 import utils.async_chromadb_client as async_mod
 import utils.chromadb_client as sync_mod
 from api import knowledge_graph_sections as sections
-from api.knowledge_chroma import get_collection_detail, list_collections
+from api.knowledge_chroma import get_collection_detail, list_collections, list_documents, search_collection
 from api.knowledge_graph_sections import _built_buckets
+from api.schemas_knowledge_chroma import ChromaSearchRequest
 from api.schemas_knowledge_graph import GraphRequest
 from knowledge import chroma_settings, own_store
 from knowledge.backends.async_chromadb_adapter import AsyncChromaDBClient
@@ -147,9 +148,15 @@ async def test_an_unreadable_own_store_leaves_the_default_results_and_says_so(st
     assert response.error == own_store.OWN_STORE_UNAVAILABLE
     assert {c.name for c in response.data} == {"autobot_docs", "autobot_memory", _COMPANY}
     assert (await get_collection_detail(name=_COMPANY, _=True)).error == own_store.OWN_STORE_UNAVAILABLE
-    with pytest.raises(HTTPException) as unknown:
-        await get_collection_detail(name="absent", _=True)
-    assert unknown.value.status_code == 500, "absence is unknown while a store is unreadable"
+    reads = (
+        lambda: get_collection_detail(name="absent", _=True),
+        lambda: list_documents(name="absent", request=None, limit=10, offset=0, _=True),
+        lambda: search_collection(name="absent", request=ChromaSearchRequest(query="q"), http_request=None, _=True),
+    )
+    for read in reads:
+        with pytest.raises(HTTPException) as unknown:
+            await read()
+        assert unknown.value.status_code == 503, "absence is unknown while a store is unreadable"
 
 
 @pytest.mark.parametrize("path", ["data/chromadb", "./data/chromadb"])
