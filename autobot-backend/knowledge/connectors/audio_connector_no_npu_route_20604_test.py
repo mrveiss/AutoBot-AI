@@ -131,13 +131,6 @@ async def test_audio_that_cannot_be_measured_fails_and_is_never_transcribed(tmp_
 
 
 @pytest.mark.asyncio
-async def test_a_recording_over_the_length_limit_is_refused(tmp_path, monkeypatch):
-    monkeypatch.setenv("AUTOBOT_KB_AUDIO_MAX_SECONDS", "1")
-    with pytest.raises(UnmeasurableAudioError):
-        await _connector()._run_transcription(_wav(tmp_path / "long.wav", 0.5, seconds=2.0))
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(("configured", "expected"), [(120.0, 120.0), (1.0, 30.0)])
 async def test_each_piece_gets_at_least_its_own_duration(tmp_path, configured, expected):
     transcribe = AsyncMock(return_value=PieceTranscript(_TEXT))

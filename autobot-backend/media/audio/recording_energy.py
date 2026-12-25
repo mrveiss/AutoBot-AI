@@ -5,8 +5,8 @@
 """Decode a recording to the STT format and measure how loud each short window of it is (#23678).
 
 Knowledge ingest keeps an acoustic silence check on recordings of any realistic length.
-``decode.decode_audio_bytes_async`` loads a whole upload into memory and refuses long audio, so this goes
-through the same hardened ``FFmpegService`` into a file and reads the levels block by block.
+A recording of any length goes through the hardened ``FFmpegService`` into a file, and its levels are read
+block by block (#23731).
 """
 
 import asyncio
@@ -19,9 +19,9 @@ import numpy as np
 
 from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.audio_wav import wav_duration_seconds
-from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio.decode import sniff_suffix
+from media.audio.disk_reserve import MediaLimitError, require_disk_reserve
 from media.audio.ffmpeg_service import ALLOWED_EXTENSIONS, EXTENSION_TO_FORMAT, get_ffmpeg_service
 
 logger = get_logger(__name__)
@@ -31,7 +31,7 @@ _WINDOWS_PER_BLOCK = 100
 
 
 class UnmeasurableAudioError(RuntimeError):
-    """The recording could not be decoded or is too long, so it cannot be checked for silence."""
+    """The recording could not be decoded, so it cannot be checked for silence."""
 
 
 @dataclass(frozen=True)
@@ -91,6 +91,7 @@ def _with_matching_suffix(path: str, work_dir: str) -> str:
     if agrees and not os.path.islink(path):
         return path
     copy = os.path.join(work_dir, f"source{suffix if agrees else found}")
+    require_disk_reserve(work_dir, os.path.getsize(path))
     shutil.copyfile(path, copy)
     return copy
 
@@ -100,15 +101,13 @@ def _family(suffix: str) -> str:
     return {"m4a": "mp4", "mov": "mp4", "matroska": "webm"}.get(name, name)
 
 
-def _measure_wav(wav_path: str, max_seconds: float) -> AudioEnergy:
+def measure_wav_levels(wav_path: str) -> AudioEnergy:
     """Window RMS levels of a mono 16-bit WAV, read in bounded blocks. BLOCKING."""
     from voice_processing.hallucination_filter import PEAK_WINDOW_MS, window_rms
 
     with wave.open(wav_path, "rb") as wav:
         rate = wav.getframerate()
         seconds = wav_duration_seconds(wav)
-        if seconds > max_seconds:
-            raise UnmeasurableAudioError(f"Recording is longer than the {max_seconds:.0f}s limit")
         window = max(1, int(rate * PEAK_WINDOW_MS / 1000))
         levels = [np.zeros(0)]
         while frames := wav.readframes(window * _WINDOWS_PER_BLOCK):
@@ -121,17 +120,14 @@ async def decode_and_measure(path: str, work_dir: str) -> tuple[str, AudioEnergy
     """Decode *path* into a 16 kHz mono WAV inside *work_dir*; returns that path and its levels.
 
     Raises :class:`UnmeasurableAudioError`: a caller must then not use any transcript of the recording. A decode
-    that runs out of time stays a ``TimeoutError``: it says nothing about the recording.
+    that stalls stays a ``TimeoutError``, a full disk or too long a recording a ``MediaLimitError``.
     """
-    max_seconds = float(env("AUTOBOT_KB_AUDIO_MAX_SECONDS"))
     wav_path = os.path.join(work_dir, "decoded.wav")
     try:
         source = await asyncio.to_thread(_with_matching_suffix, path, work_dir)
-        await get_ffmpeg_service().extract_audio(
-            source, wav_path, sample_rate=STT_SAMPLE_RATE, max_duration=max_seconds + 1.0
-        )
-        return wav_path, await asyncio.to_thread(_measure_wav, wav_path, max_seconds)
-    except (TimeoutError, UnmeasurableAudioError):
+        await get_ffmpeg_service().extract_audio(source, wav_path, sample_rate=STT_SAMPLE_RATE)
+        return wav_path, await asyncio.to_thread(measure_wav_levels, wav_path)
+    except (TimeoutError, MediaLimitError):
         raise
     except (OSError, ValueError, RuntimeError, EOFError, wave.Error) as exc:
         logger.warning("Could not decode %s to check it for silence: %s", path, exc)
