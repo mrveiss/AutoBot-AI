@@ -51,13 +51,15 @@ except ImportError:
 
 
 def _get_config_default(key: str, fallback: str) -> str:
-    """Get configuration value with fallback."""
-    if _config_available:
-        try:
-            return str(config_manager.get_config_section("terminal_input", {}).get(key, fallback))
-        except Exception:
-            return fallback
-    return fallback
+    """The ``terminal_input`` setting *key*, or *fallback* when it is not configured or cannot be read."""
+    if not _config_available:
+        return fallback
+    try:
+        value = (config_manager.get_config_section("terminal_input") or {}).get(key)
+    except Exception:
+        logger.warning("Could not read terminal_input.%s, using its default", key, exc_info=True)
+        return fallback
+    return fallback if value is None else str(value)
 
 
 class InputTimeoutError(Exception):
