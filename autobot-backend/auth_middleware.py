@@ -178,11 +178,7 @@ class AuthenticationMiddleware:
             )
 
         def _load_pem(pem: str):
-            return serialization.load_pem_private_key(
-                pem.encode("utf-8"),
-                password=None,
-                backend=default_backend(),
-            )
+            return serialization.load_pem_private_key(pem.encode("utf-8"), password=None, backend=default_backend())
 
         # Tier 1: env var
         pem_private = ssot_config.misc.jwt_private_key
