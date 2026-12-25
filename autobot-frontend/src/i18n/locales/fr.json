@@ -5635,7 +5635,10 @@
     "player": {
       "refused": "La lecture a été refusée. Reconnectez-vous ou rechargez la page.",
       "play": "Lire",
-      "pause": "Mettre en pause"
+      "pause": "Mettre en pause",
+      "back": "Reculer de 10 secondes",
+      "forward": "Avancer de 10 secondes",
+      "position": "Position de lecture"
     },
     "upload": {
       "failed": "Le téléversement a échoué. Veuillez réessayer.",

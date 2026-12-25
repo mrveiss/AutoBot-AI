@@ -132,7 +132,7 @@ function fmt(s: number) {
 
 <template>
   <div
-    class="segment-row"
+    class="segment-row flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-autobot-border px-2 py-3"
     :class="{
       'segment-active bg-autobot-bg-tertiary shadow-[inset_3px_0_0_var(--color-primary)]': active,
       'segment-edited': segment.is_edited,
@@ -141,15 +141,16 @@ function fmt(s: number) {
     <span class="segment-speaker">
       <SpeakerLabel :speaker="speaker" :name="speakerName" :locked="locked" @renamed="emit('renamed')" />
     </span>
-    <button type="button" class="segment-time btn-link" @click="emit('seek', segment.start_time)">
+    <button type="button" class="segment-time btn-link font-mono text-sm" @click="emit('seek', segment.start_time)">
       {{ fmt(segment.start_time) }}
     </button>
-    <div class="segment-text-cell">
+    <!-- On its own line below speaker and time on a narrow screen (#23668). -->
+    <div class="segment-text-cell min-w-0 basis-full break-words sm:basis-0 sm:flex-1">
       <span v-if="segment.is_overlap" class="segment-overlap">{{ t('transcriber.overlap') }}</span>
       <textarea
         v-if="isSplitting"
         ref="splitBox"
-        class="segment-split-input"
+        class="segment-split-input w-full"
         rows="2"
         readonly
         :value="segment.text"
@@ -163,7 +164,7 @@ function fmt(s: number) {
         :aria-label="t('transcriber.correct.text')"
         :maxlength="MAX_SEGMENT_TEXT"
         :readonly="locked"
-        class="segment-edit-input"
+        class="segment-edit-input w-full"
         rows="2"
         @blur="onEditorBlur"
         @keydown.enter.exact.prevent="saveByKey"

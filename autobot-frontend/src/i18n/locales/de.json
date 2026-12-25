@@ -6134,7 +6134,10 @@
     "player": {
       "refused": "Die Wiedergabe wurde abgelehnt. Melden Sie sich erneut an oder laden Sie die Seite neu.",
       "play": "Abspielen",
-      "pause": "Anhalten"
+      "pause": "Anhalten",
+      "back": "10 Sekunden zurück",
+      "forward": "10 Sekunden vor",
+      "position": "Wiedergabeposition"
     },
     "upload": {
       "failed": "Das Hochladen ist fehlgeschlagen. Bitte versuchen Sie es erneut.",

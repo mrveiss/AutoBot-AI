@@ -11514,7 +11514,10 @@
     "player": {
       "refused": "Playback was refused. Sign in again or reload the page.",
       "play": "Play",
-      "pause": "Pause"
+      "pause": "Pause",
+      "back": "Back 10 seconds",
+      "forward": "Forward 10 seconds",
+      "position": "Playback position"
     },
     "upload": {
       "failed": "The upload failed. Please try again.",

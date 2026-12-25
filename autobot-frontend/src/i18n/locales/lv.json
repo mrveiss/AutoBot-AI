@@ -4970,7 +4970,10 @@
     "player": {
       "refused": "Atskaņošana tika atteikta. Piesakieties vēlreiz vai pārlādējiet lapu.",
       "play": "Atskaņot",
-      "pause": "Pauzēt"
+      "pause": "Pauzēt",
+      "back": "10 sekundes atpakaļ",
+      "forward": "10 sekundes uz priekšu",
+      "position": "Atskaņošanas pozīcija"
     },
     "upload": {
       "failed": "Augšupielāde neizdevās. Mēģiniet vēlreiz.",

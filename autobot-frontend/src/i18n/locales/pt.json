@@ -5343,7 +5343,10 @@
     "player": {
       "refused": "A reprodução foi recusada. Inicie sessão novamente ou recarregue a página.",
       "play": "Reproduzir",
-      "pause": "Pausar"
+      "pause": "Pausar",
+      "back": "Recuar 10 segundos",
+      "forward": "Avançar 10 segundos",
+      "position": "Posição de reprodução"
     },
     "upload": {
       "failed": "O carregamento falhou. Tente novamente.",

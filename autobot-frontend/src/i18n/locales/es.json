@@ -6142,7 +6142,10 @@
     "player": {
       "refused": "Se rechazó la reproducción. Vuelva a iniciar sesión o recargue la página.",
       "play": "Reproducir",
-      "pause": "Pausar"
+      "pause": "Pausar",
+      "back": "Retroceder 10 segundos",
+      "forward": "Avanzar 10 segundos",
+      "position": "Posición de reproducción"
     },
     "upload": {
       "failed": "La subida ha fallado. Inténtelo de nuevo.",

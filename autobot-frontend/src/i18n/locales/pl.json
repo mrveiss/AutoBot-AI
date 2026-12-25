@@ -4953,7 +4953,10 @@
     "player": {
       "refused": "Odmówiono odtwarzania. Zaloguj się ponownie lub odśwież stronę.",
       "play": "Odtwórz",
-      "pause": "Wstrzymaj"
+      "pause": "Wstrzymaj",
+      "back": "10 sekund wstecz",
+      "forward": "10 sekund naprzód",
+      "position": "Pozycja odtwarzania"
     },
     "upload": {
       "failed": "Przesyłanie nie powiodło się. Spróbuj ponownie.",

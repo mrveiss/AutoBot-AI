@@ -259,23 +259,24 @@ onMounted(load)
         <ExportMenu :recording-id="recordingId" :filename="recording.filename" />
       </div>
       <p v-if="playbackRefused" class="transcript-error" role="alert">{{ t('transcriber.player.refused') }}</p>
-      <VideoPlayer
-        v-if="mediaUrl && recording?.has_video"
-        ref="player"
-        class="transcript-player"
-        :video-url="mediaUrl"
-        @failed="onPlayerFailed"
-        @seek="onPlaybackProgress"
-      />
-      <WaveformPlayer
-        v-else-if="mediaUrl"
-        ref="player"
-        class="transcript-player"
-        :audio-url="mediaUrl"
-        @failed="onPlayerFailed"
-        :peaks="waveformPeaks"
-        @seek="onPlaybackProgress"
-      />
+      <!-- Stays at the top while the transcript scrolls under it (#23668). -->
+      <div v-if="mediaUrl" class="transcript-player-dock sticky top-0 z-10 rounded-lg border border-autobot-border bg-autobot-bg-card p-2">
+        <VideoPlayer
+          v-if="recording?.has_video"
+          ref="player"
+          :video-url="mediaUrl"
+          @failed="onPlayerFailed"
+          @seek="onPlaybackProgress"
+        />
+        <WaveformPlayer
+          v-else
+          ref="player"
+          :audio-url="mediaUrl"
+          @failed="onPlayerFailed"
+          :peaks="waveformPeaks"
+          @seek="onPlaybackProgress"
+        />
+      </div>
       <!-- A disabled fieldset keeps a name that is being typed, where taking the panel away would drop it. -->
       <fieldset v-if="recording && speakers.length" class="transcript-controls m-0 min-w-0 border-0 p-0" :disabled="isLocked">
         <SpeakersPanel :project-id="recording.project_id" :speakers="speakers" @changed="refresh" />
@@ -300,7 +301,7 @@ onMounted(load)
         @close="showAi = false"
         @seek="onSegmentSeek"
       />
-      <div v-if="segments.length" class="transcript-filters flex flex-wrap gap-2">
+      <div v-if="segments.length" class="transcript-filters flex flex-wrap gap-2 [&>*]:min-w-0 [&>*]:flex-1 [&>*]:basis-40 [&>*]:rounded [&>*]:border [&>*]:border-autobot-border [&>*]:bg-autobot-bg-card [&>*]:p-2">
         <input v-model="query" type="search" :aria-label="t('transcriber.filter.search')" :placeholder="t('transcriber.filter.search')" />
         <select v-model="speakerFilter" :aria-label="t('transcriber.filter.speaker')">
           <option :value="null">{{ t('transcriber.filter.allSpeakers') }}</option>
@@ -337,10 +338,6 @@ onMounted(load)
   flex-direction: column;
   gap: 1rem;
   padding: 1rem;
-}
-
-.transcript-player {
-  margin-bottom: 0.5rem;
 }
 
 .transcript-state {

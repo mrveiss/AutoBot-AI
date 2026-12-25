@@ -37,6 +37,12 @@ watch(() => props.audioUrl, load)
 // Emit progress so the parent view can sync the active segment in SegmentTable.
 watch(currentTime, (seconds) => emit('seek', seconds))
 
+const SKIP_S = 10
+
+function skip(delta: number) {
+  seekTo(Math.min(duration.value, Math.max(0, currentTime.value + delta)))
+}
+
 // Exposed so the parent view can seek the player when a segment is clicked.
 defineExpose({ seekTo, reload })
 
@@ -49,12 +55,29 @@ function fmt(s: number) {
 <template>
   <div class="waveform-player">
     <div ref="container" class="waveform-container" />
-    <div class="waveform-controls">
-      <button class="btn btn-icon" @click="togglePlay" :aria-label="t(isPlaying ? 'transcriber.player.pause' : 'transcriber.player.play')">
-        <span v-if="isPlaying">⏸</span>
-        <span v-else>▶</span>
+    <!-- The drawn waveform takes a pointer only: these are its keyboard equivalents (#23668). -->
+    <div class="waveform-controls flex flex-wrap items-center gap-2">
+      <button type="button" class="waveform-back btn btn-icon" :aria-label="t('transcriber.player.back')" :title="t('transcriber.player.back')" @click="skip(-SKIP_S)">
+        <span aria-hidden="true">⏪</span>
       </button>
-      <span class="waveform-time">{{ fmt(currentTime) }} / {{ fmt(duration) }}</span>
+      <button type="button" class="waveform-play btn btn-icon" :aria-label="t(isPlaying ? 'transcriber.player.pause' : 'transcriber.player.play')" @click="togglePlay">
+        <span aria-hidden="true">{{ isPlaying ? '⏸' : '▶' }}</span>
+      </button>
+      <button type="button" class="waveform-forward btn btn-icon" :aria-label="t('transcriber.player.forward')" :title="t('transcriber.player.forward')" @click="skip(SKIP_S)">
+        <span aria-hidden="true">⏩</span>
+      </button>
+      <input
+        type="range"
+        class="waveform-position min-w-0 flex-1 basis-24"
+        min="0"
+        step="1"
+        :max="Math.floor(duration)"
+        :value="Math.floor(currentTime)"
+        :aria-label="t('transcriber.player.position')"
+        :aria-valuetext="`${fmt(currentTime)} / ${fmt(duration)}`"
+        @input="seekTo(Number(($event.target as HTMLInputElement).value))"
+      />
+      <span class="waveform-time whitespace-nowrap font-mono text-sm">{{ fmt(currentTime) }} / {{ fmt(duration) }}</span>
     </div>
   </div>
 </template>
