@@ -19,6 +19,7 @@ from repo_tests._paths import repo_root
 
 from autobot_shared.env_registry import REGISTRY
 from autobot_shared.ssot_config import PortConfig
+from autobot_shared.ssot_log_viewer import LogViewerSettings
 from autobot_shared.testkit.module_loader import load_module_from_path
 
 _ROOT = repo_root()
@@ -26,7 +27,7 @@ _SCRIPTS = _ROOT / "autobot-infrastructure" / "shared" / "scripts"
 _VIEWER = "AUTOBOT_LOG_VIEWER_URL"
 _SEQ_TOOLS = ("setup/analytics/seq_auth_setup.py", "setup/analytics/setup_seq_analytics.py")
 #: Writes a deployment's ``.env``, so it states ports by design.
-_ENV_WRITER = "generate-env-files.py"
+_ENV_WRITER = "autobot-infrastructure/shared/scripts/generate-env-files.py"
 
 
 def _sources(root: Path) -> list[Path]:
@@ -38,7 +39,11 @@ def _sources(root: Path) -> list[Path]:
 
 def _stating(root: Path, port: int) -> set[str]:
     number = re.compile(rf"(?<!\d){port}(?!\d)")
-    return {p.name for p in _sources(root) if number.search(p.read_text(encoding="utf-8", errors="replace"))}
+    return {
+        p.relative_to(root).as_posix()
+        for p in _sources(root)
+        if number.search(p.read_text(encoding="utf-8", errors="replace"))
+    }
 
 
 def test_no_script_states_the_log_viewers_port() -> None:
@@ -50,13 +55,42 @@ def test_a_stated_port_is_seen(tmp_path: Path) -> None:
     tool = tmp_path / _SCRIPTS.relative_to(_ROOT) / "x.py"
     tool.parent.mkdir(parents=True)
     tool.write_text('URL = "http://seq.invalid:5341"\nOTHER = 15341\n', encoding="utf-8")
-    assert _stating(tmp_path, 5341) == {"x.py"}
+    assert _stating(tmp_path, 5341) == {"autobot-infrastructure/shared/scripts/x.py"}
     assert _stating(tmp_path, 534) == set()
 
 
-@pytest.mark.parametrize("name", ["port_forwarder.py", "test_chat_debug.py"])
-def test_the_backend_tools_do_not_state_the_backends_port(name: str) -> None:
-    assert str(PortConfig.model_fields["backend"].default) not in (_SCRIPTS / "analysis" / name).read_text("utf-8")
+_ADDRESS = re.compile(r"https?://[\w.]|\b\d{1,3}(?:\.\d{1,3}){3}\b|localhost")
+
+
+def _stated_addresses(text: str) -> list[str]:
+    """Hosts, URLs and the backend's port in ``text``."""
+    port = str(PortConfig.model_fields["backend"].default)
+    return [*_ADDRESS.findall(text), *re.findall(rf"\b{port}\b", text)]
+
+
+@pytest.mark.parametrize(("name", "own"), [("port_forwarder.py", ["127.0.0.3"]), ("test_chat_debug.py", [])])
+def test_the_backend_tools_do_not_state_the_backends_address(name: str, own: list[str]) -> None:
+    """The forwarder keeps the loopback address it listens on, which is not the backend's."""
+    text = (_SCRIPTS / "analysis" / name).read_text(encoding="utf-8")
+    assert _stated_addresses(text) == own
+    assert "config.backend_url" in text
+
+
+@pytest.mark.parametrize("line", ['"http://backend.invalid"', '"10.0.0.1"', "port=8001", "localhost"])
+def test_a_stated_backend_address_is_seen(line: str) -> None:
+    assert _stated_addresses(line)
+
+
+def test_the_projects_env_file_sets_the_log_viewers_address(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A tool run by hand has no ``.env`` in its environment."""
+    monkeypatch.delenv(_VIEWER, raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text(f"{_VIEWER}=http://viewer.invalid:1234\n", encoding="utf-8")
+    assert LogViewerSettings(_env_file=env_file).url == "http://viewer.invalid:1234"
+    monkeypatch.setenv(_VIEWER, "http://environment.invalid")
+    assert LogViewerSettings(_env_file=env_file).url == "http://environment.invalid"
+    monkeypatch.setenv(_VIEWER, "")
+    assert LogViewerSettings(_env_file=None).url == REGISTRY[_VIEWER].default
 
 
 def _forwarder(monkeypatch: pytest.MonkeyPatch, backend_url: str):

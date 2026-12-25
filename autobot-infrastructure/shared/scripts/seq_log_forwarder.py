@@ -31,8 +31,8 @@ import aiohttp
 # `autobot_shared` (#18289).
 import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
-from autobot_shared.env_registry import env  # noqa: E402
 from autobot_shared.ssot_constants import TimingConstants  # noqa: E402
+from autobot_shared.ssot_log_viewer import log_viewer_url  # noqa: E402
 
 
 class SeqLogForwarder:
@@ -40,7 +40,7 @@ class SeqLogForwarder:
 
     def __init__(self, seq_url: str | None = None, api_key: str = None):
         """Initialize log forwarder with Seq server URL and optional API key."""
-        self.seq_url = (seq_url or env("AUTOBOT_LOG_VIEWER_URL")).rstrip("/")
+        self.seq_url = (seq_url or log_viewer_url()).rstrip("/")
         self.api_key = api_key
         self.logs_dir = Path(__file__).parent.parent / "logs"
 

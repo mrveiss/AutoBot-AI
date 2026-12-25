@@ -25,7 +25,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[5]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from autobot_shared.env_registry import env  # noqa: E402
+from autobot_shared.ssot_log_viewer import log_viewer_url  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ def create_seq_api_key(
     """Create API key for Seq access."""
 
     # Get configuration from environment variables or prompt
-    seq_url = seq_url or env("AUTOBOT_LOG_VIEWER_URL")
+    seq_url = seq_url or log_viewer_url()
     username = username or os.getenv("SEQ_USERNAME", "admin")
     password = password or os.getenv("SEQ_PASSWORD")
 
@@ -159,7 +159,7 @@ def reset_seq_admin_password(seq_url=None, new_password=None):
     """Reset Seq admin password using Docker container access (#1792)."""
     import subprocess
 
-    seq_url = seq_url or env("AUTOBOT_LOG_VIEWER_URL")
+    seq_url = seq_url or log_viewer_url()
     logger.info("Attempting to reset Seq admin password...")
 
     try:
@@ -189,7 +189,7 @@ def reset_seq_admin_password(seq_url=None, new_password=None):
 def setup_basic_seq_queries(seq_url=None, api_key=None):
     """Setup basic queries using direct SQL approach."""
 
-    seq_url = seq_url or env("AUTOBOT_LOG_VIEWER_URL")
+    seq_url = seq_url or log_viewer_url()
 
     logger.info("Setting up basic AutoBot queries in Seq...")
 
@@ -236,6 +236,7 @@ def setup_basic_seq_queries(seq_url=None, api_key=None):
     queries_file = Path(__file__).resolve().parents[3] / "config" / "seq-basic-queries.json"
     with open(queries_file, "w", encoding="utf-8") as f:
         json.dump(basic_queries, f, indent=2)
+        f.write("\n")
 
     logger.info("Queries saved to: %s", queries_file)
     logger.info("You can manually create these queries in Seq at: %s", seq_url)
@@ -244,7 +245,7 @@ def setup_basic_seq_queries(seq_url=None, api_key=None):
 def verify_seq_logs(seq_url=None):
     """Verify that logs are being received in Seq."""
 
-    seq_url = seq_url or env("AUTOBOT_LOG_VIEWER_URL")
+    seq_url = seq_url or log_viewer_url()
 
     logger.info("Verifying AutoBot logs in Seq...")
 
@@ -287,7 +288,7 @@ def verify_seq_logs(seq_url=None):
 
 def main(seq_url=None, username=None):
     """Entry point for Seq authentication and API key configuration."""
-    seq_url = seq_url or env("AUTOBOT_LOG_VIEWER_URL")
+    seq_url = seq_url or log_viewer_url()
 
     logger.info("AutoBot Seq Analytics Configuration")
     logger.info("   Seq URL: %s", seq_url)
