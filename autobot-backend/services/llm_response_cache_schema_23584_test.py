@@ -111,11 +111,31 @@ def test_requests_for_different_providers_get_different_keys():
     assert _key(provider="ollama") != _key(provider="openai")
 
 
+async def _ask_by_name(svc, provider_name):
+    return await svc.chat([{"role": "user", "content": "hello"}], provider_name=provider_name, temperature=0.0)
+
+
 @pytest.mark.asyncio
 async def test_chat_requests_naming_different_providers_do_not_share_a_reply(service):
-    messages = [{"role": "user", "content": "hello"}]
+    named = {}
+    for name in ("ollama", "openai"):
+        reply = LLMResponse(content=f"from {name}", model="m", provider=name)
+        named[name] = MagicMock(provider_name=name, chat_completion=AsyncMock(return_value=reply))
 
-    one = await service.chat(messages, provider_name="ollama", temperature=0.0)
-    two = await service.chat(messages, provider_name="openai", temperature=0.0)
+    async def resolve(provider_name=None, conversation_id=None):
+        return named[provider_name]
 
-    assert (one.content, two.content) == ("first answer", "second answer")
+    service._registry.get_provider_for_request = resolve
+
+    one = await _ask_by_name(service, "ollama")
+    two = await _ask_by_name(service, "openai")
+
+    assert (one.content, two.content) == ("from ollama", "from openai")
+
+
+@pytest.mark.asyncio
+async def test_two_names_that_resolve_to_one_provider_share_a_reply(service):
+    one = await _ask_by_name(service, "first name")
+    two = await _ask_by_name(service, "second name")
+
+    assert (one.content, two.content, two.cached) == ("first answer", "first answer", True)
