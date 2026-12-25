@@ -23,7 +23,13 @@ from autobot_shared.logging_manager import get_logger
 from config import get_config_section
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available
 from media.audio.decode import decode_audio_bytes, decode_audio_bytes_async
-from media.audio.pipeline import get_whisper_pipeline, transcribe_array, whisper_device, whisper_loadable
+from media.audio.pipeline import (
+    get_whisper_pipeline,
+    run_inference,
+    transcribe_array,
+    whisper_device,
+    whisper_loadable,
+)
 from voice_processing.hallucination_filter import is_silence_hallucination, peak_window_rms
 
 from ..base import BaseModalProcessor
@@ -351,7 +357,7 @@ class VoiceProcessor(BaseModalProcessor):
             audio_array, sampling_rate = self._prepare_audio_data(input_data)
 
             # Process with Whisper for transcription (Issue #315 - extracted method)
-            transcribed_text = await asyncio.to_thread(self._transcribe_with_whisper, audio_array, sampling_rate)
+            transcribed_text = await run_inference(self._transcribe_with_whisper, audio_array, sampling_rate)
 
             # Issue #13104: Whisper answers silence with a confident phantom
             # phrase; drop it here so it never becomes a user turn downstream.

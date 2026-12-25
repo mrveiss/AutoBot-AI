@@ -466,9 +466,8 @@ async def install_pip_deps_for_component(component: str, steps: List[str]) -> bo
     """Install Python deps from the component's requirements.txt into its venv (#9982).
 
     Unconditional — pip is fast when nothing changed (same rationale as #1603).
-    Appends human-readable step notes to *steps*.
-    Returns True on success, False when pip exits non-zero so callers can surface
-    the failure (previously the non-zero rc was swallowed — #11322).
+    Appends step notes to *steps*. False when pip exits non-zero, so callers can
+    surface the failure (previously the non-zero rc was swallowed — #11322).
     """
     from api.code_sync import _COMPONENT_PIP_PATHS, _WORKER_COMPONENT_PIP  # avoid circular import
 
@@ -489,10 +488,27 @@ async def install_pip_deps_for_component(component: str, steps: List[str]) -> bo
         # a genuine pip failure surfaces via pip_ok=False, #11322).
         steps.append(f"pip: no venv pip at {pip_bin} — skipped (provisioned by ansible)")
         return True
-    return await _run_pip_install(component, req_path, pip_bin, steps)
+    installed = await _run_pip_install(component, req_path, pip_bin, steps)
+    if installed:
+        await _install_optional_media(component, req_path, pip_bin, steps)
+    return installed
 
 
-async def _run_pip_install(component: str, req_path: str, pip_bin: str, steps: List[str]) -> bool:
+async def _install_optional_media(component: str, req_path: str, pip_bin: str, steps: List[str]) -> None:
+    """The media libraries beside a manifest (#23661): reported when they fail, never gating the sync."""
+    from services.post_sync_timeouts import OPTIONAL_POST_SYNC_TIMEOUT_S  # the same budget as on a node
+
+    media = Path(req_path).with_name("requirements-media.txt")
+    if media.exists() and not await _run_pip_install(
+        component, str(media), pip_bin, steps, timeout=OPTIONAL_POST_SYNC_TIMEOUT_S
+    ):
+        steps.append("WARNING: optional media libraries were not installed; the next sync retries")
+
+
+async def _run_pip_install(
+    component: str, req_path: str, pip_bin: str, steps: List[str], *, timeout: float | None = None
+) -> bool:
+    timeout = _PIP_INSTALL_TIMEOUT if timeout is None else timeout
     # #17332: a dist-info husk left by this tool's own previously-unrecorded
     # marker makes pip abort with `uninstall-no-record-file` the moment it has
     # to upgrade that package -- so the repair has to happen BEFORE the install,
@@ -512,7 +528,7 @@ async def _run_pip_install(component: str, req_path: str, pip_bin: str, steps: L
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await communicate_or_kill(proc, timeout=_PIP_INSTALL_TIMEOUT)
+        stdout, _ = await communicate_or_kill(proc, timeout=timeout)
         if proc.returncode == 0:
             logger.info("drift resolve: pip install ok for %s", component)
             steps.append("pip: install succeeded")
@@ -523,7 +539,7 @@ async def _run_pip_install(component: str, req_path: str, pip_bin: str, steps: L
         return False
     except asyncio.TimeoutError:
         logger.error("drift resolve: pip install timed out for %s", component)
-        steps.append(f"pip: install timed out after {_PIP_INSTALL_TIMEOUT:g}s")
+        steps.append(f"pip: install timed out after {timeout:g}s")
         return False
     except Exception as exc:
         logger.error("drift resolve: pip install error for %s: %s", component, exc)

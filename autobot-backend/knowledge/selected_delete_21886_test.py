@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from autobot_shared.redis_utils import decode_redis_value
 from knowledge import retrieval_invalidation
 from knowledge.collections import CollectionsMixin
 from knowledge.fact_projection import FactProjectionMixin
@@ -63,7 +64,7 @@ class KnowledgeBase(SelectedFactsDeleteMixin, CollectionsMixin, FactProjectionMi
         return self._redis
 
     def _decode_fact_data(self, fact_data):
-        return {(k.decode() if isinstance(k, bytes) else k): v for k, v in fact_data.items()}
+        return {decode_redis_value(k): v for k, v in fact_data.items()}
 
     def _schedule_bm25_refresh(self) -> None:
         self.bm25_refreshes += 1

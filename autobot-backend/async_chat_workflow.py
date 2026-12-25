@@ -356,14 +356,15 @@ class AsyncChatWorkflow:
         """Budget KB context via ContextWindowManager (#10735/#10837).
 
         Delegates to the shared budget_grounded_context helper
-        (services/knowledge/service.py) with model_name=None so the YAML default
+        (services/knowledge/grounding.py) with model_name=None so the YAML default
         model budget applies.  Returns empty string when kb_results is empty.
         """
         from services.knowledge.service import budget_grounded_context
 
         # budget_grounded_context returns (context_str, effective_kb_results).
         # _budget_kb_context only needs the string; discard the list (#10837).
-        context, _ = await budget_grounded_context(kb_results, model_name=None)
+        # Copies: a quarantine scrubs the dicts it is given, and a retry rebuilds from these (#23706).
+        context, _ = await budget_grounded_context([dict(r) for r in kb_results], model_name=None)
         return context
 
     @with_retry(_LLM_CALL_RETRY_POLICY)

@@ -11,6 +11,7 @@ has persistent top-memories without requiring a RAG retrieval round-trip.
 
 import asyncio
 import contextlib
+import functools
 import logging
 import math
 from datetime import datetime, timezone
@@ -23,6 +24,7 @@ from autobot_shared.env_utils import env_flag, env_float, env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import log_once
 from autobot_shared.redis_utils import decode_redis_value
+from autobot_shared.single_flight import SingleFlight
 from autobot_shared.token_count import estimate_fast
 from constants.threshold_constants import CategoryDefaults
 from constants.ttl_constants import TTL_5_MINUTES
@@ -57,9 +59,10 @@ _CANDIDATE_POOL_SIZE: int = env_int_clamped("AUTOBOT_ESSENTIAL_STORY_CANDIDATE_P
 _STORY_CACHE_TTL: int = env_int_clamped("AUTOBOT_ESSENTIAL_STORY_CACHE_TTL_SECONDS", TTL_5_MINUTES, min_v=1)
 _STORY_CACHE_KEY = "autobot:essential_story:story:{model_name}:{scope}"
 
-# Rebuilds in flight, by cache key: concurrent misses of one (model, principal, epoch) share ONE rebuild
-# (the shielded in-flight task pattern of ``knowledge/fact_aggregate.fact_rows``).
-_INFLIGHT: Dict[str, "asyncio.Future[str]"] = {}
+# Rebuilds in flight, by cache key: concurrent misses of one (model, principal, epoch) share ONE rebuild.
+# Module-level because generators are short-lived. The rebuild runs in the first caller's context; callers of
+# one key share a principal scope, and the principal is passed in, so nothing is read from the context.
+_REBUILDS: SingleFlight[str, str] = SingleFlight()
 
 # A2 (#12553): usage-aware reinforcement. The always-loaded facts are ranked by
 # an effective score that boosts a fact's static ``quality_score`` by how often
@@ -231,18 +234,6 @@ async def _record_access(kb: Any, selected: List[Dict[str, Any]]) -> None:
         logger.debug("essential_story: record_fact_access skipped", exc_info=True)
 
 
-def _retire(key: str, task: "asyncio.Future[str]") -> None:
-    """Done-callback of a rebuild: drop it from ``_INFLIGHT`` and observe its outcome.
-
-    Every waiter sees a failure through ``shield``; retrieving ``task.exception()`` here keeps the loop from
-    logging "exception was never retrieved" when the only waiter was cancelled.
-    """
-    if _INFLIGHT.get(key) is task:
-        del _INFLIGHT[key]
-    if not task.cancelled():
-        task.exception()
-
-
 class EssentialStoryGenerator:
     """Generate a compact always-loaded memory summary for LLM system prompts."""
 
@@ -267,7 +258,7 @@ class EssentialStoryGenerator:
             fresh = await self._get_story(key)
             if fresh is not None:
                 return fresh  # within the TTL and the epoch: no store scan on the chat hot path
-            return await self._single_flight(key, model, principal)
+            return await _REBUILDS.run(key, functools.partial(self._rebuild, key, model, principal))
         except Exception:
             logger.warning(
                 "EssentialStoryGenerator.generate failed — returning empty string",
@@ -296,15 +287,6 @@ class EssentialStoryGenerator:
         story = await self._build(model, principal)
         await self._set_story(key, story)
         return story
-
-    async def _single_flight(self, key: str, model: str, principal: KbPrincipal | None) -> str:
-        """Run the rebuild for *key* once however many callers miss together (a cancelled caller is shielded)."""
-        task = _INFLIGHT.get(key)
-        if task is None:
-            task = asyncio.ensure_future(self._rebuild(key, model, principal))
-            _INFLIGHT[key] = task
-            task.add_done_callback(lambda t: _retire(key, t))
-        return await asyncio.shield(task)
 
     async def _get_token_budget(self, model_name: str) -> int:
         """Read essential_story_tokens from context_windows.yaml for model."""

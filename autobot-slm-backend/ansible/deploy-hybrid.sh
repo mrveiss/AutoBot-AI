@@ -16,11 +16,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../scripts/lib/project_root.sh"
 
 # Configuration
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-_PROJECT_ROOT="$SCRIPT_DIR"
-while [ "$_PROJECT_ROOT" != "/" ] && [ ! -f "$_PROJECT_ROOT/.env" ]; do
-    _PROJECT_ROOT="$(dirname "$_PROJECT_ROOT")"
-done
-source "$_PROJECT_ROOT/autobot-infrastructure/shared/scripts/lib/ssot-config.sh" 2>/dev/null || true; : "${AUTOBOT_AI_STACK_PORT:?ssot-config.sh not loaded — AUTOBOT_AI_STACK_PORT unset}"
+source "$SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh" || {
+    echo "FATAL: $SCRIPT_DIR/../../autobot-infrastructure/shared/scripts/lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
+    return 1 2>/dev/null || exit 1
+}
 INVENTORY_FILE="$SCRIPT_DIR/inventory/production.yml"
 PLAYBOOK_FILE="$SCRIPT_DIR/playbooks/deploy-hybrid-docker.yml"
 LOG_DIR="/tmp/autobot-deployment"
@@ -44,24 +43,24 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../scripts/lib/deploy-common.sh"
 show_deployment_plan() {
     log "INFO" "🚀 AutoBot Hybrid Deployment Plan:"
     log "INFO" ""
-    log "INFO" "VM1 (${AUTOBOT_FRONTEND_HOST:-localhost}) - autobot-frontend:"
+    log "INFO" "VM1 (${AUTOBOT_FRONTEND_HOST}) - autobot-frontend:"
     log "INFO" "  • Vue.js Frontend (port 5173)"
     log "INFO" "  • Nginx reverse proxy (port 80/443)"
     log "INFO" ""
-    log "INFO" "VM2 (${AUTOBOT_NPU_WORKER_HOST:-localhost}) - Backend (STAYS ON HOST):"
+    log "INFO" "VM2 (${AUTOBOT_NPU_WORKER_HOST}) - Backend (STAYS ON HOST):"
     log "INFO" "  • FastAPI backend running locally"
     log "INFO" "  • Will connect to services on VMs"
     log "INFO" ""
-    log "INFO" "VM3 (${AUTOBOT_REDIS_HOST:-localhost}) - autobot-database:"
+    log "INFO" "VM3 (${AUTOBOT_REDIS_HOST}) - autobot-database:"
     log "INFO" "  • Redis Stack (port 6379)"
     log "INFO" "  • RedisInsight (port 8002)"
     log "INFO" ""
-    log "INFO" "VM4 (${AUTOBOT_AI_STACK_HOST:-localhost}) - autobot-aiml:"
+    log "INFO" "VM4 (${AUTOBOT_AI_STACK_HOST}) - autobot-aiml:"
     log "INFO" "  • AI Stack (port ${AUTOBOT_AI_STACK_PORT})"
     log "INFO" "  • NPU Worker (port 8081)"
     log "INFO" "  • Ollama LLM server (port 11434)"
     log "INFO" ""
-    log "INFO" "VM5 (${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}) - autobot-browser:"
+    log "INFO" "VM5 (${AUTOBOT_BROWSER_SERVICE_HOST}) - autobot-browser:"
     log "INFO" "  • Playwright browser service (port ${AUTOBOT_BROWSER_SERVICE_PORT:-9001})"
     log "INFO" "  • VNC server for desktop access (port 5900)"
     log "INFO" ""
@@ -106,29 +105,28 @@ AUTOBOT_BACKEND_HOST=127.0.0.1
 AUTOBOT_BACKEND_PORT=8001
 
 # VM Service Endpoints
-AUTOBOT_REDIS_HOST=${AUTOBOT_REDIS_HOST:-localhost}
+AUTOBOT_REDIS_HOST=${AUTOBOT_REDIS_HOST}
 AUTOBOT_REDIS_PORT=6379
 AUTOBOT_REDIS_PASSWORD=${redis_password}
 AUTOBOT_REDIS_USERNAME=${redis_username}
 
-AUTOBOT_AI_STACK_HOST=${AUTOBOT_AI_STACK_HOST:-localhost}
+AUTOBOT_AI_STACK_HOST=${AUTOBOT_AI_STACK_HOST}
 AUTOBOT_AI_STACK_PORT=${AUTOBOT_AI_STACK_PORT}
 
-AUTOBOT_NPU_WORKER_HOST=${AUTOBOT_AI_STACK_HOST:-localhost}
+AUTOBOT_NPU_WORKER_HOST=${AUTOBOT_AI_STACK_HOST}
 AUTOBOT_NPU_WORKER_PORT=8081
 
-AUTOBOT_OLLAMA_HOST=${AUTOBOT_AI_STACK_HOST:-localhost}
+AUTOBOT_OLLAMA_HOST=${AUTOBOT_AI_STACK_HOST}
 AUTOBOT_OLLAMA_PORT=11434
 
-AUTOBOT_BROWSER_SERVICE_HOST=${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}
+AUTOBOT_BROWSER_SERVICE_HOST=${AUTOBOT_BROWSER_SERVICE_HOST}
 AUTOBOT_BROWSER_SERVICE_PORT=${AUTOBOT_BROWSER_SERVICE_PORT:-9001}
 
-AUTOBOT_FRONTEND_HOST=${AUTOBOT_FRONTEND_HOST:-localhost}
+AUTOBOT_FRONTEND_HOST=${AUTOBOT_FRONTEND_HOST}
 AUTOBOT_FRONTEND_PORT=5173
 AUTOBOT_FRONTEND_SERVED_BY=vite
 
-# Deployment mode
-AUTOBOT_DEPLOYMENT_MODE=hybrid
+# No AUTOBOT_DEPLOYMENT_MODE: unset is auto-detect, which keeps the hosts above (#19316)
 
 # Redis database numbers: redis-databases.yaml (#19232). Set AUTOBOT_REDIS_DB_<NAME> only
 # where this deployment differs; a copy of the whole table here is a second source.
@@ -154,11 +152,11 @@ migrate_data() {
     fi
 
     # Copy backup to VM and import
-    if scp "$backup_dir/redis-backup.rdb" ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_REDIS_HOST:-localhost}:/tmp/; then
+    if scp "$backup_dir/redis-backup.rdb" ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_REDIS_HOST}:/tmp/; then
         log "INFO" "Backup copied to VM"
 
         # Import to VM Redis
-        ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_REDIS_HOST:-localhost} "docker exec autobot-redis redis-cli --rdb /tmp/redis-backup.rdb restore"
+        ssh ${AUTOBOT_SSH_USER:-autobot}@${AUTOBOT_REDIS_HOST} "docker exec autobot-redis redis-cli --rdb /tmp/redis-backup.rdb restore"
         success "Data migration completed"
     else
         log "WARN" "Data migration failed - you may need to manually transfer data"
@@ -171,13 +169,13 @@ validate_deployment() {
 
     # Test VM services
     local services=(
-        "${AUTOBOT_FRONTEND_HOST:-localhost}:5173|Frontend"
-        "${AUTOBOT_REDIS_HOST:-localhost}:6379|Redis"
-        "${AUTOBOT_REDIS_HOST:-localhost}:8002|RedisInsight"
-        "${AUTOBOT_AI_STACK_HOST:-localhost}:${AUTOBOT_AI_STACK_PORT}|AI Stack"
-        "${AUTOBOT_AI_STACK_HOST:-localhost}:8081|NPU Worker"
-        "${AUTOBOT_AI_STACK_HOST:-localhost}:11434|Ollama"
-        "${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}|Browser Service"
+        "${AUTOBOT_FRONTEND_HOST}:5173|Frontend"
+        "${AUTOBOT_REDIS_HOST}:6379|Redis"
+        "${AUTOBOT_REDIS_HOST}:8002|RedisInsight"
+        "${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}|AI Stack"
+        "${AUTOBOT_AI_STACK_HOST}:8081|NPU Worker"
+        "${AUTOBOT_AI_STACK_HOST}:11434|Ollama"
+        "${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}|Browser Service"
     )
 
     local failed_services=()
@@ -206,7 +204,7 @@ validate_deployment() {
 import redis
 import os
 try:
-    r = redis.Redis(host='${AUTOBOT_REDIS_HOST:-localhost}', port=6379, password=os.environ.get('REDIS_PASSWORD', os.environ.get('AUTOBOT_REDIS_PASSWORD', '')), decode_responses=True)
+    r = redis.Redis(host='${AUTOBOT_REDIS_HOST}', port=6379, password=os.environ.get('REDIS_PASSWORD', os.environ.get('AUTOBOT_REDIS_PASSWORD', '')), decode_responses=True)
     r.ping()
     print('✅ Backend can connect to VM Redis')
 except Exception as e:
@@ -231,19 +229,19 @@ show_summary() {
     log "INFO" "🎉 AutoBot Hybrid Deployment Complete!"
     log "INFO" ""
     log "INFO" "Service Endpoints:"
-    log "INFO" "  Frontend (VM):    http://${AUTOBOT_FRONTEND_HOST:-localhost}:5173"
+    log "INFO" "  Frontend (VM):    http://${AUTOBOT_FRONTEND_HOST}:5173"
     log "INFO" "  Backend (Host):   http://localhost:8001"
-    log "INFO" "  Redis (VM):       redis://${AUTOBOT_REDIS_HOST:-localhost}:6379"
-    log "INFO" "  RedisInsight:     http://${AUTOBOT_REDIS_HOST:-localhost}:8002"
-    log "INFO" "  AI Stack (VM):    http://${AUTOBOT_AI_STACK_HOST:-localhost}:${AUTOBOT_AI_STACK_PORT}"
-    log "INFO" "  NPU Worker (VM):  http://${AUTOBOT_AI_STACK_HOST:-localhost}:8081"
-    log "INFO" "  Ollama (VM):      http://${AUTOBOT_AI_STACK_HOST:-localhost}:11434"
-    log "INFO" "  Browser (VM):     http://${AUTOBOT_BROWSER_SERVICE_HOST:-localhost}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}"
+    log "INFO" "  Redis (VM):       redis://${AUTOBOT_REDIS_HOST}:6379"
+    log "INFO" "  RedisInsight:     http://${AUTOBOT_REDIS_HOST}:8002"
+    log "INFO" "  AI Stack (VM):    http://${AUTOBOT_AI_STACK_HOST}:${AUTOBOT_AI_STACK_PORT}"
+    log "INFO" "  NPU Worker (VM):  http://${AUTOBOT_AI_STACK_HOST}:8081"
+    log "INFO" "  Ollama (VM):      http://${AUTOBOT_AI_STACK_HOST}:11434"
+    log "INFO" "  Browser (VM):     http://${AUTOBOT_BROWSER_SERVICE_HOST}:${AUTOBOT_BROWSER_SERVICE_PORT:-9001}"
     log "INFO" ""
     log "INFO" "Next Steps:"
     log "INFO" "  1. Update backend environment: export AUTOBOT_ENV_FILE=${PROJECT_ROOT}/.env.hybrid"
     log "INFO" "  2. Restart backend: python backend/main.py"
-    log "INFO" "  3. Access frontend: http://${AUTOBOT_FRONTEND_HOST:-localhost}:5173"
+    log "INFO" "  3. Access frontend: http://${AUTOBOT_FRONTEND_HOST}:5173"
     log "INFO" ""
     log "INFO" "Log file: $LOG_FILE"
 }

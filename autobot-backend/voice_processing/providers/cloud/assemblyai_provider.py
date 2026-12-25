@@ -7,7 +7,7 @@ AssemblyAI cloud ASR adapter (Issue #10147).
 
 Vault credential: ASSEMBLYAI_API_KEY
 API:     AssemblyAI v2 upload → submit (speaker_labels=true) → poll
-Privacy: Audio is sent off-box — opt-in only (key must be set explicitly).
+Privacy: Audio is sent off-box, only while it is the chosen provider; a stored key is not a choice (#18233).
 """
 
 import asyncio

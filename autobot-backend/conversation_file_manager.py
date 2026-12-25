@@ -36,7 +36,7 @@ from autobot_shared.runtime_data_paths import runtime_data_dir
 from autobot_shared.sqlite_connection import apply_sqlite_pragmas, apply_sqlite_pragmas_async
 from autobot_shared.ssot_config import config
 from config import config_manager
-from constants.threshold_constants import TimingConstants
+from constants.threshold_constants import QueryDefaults, TimingConstants
 from constants.ttl_constants import TTL_1_HOUR
 from conversation_file_cleanup import deleted_file_stats, pending_cleanup_stats
 from conversation_file_quota import UploadRefused, abandon, file_too_large, insert_within_quota, resize_within_quota
@@ -851,7 +851,9 @@ class ConversationFileManager(ConversationFileRouteApi):
             rows = await cursor.fetchall()
         return [with_extension(dict(row)) for row in rows]
 
-    async def list_files(self, session_id: str, page: int = 1, page_size: int = 50) -> Dict[str, Any]:
+    async def list_files(
+        self, session_id: str, page: int = 1, page_size: int = QueryDefaults.DEFAULT_PAGE_SIZE
+    ) -> Dict[str, Any]:
         """
         List files for a session with pagination support.
 
@@ -878,11 +880,7 @@ class ConversationFileManager(ConversationFileRouteApi):
                 (total_files + page_size - 1) // page_size,
             )
 
-            return {
-                "files": files,
-                "total_files": total_files,
-                "total_size": total_size,
-            }
+            return {"files": files, "total_files": total_files, "total_size": total_size}
 
         except Exception as e:
             logger.error("Error listing files: %s", e)

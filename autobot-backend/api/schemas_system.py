@@ -17,6 +17,7 @@ from api.schemas_desktop_host import DesktopHostRequest
 from api.schemas_secrets import StorableSecretType
 from api.system_health import HealthStatus
 from autobot_shared.browser.index_binding import BrowserIndexBinding
+from autobot_shared.ssot_config import config as _ssot_config
 from constants.threshold_constants import RetryConfig
 from services.audit_logger import AuditResult
 from services.feature_flags import EnforcementMode
@@ -2090,7 +2091,7 @@ class UpdateStatusResponse(BaseModel):
 
 class RBACInitRequest(BaseModel):
     create_admin: bool = False
-    admin_username: str = "admin"
+    admin_username: str = _ssot_config.auth.admin_username
 
     @classmethod
     def validate_admin_username(cls, v: str) -> str:
@@ -3831,8 +3832,7 @@ class GPUConfigUpdateResponse(BaseModel):
 
 # ---------------------------------------------------------------------------
 # auth.py / audit.py / hot_reload.py / startup.py / process_management.py /
-# captcha.py / models.py / llm_providers.py / security_assessment.py schemas
-# (GH #6509 Batch E)
+# captcha.py / models.py / llm_providers.py / security_assessment.py schemas (GH #6509 Batch E)
 # ---------------------------------------------------------------------------
 
 

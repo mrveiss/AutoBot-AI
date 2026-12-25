@@ -26,7 +26,7 @@ AutoBot's `distributed_shell` workflow step type fans a shell script out to mult
       "type": "distributed_shell",
       "data": {
         "nodes":    ["node-001", "node-002", "node-003"],
-        "script":   "hostname && uname -r && df -h /",
+        "script":   "df -h /",
         "language": "bash",
         "timeout":  30
       }
@@ -46,7 +46,7 @@ AutoBot's `distributed_shell` workflow step type fans a shell script out to mult
       "type": "distributed_shell",
       "data": {
         "nodes":    ["node-001", "node-002", "node-003"],
-        "script":   "echo \"Fleet health check complete on $HOSTNAME\"",
+        "script":   "uptime",
         "language": "bash",
         "timeout":  15
       }
@@ -82,7 +82,7 @@ wf = client.post("/workflows", json={
         {
             "id": "collect-facts",
             "type": "distributed_shell",
-            "data": {"nodes": NODES, "script": "hostname && uname -r && df -h /", "timeout": 30},
+            "data": {"nodes": NODES, "script": "df -h /", "timeout": 30},
         },
         {
             "id": "check-services",
@@ -92,7 +92,7 @@ wf = client.post("/workflows", json={
         {
             "id": "report",
             "type": "distributed_shell",
-            "data": {"nodes": NODES, "script": 'echo "Done on $HOSTNAME"', "timeout": 15},
+            "data": {"nodes": NODES, "script": "uptime", "timeout": 15},
         },
     ],
     "edges": [
@@ -129,8 +129,8 @@ for step_id, step_result in result.get("step_results", {}).items():
 | Field      | Type                  | Default  | Description                              |
 |------------|-----------------------|----------|------------------------------------------|
 | `nodes`    | list of node IDs      | required | Fleet nodes to target (must be ONLINE)   |
-| `script`   | string                | required | Shell script body (no `$(...)` patterns) |
-| `language` | `"bash"` or `"sh"`   | `"bash"` | Interpreter used on each node            |
+| `script`   | string                | required | One allowlisted command, run without a shell |
+| `language` | `"bash"` or `"sh"`   | `"bash"` | Ignored by the SLM: no shell runs        |
 | `timeout`  | integer (seconds)     | 300      | Per-node execution timeout (1–3600)      |
 
 ## Step output shape
@@ -168,7 +168,7 @@ Each node in the step is contacted via the SLM execute endpoint:
 ```
 POST /nodes/{node_id}/execute
 {
-  "command":  "hostname && uname -r",
+  "command":  "uptime",
   "language": "bash",
   "timeout":  30
 }
@@ -177,22 +177,15 @@ POST /nodes/{node_id}/execute
 - **Local nodes** (manager host): subprocess execution.
 - **Remote nodes**: SSH via the SLM key (`SLM_SSH_KEY` env var, default `/home/autobot/.ssh/autobot_key`) using `node.ssh_user` and `node.ssh_port` from the node record.
 
-Commands are validated against a shell-injection denylist before execution.  Forbidden patterns include backtick substitution, `$(...)`, pipe-to-bash, and others.  Use `$HOSTNAME` (env var) instead of `$(hostname)` (command substitution).
+See [Security constraints](#security-constraints) for what a command may contain.
 
 ## Security constraints
 
-The SLM execute endpoint rejects commands containing:
-
-| Pattern | Reason |
-|---------|--------|
-| Backtick `` ` `` | Command substitution |
-| `$(...)` | Command substitution |
-| `<(...)` / `>(...)` | Process substitution |
-| `; rm ` | Destructive chaining |
-| `\| bash` / `\| sh` | Pipe-to-interpreter |
-| `curl ... \| bash` | Remote code execution |
-
-Set `ALLOWED_COMMANDS_PATTERN` on the SLM host to restrict commands to a regex allowlist.
+The SLM runs one command per request, and no shell interprets it (also over SSH, where every word is quoted).
+A standalone operator (`&&`, `||`, `|`, `;`, `&`, a redirection) is refused.
+`$(...)`, `$VAR`, `~` and file name patterns reach the program as plain text.
+The first word must be in `ALLOWED_EXECUTABLES`, and `cat`, `head` and `tail` cannot read restricted paths
+or secret files. See `autobot-slm-backend/api/nodes_execution.py`.
 
 ## Prerequisites
 

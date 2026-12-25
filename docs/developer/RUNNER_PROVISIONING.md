@@ -16,11 +16,13 @@ Runner hosts are listed in [`scripts/runner-watchdog-inventory.yaml`](../../scri
 
 ## Why a runner needs Python installed at all
 
-`actions/setup-python` resolves a version by downloading a build from `actions/python-versions`. That publisher ships builds for **LTS Ubuntu only** — 22.04, 24.04, 26.04. The runners are on 25.10, a non-LTS release, so there is nothing to fetch and the step fails outright (#15313):
+`actions/setup-python` resolves a version by downloading a build from `actions/python-versions`. That publisher ships builds for **LTS Ubuntu only** — 22.04, 24.04, 26.04. On a non-LTS host there is nothing to fetch, so the step fails outright. That was #15313, when the runners were on 25.10:
 
 ```
 ##[error]The version '3.14' with architecture 'x64' was not found for Ubuntu 25.10.
 ```
+
+A host's release is not recorded here, because a reinstall changes it. Read `/etc/os-release` on each host ([Runner host OS](RUNNER_WATCHDOG.md#runner-host-os-15313)).
 
 GitHub-hosted runners never hit this: their images ship the tool cache pre-populated, so `setup-python` finds 3.14 locally and never downloads.
 
@@ -34,7 +36,7 @@ So the order is always: install the interpreter, then build the venv. That is th
 
 ## Why deadsnakes rather than changing the runner OS
 
-Moving the runners to an LTS release would also fix this, and fixes the whole class for every tool-cache-backed action (`setup-node`, `setup-go`, …). It is the broader fix and is tracked in #15313.
+An LTS release on the host also avoids this, for every tool-cache-backed action (`setup-node`, `setup-go`, …). It is the broader fix #15313 preferred, but it is chosen when a host is installed, and this repository cannot apply it.
 
 The deadsnakes PPA is the narrower one, and it is what the rest of the platform already uses. It publishes for non-LTS releases, so the runner OS does not have to change. Every other AutoBot host gets its Python this way.
 
@@ -89,7 +91,7 @@ A changed drop-in takes effect when the unit restarts; `--apply` runs `daemon-re
 
 ## Runner pools: heavy work and summary gates (#23074)
 
-A trusted run routes every job through one decision in `ci.yml` (`changes` → `route` step), and the decision has two outputs:
+A trusted run routes every job after `changes` through one decision in `ci.yml` (the `route` step of `changes`), and the decision has two outputs:
 
 | Output | Label | Jobs |
 |---|---|---|
@@ -98,33 +100,39 @@ A trusted run routes every job through one decision in `ci.yml` (`changes` → `
 
 Both outputs are `ubuntu-latest` on an untrusted run. A summary gate only queues once all its upstream jobs are done. When several landing stacks run at once, the oldest job queued for the heavy pool wins, so a finished stack's gates used to wait behind sibling stacks' shards.
 
-- **Dedicated runners:** the `autobot-light` label has 4 small runners of its own, so up to 4 gates run in parallel and each starts in seconds.
+`changes` ("Detect changed paths") runs before that decision, so it picks its own runner (#23723). On a trusted stack (the #22975 conditions) it asks for `autobot-light` while the `live` job counts at least one such runner online (`light_online`), and runs hosted otherwise. Every later job needs it, and a running stack fills the heavy runners, so on the heavy label a second stack's whole run waited for them.
+
+- **Dedicated runners:** each host has 4 small `autobot-light` runners of its own, so up to 8 gates or `changes` jobs run in parallel and each starts in seconds.
 - **Fallback:** the heavy runners also carry `autobot-light`, so a gate still runs if the light runner is offline.
-- **Same provisioning as the heavy runners:** the light runners share the host tool cache, `jq` and `python3.14`, and the gates need all three (`setup-gh`, `setup-python`).
+- **Same provisioning as the heavy runners:** the light runners share the host tool cache, `jq` and `python3.14`. The gates need all three (`setup-gh`, `setup-python`), and so does `changes`: `gh` (`setup-gh`, through `pr-context`), `jq` (without it the satellite step fails `changes`, and every gate then fails closed), and `setup-python` for its advisory guard report.
+- **Full history on a light runner:** `changes` checks out with `fetch-depth: 0`, so a light runner needs the disk and the fetch time of a full clone, inside the job's 10-minute timeout. The gates use sparse checkouts.
+- **The second wave still waits (#23723):** `short-check` and `run-precommit`, the jobs that start once `changes` ends, run on `runner`. `live` counts a busy runner as online, so while another stack holds every heavy runner, a second stack's `changes` starts on a light runner but its short-check waits for a heavy one, and nearly every later job needs short-check.
 - **The light runner must never carry `autobot-heavy`.** Shard memory budgets assume only heavy runners take shards.
-- **Guard:** `repo_tests/ci_sidepiece_every_job_22975_test.py` keeps both routes in step and finds the gate set from the workflow itself.
+- **Guards:** `repo_tests/ci_sidepiece_every_job_22975_test.py` keeps both routes in step and finds the gate set from the workflow itself. `repo_tests/ci_first_wave_light_runner_23723_test.py` fails when a job that every later job needs (`changes`) asks for `autobot-heavy`; its docstring names what it cannot see, the second wave included.
 
 ### Shard overflow (#23081)
 
 The python-suite shards route one by one. The `route` step emits `shard_routes`, which python-shard's matrix attaches through `include`.
 
-- **Pool:** shards 1 to `HEAVY_RUNNER_CAPACITY` (a repository variable; 2 = what the host's memory holds at once) of a trusted run.
+- **Pool:** shards 1 to `HEAVY_RUNNER_CAPACITY` of a trusted run. This repository variable (4 on 2026-12-23) caps how many of one run's python shards go to the pool as a whole, not per host and not across runs; the online `autobot-heavy` count caps it too. A host's memory is bounded separately, by the shard lease ([below](#per-host-memory-pool-and-shard-lease-23210)).
 - **Hosted:** every later shard runs on GitHub-hosted runners in parallel, so a stack's shards no longer serialise behind each other.
 - **A hosted shard:** maps Redis on the fixed port and passes `trusted: false`, so it never publishes the host venv cache.
 - **Unset or non-numeric:** every shard of a trusted run stays on the pool.
 - **Guard:** `repo_tests/ci_shard_overflow_23081_test.py` runs the route script itself.
 
-### Heavy runner tiers: `HEAVY_RUNNER_KALI_SHARDS` (#23081, #23210)
+### Heavy runner hosts and tiers (#23081, #23210)
 
-The `route` step in `ci.yml` splits a trusted run's python shards over three tiers. Two repository variables set it:
+There are two self-hosted hosts. Each runs 4 heavy runners (`autobot-heavy` and `autobot-light`) and 4 light runners (`autobot-light` only); the inventory lists them with their labels. Jobs are routed by capability label, never by host.
 
-- **`HEAVY_RUNNER_CAPACITY`:** shards 1 to CAPACITY stay on the pool runners; later shards go hosted. Unset or non-numeric means every shard stays on the pools.
-- **`HEAVY_RUNNER_KALI_SHARDS` (K):** shards 1 to K go to the `autobot-kali` label (the second self-hosted host, kali runners), shards K+1 to CAPACITY go to `autobot-heavy`. Unset or non-numeric means 0. K is clamped to the effective pool size, so it never exceeds the pooled shards.
-- Example: CAPACITY 4, K 2 gives 2 shards on the kali runners, 2 on the shared-host pool and the rest hosted.
+The `route` step in `ci.yml` splits a trusted run's python shards over two tiers, pool then hosted. `HEAVY_RUNNER_CAPACITY` sets the split: shards 1 to CAPACITY go to `autobot-heavy` (never more than the runners online), later shards go hosted. Unset or non-numeric means every shard goes to the pool.
+
+A workflow that routes to a self-hosted label no inventory runner declares fails `tools/lint/check_runner_watchdog_schedule.py --audit`. Outside a literal `runs-on` and a list or JSON route naming `self-hosted`, the audit knows a label only by its `autobot-` prefix, so a new custom label carries it (a test fails otherwise). The module docstring lists the forms it reads and the ones it does not.
+
+The pool's `provision-packages` entry warms the venv cache of the one host it lands on; a pool shard on the other host builds a new requirements key itself (#23660).
 
 ## Stack test selection: `TEST_SELECTION_FULL_EVERY` (#23551)
 
-A stack run selects the python tests its diff can reach (`pipeline-scripts/targeted_tests.py stack`, driven by `scripts/ci/stack_selection.sh`) instead of running the suite; `repo_tests/` always runs. The whole suite runs when the diff touches the root conftest, a testkit, requirements or constraints, pytest config, or a workflow, action or path-filter file under `.github/`, and whenever the selector cannot decide. The repository variable `TEST_SELECTION_FULL_EVERY` (N, default 5 when unset or empty) makes every N-th stack run the whole suite, so a selector miss turns a later stack red. A change under `autobot_shared/` selects the tests that import the changed module (transitively); it runs the whole suite when a conftest imports it, when the selection exceeds `TEST_SELECTION_MAX_CLOSURE` test files (default 1000), or when the import graph cannot be built. The stack's number is the optional `stack_ordinal` workflow input, passed by the dispatcher (stack-land) and counted per stack; without it the run falls back to `github.run_number`, which counts every `ci.yml` run, so the safety net then fires on the wrong cadence. A re-run of a workflow run keeps its `run_number` (and its dispatch inputs), so it repeats the same full or selected choice. A diff that selects no test and is not only documentation (`docs/`, `*.md`) or frontend code runs the whole suite, as does a selection with no test under a directory the job collects. An SLM shard with no selected tests ends as an empty shard (notice, exit 0).
+A stack run selects the python tests its diff can reach (`pipeline-scripts/targeted_tests.py stack`, driven by `scripts/ci/stack_selection.sh`) instead of running the suite; `repo_tests/` always runs. The whole suite runs when the diff touches the root conftest, a testkit, requirements or constraints, pytest config, or a workflow, action or path-filter file under `.github/`, and whenever the selector cannot decide. The repository variable `TEST_SELECTION_FULL_EVERY` (N, default 5 when unset or empty) makes every N-th stack run the whole suite, so a selector miss turns a later stack red. A change under `autobot_shared/` selects the tests that import the changed module (transitively). Whatever the stack changes, it also runs the whole suite when the selection exceeds `TEST_SELECTION_MAX_CLOSURE` test files (default 1000), when the change reaches the root conftest through imports (any conftest, if it touches `autobot_shared/`), or when the selector fails, for example because the import graph cannot be built. The stack's number is the optional `stack_ordinal` workflow input, passed by the dispatcher (stack-land) and counted per stack; without it the run falls back to `github.run_number`, which counts every `ci.yml` run, so the safety net then fires on the wrong cadence. A re-run of a workflow run keeps its `run_number` (and its dispatch inputs), so it repeats the same full or selected choice. A diff that selects no test and is not only documentation (`docs/`, `*.md`) or frontend code runs the whole suite, as does a selection with no test under a directory the job collects. An SLM shard with no selected tests ends as an empty shard (notice, exit 0).
 
 ## Per-host memory pool and shard lease (#23210)
 

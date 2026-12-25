@@ -26,9 +26,8 @@ from autobot_shared.logging_manager import get_llm_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
 from autobot_shared.redis_client import get_redis_client
 from autobot_shared.ssot_config import config as _ssot_config
+from autobot_shared.ssot_constants import QueryDefaults
 from config import config_manager as cfg
-
-# Import centralized components
 from constants.model_constants import model_config
 from constants.threshold_constants import (
     HardwareAcceleratorConfig,
@@ -999,7 +998,7 @@ async def compute_cross_modal_similarity(embedding1: np.ndarray, embedding2: np.
 async def accelerated_semantic_search(
     query: str,
     documents: List[str],
-    top_k: int = 10,
+    top_k: int = QueryDefaults.DEFAULT_TOP_K,
     preferred_device: HardwareDevice | None = None,
 ) -> List[Dict[str, Any]]:
     """Perform semantic search using optimal hardware acceleration."""

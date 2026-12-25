@@ -1235,7 +1235,7 @@ async def _check_provider_availability(agent_id: str) -> tuple:
     try:
         from services.provider_health import ProviderHealthManager
 
-        provider_config = DEFAULT_AGENT_CONFIGS[agent_id].get("provider", "ollama")
+        provider_config = DEFAULT_AGENT_CONFIGS[agent_id].get("provider", config.llm.provider)
         health_result = await ProviderHealthManager.check_provider_health(
             provider=provider_config,
             timeout=3.0,

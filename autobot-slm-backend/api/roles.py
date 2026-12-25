@@ -116,7 +116,7 @@ class PostSyncAction(BaseModel):
 
     role_name: str
     display_name: str
-    category: str  # build | restart | schema | install
+    category: str  # build | restart | schema | install | optional
     label: str
     command: str | None = None
     systemd_service: str | None = None

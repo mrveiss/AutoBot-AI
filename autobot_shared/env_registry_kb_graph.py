@@ -4,7 +4,7 @@
 write-lease ones (#20992), the category quarantine index rebuild one (#21957) and the category stale-id
 sweep ones (#22223), and the paged-read / IVFPQ-build ones (#23426).
 
-Sibling of ``env_registry_knowledge`` (which sits at the 600-line ceiling), imported by
+Sibling of ``env_registry_knowledge`` (which sat at the 600-line ceiling), imported by
 ``env_registry`` itself like every split module, so registration happens whenever it loads.
 """
 

@@ -5,8 +5,7 @@
 """
 LLM configuration and model-listing endpoints.
 
-Exposes GET/POST routes for querying available language models, reading
-current LLM config, and selecting the active model.
+GET/POST routes for querying available language models, reading current LLM config, and selecting the active model.
 """
 
 import asyncio
@@ -39,12 +38,14 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_nested
 from autobot_shared.ssot_config import config as ssot_config
+from autobot_shared.ssot_constants import ModelConfig
 from autobot_shared.time_utils import now_utc
 from config.manager import get_config_manager
 
 # Import unified configuration system - NO HARDCODED VALUES
 from config.model_config import resolve_active_llm
 from services.config_service import ConfigService
+from services.config_write_lock import locked_config_write
 from services.llm_service import get_llm_service
 from services.provider_key_vault import VaultKeyUnavailableError, resolve_provider_key
 
@@ -196,19 +197,15 @@ async def _update_local_provider(model_name: str) -> None:
     await asyncio.to_thread(config.update_llm_model, model_name)
 
 
+@locked_config_write
 def _update_cloud_provider(cloud_provider: str, cloud_model: str) -> None:
     """Update cloud provider configuration. Issue #620."""
-    logger.info(
-        "UNIFIED CONFIG: Updating cloud provider to: %s, model: %s",
-        cloud_provider,
-        cloud_model,
-    )
-    config.set("backend.llm.provider_type", "cloud")
-    config.set("backend.llm.cloud.provider", cloud_provider)
-    config.set(
-        f"backend.llm.cloud.providers.{cloud_provider}.selected_model",
-        cloud_model,
-    )
+    logger.info("UNIFIED CONFIG: Updating cloud provider to: %s, model: %s", cloud_provider, cloud_model)
+    with config.settings_write():
+        config.set_nested("backend.llm.provider_type", "cloud")
+        config.set_nested("backend.llm.cloud.provider", cloud_provider)
+        config.set_nested(("backend", "llm", "cloud", "providers", cloud_provider, "selected_model"), cloud_model)
+        config.save_settings()
 
 
 def _build_llm_update_response() -> dict:
@@ -435,8 +432,8 @@ async def get_comprehensive_llm_status(
             "active_provider": _build_active_provider_info(provider_type, local_config, cloud_config),
             "settings": {
                 "streaming": llm_config.get("streaming", False),
-                "timeout": llm_config.get("timeout", 60),
-                "max_retries": llm_config.get("max_retries", 3),
+                "timeout": llm_config.get("timeout", int(ssot_config.timeout.llm_request)),
+                "max_retries": llm_config.get("max_retries", ModelConfig.MAX_RETRIES),
             },
         }
 

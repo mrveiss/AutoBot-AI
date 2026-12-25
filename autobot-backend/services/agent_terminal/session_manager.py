@@ -13,6 +13,7 @@ import uuid
 from typing import Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from constants.ttl_constants import TTL_1_HOUR
 from services.command_approval_manager import AgentRole
 from type_defs.common import Metadata
@@ -529,7 +530,7 @@ class SessionManager:
 
         if raw is None:
             return None
-        return raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
+        return decode_redis_value(raw)
 
     async def _restore_pending_approval(self, session: AgentTerminalSession, conversation_id: str) -> None:
         """Restore the session's own undecided approval from chat history (#13478, #21174); see approval_restore."""

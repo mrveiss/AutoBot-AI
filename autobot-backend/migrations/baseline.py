@@ -136,6 +136,10 @@ INDEX_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
     "20261220_134": (("approvals", "uq_approvals_pending_log_env_override_purge"),),
     "20261221_135": (("approvals", "uq_approvals_pending_transcriber_store_relocate"),),
     "20261221_136": (("approvals", "uq_approvals_pending_source_code_graph_cleanup"),),
+    "20261225_139": (
+        ("approvals", "uq_approvals_pending_secret_duplicate_cleanup"),  # pragma: allowlist secret
+        ("approvals", "uq_approvals_pending_category_stale_ids"),
+    ),
     "20261205_129": (("approvals", "uq_approvals_pending_kb_sync_removal"),),
     "20261208_130": (
         ("secrets", "ix_secrets_owner_scope"),

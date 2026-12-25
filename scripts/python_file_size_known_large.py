@@ -144,7 +144,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/chat_history/context_overflow.py": 679,
     "autobot-backend/chat_history/session.py": 758,
     "autobot-backend/chat_workflow/graph.py": 1285,  # #19715; #21023
-    "autobot-backend/chat_workflow/llm_handler.py": 1139,  # #20852: model reaches the refresh
+    "autobot-backend/chat_workflow/llm_handler.py": 1131,  # #23773: budgeting moved into retrieval
     "autobot-backend/chat_workflow/manager.py": 3670,  # #17273: turn_control; #19753: reasoning_kwargs
     "autobot-backend/chat_workflow/tool_handler.py": 3438,  # #11542 dispatch merge + #14068 mirror + #19950
     "autobot-backend/chat_workflow/wired_hooks_test.py": 653,
@@ -322,7 +322,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/services/knowledge/autonomous_loop.py": 798,
     "autobot-backend/services/knowledge/code_indexer.py": 1060,
     "autobot-backend/services/knowledge/doc_indexer.py": 1098,
-    "autobot-backend/services/knowledge/service.py": 849,  # train 48: #18935 merged onto #18945
+    "autobot-backend/services/knowledge/service.py": 744,  # #23773: grounding helpers moved to grounding.py
     "autobot-backend/services/knowledge/test_autonomous_loop.py": 708,
     "autobot-backend/services/knowledge/test_doc_indexer.py": 1462,
     "autobot-backend/services/knowledge/test_kb_synthesizer.py": 802,
@@ -409,8 +409,8 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/infrastructure.py": 700,
     "autobot-slm-backend/api/monitoring.py": 1081,
     "autobot-slm-backend/api/nodes.py": 2838,
-    "autobot-slm-backend/api/nodes_execution.py": 698,
-    "autobot-slm-backend/api/nodes_execution_test.py": 756,
+    "autobot-slm-backend/api/nodes_execution.py": 656,
+    "autobot-slm-backend/api/nodes_execution_test.py": 712,
     "autobot-slm-backend/api/orchestration.py": 769,
     "autobot-slm-backend/api/performance.py": 894,
     "autobot-slm-backend/api/roles.py": 680,
@@ -453,7 +453,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/tests/test_cleanup_never_destroys_data_14856.py": 981,
     "autobot-slm-backend/user_management/services/sso_service.py": 773,
     "autobot_shared/circuit_breaker.py": 687,
-    "autobot_shared/env_registry.py": 862,  # #23255: events specs moved out (was 959; #22030: 1049)
+    "autobot_shared/env_registry.py": 790,  # #17920: code-execution specs moved out (was 862; #23255: 959)
     "autobot_shared/monitoring/prometheus_metrics.py": 949,
     "autobot_shared/npu/integration.py": 929,
     "autobot_shared/plugin_sdk/loader.py": 675,
