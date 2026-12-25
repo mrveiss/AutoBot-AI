@@ -44,6 +44,7 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
         sys.path.insert(0, str(_root))
 
 from autobot_shared.paths import project_root  # noqa: E402
+from autobot_shared.ssot_config import config as ssot_config  # noqa: E402
 
 PROJECT_ROOT = project_root()  # the repository root, where `certs/` and `.env` live (it was `shared/`)
 
@@ -57,6 +58,23 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
+
+#: The configured ports (#23851): a literal here would miss a server on another port and leave its plain port open.
+_PLAIN_PORT = ssot_config.port.redis
+_TLS_PORT = ssot_config.tls.redis_tls_port
+
+
+def _plain_port_check(config_path: str) -> str:
+    """Shell command that succeeds when every port line is one the cutover's ``sed`` can edit (#23851).
+
+    A port set through ``include`` is not seen.
+    """
+    editable = f"port (0|{_PLAIN_PORT})"
+    any_port = "^[[:space:]]*port[[:space:]]"
+    return (
+        f"sudo grep -qxE '{editable}' {config_path}"
+        f" && ! sudo grep -iE '{any_port}' {config_path} | grep -qvxE '{editable}'"
+    )
 
 
 class MTLSMigration:
@@ -158,7 +176,7 @@ class MTLSMigration:
                 escaped_pass = shlex.quote(current_password)
                 user_flag = self._redis_cli_user_flag()
                 acl_cmd = (
-                    f"redis-cli --no-auth-warning{user_flag} -a {escaped_pass} "
+                    f"redis-cli -p {_PLAIN_PORT} --no-auth-warning{user_flag} -a {escaped_pass} "
                     f"ACL SETUSER {admin_user} on \\>{admin_password} ~* \\&* +@all"
                 )
                 result = await conn.run(acl_cmd)
@@ -167,7 +185,9 @@ class MTLSMigration:
                     return False
 
                 # Persist config using CONFIG REWRITE (ACL file not configured)
-                save_result = await conn.run(f"redis-cli --no-auth-warning{user_flag} -a {escaped_pass} CONFIG REWRITE")
+                save_result = await conn.run(
+                    f"redis-cli -p {_PLAIN_PORT} --no-auth-warning{user_flag} -a {escaped_pass} CONFIG REWRITE"
+                )
                 if save_result.returncode != 0:
                     logger.warning("CONFIG REWRITE failed - user may not persist after restart")
 
@@ -182,8 +202,8 @@ class MTLSMigration:
             logger.info(f"\nCredentials saved to: {self.ADMIN_CREDS_FILE}")
             logger.info("This file is NOT in app config - keep it secure!")
             logger.info("\nTo use admin user for recovery:")
-            logger.info(f"  redis-cli -h {redis_ip} -p 6379 --user {admin_user} --pass <password>")
-            logger.info(f"  redis-cli -h {redis_ip} -p 6380 --tls --user {admin_user} --pass <password>")
+            logger.info(f"  redis-cli -h {redis_ip} -p {_PLAIN_PORT} --user {admin_user} --pass <password>")
+            logger.info(f"  redis-cli -h {redis_ip} -p {_TLS_PORT} --tls --user {admin_user} --pass <password>")
 
             return True
 
@@ -260,8 +280,8 @@ class MTLSMigration:
         Phase 2: Enable Redis TLS with dual-auth.
 
         Redis will listen on both:
-        - Port 6379 (plain) - existing connections continue to work
-        - Port 6380 (TLS) - new secure connections
+        - The plain port - existing connections continue to work
+        - The TLS port - new secure connections
 
         Steps:
         1. Verify certificates
@@ -316,10 +336,10 @@ class MTLSMigration:
         logger.info("\nNext steps to enable TLS on client side:")
         logger.info("1. Add to .env file:")
         logger.info("   AUTOBOT_REDIS_TLS_ENABLED=true")
-        logger.info("   AUTOBOT_REDIS_TLS_PORT=6380")
+        logger.info(f"   AUTOBOT_REDIS_TLS_PORT={_TLS_PORT}")
         logger.info("2. Restart the backend service")
         logger.info("3. Verify connections work via TLS")
-        logger.info("\nPlain connections (port 6379) remain available as fallback.")
+        logger.info(f"\nPlain connections (port {_PLAIN_PORT}) remain available as fallback.")
 
         return True
 
@@ -331,19 +351,19 @@ class MTLSMigration:
 
         # Test plain connection
         try:
-            r = redis.Redis(host=redis_ip, port=6379, socket_timeout=5)
+            r = redis.Redis(host=redis_ip, port=_PLAIN_PORT, socket_timeout=5)
             r.ping()
-            logger.info("  Plain connection (6379): OK")
+            logger.info(f"  Plain connection ({_PLAIN_PORT}): OK")
             r.close()
         except Exception as e:
-            logger.error(f"  Plain connection (6379): FAILED - {e}")
+            logger.error(f"  Plain connection ({_PLAIN_PORT}): FAILED - {e}")
 
         # Test TLS connection (Issue #725: Use explicit SSL params for redis-py)
         try:
             cert_dir = self.config.cert_dir_path / "main-host"
             r = redis.Redis(
                 host=redis_ip,
-                port=6380,
+                port=_TLS_PORT,
                 password=self._get_redis_password(),
                 username=self._get_redis_username(),
                 ssl=True,
@@ -354,10 +374,10 @@ class MTLSMigration:
                 socket_timeout=5,
             )
             r.ping()
-            logger.info("  TLS connection (6380): OK")
+            logger.info(f"  TLS connection ({_TLS_PORT}): OK")
             r.close()
         except Exception as e:
-            logger.error(f"  TLS connection (6380): FAILED - {e}")
+            logger.error(f"  TLS connection ({_TLS_PORT}): FAILED - {e}")
 
     async def phase_backend_tls(self) -> bool:
         """
@@ -415,10 +435,10 @@ class MTLSMigration:
         logger.info("\n[4/5] Checking for active plain port connections...")
         plain_conns = await self._check_plain_port_connections()
         if plain_conns > 0:
-            logger.warning(f"  {plain_conns} active connections on port 6379")
+            logger.warning(f"  {plain_conns} active connections on port {_PLAIN_PORT}")
             logger.warning("  Cannot proceed to disable password auth until 0 connections")
         else:
-            logger.info("  No connections on plain port 6379 - ready for cutover")
+            logger.info(f"  No connections on plain port {_PLAIN_PORT} - ready for cutover")
 
         # Step 5: Summary
         logger.info("\n[5/5] Verification Summary")
@@ -438,7 +458,7 @@ class MTLSMigration:
         return all_passed
 
     async def _check_plain_port_connections(self) -> int:
-        """Check number of active connections on plain Redis port 6379."""
+        """Check number of active connections on the plain Redis port."""
         import asyncssh
 
         redis_ip = VM_DEFINITIONS.get("redis", "10.0.0.4")
@@ -452,7 +472,7 @@ class MTLSMigration:
                 connect_timeout=10,
             ) as conn:
                 # Count connections on plain port using ss
-                result = await conn.run("ss -tn state established '( sport = :6379 )' | wc -l")
+                result = await conn.run(f"ss -tn state established '( sport = :{_PLAIN_PORT} )' | wc -l")
                 # Subtract 1 for header line
                 count = max(0, int(result.stdout.strip()) - 1)
                 return count
@@ -469,7 +489,7 @@ class MTLSMigration:
 
         plain_conns = await self._check_plain_port_connections()
         if plain_conns > 0:
-            logger.error(f"ABORT: {plain_conns} active connections on port 6379")
+            logger.error(f"ABORT: {plain_conns} active connections on port {_PLAIN_PORT}")
             logger.error("All clients must use TLS before disabling password auth")
             return False
         logger.info("  No plain port connections - OK")
@@ -492,7 +512,7 @@ class MTLSMigration:
         logger.info("\n[3/4] CONFIRMATION")
         logger.info("=" * 60)
         logger.info("This will:")
-        logger.info("  1. Disable plain port 6379")
+        logger.info(f"  1. Disable plain port {_PLAIN_PORT}")
         logger.info("  2. Enforce client certificate verification")
         logger.info("  3. Remove password requirement for default user")
         logger.info("  (Admin user 'autobot_admin' will still work with password)")
@@ -532,6 +552,14 @@ class MTLSMigration:
                 # rollback restored a file the migration never wrote.
                 config_path = REDIS_STACK_CONFIG_PATH
 
+                # #23851: the sed below edits one exact port line. A missing line (Redis then opens 6379) or
+                # another port would leave the plain port open, so stop before anything is changed.
+                found = await conn.run(_plain_port_check(config_path))
+                if found.returncode != 0:
+                    # Not an exception: the handler below would roll back a cutover that never began.
+                    logger.error(f"ABORT: could not confirm that {config_path} sets only the plain port {_PLAIN_PORT}")
+                    return False
+
                 await conn.run(
                     f"sudo cp {config_path} {config_path}.pre-mtls-final",
                     check=True,
@@ -539,7 +567,7 @@ class MTLSMigration:
                 logger.info("  Config backed up")
 
                 await conn.run(
-                    f"sudo sed -i 's/^port 6379$/port 0/' {config_path}",
+                    f"sudo sed -i 's/^port {_PLAIN_PORT}$/port 0/' {config_path}",
                     check=True,
                 )
                 await conn.run(
@@ -562,12 +590,12 @@ class MTLSMigration:
                 logger.info("\n" + "=" * 60)
                 logger.info("mTLS MIGRATION COMPLETE")
                 logger.info("=" * 60)
-                logger.info("Redis now requires mTLS on port 6380")
-                logger.info("Plain port 6379 is disabled")
+                logger.info(f"Redis now requires mTLS on port {_TLS_PORT}")
+                logger.info(f"Plain port {_PLAIN_PORT} is disabled")
                 logger.info("Password auth removed for default user")
                 logger.info("")
                 logger.info("RECOVERY: Admin user 'autobot_admin' still works with password:")
-                logger.info(f"  redis-cli -h {redis_ip} -p 6380 --tls --user autobot_admin --pass <password>")
+                logger.info(f"  redis-cli -h {redis_ip} -p {_TLS_PORT} --tls --user autobot_admin --pass <password>")
                 logger.info("  Credentials: certs/.redis-admin-credentials")
                 logger.info("")
                 logger.info("To rollback: python scripts/security/mtls-migrate.py --rollback redis-full")
@@ -585,7 +613,7 @@ class MTLSMigration:
         Phase 6: Disable password authentication (FINAL CUTOVER).
 
         DANGER: This is irreversible without rollback script.
-        Only run after verification confirms 0 connections on port 6379.
+        Only run after verification confirms 0 connections on the plain port.
         """
         logger.info("=" * 60)
         logger.info("Phase 6: Disable Password Authentication (FINAL)")
@@ -609,7 +637,7 @@ class MTLSMigration:
 
         r = redis.Redis(
             host=redis_ip,
-            port=6380,
+            port=_TLS_PORT,
             password=password,
             username=self._get_redis_username(),
             ssl=True,
@@ -632,7 +660,7 @@ class MTLSMigration:
         # Use explicit SSL params for redis-py (Issue #725)
         r = redis.Redis(
             host=redis_ip,
-            port=6380,
+            port=_TLS_PORT,
             ssl=True,
             ssl_ca_certs=str(self.config.ca_cert_path),
             ssl_certfile=str(cert_dir / "server-cert.pem"),
@@ -671,11 +699,11 @@ class MTLSMigration:
                     logger.info("Restored from pre-mTLS-final backup")
                 else:
                     # Fallback: re-enable plain port
-                    await conn.run(f"sudo sed -i 's/^port 0$/port 6379/' {REDIS_STACK_CONFIG_PATH}")
+                    await conn.run(f"sudo sed -i 's/^port 0$/port {_PLAIN_PORT}/' {REDIS_STACK_CONFIG_PATH}")
                     await conn.run(
                         f"sudo sed -i 's/^tls-auth-clients yes$/tls-auth-clients optional/' {REDIS_STACK_CONFIG_PATH}"
                     )
-                    logger.info("Re-enabled plain port 6379")
+                    logger.info(f"Re-enabled plain port {_PLAIN_PORT}")
 
                 await conn.run("sudo systemctl restart redis-stack-server", check=True)
                 logger.info("Redis restarted")

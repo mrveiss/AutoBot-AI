@@ -722,7 +722,6 @@
 1|ssot|autobot-infrastructure/shared/scripts/network/test-dns-resolution.sh|:6379
 1|ssot|autobot-infrastructure/shared/scripts/network/test-dns-resolution.sh|:8001
 1|other|autobot-infrastructure/shared/scripts/performance_dashboard.py|https://cdn.jsdelivr.net/npm/chart.js
-1|ssot|autobot-infrastructure/shared/scripts/security/mtls-migrate.py|:6379
 2|ssot|autobot-infrastructure/shared/scripts/setup/setup_repair.sh|:8081
 2|other|autobot-infrastructure/shared/scripts/setup/setup_tier2_research.sh|https://playwright.dev/python/docs/browsers#system-requirements
 1|other|autobot-infrastructure/shared/scripts/setup/system/setup_passwordless_sudo.sh|"/opt/autobot/bin/autobot-cleanup-port
