@@ -82,6 +82,10 @@ def test_a_collection_that_joined_nothing_is_not_reported_as_ok():
     assert _push_outcome(_result(added=0, missing=2), "col-1") == "partial"
 
 
+def test_a_collection_that_holds_only_some_is_reported_as_partial():
+    assert _push_outcome(_result(added=1, missing=1), "col-1") == "partial"
+
+
 def test_a_push_with_no_collection_asked_for_is_still_ok():
     assert _push_outcome(_result(added=0), "") == "ok"
 

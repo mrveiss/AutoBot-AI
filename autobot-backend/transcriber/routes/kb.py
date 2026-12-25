@@ -22,15 +22,15 @@ router = APIRouter(tags=["transcriber-kb"], dependencies=[Depends(authenticate)]
 def _push_outcome(result: dict, collection_id: str) -> str:
     """Name the outcome from the counts, never from the fact that the call returned.
 
-    A collection that was asked for and joined nothing is reported too: the
-    segments are in the Knowledge Base and retrievable, but the collection the
-    caller named does not hold them.
+    A collection that was asked for and does not hold every one of them is
+    reported too: the segments are in the Knowledge Base and retrievable, but the
+    collection the caller named lacks some or all of them.
     """
     landed = result["indexed"] + result["duplicate"]
     if result["failed"] and not landed:
         return "failed"
     joined = result["collection"]["added"] + result["collection"]["already_present"]
-    if result["failed"] or (collection_id and landed and not joined):
+    if result["failed"] or (collection_id and landed and (result["collection"]["missing"] or not joined)):
         return "partial"
     return "ok"
 
@@ -47,7 +47,8 @@ async def _push_handed_over(db: Database, recording: dict, collection_id: str, c
     except KbAddRunning:
         raise HTTPException(409, "The transcript is being added to the knowledge base now. Try again shortly.")
     except KbStoredPartly as exc:
-        counts.update(segments=exc.total, indexed=exc.stored, failed=exc.total - exc.stored)
+        counts.update(segments=exc.total, indexed=exc.stored - exc.duplicate, duplicate=exc.duplicate)
+        counts.update(failed=exc.total - exc.stored)
         return {"status": _push_outcome({**counts, "collection": collection}, ""), **counts, "collection": collection}
     except Exception:
         logger.error("Recording %s was not added to the knowledge base", recording["id"], exc_info=True)

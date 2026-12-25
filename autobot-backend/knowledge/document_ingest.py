@@ -126,20 +126,24 @@ async def _ingest_single(kb, text: str, metadata: Dict[str, Any], doc_id: str, b
         return {"status": "timeout", "message": "Document addition timed out"}
 
 
-def _earlier_ids(record: Dict[str, str], doc_id: str, stored: int) -> List[str]:
-    """The fact ids of the first *stored* chunks, as recorded; a record from before they were kept has none."""
+def _earlier_ids(record: Dict[str, str], stored: int) -> List[str] | None:
+    """The fact ids of the first *stored* chunks; None for a record from before they were kept."""
     kept = json.loads(record.get("fact_ids") or "[]")
-    return kept[:stored] if len(kept) >= stored else [chunk_fact_id(doc_id, index) for index in range(stored)]
+    return kept[:stored] if len(kept) >= stored else None
 
 
-async def _plan(kb, doc_id: str, digest: str, total: int) -> tuple[List[str], bool, str | None]:
-    """(fact ids of the chunks already stored, resuming?, chunk-0 fact id); drops orphans of a longer version."""
+async def _plan(kb, doc_id: str, digest: str, total: int) -> tuple[List[str], int | None, str | None]:
+    """``(ids of the chunks to skip, chunk a prior attempt may have stopped on, chunk-0 fact id)``.
+
+    Drops the orphans of a longer earlier version. A record that did not keep the ids cannot name them, since a
+    chunk found already stored kept its own: then nothing is skipped and each chunk answers with its id again.
+    """
     record = await read_ingest_record(kb, doc_id)
     await _drop_orphans(kb, doc_id, total, record)
     if record.get("content_digest") != digest:
-        return [], False, None
-    ids = _earlier_ids(record, doc_id, int(record.get("chunks_stored", 0)))
-    return ids, True, record.get("first_fact_id")
+        return [], None, None
+    stored = int(record.get("chunks_stored", 0))
+    return _earlier_ids(record, stored) or [], stored, record.get("first_fact_id")
 
 
 async def ingest_document(kb, content: str, metadata: Dict[str, Any], doc_id: str, budget: float) -> Dict[str, Any]:
@@ -149,7 +153,7 @@ async def ingest_document(kb, content: str, metadata: Dict[str, Any], doc_id: st
     if total == 1:
         return await _ingest_single(kb, content, metadata, doc_id, budget)
     digest = content_digest(content)
-    fact_ids, resumed, first_id = await _plan(kb, doc_id, digest, total)
+    fact_ids, interrupted_at, first_id = await _plan(kb, doc_id, digest, total)
     stored = len(fact_ids)
     offsets = locate_chunks(content, chunks) if "page_spans" in metadata else [None] * total
     deadline = time.monotonic() + budget
@@ -160,7 +164,7 @@ async def ingest_document(kb, content: str, metadata: Dict[str, Any], doc_id: st
             if remaining <= 0:
                 raise asyncio.TimeoutError
             chunk_meta = _chunk_metadata(metadata, doc_id, index, total, offsets[index])
-            interrupted = resumed and index == stored
+            interrupted = index == interrupted_at
             res = await asyncio.wait_for(
                 _store_chunk(kb, chunks[index], chunk_meta, chunk_fact_id(doc_id, index), interrupted),
                 timeout=remaining,
