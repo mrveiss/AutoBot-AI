@@ -230,7 +230,7 @@ export function useTranscriberApi() {
 
     // Audio playback (#9466)
     // A media element sends no Authorization header: it plays mediaUrl with the ticket cookie (#23668).
-    mediaUrl: (recordingId: number) => `${getBackendUrl()}${base}/recordings/${recordingId}/media`,
+    mediaUrl: (recordingId: number) => `${getBackendUrl()}${base}/recordings/${recordingId}/audio/chunks`,
     issueMediaTicket: async (recordingId: number): Promise<{ expires_in: number }> => {
       const url = `${getBackendUrl()}${base}/recordings/${recordingId}/media-ticket`
       const resp = await fetchWithAuth(url, { method: 'POST', credentials: 'include' })

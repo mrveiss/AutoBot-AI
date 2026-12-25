@@ -84,7 +84,7 @@ describe('TranscriptView.vue', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     // Re-apply mock implementations (mockReset wipes them).
-    mediaUrl.mockReturnValue('http://backend/api/transcriber/recordings/7/media')
+    mediaUrl.mockReturnValue('http://backend/api/transcriber/recordings/7/audio/chunks')
     issueMediaTicket.mockResolvedValue({ expires_in: 300 })
     getWaveform.mockResolvedValue({ recording_id: 7, duration: 10, peaks: [0.1, 0.5, 0.9], width: 800, segments: [] })
     getTranscript.mockResolvedValue({ recording: completeRecording(), speakers: SPEAKERS, segments: SEGMENTS })
@@ -110,7 +110,7 @@ describe('TranscriptView.vue', () => {
     await flushPromises()
     expect(issueMediaTicket).toHaveBeenCalledWith(7)
     expect(wrapper.findComponent(WaveformPlayerStub).props('audioUrl')).toBe(
-      'http://backend/api/transcriber/recordings/7/media'
+      'http://backend/api/transcriber/recordings/7/audio/chunks'
     )
   })
 
