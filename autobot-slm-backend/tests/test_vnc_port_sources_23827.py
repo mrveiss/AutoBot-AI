@@ -79,10 +79,20 @@ def test_both_roles_derive_the_raw_port_from_the_display(display: Any) -> None:
     number = int(str(display).lstrip(":"))
     base = PortConfig.model_fields["vnc_base"].default
     browser = _load("roles/browser/defaults/main.yml")
-    assert _render(browser["vnc_rfb_port"], vnc_display=display) == str(base + number)
+    assert _render(browser["vnc_rfb_port"], vnc_rfb_base_port=base, vnc_display=display) == str(base + number)
     vnc = _load("roles/vnc/vars/main.yml")
-    assert vnc["vnc_rfb_base_port"] == base
+    assert _load("inventory/group_vars/all.yml")["vnc_rfb_base_port"] == base
     assert _render(vnc["vnc_rfb_port"], vnc_rfb_base_port=base, vnc_display=number) == str(base + number)
+
+
+def test_no_role_states_a_vnc_port_of_its_own() -> None:
+    """The inventory's shared file is the one home; a role value would outrank it or hide it."""
+    ports = {str(PortConfig.model_fields[name].default) for name in ("vnc", "vnc_base", "vnc_server")}
+    stated = re.compile(rf"^[^#\n]*\b(?:{'|'.join(ports)})\b", re.MULTILINE)
+    planes = [p for plane in ("defaults", "vars") for p in _ANSIBLE.glob(f"roles/*/{plane}/main.yml")]
+    assert len(planes) > 20, "the scan does not reach the roles"
+    assert [str(p.relative_to(_ANSIBLE)) for p in planes if stated.search(p.read_text(encoding="utf-8"))] == []
+    assert stated.search("vnc: 5900  # x") and not stated.search("# display :1 is 5901")
 
 
 def test_one_name_no_longer_means_three_ports() -> None:

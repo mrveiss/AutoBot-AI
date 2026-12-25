@@ -42,16 +42,21 @@ Its own variables are:
 | `vnc_display` | `VNC_DISPLAY` | `1` |
 | `vnc_geometry` | `VNC_GEOMETRY` | `1920x1080` |
 | `vnc_depth` | `VNC_DEPTH` | `24` |
-| `websockify_port` | `WEBSOCKIFY_PORT` | `6080` |
+| `websockify_port` | `WEBSOCKIFY_PORT` | `6080` (`novnc_port`) |
 | `websockify_enabled` | `WEBSOCKIFY_ENABLED` | `true` |
 
-- The raw VNC port follows the display: `vnc_rfb_port` is 5900 plus `vnc_display`.
+- The raw VNC port follows the display: `vnc_rfb_port` is `vnc_rfb_base_port` (5900) plus `vnc_display`.
+- `novnc_port` and `vnc_rfb_base_port` are set once, in `inventory/group_vars/all.yml`.
 - websockify accepts TLS connections only, with the node's own certificate.
-- The firewall opens both ports to the internal subnet only (`tasks/firewall.yml`).
-- The role ends with a check that both ports answer (`tasks/verify.yml`). The health check runs the same one.
+- `tasks/firewall.yml` opens both ports to the internal subnet only, and `tasks/verify.yml` checks that both answer.
+  The role's main tasks run neither. `provision-fleet-roles.yml` runs both after the role, `bootstrap-node.yml` opens
+  the ports, and `health-check.yml` runs the check.
 
 If you change `VNC_DISPLAY` or `WEBSOCKIFY_PORT`, set `AUTOBOT_VNC_SERVER_PORT` or `AUTOBOT_VNC_PORT` to match.
 Otherwise the backend looks for the desktop on the old port.
+
+Set `AUTOBOT_VNC_SERVER_HOST` to the node that has the desktop. It defaults to the backend host, and `deploy.sh` and
+`utils/health-check.sh` use it to show and check the raw VNC port.
 
 ## The browser host without the role
 
