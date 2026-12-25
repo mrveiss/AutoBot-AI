@@ -147,7 +147,10 @@ ansible-playbook playbooks/fix-backend-clean-restart.yml
 
 ## Verification After Fix
 
-All fix playbooks automatically verify the fix, but you can manually check:
+All fix playbooks automatically verify the fix, but you can manually check.
+
+The commands use 8001, the default. The port is `backend_port` in `vars/backend-env.yml`, which the builtin updater and
+the fix playbooks read. To see the port a host uses, run `systemctl cat autobot-backend` there and read `--port`.
 
 ```bash
 # Check service status
@@ -177,7 +180,7 @@ ansible autobot-backend -m shell -a "journalctl -u autobot-backend -n 50 --no-pa
 
 **If all playbooks fail:**
 
-1. Check if backend can run manually:
+1. Check if backend can run manually (8001 is the default `backend_port`, see above):
    ```bash
    ssh autobot@172.16.168.20
    cd /opt/autobot/autobot-user-backend

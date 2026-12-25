@@ -24,12 +24,13 @@ _ROLE_DEFAULTS = "roles/backend/defaults/main.yml"
 # A host may be a Jinja expression, which holds spaces and quotes.
 _PLAIN_HTTP_TO_TLS = re.compile(r"http://(?:\{\{.*?\}\}|[^\s\"'/{])*:8443\b")
 _UVICORN_ON_TLS = re.compile(r"uvicorn\b.*--port[ =]8443\b")
-# Plays that render the backend unit: they bind loopback, and take the port from the inventory or the role.
+# Plays that run the whole backend role: they bind loopback (the role widens that on WSL2), and take the port
+# from the inventory or the role.
 _DEPLOYS = (
     "playbooks/deploy-backend-local.yml",
     "playbooks/deploy-backend-remote.yml",
-    "playbooks/fix-backend-environment.yml",
 )
+_REPAIR = "playbooks/fix-backend-environment.yml"
 # Plays that check the backend's plain port, and how many times.
 _CHECKS = {
     "playbooks/deploy-service-auth.yml": 1,
@@ -58,13 +59,17 @@ def _playbooks() -> list[Path]:
     return sorted([*_ANSIBLE.glob("*.yml"), *(_ANSIBLE / "playbooks").glob("*.yml")])
 
 
-def _ports_set_by(node: object) -> list[str]:
-    """Port names used as a key at any depth: play, role, block or task ``vars``, role parameters, ``set_fact``."""
+def _keys_set_by(node: object, names: tuple[str, ...]) -> list[str]:
+    """*names* used as a key at any depth: play, role, block or task ``vars``, role parameters, ``set_fact``."""
     if isinstance(node, list):
-        return [name for item in node for name in _ports_set_by(item)]
+        return [name for item in node for name in _keys_set_by(item, names)]
     if not isinstance(node, dict):
         return []
-    return [name for key, value in node.items() for name in ([key] if key in _PORT_NAMES else _ports_set_by(value))]
+    return [name for key, value in node.items() for name in ([key] if key in names else _keys_set_by(value, names))]
+
+
+def _ports_set_by(node: object) -> list[str]:
+    return _keys_set_by(node, _PORT_NAMES)
 
 
 def _load(rel: str) -> dict:
@@ -123,6 +128,17 @@ def test_a_deploying_play_binds_loopback_and_leaves_the_port_to_the_role(rel: st
     assert len(plays) == 1, rel
     assert plays[0]["vars"]["backend_host"] == "127.0.0.1"
     assert _ENV_VARS not in (plays[0].get("vars_files") or []), f"{rel}: the vars file would replace backend_host"
+
+
+def test_the_repair_renders_the_unit_the_updater_renders() -> None:
+    """The repair runs only the role's unit tasks, not its WSL2 step, so an address of its own would narrow or widen
+    the listener until the next update. Address and port both come from the file the updater loads."""
+    (play,) = _plays(_ANSIBLE / _REPAIR)
+    assert play["vars_files"] == [_ENV_VARS]
+    assert _keys_set_by(play, ("backend_host", *_PORT_NAMES)) == []
+    assert {"backend_host", "backend_port"} <= _load(f"playbooks/{_ENV_VARS}").keys()
+    updater = (_ANSIBLE / "playbooks" / "update-all-nodes.yml").read_text(encoding="utf-8")
+    assert f"file: {_ENV_VARS}" in updater
 
 
 @pytest.mark.parametrize(
