@@ -7,7 +7,7 @@ Deepgram cloud ASR adapter (Issue #10147).
 
 Vault credential: DEEPGRAM_API_KEY
 API:     Deepgram Listen REST API with diarize=true
-Privacy: Audio is sent off-box — opt-in only (key must be set explicitly).
+Privacy: Audio is sent off-box, only while it is the chosen provider; a stored key is not a choice (#18233).
 """
 
 from typing import List, Optional
@@ -70,6 +70,13 @@ class DeepgramProvider(CloudSpeechProvider):
                     confidence=float(w.get("confidence", 0.0)),
                     language=language,
                     speaker=speaker,
+                    words=[
+                        {
+                            "word": w.get("word", ""),
+                            "start": float(w.get("start", 0.0)),
+                            "end": float(w.get("end", 0.0)),
+                        }
+                    ],
                 )
             )
         return segments

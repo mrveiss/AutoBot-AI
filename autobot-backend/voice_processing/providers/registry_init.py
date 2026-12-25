@@ -9,6 +9,7 @@ Register all speech providers on startup.
 Part of Issue MVA-2185, Issue #10147.
 """
 
+from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from voice_processing.providers import AUTO_LANGUAGE, get_speech_provider_registry, read_once
 from voice_processing.providers.generic_provider import GenericProvider
@@ -46,14 +47,15 @@ def initialize_providers():
     Idempotent per registry (#22302). Startup imports this module, whose import already calls it, and then
     calls it again. Registering twice listed every provider twice, so a provider that raised was retried
     as its own duplicate. The flag is set only after the last registration, so a call that raised part-way
-    is not taken as complete.
+    is not taken as complete, and what it had registered is removed again (#23504).
     """
     registry = get_speech_provider_registry()
     if registry.defaults_registered:
         return
-    _register_cloud(registry)
-    _register_latvian(registry)
-    _register_local_and_generic(registry)
+    with registry.all_or_nothing():
+        _register_cloud(registry)
+        _register_latvian(registry)
+        _register_local_and_generic(registry)
     registry.defaults_registered = True  # set only once every registration above completed
     logger.info("Speech providers initialized: cloud (if configured), LATE (lv), Tilde (lv), Generic (...)")
 
@@ -108,7 +110,7 @@ def _register_local_and_generic(registry) -> None:
     # The default transcriber when no cloud key is set. Priority 5 sits above
     # Generic (0) and below cloud (20). Latvian gets it below LATE and Tilde: no install
     # path provides LATE, and without a local fallback Latvian recordings failed (#18233).
-    whisper = WhisperProvider()
+    whisper = WhisperProvider(word_times=env("AUTOBOT_TRANSCRIBER_WORD_TIMES"))
     for lang in whisper.supported_languages:
         registry.register(lang, whisper, priority=WHISPER_PRIORITY)
     for lang in ("lv", "lat"):
