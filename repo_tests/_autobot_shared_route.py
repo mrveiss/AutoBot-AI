@@ -17,7 +17,7 @@ re-export shim is not "own": it is the shared module under its bare name.
 
 Not seen, stated rather than discovered later: a module name or path built at run time or joined with ``+``, a
 module name held in a list or table and imported from there (``startup_validator`` had one), a YAML list that holds
-the path one item per line, and Celery or log-config dotted strings.
+the path one item per line, Celery or log-config dotted strings, and ``.md`` files (a unit copied from a guide).
 """
 
 from __future__ import annotations
