@@ -9,13 +9,10 @@ is local, so scheduling it anywhere else cannot work (#15309).
 
 ## Runner host OS (#15313)
 
-Both self-hosted runners (`Little-Slave`, `Second-Little-Slave`) were on
-**Ubuntu 25.10** as of 2026-08-29 (#15313) -- a non-LTS release
-`actions/python-versions` publishes no build for, which breaks any
-self-hosted job using `actions/setup-python` for a version not already in
-the runner's tool cache. Recorded here so the next "works hosted, fails
-self-hosted" report starts from this fact instead of rediscovering it.
-Re-confirm and update this line whenever the host OS changes:
+A non-LTS Ubuntu release has no `actions/python-versions` build, which breaks
+any self-hosted job using `actions/setup-python` for a version not already in
+the runner's tool cache (#15313). Check this first on a "works hosted, fails
+self-hosted" report, per host:
 
 ```
 ssh <runner-host> cat /etc/os-release   # or: gh api .../actions/runners, cross-reference host inventory
@@ -102,7 +99,7 @@ sudo systemctl daemon-reload
 1. Update `gh api repos/mrveiss/AutoBot-AI/actions/runners` to confirm the
    current registered set.
 2. Edit `scripts/runner-watchdog-inventory.yaml` — add/rename/remove the
-   entry, matching `service` to
+   entry with its registered `labels`, matching `service` to
    `actions.runner.mrveiss-AutoBot-AI.<name>.service`, and set `verified` to
    today.
 3. `python3 tools/lint/check_runner_watchdog_schedule.py --audit` locally

@@ -20,6 +20,7 @@ from transcriber.deps import authenticate, get_transcriber_db_from_request
 from transcriber.export.segments import build_segment_list
 from transcriber.export.srt_export import segments_to_srt
 from transcriber.routes.corrections import router
+from transcriber.routes.transcripts import router as transcripts_router
 
 WORDS = [{"word": w, "start": float(i), "end": i + 0.8} for i, w in enumerate(["one", "two", "three"])]
 
@@ -49,6 +50,7 @@ async def ctx(tmp_path):
     app.dependency_overrides[authenticate] = as_caller
     app.dependency_overrides[get_transcriber_db_from_request] = the_db
     app.include_router(router, prefix="/api/transcriber")
+    app.include_router(transcripts_router, prefix="/api/transcriber")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         yield SimpleNamespace(
             client=client, db=db, rid=rid, who=who, ben=ben, stranger=stranger, segments=(first, second, third)
@@ -243,3 +245,77 @@ async def test_a_split_made_before_a_join_brought_in_engine_text_is_refused(ctx)
     with pytest.raises(StaleTranscript):
         await ctx.db.apply_split(row, *split_segment(row, 4))
     assert (await ctx.db.get_segment(first))["original_text"] == "one two three four"
+
+
+@pytest.mark.asyncio
+async def test_two_segments_with_a_new_one_between_them_are_not_joined(ctx):
+    second, third = [await ctx.db.get_segment(i) for i in ctx.segments[1:]]
+    joined = join_segments(second, third)
+    await ctx.db.create_segment(ctx.rid, ctx.ben, 3.5, 3.9, "said in between")
+    with pytest.raises(StaleTranscript):
+        await ctx.db.apply_join(second, third, joined)
+    texts = [s["text"] for s in await ctx.db.list_segments(ctx.rid)]
+    assert texts == ["one two three", "four", "said in between", "five"]
+
+
+def _before_the_answer(monkeypatch, db, method, change):
+    """Run *change* right after *db*.*method* has done its work, as another request could."""
+    original = getattr(db, method)
+
+    async def and_then(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        monkeypatch.setattr(db, method, original)
+        await change()
+        return result
+
+    monkeypatch.setattr(db, method, and_then)
+
+
+async def _delete_segment(db, segment_id):
+    await db._db().execute("DELETE FROM segments WHERE id=?", (segment_id,))
+    await db._db().commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asked_first", [True, False])
+async def test_joining_a_segment_that_another_join_has_just_removed_is_refused(ctx, monkeypatch, asked_first):
+    _, second, third = ctx.segments
+    ids = [third, second] if asked_first else [second, third]
+    _before_the_answer(monkeypatch, ctx.db, "get_segment", lambda: _delete_segment(ctx.db, third))
+    refused = await ctx.client.post("/api/transcriber/segments/join", json={"segment_ids": ids})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "changed"
+
+
+@pytest.mark.asyncio
+async def test_a_segment_removed_right_after_its_correction_is_answered_as_gone(ctx, monkeypatch):
+    first = ctx.segments[0]
+    _before_the_answer(monkeypatch, ctx.db, "set_segment_speaker", lambda: _delete_segment(ctx.db, first))
+    gone = await ctx.client.patch(_seg(first, "speaker"), json={"speaker_id": ctx.ben})
+    assert gone.status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["patch", "delete"])
+async def test_a_note_moved_by_a_join_during_the_request_is_still_changed(ctx, monkeypatch, method):
+    _, second, third = ctx.segments
+    note = await ctx.db.create_note(third, ctx.rid, "before")
+
+    async def join_them():
+        rows = [await ctx.db.get_segment(i) for i in (second, third)]
+        await ctx.db.apply_join(*rows, join_segments(*rows))
+
+    _before_the_answer(monkeypatch, ctx.db, "get_note", join_them)
+    body = {"json": {"content": "after"}} if method == "patch" else {}
+    answer = await ctx.client.request(method, f"/api/transcriber/notes/{note}", **body)
+    assert answer.status_code == (200 if method == "patch" else 204)
+    left = [(n["segment_id"], n["content"]) for n in await ctx.db.list_notes(ctx.rid)]
+    assert left == ([(second, "after")] if method == "patch" else [])
+
+
+@pytest.mark.asyncio
+async def test_segments_of_two_recordings_are_not_joined(ctx):
+    pid = (await ctx.db.get_recording(ctx.rid))["project_id"]
+    other = await ctx.db.create_recording(pid, "c.wav", "/tmp/c.wav", "u1")
+    elsewhere = await ctx.db.create_segment(other, None, 0.0, 1.0, "elsewhere")
+    body = {"segment_ids": [ctx.segments[0], elsewhere]}
+    assert (await ctx.client.post("/api/transcriber/segments/join", json=body)).status_code == 400

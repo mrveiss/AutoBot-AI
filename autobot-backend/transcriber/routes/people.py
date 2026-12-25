@@ -19,7 +19,13 @@ from transcriber.models import (
     SpeakerSuggestion,
 )
 from transcriber.name_suggestions import suggest
-from transcriber.routes.transcripts import _require_editable, _require_recording_owner, correction_refusals
+from transcriber.routes.transcripts import (
+    _require_editable,
+    _require_recording_owner,
+    correction_refusals,
+    present_recording,
+    present_row,
+)
 
 router = APIRouter(tags=["transcriber-people"], dependencies=[Depends(authenticate)])
 
@@ -69,7 +75,7 @@ async def rename_person(
 ):
     await _owned_person(person_id, request, db)
     await db.rename_project_speaker(person_id, body.name)
-    return ProjectSpeakerOut(**await db.get_project_speaker(person_id))
+    return present_row(ProjectSpeakerOut, await db.get_project_speaker(person_id))
 
 
 @router.delete("/project-speakers/{person_id}", status_code=204)
@@ -91,14 +97,14 @@ async def link_speaker(
     if body.project_speaker_id is None:
         with correction_refusals():
             await db.unlink_speaker(speaker_id)
-        return SpeakerOut(**await db.get_speaker(speaker_id))
+        return present_row(SpeakerOut, await db.get_speaker(speaker_id))
     person = await _owned_person(body.project_speaker_id, request, db)
-    recording = await db.get_recording(speaker["recording_id"])
+    recording = await present_recording(speaker["recording_id"], db)
     if person["project_id"] != recording["project_id"]:
         raise HTTPException(400, "That speaker belongs to another project")
     with correction_refusals():
         await db.link_speaker(speaker_id, person["id"], only_unnamed=body.from_suggestion)
-    return SpeakerOut(**await db.get_speaker(speaker_id))
+    return present_row(SpeakerOut, await db.get_speaker(speaker_id))
 
 
 @router.get("/recordings/{recording_id}/speaker-suggestions", response_model=list[SpeakerSuggestion])
@@ -106,7 +112,7 @@ async def speaker_suggestions(
     recording_id: int, request: Request, db: Database = Depends(get_transcriber_db_from_request)
 ):
     await _require_recording_owner(recording_id, request, db)
-    recording = await db.get_recording(recording_id)
+    recording = await present_recording(recording_id, db)
     found = await asyncio.to_thread(  # CPU-bound over every segment: off the event loop
         suggest,
         await db.list_segments(recording_id),

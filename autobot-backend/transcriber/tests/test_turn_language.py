@@ -14,8 +14,10 @@ import pytest
 from media.audio.diarization_service import SpeakerSegment
 from media.audio.pipeline import LanguageGuess, transcribe_path
 from transcriber.draft import SeparationResult
+from transcriber.orchestrator import TranscriberOrchestrator
 from transcriber.per_turn import draft_per_turn
 from transcriber.turn_language import TurnLanguageRoute
+from voice_processing import language_detection
 from voice_processing.providers import (
     AUTO_LANGUAGE,
     SpeechProvider,
@@ -188,3 +190,52 @@ async def test_a_speaker_only_heard_in_doubt_keeps_their_own_language_on_this_ho
     assert draft.speaker_languages == {"A": "lv"}
     assert [s.text for s in draft.segments] == ["words in lv", "words in lv"]
     external.transcribe.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ranking", [[], [("ru", 0.9)]])  # nothing heard; only a language that is not configured
+async def test_a_long_turn_nobody_could_judge_stays_on_this_host_though_the_recording_has_a_language(
+    tmp_path, monkeypatch, ranking
+):
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_TURN_LANGUAGES", "en,lv")
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_TURN_JOIN_GAP_SECONDS", "0")  # keep the short turn apart
+    external = _provider("cloud", external=True)
+    registry, local = _registry("en", external=external)
+    wav = _audio(tmp_path / "a.wav", [(8, 9000)])
+    turns = [("A", 0, 3), ("A", 3.2, 4), ("B", 4, 7)]
+    draft = await _draft(registry, wav, turns, _Ear(ranking, [("en", 0.9)]), language="en")
+    assert len(draft.segments) == 3 and draft.failed_turns == 0
+    assert local.transcribe.await_count == 2  # the long turn of A, and the short one that has nothing else to go by
+    assert external.transcribe.await_count == 1  # contrast: the turn of B was heard, and it is sent
+
+
+@pytest.mark.asyncio
+async def test_an_unjudged_turn_of_a_speaker_with_a_known_language_stays_on_this_host_too(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOBOT_TRANSCRIBER_TURN_JOIN_GAP_SECONDS", "0")
+    external = _provider("cloud", external=True)
+    registry, local = _registry("lv", external=external)
+    wav = _audio(tmp_path / "a.wav", [(7, 9000)])
+    await _draft(registry, wav, [("A", 0, 3), ("A", 3.2, 7)], _Ear([("lv", 0.9)], []))
+    assert (external.transcribe.await_count, local.transcribe.await_count) == (1, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("heard", [True, False])
+async def test_a_default_language_nobody_heard_sends_no_turn_out(tmp_path, monkeypatch, heard):
+    """The configured default is where the local engine starts, not a decision about the audio."""
+    external = _provider("cloud", external=True)
+    registry, local = _registry("en", external=external)
+    wav = _audio(tmp_path / "a.wav", [(1, 9000)])
+    orchestrator = TranscriberOrchestrator.__new__(TranscriberOrchestrator)
+    orchestrator.provider_registry = registry
+    source = language_detection.SOURCE_AUDIO if heard else language_detection.SOURCE_DEFAULT
+    detected = language_detection.DetectedLanguage("en", source)
+    monkeypatch.setattr("transcriber.orchestrator.detect_audio_language", AsyncMock(return_value=detected))
+
+    routing, language = await orchestrator._route_language(1, wav, "a.wav")
+    separation = SeparationResult("ran", turns=[SpeakerSegment("A", 0, 1)])  # one short turn: it is never heard
+    draft = await draft_per_turn(registry, wav, separation, orchestrator._turn_route({}, wav, routing, language))
+
+    assert (routing, language) == ("en", "en" if heard else None)
+    assert (external.transcribe.await_count, local.transcribe.await_count) == ((1, 0) if heard else (0, 1))
+    assert [s.text for s in draft.segments] == ["words in en"]  # the default still helps the local engine

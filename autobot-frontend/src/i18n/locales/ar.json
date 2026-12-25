@@ -484,7 +484,16 @@
       },
       "intelligence": {
         "performanceLabel": "الأداء",
-        "hideDetails": "إخفاء التفاصيل"
+        "hideDetails": "إخفاء التفاصيل",
+        "criticalCount": "حرجة: {count}",
+        "highCount": "عالية: {count}",
+        "issuesCount": "مشكلة واحدة ({count}) | المشكلات: {count}",
+        "findingsCount": "نتيجة واحدة ({count}) | النتائج: {count}",
+        "suggestionsCount": "اقتراح واحد ({count}) | الاقتراحات: {count}",
+        "technicalDebtHours": "الدين التقني: {hours} ساعة",
+        "owaspCategory": "فئة OWASP: {category}",
+        "metricTesting": "الاختبار",
+        "security": "الأمان"
       },
       "environment": {
         "categories": "الفئات",
@@ -522,6 +531,9 @@
         "noCallersTitle": "لا يوجد مستدعون",
         "noCallersBody": "لا شيء في الرسم المفهرس يستدعي هذه العقدة.",
         "skippedHeading": "إظهار {count} حافة غير محلولة"
+      },
+      "shared": {
+        "files": "ملف واحد ({count}) | الملفات: {count}"
       }
     },
     "patterns": {
@@ -556,7 +568,10 @@
     },
     "evolution": {
       "metrics": {
-        "performance": "الأداء"
+        "performance": "الأداء",
+        "complexity": "التعقيد",
+        "maintainability": "قابلية الصيانة",
+        "documentation": "التوثيق"
       },
       "modal": {
         "cancel": "إلغاء",
@@ -1181,7 +1196,14 @@
       "interrupted": "^C (قاطع المستخدم العملية)",
       "error": "خطأ: {error}"
     },
-    "urlCopied": "تم نسخ عنوان URL الخاص بالطرفية إلى الحافظة!"
+    "urlCopied": "تم نسخ عنوان URL الخاص بالطرفية إلى الحافظة!",
+    "connectionError": "خطأ في الاتصال",
+    "reconnect": "إعادة الاتصال",
+    "connecting": "جارٍ الاتصال بالمضيف...",
+    "connected": "متصل",
+    "disconnected": "غير متصل",
+    "statusError": "خطأ: {message}",
+    "notAuthenticated": "لم تتم المصادقة"
   },
   "profile": {
     "tabGeneral": "عام",

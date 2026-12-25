@@ -22,6 +22,7 @@ from typing import Any, Awaitable, Callable, Dict, List
 import aiofiles
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.path_validator import validate_relative_path
 from chat_history.cache import _CHAT_RECENT_MAX_ENTRIES
 from chat_history.conversation_tombstone import (
@@ -102,8 +103,7 @@ class SessionMixin(SessionLockMixin):
             cached_data = self.redis_client.get(cache_key)
             if not cached_data:
                 return None
-            if isinstance(cached_data, bytes):
-                cached_data = cached_data.decode("utf-8")
+            cached_data = decode_redis_value(cached_data)
             chat_data = json.loads(cached_data)
             logger.debug("Cache HIT for session %s", session_id)
             return chat_data.get("messages", [])

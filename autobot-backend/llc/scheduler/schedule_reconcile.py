@@ -29,6 +29,7 @@ from autobot_shared.env_utils import env_float_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import first_time
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from user_management.database import get_async_session_factory
 
 from ..models.enums import LLCAgentStatus, RoutineStatus
@@ -115,7 +116,7 @@ async def _active_routines() -> List[_Wanted]:
 
 async def _present_members(redis: Any) -> Set[str]:
     """Every member of the schedule set, in one read."""
-    return {m.decode() if isinstance(m, bytes) else m for m in await redis.zrange(_SCHEDULE_KEY, 0, -1)}
+    return {decode_redis_value(m) for m in await redis.zrange(_SCHEDULE_KEY, 0, -1)}
 
 
 async def _flagged_off(redis: Any, absent: List[_Wanted]) -> Set[str]:

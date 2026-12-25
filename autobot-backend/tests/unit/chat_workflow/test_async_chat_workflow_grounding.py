@@ -72,6 +72,20 @@ class TestGenerateLlmResponseGrounding:
         assert "[Source 1]" in system_msg["content"]
         assert "grounding fact" in system_msg["content"]
 
+    async def test_a_retry_after_a_quarantined_attempt_keeps_the_knowledge(self, workflow):
+        """#23706: scrubbing the first attempt's citations must not empty the second attempt's context."""
+        kb_results = [_make_workflow_kb_result("grounding\u200b fact")]
+        mock_llm = _make_llm()
+        mock_llm.chat.side_effect = [TimeoutError(), _make_llm_response()]
+
+        await workflow._generate_llm_response("question", mock_llm, kb_results)
+
+        assert mock_llm.chat.await_count == 2
+        for call in mock_llm.chat.call_args_list:
+            system_msg = next(m for m in call[0][0] if m["role"] == "system")
+            assert "grounding fact" in system_msg["content"]
+            assert "\u200b" not in system_msg["content"]
+
     async def test_no_kb_context_when_results_empty(self, workflow):
         """(b) Empty kb_results → system prompt unchanged (no [Source N] blocks)."""
         mock_llm = _make_llm()

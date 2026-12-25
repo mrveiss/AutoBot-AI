@@ -14,36 +14,15 @@ import json
 import logging  # stdlib: config is on the logging-manager init path (GH#7765)
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict, Optional, Set, Tuple
+from typing import Any, Dict, Set, Tuple
 
 from autobot_shared.generated_file_output import exclusive_file_lock, write_atomically
 from autobot_shared.secret_file import write_private_file
-from config.loader import deep_merge
+from config.loader import deep_merge, require_loadable
 
 logger = logging.getLogger(__name__)
 
 _MISSING = object()
-
-
-def read_saved_settings(path: Path) -> Optional[Dict[str, Any]]:
-    """The settings file as it is now: ``{}`` when there is none, None when it cannot be read."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError) as exc:
-        logger.warning("Could not read the saved settings: %s", exc)
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def _persisted(path: Path) -> Dict[str, Any]:
-    """:func:`read_saved_settings` for a write: an unreadable file is never overwritten."""
-    saved = read_saved_settings(path)
-    if saved is None:
-        raise ValueError(f"{path.name} cannot be read, so it is left as it is")
-    return saved
 
 
 def _write_settings(path: Path, data: Dict[str, Any]) -> None:
@@ -80,7 +59,7 @@ def apply_changes(
 
 def save_changes(path: Path, loaded: Dict[str, Any], ours: Dict[str, Any], set_paths: Set[Tuple[str, ...]]) -> None:
     """Write this process's changes into the settings file. Call under the file lock."""
-    saved = _persisted(path)
+    saved = require_loadable(path)
     changed = {key: value for key, value in ours.items() if key != "prompts"}  # prompts live in prompts/
     apply_changes(saved, {key: value for key, value in loaded.items() if key != "prompts"}, changed, set_paths)
     _write_settings(path, saved)
@@ -89,4 +68,4 @@ def save_changes(path: Path, loaded: Dict[str, Any], ours: Dict[str, Any], set_p
 def merge_into_settings_file(path: Path, changes: Dict[str, Any]) -> None:
     """Deep-merge *changes* into the settings file under its lock. BLOCKING."""
     with exclusive_file_lock(path):
-        _write_settings(path, deep_merge(_persisted(path), changes))
+        _write_settings(path, deep_merge(require_loadable(path), changes))

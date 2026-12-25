@@ -37,6 +37,18 @@ async def _require_unchanged(conn: aiosqlite.Connection, expected: dict) -> None
         raise StaleTranscript("the segment changed since it was read")
 
 
+async def _require_neighbours(conn: aiosqlite.Connection, keep: dict, merged: dict) -> None:
+    """Refuse when a segment now lies between the two, in the order the transcript is shown in."""
+    first, second = sorted((row["start_time"], row["id"]) for row in (keep, merged))
+    cur = await conn.execute(
+        "SELECT 1 FROM segments WHERE recording_id=? AND version=? "
+        "AND (start_time, id) > (?, ?) AND (start_time, id) < (?, ?) LIMIT 1",
+        (keep["recording_id"], keep["version"], *first, *second),
+    )
+    if await cur.fetchone() is not None:
+        raise StaleTranscript("another segment now lies between these two")
+
+
 async def shown_segments(conn: aiosqlite.Connection, recording_id: int, limit: int | None, offset: int) -> list[dict]:
     cur = await conn.execute(
         f"SELECT * FROM segments WHERE recording_id=? AND version={CURRENT_VERSION} "  # nosec B608  # constant
@@ -148,11 +160,13 @@ class SegmentStore:
     async def apply_join(self, keep: dict, merged: dict, joined: dict) -> None:
         """Write *joined* over *keep*, move the other segment's notes to it, then drop the merged row.
 
-        Raises :class:`StaleTranscript` when either row changed since *joined* was made from them.
+        Raises :class:`StaleTranscript` when either row changed since *joined* was made from them, or when
+        they are no longer neighbours.
         """
         async with self._correction("segment", keep["id"]) as (conn, _):
             await _require_unchanged(conn, keep)
             await _require_unchanged(conn, merged)
+            await _require_neighbours(conn, keep, merged)
             await conn.execute(
                 "UPDATE segments SET start_time=?, end_time=?, text=?, original_text=?, words=?, is_overlap=?, "
                 "is_edited=1 WHERE id=?",

@@ -42,6 +42,7 @@ from transcriber.db_runs import run_is_live
 from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_transcriber_db_from_request
 from transcriber.models import MAX_EXPECTED_SPEAKERS, RecordingOut, RecordingStatus
 from transcriber.routes.runs import enqueue_transcription
+from transcriber.routes.transcripts import present_recording, present_row
 from transcriber.upload_security import MAX_FILE_SIZE
 from transcriber.video_probe import with_video_probed
 
@@ -125,10 +126,9 @@ async def upload_recording(
     )
 
     # GH#10128 F5: a broken broker must not 500 the upload; the recording shows it instead (#23666).
-    await enqueue_transcription(db, rid, (await db.get_recording(rid))["run_id"])
+    await enqueue_transcription(db, rid, (await present_recording(rid, db))["run_id"])
 
-    rec = await db.get_recording(rid)
-    return RecordingOut(**rec)
+    return present_row(RecordingOut, await db.get_recording(rid))
 
 
 @router.get("/projects/{project_id}/recordings", response_model=list[RecordingOut])

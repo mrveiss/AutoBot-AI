@@ -409,8 +409,8 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/api/infrastructure.py": 700,
     "autobot-slm-backend/api/monitoring.py": 1081,
     "autobot-slm-backend/api/nodes.py": 2838,
-    "autobot-slm-backend/api/nodes_execution.py": 698,
-    "autobot-slm-backend/api/nodes_execution_test.py": 756,
+    "autobot-slm-backend/api/nodes_execution.py": 656,
+    "autobot-slm-backend/api/nodes_execution_test.py": 712,
     "autobot-slm-backend/api/orchestration.py": 769,
     "autobot-slm-backend/api/performance.py": 894,
     "autobot-slm-backend/api/roles.py": 680,
@@ -453,7 +453,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-slm-backend/tests/test_cleanup_never_destroys_data_14856.py": 981,
     "autobot-slm-backend/user_management/services/sso_service.py": 773,
     "autobot_shared/circuit_breaker.py": 687,
-    "autobot_shared/env_registry.py": 862,  # #23255: events specs moved out (was 959; #22030: 1049)
+    "autobot_shared/env_registry.py": 790,  # #17920: code-execution specs moved out (was 862; #23255: 959)
     "autobot_shared/monitoring/prometheus_metrics.py": 949,
     "autobot_shared/npu/integration.py": 929,
     "autobot_shared/plugin_sdk/loader.py": 675,

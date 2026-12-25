@@ -12,6 +12,7 @@ from autobot_shared.logging_manager import get_logger
 from media.audio.pipeline import TranscriptionEngineHung, whisper_engine_hung
 from media.audio.wav_slices import turn_slice
 from transcriber.draft import Draft, DraftSegment, SeparationResult
+from transcriber.turn_language import transcribe_turn_in
 from transcriber.turns import is_overlapping, join_turns, overlap_regions
 from voice_processing import hallucination_filter
 from voice_processing.providers import ExternalSession, TranscriptionUnavailableError, TranscriptSegment
@@ -30,7 +31,7 @@ class RecordingRoute:
         return None
 
     async def transcribe(self, registry, path: str, turn, session):
-        return await registry.transcribe_with_fallback(path, self.recording_route, session)
+        return await transcribe_turn_in(registry, path, self.recording_route, session)
 
     def language_of(self, turn) -> str | None:
         return self._language
@@ -67,7 +68,7 @@ def _placed(piece: TranscriptSegment, turn) -> DraftSegment:
     return DraftSegment(turn.speaker_label, offset + start, offset + end, piece.text, words)
 
 
-def _engine_hung(exc: TranscriptionUnavailableError) -> bool:
+def engine_hung_in(exc: TranscriptionUnavailableError) -> bool:
     return whisper_engine_hung() or any(r.endswith(f": {TranscriptionEngineHung.__name__}") for r in exc.reasons)
 
 
@@ -83,7 +84,7 @@ async def _transcribe_turn(registry, wav_path: str, turn, route, session: Extern
         try:
             outcome = await route.transcribe(registry, path, turn, session)
         except TranscriptionUnavailableError as exc:
-            if _engine_hung(exc):  # a run cut short is a failed run, also when the engine has since recovered
+            if engine_hung_in(exc):  # a run cut short is a failed run, also when the engine has since recovered
                 raise
             logger.warning("Turn %.2f-%.2fs failed: %s", turn.start_time, turn.end_time, exc)
             tally.failed += 1

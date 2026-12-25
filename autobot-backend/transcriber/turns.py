@@ -48,7 +48,8 @@ def overlap_regions(turns: list[SpeakerSegment]) -> list[tuple[float, float]]:
 
 
 def is_overlapping(start: float, end: float, regions: list[tuple[float, float]], min_seconds: float) -> bool:
-    return sum(_shared_seconds(start, end, a, b) for a, b in regions) >= min_seconds
+    shared = sum(_shared_seconds(start, end, a, b) for a, b in regions)
+    return shared > 0 and shared >= min_seconds  # a minimum of zero still needs some overlap
 
 
 def speaker_of(start: float, end: float, turns: list[SpeakerSegment], fallback: str) -> str:

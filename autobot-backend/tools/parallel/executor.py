@@ -33,8 +33,9 @@ from events.types import (
     create_action_event,
     create_observation_event,
 )
-from security.content_firewall import ContentSource, get_content_firewall
+from security.content_firewall import ContentWithheld
 from tools.parallel.analyzer import DependencyAnalyzer
+from tools.parallel.output_screen import screen_output
 from tools.parallel.types import ExecutionMetrics, ParallelToolCall
 
 logger = get_logger(__name__)
@@ -345,6 +346,10 @@ class ParallelToolExecutor:
             error = tool_timeout_message(call.tool_name, self.config.per_call_timeout_ms)
             logger.warning(error)
             return None, False, error
+        except ContentWithheld as e:  # the tool ran: another attempt would repeat its side effects
+            call.output_withheld = True
+            logger.warning("Tool %s: %s", call.tool_name, e)
+            return None, False, "Tool output withheld by content firewall"
         except Exception as e:
             logger.error("Tool %s failed: %s", call.tool_name, e)
             return None, False, "Tool execution failed"
@@ -478,16 +483,9 @@ class ParallelToolExecutor:
 
         # #10552: inspect tool output through the content firewall before it reaches the model
         if success and result is not None:
-            raw_str = result if isinstance(result, str) else str(result)
-            verdict = await get_content_firewall().inspect(
-                raw_str, source=ContentSource.STDOUT, task_id=task_id, context_label=call.tool_name
-            )
-            if verdict.blocked or verdict.escalated:
-                success, call.output_withheld = False, True
-                error = f"Tool output withheld by content firewall (risk={verdict.risk.value})"
-                result = None
-            elif isinstance(result, str):
-                result = verdict.content
+            result, withheld = await screen_output(call, result, task_id)
+            if withheld:
+                success, error = False, withheld
 
         # Issue #4094: build artifacts from result (synchronous, no I/O)
         artifacts = self._build_artifacts(call, capture, result)

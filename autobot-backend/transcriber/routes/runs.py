@@ -14,6 +14,7 @@ from transcriber.database import Database
 from transcriber.db_runs import UnconfirmedCorrections
 from transcriber.deps import authenticate, caller_can_access, get_transcriber_db_from_request
 from transcriber.models import RecordingOut, RerunRequest, TranscriptVersionOut
+from transcriber.routes.transcripts import present_row
 
 logger = get_logger(__name__)
 router = APIRouter(tags=["transcriber-runs"], dependencies=[Depends(authenticate)])
@@ -76,7 +77,7 @@ async def rerun_recording(
     if run_id is None:
         raise _busy()
     await enqueue_transcription(db, recording_id, run_id)
-    return RecordingOut(**await db.get_recording(recording_id))
+    return present_row(RecordingOut, await db.get_recording(recording_id))
 
 
 @router.post("/recordings/{recording_id}/cancel-queued", response_model=RecordingOut)
@@ -87,7 +88,7 @@ async def cancel_queued_run(
     await _owned_recording(recording_id, request, db)
     if not await db.cancel_queued_run(recording_id):
         raise HTTPException(409, {"code": "not_queued", "message": "No run of this recording is waiting."})
-    return RecordingOut(**await db.get_recording(recording_id))
+    return present_row(RecordingOut, await db.get_recording(recording_id))
 
 
 @router.get("/recordings/{recording_id}/versions", response_model=list[TranscriptVersionOut])
@@ -107,4 +108,4 @@ async def restore_version(
         if not any(v["version"] == version for v in await db.list_versions(recording_id)):
             raise HTTPException(404, "Version not found")
         raise _busy()
-    return RecordingOut(**await db.get_recording(recording_id))
+    return present_row(RecordingOut, await db.get_recording(recording_id))

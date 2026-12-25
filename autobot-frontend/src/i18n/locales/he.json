@@ -619,7 +619,14 @@
       "interrupted": "^C (התהליך נקטע על ידי המשתמש)",
       "error": "שגיאה: {error}"
     },
-    "urlCopied": "כתובת ה-URL של הטרמינל הועתקה ללוח!"
+    "urlCopied": "כתובת ה-URL של הטרמינל הועתקה ללוח!",
+    "connectionError": "שגיאת חיבור",
+    "reconnect": "התחברות מחדש",
+    "connecting": "מתחבר למארח...",
+    "connected": "מחובר",
+    "disconnected": "מנותק",
+    "statusError": "שגיאה: {message}",
+    "notAuthenticated": "לא מאומת"
   },
   "desktop": {
     "interface": {

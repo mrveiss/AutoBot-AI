@@ -35,10 +35,10 @@ from transcriber.draft import (
     store_draft,
 )
 from transcriber.models import RecordingStatus
-from transcriber.per_turn import RecordingRoute, draft_per_turn
+from transcriber.per_turn import RecordingRoute, draft_per_turn, engine_hung_in
 from transcriber.turn_language import TurnLanguageRoute
 from transcriber.turns import speaker_of
-from voice_processing.language_detection import detect_audio_language
+from voice_processing.language_detection import SOURCE_DEFAULT, detect_audio_language
 from voice_processing.providers import (
     AUTO_LANGUAGE,
     ExternalSession,
@@ -48,6 +48,9 @@ from voice_processing.providers import (
 )
 
 logger = get_logger(__name__)
+
+#: The task result of a run whose transcript was not shown: another run or a correction took its place.
+RUN_SUPERSEDED = "superseded"
 
 
 class TranscriberOrchestrator:
@@ -65,13 +68,14 @@ class TranscriberOrchestrator:
         A decided language with no registered provider (one Whisper hears but no provider covers), and
         audio nobody could decide, are both routed as AUTO_LANGUAGE: Whisper transcribes with no hint.
         The recorded language is the decided code. Undecided audio records None, not its below-threshold
-        guess, so a stored language is never a guess passed off as a decision, nor the routing key.
+        guess, so a stored language is never a guess passed off as a decision, nor the routing key. The configured
+        default, used when the audio could not be heard, is no decision either: it routes, and records None.
         """
         detected = await detect_audio_language(audio_path=wav_path, filename_hint=filename)
         if detected is None:
             raise FileNotFoundError(f"Recording {recording_id}: extracted audio is missing: {wav_path}")
         routing = detected.code if await self._providers_for(detected.code) else AUTO_LANGUAGE
-        recorded = None if detected.uncertain else detected.code
+        recorded = None if detected.uncertain or detected.source == SOURCE_DEFAULT else detected.code
         logger.info(
             "Recording %d: language=%s routed=%s source=%s confidence=%s",
             recording_id,
@@ -143,7 +147,8 @@ class TranscriberOrchestrator:
         routing, language = await self._language_for(recording, wav_path)
         with tracking_models() as models:
             draft = await self._build_draft(recording, wav_path, routing, language)
-        await self._publish(recording_id, run_id, draft, models, language, start_ts)
+        if not await self._publish(recording_id, run_id, draft, models, language, start_ts):
+            return {"recording_id": recording_id, "status": RUN_SUPERSEDED, "duration": duration}
         return {
             "recording_id": recording_id,
             "status": RecordingStatus.COMPLETE.value,
@@ -165,8 +170,8 @@ class TranscriberOrchestrator:
 
     async def _publish(
         self, recording_id: int, run_id: int, draft: Draft, models: list, language: str | None, start_ts: float
-    ) -> None:
-        """Store the draft as a new version, then point the recording at it in one update."""
+    ) -> bool:
+        """Store the draft as a new version, then point the recording at it; False when it may no longer be shown."""
         await self.db.keep_current_version(recording_id)
         version, speaker_count = await store_draft(self.db, recording_id, draft, language)
         done = {
@@ -178,9 +183,9 @@ class TranscriberOrchestrator:
         }
         if not await self.db.publish_run(recording_id, run_id, version, done):
             logger.warning("Recording %d: run %d was superseded; its result is not shown", recording_id, run_id)
-            return
+            return False
         if draft.separation.status in (SEPARATION_RAN, SEPARATION_BY_PROVIDER):
-            await self.db.seed_project_speakers(recording_id)
+            await self._seed_speakers(recording_id)
         logger.info(
             "Recording %d complete: speakers=%d segments=%d engine=%s",
             recording_id,
@@ -188,6 +193,14 @@ class TranscriberOrchestrator:
             len(draft.segments),
             draft.engine,
         )
+        return True
+
+    async def _seed_speakers(self, recording_id: int) -> None:
+        """The transcript is already shown, so a failure here must not mark its run as failed."""
+        try:
+            await self.db.seed_project_speakers(recording_id)
+        except Exception:
+            logger.exception("Recording %d is transcribed, but its project speakers were not listed", recording_id)
 
     # ── private helpers ───────────────────────────────────────────────────────
 
@@ -220,18 +233,27 @@ class TranscriberOrchestrator:
         """Per speaker turn when separation ran; the whole file otherwise, or when configured (#23662).
 
         A provider that names speakers gets the whole file first. When its result comes back without them,
-        the turns are transcribed one by one, and *session* keeps a second third party out.
+        or when no provider could take the whole file, the turns are transcribed one by one, and *session* keeps a
+        second third party out.
         """
         expected = recording.get("expected_speakers")
-        session, whole = ExternalSession(), None
+        session, whole, failure = ExternalSession(), None, None
         if await self._provider_separates(routing):
-            whole = await self.provider_registry.transcribe_with_fallback(wav_path, routing, session)
-            if provider_diarizes(whole.provider, whole.segments):
+            try:
+                whole = await self.provider_registry.transcribe_with_fallback(wav_path, routing, session)
+            except TranscriptionUnavailableError as exc:
+                if engine_hung_in(exc):
+                    raise
+                failure = exc
+                logger.warning("Recording %s: no provider took the whole file: %s", recording.get("id"), exc)
+            if whole and provider_diarizes(whole.provider, whole.segments):
                 return draft_from_provider(whole.provider, whole.segments)
         separation = await self._diarize(wav_path, expected)
         if env("AUTOBOT_TRANSCRIBER_SEGMENTATION") != "whole_file" and separation.turns:
             route = self._turn_route(recording, wav_path, routing, language)
             return await draft_per_turn(self.provider_registry, wav_path, separation, route, session)
+        if failure is not None:
+            raise failure  # no turns to try instead
         whole = whole or await self.provider_registry.transcribe_with_fallback(wav_path, routing)
         if provider_diarizes(whole.provider, whole.segments):
             return draft_from_provider(whole.provider, whole.segments)
