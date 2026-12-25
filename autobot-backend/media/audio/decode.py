@@ -64,6 +64,9 @@ _RIFF_FORMS = {b"WAVE": ".wav", b"AVI ": ".avi"}
 #: clip once too often is cheap. A rarer codec, or long silence, can go lower; such a small file is taken whole.
 _LOWEST_OPUS_BITS_PER_SECOND = 6000
 
+#: Above the top rate of the usual lossy codecs: a file over the clip limit even at this rate is not a clip.
+_HIGHEST_USUAL_BITS_PER_SECOND = 320_000
+
 _INT_DTYPES = {1: (np.uint8, 128.0, 128.0), 2: (np.int16, 0.0, 32768.0), 4: (np.int32, 0.0, 2147483648.0)}
 
 
@@ -107,6 +110,11 @@ def may_exceed_clip_limit(data: bytes) -> bool:
     if seconds is None:
         seconds = len(data) * 8 / _LOWEST_OPUS_BITS_PER_SECOND
     return seconds > float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS"))
+
+
+def too_large_for_a_clip(data: bytes) -> bool:
+    """True when *data* holds more than the clip limit even at a high bitrate; for audio of unknown length."""
+    return len(data) * 8 / _HIGHEST_USUAL_BITS_PER_SECOND > float(env("AUTOBOT_AUDIO_DECODE_MAX_SECONDS"))
 
 
 @contextlib.asynccontextmanager

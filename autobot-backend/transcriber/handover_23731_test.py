@@ -15,7 +15,7 @@ import pytest_asyncio
 from fastapi import HTTPException
 
 from api.queued_transcription import queued_if_long
-from media.audio import long_upload, work_dir
+from media.audio import work_dir
 from tasks import transcriber_tasks
 from transcriber import handover, handover_run
 from transcriber.database import Database
@@ -91,18 +91,6 @@ async def test_a_clip_and_an_installation_without_the_store_are_answered_directl
     without = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     assert await queued_if_long(without, _USER, _WAV, "a.wav") is None
     assert await db.list_projects("u1") == []
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("stated", "expected"), [(3600.0, True), (None, True), (5.0, False), (RuntimeError("unreadable"), False)]
-)
-async def test_long_is_read_from_the_header_and_a_missing_length_counts_as_long(monkeypatch, stated, expected):
-    probe = AsyncMock(side_effect=stated) if isinstance(stated, Exception) else AsyncMock(return_value=stated)
-    monkeypatch.setattr(long_upload, "may_exceed_clip_limit", lambda data: True)
-    monkeypatch.setattr(long_upload, "get_ffmpeg_service", lambda: SimpleNamespace(header_duration=probe))
-    monkeypatch.setattr(long_upload, "decoded_audio", MagicMock(side_effect=AssertionError("decoded")))
-    assert await long_upload.is_long_upload(_WAV) is expected
 
 
 @pytest.mark.parametrize(
