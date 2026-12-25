@@ -342,7 +342,7 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
             runtime_credentials: Settings dict with API keys, base URLs, etc.
 
         Returns:
-            Ephemeral provider instance, or None if the provider type is unknown.
+            Ephemeral provider instance, or None if the type is unknown or the settings cannot build one.
         """
         from llm_shared.ephemeral_providers import ephemeral_provider_classes
 
