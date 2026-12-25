@@ -5543,10 +5543,11 @@
       "collectionsFailed": "Impossible de charger les collections.",
       "added": "Ajouté à la base de connaissances : {indexed} nouveaux, {duplicate} déjà présents.",
       "alreadyStored": "Cet enregistrement est déjà dans la base de connaissances.",
-      "partialFailed": "Ajout partiel : {failed} segments sur {segments} ont échoué.",
+      "partialFailed": "Seule une partie a été ajoutée : {added} parties sur {total}. Relancez l’ajout pour le reste.",
       "allFailed": "Rien n'a pu être ajouté à la base de connaissances.",
       "handoverFailed": "La transcription est prête, mais son ajout à la base de connaissances a échoué.",
-      "similarKept": "La base de connaissances a conservé un texte antérieur presque identique ; cette version n’a donc pas été ajoutée. Supprimez ou modifiez l’entrée précédente, puis réessayez."
+      "similarKept": "La base de connaissances a conservé un texte antérieur presque identique ; cette version n’a donc pas été ajoutée. Supprimez ou modifiez l’entrée précédente, puis réessayez.",
+      "beingAdded": "Cet enregistrement est déjà en cours d’ajout à la base de connaissances. Il apparaîtra comme ajouté une fois terminé."
     },
     "notices": {
       "separation": {

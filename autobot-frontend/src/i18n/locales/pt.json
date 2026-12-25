@@ -5251,10 +5251,11 @@
       "collectionsFailed": "Não foi possível carregar as coleções.",
       "added": "Adicionado à base de conhecimento: {indexed} novos, {duplicate} já existentes.",
       "alreadyStored": "Esta gravação já está na base de conhecimento.",
-      "partialFailed": "Só foi adicionada uma parte: {failed} de {segments} segmentos falharam.",
+      "partialFailed": "Só foi adicionada uma parte: {added} de {total} partes. Adicione novamente para incluir o resto.",
       "allFailed": "Não foi possível adicionar nada à base de conhecimento.",
       "handoverFailed": "A transcrição está pronta, mas não foi possível adicioná-la à base de conhecimento.",
-      "similarKept": "A base de conhecimento manteve um texto anterior quase idêntico, por isso esta versão não foi adicionada. Remova ou edite a entrada anterior e adicione novamente."
+      "similarKept": "A base de conhecimento manteve um texto anterior quase idêntico, por isso esta versão não foi adicionada. Remova ou edite a entrada anterior e adicione novamente.",
+      "beingAdded": "Esta gravação já está a ser adicionada à base de conhecimento. Aparecerá como adicionada quando terminar."
     },
     "notices": {
       "separation": {

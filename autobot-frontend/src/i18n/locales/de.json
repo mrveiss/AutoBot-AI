@@ -6042,10 +6042,11 @@
       "collectionsFailed": "Die Sammlungen konnten nicht geladen werden.",
       "added": "Zur Wissensdatenbank hinzugefügt: {indexed} neu, {duplicate} bereits vorhanden.",
       "alreadyStored": "Diese Aufnahme ist bereits in der Wissensdatenbank.",
-      "partialFailed": "Nur ein Teil wurde hinzugefügt: {failed} von {segments} Segmenten sind fehlgeschlagen.",
+      "partialFailed": "Nur ein Teil wurde hinzugefügt: {added} von {total} Teilen. Fügen Sie erneut hinzu, um den Rest zu ergänzen.",
       "allFailed": "Es konnte nichts zur Wissensdatenbank hinzugefügt werden.",
       "handoverFailed": "Das Transkript ist fertig, konnte aber nicht zur Wissensdatenbank hinzugefügt werden.",
-      "similarKept": "Die Wissensdatenbank hat einen früheren, fast identischen Text behalten, daher wurde diese Fassung nicht hinzugefügt. Entfernen oder bearbeiten Sie den früheren Eintrag und fügen Sie dann erneut hinzu."
+      "similarKept": "Die Wissensdatenbank hat einen früheren, fast identischen Text behalten, daher wurde diese Fassung nicht hinzugefügt. Entfernen oder bearbeiten Sie den früheren Eintrag und fügen Sie dann erneut hinzu.",
+      "beingAdded": "Diese Aufnahme wird bereits zur Wissensdatenbank hinzugefügt. Sobald das erledigt ist, wird sie als hinzugefügt angezeigt."
     },
     "notices": {
       "separation": {

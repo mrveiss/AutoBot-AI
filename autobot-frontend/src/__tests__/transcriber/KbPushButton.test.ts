@@ -18,9 +18,10 @@
  * nothing; the form closed on success and stayed open on failure, so the only
  * signal was a control that did not move.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import { httpErrorFrom } from '@autobot/ui'
 import en from '@/i18n/locales/en.json'
 import de from '@/i18n/locales/de.json'
 
@@ -98,14 +99,20 @@ describe('KbPushButton: what each push answer says (#22861)', () => {
   })
 
   it('partial says which part failed and that the collection was not joined', async () => {
-    const lines = await pushInto('c-1', outcome({ status: 'partial', failed: 1 }))
-    expect(lines).toEqual(['Only part was added: 1 of 3 segments failed.', KB.collectionNotJoined])
+    const collection = { added: 0, already_present: 0, missing: 2 }
+    const lines = await pushInto('c-1', outcome({ status: 'partial', failed: 1, collection }))
+    expect(lines).toEqual(['Only part was added: 2 of 3 parts. Push again to add the rest.', KB.collectionNotJoined])
   })
 
   it('sends no collection id when none is chosen, and reports a plain success', async () => {
     const lines = await pushInto('', outcome({}))
     expect(kbPush).toHaveBeenCalledExactlyOnceWith(7, undefined)
     expect(lines).toEqual(['Added to the knowledge base: 2 new, 1 already there.'])
+  })
+
+  it('partial from a long transcript stored in part says nothing about the collection', async () => {
+    const lines = await pushInto('c-1', outcome({ status: 'partial', segments: 5, indexed: 2, duplicate: 0, failed: 3 }))
+    expect(lines).toEqual(['Only part was added: 2 of 5 parts. Push again to add the rest.'])
   })
 
   it('failed says nothing was added', async () => {
@@ -253,5 +260,56 @@ describe('KbPushButton strings and failure reporting (#17535)', () => {
     await flushPromises()
 
     expect(wrapper.text()).not.toContain(KB.pushFailed)
+  })
+})
+
+describe('KbPushButton: a push while the background run is adding the recording (#23731)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    kbPush.mockReset()
+    kbStatus.mockReset()
+    listCollections.mockResolvedValue({ collections: [] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function refused() {
+    kbPush.mockRejectedValue(await httpErrorFrom(new Response('{"detail":"server words"}', { status: 409 })))
+    const wrapper = await mountButton(false)
+    await byText(wrapper, KB.push)!.trigger('click')
+    await byText(wrapper, KB.confirm)!.trigger('click')
+    await flushPromises()
+    return wrapper
+  }
+
+  it('says so with the form open, and shows it as added once it is', async () => {
+    const wrapper = await refused()
+    expect(wrapper.find('.kb-push-form').exists()).toBe(true)
+    expect(wrapper.find('.kb-being-added').text()).toBe(KB.beingAdded)
+    expect(wrapper.text()).not.toContain(KB.pushFailed)
+    expect(wrapper.text()).not.toContain('server words')
+
+    kbStatus.mockResolvedValue({ pushed: true })
+    await vi.advanceTimersByTimeAsync(4000)
+    await flushPromises()
+
+    expect(wrapper.find('.kb-pushed-badge').exists()).toBe(true)
+    expect(wrapper.find('.kb-being-added').exists()).toBe(false)
+    expect(wrapper.find('.kb-push-form').exists()).toBe(false)
+    expect(wrapper.emitted('pushed')).toHaveLength(1)
+    kbStatus.mockClear()
+    await vi.advanceTimersByTimeAsync(12000)
+    expect(kbStatus).not.toHaveBeenCalled()
+  })
+
+  it('stops waiting when the recording then reports that the add failed', async () => {
+    const wrapper = await refused()
+    await wrapper.setProps({ addFailed: true })
+
+    expect(wrapper.find('.kb-being-added').exists()).toBe(false)
+    kbStatus.mockClear()
+    await vi.advanceTimersByTimeAsync(12000)
+    expect(kbStatus).not.toHaveBeenCalled()
   })
 })

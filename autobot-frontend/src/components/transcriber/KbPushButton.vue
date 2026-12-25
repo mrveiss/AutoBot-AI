@@ -1,12 +1,13 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2025-2026 mrveiss -->
 <script setup lang="ts">
-import { BaseBadge, BaseButton } from '@autobot/ui'
-import { computed, onMounted, ref } from 'vue'
+import { BaseBadge, BaseButton, isHttpError } from '@autobot/ui'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { failureKey } from '@/composables/transcriber/failureReason'
 import { useKbCollections } from '@/composables/transcriber/useKbCollections'
 import { useKbStatus } from '@/composables/transcriber/useKbStatus'
+import { useRunPolling } from '@/composables/transcriber/useRunPolling'
 import { useTranscriberApi, type KbPushResult } from '@/composables/transcriber/useTranscriberApi'
 import { useUserStore } from '@/stores/useUserStore'
 import { createLogger } from '@/utils/debugUtils'
@@ -31,6 +32,24 @@ const showForm = ref(false)
 const collectionId = ref('') // '' is no collection
 const result = ref<KbPushResult | null>(null)
 const pushFailed = ref(false)
+/** The server refused because the background run is adding this recording right now (409). */
+const beingAdded = ref(false)
+
+// Its end is not announced: the state is read until it shows as added, or the add is reported failed.
+useRunPolling(computed(() => beingAdded.value && !status.value?.pushed), async () => {
+  await refresh()
+  if (status.value?.pushed) {
+    beingAdded.value = false
+    showForm.value = false
+  }
+  emit('pushed') // the parent reads the recording again: a failed add is recorded there
+})
+watch(
+  () => props.addFailed,
+  (failed) => {
+    if (failed) beingAdded.value = false
+  },
+)
 
 const failedText = computed(() => t(failureKey({ failure_stage: 'KnowledgeBase', failure_reason: props.failureReason })))
 
@@ -48,9 +67,13 @@ const messages = computed(() => {
     return [{ bad: false, text }]
   }
   const list = []
-  if (failed) list.push({ bad: true, text: t('transcriber.kbPush.partialFailed', { failed, segments }) })
+  if (failed) {
+    const parts = { added: segments - failed, total: segments }
+    list.push({ bad: true, text: t('transcriber.kbPush.partialFailed', parts) })
+  }
   const joined = collection.added + collection.already_present
-  if (collectionId.value && (!joined || collection.missing)) {
+  // A transcript stored only in part has not been offered to the collection yet: it was not "not found".
+  if (collectionId.value && (collection.missing || (!joined && !failed))) {
     list.push({ bad: true, text: t('transcriber.kbPush.collectionNotJoined') })
   }
   return list
@@ -63,6 +86,7 @@ function toggleForm() {
 async function push() {
   pushing.value = true
   pushFailed.value = false
+  beingAdded.value = false
   result.value = null
   try {
     result.value = await api.kbPush(props.recordingId, collectionId.value || undefined)
@@ -70,8 +94,13 @@ async function push() {
     if (result.value?.status === 'ok') showForm.value = false
     emit('pushed')
   } catch (err) {
-    logger.error('KB push failed', err)
-    pushFailed.value = true
+    if (isHttpError(err) && err.status === 409) {
+      beingAdded.value = true
+      await refresh()
+    } else {
+      logger.error('KB push failed', err)
+      pushFailed.value = true
+    }
   } finally {
     pushing.value = false
   }
@@ -119,6 +148,9 @@ onMounted(() => {
         {{ pushing ? t('transcriber.kbPush.pushing') : t('transcriber.kbPush.confirm') }}
       </BaseButton>
     </div>
+    <p v-if="beingAdded" class="kb-being-added text-sm text-autobot-text-secondary" role="status">
+      {{ t('transcriber.kbPush.beingAdded') }}
+    </p>
     <p v-if="pushFailed" class="text-sm text-autobot-error" role="alert">{{ t('transcriber.kbPush.pushFailed') }}</p>
     <p
       v-for="message in messages"

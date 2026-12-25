@@ -4878,10 +4878,11 @@
       "collectionsFailed": "Kolekcijas neizdevās ielādēt.",
       "added": "Pievienots zināšanu bāzei: {indexed} jauni, {duplicate} jau bija.",
       "alreadyStored": "Šis ieraksts jau ir zināšanu bāzē.",
-      "partialFailed": "Pievienota tikai daļa: neizdevās {failed} no {segments} segmentiem.",
+      "partialFailed": "Pievienota tikai daļa: {added} no {total} daļām. Pievienojiet vēlreiz, lai pievienotu pārējo.",
       "allFailed": "Zināšanu bāzei neko neizdevās pievienot.",
       "handoverFailed": "Atšifrējums ir gatavs, bet to neizdevās pievienot zināšanu bāzei.",
-      "similarKept": "Zināšanu bāzē palika agrāks, gandrīz identisks teksts, tāpēc šī versija netika pievienota. Noņemiet vai rediģējiet agrāko ierakstu un pēc tam pievienojiet vēlreiz."
+      "similarKept": "Zināšanu bāzē palika agrāks, gandrīz identisks teksts, tāpēc šī versija netika pievienota. Noņemiet vai rediģējiet agrāko ierakstu un pēc tam pievienojiet vēlreiz.",
+      "beingAdded": "Šis ieraksts jau tiek pievienots zināšanu bāzei. Kad tas būs pabeigts, tas tiks rādīts kā pievienots."
     },
     "notices": {
       "separation": {
