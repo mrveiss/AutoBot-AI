@@ -321,7 +321,7 @@ groups:
         annotations:
           summary: "Redis Server Down: {{ $labels.database }}"
           description: "Redis server {{ $labels.database }} is unavailable"
-          recommendation: "Check Redis service on VM3 (${AUTOBOT_REDIS_HOST}:6379)"
+          recommendation: "Check Redis service on VM3 (${AUTOBOT_REDIS_HOST}:${AUTOBOT_REDIS_PORT})"
 
       # Redis connection errors
       - alert: RedisConnectionErrors
