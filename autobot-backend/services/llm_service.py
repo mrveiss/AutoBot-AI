@@ -221,10 +221,8 @@ class LLMService(LLMResponseCacheMixin):
             **task_request_kwargs(resolved_type, kwargs),
         )
 
-        # #10597: serve identical requests from the L1/L2 response cache before
-        # hitting any provider — but only when the request is safely reusable:
-        # caching off, streaming, tool/structured/thinking calls, or
-        # higher-temperature (non-deterministic) requests are never cached.
+        # #10597: serve identical requests from the L1/L2 response cache before asking a provider;
+        # ``_is_cacheable`` says which requests may be reused.
         resolve = partial(resolve_attempt_provider, self._registry, provider_name, conversation_id)
         cached, cache_slot = await self._check_response_cache(request, resolve, use_cache, start_time)
         if cached is not None:
