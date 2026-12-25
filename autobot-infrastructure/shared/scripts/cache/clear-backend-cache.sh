@@ -13,7 +13,10 @@ source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
     return 1 2>/dev/null || exit 1
 }
 # shellcheck source=/dev/null
-source "${SCRIPT_DIR}/../lib/redis-caches.sh"
+source "${SCRIPT_DIR}/../lib/redis-caches.sh" || {
+    echo "FATAL: ${SCRIPT_DIR}/../lib/redis-caches.sh could not be sourced -- refusing to clear Redis without the list of cache databases (#23855)" >&2
+    return 1 2>/dev/null || exit 1
+}
 
 CLEAR_PIP=false
 CLEAR_REDIS=false
