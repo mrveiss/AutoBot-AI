@@ -27,11 +27,10 @@ from pathlib import Path
 
 import requests
 
-# Runs from any directory with no PYTHONPATH: put the repository root on the path for
-# `autobot_shared` (#18289).
-_REPO_ROOT = Path(__file__).resolve().parents[5]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+# Runs from any directory with no PYTHONPATH: the scripts directory holds the bootstrap that puts the
+# repository root on the path for `autobot_shared` (#22566).
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import repo_root_bootstrap  # noqa: E402,F401
 
 from autobot_shared.ssot_log_viewer import log_viewer_url  # noqa: E402
 

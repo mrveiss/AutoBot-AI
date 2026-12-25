@@ -12,11 +12,10 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
-# Runs from any directory with no PYTHONPATH: put the repository root on the path for
-# `autobot_shared` (#18289).
-_REPO_ROOT = Path(__file__).resolve().parents[4]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
+# Runs from any directory with no PYTHONPATH: the scripts directory holds the bootstrap that puts the
+# repository root on the path for `autobot_shared` (#22566).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import repo_root_bootstrap  # noqa: E402,F401
 
 from autobot_shared.ssot_config import config  # noqa: E402
 
