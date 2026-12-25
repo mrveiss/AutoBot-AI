@@ -59754,7 +59754,7 @@ export interface components {
         /** KbPushRequest */
         KbPushRequest: {
             /** Collection Id */
-            collection_id: string;
+            collection_id?: string | null;
         } & {
             [key: string]: unknown;
         };

@@ -13,13 +13,13 @@ what ``/kb/status`` shows the user as "In Knowledge Base".
 """
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
 
 from transcriber.models import KbPushRequest
-from transcriber.routes.kb import _push_outcome, kb_push
+from transcriber.routes.kb import _push_outcome, kb_push, kb_status
 
 COMPLETE = {"status": "complete", "filename": "meeting.wav", "has_transcript": True}
 
@@ -136,3 +136,37 @@ async def test_a_push_without_a_transcript_says_why(status, said):
         await _call(db, _result())
     assert caught.value.status_code == 400 and said in caught.value.detail
     assert db.pushes == []
+
+
+@pytest.mark.asyncio
+async def test_a_push_without_a_collection_joins_none_stores_none_and_is_ok():
+    db = _Db()
+    kb = MagicMock()
+    kb.add_document = AsyncMock(return_value={"status": "success", "fact_id": "f1"})
+    kb.add_facts_to_collection = AsyncMock()
+    segments = [{"speaker_name": "A", "start": 0.0, "end": 1.0, "text": "said"}]
+    with (
+        patch("transcriber.routes.kb.caller_can_access", return_value=True),
+        patch("transcriber.routes.kb.caller_id_of", return_value="u1"),
+        patch("transcriber.routes.kb.build_segment_list", AsyncMock(return_value=segments)),
+        patch("knowledge.get_knowledge_base", AsyncMock(return_value=kb)),
+        patch("transcriber.knowledge.kb_push.logger") as log,
+    ):
+        body = await kb_push(recording_id=7, body=KbPushRequest(), request=SimpleNamespace(), db=db)
+
+    assert (body["status"], body["indexed"]) == ("ok", 1)
+    assert body["collection"] == {"added": 0, "already_present": 0, "missing": 0}
+    kb.add_facts_to_collection.assert_not_awaited()
+    log.warning.assert_not_called()
+    assert db.pushes == [(7, "", "u1")]
+
+
+@pytest.mark.asyncio
+async def test_the_status_of_a_push_without_a_collection_names_none():
+    db = _Db()
+    row = {"pushed_at": "2026-12-25T00:00:00", "kb_collection_id": "", "pushed_by": "u1"}
+    db.get_latest_kb_push = AsyncMock(return_value=row)
+    with patch("transcriber.routes.kb.caller_can_access", return_value=True):
+        status = await kb_status(recording_id=7, request=SimpleNamespace(), db=db)
+
+    assert status.pushed is True and status.kb_collection_id is None
