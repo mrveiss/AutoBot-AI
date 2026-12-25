@@ -33,6 +33,7 @@ from tools.lint import _parse_cache as parse_cache
 
 _PIPELINE = "autobot-backend/media/audio/pipeline.py"
 _VOICE = "autobot-backend/api/voice.py"
+_RECORDED = "autobot-backend/media/audio/recorded_model.py"
 
 
 def _module(rel: str) -> ast.Module:
@@ -130,23 +131,44 @@ def test_the_whisper_loader_goes_through_load_verified() -> None:
     # #17778: the load attempt lives in `_attempt_load`, called by `get_whisper_pipeline`.
     mod = _module(_PIPELINE)
     assert _mentions(_function(mod, "get_whisper_pipeline"), "_attempt_load"), "the loader no longer attempts a load"
-    loader = _function(mod, "_attempt_load")
-    calls = [n for n in ast.walk(loader) if isinstance(n, ast.Call)]
+    # #23664: the model for recordings loads beside it; both build through `build_speech_pipeline`.
+    for loader in (_function(mod, "_attempt_load"), _function(_module(_RECORDED), "load_recorded")):
+        _assert_built_inside_load_verified(loader)
 
-    verified = [c for c in calls if isinstance(c.func, ast.Name) and c.func.id == "load_verified"]
-    assert verified, (
-        "the Whisper pipeline is not loaded through load_verified, so the revision, the "
-        "integrity check and their ORDER are each a separate thing to get right here "
-        "(autobot_shared/pinned_model_registry.py; #17124 is why the order matters)"
-    )
-
-    pipeline_calls = [c for c in calls if isinstance(c.func, ast.Name) and c.func.id == "hf_pipeline"]
-    assert pipeline_calls, "_attempt_load no longer calls hf_pipeline; this guard's premise moved"
+    pipeline_calls = _calls_to(_function(mod, "build_speech_pipeline"), "hf_pipeline")
+    assert pipeline_calls, "build_speech_pipeline no longer calls hf_pipeline; this guard's premise moved"
     for call in pipeline_calls:
         assert "revision" in {kw.arg for kw in call.keywords}, (
             "the pipeline factory is called without revision=, so it resolves against whatever "
             "the hub serves today even though load_verified supplied a pinned one"
         )
+
+
+def _calls_to(node: ast.AST, name: str) -> list[ast.Call]:
+    return [n for n in ast.walk(node) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == name]
+
+
+def _assert_built_inside_load_verified(loader: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+    """Every build in *loader* sits in a ``load_verified`` call and takes the revision that call hands over."""
+    verified = _calls_to(loader, "load_verified")
+    assert verified, (
+        f"{loader.name}: "
+        "the Whisper pipeline is not loaded through load_verified, so the revision, the "
+        "integrity check and their ORDER are each a separate thing to get right here "
+        "(autobot_shared/pinned_model_registry.py; #17124 is why the order matters)"
+    )
+
+    handed_over = [
+        build
+        for call in verified
+        for given in call.args[1:]
+        if isinstance(given, ast.Lambda) and given.args.args
+        for build in _calls_to(given.body, "build_speech_pipeline")
+        if len(build.args) == 2 and ast.unparse(build.args[1]) == given.args.args[0].arg
+    ]
+    builds = _calls_to(loader, "build_speech_pipeline")
+    assert builds, f"{loader.name} no longer calls build_speech_pipeline; this guard's premise moved"
+    assert len(handed_over) == len(builds), f"{loader.name} builds a pipeline without the revision load_verified pinned"
 
 
 def test_every_caller_reaches_the_same_inference_function() -> None:
@@ -201,11 +223,15 @@ def _mentions(node: ast.AST, name: str) -> bool:
     )
 
 
-def _bound_pipeline_names(tree: ast.AST) -> set[str]:
-    """Source text of every name or attribute target bound from ``get_whisper_pipeline()``.
+#: Each hands out a loaded pipeline; ``recorded_pipeline`` as the first item of a pair.
+_PIPELINE_LOADERS = ("get_whisper_pipeline", "load_recorded", "recorded_pipeline")
 
-    Covers `p = ...`, `p: T = ...`, `(p := ...)` and `self._p = ...`; a call on any of
-    them is a direct invocation, whatever the binding syntax.
+
+def _bound_pipeline_names(tree: ast.AST) -> set[str]:
+    """Source text of every name or attribute target bound from one of ``_PIPELINE_LOADERS``.
+
+    Covers `p = ...`, `p: T = ...`, `(p := ...)`, `self._p = ...` and `p, choice = ...`; a
+    call on any of them is a direct invocation, whatever the binding syntax.
     """
     bound: set[str] = set()
     for node in ast.walk(tree):
@@ -217,7 +243,8 @@ def _bound_pipeline_names(tree: ast.AST) -> set[str]:
             targets, value = [node.target], node.value
         else:
             continue
-        if _mentions(value, "get_whisper_pipeline"):
+        if any(_mentions(value, loader) for loader in _PIPELINE_LOADERS):
+            targets = [t.elts[0] if isinstance(t, (ast.Tuple, ast.List)) and t.elts else t for t in targets]
             bound.update(ast.unparse(t) for t in targets if isinstance(t, (ast.Name, ast.Attribute)))
     return bound
 
@@ -227,8 +254,8 @@ def direct_whisper_invocations(source: str) -> list[int]:
 
     Three shapes: building an ASR pipeline (`pipeline("automatic-speech-recognition", ...)`),
     `<...whisper...>.generate(...)`, and calling a name or attribute that was bound from
-    `get_whisper_pipeline()` (`pipe = get_whisper_pipeline(); pipe(...)`, also annotated,
-    walrus and `self._pipe` bindings).
+    a loader (`pipe = get_whisper_pipeline(); pipe(...)`, also annotated, walrus, tuple and
+    `self._pipe` bindings).
     """
     tree = parse_cache.parse(source)
     bound = _bound_pipeline_names(tree)
@@ -266,6 +293,13 @@ def test_the_detector_follows_annotated_walrus_and_attribute_bindings() -> None:
     assert direct_whisper_invocations("self._pipe = get_whisper_pipeline()\nother(path)\n") == []
 
 
+def test_the_detector_follows_the_loaders_of_the_recorded_model() -> None:
+    assert direct_whisper_invocations("pipe = load_recorded(model)\npipe(path)\n") == [2]
+    pair = "pipe, choice = recorded_pipeline(get_whisper_pipeline)\n"
+    assert direct_whisper_invocations(pair + "pipe(path)\n") == [2]
+    assert direct_whisper_invocations(pair + "transcribe_path(pipe, path)\nchoice()\n") == []
+
+
 def test_only_the_shared_module_runs_whisper_directly() -> None:
     root = repo_root()
     offenders: list[str] = []
@@ -284,16 +318,27 @@ def test_only_the_shared_module_runs_whisper_directly() -> None:
     assert not offenders, f"Whisper is run directly outside media/audio/pipeline.py: {offenders}"
 
 
-def test_provider_and_multimodal_voice_call_the_shared_entry_points() -> None:
-    def called(rel: str) -> set[str]:
-        return {
-            n.func.id if isinstance(n.func, ast.Name) else n.func.attr
-            for n in ast.walk(_module(rel))
-            if isinstance(n, ast.Call) and isinstance(n.func, (ast.Name, ast.Attribute))
-        }
+def _called_names(tree: ast.AST) -> set[str]:
+    """Names *tree* calls; the loader handed to ``recorded_pipeline`` counts, because that function calls it."""
+    called: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, (ast.Name, ast.Attribute)):
+            continue
+        name = node.func.id if isinstance(node.func, ast.Name) else node.func.attr
+        called.add(name)
+        if name == "recorded_pipeline":
+            called.update(arg.id for arg in node.args if isinstance(arg, ast.Name))
+    return called
 
-    assert {"transcribe_path", "get_whisper_pipeline"} <= called(_PROVIDER)
-    assert {"transcribe_array", "get_whisper_pipeline"} <= called(_MULTIMODAL_VOICE)
+
+def test_provider_and_multimodal_voice_call_the_shared_entry_points() -> None:
+    assert {"transcribe_path", "get_whisper_pipeline"} <= _called_names(_module(_PROVIDER))
+    assert {"transcribe_array", "get_whisper_pipeline"} <= _called_names(_module(_MULTIMODAL_VOICE))
+
+
+def test_only_the_loader_handed_to_recorded_pipeline_counts_as_called() -> None:
+    assert "load" in _called_names(parse_cache.parse("recorded_pipeline(load)\n"))
+    assert "load" not in _called_names(parse_cache.parse("register(load)\n"))
 
 
 def test_an_unparsable_file_is_recorded_not_skipped(tmp_path) -> None:
