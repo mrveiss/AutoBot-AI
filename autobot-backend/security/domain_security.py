@@ -491,7 +491,7 @@ class DomainSecurityManager:
 
                 async with await self._http_client.get(
                     feed_config["url"],
-                    timeout=aiohttp.ClientTimeout(total=feed_config.get("timeout", 10.0)),
+                    timeout=aiohttp.ClientTimeout(total=feed_config.get("timeout", config.timeout.http)),
                 ) as response:
                     if response.status == 200:
                         content = await response.text()

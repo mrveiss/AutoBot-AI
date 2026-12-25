@@ -17,14 +17,13 @@ from pydantic import BaseModel, Field
 
 from api.schemas_common import SuccessMessageResponse
 from autobot_shared.code_review_enums import CheckCategory, CheckSeverity, ReviewCategory, ReviewSeverity
+from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.status_enums import RiskLevel, Severity
 
-# #14881: these four are NOT redeclared here. The API used to carry a
-# hand-copy of each with identical members, while api/analytics_precommit.py
-# already imported BUILTIN_CHECKS from the same module -- one symbol imported
-# and its enums retyped by hand, with nothing keeping them in step. The domain
-# classes carry the ``str`` mixin now, so one class serves both the engine and
-# the wire format.
+# #14881: these four are NOT redeclared here. The API used to carry a hand-copy of each with identical
+# members, while api/analytics_precommit.py already imported BUILTIN_CHECKS from the same module -- one
+# symbol imported and its enums retyped by hand, with nothing keeping them in step. The domain classes
+# carry the ``str`` mixin now, so one class serves both the engine and the wire format.
 from constants import PATH
 from type_defs.common import Metadata
 
@@ -3069,7 +3068,7 @@ class EmbeddingUsageRequest(BaseModel):
 
     operation_type: str = Field(default="document_vectorization", description="Type of embedding operation")
     model: str = Field(..., description="Embedding model used")
-    provider: str = Field(default="ollama", description="Embedding provider")
+    provider: str = Field(default=_ssot_config.llm.llamaindex_embedding_provider, description="Embedding provider")
     token_count: int = Field(..., description="Total tokens processed")
     document_count: int = Field(default=1, description="Number of documents processed")
     batch_size: int = Field(default=1, description="Batch size used")

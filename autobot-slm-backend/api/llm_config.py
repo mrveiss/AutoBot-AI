@@ -361,7 +361,7 @@ async def _test_ollama(endpoint: str) -> LLMTestResponse:
     url = ollama_tags_url(endpoint)
     try:
         t0 = time.monotonic()
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=_ssot_config.timeout.http) as client:
             resp = await client.get(url)
         latency = (time.monotonic() - t0) * 1000
         if resp.status_code == 200:
@@ -388,7 +388,7 @@ async def _test_cloud_provider(provider: str, endpoint: str, api_key: str) -> LL
         headers: Dict[str, str] = {}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=_ssot_config.timeout.http) as client:
             resp = await client.get(f"{endpoint.rstrip('/')}/models", headers=headers)
         latency = (time.monotonic() - t0) * 1000
         if resp.status_code == 200:
