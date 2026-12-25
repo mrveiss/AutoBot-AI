@@ -112,3 +112,13 @@ def test_the_key_ignores_schema_key_order_and_follows_its_content():
 
 def test_requests_for_different_providers_get_different_keys():
     assert _key(provider="ollama") != _key(provider="openai")
+
+
+@pytest.mark.asyncio
+async def test_chat_requests_naming_different_providers_do_not_share_a_reply(service):
+    messages = [{"role": "user", "content": "hello"}]
+
+    one = await service.chat(messages, provider_name="ollama", temperature=0.0)
+    two = await service.chat(messages, provider_name="openai", temperature=0.0)
+
+    assert (one.content, two.content) == ("first answer", "second answer")
