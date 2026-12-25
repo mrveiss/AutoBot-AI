@@ -29,6 +29,7 @@ from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL
 from llm_shared.torch_loader import LazyAttr, lazy_torch, modules_available, recorded_failure
+from media.audio import model_load
 from media.audio.decode import NotPcmWavError, decode_audio_bytes
 
 # Optional: transformers Whisper pipeline for transcription, resolved on first use. Importing transformers here
@@ -64,10 +65,19 @@ class TranscriptionEngineHung(RuntimeError):
         super().__init__("The local speech engine is not responding; a restart may be needed.")
 
 
+class SpeechModelStalledError(TranscriptionEngineHung):
+    """The model load made no progress for the configured time (#23783)."""
+
+    def __init__(self) -> None:
+        RuntimeError.__init__(
+            self, "Loading the speech model stopped making progress. Check the network and run it again."
+        )
+
+
 def whisper_engine_hung() -> bool:
-    """True while a call holds the engine past its budget. Its thread cannot be stopped; true until it returns."""
+    """True while a call holds the engine past its budget, or a model load is stalled. True until it returns."""
     deadline = _holder_deadline
-    return deadline is not None and time.monotonic() >= deadline
+    return model_load.load_left_behind() or (deadline is not None and time.monotonic() >= deadline)
 
 
 def inference_budget_seconds(audio_seconds: float | None) -> float:
@@ -101,6 +111,9 @@ async def _ended(work: asyncio.Future) -> None:
         done, _ = await asyncio.wait([work], timeout=_POLL_SECONDS)
         if done:
             return
+        await model_load.check_load_progress()
+        if model_load.load_left_behind():
+            raise SpeechModelStalledError()
         if whisper_engine_hung():
             logger.error("A speech inference ran past its budget; the engine is unusable until it returns")
             raise TranscriptionEngineHung()
@@ -247,7 +260,8 @@ def get_whisper_pipeline() -> Any | None:
         if _whisper_integrity_error is not None:
             raise _whisper_integrity_error
         if _whisper_pipeline is None and time.monotonic() >= _whisper_retry_at:
-            _attempt_load()
+            with model_load.loading(WHISPER_MODEL):
+                _attempt_load()
     return _whisper_pipeline
 
 

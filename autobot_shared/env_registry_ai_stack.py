@@ -77,12 +77,13 @@ register_env_var(
 )
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_KB_AUDIO_MODEL_LOAD_SECONDS",
+        name="AUTOBOT_WHISPER_LOAD_STALL_SECONDS",
         type=float,
         default=900.0,
         description=(
-            "Longest knowledge ingest waits for the speech model to load, a first download included, before "
-            "answering that speech recognition is unavailable (media/audio/chunked_transcription.py, #23678)."
+            "Longest the first load of the speech model may go without its model cache changing, for knowledge "
+            "ingest and the transcriber alike. A download that keeps arriving has no time limit; reading a "
+            "downloaded model into memory changes nothing there, so keep this above that time (#23783)."
         ),
         component="voice",
     )

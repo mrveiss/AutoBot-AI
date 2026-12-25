@@ -16,6 +16,7 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.pinned_model_registry import ModelIntegrityError, get_pinned_revision, load_verified
 from autobot_shared.ssot_hf_models import RECORDED_SPEECH_MODELS
 from llm_shared.torch_loader import lazy_torch
+from media.audio import model_load
 from media.audio.pipeline import (
     WHISPER_LOAD_RETRY_SECONDS,
     WHISPER_MODEL,
@@ -88,9 +89,10 @@ def load_recorded(model_id: str) -> Any | None:
             raise _integrity_errors[model_id]
         if model_id not in _loaded:
             try:
-                (_loaded[model_id],) = load_verified(
-                    model_id, lambda revision: build_speech_pipeline(model_id, revision)
-                )
+                with model_load.loading(model_id):  # the same stall limit as the live-speech model (#23783)
+                    (_loaded[model_id],) = load_verified(
+                        model_id, lambda revision: build_speech_pipeline(model_id, revision)
+                    )
             except ModelIntegrityError as exc:
                 _integrity_errors[model_id] = exc
                 raise
