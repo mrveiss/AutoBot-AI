@@ -43,19 +43,64 @@ def test_a_key_in_both_planes_is_reported_even_with_equal_values(tmp_path: Path)
     assert keys_in_both_planes(tmp_path) == {"r": ["port"]}
 
 
-def _browser_settings(node: object):
-    if isinstance(node, dict):
-        for key, value in node.items():
-            if key == "browser" and isinstance(value, dict) and "vars" in value:
-                yield value["vars"]
-            yield from _browser_settings(value)
+def _inventory_keys(node: object) -> set[str]:
+    """Every variable an inventory file sets, for a group (``vars:``) or a host (``hosts: {name: {...}}``)."""
+    if not isinstance(node, dict):
+        return set()
+    keys = set(node.get("vars") or {})
+    for name, value in node.items():
+        if name == "hosts" and isinstance(value, dict):
+            keys |= {key for host in value.values() for key in (host or {})}
+        elif name != "vars":
+            keys |= _inventory_keys(value)
+    return keys
 
 
-def test_what_the_inventory_sets_for_the_browser_node_is_not_discarded() -> None:
-    inventory = yaml.safe_load((_ANSIBLE / "inventory" / "production.yml").read_text(encoding="utf-8"))
-    (settings,) = _browser_settings(inventory)
-    assert {"headless_mode", "playwright_port"} <= set(settings)
-    assert set(settings) & _keys(_ROLES / "browser", "vars") == set()
+def _what_inventories_set() -> dict[str, set[str]]:
+    inventory = _ANSIBLE / "inventory"
+    files = {path.name: _inventory_keys(yaml.safe_load(path.read_text("utf-8"))) for path in inventory.glob("*.yml")}
+    for path in (inventory / "group_vars").glob("*.yml"):
+        files[f"group_vars/{path.name}"] = set(yaml.safe_load(path.read_text("utf-8")) or {})
+    return files
+
+
+def discarded_settings(inventories: dict[str, set[str]], roles: Path) -> list[str]:
+    """``role: key (file)`` for each key an inventory sets and the role's ``vars/`` overrides."""
+    return sorted(
+        f"{role.name}: {key} ({name})"
+        for role in roles.iterdir()
+        for name, keys in inventories.items()
+        for key in keys & _keys(role, "vars")
+    )
+
+
+def test_no_role_discards_what_an_inventory_sets() -> None:
+    """#23833: six settings, the Redis memory limit among them, had no effect."""
+    inventories = _what_inventories_set()
+    assert {"headless_mode", "playwright_port", "redis_memory_limit"} <= inventories["production.yml"]
+    assert "redis_port" in inventories["group_vars/all.yml"], "the scan does not reach group_vars"
+    assert discarded_settings(inventories, _ROLES) == []
+
+
+def test_a_discarded_setting_is_reported(tmp_path: Path) -> None:
+    (tmp_path / "r" / "vars").mkdir(parents=True)
+    (tmp_path / "r" / "vars" / "main.yml").write_text("a: 1\nb: 2\nc: 3\n", encoding="utf-8")
+    inventory = {"all": {"children": {"g": {"vars": {"a": 1, "z": 1}, "hosts": {"h": {"b": 2}, "i": None}}}}}
+    assert discarded_settings({"i.yml": _inventory_keys(inventory)}, tmp_path) == ["r: a (i.yml)", "r: b (i.yml)"]
+
+
+def test_the_native_redis_play_takes_the_values_from_the_role() -> None:
+    """``include_vars`` outranks an inventory, so the play includes the role, whose defaults do not."""
+    plays = yaml.safe_load((_ANSIBLE / "playbooks" / "deploy-native-services.yml").read_text(encoding="utf-8"))
+    (tasks,) = [play["tasks"] for play in plays if play.get("hosts") == "database"]
+    names = [task["name"] for task in tasks]
+    role = tasks[names.index("Install the systemd drop-in of the redis role")]["ansible.builtin.include_role"]
+    assert role == {"name": "redis", "tasks_from": "systemd_override", "public": True}
+    assert not any("include_vars" in key for task in tasks for key in task)
+    config = names.index("Configure Redis Stack")
+    assert names.index("Install the systemd drop-in of the redis role") < config, "the config uses the role's values"
+    assert "maxmemory {{ redis_memory_limit }}" in str(tasks[config])
+    assert {"redis_memory_limit", "redis_persistence", "redis_insight_port"} <= _keys(_ROLES / "redis", "defaults")
 
 
 def test_redis_clients_follow_the_port_an_inventory_gives_the_server() -> None:

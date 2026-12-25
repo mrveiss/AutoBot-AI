@@ -33,7 +33,7 @@ def _render(memory_limit: str) -> dict[str, str]:
 
 def test_the_shipped_limit_renders_with_headroom() -> None:
     directives = _render(
-        yaml.safe_load((_ROLE / "vars" / "main.yml").read_text(encoding="utf-8"))["redis_memory_limit"]
+        yaml.safe_load((_ROLE / "defaults" / "main.yml").read_text(encoding="utf-8"))["redis_memory_limit"]
     )
     assert directives == {"MemoryHigh": "9216M", "MemoryMax": "12288M"}
 

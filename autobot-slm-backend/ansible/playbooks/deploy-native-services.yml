@@ -85,6 +85,28 @@
             state: present
             update_cache: true
 
+    # #17444 review: this play copied the config and then restarted the service
+    # without ever installing a start-command override, so the packaged wrapper
+    # started with no config argument and the rendered file was ignored -- the
+    # exact defect #17434 fixes for the role, one play over. It worked only by
+    # coincidence, because `redis_config_file` defaults to the path the packaged
+    # unit reads anyway; setting that variable -- which #17434 makes meaningful
+    # -- would have broken it silently.
+    #
+    # The role installs it, so the values are the role's defaults with the inventory over them; include_vars of its
+    # vars file put the role over the inventory (#23833). `public` keeps those values for the tasks below.
+    # A second inline drop-in here would be a fork of a fork; roles/redis is the
+    # one definition and #17441 tracks collapsing this play into it entirely.
+    # The manual log directory this replaces was also wrong twice over: it named
+    # /var/log/redis, which nothing sweeps, and chowned it to redis:redis while
+    # the unit runs as autobot. `LogsDirectory=` in the drop-in creates it with
+    # the unit's own ownership.
+    - name: Install the systemd drop-in of the redis role
+      ansible.builtin.include_role:
+        name: redis
+        tasks_from: systemd_override
+        public: true
+
     - name: Configure Redis Stack
       copy:
         content: |
@@ -105,7 +127,7 @@
           save 60 10000
 
           # Memory settings
-          maxmemory 6gb
+          maxmemory {{ redis_memory_limit }}
           maxmemory-policy allkeys-lru
 
           # No `loadmodule` here: the packaged wrapper appends `--loadmodule`
@@ -128,36 +150,6 @@
         # roles/redis/templates/redis-stack.conf.j2 has never listed a module.
         dest: "{{ redis_config_file | default('/etc/redis-stack.conf') }}"
         backup: true
-
-    # #17444 review: this play copied the config and then restarted the service
-    # without ever installing a start-command override, so the packaged wrapper
-    # started with no config argument and the rendered file was ignored -- the
-    # exact defect #17434 fixes for the role, one play over. It worked only by
-    # coincidence, because `redis_config_file` defaults to the path the packaged
-    # unit reads anyway; setting that variable -- which #17434 makes meaningful
-    # -- would have broken it silently.
-    #
-    # The role's template and the role's values are referenced, never copied.
-    # A second inline drop-in here would be a fork of a fork; roles/redis is the
-    # one definition and #17441 tracks collapsing this play into it entirely.
-    # The manual log directory this replaces was also wrong twice over: it named
-    # /var/log/redis, which nothing sweeps, and chowned it to redis:redis while
-    # the unit runs as autobot. `LogsDirectory=` in the drop-in creates it with
-    # the unit's own ownership.
-    - name: Load the redis role's declared values so the drop-in renders identically
-      ansible.builtin.include_vars: ../roles/redis/vars/main.yml
-
-    - name: Create the systemd override directory
-      ansible.builtin.file:
-        path: "{{ redis_systemd_override_dir }}"
-        state: directory
-        mode: '0755'
-
-    - name: Install the same systemd drop-in the redis role installs
-      ansible.builtin.template:
-        src: ../roles/redis/templates/redis-stack-override.conf.j2
-        dest: "{{ redis_systemd_override_dir }}/override.conf"
-        mode: '0644'
 
     - name: Configure Redis Stack systemd service
       systemd:
@@ -189,7 +181,7 @@
               Type=simple
               User=autobot-service
               WorkingDirectory={{ autobot.base_dir }}
-              ExecStart=/usr/local/bin/redisinsight --port 8002 --host 0.0.0.0
+              ExecStart=/usr/local/bin/redisinsight --port {{ redis_insight_port }} --host 0.0.0.0
               Restart=always
               RestartSec=3
 
@@ -212,7 +204,7 @@
         proto: tcp
       loop:
         - "{{ redis_port }}"
-        - '8002'  # RedisInsight
+        - "{{ redis_insight_port }}"
 
     - name: Test Redis connectivity
       # #16678: the username always travels with the password -- a nopass server refuses AUTH <pw> alone
