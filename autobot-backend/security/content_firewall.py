@@ -359,7 +359,7 @@ def _delimited_frames(content: str) -> Iterator[tuple[int, int, int, int]]:
         if start < 0:
             continue
         source_end = content.find(opener_end, start + len(opener), text_end)
-        if source_end >= 0 and content[start + len(opener) : source_end].isalpha():
+        if source_end >= 0 and content[start + len(opener) : source_end].isidentifier():
             yield start, source_end + len(opener_end), text_end, end
 
 
