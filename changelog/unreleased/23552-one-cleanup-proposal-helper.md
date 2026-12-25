@@ -1,0 +1,6 @@
+---
+type: refactor
+scope: backend
+issue: 23552
+---
+The stale-category-id sweep now files its cleanup proposals through the shared proposal helper, like the other proposers. At most one duplicate-secret proposal per group and one stale-id proposal per identical batch can be pending, enforced by the database; the upgrade leaves any existing duplicates untouched.

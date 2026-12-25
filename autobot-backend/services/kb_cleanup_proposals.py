@@ -267,6 +267,7 @@ async def create_proposal_or_none(
 
     The read-then-create can race; the partial unique index of the action (``uq_approvals_pending_*``) makes the
     loser's insert fail, which is read as "already proposed" after the session is rolled back.
+    ``create_approval`` commits *db* (no savepoint can isolate it): call with no uncommitted work on *db*.
     """
     try:
         return await service.create_approval(
