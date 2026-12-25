@@ -48,6 +48,7 @@ from autobot_shared.env_utils import env_float_clamped, env_int_clamped
 from autobot_shared.restart_flush import RESPONSE_FLUSH_DELAY_SECONDS
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
+from autobot_shared.subprocess_reap import communicate_or_kill
 from models.database import Node, Service, SystemdState
 from services.docker_proxy_client import is_compose_node, run_compose_service_action
 from services.journal_fetch import build_journal_command, fetch_service_journal
@@ -186,7 +187,7 @@ async def run_systemctl_over_ssh(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT if merge_stderr else asyncio.subprocess.PIPE,
     )
-    stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=timeout)
+    stdout, stderr = await communicate_or_kill(process, timeout=timeout)
     return SystemctlResult(process.returncode, stdout, stderr)
 
 

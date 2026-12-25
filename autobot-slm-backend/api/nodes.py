@@ -32,6 +32,7 @@ from autobot_shared.fleet_constants import FLEET_INSTALL_ROOT
 from autobot_shared.install_paths import safe_relative_dir
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
+from autobot_shared.subprocess_reap import communicate_or_kill
 from models.database import (
     Certificate,
     CodeStatus,
@@ -2247,11 +2248,9 @@ async def test_connection(
             ssh_cmd = _build_key_ssh_command(request, remote_cmd)
 
         process = await asyncio.create_subprocess_exec(
-            *ssh_cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            *ssh_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
-        stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=_SSH_TEST_TIMEOUT_S)
+        stdout, stderr = await communicate_or_kill(process, timeout=_SSH_TEST_TIMEOUT_S)
         latency_ms = (time.time() - start_time) * 1000
 
         if process.returncode == 0:
@@ -2756,7 +2755,7 @@ async def exec_node_command(
             ),
             timeout=body.timeout + 5,
         )
-        stdout_bytes, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=body.timeout)
+        stdout_bytes, stderr_bytes = await communicate_or_kill(proc, timeout=body.timeout)
         exit_code = proc.returncode or 0
     except asyncio.TimeoutError:
         logger.warning("SSH exec timed out on node %s: %s", node_id, body.command)
