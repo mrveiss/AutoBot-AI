@@ -26,6 +26,7 @@ import pytest
 from autobot_shared.config_file_loading import SOURCE_BUILTIN_DEFAULTS, SOURCE_FILE, load_config_file
 from autobot_shared.paths import project_root
 from autobot_shared.ssot_constants import PATH
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 
 #: Files a consumer reaches through ``CONFIG_DIR`` that are present in a checkout.
@@ -263,7 +264,7 @@ _KNOWN_START_FOLDER_LITERALS = {
 
 
 def _is_test_module(relative: Path) -> bool:
-    return "tests" in relative.parts or relative.name.startswith("test_") or relative.name.endswith("_test.py")
+    return "tests" in relative.parts or is_test_filename(relative.name)
 
 
 def _start_folder_literals(tree_ast: ast.AST) -> set[str]:
