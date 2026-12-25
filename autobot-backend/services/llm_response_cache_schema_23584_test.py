@@ -10,22 +10,18 @@ the schema was handed over, not that it changes the key.
 
 from __future__ import annotations
 
-import importlib.util
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 import services.llm_response_cache_mixin as mixin_mod
 from llm_shared.models import LLMResponse
+from testkit.real_llm_cache import load_real_llm_cache
 from testkit.real_llm_service import load_real_llm_service
 
 mod = load_real_llm_service()
 
-_CACHE_PATH = Path(__file__).resolve().parents[1] / "llm_shared" / "cache.py"
-_SPEC = importlib.util.spec_from_file_location("llm_shared_cache_real_23584", _CACHE_PATH)
-cache_mod = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(cache_mod)
+cache_mod = load_real_llm_cache()
 
 _SCHEMA = {"type": "object", "properties": {"a": {"type": "string"}, "b": {"type": "integer"}}}
 _REORDERED = {"properties": {"b": {"type": "integer"}, "a": {"type": "string"}}, "type": "object"}
@@ -105,9 +101,10 @@ async def test_a_schema_with_no_json_form_is_answered_but_never_reused(service, 
 
 
 def test_the_key_ignores_schema_key_order_and_follows_its_content():
-    assert _key(json_schema=_SCHEMA) == _key(json_schema=_REORDERED)
-    assert len({_key(json_schema=_SCHEMA), _key(json_schema=_OTHER), _key(json_schema=None)}) == 3
-    assert _key() == _key(json_schema=None)
+    assert _key(options={"json_schema": _SCHEMA}) == _key(options={"json_schema": _REORDERED})
+    keys = {_key(options={"json_schema": schema}) for schema in (_SCHEMA, _OTHER, None)}
+    assert len(keys) == 3
+    assert _key() == _key(options=None)
 
 
 def test_requests_for_different_providers_get_different_keys():

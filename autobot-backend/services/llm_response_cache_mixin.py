@@ -4,22 +4,23 @@
 # Author: mrveiss
 """The L1/L2 response-cache methods of ``LLMService``, split out of ``llm_service.py`` (#10597, #3858, #23428).
 
-``LLMService`` inherits them; they read ``self._response_cache``. The cache key carries every sampling field that
-changes the reply, ``top_p`` included, so two requests that differ only in ``top_p`` never share an entry. It also
-carries the requested provider and the ``json_schema`` (#23584).
+``LLMService`` inherits them; they read ``self._response_cache``. One rule says whether a request may be cached
+(``_is_cacheable``), and one builds its key from the request as the resolved provider will send it (#23828). Every
+``LLMRequest`` field is listed below as keyed, uncacheable or without effect on the reply.
 """
 
 from __future__ import annotations
 
 import re
 import time
-from typing import Any, Dict, List
+from typing import Any, Awaitable, Callable, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
-from autobot_shared.ssot_constants import CategoryDefaults, LLMDefaults
+from autobot_shared.ssot_constants import CategoryDefaults
 from llm_shared.cache import CachedResponse
-from llm_shared.models import LLMRequest, LLMResponse
+from llm_shared.models import THINK_OFF_IF_CAPABLE, LLMRequest, LLMResponse
+from llm_shared.structured_output import SCHEMA_NAME_KEY
 
 logger = get_logger(__name__)
 
@@ -27,11 +28,51 @@ logger = get_logger(__name__)
 #: (``resources/prompts/default/agent.system.dynamic_context.md``).
 _LIVE_CLOCK = re.compile(r"\bTime:\s*\d{1,2}:\d{2}:\d{2}\b")
 
+#: ``LLMRequest`` fields that are ``generate_cache_key`` arguments of their own.
+_KEY_ARGUMENT_FIELDS = ("messages", "model_name", "temperature", "top_p", "max_tokens", "structured_output")
+#: Fields keyed together as the ``options`` argument. ``llm_type`` is here because the Anthropic adapter rewrites the
+#: payload by it before sending.
+_KEY_OPTION_FIELDS = (
+    "max_tokens_explicit",
+    "frequency_penalty",
+    "presence_penalty",
+    "stop",
+    "json_schema",
+    "llm_type",
+)
+#: Keyed in another form: ``provider`` as the resolved provider's name, ``metadata`` as ``_KEYED_METADATA``.
+_KEY_DERIVED_FIELDS = ("provider", "metadata")
+#: ``_is_cacheable`` refuses a request that sets one of these.
+_UNCACHEABLE_FIELDS = ("stream", "tools", "tool_choice")
+#: Fields that do not change the reply: labels, delivery and scheduling.
+_NO_EFFECT_FIELDS = (
+    "timeout",
+    "retry_count",
+    "fallback_enabled",
+    "request_id",
+    "lightweight_mode",
+    "priority",
+    "usage_sink",
+)
+#: ``metadata`` entries a provider reads into what it sends (``api_kwargs`` makes a request uncacheable instead).
+_KEYED_METADATA = ("num_ctx", "num_gpu", "think", THINK_OFF_IF_CAPABLE, "chat_template", SCHEMA_NAME_KEY)
+
 
 def _holds_live_clock(messages: List[Dict[str, str]]) -> bool:
     """Whether a system prompt carries the time to the second: its reply may depend on it, and its key never recurs."""
     system = (m for m in messages if m.get("role") == CategoryDefaults.ROLE_SYSTEM)
     return any(_LIVE_CLOCK.search(str(m.get("content", ""))) for m in system)
+
+
+def _keyed_options(request: LLMRequest) -> Dict[str, Any]:
+    """Everything besides ``generate_cache_key``'s own arguments that changes what is request."""
+    options: Dict[str, Any] = {name: getattr(request, name) for name in _KEY_OPTION_FIELDS}
+    options["metadata"] = {name: request.metadata[name] for name in _KEYED_METADATA if name in request.metadata}
+    options["message_extras"] = [
+        {name: value for name, value in message.items() if name not in ("role", "content")}
+        for message in request.messages
+    ]
+    return options
 
 
 class LLMResponseCacheMixin:
@@ -42,35 +83,29 @@ class LLMResponseCacheMixin:
     async def _check_response_cache(
         self,
         request: LLMRequest,
-        messages: List[Dict[str, str]],
-        selected_model: str | None,
-        provider_name: str | None,
-        temp: float,
-        tokens: int | None,
+        resolve_provider: Callable[[], Awaitable[tuple[Any, str | None]]],
         use_cache: bool,
         start_time: float,
-    ) -> tuple[LLMResponse | None, str | None]:
-        """Look up the L1/L2 response cache for chat() (#10597, extracted for
-        function-length compliance — #16526/#620). Returns
-        ``(cached_response_or_None, cache_key_or_None)``.
+    ) -> tuple[LLMResponse | None, tuple | None]:
+        """``chat()``'s cache lookup (#10597): ``(cached_response_or_None, slot_or_None)``.
+
+        The provider is resolved first, with the conversation's pin applied, so the key names the one that would
+        answer (#23828). An uncacheable request resolves nothing.
         """
-        if not self._is_cacheable(request, temp, use_cache):
+        if not self._is_cacheable(request, request.temperature, use_cache):
             return None, None
-        cached, cache_key = await self._optimized_check_cache(
-            messages,
-            selected_model or "",
-            provider_name or "auto",
-            request.request_id,
-            start_time,
-            temperature=temp,
-            max_tokens=tokens,
-            structured_output=request.structured_output,
-            top_p=request.top_p,
-            json_schema=request.json_schema,
-        )
-        if cached is not None:
-            self._calculate_cache_hit_rate(cached)
-        return cached, cache_key
+        provider, _ = await resolve_provider()
+        return await self._lookup_response(request, provider, start_time)
+
+    async def _optimized_lookup(self, request: LLMRequest, provider: Any, start_time: float) -> tuple:
+        """``chat_optimized``'s cache lookup, under the same rule and key as ``chat()``.
+
+        The shipped dynamic prompt block holds the time to the second, so only a prompt built from a template
+        without it is cached (#23829).
+        """
+        if not self._is_cacheable(request, request.temperature, True):
+            return None, None
+        return await self._lookup_response(request, provider, start_time)
 
     def _is_cacheable(self, request: LLMRequest, temperature: float, use_cache: bool) -> bool:
         """The one rule, for ``chat()`` and ``chat_optimized``: may this request be read from / stored in the cache?
@@ -95,6 +130,72 @@ class LLMResponseCacheMixin:
             return False
         return temperature is not None and temperature <= config.llm_cache_max_temperature
 
+    def _response_key(self, request: LLMRequest, provider: Any) -> str:
+        """The key of *request* for *provider*.
+
+        An unset ``top_p`` keys as ``None``, distinct from any explicit value: providers resolve an unset value
+        differently (the OpenAI-compatible wire sends 1.0, Ollama its setting), so equating it with
+        ``config.llm_top_p`` could reuse a reply sampled differently (#23428).
+        """
+        return self._response_cache.generate_cache_key(
+            messages=request.messages,
+            model=request.model_name or "",
+            temperature=request.temperature,
+            top_p=request.top_p,
+            max_tokens=request.max_tokens,
+            structured_output=request.structured_output,
+            provider=provider.provider_name,
+            options=_keyed_options(request),
+        )
+
+    async def _lookup_response(self, request: LLMRequest, provider: Any, start_time: float) -> tuple:
+        """``(LLMResponse, slot)`` on a hit, ``(None, slot)`` on a miss, ``(None, None)`` with no provider.
+
+        The slot is ``(key, provider name, model name)``: where a reply may be stored, and whose reply it must be.
+        """
+        if provider is None:
+            return None, None
+        cache_key = self._response_key(request, provider)
+        slot = (cache_key, provider.provider_name, request.model_name)
+        cached = await self._response_cache.get(cache_key)
+        if cached is None:
+            return None, slot
+        logger.debug("Cache hit for request %s", request.request_id[:8])
+        response = LLMResponse(
+            content=cached.content,
+            model=cached.model,
+            provider=provider.provider_name,
+            processing_time=time.time() - start_time,
+            request_id=request.request_id,
+            cached=True,
+            metadata=cached.metadata or {},
+        )
+        self._calculate_cache_hit_rate(response)
+        return response, slot
+
+    async def _store_response(
+        self, slot: tuple | None, request: LLMRequest, provider: Any, response: LLMResponse
+    ) -> None:
+        """Store a successful reply, only when what answered is what *slot* was made for (#23828).
+
+        A reply from a fallback model or provider is not stored, so it is never served for the original one.
+        """
+        if not slot or response.error or response.fallback_used or not response.content:
+            return
+        cache_key, provider_name, model_name = slot
+        if (provider.provider_name, request.model_name) != (provider_name, model_name):
+            return
+        await self._response_cache.set(
+            cache_key,
+            CachedResponse(
+                content=response.content,
+                model=response.model,
+                tokens_used=response.tokens_used,
+                processing_time=response.processing_time,
+                metadata={"request_id": request.request_id},
+            ),
+        )
+
     def _calculate_cache_hit_rate(self, response: LLMResponse) -> None:
         """Attach vLLM prefix-cache hit rate to response metadata.
 
@@ -107,95 +208,3 @@ class LLMResponseCacheMixin:
         total_tokens = response.usage.get("prompt_tokens", 0)
         hit_rate = (cached_tokens / total_tokens * 100) if total_tokens > 0 else 0.0
         response.metadata["cache_hit_rate"] = hit_rate
-
-    async def _optimized_check_cache(
-        self,
-        messages: List[Dict[str, str]],
-        model_name: str,
-        provider: str,
-        request_id: str,
-        start_time: float,
-        temperature: float = LLMDefaults.DEFAULT_TEMPERATURE,
-        max_tokens: int | None = None,
-        structured_output: bool = False,
-        top_p: float | None = None,
-        json_schema: Dict[str, Any] | None = None,
-    ) -> tuple:
-        """Look up L1/L2 cache for a chat request.
-
-        Mirrors the cache-check block in ``LLMInterface._check_cache``
-        (interface.py line 765).  Shared by ``chat()`` (#10597) and the
-        optimized vLLM path; ``provider``, ``temperature``, ``max_tokens``,
-        ``top_p``, ``structured_output`` and ``json_schema`` are part of the cache key so calls differing only
-        in those don't collide. An unset ``top_p`` keys as ``None``, distinct from any explicit value:
-        providers resolve an unset value differently (the OpenAI-compatible wire sends 1.0, Ollama the
-        setting), so equating it with ``config.llm_top_p`` could reuse a reply sampled differently (#23428).
-
-        Returns:
-            ``(LLMResponse, cache_key)`` on hit; ``(None, cache_key)`` on miss.
-        """
-        cache_key = self._response_cache.generate_cache_key(
-            messages=messages,
-            model=model_name,
-            temperature=temperature,
-            top_p=top_p,
-            max_tokens=max_tokens,
-            structured_output=structured_output,
-            provider=provider,
-            json_schema=json_schema,
-        )
-        cached = await self._response_cache.get(cache_key)
-        if cached is not None:
-            processing_time = time.time() - start_time
-            logger.debug("Cache hit for optimized request %s", request_id[:8])
-            return (
-                LLMResponse(
-                    content=cached.content,
-                    model=cached.model,
-                    provider=provider,
-                    processing_time=processing_time,
-                    request_id=request_id,
-                    cached=True,
-                    metadata=cached.metadata or {},
-                ),
-                cache_key,
-            )
-        return None, cache_key
-
-    async def _optimized_lookup(self, request: LLMRequest, messages: List[Dict[str, str]], start_time: float) -> tuple:
-        """``chat_optimized``'s cache lookup, keyed like ``chat()``.
-
-        The key carries the temperature inference will use (#23502, not a fixed 0.7), ``max_tokens``,
-        ``structured_output`` and ``json_schema``, so requests differing only in those never share a reply.
-
-        A request ``_is_cacheable`` refuses is neither read nor stored: ``(None, None)``. Otherwise
-        ``(LLMResponse, key)`` on a hit and ``(None, key)`` on a miss. The shipped dynamic prompt block holds the
-        time to the second, so only a prompt built from a template without it is cached (#23829).
-        """
-        if not self._is_cacheable(request, request.temperature, True):
-            return None, None
-        return await self._optimized_check_cache(
-            messages,
-            request.model_name,
-            "vllm",
-            request.request_id,
-            start_time,
-            temperature=request.temperature,
-            max_tokens=request.max_tokens,
-            structured_output=request.structured_output,
-            top_p=request.top_p,
-            json_schema=request.json_schema,
-        )
-
-    async def _optimized_store_cache(self, cache_key: str, response: LLMResponse, request_id: str) -> None:
-        """Store a successful optimized-chat response in the L1/L2 cache."""
-        await self._response_cache.set(
-            cache_key,
-            CachedResponse(
-                content=response.content,
-                model=response.model,
-                tokens_used=response.tokens_used,
-                processing_time=response.processing_time,
-                metadata={"request_id": request_id},
-            ),
-        )

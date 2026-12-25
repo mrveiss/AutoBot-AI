@@ -16,7 +16,7 @@ import asyncio
 import json
 import uuid
 from dataclasses import dataclass
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Mapping
 
 import xxhash
 
@@ -31,17 +31,17 @@ from autobot_shared.ssot_constants import ModelConfig
 logger = get_logger(__name__)
 
 
-def _json_schema_digest(schema: Dict[str, Any] | None) -> str | None:
-    """Digest of *schema* as canonical JSON, so key order does not matter; None when unset (#23584).
+def _canonical_digest(value: Mapping[str, Any] | None) -> str | None:
+    """Digest of *value* as canonical JSON, so key order does not matter; None when unset (#23584).
 
-    A schema with no JSON form gets a fresh value each call: the request never shares a reply, and never fails.
+    A value with no JSON form gets a fresh digest each call: the request never shares a reply, and never fails.
     """
-    if schema is None:
+    if value is None:
         return None
     try:
-        return content_digest(canonical_bytes(schema))
+        return content_digest(canonical_bytes(value))
     except (TypeError, ValueError, RecursionError) as e:
-        logger.warning("json_schema has no canonical JSON form, reply will not be reused: %s", type(e).__name__)
+        logger.warning("request options have no canonical JSON form, reply will not be reused: %s", type(e).__name__)
         return uuid.uuid4().hex
 
 
@@ -148,32 +148,19 @@ class LLMResponseCache:
         max_tokens: int | None = None,
         structured_output: bool = False,
         provider: str | None = None,
-        json_schema: Dict[str, Any] | None = None,
+        options: Mapping[str, Any] | None = None,
     ) -> str:
         """
-        Generate cache key with high-performance xxhash (3-5x faster than MD5).
+        Cache key "llm_cache:{hash}" of one request, hashed with xxhash (3-5x faster than MD5).
 
-        Uses tuple-based key construction for better performance than JSON
-        serialization.
+        Every argument is part of the key, so requests that differ in one never share a reply:
 
-        Args:
-            messages: List of message dicts with role and content
-            model: Model name
-            temperature: LLM temperature setting
-            top_k: Top-k sampling parameter
-            top_p: Top-p (nucleus) sampling parameter; None when the caller left it
-                unset, so it never collides with an explicit value (#23428).
-            max_tokens: Output token ceiling — part of the key so calls that
-                differ only by max_tokens (e.g. a 1024-token extraction vs a
-                full-length chat) don't collide (#10597).
-            structured_output: Whether JSON output is forced — part of the key so
-                a structured request never reuses a free-text cached response,
-                and vice versa (#10665).
-            provider: The provider the caller asked for; different providers answer differently (#23584).
-            json_schema: The schema a structured reply must match, keyed by its canonical digest (#23584).
-
-        Returns:
-            Cache key string in format "llm_cache:{hash}"
+        - ``messages``: each message's role and content;
+        - ``top_p``: None when the caller left it unset, never equal to an explicit value (#23428);
+        - ``max_tokens`` (#10597) and ``structured_output`` (#10665);
+        - ``provider``: the provider that will answer (#23828);
+        - ``options``: whatever else changes what is sent, ``json_schema`` included (#23584), keyed by its
+          canonical digest.
         """
         # Use tuple instead of JSON for better performance
         key_data = (
@@ -185,7 +172,7 @@ class LLMResponseCache:
             max_tokens,
             structured_output,
             provider,
-            _json_schema_digest(json_schema),
+            _canonical_digest(options),
         )
 
         # xxhash is 3-5x faster than MD5 for cache key generation.
