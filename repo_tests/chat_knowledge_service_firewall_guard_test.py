@@ -52,6 +52,8 @@ import textwrap
 
 import pytest
 
+from tools.lint import _parse_cache as parse_cache
+
 _ENTRY_POINTS = [
     "conversation_aware_retrieve",
     "smart_retrieve_knowledge",
@@ -107,7 +109,7 @@ def test_inspect_and_quarantine_itself_calls_the_firewall() -> None:
 
 def _calls(source: str, name: str) -> bool:
     """True if *source* holds a call of *name*; a comment or docstring naming it is not one."""
-    tree = ast.parse(textwrap.dedent(source))
+    tree = parse_cache.parse(textwrap.dedent(source))
     functions = (node.func for node in ast.walk(tree) if isinstance(node, ast.Call))
     return any(getattr(func, "id", getattr(func, "attr", None)) == name for func in functions)
 
