@@ -11,7 +11,7 @@ from transcriber.database import Database
 from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_transcriber_db_from_request
 from transcriber.export.segments import build_segment_list, missing_transcript_detail
 from transcriber.knowledge.kb_push import push_to_kb
-from transcriber.models import KbPushRequest, KbPushStatus
+from transcriber.models import KbPushOutcome, KbPushRequest, KbPushStatus
 
 router = APIRouter(tags=["transcriber-kb"], dependencies=[Depends(authenticate)])
 
@@ -32,7 +32,7 @@ def _push_outcome(result: dict, collection_id: str) -> str:
     return "ok"
 
 
-@router.post("/recordings/{recording_id}/kb/push")
+@router.post("/recordings/{recording_id}/kb/push", response_model=KbPushOutcome)
 async def kb_push(
     recording_id: int,
     body: KbPushRequest,

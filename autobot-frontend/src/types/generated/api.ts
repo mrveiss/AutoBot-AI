@@ -59691,6 +59691,17 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** KbCollectionOutcome */
+        KbCollectionOutcome: {
+            /** Added */
+            added: number;
+            /** Already Present */
+            already_present: number;
+            /** Missing */
+            missing: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** KbLibrarianConfigureResponse */
         KbLibrarianConfigureResponse: {
             /** Message */
@@ -59718,6 +59729,25 @@ export interface components {
             auto_summarize: boolean;
             /** Knowledge Base Active */
             knowledge_base_active: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** KbPushOutcome */
+        KbPushOutcome: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "partial" | "failed";
+            /** Segments */
+            segments: number;
+            /** Indexed */
+            indexed: number;
+            /** Duplicate */
+            duplicate: number;
+            /** Failed */
+            failed: number;
+            collection: components["schemas"]["KbCollectionOutcome"];
         } & {
             [key: string]: unknown;
         };
@@ -97404,7 +97434,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["KbPushOutcome"];
                 };
             };
             422: {

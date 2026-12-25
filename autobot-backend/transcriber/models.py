@@ -236,6 +236,25 @@ class KbPushRequest(BaseModel):
     collection_id: str = Field(min_length=1, max_length=200)
 
 
+class KbCollectionOutcome(BaseModel):
+    """What happened to the segments that were to join the named collection."""
+
+    added: int
+    already_present: int
+    missing: int
+
+
+class KbPushOutcome(BaseModel):
+    """The answer of one push to the Knowledge Base, counted segment by segment."""
+
+    status: Literal["ok", "partial", "failed"]
+    segments: int
+    indexed: int
+    duplicate: int
+    failed: int
+    collection: KbCollectionOutcome
+
+
 class KbPushStatus(BaseModel):
     pushed: bool
     pushed_at: datetime | None
