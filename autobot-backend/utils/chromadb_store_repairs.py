@@ -73,7 +73,7 @@ def _open_db(chroma_path: Path, autocommit: bool = False) -> Iterator[Optional[s
     if not db_file.exists():
         yield None
         return
-    conn = sqlite3.connect(str(db_file), isolation_level=None if autocommit else "")
+    conn = sqlite3.connect(str(db_file), isolation_level=None if autocommit else "")  # sqlite-defaults: ChromaDB's file
     try:
         yield conn
     finally:

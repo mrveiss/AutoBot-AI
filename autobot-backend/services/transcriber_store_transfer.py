@@ -79,7 +79,7 @@ def db_has_rows(db_file: Path) -> bool:
 
 def _row_counts(db_file: Path) -> dict[str, int]:
     """Rows per user table; only a missing table counts as zero, any other database error propagates."""
-    conn = sqlite3.connect(str(db_file))
+    conn = sqlite3.connect(str(db_file))  # sqlite-defaults: only counts rows; the live store's journal mode must stay
     counts: dict[str, int] = {}
     try:
         conn.execute("PRAGMA query_only=ON")  # read-only by intent; a plain open also works on a WAL database
@@ -104,7 +104,7 @@ def destination_is_unused(new: Path) -> bool:
 
 
 def _check_integrity(db_file: Path) -> None:
-    conn = sqlite3.connect(str(db_file))
+    conn = sqlite3.connect(str(db_file))  # sqlite-defaults: integrity check that must not change the staged file
     try:
         verdict = conn.execute("PRAGMA integrity_check").fetchone()[0]
     finally:
@@ -144,7 +144,7 @@ def _staged_hashes(staging: Path) -> dict[str, str]:
 def _rewrite_prefix(db_file: Path, old: Path, new: Path) -> int:
     """Rewrite each recording's absolute ``filepath`` from the old store prefix to the new one."""
     old_prefix, new_prefix = f"{old}{os.sep}", f"{new}{os.sep}"
-    conn = sqlite3.connect(str(db_file))
+    conn = sqlite3.connect(str(db_file))  # sqlite-defaults: one update in the staged copy, then checkpointed below
     try:
         cur = conn.execute(
             "UPDATE recordings SET filepath = ? || substr(filepath, ?) WHERE substr(filepath, 1, ?) = ?",
@@ -159,8 +159,8 @@ def _rewrite_prefix(db_file: Path, old: Path, new: Path) -> int:
 
 def _backup_db(source: Path, target: Path) -> None:
     """A consistent copy of the database through the sqlite backup API: rows still only in the WAL come along."""
-    src = sqlite3.connect(str(source))
-    dst = sqlite3.connect(str(target))
+    src = sqlite3.connect(str(source))  # sqlite-defaults: the old live store, only read by the backup API
+    dst = sqlite3.connect(str(target))  # sqlite-defaults: a new staged file, filled whole by the backup API
     try:
         src.backup(dst)
     finally:
