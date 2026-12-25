@@ -1124,6 +1124,47 @@
       register: backend_pip_install
       tags: [backend, deps]
 
+    # #23661: optional, so it never gates the update. It runs on every update, so a failed one is retried.
+    - name: "[PLAY 2] Backend | Optional media libraries (#23661)"
+      block:
+        - name: "[PLAY 2] Backend | Install media libraries (#23661)"
+          command:
+            # timeout(1), not the task keyword: an expired keyword fails the task before failed_when is read.
+            # The limit is the one a role sync uses, read from the environment of the process that runs Ansible.
+            cmd: >-
+                 timeout -k 30 {{ [lookup('env', 'AUTOBOT_SYNC_OPTIONAL_CMD_TIMEOUT_S') | int(900), 1] | max }}
+                 {{ autobot.base_dir }}/autobot-backend/venv/bin/pip install
+                 -r {{ autobot.base_dir }}/autobot-backend/requirements-media.txt
+                 -c {{ autobot.base_dir }}/constraints/shared.txt
+                 --quiet --timeout 120
+            chdir: "{{ autobot.base_dir }}/autobot-backend"
+          become: true
+          become_user: autobot
+          environment:
+            PIP_DEFAULT_TIMEOUT: "120"
+          register: backend_media_pip
+          changed_when: false
+          failed_when: false
+        - name: "[PLAY 2] Backend | Warn that the media libraries are missing (#23661)"
+          ansible.builtin.debug:
+            msg: >-
+              WARNING: optional media libraries were not installed on {{ inventory_hostname }}; the next
+              update retries. {{ (backend_media_pip.stderr | default('', true))[-300:] }}
+          when: backend_media_pip is not skipped and backend_media_pip.rc | default(1) != 0
+        - name: "[PLAY 2] Backend | Note the media result for the summary (#23661)"
+          ansible.builtin.set_fact:
+            media_install_warning: "{{ inventory_hostname }}: not installed, retried by the next update"
+          when: backend_media_pip is not skipped and backend_media_pip.rc | default(1) != 0
+      rescue:
+        - name: "[PLAY 2] Backend | Media install did not finish (#23661)"
+          ansible.builtin.set_fact:
+            media_install_warning: "{{ inventory_hostname }}: did not finish, retried by the next update"
+        - name: "[PLAY 2] Backend | Warn that the media install did not finish (#23661)"
+          ansible.builtin.debug:
+            msg: "WARNING: optional media libraries: {{ media_install_warning }}"
+      when: "'backend' in group_names"
+      tags: [backend, deps]
+
     # #12907/#12959: the credential-store reconciliation is owned by
     # roles/postgresql (tasks/credentials_reconcile.yml) and this play applied
     # neither the role nor an inline copy — so the #12907 fix was merged, closed
@@ -2668,5 +2709,6 @@
           - "  SLM Admin:     https://{{ slm_host | default('(not-deployed)') }}/"
           - "  User Frontend: https://{{ frontend_host | default('(not-deployed)') }}/"
           - ""
+          - "  Media libraries: {{ groups['backend'] | default([]) | map('extract', hostvars, 'media_install_warning') | select('defined') | join(' | ') or 'no failure recorded' }}"
           - "  Credential re-alignment: {{ internal_key_realign_lines | default([]) | join(' | ') or 'nothing pending' }}"
           - ""
