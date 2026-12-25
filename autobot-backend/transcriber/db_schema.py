@@ -259,7 +259,7 @@ ALTER TABLE transcript_versions ADD COLUMN speech_model_note TEXT;
 )
 # The highest version number handed to a run, so two runs never get the same one (#23666).
 MIGRATIONS.append((11, "ALTER TABLE recordings ADD COLUMN reserved_version INTEGER NOT NULL DEFAULT 0;"))
-# A transcript from before #23666 is listed as a version too, with what is known about its run.
+# A transcript from before #23666 is listed as a version too, also one without speech, with what is known about its run.
 MIGRATIONS.append(
     (
         12,
@@ -269,7 +269,7 @@ INSERT OR IGNORE INTO transcript_versions (recording_id, version, created_at, en
     speech_model_note)
 SELECT id, transcript_version, uploaded_at, engine_used, language_detected, separation_status, separation_reason,
     failed_turns, noise_turns, speech_model, speech_model_revision, speech_model_note
-FROM recordings WHERE EXISTS
+FROM recordings WHERE status='complete' OR EXISTS
     (SELECT 1 FROM segments s WHERE s.recording_id=recordings.id AND s.version=recordings.transcript_version);
 """,
     )
