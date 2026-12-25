@@ -28,6 +28,7 @@
     is_ai_stack: "{{ 'ai_stack' in group_names or 'ai' in group_names or 'aiml' in group_names }}"
     is_npu: "{{ 'npu' in group_names or 'npu_workers' in group_names }}"
     is_browser: "{{ 'browser' in group_names }}"
+    is_vnc: "{{ role_vnc_active | default(false) | bool }}"  # the desktop has a node of its own (#22211)
     is_slm: "{{ 'slm' in group_names }}"
 
   pre_tasks:
@@ -433,16 +434,16 @@
     # BROWSER VM HEALTH CHECKS
     # ==========================================
 
-    - name: Check VNC server service (Browser)
+    - name: Check VNC server service
       systemd:
-        name: autobot-vnc-server
+        name: vnc-server  # vnc_service_name of the vnc role
       register: vnc_service_status
       # GATE: an inactive/failed unit is an unhealthy deploy — fail loud.
       failed_when: >-
         vnc_service_status is defined and vnc_service_status.status is defined
         and vnc_service_status.status.ActiveState is defined
         and vnc_service_status.status.ActiveState != 'active'
-      when: is_browser | bool
+      when: is_vnc | bool
       tags: [browser, services]
 
     - name: Check Playwright service (Browser)
@@ -457,13 +458,14 @@
       when: is_browser | bool
       tags: [browser, services]
 
-    - name: Test VNC server port (Browser)
-      wait_for:
-        port: 5901
-        host: 127.0.0.1
-        timeout: 10
-      register: vnc_port_test
-      when: is_browser | bool
+    # The role knows its ports; provisioning runs the same check (#23827).
+    - name: Test the VNC ports
+      ansible.builtin.include_role:
+        name: vnc
+        tasks_from: verify
+        apply:
+          tags: [browser, services]
+      when: is_vnc | bool
       tags: [browser, services]
 
     - name: Test Playwright API health (Browser)

@@ -72,7 +72,7 @@ npu_worker_port: 8081
 # ai_stack_port: not defined here -- inventory/group_vars/all.yml is the one authority (#17856)
 browser_service_port: 9001  # #19324: rendered to AUTOBOT_BROWSER_SERVICE_PORT; 3000 is Grafana
 ollama_port: 11434
-vnc_port: 6080
+novnc_port: 6080
 
 # Distributed service orchestration
 create_systemd_services: true

@@ -49,7 +49,6 @@
     backend_port: 8001
     backend_https_port: 8443
     backend_service_name: autobot-backend
-    vnc_port: 6080
 
     # Integration endpoints
     redis_host: "{{ infrastructure.hosts.database }}"
@@ -71,7 +70,7 @@
           Code: {{ backend_code_dir }}
           HTTP: {{ backend_port }}
           HTTPS: {{ backend_https_port }}
-          VNC: {{ vnc_port }}
+          VNC: {{ websockify_port }}
           User: {{ backend_user }}
           ═══════════════════════════════════════════════════════════════
           Integrations:
@@ -181,7 +180,7 @@
           Status: {{ 'Running' if health_check.status == 200 else 'Starting' }}
           HTTP: http://{{ ansible_host }}:{{ backend_port }}
           HTTPS: https://{{ ansible_host }}:{{ backend_https_port }}
-          VNC: http://{{ ansible_host }}:{{ vnc_port }}
+          VNC: http://{{ ansible_host }}:{{ websockify_port }}
           Code: {{ backend_code_dir }}
           Migrations: {{ 'Applied' if migration_result.rc == 0 else 'Check logs' }}
           ═══════════════════════════════════════════════════════════════

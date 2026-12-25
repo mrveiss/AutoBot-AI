@@ -293,9 +293,17 @@
         enabled: true
         daemon_reload: true
       loop:
-        - "autobot-vnc-server"
         - "autobot-playwright"
       when: inventory_hostname in groups['browser']
+      become: true
+
+    - name: Start the VNC desktop (Phase 4)
+      systemd:
+        name: vnc-server  # vnc_service_name of the vnc role
+        state: started
+        enabled: true
+        daemon_reload: true
+      when: role_vnc_active | default(false) | bool
       become: true
 
 # Phase 9: Health Validation
@@ -324,7 +332,11 @@
     _ai_stack_port: "{{ ai_stack_port }}"
     _npu_worker_port: "{{ npu_worker_port }}"
     _browser_port: "{{ browser_port }}"
-    _vnc_port: "{{ hostvars['autobot-browser']['vnc_port'] }}"
+    # The health check above records the port on the node that runs the desktop; no node, or no check, has none (#23827).
+    _vnc_node: "{{ groups['vnc_nodes'] | default([]) | first | default('') }}"
+    _vnc_access: >-
+      {{ 'vnc://' ~ (hostvars[_vnc_node]['ansible_host'] | default(_vnc_node)) ~ ':' ~ hostvars[_vnc_node]['vnc_verified_rfb_port']
+         if _vnc_node and 'vnc_verified_rfb_port' in hostvars[_vnc_node] else 'not checked in this run' }}
 
   tasks:
     - name: Calculate deployment duration
@@ -349,7 +361,7 @@
           - "   AI Stack:     http://{{ _aiml_ip }}:{{ _ai_stack_port }}"
           - "   NPU Worker:   http://{{ _npu_ip }}:{{ _npu_worker_port }}"
           - "   Browser API:  http://{{ _browser_ip }}:{{ _browser_port }}"
-          - "   VNC Access:   vnc://{{ _browser_ip }}:{{ _vnc_port }}"
+          - "   VNC Access:   {{ _vnc_access }}"
           - ""
           - "🖥️  SSH Access:"
           - "   Frontend:     ssh autobot@{{ _frontend_ip }}"
@@ -386,7 +398,7 @@
           - AI Stack: http://{{ _aiml_ip }}:{{ _ai_stack_port }}
           - NPU Worker: http://{{ _npu_ip }}:{{ _npu_worker_port }}
           - Browser: http://{{ _browser_ip }}:{{ _browser_port }}
-          - VNC: vnc://{{ _browser_ip }}:{{ _vnc_port }}
+          - VNC: {{ _vnc_access }}
 
           Migration: Docker Containers → VMs
           Infrastructure: Production-ready with monitoring and backups

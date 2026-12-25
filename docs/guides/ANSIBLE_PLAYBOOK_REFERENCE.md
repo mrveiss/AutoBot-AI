@@ -110,7 +110,7 @@ ansible aiml -i ansible/inventory/production.yml -m systemd -a "name=autobot-npu
 ### Browser Automation
 ```bash
 # VNC server
-ansible browser -i ansible/inventory/production.yml -m systemd -a "name=autobot-vnc-server state=started" -b
+ansible vnc_nodes -i ansible/inventory/production.yml -m systemd -a "name=vnc-server state=started" -b
 
 # Playwright service
 ansible browser -i ansible/inventory/production.yml -m systemd -a "name=autobot-playwright state=restarted" -b
