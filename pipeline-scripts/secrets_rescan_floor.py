@@ -93,7 +93,10 @@ from typing import Sequence
 #: 920 counted 2026-12-24 against 920 committed, after main's #23719 came into #23632 (merge 68b102e0f4).
 #: DOWN from 921 because #23719 removed the `autobot-backend/conftest.py` `Secret Keyword` entry together
 #: with the conftest Redis stand-in that it replaced (#22324). No other entry moved.
-FLOOR = 920
+#:
+#: 919 counted 2026-12-25 against 919 committed. DOWN from 920 because #23809 rewrote the example in
+#: docs/security/WEBHOOK_AUTHENTICATION.md that held a `Secret Keyword` finding. No other entry moved.
+FLOOR = 919
 
 
 def count_findings(baseline: object) -> int:

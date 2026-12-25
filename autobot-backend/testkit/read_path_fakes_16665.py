@@ -247,9 +247,11 @@ class CategoryKB(CategoriesMixin):
     """The real ``CategoriesMixin`` over :class:`SetRedis`; facts enter through the real assign path."""
 
     def __init__(self):
-        self._aioredis_client = True
         self._redis = SetRedis()
         self.ownership_manager = KnowledgeOwnership(None)
+
+    def redis_ready(self):
+        return True
 
     def redis(self):
         return self._redis

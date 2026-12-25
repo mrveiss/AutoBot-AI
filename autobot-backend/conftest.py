@@ -23,16 +23,12 @@ from autobot_shared.ssot_config import config
 from testkit.auth_middleware_stub import install_auth_middleware_stub
 from testkit.celery_stub import install_celery_stub
 
-# Ensure autobot-backend and autobot_shared are importable
+# Ensure autobot-backend and autobot_shared are importable. The repo root provides `autobot_shared`;
+# the directory itself never goes on the path, or each module in it gets a second bare name (#23161).
+# backend_root is inserted last so that it ends up at position 0 (highest priority).
 project_root = Path(__file__).parent.parent
 backend_root = Path(__file__).parent
-shared_root = project_root / "autobot_shared"
 sys.path.insert(0, str(project_root))
-# Insert shared_root before backend_root so that backend_root ends up at
-# position 0 (highest priority).  This ensures bare `models.*` imports in
-# autobot-backend code resolve to autobot-backend/models/, not the similarly-
-# named package in autobot_shared/.
-sys.path.insert(0, str(shared_root))
 sys.path.insert(0, str(backend_root))
 from testkit.audit_drain import pytest_runtest_call  # noqa: F401 -- hook: drain audit writes (#23031)
 
