@@ -460,8 +460,8 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot_shared/plugin_sdk/plugin_load_visibility_test.py": 744,
     "autobot_shared/plugin_sdk/plugin_sdk_test.py": 941,
     "autobot_shared/rate_limiter_test.py": 618,
-    "autobot_shared/redis_client.py": 674,
-    "autobot_shared/redis_management/connection_manager.py": 1275,
+    "autobot_shared/redis_client.py": 673,
+    "autobot_shared/redis_management/connection_manager.py": 1235,
     "autobot_shared/security/ssrf_guard_test.py": 633,
     "autobot_shared/ssot_config.py": 3154,  # splits: #19319, #15501, #19934, #18057
     "autobot_shared/ssot_config_test.py": 746,

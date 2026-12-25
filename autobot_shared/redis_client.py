@@ -429,12 +429,11 @@ async def close_all_redis_connections() -> None:
 
 
 def reset_async_redis_pools() -> None:
-    """Discard stale async pools so the next call creates them in the current loop.
+    """Drop the references to every async pool, for a Celery ``worker_process_init`` handler.
 
-    Call this from synchronous code immediately before entering a new event loop
-    (e.g. at the top of ``_run_async_in_loop`` or in a Celery
-    ``worker_process_init`` signal handler) so that async Redis clients are never
-    re-used across event-loop boundaries.
+    Pools are kept per event loop (#23826), so no loop is handed another's, and one
+    inherited across fork is keyed by the parent's loop. No call is needed before
+    entering a new loop.
 
     Sync pools are unaffected — they are loop-independent.
 
