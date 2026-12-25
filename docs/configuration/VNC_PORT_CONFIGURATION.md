@@ -49,8 +49,8 @@ Its own variables are:
 - `novnc_port` and `vnc_rfb_base_port` are set once, in `inventory/group_vars/all.yml`.
 - websockify accepts TLS connections only, with the node's own certificate.
 - `tasks/firewall.yml` opens both ports to the internal subnet only, and `tasks/verify.yml` checks that both answer.
-  The role's main tasks run neither. `provision-fleet-roles.yml` runs both after the role, `bootstrap-node.yml` opens
-  the ports, and `health-check.yml` runs the check.
+  The role's main tasks run neither. `provision-fleet-roles.yml` runs both after the role, `bootstrap-node.yml` and
+  `deploy-full.yml` open the ports, and `health-check.yml` runs the check.
 
 If you change `VNC_DISPLAY` or `WEBSOCKIFY_PORT`, set `AUTOBOT_VNC_SERVER_PORT` or `AUTOBOT_VNC_PORT` to match.
 Otherwise the backend looks for the desktop on the old port.

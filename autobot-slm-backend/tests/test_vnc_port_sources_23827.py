@@ -73,15 +73,19 @@ def test_the_full_deployment_installs_the_desktop_before_it_checks_it() -> None:
     (install,) = [i for i, play in enumerate(plays) if _vnc_includes(play)]
     (check,) = [i for i, play in enumerate(plays) if play.get("import_playbook") == "health-check.yml"]
     assert install < check
+    assert plays[install]["hosts"] == "all"
+    assert {t["when"] for t in _vnc_includes(plays[install])} == {"role_vnc_active | default(false) | bool"}
     steps = [t["ansible.builtin.include_role"].get("tasks_from", "main") for t in _vnc_includes(plays[install])]
     assert steps == ["main", "firewall"]
 
 
 def test_no_playbook_names_the_vnc_service_itself() -> None:
     """An inventory may rename the unit, and only the role knows the name."""
-    stated = re.compile(r"name[:=] ?[\w-]*vnc-server\b")
+    stated = re.compile(r"""(?:name[:=] ?|^\s*- ["']?)[\w-]*vnc-server\b(?!["']? *:)""", re.MULTILINE)
     files = [_ANSIBLE / "deploy.sh", *(_ANSIBLE / "playbooks").glob("*.yml")]
-    assert [p.name for p in files if stated.search(p.read_text(encoding="utf-8"))] == []
+    naming = [p.name for p in files if stated.search(p.read_text(encoding="utf-8"))]
+    assert naming == ["deploy-native-services.yml"], "that one installs a unit of its own by this name"
+    assert stated.search('      loop:\n        - "autobot-vnc-server"\n')
     assert stated.search("        name: vnc-server") and stated.search('-a "name=autobot-vnc-server state=started"')
     installed = _load("roles/vnc/defaults/main.yml")["vnc_service_name"]
     fallback = re.findall(r"vnc_service_name \| default\('([\w-]+)'\)", files[0].read_text(encoding="utf-8"))
