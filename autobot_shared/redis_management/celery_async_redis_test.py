@@ -60,19 +60,27 @@ def _make_fresh_manager() -> RedisConnectionManager:
 # ---------------------------------------------------------------------------
 
 
-def test_reset_async_pools_clears_pool_dict():
+@pytest.fixture
+def idle_loop():
+    """A loop that never runs, to store pools for."""
+    loop = asyncio.new_event_loop()
+    yield loop
+    loop.close()
+
+
+def test_reset_async_pools_clears_pool_dict(idle_loop):
     mgr = _make_fresh_manager()
     fake_pool = MagicMock()
     fake_pool.disconnect = MagicMock()
-    mgr._async_pools["main"] = fake_pool
-    mgr._async_pools["knowledge"] = fake_pool
+    mgr._async_pools.add(idle_loop, "main", fake_pool)
+    mgr._async_pools.add(idle_loop, "knowledge", fake_pool)
 
     mgr.reset_async_pools()
 
-    assert mgr._async_pools == {}
+    assert len(mgr._async_pools) == 0
 
 
-def test_reset_async_pools_does_not_disconnect_stale_pools():
+def test_reset_async_pools_does_not_disconnect_stale_pools(idle_loop):
     """reset_async_pools deliberately does NOT call pool.disconnect(): it runs
     at a loop boundary where the backing event loop is already closed, so the
     async disconnect() coroutine could never be awaited — references are
@@ -80,12 +88,12 @@ def test_reset_async_pools_does_not_disconnect_stale_pools():
     mgr = _make_fresh_manager()
     fake_pool = MagicMock()
     fake_pool.disconnect = MagicMock()
-    mgr._async_pools["main"] = fake_pool
+    mgr._async_pools.add(idle_loop, "main", fake_pool)
 
     mgr.reset_async_pools()
 
     fake_pool.disconnect.assert_not_called()
-    assert mgr._async_pools == {}
+    assert len(mgr._async_pools) == 0
 
 
 def test_reset_async_pools_idempotent_on_empty():
@@ -95,20 +103,20 @@ def test_reset_async_pools_idempotent_on_empty():
 
     mgr.reset_async_pools()  # must not raise
 
-    assert mgr._async_pools == {}
+    assert len(mgr._async_pools) == 0
 
 
-def test_reset_async_pools_safe_with_undisconnectable_pool():
+def test_reset_async_pools_safe_with_undisconnectable_pool(idle_loop):
     """A stale pool whose disconnect() would raise (dead loop) is simply
     dropped — reset never touches disconnect, so it cannot propagate."""
     mgr = _make_fresh_manager()
     bad_pool = MagicMock()
     bad_pool.disconnect.side_effect = RuntimeError("loop is closed")
-    mgr._async_pools["main"] = bad_pool
+    mgr._async_pools.add(idle_loop, "main", bad_pool)
 
     mgr.reset_async_pools()  # must not raise
 
-    assert mgr._async_pools == {}
+    assert len(mgr._async_pools) == 0
 
 
 # ---------------------------------------------------------------------------
@@ -151,48 +159,6 @@ def test_get_async_client_returns_client_after_reset():
         loop.close()
 
     assert result is not None
-
-
-def test_get_async_client_none_without_reset_after_loop_close():
-    """Demonstrates the bug: calling get_async_client in a second event loop
-    without a reset returns None because the stale pool raises on ping.
-
-    This test documents the failure mode that #10936 fixes.
-    """
-    mgr = _make_fresh_manager()
-
-    # Build a pool whose connections raise on ping (simulates stale loop).
-    stale_client = AsyncMock()
-    stale_client.ping = AsyncMock(side_effect=RuntimeError("Event loop is closed"))
-    stale_pool = MagicMock()
-
-    async def _prime():
-        """Prime the pool cache in loop1 with the stale pool."""
-        mgr._async_pools["main"] = stale_pool
-
-    loop1 = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop1)
-    loop1.run_until_complete(_prime())
-    loop1.close()
-
-    # Loop1 is now closed.  In loop2, get_async_client skips pool creation
-    # (pool already in dict) then fails on ping — returning None.
-    async def _use():
-        with patch(
-            "autobot_shared.redis_management.connection_manager.InstrumentedAsyncRedis",
-            return_value=stale_client,
-        ):
-            return await mgr.get_async_client("main")
-
-    loop2 = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop2)
-    try:
-        result = loop2.run_until_complete(_use())
-    finally:
-        loop2.close()
-
-    # Without reset: result is None because ping raises on the stale client.
-    assert result is None
 
 
 # ---------------------------------------------------------------------------
@@ -322,7 +288,7 @@ async def test_a_build_that_finishes_after_a_reset_serves_its_caller_and_is_not_
         release.set()
         assert await caller is old_pool
 
-    assert mgr._async_pools == {}
+    assert len(mgr._async_pools) == 0
 
 
 @pytest.mark.asyncio
@@ -339,7 +305,7 @@ async def test_a_build_that_finishes_while_the_manager_closes_is_not_stored():
         release.set()
         await caller  # the build ends while close_all waits for this pool
 
-    mgr._async_pools["other"] = MagicMock(aclose=_close)
+    mgr._async_pools.add(asyncio.get_running_loop(), "other", MagicMock(aclose=_close))
     mgr._sync_pools["main"] = sync_pool
     with patch.object(mgr, "_create_async_pool", _build):
         caller = asyncio.ensure_future(mgr._ensure_async_pool_exists("main"))
@@ -347,5 +313,5 @@ async def test_a_build_that_finishes_while_the_manager_closes_is_not_stored():
         await mgr.close_all()
 
     assert await caller is late_pool
-    assert mgr._async_pools == {}
+    assert len(mgr._async_pools) == 0
     sync_pool.disconnect.assert_called_once()

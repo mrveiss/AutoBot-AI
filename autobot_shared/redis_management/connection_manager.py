@@ -44,6 +44,7 @@ from autobot_shared.redis_management.config import (
 )
 from autobot_shared.redis_management.database_names import database_number, validated_name
 from autobot_shared.redis_management.instrumented_clients import InstrumentedAsyncRedis, InstrumentedRedis
+from autobot_shared.redis_management.loop_pools import LoopPools, close_pool_on_loop
 from autobot_shared.redis_management.pool_params import PoolParamsMixin
 from autobot_shared.redis_management.pool_stats import count_idle_connections, pool_statistics, split_pool_key
 from autobot_shared.redis_management.statistics import (
@@ -111,7 +112,7 @@ class RedisConnectionManager(PoolParamsMixin):
 
     - Pools are created ONCE per database and reused for all requests
     - _sync_pools: Dict[str, ConnectionPool] - one sync pool per database
-    - _async_pools: Dict[str, ConnectionPool] - one async pool per database
+    - _async_pools: LoopPools - one async pool per database for each event loop (#23826)
     - Each pool maintains up to MAX_CONNECTIONS_POOL connections (default: 20)
     - Connections are borrowed from pool and returned after use
     - Idle connections are automatically cleaned up
@@ -211,13 +212,14 @@ class RedisConnectionManager(PoolParamsMixin):
         Issue #620.
         """
         self._sync_pools: Dict[str, ConnectionPool] = {}
-        self._async_pools: Dict[str, async_redis.ConnectionPool] = {}
+        self._async_pools = LoopPools()
         self._clients: Dict[str, redis.Redis | async_redis.Redis] = {}
         self._metrics: Dict[str, ConnectionMetrics] = {}
         self._states: Dict[str, ConnectionState] = {}
         self._init_lock = Lock()
-        # #11449: one build per pool key, so one slow database can't block others.
-        self._async_pool_builds: SingleFlight[str, async_redis.ConnectionPool] = SingleFlight()
+        # #11449: one build per loop and pool key, so one slow database can't block others.
+        self._async_pool_builds: SingleFlight[tuple[asyncio.AbstractEventLoop, str], async_redis.ConnectionPool]
+        self._async_pool_builds = SingleFlight()
 
     def _init_circuit_breaker_state(self) -> None:
         """
@@ -742,8 +744,8 @@ class RedisConnectionManager(PoolParamsMixin):
         """
         Create asynchronous Redis connection pool (SINGLETON - Issue #743).
 
-        This pool is created ONCE per database and stored in self._async_pools.
-        All subsequent get_async_client() calls for this database reuse this pool.
+        This pool is created ONCE per database and event loop and stored in self._async_pools.
+        Later get_async_client() calls for this database on that loop reuse it.
 
         Sizing, timeouts, keepalive and retry come from PoolConfig / RedisDbConfig.
         """
@@ -854,7 +856,7 @@ class RedisConnectionManager(PoolParamsMixin):
             return None
 
     async def _build_async_pool(
-        self, key: str, database_name: str, decode_responses: bool | None
+        self, slot: tuple[asyncio.AbstractEventLoop, str], database_name: str, decode_responses: bool | None
     ) -> async_redis.ConnectionPool:
         """One shared pool build; it stores the pool only while it still holds its slot (#23777).
 
@@ -870,25 +872,25 @@ class RedisConnectionManager(PoolParamsMixin):
         except Exception as e:
             logger.warning("Async pool creation for '%s' failed: %s", database_name, e)
             raise
-        if self._async_pool_builds.current(key) is asyncio.current_task():
-            self._async_pools.setdefault(key, pool)
+        if self._async_pool_builds.current(slot) is asyncio.current_task():
+            self._async_pools.add(*slot, pool)
         return pool
 
     async def _ensure_async_pool_exists(
         self, database_name: str, decode_responses: bool | None = None
     ) -> async_redis.ConnectionPool:
         """
-        The async pool for the database, building it if needed.
+        This event loop's async pool for the database, building it if needed.
 
-        #11449/#22597: concurrent callers share one build through SingleFlight. A caller's own deadline
-        does not cancel it, and a build of another event loop is replaced, never awaited (#23777).
+        #11449/#22597: concurrent callers on one loop share one build through SingleFlight, and a caller's
+        own deadline does not cancel it. Each loop has its own slot and its own pool (#23826).
         """
-        key = self._pool_key(database_name, decode_responses)
-        pool = self._async_pools.get(key)
+        slot = (asyncio.get_running_loop(), self._pool_key(database_name, decode_responses))
+        pool = self._async_pools.get(*slot)
         if pool is not None:
             return pool
-        build = functools.partial(self._build_async_pool, key, database_name, decode_responses)
-        return await self._async_pool_builds.run(key, build)
+        build = functools.partial(self._build_async_pool, slot, database_name, decode_responses)
+        return await self._async_pool_builds.run(slot, build)
 
     async def _create_and_verify_async_client(
         self, pool: async_redis.ConnectionPool, database_name: str
@@ -1202,6 +1204,9 @@ class RedisConnectionManager(PoolParamsMixin):
         Sync pools are unaffected — they use a threading.Lock and are
         loop-independent.
 
+        A closed loop's pools are also dropped without this call, and no loop is handed another's (#23826).
+        This call forgets every loop's pools, live ones too.
+
         Issue #10936.
         """
         stale_count = len(self._async_pools)
@@ -1226,9 +1231,9 @@ class RedisConnectionManager(PoolParamsMixin):
                 logger.debug("Redis cleanup task cancelled during shutdown")
 
         self._async_pool_builds = SingleFlight()  # a build still running then stores nothing (#23777)
-        for pool in list(self._async_pools.values()):
+        for loop, pool in self._async_pools.take_all():
             try:
-                await pool.aclose()  # type: ignore[attr-defined]
+                await close_pool_on_loop(loop, pool, SOCKET_TIMEOUT_S)
             except Exception as e:
                 logger.warning("Error closing async pool: %s", e)
 
@@ -1239,7 +1244,6 @@ class RedisConnectionManager(PoolParamsMixin):
                 logger.warning("Error closing sync pool: %s", e)
 
         self._sync_pools.clear()
-        self._async_pools.clear()
         self._clients.clear()
 
         logger.info("All Redis connections closed")

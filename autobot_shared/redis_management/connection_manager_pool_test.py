@@ -16,6 +16,7 @@ from autobot_shared.redis_management.connection_manager import (
     RedisConfigurationError,
     RedisConnectionManager,
 )
+from autobot_shared.redis_management.loop_pools import LoopPools
 from autobot_shared.single_flight import SingleFlight
 
 
@@ -23,10 +24,15 @@ def _bare_manager() -> RedisConnectionManager:
     """Manager instance with only the pool-registry state initialised —
     avoids the full config/circuit-breaker boot in __init__."""
     m = object.__new__(RedisConnectionManager)
-    m._async_pools = {}
+    m._async_pools = LoopPools()
     m._async_pool_builds = SingleFlight()
     m._configs = {}
     return m
+
+
+def _stored(m: RedisConnectionManager):
+    """The "main" pool stored for the running loop."""
+    return m._async_pools.get(asyncio.get_running_loop(), "main")
 
 
 def _bare_validate_manager() -> RedisConnectionManager:
@@ -109,8 +115,8 @@ class TestEnsureAsyncPoolLockScope:
         m._create_async_pool = _slow_create
         await asyncio.gather(*[m._ensure_async_pool_exists("main") for _ in range(5)])
         assert calls["n"] == 1, "creation must run once for concurrent callers"
-        assert m._async_pools["main"] is pool
-        assert m._async_pool_builds.current("main") is None
+        assert _stored(m) is pool
+        assert m._async_pool_builds.current((asyncio.get_running_loop(), "main")) is None
 
     @pytest.mark.asyncio
     async def test_deadline_cancelled_caller_does_not_kill_creation(self):
@@ -129,7 +135,7 @@ class TestEnsureAsyncPoolLockScope:
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(m._ensure_async_pool_exists("main"), timeout=0.05)
         await patient  # the patient caller still completes
-        assert m._async_pools["main"] is pool
+        assert _stored(m) is pool
 
     @pytest.mark.asyncio
     async def test_a_slow_build_does_not_block_another_database(self):
@@ -164,9 +170,9 @@ class TestEnsureAsyncPoolLockScope:
         m._create_async_pool = _flaky_create
         with pytest.raises(RedisConfigurationError):
             await m._ensure_async_pool_exists("main")
-        assert "main" not in m._async_pools
+        assert _stored(m) is None
         await m._ensure_async_pool_exists("main")  # retry succeeds
-        assert m._async_pools["main"] is pool
+        assert _stored(m) is pool
         assert attempts["n"] == 2
 
     @pytest.mark.asyncio
@@ -186,6 +192,6 @@ class TestEnsureAsyncPoolLockScope:
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(m._ensure_async_pool_exists("main"), timeout=0.01)
         release.set()
-        await eventually(lambda: "main" in m._async_pools)
+        await eventually(lambda: _stored(m) is not None)
         assert await m._ensure_async_pool_exists("main") is pool
         assert calls == ["main"]
