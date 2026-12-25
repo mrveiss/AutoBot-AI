@@ -6046,7 +6046,8 @@
       "allFailed": "Es konnte nichts zur Wissensdatenbank hinzugefügt werden.",
       "handoverFailed": "Das Transkript ist fertig, konnte aber nicht zur Wissensdatenbank hinzugefügt werden.",
       "similarKept": "Die Wissensdatenbank hat einen früheren, fast identischen Text behalten, daher wurde diese Fassung nicht hinzugefügt. Entfernen oder bearbeiten Sie den früheren Eintrag und fügen Sie dann erneut hinzu.",
-      "beingAdded": "Diese Aufnahme wird bereits zur Wissensdatenbank hinzugefügt. Sobald das erledigt ist, wird sie als hinzugefügt angezeigt."
+      "beingAdded": "Diese Aufnahme wird bereits zur Wissensdatenbank hinzugefügt. Sobald das erledigt ist, wird sie als hinzugefügt angezeigt.",
+      "addNotFinished": "Das Hinzufügen zur Wissensdatenbank ist nicht abgeschlossen. Sie können erneut hinzufügen; wird es weiterhin abgelehnt, versuchen Sie es später noch einmal."
     },
     "notices": {
       "separation": {

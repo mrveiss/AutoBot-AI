@@ -165,6 +165,7 @@ describe('useVoiceConversation: notices and server text (#22861)', () => {
 
   it('keeps each recording link through later turns, and dismisses them one by one', async () => {
     const voice = await speak(answer(202, { recording_id: 41, status: 'queued' }))
+    const ids = () => voice.transcriptionNotices.value.map((notice) => notice.recordingId)
     const turn = async (status: number, body: unknown, notices: number) => {
       vi.mocked(fetchWithAuth).mockResolvedValue(answer(status, body))
       await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
@@ -172,11 +173,12 @@ describe('useVoiceConversation: notices and server text (#22861)', () => {
       await vi.waitFor(() => expect(voice.transcriptionNotices.value).toHaveLength(notices))
     }
     await turn(507, { detail: 'full' }, 2)
+    // The count is two already: wait for the ids, which change only once this answer has been read.
     await turn(202, { recording_id: 42, status: 'queued' }, 2)
-    expect(voice.transcriptionNotices.value.map((notice) => notice.recordingId)).toEqual([41, 42])
+    await vi.waitFor(() => expect(ids()).toEqual([41, 42]))
 
     voice.dismissNotice(voice.transcriptionNotices.value[0])
-    expect(voice.transcriptionNotices.value.map((notice) => notice.recordingId)).toEqual([42])
+    expect(ids()).toEqual([42])
   })
 
   it('never shows the text of a socket error', async () => {

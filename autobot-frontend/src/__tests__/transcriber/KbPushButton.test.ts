@@ -264,8 +264,13 @@ describe('KbPushButton strings and failure reporting (#17535)', () => {
 })
 
 describe('KbPushButton: a push while the background run is adding the recording (#23731)', () => {
+  const SIMILAR =
+    'The knowledge base kept an earlier, nearly identical text, so this version was not added. ' +
+    'Remove or edit the earlier entry, then push again.'
+  const pushedAt = (at: string | null) => ({ pushed: at !== null, pushed_at: at })
+
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
     kbPush.mockReset()
     kbStatus.mockReset()
     listCollections.mockResolvedValue({ collections: [] })
@@ -274,42 +279,97 @@ describe('KbPushButton: a push while the background run is adding the recording 
     vi.useRealTimers()
   })
 
-  async function refused() {
+  async function refusal() {
     kbPush.mockRejectedValue(await httpErrorFrom(new Response('{"detail":"server words"}', { status: 409 })))
-    const wrapper = await mountButton(false)
-    await byText(wrapper, KB.push)!.trigger('click')
-    await byText(wrapper, KB.confirm)!.trigger('click')
+  }
+
+  async function mounted(at: string | null, props: Record<string, unknown> = {}) {
+    kbStatus.mockResolvedValue(pushedAt(at))
+    const wrapper = mount(KbPushButton, { props: { recordingId: 7, ...props }, global: { plugins: [i18n] } })
     await flushPromises()
+    await refusal()
     return wrapper
   }
 
+  async function confirm(wrapper: ReturnType<typeof mount>, opener: string) {
+    await byText(wrapper, opener)!.trigger('click')
+    await byText(wrapper, KB.confirm)!.trigger('click')
+    await flushPromises()
+  }
+
+  async function pass(ms: number) {
+    await vi.advanceTimersByTimeAsync(ms)
+    await flushPromises()
+  }
+
+  async function expectNoMorePolls() {
+    kbStatus.mockClear()
+    await pass(60000)
+    expect(kbStatus).not.toHaveBeenCalled()
+  }
+
   it('says so with the form open, and shows it as added once it is', async () => {
-    const wrapper = await refused()
+    const wrapper = await mounted(null)
+    await confirm(wrapper, KB.push)
     expect(wrapper.find('.kb-push-form').exists()).toBe(true)
     expect(wrapper.find('.kb-being-added').text()).toBe(KB.beingAdded)
     expect(wrapper.text()).not.toContain(KB.pushFailed)
     expect(wrapper.text()).not.toContain('server words')
 
-    kbStatus.mockResolvedValue({ pushed: true })
-    await vi.advanceTimersByTimeAsync(4000)
-    await flushPromises()
+    kbStatus.mockResolvedValue(pushedAt('2026-01-02T00:00:00'))
+    await pass(4000)
 
     expect(wrapper.find('.kb-pushed-badge').exists()).toBe(true)
     expect(wrapper.find('.kb-being-added').exists()).toBe(false)
     expect(wrapper.find('.kb-push-form').exists()).toBe(false)
     expect(wrapper.emitted('pushed')).toHaveLength(1)
-    kbStatus.mockClear()
-    await vi.advanceTimersByTimeAsync(12000)
-    expect(kbStatus).not.toHaveBeenCalled()
+    await expectNoMorePolls()
   })
 
   it('stops waiting when the recording then reports that the add failed', async () => {
-    const wrapper = await refused()
+    const wrapper = await mounted(null)
+    await confirm(wrapper, KB.push)
     await wrapper.setProps({ addFailed: true })
 
     expect(wrapper.find('.kb-being-added').exists()).toBe(false)
-    kbStatus.mockClear()
-    await vi.advanceTimersByTimeAsync(12000)
-    expect(kbStatus).not.toHaveBeenCalled()
+    await expectNoMorePolls()
+  })
+
+  it('gives up on a retry when the other add fails the same way again', async () => {
+    const wrapper = await mounted(null, { addFailed: true, failureReason: SIMILAR })
+    await wrapper.find('.kb-retry').trigger('click')
+    await flushPromises()
+    await pass(299000)
+    expect(wrapper.find('.kb-being-added').exists()).toBe(true)
+
+    await pass(1000)
+
+    expect(wrapper.find('.kb-being-added').exists()).toBe(false)
+    expect(wrapper.find('.kb-gave-up').text()).toBe(KB.addNotFinished)
+    await expectNoMorePolls()
+  })
+
+  it('gives up when the worker died and nothing is ever recorded', async () => {
+    const wrapper = await mounted(null)
+    await confirm(wrapper, KB.push)
+    await pass(300000)
+
+    expect(wrapper.find('.kb-gave-up').exists()).toBe(true)
+    expect(wrapper.find('.kb-push-form').exists()).toBe(true)
+    await expectNoMorePolls()
+  })
+
+  it('waits for a later push when an already pushed recording is indexed again', async () => {
+    const wrapper = await mounted('2026-01-01T00:00:00')
+    await confirm(wrapper, KB.reindex)
+    await pass(4000)
+    expect(wrapper.find('.kb-being-added').exists()).toBe(true)
+
+    kbStatus.mockResolvedValue(pushedAt('2026-01-02T00:00:00'))
+    await pass(4000)
+
+    expect(wrapper.find('.kb-being-added').exists()).toBe(false)
+    expect(wrapper.find('.kb-gave-up').exists()).toBe(false)
+    await expectNoMorePolls()
   })
 })

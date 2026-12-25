@@ -1,8 +1,8 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2025-2026 mrveiss -->
 <script setup lang="ts">
-import { BaseBadge, BaseButton, isHttpError } from '@autobot/ui'
-import { computed, onMounted, ref, watch } from 'vue'
+import { BaseBadge, BaseButton, getEnvPositiveInt, isHttpError } from '@autobot/ui'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { failureKey } from '@/composables/transcriber/failureReason'
 import { useKbCollections } from '@/composables/transcriber/useKbCollections'
@@ -13,6 +13,8 @@ import { useUserStore } from '@/stores/useUserStore'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('KbPushButton')
+/** How long a push refused with 409 is waited for. A dead worker's add is never reported, so it has an end. */
+const WAIT_MS = getEnvPositiveInt(import.meta.env, 'VITE_TRANSCRIBER_KB_WAIT_MS', 300000)
 const { t } = useI18n()
 const props = defineProps<{
   recordingId: number
@@ -32,24 +34,45 @@ const showForm = ref(false)
 const collectionId = ref('') // '' is no collection
 const result = ref<KbPushResult | null>(null)
 const pushFailed = ref(false)
-/** The server refused because the background run is adding this recording right now (409). */
-const beingAdded = ref(false)
+// The server refused (409) because the background run is adding this recording. Its end is not announced, so what
+// was true at the refusal is kept, and the state is read until it differs or the wait has lasted long enough.
+const waiting = ref<{ pushedAt: string | null; failure: string } | null>(null)
+const gaveUp = ref(false)
+const failureNow = computed(() => (props.addFailed ? `failed:${props.failureReason ?? ''}` : ''))
+let deadline: ReturnType<typeof setTimeout> | null = null
 
-// Its end is not announced: the state is read until it shows as added, or the add is reported failed.
-useRunPolling(computed(() => beingAdded.value && !status.value?.pushed), async () => {
+function stopWaiting() {
+  if (deadline !== null) clearTimeout(deadline)
+  deadline = null
+  waiting.value = null
+}
+
+function checkAdded() {
+  const added = status.value?.pushed && (status.value.pushed_at ?? null) !== waiting.value?.pushedAt
+  if (!waiting.value || !added) return
+  stopWaiting()
+  showForm.value = false
+}
+
+async function awaitTheOtherAdd() {
+  waiting.value = { pushedAt: status.value?.pushed_at ?? null, failure: failureNow.value }
+  deadline = setTimeout(() => {
+    stopWaiting()
+    gaveUp.value = true
+  }, WAIT_MS)
   await refresh()
-  if (status.value?.pushed) {
-    beingAdded.value = false
-    showForm.value = false
-  }
+  checkAdded()
+}
+
+useRunPolling(computed(() => waiting.value !== null), async () => {
+  await refresh()
+  checkAdded()
   emit('pushed') // the parent reads the recording again: a failed add is recorded there
 })
-watch(
-  () => props.addFailed,
-  (failed) => {
-    if (failed) beingAdded.value = false
-  },
-)
+watch(failureNow, (failure) => {
+  if (waiting.value && failure && failure !== waiting.value.failure) stopWaiting()
+})
+onUnmounted(stopWaiting)
 
 const failedText = computed(() => t(failureKey({ failure_stage: 'KnowledgeBase', failure_reason: props.failureReason })))
 
@@ -86,7 +109,8 @@ function toggleForm() {
 async function push() {
   pushing.value = true
   pushFailed.value = false
-  beingAdded.value = false
+  stopWaiting()
+  gaveUp.value = false
   result.value = null
   try {
     result.value = await api.kbPush(props.recordingId, collectionId.value || undefined)
@@ -95,8 +119,7 @@ async function push() {
     emit('pushed')
   } catch (err) {
     if (isHttpError(err) && err.status === 409) {
-      beingAdded.value = true
-      await refresh()
+      await awaitTheOtherAdd()
     } else {
       logger.error('KB push failed', err)
       pushFailed.value = true
@@ -148,9 +171,10 @@ onMounted(() => {
         {{ pushing ? t('transcriber.kbPush.pushing') : t('transcriber.kbPush.confirm') }}
       </BaseButton>
     </div>
-    <p v-if="beingAdded" class="kb-being-added text-sm text-autobot-text-secondary" role="status">
+    <p v-if="waiting" class="kb-being-added text-sm text-autobot-text-secondary" role="status">
       {{ t('transcriber.kbPush.beingAdded') }}
     </p>
+    <p v-if="gaveUp" class="kb-gave-up text-sm text-autobot-error" role="alert">{{ t('transcriber.kbPush.addNotFinished') }}</p>
     <p v-if="pushFailed" class="text-sm text-autobot-error" role="alert">{{ t('transcriber.kbPush.pushFailed') }}</p>
     <p
       v-for="message in messages"

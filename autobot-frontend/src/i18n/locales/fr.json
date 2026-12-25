@@ -5547,7 +5547,8 @@
       "allFailed": "Rien n'a pu être ajouté à la base de connaissances.",
       "handoverFailed": "La transcription est prête, mais son ajout à la base de connaissances a échoué.",
       "similarKept": "La base de connaissances a conservé un texte antérieur presque identique ; cette version n’a donc pas été ajoutée. Supprimez ou modifiez l’entrée précédente, puis réessayez.",
-      "beingAdded": "Cet enregistrement est déjà en cours d’ajout à la base de connaissances. Il apparaîtra comme ajouté une fois terminé."
+      "beingAdded": "Cet enregistrement est déjà en cours d’ajout à la base de connaissances. Il apparaîtra comme ajouté une fois terminé.",
+      "addNotFinished": "L’ajout à la base de connaissances n’est pas terminé. Vous pouvez relancer l’ajout ; s’il est encore refusé, réessayez plus tard."
     },
     "notices": {
       "separation": {

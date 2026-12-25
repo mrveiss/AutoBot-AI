@@ -4865,7 +4865,8 @@
       "allFailed": "Niczego nie udało się dodać do bazy wiedzy.",
       "handoverFailed": "Transkrypcja jest gotowa, ale nie udało się dodać jej do bazy wiedzy.",
       "similarKept": "Baza wiedzy zachowała wcześniejszy, niemal identyczny tekst, więc ta wersja nie została dodana. Usuń lub zmień wcześniejszy wpis, a potem dodaj ponownie.",
-      "beingAdded": "To nagranie jest już dodawane do bazy wiedzy. Po zakończeniu pojawi się jako dodane."
+      "beingAdded": "To nagranie jest już dodawane do bazy wiedzy. Po zakończeniu pojawi się jako dodane.",
+      "addNotFinished": "Dodawanie do bazy wiedzy nie zostało zakończone. Możesz dodać ponownie; jeśli nadal będzie odrzucane, spróbuj później."
     },
     "notices": {
       "separation": {

@@ -11425,7 +11425,8 @@
       "allFailed": "Nothing could be added to the knowledge base.",
       "handoverFailed": "The transcript is ready, but adding it to the knowledge base failed.",
       "similarKept": "The knowledge base kept an earlier, nearly identical text, so this version was not added. Remove or edit the earlier entry, then push again.",
-      "beingAdded": "This recording is being added to the knowledge base already. It will show as added when that is done."
+      "beingAdded": "This recording is being added to the knowledge base already. It will show as added when that is done.",
+      "addNotFinished": "The knowledge base add has not finished. You can push again; if it is still refused, try again later."
     },
     "notices": {
       "separation": {

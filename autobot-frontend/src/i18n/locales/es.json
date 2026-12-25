@@ -6054,7 +6054,8 @@
       "allFailed": "No se pudo añadir nada a la base de conocimiento.",
       "handoverFailed": "La transcripción está lista, pero no se pudo añadir a la base de conocimiento.",
       "similarKept": "La base de conocimientos conservó un texto anterior casi idéntico, por lo que esta versión no se añadió. Elimina o edita la entrada anterior y vuelve a añadirla.",
-      "beingAdded": "Esta grabación ya se está añadiendo a la base de conocimientos. Aparecerá como añadida cuando termine."
+      "beingAdded": "Esta grabación ya se está añadiendo a la base de conocimientos. Aparecerá como añadida cuando termine.",
+      "addNotFinished": "La adición a la base de conocimientos no ha terminado. Puedes volver a añadir; si se sigue rechazando, inténtalo más tarde."
     },
     "notices": {
       "separation": {
