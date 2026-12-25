@@ -15,7 +15,7 @@ import contextlib
 import os
 import threading
 import time
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
@@ -104,15 +104,38 @@ async def check_load_progress() -> None:
 
 
 async def load_speech_model() -> Any | None:
-    """The pinned pipeline, or None when it cannot load.
+    """The pinned live-speech pipeline, or None when it cannot load.
 
-    Raises ``pipeline.SpeechModelStalledError`` when the load stops moving. A caller that stops waiting leaves
-    the load running for the others (``SingleFlight``), and ``pipeline``'s own lock keeps callers on different
-    event loops from loading twice.
+    Raises ``pipeline.SpeechModelStalledError`` when the load stops moving.
     """
     from media.audio import pipeline  # it imports this module
 
-    task = _flight.start("whisper", lambda: asyncio.to_thread(pipeline.get_whisper_pipeline))
+    return await _shared_load("whisper", pipeline.get_whisper_pipeline)
+
+
+async def load_model_for_recording() -> tuple[Any | None, Any]:
+    """``(pipeline, choice)`` with the recorded-file model when one is set and fits (#23664).
+
+    Under the same stall limit and the same errors as :func:`load_speech_model`.
+    """
+    from media.audio import pipeline, recorded_model  # both import this module
+
+    def load() -> tuple[Any | None, Any]:
+        with recorded_model.tracking_models():  # only inside it does the recorded-file setting apply
+            return recorded_model.recorded_pipeline(pipeline.get_whisper_pipeline)
+
+    return await _shared_load("recorded", load)
+
+
+async def _shared_load(key: str, load: Callable[[], Any]) -> Any:
+    """*load* in a thread, one for every caller of *key*.
+
+    A caller that stops waiting leaves the load running for the others (``SingleFlight``), and the model's own
+    lock keeps callers on different event loops from loading twice.
+    """
+    from media.audio import pipeline  # it imports this module
+
+    task = _flight.start(key, lambda: asyncio.to_thread(load))
     while not await _flight.wait(task, timeout=_POLL_SECONDS):
         await check_load_progress()
         if load_left_behind():

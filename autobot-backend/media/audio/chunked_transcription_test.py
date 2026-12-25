@@ -98,7 +98,7 @@ async def test_stretches_without_speech_are_reported_and_joined(tmp_path):
 async def test_a_model_whose_load_stalls_is_unavailable(tmp_path):
     path, energy = _recording(tmp_path / "a.wav", [0.5] * 5)
     stalled = AsyncMock(side_effect=pipeline.SpeechModelStalledError())
-    with patch("media.audio.chunked_transcription.load_speech_model", stalled):
+    with patch("media.audio.chunked_transcription.load_model_for_recording", stalled):
         answer = await transcribe_in_pieces(path, energy, language="en", piece_timeout=1.0, keep=lambda t, r: t)
     assert answer is None and not pipeline._whisper_inference_lock.locked()
 

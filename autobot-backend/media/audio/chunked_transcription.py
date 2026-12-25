@@ -23,7 +23,7 @@ from autobot_shared.audio_wav import wav_duration_seconds
 from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from media.audio import pipeline
-from media.audio.model_load import load_speech_model
+from media.audio.model_load import load_model_for_recording
 from media.audio.recording_energy import AudioEnergy, measure_wav_levels
 from media.audio.wav_slices import turn_slice
 from voice_processing.hallucination_filter import SILENCE_RMS_THRESHOLD, is_silence_hallucination
@@ -168,14 +168,20 @@ async def _bounded_piece(
 
 
 async def _load_model() -> Any | None:
-    """The pinned pipeline, or None when it cannot load or its load stopped moving (#23783).
+    """The pinned pipeline for a recorded file, or None when it cannot load or its load stopped moving (#23783).
 
+    The recorded-file model when one is set and fits (#23664), else the live-speech one.
     Loading (a first download included) holds the pipeline's load lock, never the inference lock.
     """
     try:
-        return await load_speech_model()
+        pipe, choice = await load_model_for_recording()
     except pipeline.SpeechModelStalledError:
         return None
+    if choice.note:
+        logger.warning(
+            "Recording transcribed with %s instead of the configured model: %s", choice.model_id, choice.note
+        )
+    return pipe
 
 
 async def transcribe_in_pieces(

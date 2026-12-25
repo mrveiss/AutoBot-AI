@@ -295,8 +295,8 @@ register_env_var(
         type=str,
         default="",
         description=(
-            "Speech model for recorded files, one of ssot_hf_models.RECORDED_SPEECH_MODELS; empty: the "
-            "live-speech model. Live speech is not affected (#23664)."
+            "Speech model for recorded files (transcriber runs, knowledge audio, long uploads), one of "
+            "ssot_hf_models.RECORDED_SPEECH_MODELS; empty: the live-speech model. Live speech is not affected (#23664)."
         ),
         component="voice",
     )
