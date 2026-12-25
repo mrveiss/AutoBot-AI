@@ -60,10 +60,14 @@ Its own variables are:
 The backend asks the SLM for the registered desktop. The host and the web port always come from there. The raw VNC
 port does too, and `AUTOBOT_VNC_SERVER_PORT` is used only when the registration has none.
 
-The role registers the node each time it runs, with `websockify_port` and `vnc_display`. After you change
-`WEBSOCKIFY_PORT` or `VNC_DISPLAY`, run the role again on that node, then check the entry in the SLM under
-**Nodes > VNC Credentials**. Registration is best-effort: if the SLM could not be reached, the run says so, and you
-correct the entry there by hand. Changing `AUTOBOT_VNC_PORT` alone does not change a registered port.
+The role registers a node once, when the SLM has no VNC credential for it and the run knows the node's SLM id. It does
+not change an existing registration. After you change `WEBSOCKIFY_PORT`, `VNC_DISPLAY` or the base port, compare the
+registration with the new ports and correct it through the SLM's API, signed in as an administrator:
+
+- `GET /api/nodes/<node id>/vnc-credentials` shows the credential's id, `port` (websockify) and `vnc_port` (raw VNC).
+- `PATCH /api/vnc/credentials/<credential id>` changes them.
+
+Changing `AUTOBOT_VNC_PORT` alone does not change a registered port.
 
 Also set `AUTOBOT_VNC_SERVER_PORT` and `AUTOBOT_VNC_PORT` to match, for the scripts and checks that read them.
 

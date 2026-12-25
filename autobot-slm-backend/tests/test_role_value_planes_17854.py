@@ -80,7 +80,8 @@ def test_one_setting_moves_the_browser_port_everywhere() -> None:
     role = yaml.safe_load((_ROLES / "browser/defaults/main.yml").read_text(encoding="utf-8"))
     backend = yaml.safe_load((_ROLES / "backend/defaults/main.yml").read_text(encoding="utf-8"))
     values = (settings["playwright_port"], role["playwright_port"], backend["backend_browser_port"])
-    assert [jinja2.Template(str(value)).render(browser_port=9100) for value in values] == ["9100"] * 3
+    moved = 9100
+    assert [jinja2.Template(str(value)).render(browser_port=moved) for value in values] == [str(moved)] * 3
 
 
 def test_a_client_keeps_its_own_redis_port_and_otherwise_follows_the_server() -> None:

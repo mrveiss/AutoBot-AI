@@ -105,6 +105,13 @@ def test_deploy_sh_starts_and_stops_both_units_on_every_desktop() -> None:
     ]
 
 
+def test_the_registration_names_the_port_the_desktop_listens_on() -> None:
+    """Left out, the SLM stores 5900 plus the display and ignores an inventory's own base port."""
+    (task,) = _load("roles/vnc/tasks/register-credentials.yml")
+    port = task["vars"]["node_credentials_body"]["vnc_port"]
+    assert _render(port, vnc_rfb_port="6001") == "6001"
+
+
 def test_a_bootstrap_without_an_inventory_loads_the_shared_ports_first() -> None:
     (play,) = _load("playbooks/bootstrap-node.yml")
     names = [task["name"] for task in play["tasks"]]

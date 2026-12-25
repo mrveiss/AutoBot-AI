@@ -129,7 +129,8 @@ elif [ "$AGENT_NOTIFIED" != "true" ]; then
 }
 EOFSERVER
 )
-    if curl -s -X POST \
+    # No proxy: it would see the key of a plain http call to this node.
+    if curl -s --noproxy '*' -X POST \
         -H "Content-Type: application/json" \
         -H @<(printf 'X-Internal-API-Key: %s\n' "$SLM_SERVER_KEY") \
         -d "$SERVER_PAYLOAD" \
