@@ -20,6 +20,13 @@ REACH_ROOTS = {
         "autobot-slm-backend",
         "autobot_shared",
     ),
+    "repo_tests/asyncio_subprocess_timeout_stops_child_23741_test.py": (
+        "autobot-backend",
+        "autobot-infrastructure",
+        "autobot-npu-worker",
+        "autobot-slm-backend",
+        "autobot_shared",
+    ),
     "repo_tests/audit_action_vocabulary_18716_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "repo_tests/audit_integrity_wording_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "repo_tests/audit_writer_single_source_17225_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
@@ -113,6 +120,7 @@ REACH_ROOTS = {
         "docker-compose.yml",
     ),
     "repo_tests/concept_forks_17856_test.py": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
+    "repo_tests/config_manager_dotted_get_23767_test.py": ("autobot-backend",),
     "repo_tests/conftest_stubset_primitives_13596_test.py": (
         "autobot-backend",
         "autobot-infrastructure",
@@ -403,5 +411,4 @@ REACH_ROOTS = {
         "autobot-slm-backend/ansible",
         "docker-compose.yml",
     ),
-    "repo_tests/no_doubled_api_prefix_18722_test.py": ("autobot-backend/api", "autobot-slm-backend/api"),
 }

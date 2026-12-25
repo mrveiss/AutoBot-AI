@@ -66,6 +66,7 @@ import venv_provenance as provenance
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.slug import sanitize_token
+from autobot_shared.subprocess_reap import communicate_or_kill
 from autobot_shared.time_utils import utc_timestamp
 
 logger = get_logger(__name__)
@@ -251,7 +252,7 @@ async def installed_state(venv_python: Path) -> Optional[Dict[str, Dict[str, obj
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_VENV_INSPECT_TIMEOUT)
+        stdout, _ = await communicate_or_kill(proc, timeout=_VENV_INSPECT_TIMEOUT)
     except (asyncio.TimeoutError, OSError) as exc:
         logger.error("venv-reconcile: could not introspect %s: %s", venv_python, exc)
         return None
@@ -332,7 +333,7 @@ async def uninstall_packages(pip_bin: Path, names: List[str]) -> Tuple[List[str]
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_PIP_UNINSTALL_TIMEOUT)
+            stdout, _ = await communicate_or_kill(proc, timeout=_PIP_UNINSTALL_TIMEOUT)
         except (asyncio.TimeoutError, OSError) as exc:
             logger.error("venv-reconcile: uninstall %s errored: %s", name, exc)
             failed.append(name)
@@ -527,7 +528,7 @@ async def _run_pip_install(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        stdout, _ = await communicate_or_kill(proc, timeout=timeout)
         if proc.returncode == 0:
             logger.info("drift resolve: pip install ok for %s", component)
             steps.append("pip: install succeeded")
@@ -568,7 +569,7 @@ async def install_slm_pip_dependencies(req_path: str, pip_bin: str) -> bool:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=_PIP_INSTALL_TIMEOUT)
+        stdout, _ = await communicate_or_kill(proc, timeout=_PIP_INSTALL_TIMEOUT)
         if proc.returncode == 0:
             logger.info("SLM pip install completed successfully")
             return True

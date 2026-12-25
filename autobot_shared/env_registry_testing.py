@@ -74,6 +74,20 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
+        name="AUTOBOT_TEST_TOKEN",
+        type=str,
+        default="",
+        description=(
+            "Login token a live test sends as its bearer credential (#23767): the `token` that "
+            "POST /api/auth/login returns. Tests that need it skip while it is unset. Set it for "
+            "one run in the shell; never store it in an env file."
+        ),
+        component="testing",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
         name="AUTOBOT_PREPUSH_ALLOW_UNRUNNABLE",
         type=bool,
         default=False,

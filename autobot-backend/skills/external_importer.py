@@ -20,6 +20,7 @@ from urllib.parse import urlencode, urlparse
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.paths import hardened_clone_args, scrubbed_git_env
+from autobot_shared.subprocess_reap import communicate_or_kill
 from skills.manifest_parser import parse_manifest
 from skills.models import SkillActivationLevel, SkillPackage, SkillState
 
@@ -147,7 +148,7 @@ async def _run_git(*args: str, cwd: str | None = None) -> None:
     proc = await asyncio.create_subprocess_exec(
         "git", *args, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=scrubbed_git_env()
     )
-    _, stderr = await asyncio.wait_for(proc.communicate(), timeout=_GIT_TIMEOUT)
+    _, stderr = await communicate_or_kill(proc, timeout=_GIT_TIMEOUT)
     if proc.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {stderr.decode('utf-8', errors='replace')}")
 
