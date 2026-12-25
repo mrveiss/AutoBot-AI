@@ -521,8 +521,8 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
 
         return render_context(session.conversation_history, rolling_summary)
 
-    async def _retrieve_knowledge_context(self, message: str, session: WorkflowSession) -> tuple:
-        """Retrieve knowledge context for RAG. Returns (context, citations)."""
+    async def _retrieve_knowledge_context(self, message: str, session: WorkflowSession, model_name: str) -> tuple:
+        """Retrieve knowledge context for RAG, fitted to the model's budget. Returns (context, citations)."""
         try:
             (
                 knowledge_context,
@@ -534,6 +534,8 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
                 conversation_history=session.conversation_history or [],
                 top_k=5,
                 principal=session.kb_principal(),  # #16664: retrieve as the turn's user
+                budget=True,  # #3770/#10837, inside retrieval since #23773
+                model_name=model_name,
             )
             if knowledge_context:
                 logger.info(
@@ -570,12 +572,9 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     ) -> tuple[str, str, str]:
         """Fit the prompt's competing sections into the model's window (#13640).
 
-        The user's message is **reserved out of the budget**, not entered into
-        the trimmable set. It is never truncated — truncating what the user
-        actually asked is a worse failure than dropping context — so counting
-        it as trimmable would both wipe every other section to make room for
-        text that is then restored in full, and report a token total the code
-        knows is not what it shipped.
+        The user's message is **reserved out of the budget**, never truncated:
+        cutting what the user asked is worse than dropping context, and counting
+        it as trimmable would wipe every other section to make room for it.
 
         Priorities encode what the turn cannot lose next: conversation history
         outranks retrieved knowledge, which outranks the untrusted trajectory
@@ -630,6 +629,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         trajectory_context: str = "",
         model_name: str | None = None,
         system_prompt: str | None = None,
+        session: WorkflowSession | None = None,
     ) -> str:
         """Build full prompt with optional knowledge and trajectory context.
 
@@ -638,14 +638,16 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         (#11261) is an untrusted reference block of similar past turns, prepended
         so the model can reuse prior solutions without treating them as commands.
 
-        Issue #13640: this is the multi-section assembly point — four pieces
-        competing for one window, previously concatenated with no budget at all.
-        Allocation is priority-ordered so overflow sheds the least valuable
-        content first, and what was shed is logged instead of vanishing.
+        #13640: four pieces share one window; overflow sheds the least valuable
+        first. #23796: ``session``'s citations then list only what is left.
         """
+        from services.knowledge.grounding import keep_cited_sources
+
+        retrieved = knowledge_context
         knowledge_context, trajectory_context, conversation_context = self._allocate_prompt_sections(
             knowledge_context, trajectory_context, conversation_context, message, model_name, system_prompt
         )
+        knowledge_context = keep_cited_sources(retrieved, knowledge_context, session and session.metadata)
         prefix = ""
         if knowledge_context:
             prefix += knowledge_context + "\n"
@@ -703,7 +705,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         )
         trajectory_context = await _retrieve_trajectory_block(session, message, lightweight_mode)
         full_prompt = self._build_full_prompt(
-            knowledge_context, conversation_context, message, trajectory_context, selected_model, system_prompt
+            knowledge_context, conversation_context, message, trajectory_context, selected_model, system_prompt, session
         )
         full_prompt = await _emit_prompt_hooks(
             full_prompt, session, message, use_knowledge, ollama_endpoint, selected_model
@@ -718,7 +720,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             "prompt": full_prompt,
             "system_prompt": system_prompt,
             "citations": citations,
-            "used_knowledge": bool(knowledge_context),
+            "used_knowledge": bool(knowledge_context) and session.metadata.get("used_knowledge") is not False,
         }
 
     def _select_turn_model(self, session: WorkflowSession) -> str:
@@ -765,21 +767,11 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         self, session: WorkflowSession, message: str, selected_model: str, use_knowledge: bool, lightweight_mode: bool
     ) -> tuple[str, list]:
         """RAG context and the citations the model actually saw (Issue MVA-1992: skipped in lightweight mode)."""
+        session.metadata.pop("last_citations", None)  # #23773: never the previous turn's sources
         if not (self.knowledge_service and use_knowledge and not lightweight_mode):
             session.metadata["used_knowledge"] = False
             return "", []
-        knowledge_context, citations = await self._retrieve_knowledge_context(message, session)
-        # Issue #3770/#10837: compress KB results when context exceeds model budget.
-        # budget_grounded_context returns (context_str, effective_citations); rebind
-        # citations to the trimmed subset so params["citations"] only lists sources
-        # the model actually saw in the prompt (#10837 regression fix).
-        if knowledge_context and citations:
-            from services.knowledge.service import budget_grounded_context
-
-            knowledge_context, citations = await budget_grounded_context(
-                citations, model_name=selected_model, context_label=message[:80]
-            )
-        return knowledge_context, citations
+        return await self._retrieve_knowledge_context(message, session, selected_model)
 
     def _build_interpretation_prompt(self, command: str, stdout: str, stderr: str, return_code: int) -> str:
         """Build the interpretation prompt for LLM (Issue #332 - extracted helper)."""

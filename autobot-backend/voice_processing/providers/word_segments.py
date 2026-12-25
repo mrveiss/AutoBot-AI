@@ -41,7 +41,7 @@ def _closes(group: list[dict], following: dict) -> bool:
         "AUTOBOT_WORD_SEGMENT_MAX_GAP_SECONDS"
     ):
         return True
-    return last["end"] - group[0]["start"] >= env("AUTOBOT_WORD_SEGMENT_MAX_SECONDS")
+    return following["end"] - group[0]["start"] > env("AUTOBOT_WORD_SEGMENT_MAX_SECONDS")
 
 
 def group_words(words: list[dict]) -> list[list[dict]]:

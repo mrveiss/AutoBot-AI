@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing_extensions import Annotated
 
+from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.time_utils import utc_timestamp
 from models.database import Node, Setting
 from models.npu_schemas import (
@@ -70,7 +71,7 @@ async def _detect_npu_capabilities(ip_address: str, port: int) -> tuple[NPUCapab
     """
     url = f"http://{ip_address}:{port}/health"
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=_ssot_config.timeout.http) as client:
             resp = await client.get(url)
             if resp.status_code != 200:
                 return None, f"NPU worker returned {resp.status_code}"

@@ -26,6 +26,13 @@ HOLD_WAIT_SECONDS = float(env("AUTOBOT_TRANSCRIBER_STORE_HOLD_WAIT_SECONDS"))
 #: Pause between non-blocking attempts at the shared hold, in seconds.
 HOLD_RETRY_SECONDS = float(env("AUTOBOT_TRANSCRIBER_STORE_HOLD_RETRY_SECONDS"))
 
+#: Longest pause between attempts to open a store that was still being moved at startup, in seconds.
+_REOPEN_MAX_PAUSE_SECONDS = 5.0
+
+#: The first and the longest pause between attempts to record a copy on its approval, in seconds.
+_RECORD_FIRST_PAUSE_SECONDS = 5.0
+_RECORD_MAX_PAUSE_SECONDS = 300.0
+
 #: The open descriptor of this process's hold on the store; closing it would release the hold (#23526).
 _held_fd: int | None = None
 
@@ -98,9 +105,9 @@ def hold_store_shared(store: Path) -> None:
 async def _open_store(app) -> None:
     """Open the one transcriber DB and publish its paths on ``app.state`` for the dependency layer."""
     from transcriber.database import Database
-    from transcriber.upload_security import get_upload_base_dir, transcriber_data_dir, transcriber_db_path
+    from transcriber.upload_security import active_store_dir, get_upload_base_dir, transcriber_db_path
 
-    data_dir = transcriber_data_dir()
+    data_dir = active_store_dir()  # the old location until an approved relocation took effect (#23459)
     data_dir.mkdir(parents=True, exist_ok=True)
     upload_dir = get_upload_base_dir()  # the one the path guard allows (#19823)
     (data_dir / "processed").mkdir(exist_ok=True)
@@ -111,6 +118,50 @@ async def _open_store(app) -> None:
     app.state.transcriber_upload_dir = str(upload_dir)
     app.state.transcriber_export_dir = str(data_dir / "exports")
     logger.info("Transcriber DB initialized")
+
+
+#: ``(ok, text)`` of the copy taken again at this start, until it is recorded on its approval.
+_recopies: list[tuple[bool, str]] = []
+
+
+def _refresh_copy(store: Path) -> None:
+    """Copy the old store again, noting the outcome for the approval's audit trail (#23459)."""
+    from services.transcriber_store_transfer import refresh_staged_store
+    from transcriber.upload_security import legacy_data_dir
+
+    try:
+        outcome = refresh_staged_store(legacy_data_dir(), store)  # the old store stayed in use since the copy
+    except Exception as exc:
+        _recopies.append((False, f"Copying the store again at startup failed: {type(exc).__name__}"))
+        raise
+    if outcome is not None:
+        text = f"Copied the store again at startup: {outcome.files_copied} files, verified by hash."
+        _recopies.append((True, text))
+
+
+async def _record_recopies() -> bool:
+    """Record what is waiting; False when some of it still is."""
+    if not _recopies:
+        return True
+    try:
+        from transcriber.store_relocation_proposal import record_recopy
+
+        while _recopies:
+            await record_recopy(ok=_recopies[0][0], body=_recopies[0][1])
+            _recopies.pop(0)  # only once it is on the approval
+    except Exception as exc:
+        logger.error("Could not record the startup copy on its approval: %s", exc)
+    return not _recopies
+
+
+async def _record_until_done() -> None:
+    """Try again, less and less often, until the approval database has taken what a restart would lose."""
+    pause = _RECORD_FIRST_PAUSE_SECONDS
+    while True:
+        await asyncio.sleep(pause)
+        if await _record_recopies():
+            return
+        pause = min(pause * 2, _RECORD_MAX_PAUSE_SECONDS)
 
 
 def _apply_staged_relocation() -> bool:
@@ -124,6 +175,7 @@ def _apply_staged_relocation() -> bool:
     if not claim_store(store):
         return False  # another worker has the store open (a replacement worker): the swap waits for a full start
     try:
+        _refresh_copy(store)
         return apply_staged_store(store)
     finally:
         fcntl.flock(_held_fd, fcntl.LOCK_SH)  # the swap step is over: later workers see the store in use
@@ -133,29 +185,52 @@ async def _hold_after_failed_swap() -> bool:
     """After a failed swap step, make sure this process holds the store shared; False means do not open it.
 
     The database must never be opened without the lifetime shared hold a swapper checks (#23526). A failure that
-    left the hold taken is a no-op here; a timeout means a swapper still has the store, so startup skips it.
+    left the hold taken is a no-op here; a timeout means a swapper still has the store, so it is opened later.
     """
     from transcriber.upload_security import transcriber_data_dir
 
     try:
         await asyncio.to_thread(lambda: hold_store_shared(transcriber_data_dir()))
     except Exception as _hold_err:
-        logger.error("The transcriber store is not opened: no shared hold could be taken: %s", _hold_err)
+        logger.error("The transcriber store is not opened yet: no shared hold could be taken: %s", _hold_err)
         return False
     return True
 
 
-async def init_transcriber_store(app) -> None:
-    """Apply a staged relocation, open the store, then propose one if an old store is left behind (#23526)."""
+def _shared_hold_now(store: Path) -> bool:
+    """One attempt at the shared hold, without waiting."""
+    _open_lock_fd(store)
     try:
-        await asyncio.to_thread(_apply_staged_relocation)
-    except TimeoutError as _busy_err:
-        logger.error("The transcriber store is not opened: a swapper still holds it: %s", _busy_err)
-        return
-    except Exception as _swap_err:
-        logger.error("Applying the staged transcriber store failed; the store opens as it is: %s", _swap_err)
-        if not await _hold_after_failed_swap():
-            return
+        fcntl.flock(_held_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+async def _open_once_free(app) -> None:
+    """Keep asking for the shared hold and open the store when it is there; requests get a 503 until then.
+
+    A swap copies the whole store, so it can outlast the wait at startup.
+    """
+    from transcriber.upload_security import transcriber_data_dir
+
+    while True:
+        try:
+            if await asyncio.to_thread(lambda: _shared_hold_now(transcriber_data_dir())):
+                break
+        except OSError as exc:
+            logger.warning("No shared hold on the transcriber store yet: %s", exc)
+        await asyncio.sleep(min(HOLD_WAIT_SECONDS, _REOPEN_MAX_PAUSE_SECONDS))
+    logger.info("The transcriber store is free again; opening it")
+    await _open_and_propose(app)
+
+
+def _open_later(app) -> None:
+    """Startup goes on without the store; ``lifespan_shutdown.stop_state_services`` cancels this task."""
+    app.state.transcriber_open_task = asyncio.create_task(_open_once_free(app), name="transcriber-store-open")
+
+
+async def _open_and_propose(app) -> None:
     try:
         await _open_store(app)
     except Exception as _tc_err:
@@ -166,3 +241,22 @@ async def init_transcriber_store(app) -> None:
         await propose_store_relocation()
     except Exception as _reloc_err:
         logger.warning("Transcriber store relocation proposal failed (non-critical): %s", _reloc_err)
+
+
+async def init_transcriber_store(app) -> None:
+    """Apply a staged relocation, open the store, then propose one if an old store is left behind (#23526)."""
+    may_open = True
+    try:
+        await asyncio.to_thread(_apply_staged_relocation)
+    except TimeoutError as _busy_err:
+        logger.error("The transcriber store is not opened yet: a swapper still holds it: %s", _busy_err)
+        may_open = False
+    except Exception as _swap_err:
+        logger.error("Applying the staged transcriber store failed; the store opens as it is: %s", _swap_err)
+        may_open = await _hold_after_failed_swap()
+    if not await _record_recopies():  # ``lifespan_shutdown.stop_state_services`` cancels this task
+        app.state.transcriber_recopy_task = asyncio.create_task(_record_until_done(), name="transcriber-recopy-record")
+    if may_open:
+        await _open_and_propose(app)
+    else:
+        _open_later(app)

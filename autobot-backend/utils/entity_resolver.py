@@ -91,10 +91,10 @@ class EntityResolver:
     def __init__(self):
         """Initialize the entity resolver."""
         # Configuration
-        self.similarity_threshold = config_manager.get("entity_resolution.similarity_threshold", 0.85)
-        self.fuzzy_threshold = config_manager.get("entity_resolution.fuzzy_threshold", 0.8)
-        self.enable_semantic_similarity = config_manager.get("entity_resolution.enable_semantic", True)
-        self.enable_fuzzy_matching = config_manager.get("entity_resolution.enable_fuzzy", True)
+        self.similarity_threshold = config_manager.get_nested("entity_resolution.similarity_threshold", 0.85)
+        self.fuzzy_threshold = config_manager.get_nested("entity_resolution.fuzzy_threshold", 0.8)
+        self.enable_semantic_similarity = config_manager.get_nested("entity_resolution.enable_semantic", True)
+        self.enable_fuzzy_matching = config_manager.get_nested("entity_resolution.enable_fuzzy", True)
 
         # Models and clients
         self.embedding_model = None
@@ -139,7 +139,7 @@ class EntityResolver:
         resolved_mappings = {}
         canonical_entities = []
 
-        batch_size = config_manager.get("entity_resolution.batch_size", 50)
+        batch_size = config_manager.get_nested("entity_resolution.batch_size", 50)
 
         for i in range(0, len(unique_entities), batch_size):
             batch = unique_entities[i : i + batch_size]

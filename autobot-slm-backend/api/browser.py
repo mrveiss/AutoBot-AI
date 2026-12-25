@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from autobot_shared.auth.permissions import Permission
+from autobot_shared.ssot_config import config as _ssot_config
 from services.auth import get_current_user, require_permission
 
 logger = logging.getLogger(__name__)
@@ -38,7 +39,7 @@ async def browser_status(
 ) -> dict:
     """Return status of the persistent browser page."""
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=_ssot_config.timeout.http) as client:
             response = await client.get(f"{BROWSER_WORKER_URL}/status")
             response.raise_for_status()
             return response.json()

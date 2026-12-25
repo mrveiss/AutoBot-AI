@@ -28,6 +28,7 @@ function sseResponse(chunks: string[]): Response {
   const encoder = new TextEncoder()
   let i = 0
   return {
+    ok: true,
     body: {
       getReader() {
         return {
@@ -77,6 +78,21 @@ describe('useAiAnalysis', () => {
     expect(activeAction.value).toBe('summarize')
   })
 
+  it('treats a refused request as a failure, not as an empty answer', async () => {
+    fetchWithAuthMock.mockResolvedValue(
+      new Response(JSON.stringify({ detail: 'No model is selected' }), {
+        status: 409,
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
+
+    const { ask, content, failure } = useAiAnalysis(1)
+    await ask({ action: 'summarize' })
+
+    expect(failure.value).toEqual({ reason: 'No model is selected' })
+    expect(content.value).toBe('')
+  })
+
   it('passes the custom question only for the custom action', async () => {
     fetchWithAuthMock.mockResolvedValue(sseResponse(['data: [DONE]\n']))
 
@@ -95,20 +111,22 @@ describe('useAiAnalysis', () => {
       sseResponse(['data: {"error":"boom"}\n']),
     )
 
-    const { ask, content, streaming } = useAiAnalysis(1)
+    const { ask, content, failure, streaming } = useAiAnalysis(1)
     await ask({ action: 'key_facts' })
 
-    expect(content.value).toBe('Error: boom')
+    expect(failure.value).toEqual({ reason: 'boom' })
+    expect(content.value).toBe('')
     expect(streaming.value).toBe(false)
   })
 
   it('reports a friendly message when the fetch rejects', async () => {
     fetchWithAuthMock.mockRejectedValue(new Error('network down'))
 
-    const { ask, content, streaming } = useAiAnalysis(1)
+    const { ask, content, failure, streaming } = useAiAnalysis(1)
     await ask({ action: 'protocol' })
 
-    expect(content.value).toBe('Analysis failed. Please try again.')
+    expect(failure.value).toEqual({ reason: null })
+    expect(content.value).toBe('')
     expect(streaming.value).toBe(false)
   })
 })
