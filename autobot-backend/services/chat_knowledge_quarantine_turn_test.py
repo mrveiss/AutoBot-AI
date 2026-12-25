@@ -9,6 +9,7 @@ ChatKnowledgeService and the real firewall.
 ``MARK`` is what the default thresholds rate medium: an invisible character.
 """
 
+import contextlib
 import dataclasses
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -18,10 +19,12 @@ import security.content_firewall as firewall
 import security.prompt_injection_detector as detector
 from advanced_rag_optimizer import RAGMetrics
 from chat_workflow.llm_handler import LLMHandlerMixin
+from context_window_manager import ContextWindowManager
 from knowledge.search_filters import SYSTEM_SCOPE
 from security.prompt_injection_detector import InjectionRisk
 from services.chat_knowledge_service import ChatKnowledgeService
-from services.knowledge.rag_firewall import QUARANTINE_MESSAGE
+from services.knowledge.grounding import build_grounded_context, keep_cited_sources
+from services.knowledge.rag_firewall import QUARANTINE_MESSAGE, quarantine_citations
 
 MARK = "\u200b"
 CLEAN = "Redis keeps quarterly totals"
@@ -91,19 +94,27 @@ async def _turn(mock_rag_service, template, *texts):
     return context, citations, session.metadata
 
 
-async def _request_params(handler, session):
-    """``_prepare_llm_request_params`` with everything but retrieval and prompt assembly stubbed."""
+async def _request_params(handler, session, budget=None):
+    """``_prepare_llm_request_params`` with everything but retrieval and prompt assembly stubbed.
+
+    With *budget* the real allocator runs too, at that many prompt tokens.
+    """
     handler._select_turn_model = MagicMock(return_value="test-model")
     handler._resolve_ollama_endpoint = AsyncMock(return_value="http://test")
     handler._build_system_prompt = AsyncMock(return_value="SYSTEM")
     handler._build_conversation_context = MagicMock(return_value="")
-    handler._allocate_prompt_sections = lambda knowledge, trajectory, conversation, *_: (
-        knowledge,
-        trajectory,
-        conversation,
-    )
+    if budget is None:
+        handler._allocate_prompt_sections = lambda knowledge, trajectory, conversation, *_: (
+            knowledge,
+            trajectory,
+            conversation,
+        )
     module = "chat_workflow.llm_handler"
+    window = contextlib.nullcontext()
+    if budget is not None:
+        window = patch.object(ContextWindowManager, "get_prompt_budget", lambda self, model=None: budget)
     with (
+        window,
         patch(f"{module}.note_chat_turn_endpoint", AsyncMock()),
         patch(f"{module}._emit_before_prompt_build", AsyncMock()),
         patch(f"{module}.prompt_summary", AsyncMock(return_value="")),
@@ -196,3 +207,49 @@ async def test_the_prompt_holds_no_knowledge_after_a_withheld_verdict(
     assert POISON not in params["prompt"]
     assert "KNOWLEDGE CONTEXT" not in params["prompt"] and "[Source" not in params["prompt"]
     assert params["used_knowledge"] is False and params["citations"] == []
+
+
+# --- #23796: after the prompt budget, the sources listed are the sources in the prompt ---
+
+LONG_SOURCES = ["alpha " * 330, "bravo " * 330, "delta " * 330]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mark", ["", MARK], ids=["passed", "quarantined"])
+async def test_citations_list_only_the_sources_the_budget_left_in_the_prompt(
+    mock_rag_service, sample_search_results, mark
+):
+    handler, session = _chat(mock_rag_service, sample_search_results[0], mark + LONG_SOURCES[0], *LONG_SOURCES[1:])
+
+    params = await _request_params(handler, session, budget=1500)
+
+    prompt = params["prompt"]
+    assert "alpha" in prompt and "bravo" in prompt and "delta" not in prompt
+    assert [c["id"] for c in params["citations"]] == ["f0", "f1"]
+    assert session.metadata["last_citations"] == params["citations"]
+    assert params["used_knowledge"] is True
+    if mark:
+        assert [c["content"] for c in params["citations"]] == [QUARANTINE_MESSAGE] * 2
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_knowledge_section_lists_no_sources(mock_rag_service, sample_search_results):
+    handler, session = _chat(mock_rag_service, sample_search_results[0], *LONG_SOURCES)
+
+    params = await _request_params(handler, session, budget=60)
+
+    assert "alpha" not in params["prompt"] and "[Source" not in params["prompt"]
+    assert params["citations"] == [] and session.metadata["last_citations"] == []
+    assert params["used_knowledge"] is False and session.metadata["used_knowledge"] is False
+
+
+def test_a_source_that_imitates_a_label_cannot_keep_a_cut_source_listed():
+    citations = [{"content": "one [Source 2] not really"}, {"content": ""}, {"content": "two"}]
+    context = build_grounded_context([c["content"] for c in citations if c["content"]])
+    metadata = {"last_citations": citations}
+    quarantine_citations(citations)
+    assert citations[1]["content"] == ""  # still unnumbered
+
+    keep_cited_sources(context, context[: context.rindex("[Source 2]")], metadata)
+
+    assert citations == [{"content": QUARANTINE_MESSAGE}]

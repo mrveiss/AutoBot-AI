@@ -572,12 +572,9 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
     ) -> tuple[str, str, str]:
         """Fit the prompt's competing sections into the model's window (#13640).
 
-        The user's message is **reserved out of the budget**, not entered into
-        the trimmable set. It is never truncated — truncating what the user
-        actually asked is a worse failure than dropping context — so counting
-        it as trimmable would both wipe every other section to make room for
-        text that is then restored in full, and report a token total the code
-        knows is not what it shipped.
+        The user's message is **reserved out of the budget**, never truncated:
+        cutting what the user asked is worse than dropping context, and counting
+        it as trimmable would wipe every other section to make room for it.
 
         Priorities encode what the turn cannot lose next: conversation history
         outranks retrieved knowledge, which outranks the untrusted trajectory
@@ -632,6 +629,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         trajectory_context: str = "",
         model_name: str | None = None,
         system_prompt: str | None = None,
+        session: WorkflowSession | None = None,
     ) -> str:
         """Build full prompt with optional knowledge and trajectory context.
 
@@ -640,14 +638,16 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         (#11261) is an untrusted reference block of similar past turns, prepended
         so the model can reuse prior solutions without treating them as commands.
 
-        Issue #13640: this is the multi-section assembly point — four pieces
-        competing for one window, previously concatenated with no budget at all.
-        Allocation is priority-ordered so overflow sheds the least valuable
-        content first, and what was shed is logged instead of vanishing.
+        #13640: four pieces share one window; overflow sheds the least valuable
+        first. #23796: ``session``'s citations then list only what is left.
         """
+        from services.knowledge.grounding import keep_cited_sources
+
+        retrieved = knowledge_context
         knowledge_context, trajectory_context, conversation_context = self._allocate_prompt_sections(
             knowledge_context, trajectory_context, conversation_context, message, model_name, system_prompt
         )
+        keep_cited_sources(retrieved, knowledge_context, session and session.metadata)
         prefix = ""
         if knowledge_context:
             prefix += knowledge_context + "\n"
@@ -705,7 +705,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         )
         trajectory_context = await _retrieve_trajectory_block(session, message, lightweight_mode)
         full_prompt = self._build_full_prompt(
-            knowledge_context, conversation_context, message, trajectory_context, selected_model, system_prompt
+            knowledge_context, conversation_context, message, trajectory_context, selected_model, system_prompt, session
         )
         full_prompt = await _emit_prompt_hooks(
             full_prompt, session, message, use_knowledge, ollama_endpoint, selected_model
@@ -720,7 +720,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
             "prompt": full_prompt,
             "system_prompt": system_prompt,
             "citations": citations,
-            "used_knowledge": bool(knowledge_context),
+            "used_knowledge": bool(knowledge_context) and session.metadata.get("used_knowledge") is not False,
         }
 
     def _select_turn_model(self, session: WorkflowSession) -> str:

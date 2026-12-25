@@ -53,14 +53,14 @@ def _get_compression_service():
 
 
 def _head_trim(content: str, max_chars: int) -> str:
-    """Default section shrink: keep the head, drop the tail.
+    """Keep the head, drop the tail, never cut a firewall frame open (#23796).
 
-    Deliberately dumb. Sections with a better strategy pass their own ``trim``
-    — e.g. ``prompt_manager._truncate_large_file``, which keeps head+tail and
-    snaps to JSON/XML boundaries. #13640 decides *how much* a section gets; it
-    does not decide *how* a section shrinks.
+    The default. #13640 decides *how much* a section gets; one with a better way
+    to shrink passes its own ``trim`` (e.g. ``prompt_manager._truncate_large_file``).
     """
-    return content[:max_chars]
+    from security.content_firewall import trim_framed  # lazy, like this module's other cross-package imports
+
+    return trim_framed(content, max_chars)
 
 
 @dataclass
@@ -260,7 +260,7 @@ class ContextWindowManager:
         shrunk = section.trim(section.content, max_chars)
         if not isinstance(shrunk, str):
             shrunk = _head_trim(section.content, max_chars)
-        return replace(section, content=shrunk[:max_chars])
+        return replace(section, content=_head_trim(shrunk, max_chars))
 
     def allocate_sections(
         self,
