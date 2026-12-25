@@ -377,6 +377,7 @@ def kb_reads(source: str, rel: str = "") -> list[tuple[str, int, bool]]:
     def visit(node: ast.AST, qual: str) -> None:
         for child in ast.iter_child_nodes(node):
             if not isinstance(child, _NESTED):
+                visit(child, qual)  # a def under if / try / with
                 continue
             name = f"{qual}.{child.name}" if qual else child.name
             if not isinstance(child, ast.ClassDef):
@@ -593,3 +594,7 @@ def test_a_read_in_a_defs_own_header_is_that_defs_read_and_only_its():
     assert kb_reads("@cached(kb.search('q'))\ndef f():\n    pass\n") == [("f", 1, False)]
     nested = "def f(kb):\n    def g(q=kb.search('q')):\n        pass\n"
     assert kb_reads(nested) == [("f.g", 2, False)]
+
+
+def test_a_def_under_a_compound_statement_is_still_judged():
+    assert kb_reads("if X:\n    def f(kb):\n        return kb.search('q')\n") == [("f", 3, False)]

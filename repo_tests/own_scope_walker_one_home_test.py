@@ -10,14 +10,15 @@ counted a lambda's or a nested class's bindings as the enclosing function's.
 **What is flagged.** A function that (1) reads ``ast.iter_child_nodes`` / ``ast.iter_fields``,
 (2) drives its own traversal, with a ``while`` loop or by calling itself, and (3) stops at a function:
 an ``isinstance`` test naming ``FunctionDef`` / ``AsyncFunctionDef`` (directly, through a module
-constant or ``SCOPE_NODES``, or held in a name) that abandons the node (``continue``, an empty ``return``, or a work list
-fed only in the ``else``), or that reads the children on the non-function side only.
+constant or ``SCOPE_NODES``, or held in a name) that abandons the node (``continue``, an empty ``return``,
+or a work list fed only in the ``else``), or that reads the children on the non-function side only.
 
 **Zero tolerance, no file list.** A traversal that is a DIFFERENT question says so on the line above
 its ``def``: ``# scope-walk: <what it answers instead>``. Only the home itself is not swept.
 
 **Limits.** ``ast.NodeVisitor`` subclasses, ``ast.walk`` with a set of excluded nodes, ``match``
-statements, a ``for`` over a growing list, a test hidden in a helper predicate, and a traversal split across two functions are not seen. An enclosing-name labeller is not flagged: it enters every scope.
+statements, a ``for`` over a growing list, a test hidden in a helper predicate, and a traversal split across
+two functions are not seen. An enclosing-name labeller is not flagged: it enters every scope.
 """
 
 from __future__ import annotations
@@ -72,6 +73,8 @@ def _scope_tests(test: ast.expr, known: tuple, negated: bool = False):
     elif isinstance(test, ast.BoolOp):
         for value in test.values:
             yield from _scope_tests(value, known, negated)
+    elif isinstance(test, ast.NamedExpr):
+        yield from _scope_tests(test.value, known, negated)
     elif isinstance(test, ast.Name):
         yield from ((negated != inner, names) for inner, names in flags.get(test.id, ()))
     elif isinstance(test, ast.Call) and getattr(test.func, "id", "") == "isinstance" and len(test.args) == 2:
@@ -84,10 +87,16 @@ def _flags(nodes: list, constants: dict) -> dict:
     """Names assigned from a function-type test (``nested = isinstance(node, ...)``), in source order."""
     flags: dict = {}
     for node in nodes:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
+            target = node.target
+        else:
+            continue
+        if isinstance(target, ast.Name) and node.value is not None:
             tests = list(_scope_tests(node.value, (constants, flags)))
             if tests:
-                flags[node.targets[0].id] = tests
+                flags[target.id] = tests
     return flags
 
 
@@ -284,6 +293,23 @@ PRIVATE_COPIES = {
         "        nested = isinstance(node, SCOPE_NODES) and not isinstance(node, enter)\n"
         "        children = enclosing_parts(node) if nested else list(ast.iter_child_nodes(node))\n"
         "        stack.extend(children[::-1])\n"
+    ),
+    "held in an annotated name": (
+        "def _walk(scope):\n"
+        "    stack = [scope]\n"
+        "    while stack:\n"
+        "        node = stack.pop()\n"
+        "        nested: bool = isinstance(node, ast.FunctionDef)\n"
+        "        if not nested:\n"
+        "            stack.extend(ast.iter_child_nodes(node))\n"
+    ),
+    "held by a walrus in the test": (
+        "def _walk(scope):\n"
+        "    stack = [scope]\n"
+        "    while stack:\n"
+        "        node = stack.pop()\n"
+        "        if not (nested := isinstance(node, ast.FunctionDef)):\n"
+        "            stack.extend(ast.iter_child_nodes(node))\n"
     ),
     "statement list, skipped before yield": (
         "def _walk(body):\n"
