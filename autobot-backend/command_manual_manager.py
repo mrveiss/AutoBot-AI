@@ -63,7 +63,7 @@ class CommandManualManager:
     def _initialize_database(self):
         """Initialize the command_manuals table in the database."""
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with sqlite3.connect(self.db_path) as conn:  # sqlite-defaults: file-only backup would miss a WAL
                 cursor = conn.cursor()
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS command_manuals (
@@ -750,7 +750,7 @@ class CommandManualManager:
             True if successful, False otherwise
         """
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with sqlite3.connect(self.db_path) as conn:  # sqlite-defaults: file-only backup would miss a WAL
                 cursor = conn.cursor()
                 cursor.execute(
                     """
@@ -799,7 +799,7 @@ class CommandManualManager:
     def get_manual(self, command_name: str) -> CommandManual | None:
         """Retrieve a command manual from the database."""
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with sqlite3.connect(self.db_path) as conn:  # sqlite-defaults: file-only backup would miss a WAL
                 cursor = conn.cursor()
                 cursor.execute(
                     """SELECT command_name, description, syntax, common_options,
@@ -831,7 +831,7 @@ class CommandManualManager:
     def search_manuals(self, query: str, category: str | None = None) -> List[CommandManual]:
         """Search command manuals by query and optional category."""
         try:
-            with sqlite3.connect(self.db_path) as conn:
+            with sqlite3.connect(self.db_path) as conn:  # sqlite-defaults: file-only backup would miss a WAL
                 cursor = conn.cursor()
                 sql, params = self._build_search_query(query, category)
                 cursor.execute(sql, params)

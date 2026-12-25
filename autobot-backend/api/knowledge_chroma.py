@@ -28,7 +28,9 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
+from knowledge.own_store import OWN_STORE_UNAVAILABLE, OwnStoreUnavailable, explorer_view
 from utils.async_chromadb_client import get_async_chromadb_client
+from utils.catalog_http_exceptions import raise_service_unavailable
 
 logger = get_logger(__name__)
 
@@ -52,6 +54,16 @@ _NOT_FOUND_MARKERS = ("does not exist", "not found", "not exist")
 def _is_collection_not_found(exc: Exception) -> bool:
     """True when the exception indicates the collection genuinely doesn't exist."""
     return any(marker in str(exc).lower() for marker in _NOT_FOUND_MARKERS)
+
+
+async def _explorer_client():
+    """The default store, plus the knowledge base's own store when that is a separate one (#23775)."""
+    return await explorer_view(await get_async_chromadb_client())
+
+
+def _store_note(client) -> str | None:
+    """The response ``error`` of a partial read: set when the knowledge base's own store was not readable."""
+    return OWN_STORE_UNAVAILABLE if getattr(client, "own_unavailable", False) is True else None
 
 
 # ============================================================================
@@ -84,7 +96,7 @@ async def list_collections(
         HTTPException: 500 if ChromaDB connection fails
     """
     try:
-        client = await get_async_chromadb_client()
+        client = await _explorer_client()
         collection_names = await client.list_collections()
 
         collections_data = []
@@ -104,7 +116,7 @@ async def list_collections(
                 # Include collection with partial data
                 collections_data.append(CollectionMetadata(name=name, count=0, metadata=None))
 
-        return CollectionListResponse(success=True, data=collections_data)
+        return CollectionListResponse(success=True, data=collections_data, error=_store_note(client))
 
     except Exception as e:
         logger.error(f"Failed to list ChromaDB collections: {e}")
@@ -138,7 +150,7 @@ async def get_collection_detail(
         HTTPException: 404 if collection not found, 500 on connection error
     """
     try:
-        client = await get_async_chromadb_client()
+        client = await _explorer_client()
         collection = await client.get_collection(name)
         count = await collection.count()
 
@@ -149,8 +161,11 @@ async def get_collection_detail(
                 count=count,
                 metadata=collection.metadata,
             ),
+            error=_store_note(client),
         )
 
+    except OwnStoreUnavailable:
+        raise_service_unavailable(context=OWN_STORE_UNAVAILABLE)
     except Exception as e:
         if _is_collection_not_found(e):
             logger.warning(f"Collection not found: {name}")
@@ -194,7 +209,7 @@ async def list_documents(
         HTTPException: 404 if collection not found, 500 on error
     """
     try:
-        client = await get_async_chromadb_client()
+        client = await _explorer_client()
         collection = await client.get_collection(name)
 
         # Get documents with pagination
@@ -233,10 +248,13 @@ async def list_documents(
                 "quarantined_ids": quarantined,
             },
             total=total,
+            error=_store_note(client),
         )
 
     except HTTPException:
         raise
+    except OwnStoreUnavailable:
+        raise_service_unavailable(context=OWN_STORE_UNAVAILABLE)
     except Exception as e:
         # ChromaDB signals a genuinely missing collection differently across
         # versions (ValueError in <1.0, NotFoundError in 1.x) — detect by
@@ -291,7 +309,7 @@ async def search_collection(
                 detail="Query text cannot be empty",
             )
 
-        client = await get_async_chromadb_client()
+        client = await _explorer_client()
         collection = await client.get_collection(name)
 
         # Perform search using query_texts (ChromaDB will handle embedding)
@@ -328,10 +346,13 @@ async def search_collection(
             success=True,
             data=search_results,
             query=request.query,
+            error=_store_note(client),
         )
 
     except HTTPException:
         raise
+    except OwnStoreUnavailable:
+        raise_service_unavailable(context=OWN_STORE_UNAVAILABLE)
     except Exception as e:
         if _is_collection_not_found(e):
             logger.warning(f"Collection not found: {name}")
