@@ -53,6 +53,7 @@ from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.security.constant_time import secure_compare
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import QueryDefaults
@@ -401,11 +402,10 @@ class AutoBotMCPServer(MemoryToolsMixin, MemorySessionToolsMixin, CodeGraphTools
                 return None
 
             key = f"mcp:token:by_secret:{secret_part}"
-            raw = await redis.get(key)
-            if raw is None:
+            if (raw := await redis.get(key)) is None:
                 return None
 
-            record = json.loads(raw if isinstance(raw, str) else raw.decode("utf-8"))
+            record = json.loads(decode_redis_value(raw))
             scopes: List[str] = record.get("scopes") or []
             if not scopes:
                 return None

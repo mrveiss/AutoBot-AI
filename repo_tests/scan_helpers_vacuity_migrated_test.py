@@ -78,8 +78,9 @@ def _repo(root: Path, ssot: str | None, *, fillers: int = 0, sites: str | None =
     (root / "autobot_shared" / "fleet_constants.py").write_text("", encoding="utf-8")
     if ssot is not None:
         (root / "autobot_shared" / "ssot_config.py").write_text(ssot, encoding="utf-8")
-        # The drift checker also reads the TLS SSOT module (#17312); an empty one adds no defaults.
-        (root / "autobot_shared" / "ssot_tls.py").write_text("", encoding="utf-8")
+        # The drift checker also reads the TLS (#17312) and web-research (#22346) SSOT modules; empty ones add none.
+        for split in ("ssot_tls.py", "ssot_web_research.py"):
+            (root / "autobot_shared" / split).write_text("", encoding="utf-8")
         # The env-fork sweep reads all three SSOT modules (#19215); an empty one adds no constants.
         (root / "autobot_shared" / "ssot_constants.py").write_text("", encoding="utf-8")
     if sites is not None:

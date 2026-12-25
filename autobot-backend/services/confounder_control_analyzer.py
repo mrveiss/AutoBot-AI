@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Tuple
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import RedisDatabase
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 
 logger = get_logger(__name__)
@@ -492,10 +493,7 @@ class ConfounderControlAnalyzer(AsyncRedisClientMixin):
 
             results = []
             for r in records:
-                if isinstance(r, bytes):
-                    results.append(json.loads(r.decode("utf-8")))
-                else:
-                    results.append(json.loads(r))
+                results.append(json.loads(decode_redis_value(r)))
             return results
 
         except Exception as e:

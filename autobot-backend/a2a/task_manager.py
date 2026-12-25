@@ -33,6 +33,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import utc_timestamp
 
@@ -186,7 +187,7 @@ class TaskManager:
         raw = self._client().get(_KEY_TASK.format(task_id))
         if raw is None:
             return None
-        return _task_from_json(raw if isinstance(raw, str) else raw.decode("utf-8"))
+        return _task_from_json(decode_redis_value(raw))
 
     def _append_audit(self, task_id: str, event: TraceEvent) -> None:
         key = _KEY_AUDIT.format(task_id)
@@ -251,7 +252,7 @@ class TaskManager:
             pipe.expire(_KEY_AUDIT.format(task_id), ttl)
             pipe.expire(_KEY_TASKS, ttl)
             pipe.execute()
-        return _task_from_json(raw if isinstance(raw, str) else raw.decode("utf-8"))
+        return _task_from_json(decode_redis_value(raw))
 
     def list_tasks(self) -> List[Task]:
         """Return all tasks whose keys are still alive in Redis.
@@ -263,7 +264,7 @@ class TaskManager:
         if not ids:
             return []
 
-        id_strs = [tid if isinstance(tid, str) else tid.decode("utf-8") for tid in ids]
+        id_strs = [decode_redis_value(tid) for tid in ids]
         keys = [_KEY_TASK.format(tid) for tid in id_strs]
         raws = self._client().mget(keys)
 
@@ -271,7 +272,7 @@ class TaskManager:
         expired_ids = []
         for tid, raw in zip(ids, raws):
             if raw is not None:
-                tasks.append(_task_from_json(raw if isinstance(raw, str) else raw.decode("utf-8")))
+                tasks.append(_task_from_json(decode_redis_value(raw)))
             else:
                 # TTL expired — collect for bulk removal from tracking set
                 expired_ids.append(tid)
@@ -358,7 +359,7 @@ class TaskManager:
         raw_entries = self._client().lrange(_KEY_AUDIT.format(task_id), 0, -1)
         result: List[Dict[str, Any]] = []
         for raw in raw_entries:
-            entry = raw if isinstance(raw, str) else raw.decode("utf-8")
+            entry = decode_redis_value(raw)
             result.append(json.loads(entry))
         return result
 

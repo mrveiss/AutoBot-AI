@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A staged transcriber store is put in place before the store is opened, never under an open database."""
 
+import asyncio
 import types
 
 import pytest
@@ -134,20 +135,68 @@ def test_an_explicit_store_location_takes_no_shared_hold(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_swapper_that_never_lets_go_stops_the_store_from_opening(monkeypatch):
-    """#23538 review: a timed-out shared hold must not fall back to opening the database without the hold."""
-    order = []
+async def test_a_store_still_being_moved_at_startup_is_opened_once_the_mover_lets_go(tmp_path, monkeypatch):
+    """#23538 review: never opened without the hold; #23771 review: nor left closed until a restart."""
+    import fcntl
+    import os
+
+    order, opened = [], asyncio.Event()
 
     def _swap():
         raise TimeoutError("still locked")
 
     async def _open(_app):
         order.append("open")
+        opened.set()
 
+    store = tmp_path / "transcriber"
+    monkeypatch.setattr("transcriber.upload_security.transcriber_data_dir", lambda: store)
+    monkeypatch.setattr("transcriber.store_relocation_proposal.propose_store_relocation", _noop)
+    monkeypatch.setattr(store_startup, "_held_fd", None)
+    monkeypatch.setattr(store_startup, "HOLD_WAIT_SECONDS", 0.01)
     monkeypatch.setattr(store_startup, "_apply_staged_relocation", _swap)
     monkeypatch.setattr(store_startup, "_open_store", _open)
-    await store_startup.init_transcriber_store(types.SimpleNamespace())
-    assert order == []  # contrast: test_a_failing_swap_does_not_stop_the_store_from_opening opens it
+    refused, asked = asyncio.Event(), store_startup._shared_hold_now
+    loop = asyncio.get_running_loop()
+
+    def _asked(path):
+        held = asked(path)
+        if not held:
+            loop.call_soon_threadsafe(refused.set)
+        return held
+
+    monkeypatch.setattr(store_startup, "_shared_hold_now", _asked)
+    mover = os.open(tmp_path / "transcriber.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(mover, fcntl.LOCK_EX)
+    app = types.SimpleNamespace(state=types.SimpleNamespace())
+    try:
+        await store_startup.init_transcriber_store(app)
+        await asyncio.wait_for(refused.wait(), 5)
+        assert order == []  # asked while the mover held it, and not opened
+        fcntl.flock(mover, fcntl.LOCK_UN)
+        await asyncio.wait_for(opened.wait(), 5)
+        await asyncio.wait_for(app.state.transcriber_open_task, 5)
+        assert order == ["open"]
+    finally:
+        app.state.transcriber_open_task.cancel()
+        os.close(mover)
+        if store_startup._held_fd is not None:
+            os.close(store_startup._held_fd)
+
+
+@pytest.mark.asyncio
+async def test_a_request_while_the_store_is_not_open_is_told_to_try_again():
+    from fastapi import HTTPException
+
+    from transcriber.deps import get_transcriber_db_from_request
+
+    state = types.SimpleNamespace()
+    request = types.SimpleNamespace(app=types.SimpleNamespace(state=state))
+    with pytest.raises(HTTPException) as refused:
+        await get_transcriber_db_from_request(request)
+    assert refused.value.status_code == 503
+    state.transcriber_db = object()  # contrast: an open store is handed over
+    assert await get_transcriber_db_from_request(request) is state.transcriber_db
 
 
 def test_the_claim_waits_a_bounded_time_and_never_sleeps_past_the_deadline(tmp_path, monkeypatch):
@@ -173,3 +222,55 @@ def test_the_claim_waits_a_bounded_time_and_never_sleeps_past_the_deadline(tmp_p
         os.close(swapper)
         if store_startup._held_fd is not None:
             os.close(store_startup._held_fd)
+
+
+@pytest.mark.asyncio
+async def test_the_copy_taken_again_at_startup_is_recorded_on_its_approval(monkeypatch):
+    recorded = []
+
+    def _swap():
+        store_startup._recopies.append((True, "copied again"))
+        return True
+
+    async def _record(*, ok, body):
+        recorded.append((ok, body))
+
+    async def _open(_app):
+        return None
+
+    monkeypatch.setattr(store_startup, "_recopies", [])
+    monkeypatch.setattr(store_startup, "_apply_staged_relocation", _swap)
+    monkeypatch.setattr(store_startup, "_open_store", _open)
+    monkeypatch.setattr("transcriber.store_relocation_proposal.record_recopy", _record)
+    monkeypatch.setattr("transcriber.store_relocation_proposal.propose_store_relocation", _noop)
+    await store_startup.init_transcriber_store(types.SimpleNamespace())
+    assert recorded == [(True, "copied again")]
+
+
+@pytest.mark.asyncio
+async def test_a_copy_is_recorded_even_when_the_store_is_then_not_opened_and_kept_until_it_is(monkeypatch):
+    recorded, fail = [], [True]
+
+    def _swap():
+        store_startup._recopies.append((True, "copied again"))
+        raise TimeoutError("busy")
+
+    async def _record(*, ok, body):
+        if fail:
+            fail.pop()
+            raise OSError("database down")
+        recorded.append((ok, body))
+
+    monkeypatch.setattr(store_startup, "_recopies", [])
+    monkeypatch.setattr(store_startup, "_apply_staged_relocation", _swap)
+    monkeypatch.setattr(store_startup, "_open_later", lambda _app: None)
+    monkeypatch.setattr("transcriber.store_relocation_proposal.record_recopy", _record)
+
+    monkeypatch.setattr(store_startup, "_RECORD_FIRST_PAUSE_SECONDS", 0)
+    app = types.SimpleNamespace(state=types.SimpleNamespace())
+
+    await store_startup.init_transcriber_store(app)
+    assert store_startup._recopies == [(True, "copied again")] and not recorded  # not lost by a failed write
+
+    await asyncio.wait_for(app.state.transcriber_recopy_task, 5)  # startup itself has arranged the next attempt
+    assert recorded == [(True, "copied again")] and not store_startup._recopies

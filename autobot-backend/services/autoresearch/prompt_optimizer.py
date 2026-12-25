@@ -30,6 +30,7 @@ from typing import Any, Callable, Coroutine, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from constants.ttl_constants import TTL_7_DAYS
 from llm_shared.response_failure import response_failed
 
@@ -550,7 +551,7 @@ class PromptOptimizer(AsyncRedisClientMixin):
             if raw is None:
                 return None
             return Archive.from_json(
-                raw if isinstance(raw, str) else raw.decode("utf-8"),
+                decode_redis_value(raw),
                 PromptVariant,
             )
         except Exception:

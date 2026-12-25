@@ -39,13 +39,13 @@ def service(monkeypatch):
 
 
 async def _ask(svc, **llm_params):
-    return await svc.chat_optimized("agent", "hello", "s1", **llm_params)
+    return await svc.chat_optimized("agent", "hello", "s1", **{"temperature": 0.0, **llm_params})
 
 
 @pytest.mark.parametrize(
     "first,second",
     [
-        ({"temperature": 0.2}, {"temperature": 0.8}),
+        ({"temperature": 0.1}, {"temperature": 0.2}),
         ({"max_tokens": 64}, {"max_tokens": 1024}),
         ({"structured_output": False}, {"structured_output": True}),
     ],

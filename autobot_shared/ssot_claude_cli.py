@@ -10,13 +10,13 @@ Split out of ``ssot_config.py``, which is over the file-size ceiling and may not
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from autobot_shared.paths import project_root
+from autobot_shared.ssot_paths import ssot_env_file
 
 
 class ClaudeCliSettings(BaseSettings):
     """The ``config.path`` fields for the Claude Code CLI."""
 
-    model_config = SettingsConfigDict(env_file=str(project_root() / ".env"), env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
 
     # Override for the `claude` CLI binary (LLC claude_code adapter, GH#12478); empty =
     # PATH, then per-user install locations (set it when ~/.local/bin is off the service PATH).

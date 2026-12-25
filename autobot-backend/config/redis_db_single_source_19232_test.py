@@ -36,7 +36,8 @@ def test_the_canonical_redis_config_follows_main(overridden):
     assert config_pkg.config_manager.get_redis_config()["db"] == 12
 
 
-def test_the_reentry_stub_follows_main(overridden):
+def test_the_reentry_stub_follows_main(overridden, monkeypatch):
+    monkeypatch.setattr("config.manager_stub._real_manager", lambda: None)  # else it forwards (#23781)
     assert config_pkg._ConfigStub().get_redis_config()["db"] == 12
 
 

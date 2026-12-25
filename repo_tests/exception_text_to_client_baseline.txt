@@ -91,7 +91,6 @@ autobot-backend/api/task_workspace_ws.py::snapshot_workspace::HTTPException::f19
 autobot-backend/api/transcripts.py::_run_analysis_session::ws-send::d393e469
 autobot-backend/api/transcripts.py::analyze_transcript_ws::ws-send::760f6653
 autobot-backend/api/triggers.py::create_trigger::HTTPException::f198836b
-autobot-backend/api/user_management/password_change.py::change_password::HTTPException::f198836b
 autobot-backend/api/user_management/users.py::deactivate_user::HTTPException::f198836b
 autobot-backend/api/user_management/users.py::delete_user::HTTPException::f198836b
 autobot-backend/api/vnc_host_actions.py::run_on_host::return-dict::f198836b
@@ -206,7 +205,6 @@ autobot-backend/tools/tool_registry.py::ToolRegistry.map_site::return-dict::23bc
 autobot-backend/tools/tool_registry.py::ToolRegistry.scrape_url::return-dict::23bc3d28
 autobot-backend/transcriber/routes/providers.py::set_provider::HTTPException::f198836b
 autobot-backend/transcriber/routes/transcripts.py::merge_speakers::HTTPException::760f6653
-autobot-backend/transcriber/routes/transcripts.py::merge_speakers::HTTPException::760f6653#2
 autobot-backend/utils/command_utils.py::execute_shell_command::return-dict::3b09cd40
 autobot-backend/utils/gpu_optimization/optimization_strategies.py::enable_mixed_precision::return-dict::91c0fa09
 autobot-backend/utils/gpu_optimization/optimization_strategies.py::optimize_batch_processing::return-dict::9f2c8919

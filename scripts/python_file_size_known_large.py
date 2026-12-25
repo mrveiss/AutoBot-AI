@@ -404,7 +404,7 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot-backend/workflow_scheduler.py": 1070,
     "autobot-npu-worker/npu_worker_pool_test.py": 1010,
     "autobot-slm-backend/api/code_source.py": 700,
-    "autobot-slm-backend/api/code_sync.py": 5733,  # #19352, #19367, #20743, #21334, #18056 (was 5779)
+    "autobot-slm-backend/api/code_sync.py": 5732,  # #19352, #19367, #20743, #21334, #18056 (was 5779)
     "autobot-slm-backend/api/errors.py": 866,
     "autobot-slm-backend/api/infrastructure.py": 700,
     "autobot-slm-backend/api/monitoring.py": 1081,
@@ -460,10 +460,10 @@ KNOWN_LARGE: dict[str, int] = {
     "autobot_shared/plugin_sdk/plugin_load_visibility_test.py": 744,
     "autobot_shared/plugin_sdk/plugin_sdk_test.py": 941,
     "autobot_shared/rate_limiter_test.py": 618,
-    "autobot_shared/redis_client.py": 674,
-    "autobot_shared/redis_management/connection_manager.py": 1275,
+    "autobot_shared/redis_client.py": 673,
+    "autobot_shared/redis_management/connection_manager.py": 1235,
     "autobot_shared/security/ssrf_guard_test.py": 633,
-    "autobot_shared/ssot_config.py": 3154,  # splits: #19319, #15501, #19934, #18057
+    "autobot_shared/ssot_config.py": 3058,  # splits: #19319, #15501, #19934, #18057, #22346
     "autobot_shared/ssot_config_test.py": 746,
     "autobot_shared/ssot_constants.py": 855,
     "autobot_shared/user_management/team_service.py": 659,
