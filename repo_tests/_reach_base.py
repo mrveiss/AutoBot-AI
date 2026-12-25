@@ -364,13 +364,13 @@ def _measure_at_base(reaches: list["Reach[Any]"]) -> None:
 
 
 def _unmeasured(same_module_as: "Reach[Any] | None" = None) -> list["Reach[Any]"]:
-    """Computed declarations the base has not been asked about yet; one module's, or all."""
+    """Declarations the base has not been asked about yet: one module's computed ones, or all it can bound."""
     from repo_tests._reach import REGISTRY  # noqa: PLC0415 - _reach imports this module
 
     return [
         r
         for r in REGISTRY.values()
-        if r.computed
+        if (r.computed or (same_module_as is None and r.bounded_by_base))
         and r.name not in _BASE_COUNT
         and r.name not in _BASE_FAILED
         and (same_module_as is None or r.module == same_module_as.module)
@@ -378,7 +378,7 @@ def _unmeasured(same_module_as: "Reach[Any] | None" = None) -> list["Reach[Any]"
 
 
 def prefetch_base() -> None:
-    """Measure every registered computed declaration in ONE base process.
+    """Measure every registered declaration the base can bound, computed or pinned, in ONE base process.
 
     For a caller that is about to read most floors (the CI half of ``reach_declarations_test``):
     one process imports the shared dependencies once, where a process per module would repeat them.
@@ -429,6 +429,7 @@ def computed_floor(reach: "Reach[Any]") -> int:
 class BaseFloor:
     """Gives :class:`~repo_tests._reach.Reach` its ``floor``: the pinned one, or the base's."""
 
+    name: str
     pinned_floor: int
     min_fraction: float | None
 
@@ -446,3 +447,25 @@ class BaseFloor:
     def computed(self) -> bool:
         """True for a count floor that nothing pinned: there is no constant to go stale."""
         return not self.pinned_floor and self.min_fraction is None
+
+    @property
+    def bounded_by_base(self) -> bool:
+        """True for a pin that is only a lower bound, because the base's floor can take over from it (#23800)."""
+        return bool(self.pinned_floor) and self.min_fraction is None and self.name not in PINNED_BY_DESIGN
+
+    def base_bound(self) -> int | None:
+        """The floor the base gives a pinned declaration; None where the pin must be judged on its own.
+
+        None for a guard pinned by design, and where the base has no usable answer (a new guard, an unreadable
+        base). The caller then checks the pin against its window, so a missing base never passes a stale pin.
+        """
+        if not self.bounded_by_base:
+            return None
+        try:
+            return computed_floor(self)  # type: ignore[arg-type]
+        except BaseUnavailable:
+            return None
+
+    def effective_floor(self) -> int:
+        """The floor :meth:`verify_floor` holds the sweep to: never below the pin, and rising with the base (#23800)."""
+        return max(self.floor, self.base_bound() or 0)

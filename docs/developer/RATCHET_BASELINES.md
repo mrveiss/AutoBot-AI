@@ -663,7 +663,8 @@ folder cannot read as a clean 0.
   the bare ones not yet migrated.
   - The slack and floor-window checks fail only under `AUTOBOT_REACH_AUDIT` (trains, a push to main, a merge group); on an
     ordinary PR they only warn. A real loss below the floor fails everywhere.
-  - Once a floor drifts into its band, later merge-group and train runs stay red until the re-pin PR lands.
+  - Once a floor that can go stale (#23800, below) drifts into its band, later merge-group and train runs stay red
+    until the re-pin PR lands.
   - An equality pin (`growth=0`, no skips) cannot be re-pinned mid-window by the script. The re-pin workflow's failing
     last step, with an `::error::` line naming the floor, is the signal that it needs a hand re-pin: set the pinned
     number to the live population and name in its comment the file that grew it (`env-alias-census` went 459 to 460
@@ -696,10 +697,17 @@ folder cannot read as a clean 0.
   Three other guards that comment names (`chromadb-bind-launch-sites` 4-2,
   `chromadb-bind-host-override-candidates` 38-15, `dpkg-ansible-registrations` 6-3) do not meet that
   premise and use computed floors.
-  `scripts/repin_reach_floors.py` now UNPINs a
+  `scripts/repin_reach_floors.py` UNPINs a
   literal floor the base can compute once the computed floor reaches the pin (it removes the `floor=` line; a
-  computed floor below the pin keeps the pin, so no floor is lowered, #23582), so a pin cannot go stale. A new
-  guard pins `floor=` in its own PR until the next repin workflow run unpins it.
+  computed floor below the pin keeps the pin, so no floor is lowered, #23582). A new
+  guard pins `floor=` in its own PR until the base has it and its computed floor reaches the pin.
+- **When a pin goes stale (#23800):** a pin the base can measure is a lower bound. `verify_floor` holds the sweep to
+  the higher of the pin and the computed floor (`effective_floor`), and ordinary growth never makes that pin stale:
+  the script leaves it until it can unpin it. Two kinds are still checked against their window and re-pinned: a
+  guard the base cannot measure (new in the PR, or a computed floor of zero or less) and one in `PINNED_BY_DESIGN`.
+  Between the base passing a pin and the unpin run, a guard's own `examined()` and `completed()` calls still read
+  the bare pin, so that an ordinary guard run does not measure the base; `reach_declarations_test` applies the
+  higher bound to every declaration.
 
 ## Path-filter entries are declared in place, not in a table (#21205)
 
