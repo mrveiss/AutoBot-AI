@@ -177,16 +177,18 @@ test_response_time() {
     SERVICES_TESTED=$((SERVICES_TESTED + 1))
     echo -n "  $name response time... "
 
-    response_time=$(timeout 10 curl -w "%{time_total}" -s -o /dev/null "$url" 2>/dev/null || echo "timeout")
-    if [ "$response_time" != "timeout" ] && [ $(echo "$response_time < 2.0" | bc -l 2>/dev/null || echo 0) -eq 1 ]; then
+    # curl prints its timing even when the request fails, so its exit status decides (#19316).
+    if ! response_time=$(timeout 10 curl -w "%{time_total}" -s -o /dev/null "$url" 2>/dev/null); then
+        echo -e "${RED}❌ FAIL (no response)${NC}"
+        ERRORS+=("$name: No response within 10s")
+        return 0
+    fi
+
+    SERVICES_PASSED=$((SERVICES_PASSED + 1))
+    if [ "$(echo "$response_time < 2.0" | bc -l 2>/dev/null || echo 0)" = 1 ]; then
         echo -e "${GREEN}✅ PASS (${response_time}s)${NC}"
-        SERVICES_PASSED=$((SERVICES_PASSED + 1))
-    elif [ "$response_time" != "timeout" ]; then
-        echo -e "${YELLOW}⚠️  SLOW (${response_time}s)${NC}"
-        SERVICES_PASSED=$((SERVICES_PASSED + 1))
     else
-        echo -e "${RED}❌ TIMEOUT${NC}"
-        ERRORS+=("$name: Response timeout (>10s)")
+        echo -e "${YELLOW}⚠️  SLOW (${response_time}s)${NC}"
     fi
 }
 

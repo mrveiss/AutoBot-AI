@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -45,18 +46,25 @@ _SERVICES = {
 }
 
 
+@contextmanager
+def _config_holding(configured: dict):
+    """The registry's config, replaced by one that holds only *configured* paths."""
+    with patch.object(service_registry, "config") as config:
+        config.get.side_effect = lambda key, default=None: default  # flat: a dotted key is never found
+        config.get_nested.side_effect = lambda path, default=None: configured.get(path, default)
+        config.get_timeout.return_value = 5
+        yield
+
+
 def _registry(mode: DeploymentMode, configured: dict) -> ServiceRegistry:
     """A registry built in *mode*, over two services and a config that holds only *configured* paths."""
     with (
         patch.object(service_registry, "SERVICE_DEFINITIONS", _SERVICES),
-        patch.object(service_registry, "config") as config,
+        _config_holding(configured),
         patch.object(ServiceRegistry, "_cached_default_services", None),
         patch.object(ServiceRegistry, "_cached_host_patterns", None),
         patch.object(ServiceRegistry, "_detect_deployment_mode", return_value=mode),
     ):
-        config.get.side_effect = lambda key, default=None: default  # flat: a dotted key is never found
-        config.get_nested.side_effect = lambda path, default=None: configured.get(path, default)
-        config.get_timeout.return_value = 5
         return ServiceRegistry()
 
 
@@ -103,7 +111,7 @@ _HOST_VARS = {
 
 
 def _distributed_hosts(monkeypatch, hosts: dict) -> dict:
-    """The hosts of the real services, with the mode and each service's host set through the environment."""
+    """The hosts of the real services, with the mode and each host set only through the environment."""
     assert set(_HOST_VARS) == set(SERVICE_DEFINITIONS) - {"redis"}
     monkeypatch.setenv("AUTOBOT_DEPLOYMENT_MODE", "distributed")
     for name, variable in _HOST_VARS.items():
@@ -112,6 +120,7 @@ def _distributed_hosts(monkeypatch, hosts: dict) -> dict:
     monkeypatch.setenv("AUTOBOT_REDIS_HOST", hosts["redis"])
     vm = VMConfig(_env_file=None)
     with (
+        _config_holding({}),  # an operator's domain or service host would win over the variables
         patch("autobot_shared.service_registry_core.ssot_config", SimpleNamespace(vm=vm, port=ssot_config.port)),
         patch.object(ServiceRegistry, "_cached_default_services", None),
         patch.object(ServiceRegistry, "_cached_host_patterns", None),
