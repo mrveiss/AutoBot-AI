@@ -28,7 +28,7 @@ from auth_middleware import check_admin_permission
 from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.error_utils import safe_http_detail
 from autobot_shared.logging_manager import get_logger
-from knowledge.own_store import own_store_path, with_own_store
+from knowledge.own_store import OWN_STORE_UNAVAILABLE, own_store_path, with_own_store
 from utils.async_chromadb_client import get_async_chromadb_client
 
 logger = get_logger(__name__)
@@ -58,6 +58,11 @@ def _is_collection_not_found(exc: Exception) -> bool:
 async def _explorer_client():
     """The default store, plus the knowledge base's own store when that is a separate one (#23775)."""
     return await with_own_store(await get_async_chromadb_client(), own_store_path())
+
+
+def _store_note(client) -> str | None:
+    """The response ``error`` of a partial read: set when the knowledge base's own store was not readable."""
+    return OWN_STORE_UNAVAILABLE if getattr(client, "own_unavailable", False) is True else None
 
 
 # ============================================================================
@@ -110,7 +115,7 @@ async def list_collections(
                 # Include collection with partial data
                 collections_data.append(CollectionMetadata(name=name, count=0, metadata=None))
 
-        return CollectionListResponse(success=True, data=collections_data)
+        return CollectionListResponse(success=True, data=collections_data, error=_store_note(client))
 
     except Exception as e:
         logger.error(f"Failed to list ChromaDB collections: {e}")
@@ -155,6 +160,7 @@ async def get_collection_detail(
                 count=count,
                 metadata=collection.metadata,
             ),
+            error=_store_note(client),
         )
 
     except Exception as e:
@@ -239,6 +245,7 @@ async def list_documents(
                 "quarantined_ids": quarantined,
             },
             total=total,
+            error=_store_note(client),
         )
 
     except HTTPException:
@@ -334,6 +341,7 @@ async def search_collection(
             success=True,
             data=search_results,
             query=request.query,
+            error=_store_note(client),
         )
 
     except HTTPException:

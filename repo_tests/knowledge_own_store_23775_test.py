@@ -44,7 +44,7 @@ def two_stores(tmp_path, monkeypatch):
     monkeypatch.setattr(sync_mod, "_sync_client_cache", {})
     monkeypatch.setattr(own_store, "own_collection_names", lambda: {"autobot_memory"})
     _seed("data/chromadb", {"autobot_memory": 1, _COMPANY: 2, "autobot_docs": 2})
-    _seed(tmp_path / "own", {"autobot_memory": 3, "autobot_docs": 1})
+    _seed(tmp_path / "own", {"autobot_memory": 3, "autobot_docs": 1, "company_tenant-archived": 1})
     yield str(tmp_path / "own")
     SharedSystemClient.clear_system_cache()
 
@@ -53,7 +53,7 @@ async def _view(path):
     return await own_store.with_own_store(await async_mod.get_async_chromadb_client(), path)
 
 
-async def test_each_name_is_listed_once_and_served_by_the_store_that_writes_it(two_stores):
+async def test_the_own_store_adds_only_the_knowledge_base_collections(two_stores):
     view = await _view(two_stores)
     names = await view.list_collections()
     counts = {name: await (await view.get_collection(name)).count() for name in names}

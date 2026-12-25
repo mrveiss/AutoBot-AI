@@ -94,9 +94,33 @@ async def test_the_explorer_still_reaches_default_store_collections(stores):
     assert missing.value.status_code == 404
 
 
-async def test_a_collection_only_the_own_store_holds_is_shown(stores):
-    stores.opened[stores.own].collections["autobot_memory_optimized"] = _Collection("autobot_memory_optimized", ["o"])
-    assert (await _listed())["autobot_memory_optimized"] == 1
+async def test_the_own_store_contributes_only_the_knowledge_base_collections(stores):
+    """A stale copy in the configured directory must not bring back an archived or deleted collection."""
+    stale = "company_tenant-archived"
+    for name in (stale, "autobot_memory_optimized"):
+        stores.opened[stores.own].collections[name] = _Collection(name, ["old"])
+    assert set(await _listed()) == {"autobot_docs", "autobot_memory", _COMPANY}
+    with pytest.raises(HTTPException) as missing:
+        await get_collection_detail(name=stale, _=True)
+    assert missing.value.status_code == 404
+
+
+@pytest.mark.parametrize("broken", ["names", "store"])
+async def test_an_unreadable_own_store_leaves_the_default_results_and_says_so(stores, monkeypatch, broken):
+    def _fail():
+        raise RuntimeError("redis down")
+
+    if broken == "names":
+        monkeypatch.setattr(own_store, "own_collection_names", _fail)
+    else:
+        del stores.opened[stores.own]  # opening it raises
+    response = await list_collections(_=True)
+    assert response.error == own_store.OWN_STORE_UNAVAILABLE
+    assert {c.name for c in response.data} == {"autobot_docs", "autobot_memory", _COMPANY}
+    assert (await get_collection_detail(name=_COMPANY, _=True)).error == own_store.OWN_STORE_UNAVAILABLE
+    with pytest.raises(HTTPException) as unknown:
+        await get_collection_detail(name="absent", _=True)
+    assert unknown.value.status_code == 500, "absence is unknown while a store is unreadable"
 
 
 @pytest.mark.parametrize("path", ["data/chromadb", "./data/chromadb"])
@@ -113,13 +137,35 @@ async def test_a_configured_directory_with_no_store_is_not_opened(stores, tmp_pa
 
 
 async def test_the_graph_memory_section_reads_the_main_collection(stores):
-    default = AsyncChromaDBClient(await async_mod.get_async_chromadb_client())
-    kb = SimpleNamespace(_async_chroma_client=default, chromadb_path=stores.own, ownership_manager=None)
-    built = await _built_buckets(kb, GraphRequest(), viewer(admin=True))
+    built = await _graph(stores, "autobot_memory")
     ids = {node["id"] for node in built["nodes"]}
     assert {f"bucket:autobot_memory:m{i}" for i in (1, 2, 3)} <= ids
     assert f"bucket:{_COMPANY}:c1" in ids, "company collections stay reachable"
     assert "bucket:autobot_docs:live-doc" in ids
+
+
+async def _graph(stores, bound):
+    default = AsyncChromaDBClient(await async_mod.get_async_chromadb_client())
+    kb = SimpleNamespace(
+        _async_chroma_client=default, chromadb_path=stores.own, chromadb_collection=bound, ownership_manager=None
+    )
+    return await _built_buckets(kb, GraphRequest(), viewer(admin=True))
+
+
+async def test_the_graph_memory_section_holds_the_collection_bound_after_a_switch(stores):
+    switched = "autobot_memory__model__abcd1234"
+    stores.opened[stores.own].collections[switched] = _Collection(switched, ["s1"])
+    built = await _graph(stores, switched)
+    node = next(n for n in built["nodes"] if n["id"] == f"bucket:{switched}:s1")
+    assert node["section"] == "memory" and switched not in built["unmapped"]
+
+
+async def test_the_graph_marks_memory_failed_when_the_own_store_cannot_be_opened(stores):
+    del stores.opened[stores.own]
+    built = await _graph(stores, "autobot_memory")
+    memory = next(s for s in built["sections"] if s["key"] == "memory")
+    assert memory["failed"] and memory["total"] is None
+    assert f"bucket:{_COMPANY}:c1" in {n["id"] for n in built["nodes"]}
 
 
 async def test_cleanup_never_touches_the_default_copy_of_the_main_collection(stores):

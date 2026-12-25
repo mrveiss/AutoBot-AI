@@ -82,7 +82,12 @@ async def delete_empty_collection(name: str) -> tuple[bool, str | None]:
     """Delete *name* if it exists and is still empty; (done, reason). Only the approval handler calls this."""
     if not is_kb_collection(name):  # defence in depth: an approval's context is data, not a registry
         return False, "the collection is not a knowledge-base collection; nothing deleted"
-    if name in await names_shadowed_in_default(own_store_path()):
+    try:
+        shadowed = await names_shadowed_in_default(own_store_path())
+    except Exception as exc:  # unknown is not "not shadowed": nothing is deleted
+        logger.warning("Empty-collection delete of %s did not run: %s", name, exc)
+        return False, f"the delete did not run ({type(exc).__name__}); nothing deleted"
+    if name in shadowed:
         return False, "the name is the knowledge base's own collection, in another store; nothing deleted"
     client = await get_async_chromadb_client()
     collection = await client.get_collection_or_none(name)

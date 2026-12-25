@@ -6,27 +6,41 @@
 
 The knowledge base writes its own collections at ``memory.chromadb.path``. Everything else, company
 knowledge bases included, is written at the default store. A reader that shows both uses
-:func:`with_own_store`, which serves each name from the store its writers use:
+:func:`with_own_store`:
 
-* the knowledge base's collections (:func:`own_collection_names`) come from its own store, so a
-  same-named copy left in the default store never hides the live one;
-* every other name comes from the default store, so a copy of it in the configured directory (an
-  operator who copied the whole store there) never hides the live one.
+* the own store contributes ONLY the knowledge base's collections (:func:`own_collection_names`), and for
+  those it wins over a same-named copy in the default store;
+* every other name comes from the default store alone. A copy in the configured directory (an operator who
+  copied the whole store there) is never shown, so it cannot bring back a collection that was archived or
+  deleted in the default store.
 
-A name that only one store holds is served from that store. When the path is the default one, or a
-ChromaDB server is configured, there is one store and the default client is returned unchanged.
-Nothing here creates a store or a collection, and nothing writes.
+A read degrades: when the own store or its names cannot be read, the default store is still served and
+the view says ``own_unavailable``. The delete checks (:func:`names_shadowed_in_default`) stay strict.
+When the path is the default one, or a ChromaDB server is configured, there is one store and the default
+client is returned unchanged. Nothing here creates a store or a collection, and nothing writes.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
-from typing import Any, Callable, Iterable, List
+from typing import Any, Callable, Dict, Iterable, List
 
+from autobot_shared.logging_manager import get_logger
+from autobot_shared.logging_once import log_once
 from config.manager import get_config_manager
 from utils.async_chromadb_client import get_async_chromadb_client
 from utils.chromadb_client import chromadb_endpoint
+
+logger = get_logger(__name__)
+
+#: What a response says when only the default store could be read. It names no path.
+OWN_STORE_UNAVAILABLE = "The knowledge base's own store is unavailable; only the default store is shown."
+
+
+class OwnStoreUnavailable(RuntimeError):
+    """A name the default store does not hold, while the own store could not be read: absence is unknown."""
 
 
 def own_store_path() -> str:
@@ -44,6 +58,11 @@ def is_separate_store(path: str) -> bool:
     return own.resolve() != Path(default).resolve() and (own / "chroma.sqlite3").is_file()
 
 
+def configured_collection_name() -> str:
+    """The configured collection, read as ``KnowledgeBaseCore._init_chromadb_config`` reads it."""
+    return str(get_config_manager().get("memory.chromadb.collection_name", "autobot_memory"))
+
+
 def own_collection_names() -> set[str]:
     """The collections the knowledge base writes: the configured one and the active embedding space's."""
     from services.kb_wipe_chroma import kb_collection_names
@@ -52,33 +71,53 @@ def own_collection_names() -> set[str]:
 
 
 class BothStores:
-    """The read side of a Chroma client over the knowledge base's own store and the default one."""
+    """The read side of a Chroma client: the default store, with the knowledge base's collections laid over it."""
 
-    def __init__(self, default: Any, own: Any, own_names: Iterable[str]) -> None:
-        self._default, self._own, self._own_names = default, own, frozenset(own_names)
+    def __init__(self, default: Any, held: Dict[str, Any], own_unavailable: bool = False) -> None:
+        self._default, self._held, self.own_unavailable = default, held, own_unavailable
 
     async def list_collections(self) -> List[str]:
-        """Every name of either store, once."""
-        listed = [*await self._default.list_collections(), *await self._own.list_collections()]
-        return sorted({item if isinstance(item, str) else item.name for item in listed})
+        """Every name of the default store and every collection held from the own store, once."""
+        listed = await self._default.list_collections()
+        return sorted({item if isinstance(item, str) else item.name for item in listed} | set(self._held))
 
     async def get_collection(self, name: str) -> Any:
-        """The collection from the store that wins for *name*; raises as the client does when neither has it."""
-        first, second = (self._own, self._default) if name in self._own_names else (self._default, self._own)
-        collection = await first.get_collection_or_none(name)
-        return collection if collection is not None else await second.get_collection(name)
+        """The own store's collection when it holds *name*, else the default store's."""
+        if name in self._held:
+            return self._held[name]
+        if not self.own_unavailable:
+            return await self._default.get_collection(name)
+        collection = await self._default.get_collection_or_none(name)
+        if collection is None:
+            raise OwnStoreUnavailable("the knowledge base's own store is unavailable")
+        return collection
 
 
-async def with_own_store(default: Any, path: str, wrap: Callable[[Any], Any] | None = None) -> Any:
-    """*default*, or a view over it and the store at *path* when that is a separate one.
-
-    *wrap* adapts the own store's client to the interface *default* has.
-    """
-    if not is_separate_store(path):
-        return default
+async def _held_collections(path: str, names: Iterable[str] | None, wrap: Callable[[Any], Any] | None) -> dict:
+    """``{name: collection}`` for each of the knowledge base's names that the own store holds."""
+    if names is None:
+        names = await asyncio.to_thread(own_collection_names)
     own = await get_async_chromadb_client(db_path=path)
-    names = await asyncio.to_thread(own_collection_names)
-    return BothStores(default, wrap(own) if wrap else own, names)
+    client = wrap(own) if wrap else own
+    found = {name: await client.get_collection_or_none(name) for name in names}
+    return {name: collection for name, collection in found.items() if collection is not None}
+
+
+async def with_own_store(
+    default: Any, path: str, names: Iterable[str] | None = None, wrap: Callable[[Any], Any] | None = None
+) -> Any:
+    """*default*, or a view over it and the knowledge base's collections in the separate store at *path*.
+
+    *names* are the knowledge base's collections (default: :func:`own_collection_names`); *wrap* adapts the
+    own store's client to the interface *default* has.
+    """
+    try:
+        if not is_separate_store(path):
+            return default
+        return BothStores(default, await _held_collections(path, names, wrap))
+    except Exception as exc:  # a read degrades to the default store and says so
+        log_once(logger, logging.WARNING, "own-store", "Knowledge base store unavailable (%s)", type(exc).__name__)
+        return BothStores(default, {}, own_unavailable=True)
 
 
 async def names_shadowed_in_default(path: str) -> set[str]:

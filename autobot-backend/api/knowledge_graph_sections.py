@@ -12,8 +12,15 @@ from api.schemas_knowledge_graph import GraphRequest
 from autobot_shared.logging_manager import get_logger
 from knowledge.backends.async_chromadb_adapter import AsyncChromaDBClient
 from knowledge.graph_bucket_visibility import viewer_for
-from knowledge.graph_buckets import CODE_SECTION_KEY, attach_section_nodes, build_bucket_sections, section_report
-from knowledge.own_store import with_own_store
+from knowledge.graph_buckets import (
+    CODE_SECTION_KEY,
+    MEMORY_SECTION_KEY,
+    attach_section_nodes,
+    build_bucket_sections,
+    mark_section_failed,
+    section_report,
+)
+from knowledge.own_store import configured_collection_name, with_own_store
 
 logger = get_logger(__name__)
 
@@ -37,12 +44,17 @@ def facts_section(page: FactsPage, offset: int) -> Dict[str, Any]:
 
 
 async def _bucket_client(kb: Any) -> Any:
-    """The default store's client, plus the knowledge base's own store when its path is a separate one (#23775)."""
+    """The default store's client, plus the knowledge base's own store when its path is a separate one (#23775).
+
+    The names are the collection the KB has bound and the configured one, so no Redis read is needed.
+    """
     client = getattr(kb, "_async_chroma_client", None)
     path = getattr(kb, "chromadb_path", None)
     if client is None or not isinstance(path, str):
         return client
-    return await with_own_store(client, path, wrap=AsyncChromaDBClient)
+    bound = getattr(kb, "chromadb_collection", None)
+    names = {name for name in (bound, configured_collection_name()) if isinstance(name, str)}
+    return await with_own_store(client, path, names=names, wrap=AsyncChromaDBClient)
 
 
 async def _built_buckets(kb: Any, body: GraphRequest, viewer: Any) -> Dict[str, Any]:
@@ -53,6 +65,8 @@ async def _built_buckets(kb: Any, body: GraphRequest, viewer: Any) -> Dict[str, 
         built = await build_bucket_sections(
             client, viewer, getattr(kb, "ownership_manager", None), limit=body.max_facts, offset=body.offset, kb=kb
         )
+    if getattr(client, "own_unavailable", False) is True:  # the main collection could not be read (#23775)
+        mark_section_failed(built, MEMORY_SECTION_KEY)
     return built
 
 
