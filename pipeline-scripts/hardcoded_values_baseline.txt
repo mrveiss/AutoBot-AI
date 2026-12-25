@@ -714,16 +714,11 @@
 2|ssot|autobot-infrastructure/shared/scripts/check_ai_stack_health.sh|:8080
 1|ssot|autobot-infrastructure/shared/scripts/check_status.sh|:6379
 1|other|autobot-infrastructure/shared/scripts/comprehensive_code_profiler.py|60
-2|other|autobot-infrastructure/shared/scripts/debug/debug_frontend_browser.py|http://10.0.0.2:5173
-1|ssot|autobot-infrastructure/shared/scripts/debug/debug_frontend_browser.py|:5173
-3|other|autobot-infrastructure/shared/scripts/debug/debug_frontend_browser_headless.py|http://10.0.0.2:5173
-2|ssot|autobot-infrastructure/shared/scripts/debug/debug_frontend_browser_headless.py|:5173
 1|ssot|autobot-infrastructure/shared/scripts/deployment/start_all_containers.sh|:6379
 2|ssot|autobot-infrastructure/shared/scripts/deployment/start_all_containers.sh|:8080
 2|ssot|autobot-infrastructure/shared/scripts/deployment/start_all_containers.sh|:8081
 1|other|autobot-infrastructure/shared/scripts/deployment_rollback.py|120
 1|other|autobot-infrastructure/shared/scripts/deployment_rollback.py|300
-1|ssot|autobot-infrastructure/shared/scripts/export_service_keys.py|:6379
 1|ssot|autobot-infrastructure/shared/scripts/infrastructure/deploy_browser_vnc_services.sh|:6080
 1|other|autobot-infrastructure/shared/scripts/install-bare-metal.sh|"/opt/autobot
 2|other|autobot-infrastructure/shared/scripts/install-bare-metal.sh|http://backend;

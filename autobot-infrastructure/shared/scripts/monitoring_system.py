@@ -20,14 +20,12 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict
+from urllib.parse import urlsplit
 
 import psutil
-
-# Runs from any directory with no PYTHONPATH: put the repository root on the path for
-# `autobot_shared` (#18289).
 import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
-from autobot_shared.network_constants import ServiceURLs  # noqa: E402
+from autobot_shared.network_constants import NetworkConstants, ServiceURLs  # noqa: E402
 from autobot_shared.ssot_constants import TimingConstants  # noqa: E402
 
 try:
@@ -290,18 +288,19 @@ class SystemMonitor:
         metrics = {"timestamp": datetime.now().isoformat(), "services": {}}
 
         # Monitor AutoBot services
+        frontend = urlsplit(ServiceURLs.FRONTEND_VM)
         services_to_monitor = [
             {
                 "name": "backend",
                 "url": f"{ServiceURLs.BACKEND_API}/api/system/health",
-                "port": 8001,
+                "port": NetworkConstants.BACKEND_PORT,
             },
             {
                 "name": "frontend",
                 "url": ServiceURLs.FRONTEND_VM,
-                "port": 5173,
-            },  # FIXED: Frontend on VM1 (10.0.0.2)
-            {"name": "redis", "url": None, "port": 6379},
+                "port": frontend.port or (443 if frontend.scheme == "https" else 80),
+            },
+            {"name": "redis", "url": None, "port": NetworkConstants.REDIS_PORT},
         ]
 
         for service in services_to_monitor:

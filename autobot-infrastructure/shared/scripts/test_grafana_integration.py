@@ -26,6 +26,12 @@ def main() -> int:
     Behind a ``main()`` guard the import is inert and the script still runs.
     """
     sys.path.insert(0, str(Path(__file__).parent.parent))
+    import repo_root_bootstrap  # noqa: F401 - puts the repo root on sys.path (#22566)
+
+    from autobot_shared.ssot_config import config
+
+    # The monitoring role serves Grafana under this path of the SLM's web server.
+    grafana = f"https://{config.vm.slm}/grafana"
     print("=" * 70)
     print("Testing Phase 4 Grafana Integration (Issue #347)")
     print("=" * 70)
@@ -121,22 +127,22 @@ def main() -> int:
     print("=" * 70)
 
     print("\n📋 Next Steps to Deploy:")
-    print("1. Install Grafana: docker run -d -p 3000:3000 grafana/grafana")
+    print(f"1. Install Grafana: docker run -d -p {config.port.grafana}:3000 grafana/grafana")
     print("2. Mount configs:")
     print("   -v ./config/grafana/grafana.ini:/etc/grafana/grafana.ini")
     print("   -v ./config/grafana/provisioning:/etc/grafana/provisioning")
     print("   -v ./config/grafana/dashboards:/var/lib/grafana/dashboards")
-    print("3. Access Grafana at http://10.0.0.4:3000")
+    print(f"3. Access Grafana at {grafana}")
     print("4. Default credentials: admin/admin (change on first login)")
     print("5. Dashboards auto-provision from config/grafana/dashboards/")
 
     print("\n📊 Available Dashboards:")
-    print("- Overview:   http://10.0.0.4:3000/d/autobot-overview")
-    print("- System:     http://10.0.0.4:3000/d/autobot-system")
-    print("- Workflow:   http://10.0.0.4:3000/d/autobot-workflow")
-    print("- Errors:     http://10.0.0.4:3000/d/autobot-errors")
-    print("- Claude API: http://10.0.0.4:3000/d/autobot-claude-api")
-    print("- GitHub:     http://10.0.0.4:3000/d/autobot-github")
+    print(f"- Overview:   {grafana}/d/autobot-overview")
+    print(f"- System:     {grafana}/d/autobot-system")
+    print(f"- Workflow:   {grafana}/d/autobot-workflow")
+    print(f"- Errors:     {grafana}/d/autobot-errors")
+    print(f"- Claude API: {grafana}/d/autobot-claude-api")
+    print(f"- GitHub:     {grafana}/d/autobot-github")
 
     print("\n🔗 Vue Component Usage:")
     print('<GrafanaDashboard dashboard="overview" />')
