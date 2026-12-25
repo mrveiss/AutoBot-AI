@@ -13,6 +13,13 @@ Security model
 - Commands are tokenised with shlex.split() and the first token (the
   executable name) is checked against ALLOWED_EXECUTABLES.  Any command
   whose first token is not in that frozenset is rejected with HTTP 400.
+- One command per request: a standalone shell operator (``&&``, ``|``, ``>``)
+  is refused, quoted or not, since no shell runs one (#23785).
+- An executable given with a path is accepted only from the system program
+  directories (#23785).
+- No shell reads the command on the SLM host.  Over SSH the node's login shell
+  does, so every word is quoted with shlex.join() and reaches the program as
+  written: no operator, expansion or glob takes effect (#23785).
 - This allowlist approach replaces the prior denylist, which was trivially
   bypassed via semicolons, &&, shell-newline chaining, python3 -c, eval,
   and many other vectors (#3421).
@@ -25,6 +32,7 @@ Security model
 import asyncio
 import logging
 import os
+import re
 import shlex
 import time
 import uuid
@@ -37,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.network_utils import is_local_ip
+from autobot_shared.secret_file_names import is_secret_file_name
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import effective_ssh_port, effective_ssh_user
 from autobot_shared.subprocess_reap import kill_reap_and_drain
@@ -100,6 +109,9 @@ ALLOWED_EXECUTABLES: frozenset[str] = frozenset(
     }
 )
 
+# The only directories an executable may be named from; a bare name uses PATH.
+_SYSTEM_PROGRAM_DIRS: frozenset[str] = frozenset({"/bin", "/usr/bin", "/sbin", "/usr/sbin"})
+
 # Permitted git subcommands (second token after "git").
 # Explicit subcommand is always required — bare "git stash" etc. are rejected.
 _GIT_ALLOWED_SUBCOMMANDS: frozenset[str] = frozenset(
@@ -139,6 +151,15 @@ _FIND_BLOCKED_FLAGS: frozenset[str] = frozenset(
 )
 
 
+# A whole word that a shell would read as an operator: && || | |& ; & and the redirections.
+_SHELL_OPERATOR_RE = re.compile(r"&&|\|\||\|&|;;|[|;&]|&>>?|\d*(?:>>|>&|>\||<<<|<<|<&|<>|>|<)(?:\d+|-)?")
+
+
+def _rejected(reason: str) -> HTTPException:
+    """The HTTP 400 that reports a refused command."""
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Command rejected: {reason}")
+
+
 def _validate_find_args(tokens: list[str]) -> None:
     """Reject ``find`` invocations that carry write or execution flags.
 
@@ -160,13 +181,7 @@ def _validate_find_args(tokens: list[str]) -> None:
     if blocked:
         bad = ", ".join(sorted(blocked))
         logger.warning("Command rejected — find contains destructive/exec flag(s): %s", bad)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Command rejected: find flag(s) {bad} are not permitted "
-                "(only read-only find operations are allowed)"
-            ),
-        )
+        raise _rejected(f"find flag(s) {bad} are not permitted (only read-only find operations are allowed)")
 
 
 # ---------------------------------------------------------------------------
@@ -190,159 +205,115 @@ _SENSITIVE_PATH_PREFIXES: tuple[str, ...] = (
     "/sys/",
     "/run/secrets",
     "/var/lib/",  # databases, docker volumes, snapd state, etc.
-    "/var/log/auth",  # auth.log / auth.log.* — keep general /var/log/ readable
+    "/var/log/auth",  # an auth/ directory; its log files are in _SENSITIVE_NAME_PREFIXES
     "/boot/",
     "/snap/",
 )
 
-# Filename patterns (basename only) that are always blocked regardless of
-# directory, because they commonly hold secrets or credentials.
-_SENSITIVE_FILENAME_SUFFIXES: tuple[str, ...] = (
-    ".env",
-    ".key",
-    ".pem",
-    ".crt",
-    ".cert",
-    ".pfx",
-    ".p12",
-    ".secret",
-    ".passwd",
-    ".password",
-    ".credentials",
-    ".token",
-    ".htpasswd",
-    ".netrc",
-    "id_rsa",
-    "id_ecdsa",
-    "id_ed25519",
-    "id_dsa",
-    "authorized_keys",
-    "known_hosts",
-)
+# Matched as the start of a file name, not as a directory: auth.log, auth.log.1, auth.log-20261223.
+_SENSITIVE_NAME_PREFIXES: tuple[str, ...] = ("/var/log/auth.",)
+
+
+def _file_operands(args: list[str]) -> list[str]:
+    """The arguments cat/head/tail would open: the non-options, and everything after ``--``.
+
+    None of the three has an option whose value is a file, so an option is never judged.
+    """
+    end = args.index("--") if "--" in args else len(args)
+    return [arg for arg in args[:end] if not arg.startswith("-")] + args[end + 1 :]
+
+
+def _refuse_file_read(executable: str, arg: str, reason: str) -> HTTPException:
+    """Log a refused file read and build the HTTP 400 that reports it."""
+    logger.warning("Command rejected — %r may not read %r: %s", executable, arg, reason)
+    return _rejected(f"{executable!r} is not permitted to read {arg!r} — {reason}.")
+
+
+def _check_restricted_location(executable: str, path: str) -> None:
+    """Refuse a relative path, or one under *_SENSITIVE_PATH_PREFIXES*."""
+    # Require absolute paths — relative paths bypass the prefix denylist
+    # because the working directory on the remote host is unpredictable.
+    if not os.path.isabs(path):
+        logger.warning("Command rejected — %r argument %r is not an absolute path", executable, path)
+        raise _rejected(f"file-read commands must use absolute paths, got {path!r}")
+
+    # Normalise to collapse ../ traversal attempts.  normpath keeps a leading "//",
+    # which Linux opens as "/", so it is collapsed before the prefix match.
+    normalised = "/" + os.path.normpath(path).lstrip("/")
+    for prefix in _SENSITIVE_PATH_PREFIXES:
+        root = prefix.rstrip("/")
+        if normalised == root or normalised.startswith((root + "/", *_SENSITIVE_NAME_PREFIXES)):
+            raise _refuse_file_read(executable, path, "path is restricted")
 
 
 def _check_sensitive_path(executable: str, tokens: list[str]) -> None:
     """Validate that file-read commands do not target sensitive paths.
 
-    Applies only to executables in *_FILE_READ_EXECUTABLES*.  Each argument
-    that looks like a file path (does not start with '-') is normalised with
-    os.path.normpath and then checked against *_SENSITIVE_PATH_PREFIXES* and
-    *_SENSITIVE_FILENAME_SUFFIXES*.
+    Applies only to executables in *_FILE_READ_EXECUTABLES*.  An argument with a
+    '/' must be absolute and outside *_SENSITIVE_PATH_PREFIXES*.  Every file
+    argument, a bare name such as ``.env`` included, is also judged by the shared
+    ``is_secret_file_name``, part by part, so ``.kube/config`` counts (#23659).
+    A number such as the 100 in ``tail -n 100`` is not a secret name.
 
     Raises HTTPException 400 if any argument references a sensitive path.
     """
     if executable not in _FILE_READ_EXECUTABLES:
         return
 
-    for arg in tokens[1:]:
-        # Skip option flags (e.g. -n, --lines=10) and non-path tokens such as
-        # numeric option values (100 in "tail -n 100") or bare words produced
-        # by shlex splitting metachar sequences.  Tokens without any '/' cannot
-        # be file paths, so the absolute-path guard below does not apply.
-        if arg.startswith("-") or "/" not in arg:
-            continue  # skip flags and non-path tokens (option values, metachar-split words)
-
-        # Require absolute paths — relative paths bypass the prefix denylist
-        # because the working directory on the remote host is unpredictable.
-        if not os.path.isabs(arg):
-            logger.warning(
-                "Command rejected — %r argument %r is not an absolute path",
-                executable,
-                arg,
-            )
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(f"Command rejected: file-read commands must use absolute " f"paths, got {arg!r}"),
-            )
-
-        # Normalise to collapse ../ traversal attempts
-        normalised = os.path.normpath(arg)
-
-        # Check prefix denylist
-        for prefix in _SENSITIVE_PATH_PREFIXES:
-            if normalised == prefix.rstrip("/") or normalised.startswith(
-                prefix if prefix.endswith("/") else prefix + "/"
-            ):
-                logger.warning(
-                    "Command rejected — %r targets sensitive path %r (prefix %r)",
-                    executable,
-                    normalised,
-                    prefix,
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        f"Command rejected: {executable!r} is not permitted to " f"read {arg!r} — path is restricted."
-                    ),
-                )
-
-        # Check filename denylist (basename match)
-        basename = os.path.basename(normalised).lower()
-        for suffix in _SENSITIVE_FILENAME_SUFFIXES:
-            if basename == suffix or basename.endswith(suffix):
-                logger.warning(
-                    "Command rejected — %r targets sensitive filename %r (rule %r)",
-                    executable,
-                    normalised,
-                    suffix,
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        f"Command rejected: {executable!r} is not permitted to "
-                        f"read {arg!r} — filename matches a restricted pattern."
-                    ),
-                )
+    for arg in _file_operands(tokens[1:]):
+        if "/" in arg:
+            _check_restricted_location(executable, arg)
+        if any(is_secret_file_name(part) for part in os.path.normpath(arg).split("/") if part):
+            raise _refuse_file_read(executable, arg, "filename matches a restricted pattern")
 
 
 def _validate_command(script: str) -> str:
     """Parse *script* and enforce the executable allowlist and path restrictions.
 
-    For git commands, additionally enforces:
-    - An explicit subcommand must be provided (bare ``git`` alone is rejected).
-    - The subcommand must be in ``_GIT_ALLOWED_SUBCOMMANDS``.
-    - For ``git stash``, an explicit operation (e.g. ``list`` or ``show``) must
-      be provided — bare ``git stash`` with no operation is rejected (#3478).
-
     Returns the normalised first token for logging.
-    Raises HTTPException 400 if the command is empty, the executable is not in
-    ALLOWED_EXECUTABLES, git-specific subcommand rules are violated, or a
-    file-read command targets a sensitive path.
+    Raises HTTPException 400 if the command is empty, holds a NUL byte or a
+    standalone shell operator, the executable is not in ALLOWED_EXECUTABLES,
+    git-specific subcommand rules are violated, or a file-read command targets a
+    sensitive path.
     """
+    if "\x00" in script:  # no argv can carry one: the spawn would raise, a 500
+        raise _rejected("command contains a NUL byte")
+
     try:
         tokens = shlex.split(script)
     except ValueError as exc:
         logger.warning("Command rejected — shlex parse error: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Command rejected: could not parse command tokens",
-        ) from exc
+        raise _rejected("could not parse command tokens") from exc
 
     if not tokens:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Command rejected: empty command",
-        )
+        raise _rejected("empty command")
 
-    # Extract the bare executable name (strip any leading path components
-    # so that e.g. /bin/ls still matches "ls").
+    # Before the operator check, so that find's "-exec ... \;" is refused for the flag and not for the ";".
+    if Path(tokens[0]).name == "find":
+        _validate_find_args(tokens)
+
+    # shlex.split() has dropped the quotes, so a quoted "|" is refused too.
+    operator = next((token for token in tokens if _SHELL_OPERATOR_RE.fullmatch(token)), None)
+    if operator is not None:
+        logger.warning("Command rejected — standalone shell operator %r", operator)
+        raise _rejected(f"{operator!r} is a shell operator: send one command only, no shell runs")
+
+    # The bare executable name is what the allowlist judges, so /bin/ls matches "ls".
     executable = Path(tokens[0]).name
 
     if executable not in ALLOWED_EXECUTABLES:
         logger.warning("Command rejected — executable %r not in allowlist", executable)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Command rejected: executable {executable!r} is not permitted. "
-                "Contact an administrator to extend the allowlist."
-            ),
+        raise _rejected(
+            f"executable {executable!r} is not permitted. Contact an administrator to extend the allowlist."
         )
+
+    # Compared as written, so "..", "//bin" and "./" match no directory (#23785).
+    if "/" in tokens[0] and os.path.dirname(tokens[0]) not in _SYSTEM_PROGRAM_DIRS:
+        logger.warning("Command rejected — %r is not in a system program directory", tokens[0])
+        raise _rejected(f"executable path {tokens[0]!r} is not in a system program directory")
 
     if executable == "git":
         _validate_git_subcommand(tokens)
-
-    if executable == "find":
-        _validate_find_args(tokens)
 
     # Additional path-level validation for file-read commands (#3475)
     _check_sensitive_path(executable, tokens)
@@ -367,27 +338,17 @@ def _validate_git_subcommand(tokens: list[str]) -> None:
         HTTPException: HTTP 400 if any git subcommand rule is violated.
     """
     if len(tokens) < 2:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Command rejected: git requires an explicit subcommand",
-        )
+        raise _rejected("git requires an explicit subcommand")
 
     subcommand = tokens[1]
     if subcommand not in _GIT_ALLOWED_SUBCOMMANDS:
         logger.warning("Command rejected — git subcommand %r not in allowlist", subcommand)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(f"Command rejected: git subcommand {subcommand!r} is not permitted"),
-        )
+        raise _rejected(f"git subcommand {subcommand!r} is not permitted")
 
     if subcommand == "stash":
         if len(tokens) < 3:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "Command rejected: 'git stash' requires an explicit operation "
-                    f"(one of: {', '.join(sorted(_GIT_STASH_ALLOWED_OPS))})"
-                ),
+            raise _rejected(
+                f"'git stash' requires an explicit operation (one of: {', '.join(sorted(_GIT_STASH_ALLOWED_OPS))})"
             )
         stash_op = tokens[2]
         if stash_op not in _GIT_STASH_ALLOWED_OPS:
@@ -395,12 +356,9 @@ def _validate_git_subcommand(tokens: list[str]) -> None:
                 "Command rejected — git stash operation %r not in allowlist",
                 stash_op,
             )
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    f"Command rejected: git stash operation {stash_op!r} is not "
-                    f"permitted (allowed: {', '.join(sorted(_GIT_STASH_ALLOWED_OPS))})"
-                ),
+            raise _rejected(
+                f"git stash operation {stash_op!r} is not permitted "
+                f"(allowed: {', '.join(sorted(_GIT_STASH_ALLOWED_OPS))})"
             )
 
 
@@ -511,8 +469,7 @@ _is_local_ip = is_local_ip
 async def _run_command(tokens: list[str], timeout: int) -> tuple[int, str, str]:
     """Execute a pre-tokenised command locally; return (exit_code, stdout, stderr).
 
-    Uses shell=False (exec list form) — the tokens come from shlex.split() of
-    an allowlist-validated command, so no shell interpretation occurs.
+    No shell is involved: each token from shlex.split() is one argv entry.
     """
     proc = await asyncio.create_subprocess_exec(
         *tokens,
@@ -539,6 +496,9 @@ async def _run_via_ssh(
     timeout: int,
 ) -> tuple[int, str, str]:
     """Execute a pre-tokenised command on *ip* via SSH.
+
+    ssh joins its command words and the node's login shell reads the result, so
+    the tokens are sent as one string quoted by shlex.join (#23785).
 
     Uses known_hosts verification (StrictHostKeyChecking=yes) when a
     per-user or system-wide known_hosts file exists.  Falls back to the
@@ -587,9 +547,7 @@ async def _run_via_ssh(
     if _ssh_key_usable(_SSH_KEY_PATH):
         cmd.extend(["-i", _SSH_KEY_PATH])
     cmd.extend(ssh_destination_args(ssh_user, ip))
-    # Pass the command tokens as individual arguments to avoid any shell
-    # interpretation on the remote side.
-    cmd.extend(tokens)
+    cmd.append(shlex.join(tokens))  # quoted: the node's shell runs exactly these words
 
     proc = await asyncio.create_subprocess_exec(
         *cmd,
