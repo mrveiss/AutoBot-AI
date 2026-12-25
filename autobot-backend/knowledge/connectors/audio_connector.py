@@ -354,13 +354,7 @@ class AudioConnector(AbstractConnector):
 
     async def _resolve_remote(self, url: str, tmp_dir: str) -> "tuple[str, dict]":
         """Download remote URL to tmp_dir.  Returns (audio_path, extra_metadata)."""
-        if _is_youtube_url(url):
-            extra_meta = await asyncio.to_thread(_extract_yt_metadata, url)
-            audio_path = await _download_audio_yt_dlp(url, tmp_dir)
-        else:
-            audio_path = await _download_direct_url(url, tmp_dir)
-            extra_meta = {}
-        return audio_path, extra_meta
+        return await download_source(url, tmp_dir)
 
     async def _run_transcription(self, audio_path: str) -> "PieceTranscript":
         """Transcribe with the pinned pipeline; empty text means the silence check found no speech.
@@ -420,6 +414,14 @@ async def _download_direct_url(url: str, dest_dir: str) -> str:
             raise RuntimeError(f"Failed to download {url}: HTTP {resp.status}")
         await _save_while_progressing(resp, dest_path, stall)
     return dest_path
+
+
+async def download_source(url: str, dest_dir: str) -> "tuple[str, dict]":
+    """The media file of *url* in *dest_dir*, and what is known about it (#23731)."""
+    if _is_youtube_url(url):
+        extra_meta = await asyncio.to_thread(_extract_yt_metadata, url)
+        return await _download_audio_yt_dlp(url, dest_dir), extra_meta
+    return await _download_direct_url(url, dest_dir), {}
 
 
 def _validate_local_path(path: str) -> None:

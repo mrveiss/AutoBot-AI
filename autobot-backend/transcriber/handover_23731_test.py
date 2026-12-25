@@ -1,0 +1,229 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+"""A long upload or a link becomes a transcriber recording and is followed there (#23731)."""
+
+import contextlib
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+import pytest_asyncio
+
+from api.queued_transcription import queued_if_long
+from media.audio import long_upload
+from tasks import transcriber_tasks
+from transcriber import handover, handover_run
+from transcriber.database import Database
+from transcriber.deps import can_access_transcriber_row
+from transcriber.draft import Draft, DraftSegment, SeparationResult
+from transcriber.orchestrator import TranscriberOrchestrator
+from voice_processing.providers import SpeechProvider, SpeechProviderRegistry, TranscriptSegment
+
+_USER = {"user_id": "u1", "username": "owner"}
+_WAV = b"RIFF\x00\x00\x00\x00WAVEfmt " + b"\x00" * 32
+_KB = handover.KbEntry("Talk", "audio", ["a"])
+_TASK = "tasks.transcriber_tasks.transcribe_recording"
+
+
+@pytest_asyncio.fixture
+async def store(tmp_path, monkeypatch):
+    monkeypatch.setenv("AUTOBOT_MEDIA_DISK_RESERVE_BYTES", "0")
+    db = Database(str(tmp_path / "t.db"))
+    await db.connect()
+    state = SimpleNamespace(transcriber_db=db, transcriber_upload_dir=str(tmp_path))
+    yield db, SimpleNamespace(app=SimpleNamespace(state=state))
+    await db.close()
+
+
+@pytest.fixture
+def long(monkeypatch):
+    monkeypatch.setattr(handover, "is_long_upload", AsyncMock(return_value=True))
+
+
+async def _finished(db, recording_id, text="said"):
+    orchestrator = TranscriberOrchestrator.__new__(TranscriberOrchestrator)
+    orchestrator.db = db
+    run_id = await db.claim_run(recording_id, 1.0)
+    rows = [DraftSegment("SPEAKER_00", 0.0, 1.0, text)] if text else []
+    assert await orchestrator._publish(recording_id, run_id, Draft(rows, SeparationResult(None)), [], "en", 0.0)
+
+
+@pytest.mark.asyncio
+async def test_a_long_upload_is_answered_202_and_belongs_to_its_uploader(store, long):
+    db, request = store
+    with patch(_TASK) as task:
+        answer = await queued_if_long(request, _USER, _WAV, "talk.wav")
+    assert answer.status_code == 202
+    (project,) = await db.list_projects("u1")
+    (recording,) = await db.list_recordings(project["id"])
+    assert answer.body == b'{"recording_id":%d,"status":"queued"}' % recording["id"]
+    assert (project["name"], recording["filename"]) == (handover.HANDOVER_PROJECT, "talk.wav")
+    assert can_access_transcriber_row(recording, "u1") and not can_access_transcriber_row(recording, "u2")
+    task.delay.assert_called_once_with(recording["id"])
+    with open(recording["filepath"], "rb") as fh:
+        assert fh.read() == _WAV
+
+
+@pytest.mark.asyncio
+async def test_a_second_long_upload_joins_the_same_project(store, long):
+    db, request = store
+    with patch(_TASK):
+        await handover.queue_if_long(request, _USER, _WAV, "a.wav")
+        await handover.queue_if_long(request, _USER, _WAV, "b.wav")
+    assert len(await db.list_projects("u1")) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_clip_and_an_installation_without_the_store_are_answered_directly(store, monkeypatch):
+    db, request = store
+    monkeypatch.setattr(handover, "is_long_upload", AsyncMock(return_value=False))
+    assert await queued_if_long(request, _USER, _WAV, "a.wav") is None
+    without = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    assert await queued_if_long(without, _USER, _WAV, "a.wav") is None
+    assert await db.list_projects("u1") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("decoded", "expected"), [("/a/path.wav", True), (object(), False)])
+async def test_long_means_longer_than_a_clip_once_decoded(monkeypatch, decoded, expected):
+    @contextlib.asynccontextmanager
+    async def audio(data):
+        yield decoded
+
+    monkeypatch.setattr(long_upload, "may_exceed_clip_limit", lambda data: True)
+    monkeypatch.setattr(long_upload, "decoded_audio", audio)
+    assert await long_upload.is_long_upload(b"x") is expected
+
+
+@pytest.mark.parametrize(
+    ("head", "name", "suffix"),
+    [
+        (_WAV[:16], "a.mp3", ".wav"),
+        (b"\x00\x00\x00\x20ftypisom", "a.mp4", ".mp4"),
+        (b"\x1a\x45\xdf\xa3", "talk.mkv", ".mkv"),
+        (b"OggS", "blob", ".ogg"),
+        (b"????", "a.flac", ".flac"),
+    ],
+)
+def test_the_stored_suffix_follows_the_content(head, name, suffix):
+    assert handover_run.stored_suffix(head, name) == suffix
+
+
+@pytest.mark.asyncio
+async def test_a_link_is_queued_without_a_file_and_the_worker_fetches_it(store, tmp_path):
+    db, request = store
+    url = "https://media.example.com/talks/talk.mp3"
+    with patch(_TASK):
+        recording_id = await handover.queue_link(request, _USER, url, handover.KbEntry("", "audio", []))
+    recording = await db.get_recording(recording_id)
+    assert recording["filename"] == "talk.mp3" and recording["filepath"].endswith(".link")
+
+    async def download(link, dest_dir):
+        assert link == url
+        with open(f"{dest_dir}/talk.mp3", "wb") as fh:
+            fh.write(b"ID3 data")
+        return f"{dest_dir}/talk.mp3", {}
+
+    with patch("knowledge.connectors.audio_connector.download_source", download):
+        path = await handover_run.fetch_source(db, recording)
+    assert path.endswith(".mp3") and (await db.get_recording(recording_id))["filepath"] == path
+    with patch("knowledge.connectors.audio_connector.download_source", AsyncMock(side_effect=AssertionError)):
+        assert await handover_run.fetch_source(db, await db.get_recording(recording_id)) == path
+
+
+@pytest.mark.asyncio
+async def test_the_transcript_goes_to_the_knowledge_base_once(store, long):
+    db, request = store
+    with patch(_TASK):
+        recording_id = await handover.queue_if_long(request, _USER, _WAV, "talk.wav", _KB)
+    assert await handover_run.deliver_to_kb(db, recording_id) is False  # not transcribed yet
+    await _finished(db, recording_id)
+    ingest = AsyncMock()
+    with patch("knowledge.get_knowledge_base", AsyncMock(return_value=MagicMock())):
+        with patch("knowledge.kb_ingest_result.ingest_in_kb", ingest):
+            assert await handover_run.deliver_to_kb(db, recording_id) is True
+            assert await handover_run.deliver_to_kb(db, recording_id) is True
+    ingest.assert_awaited_once()
+    _kb, text, metadata = ingest.await_args.args
+    assert (text, metadata["title"], metadata["category"], metadata["tags"]) == ("said", "Talk", "audio", ["a"])
+    assert await db.get_latest_kb_push(recording_id)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_add_leaves_the_recording_not_pushed(store, long):
+    db, request = store
+    with patch(_TASK):
+        recording_id = await handover.queue_if_long(request, _USER, _WAV, "talk.wav", _KB)
+    await _finished(db, recording_id)
+    with patch("knowledge.get_knowledge_base", AsyncMock(side_effect=RuntimeError("down"))):
+        assert await handover_run.deliver_to_kb(db, recording_id) is True
+    assert await db.get_latest_kb_push(recording_id) is None
+
+
+@pytest.mark.asyncio
+async def test_a_task_handed_out_again_after_a_restart_adds_without_transcribing_twice(store, long):
+    db, request = store
+    with patch(_TASK):
+        recording_id = await handover.queue_if_long(request, _USER, _WAV, "talk.wav", _KB)
+    await _finished(db, recording_id)
+    orchestrator = MagicMock()
+    with patch("transcriber.database.get_transcriber_db", AsyncMock(return_value=db)):
+        with patch("transcriber.orchestrator.get_transcriber_orchestrator", orchestrator):
+            with patch.object(handover_run, "_add_to_kb", AsyncMock()) as add:
+                result = await transcriber_tasks._run_pipeline(recording_id)
+    assert result == {"recording_id": recording_id, "status": "complete"}
+    add.assert_awaited_once()
+    orchestrator.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_task_handed_out_again_while_the_run_goes_on_does_not_start_a_second_one(store, long):
+    """The broker hands an unacknowledged task out again after ``visibility_timeout``; a long run outlasts it."""
+    db, request = store
+    with patch(_TASK):
+        recording_id = await handover.queue_if_long(request, _USER, _WAV, "talk.wav")
+    run_id = await db.claim_run(recording_id, 1.0)
+    orchestrator = TranscriberOrchestrator.__new__(TranscriberOrchestrator)
+    orchestrator.db = db
+    with pytest.raises(ValueError, match="not pending"):
+        await orchestrator.process_recording(recording_id)
+    recording = await db.get_recording(recording_id)
+    assert (recording["run_id"], recording["status"]) == (run_id, "processing")
+
+
+class _Engine(SpeechProvider):
+    def __init__(self, external: bool) -> None:
+        self.is_external = external
+        self.calls = 0
+
+    async def transcribe(self, audio_path, language=None):
+        self.calls += 1
+        return [TranscriptSegment("said", 0.0, 1.0, 0.9)]
+
+    @property
+    def provider_name(self):
+        return "external" if self.is_external else "local"
+
+    @property
+    def supported_languages(self):
+        return ["en"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("note", "expected"), [("{}", (0, 1)), (None, (1, 0))])
+async def test_a_handed_over_recording_is_not_sent_to_an_external_provider(note, expected):
+    external, local = _Engine(True), _Engine(False)
+    registry = SpeechProviderRegistry()
+    registry.register("en", external, priority=20)
+    registry.register("en", local, priority=5)
+    registry.declare_opt_in(external, lambda: True)  # chosen for the transcriber page
+    orchestrator = TranscriberOrchestrator.__new__(TranscriberOrchestrator)
+    orchestrator.provider_registry = registry
+    orchestrator._diarize = AsyncMock(return_value=SeparationResult("unavailable"))
+
+    await orchestrator._build_draft({"id": 1, "handover": note}, "a.wav", "en", "en")
+
+    assert (external.calls, local.calls) == expected
+    assert orchestrator._diarize.await_count == (0 if note else 1)

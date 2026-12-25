@@ -17,6 +17,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from api.queued_transcription import QUEUED_RESPONSES, queued_if_long
 from api.schemas_agent import VoiceCreateResponse
 from api.schemas_code import (
     VoiceDeleteResponse,
@@ -548,7 +549,7 @@ async def _transcribe_with_whisper(audio_bytes: bytes, content_type: str, langua
         raise TranscriptionFailed("Speech recognition is not responding; a restart may be needed", 503) from exc
 
 
-@router.post("/transcribe", response_model=VoiceTranscribeResponse)
+@router.post("/transcribe", response_model=VoiceTranscribeResponse, responses=QUEUED_RESPONSES)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="voice_transcribe_api",
@@ -560,11 +561,7 @@ async def voice_transcribe_api(
     language: str = Form(""),
     current_user: dict = Depends(get_current_user),
 ):
-    """Transcribe audio blob to text via Whisper (#1030, #1329).
-
-    Args:
-        language: BCP-47 language hint (e.g. "en", "de"). Empty = auto-detect.
-    """
+    """Transcribe audio to text via Whisper (#1030, #1329); *language* is a BCP-47 hint, empty = auto-detect."""
     security_layer = request.app.state.security_layer
     user_role = role_value(current_user.get("role"))
     if not security_layer.check_permission(user_role, "allow_voice_listen"):
@@ -583,6 +580,8 @@ async def voice_transcribe_api(
             content={"text": "", "error": "Empty audio file."},
         )
 
+    if queued := await queued_if_long(request, current_user, audio_bytes, audio.filename):
+        return queued
     try:
         result = await _transcribe_with_whisper(audio_bytes, audio.content_type or "audio/webm", language)
     except TranscriptionFailed as exc:

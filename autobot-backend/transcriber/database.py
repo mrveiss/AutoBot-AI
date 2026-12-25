@@ -24,7 +24,7 @@ logger = get_logger(__name__)
 _WRITABLE_RECORDING_FIELDS = frozenset(
     {"separation_status", "separation_reason", "expected_speakers", "failed_turns", "noise_turns"}
     | {"speech_model", "speech_model_revision", "speech_model_note"}
-    | {"run_requested_at", "has_video"}
+    | {"run_requested_at", "has_video", "handover", "filepath"}
 )
 
 

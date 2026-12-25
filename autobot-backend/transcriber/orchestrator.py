@@ -35,6 +35,7 @@ from transcriber.draft import (
     run_separation,
     store_draft,
 )
+from transcriber.handover_run import fetch_source, handover_of
 from transcriber.models import RecordingStatus
 from transcriber.per_turn import RecordingRoute, draft_per_turn, engine_hung_in
 from transcriber.turn_language import TurnLanguageRoute
@@ -121,6 +122,7 @@ class TranscriberOrchestrator:
     async def _run(self, recording: dict, run_id: int) -> dict:
         recording_id, start_ts, wav_path = recording["id"], time.monotonic(), None
         try:
+            recording = {**recording, "filepath": await fetch_source(self.db, recording)}
             _validate_file_path(recording["filepath"])  # after the claim, so a refusal is recorded
             wav_path = await self._extract_audio(recording_id, recording["filepath"])
             return await self._process_audio(recording, run_id, wav_path, start_ts)
@@ -231,8 +233,12 @@ class TranscriberOrchestrator:
         second third party out.
         """
         expected = recording.get("expected_speakers")
-        session, whole, failure = ExternalSession(), None, None
-        if await self._provider_separates(routing):
+        # A handed-over recording's audio stays on this host, and its speakers are separated only when asked
+        # for: separating takes memory that grows with the square of the length (#23731).
+        local_only = handover_of(recording) is not None
+        separate = not local_only or bool(expected)
+        session, whole, failure = ExternalSession(given_up=local_only), None, None
+        if separate and await self._provider_separates(routing):
             try:
                 whole = await self.provider_registry.transcribe_with_fallback(wav_path, routing, session)
             except TranscriptionUnavailableError as exc:
@@ -242,13 +248,14 @@ class TranscriberOrchestrator:
                 logger.warning("Recording %s: no provider took the whole file: %s", recording.get("id"), exc)
             if whole and provider_diarizes(whole.provider, whole.segments):
                 return draft_from_provider(whole.provider, whole.segments)
-        separation = await self._diarize(wav_path, expected)
+        separation = await self._diarize(wav_path, expected) if separate else SeparationResult(None)
         if env("AUTOBOT_TRANSCRIBER_SEGMENTATION") != "whole_file" and separation.turns:
             route = self._turn_route(recording, wav_path, routing, language)
             return await draft_per_turn(self.provider_registry, wav_path, separation, route, session)
         if failure is not None:
             raise failure  # no turns to try instead
-        whole = whole or await self.provider_registry.transcribe_with_fallback(wav_path, routing)
+        only = session if local_only else None
+        whole = whole or await self.provider_registry.transcribe_with_fallback(wav_path, routing, only)
         if provider_diarizes(whole.provider, whole.segments):
             return draft_from_provider(whole.provider, whole.segments)
         return draft_from_whole_file(whole.provider, whole.segments, separation)

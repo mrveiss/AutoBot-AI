@@ -47,11 +47,18 @@ from fastapi import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.knowledge_audio import AudioIngestRequest, audio_ingest_result, fetch_transcript, form_whisper_model
+from api.knowledge_audio import (
+    AudioIngestRequest,
+    audio_ingest_result,
+    fetch_transcript,
+    form_whisper_model,
+    temp_media_file,
+)
 from api.knowledge_chunked_upload import router as chunked_upload_router
 from api.knowledge_docs_filter import _filter_docs, _paginate_docs, _sort_docs
 from api.knowledge_office_upload import OFFICE_EXTENSIONS, extract_office_upload, verified_upload_extension
 from api.knowledge_upload_limit import router as upload_limit_router
+from api.queued_transcription import QUEUED_RESPONSES, queued_knowledge_link, queued_knowledge_upload
 from api.schemas_knowledge import (
     AddFactsRequest,
     AddUrlRequest,
@@ -1349,7 +1356,7 @@ async def _ingest_audio_source(
     )
 
 
-@router.post("/audio", response_model=AudioIngestResponse)
+@router.post("/audio", response_model=AudioIngestResponse, responses=QUEUED_RESPONSES)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="ingest_audio_url",
@@ -1377,12 +1384,9 @@ async def ingest_audio_url(
         autobot_kb_degradation_total.labels(endpoint="audio", reason="kb_uninit").inc()
         raise InternalError("Knowledge base not initialized")
 
-    logger.info(
-        "Audio URL ingest requested: url=%s model=%s",
-        request.url,
-        request.whisper_model,
-    )
-
+    logger.info("Audio URL ingest requested: url=%s model=%s", request.url, request.whisper_model)
+    if queued := await queued_knowledge_link(req, request.url, request.title, request.category, request.tags):
+        return queued
     return await _ingest_audio_source(
         kb_to_use=kb_to_use,
         source=request.url,
@@ -1394,7 +1398,7 @@ async def ingest_audio_url(
     )
 
 
-@router.post("/audio/upload", response_model=AudioIngestResponse)
+@router.post("/audio/upload", response_model=AudioIngestResponse, responses=QUEUED_RESPONSES)
 @with_error_handling(
     category=ErrorCategory.SERVER_ERROR,
     operation="upload_audio_file",
@@ -1420,7 +1424,6 @@ async def upload_audio_file(
         language:      ISO-639-1 language hint (optional).
     """
     import os as _os
-    import tempfile as _tmp
 
     kb_to_use = await get_or_create_knowledge_base(req.app, force_refresh=False)
     if kb_to_use is None:
@@ -1449,12 +1452,9 @@ async def upload_audio_file(
     language = form.get("language") or None
     tags = _parse_upload_tags(form.get("tags", "[]"))
 
-    # Write to a temp file so AudioConnector can read it by path
-    with _tmp.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
-        tmp.write(file_bytes)
-        tmp_path = tmp.name
-
-    try:
+    if queued := await queued_knowledge_upload(req, file_bytes, filename, title, category, tags):
+        return queued
+    async with temp_media_file(file_bytes, ext) as tmp_path:
         logger.info("Audio file upload: filename=%s size=%d", filename, len(file_bytes))
         return await _ingest_audio_source(
             kb_to_use=kb_to_use,
@@ -1465,11 +1465,6 @@ async def upload_audio_file(
             whisper_model=whisper_model,
             language=language,
         )
-    finally:
-        try:
-            _os.unlink(tmp_path)
-        except OSError:
-            pass
 
 
 # NOTE: Search endpoints in knowledge_search.py (Issue #209).

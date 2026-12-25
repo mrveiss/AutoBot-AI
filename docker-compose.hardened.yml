@@ -43,6 +43,10 @@ secrets:
   slm_jwt_secret:
     file: ./secrets/slm_jwt_secret.txt
 
+volumes:
+  backend_tmp:
+  worker_tmp:
+
 services:
   # ── Data layer: make filesystems read-only ────────────────────────────────
 
@@ -116,8 +120,10 @@ services:
     environment:
       # Same secret the SLM verifies with (SLM_JWT_SECRET_FILE below); read by ssot_jwt_secret_file.py (#19368).
       AUTOBOT_JWT_SECRET_FILE: /run/secrets/slm_jwt_secret
+    volumes:
+      # Scratch space on disk, not in memory: a long recording is decoded into it (#23731).
+      - backend_tmp:/tmp
     tmpfs:
-      - /tmp
       # /app/config is not here: it is writable through the backend_config volume (#23748)
       - /app/.cache:mode=1777  # matplotlib writes to .cache
       - /app/.config:mode=1777  # some libs create .config dir on init
@@ -147,8 +153,10 @@ services:
       - slm_jwt_secret
     environment:
       AUTOBOT_JWT_SECRET_FILE: /run/secrets/slm_jwt_secret  # same image and secret as autobot-backend (#19368)
+    volumes:
+      # Scratch space on disk, not in memory: a long recording is decoded into it (#23731).
+      - worker_tmp:/tmp
     tmpfs:
-      - /tmp
       # /app/config is not here: it is writable through the backend_config volume (#23748)
       - /app/.cache:mode=1777  # matplotlib writes to .cache
       - /app/.config:mode=1777  # some libs create .config dir on init

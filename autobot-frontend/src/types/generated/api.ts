@@ -78627,6 +78627,19 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** TranscriptionQueuedResponse */
+        TranscriptionQueuedResponse: {
+            /** Recording Id */
+            recording_id: number;
+            /**
+             * Status
+             * @default queued
+             * @constant
+             */
+            status: "queued";
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * TransitionKind
          * @enum {string}
@@ -88985,6 +88998,14 @@ export interface operations {
                     "application/json": components["schemas"]["AudioIngestResponse"];
                 };
             };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptionQueuedResponse"];
+                };
+            };
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -89010,6 +89031,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AudioIngestResponse"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptionQueuedResponse"];
                 };
             };
         };
@@ -96657,6 +96686,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VoiceTranscribeResponse"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptionQueuedResponse"];
                 };
             };
             422: {
@@ -126510,6 +126547,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MultiModalResponse"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptionQueuedResponse"];
                 };
             };
             422: {

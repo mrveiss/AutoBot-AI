@@ -274,3 +274,5 @@ FROM recordings WHERE status='complete' OR EXISTS
 """,
     )
 )
+# A recording another route handed over to the background run (transcriber/handover.py, #23731).
+MIGRATIONS.append((13, "ALTER TABLE recordings ADD COLUMN handover TEXT;"))
