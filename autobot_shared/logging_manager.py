@@ -410,7 +410,7 @@ class LoggingManager:
             if cls._file_logging_enabled:
                 return
             cls._file_logging_enabled = True
-            for logger, log_type in cls._managed.values():
+            for logger, log_type in list(cls._managed.values()):  # reading the settings may make loggers
                 cls._attach_file_handler(logger, log_type)
 
     @classmethod

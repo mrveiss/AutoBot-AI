@@ -68,7 +68,8 @@ def test_a_reapply_asked_for_while_a_handler_is_built_leaves_one_file_handler(
     def configuration_arrives(key: str) -> None:
         if key == "logging.rotation.max_bytes" and not asked:  # the default path has been read already
             settings.values["logging.file_handlers.backend"] = configured
-            asked.append(LoggingManager.reapply_configuration())
+            asked.append(False)  # first: the reapply itself reads this key
+            asked[0] = LoggingManager.reapply_configuration()
 
     if build == "get_logger":
         setup_logging()
