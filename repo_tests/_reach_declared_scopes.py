@@ -546,6 +546,9 @@ DECLARED_SCOPES = {
         "autobot-infrastructure",
         "autobot-npu-worker",
     ),
+    "asyncio-subprocess-timeout-stops-child": (
+        *("autobot-backend", "autobot-slm-backend", "autobot_shared", "autobot-infrastructure", "autobot-npu-worker"),
+    ),
     "schema-packages-manifests": (
         "autobot-backend",
         "autobot-browser-worker",
