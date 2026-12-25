@@ -11,7 +11,8 @@ counted a lambda's or a nested class's bindings as the enclosing function's.
 (2) drives its own traversal, with a ``while`` loop or by calling itself, and (3) stops at a function:
 an ``isinstance`` test naming ``FunctionDef`` / ``AsyncFunctionDef`` (directly, through a module
 constant or ``SCOPE_NODES``, or held in a name) that abandons the node (``continue``, an empty ``return``,
-or a work list fed only in the ``else``), or that reads the children on the non-function side only.
+or a work list fed only in the ``else``), or that reads the children on the non-function side only. It is cleared
+only when the statements after that test walk the same node whatever its type.
 
 **Zero tolerance, no file list.** A traversal that is a DIFFERENT question says so on the line above
 its ``def``: ``# scope-walk: <what it answers instead>``. Only the home itself is not swept.
@@ -130,16 +131,19 @@ def _descends(body: list, name: str) -> bool:
 
 
 def _enters_later(node: ast.If, name: str, siblings: list) -> bool:
-    """``if not isinstance(child, F): ...; continue`` whose later statements go on into that same ``child``."""
+    """``if not isinstance(child, F): ...; continue`` followed by an unconditional walk of that same ``child``.
+
+    A later walk under a further test, or a plain read of the children, still leaves some functions out.
+    """
     tested = {
         call.args[0].id
         for call in ast.walk(node.test)
         if isinstance(call, ast.Call) and call.args and isinstance(call.args[0], ast.Name)
     }
-    later = siblings[siblings.index(node) + 1 :] + node.orelse
+    later = [stmt for stmt in siblings[siblings.index(node) + 1 :] + node.orelse if isinstance(stmt, ast.Expr)]
     calls = (part for stmt in later for part in ast.walk(stmt) if isinstance(part, ast.Call))
     return any(
-        _called(call) in _WALKS | {name} and any(isinstance(arg, ast.Name) and arg.id in tested for arg in call.args)
+        _called(call) == name and any(isinstance(arg, ast.Name) and arg.id in tested for arg in call.args)
         for call in calls
     )
 
@@ -342,6 +346,42 @@ PRIVATE_COPIES = {
         "            continue\n"
         "        for decorator in child.decorator_list:\n"
         "            _walk(decorator)\n"
+    ),
+    "non-functions first, then only lambdas": (
+        "def _walk(node):\n"
+        "    for child in ast.iter_child_nodes(node):\n"
+        "        if not isinstance(child, ast.FunctionDef):\n"
+        "            _walk(child)\n"
+        "        elif isinstance(child, ast.Lambda):\n"
+        "            _walk(child)\n"
+    ),
+    "non-functions first, then only classes": (
+        "def _walk(node):\n"
+        "    for child in ast.iter_child_nodes(node):\n"
+        "        if not isinstance(child, ast.FunctionDef):\n"
+        "            _walk(child)\n"
+        "            continue\n"
+        "        if isinstance(child, ast.ClassDef):\n"
+        "            _walk(child)\n"
+    ),
+    "non-functions first, then only a look at the children": (
+        "def _walk(node):\n"
+        "    for child in ast.iter_child_nodes(node):\n"
+        "        if not isinstance(child, ast.FunctionDef):\n"
+        "            _walk(child)\n"
+        "            continue\n"
+        "        yield [part for part in ast.iter_child_nodes(child)]\n"
+    ),
+    "a stack that enters only the root function": (
+        "def _walk(root):\n"
+        "    stack = [root]\n"
+        "    while stack:\n"
+        "        node = stack.pop()\n"
+        "        if not isinstance(node, ast.FunctionDef):\n"
+        "            stack.extend(ast.iter_child_nodes(node))\n"
+        "            continue\n"
+        "        if node is root:\n"
+        "            stack.extend(ast.iter_child_nodes(node))\n"
     ),
     "statement list, skipped before yield": (
         "def _walk(body):\n"
