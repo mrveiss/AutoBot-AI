@@ -27,6 +27,7 @@ from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.role_group_ownership import split_node_role_rows, warn_stale_detected_roles, withhold_unowned_groups
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_ssh import DEFAULT_SSH_PORT, effective_ssh_user
+from autobot_shared.subprocess_reap import wait_or_kill
 from config import settings
 from services.auth import get_current_user
 from services.database import db_service
@@ -723,14 +724,13 @@ async def _ssh_check_host(hostname: str, ip: str, user: str, key: str) -> tuple[
         proc = await asyncio.create_subprocess_exec(
             "ssh",
             *ssh_options("ConnectTimeout=5", "StrictHostKeyChecking=no", "BatchMode=yes"),
-            "-i",
-            key,
+            *("-i", key),
             *ssh_destination_args(user, ip),
             "echo ok",
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.DEVNULL,
         )
-        await asyncio.wait_for(proc.wait(), timeout=10)
+        await wait_or_kill(proc, timeout=10)
         reachable = proc.returncode == 0
     except (asyncio.TimeoutError, OSError):
         reachable = False

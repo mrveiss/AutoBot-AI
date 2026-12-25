@@ -80,13 +80,13 @@ class SystemValidator:
         self.results: List[SystemTestResult] = []
 
         # Validation configuration
-        self.timeout_seconds = config.get("validation.timeout_seconds", 30)
+        self.timeout_seconds = config.get_nested("validation.timeout_seconds", 30)
         self.critical_thresholds = {
-            "response_time_ms": config.get("validation.thresholds.response_time_ms", 5000),
-            "cache_hit_rate": config.get("validation.thresholds.cache_hit_rate", 50.0),
-            "memory_usage_percent": config.get("validation.thresholds.memory_usage_percent", 90.0),
-            "cpu_usage_percent": config.get("validation.thresholds.cpu_usage_percent", 95.0),
-            "error_rate_percent": config.get("validation.thresholds.error_rate_percent", 5.0),
+            "response_time_ms": config.get_nested("validation.thresholds.response_time_ms", 5000),
+            "cache_hit_rate": config.get_nested("validation.thresholds.cache_hit_rate", 50.0),
+            "memory_usage_percent": config.get_nested("validation.thresholds.memory_usage_percent", 90.0),
+            "cpu_usage_percent": config.get_nested("validation.thresholds.cpu_usage_percent", 95.0),
+            "error_rate_percent": config.get_nested("validation.thresholds.error_rate_percent", 5.0),
         }
 
         self.base_urls = {  # service endpoints

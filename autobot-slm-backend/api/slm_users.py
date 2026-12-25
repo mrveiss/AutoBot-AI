@@ -18,7 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.http_refusal import duplicate_user_conflict, fixed_refusal
 from autobot_shared.user_management.last_platform_admin import LastPlatformAdminError, refuse_last_platform_admin
-from autobot_shared.user_management.revocation_outcome import RENAME_REVOCATION_INCOMPLETE_MESSAGE, commit_or_503
+from autobot_shared.user_management.revocation_outcome import (
+    RENAME_REVOCATION_INCOMPLETE_MESSAGE,
+    commit_or_503,
+    reset_password_or_refuse,
+)
 from autobot_shared.user_management.user_service_errors import DuplicateUserError, UserNotFoundError
 from services.auth import require_permission
 from user_management.database import get_slm_db
@@ -140,18 +144,7 @@ async def change_slm_user_password(
     """Reset an SLM user's password (admin action — no current password required)."""
     logger.info("Admin password reset for SLM user: %s", user_id)
     context = TenantContext(is_platform_admin=True)
-    user_service = UserService(db, context)
-
-    try:
-        await user_service.change_password(
-            user_id=user_id,
-            current_password=payload.current_password,
-            new_password=payload.new_password,
-            require_current=False,
-        )
-        return {"message": "Password updated successfully"}
-    except UserNotFoundError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found") from e
+    return await reset_password_or_refuse(UserService(db, context), db, user_id, payload)
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)

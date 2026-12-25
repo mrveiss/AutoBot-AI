@@ -36,6 +36,7 @@ import pytest
 from repo_tests._firewall_verdict_application import assignments, call_name, chain_name, file_imports, kept
 from repo_tests._paths import repo_root
 
+from autobot_shared.ast_own_scope import owned_nodes
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import tracked_paths
@@ -108,17 +109,6 @@ def _covered(nodes: list[ast.AST]) -> set[int]:
     return covered
 
 
-def _own_nodes(tree: ast.Module) -> list[ast.AST]:
-    """Module-level code, without the bodies of its functions."""
-    found, pending = [], list(tree.body)
-    while pending:
-        node = pending.pop()
-        if not isinstance(node, _FUNCTIONS):
-            found.append(node)
-            pending.extend(ast.iter_child_nodes(node))
-    return found
-
-
 def _scopes(tree: ast.Module, producers: set[str]) -> Iterator[tuple[str, list[ast.AST], set[str], Callable]]:
     """``(name, nodes, verdict names, is_verdict_call)`` for module-level code and every function."""
     handles, methods = _firewall_handles(tree), verdict_methods(tree)
@@ -126,7 +116,8 @@ def _scopes(tree: ast.Module, producers: set[str]) -> Iterator[tuple[str, list[a
     def is_call(node: ast.AST) -> bool:
         return _returns_verdict(node, handles, producers, methods)
 
-    scopes = [("<module>", _own_nodes(tree), [])]
+    module = owned_nodes(tree, enter=(ast.Lambda, ast.ClassDef))  # each def's header goes with that def
+    scopes = [("<module>", [n for n in module if not isinstance(n, _FUNCTIONS)], [])]
     scopes += [(f.name, list(ast.walk(f)), ast.walk(f.args)) for f in ast.walk(tree) if isinstance(f, _FUNCTIONS)]
     for scope, nodes, params in scopes:
         verdicts = {n for n, value in assignments(nodes) if is_call(value)}
