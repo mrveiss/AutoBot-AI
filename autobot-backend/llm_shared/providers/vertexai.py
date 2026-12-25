@@ -99,6 +99,7 @@ class VertexAIProvider(BaseProvider):
 
     def __init__(self, settings: Dict[str, Any] | None = None) -> None:
         super().__init__(settings)
+        self._refuse_a_run_built_provider()
         self._project: str | None = None
         self._location: str | None = None
         self._credentials = None  # google.auth credentials object
@@ -137,7 +138,6 @@ class VertexAIProvider(BaseProvider):
         credentials publishes None (not configured): a failed rotation never keeps serving the old key.
         ``VaultKeyUnavailableError`` propagates on purpose: callers run this via ``to_thread`` and surface it.
         """
-        self._refuse_a_run_built_provider()
         sa_json = resolve_provider_key(_SA_JSON_NAME, "")
         if sa_json == self._credentials_source:
             return

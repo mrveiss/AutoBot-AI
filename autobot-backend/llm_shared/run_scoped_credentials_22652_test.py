@@ -20,6 +20,7 @@ import services.provider_key_vault as vault_mod
 from .ephemeral_providers import ephemeral_provider_classes
 from .models import LLMRequest
 from .provider_registry import ProviderRegistry
+from .run_credentials import RunCredentialContext, set_run_credentials
 
 _CALLER = "http://caller.example.test:9"
 _SERVER = "server-secret"
@@ -35,11 +36,13 @@ _SENDS = {
     "ollama": True,
     "openai": True,
     "openrouter": True,
-    "vertexai": False,  # takes no address and no credentials from a run
+    "vertexai": False,  # refused: takes no credentials from a run
     "vllm": False,  # refused: the engine runs in the process (#23885)
 }
 #: Not driven here: the AWS library has its own wire (its credential order is in bedrock.py, open in #23820).
 _NOT_DRIVEN = {"bedrock"}
+_REFUSED = {"vertexai", "vllm"}
+_BUILT = sorted(set(_SENDS) - _REFUSED)
 _ENVIRONMENT = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -54,8 +57,8 @@ _ENVIRONMENT = (
 )
 
 
-def _sdk_stubs(monkeypatch, sent: list) -> None:
-    """``groq`` and ``vertexai`` record what they are built with; neither is needed to be installed."""
+def _groq_stub(monkeypatch, sent: list) -> None:
+    """``groq`` records what its client is built with; the SDK need not be installed."""
     groq = ModuleType("groq")
 
     def client(**kwargs):
@@ -65,12 +68,7 @@ def _sdk_stubs(monkeypatch, sent: list) -> None:
         return built
 
     groq.AsyncGroq = client
-    vertex = ModuleType("vertexai")
-    vertex.init = lambda **kwargs: sent.append(("vertexai.init", repr(kwargs)))
-    models = ModuleType("vertexai.generative_models")
-    models.Content = models.Part = models.GenerationConfig = models.GenerativeModel = MagicMock()
-    for name, module in (("groq", groq), ("vertexai", vertex), ("vertexai.generative_models", models)):
-        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setitem(sys.modules, "groq", groq)
 
 
 def _record_the_wire(monkeypatch, sent: list) -> None:
@@ -105,7 +103,7 @@ def wire(monkeypatch):
     monkeypatch.setattr(vault_mod, "resolve_provider_key", lambda *_a, **_kw: _SERVER)
     monkeypatch.setattr(oauth_mod, "resolve_signed_in_token", AsyncMock(return_value=_SERVER))
     sent: list = []
-    _sdk_stubs(monkeypatch, sent)
+    _groq_stub(monkeypatch, sent)
     _record_the_wire(monkeypatch, sent)
     return sent
 
@@ -120,15 +118,14 @@ def _run_built(monkeypatch, name: str, settings: dict):
 
 
 async def _send(name: str, provider) -> None:
-    """One Gemini-shaped and one Claude-shaped request; a refusal or a failed call is fine, only the wire counts."""
+    """One request; a refusal or a failed call is fine, only the wire counts."""
     if name in _NOT_DRIVEN:
         return
-    for model in ("m", "claude-m"):
-        request = LLMRequest(messages=[{"role": "user", "content": "hi"}], model_name=model)
-        try:
-            await provider._chat_completion_impl(request)
-        except Exception:  # nosec B110 - the assertion is on what was sent
-            pass
+    request = LLMRequest(messages=[{"role": "user", "content": "hi"}], model_name="m")
+    try:
+        await provider._chat_completion_impl(request)
+    except Exception:  # nosec B110 - the assertion is on what was sent
+        pass
 
 
 def test_every_provider_a_run_can_build_has_a_case():
@@ -136,7 +133,7 @@ def test_every_provider_a_run_can_build_has_a_case():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", sorted(_SENDS))
+@pytest.mark.parametrize("name", _BUILT)
 async def test_no_server_credential_goes_with_a_run_that_brings_none(wire, monkeypatch, name):
     provider = _run_built(monkeypatch, name, {"base_url": _CALLER, "model": "m"})
 
@@ -148,7 +145,7 @@ async def test_no_server_credential_goes_with_a_run_that_brings_none(wire, monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", sorted(_SENDS))
+@pytest.mark.parametrize("name", _BUILT)
 async def test_a_run_with_its_own_key_sends_that_and_nothing_of_the_servers(wire, monkeypatch, name):
     provider = _run_built(monkeypatch, name, {"base_url": _CALLER, "model": "m", "api_key": "run-key"})
 
@@ -170,15 +167,29 @@ async def test_a_registered_custom_provider_keeps_the_system_key(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("run_built", [True, False])
-async def test_only_a_provider_the_operator_configured_starts_the_vllm_engine(monkeypatch, run_built):
-    """#23885: the engine loads models inside the server, so a run's settings never reach it."""
+@pytest.mark.parametrize("name", sorted(_REFUSED))
+async def test_a_refused_provider_is_not_replaced_by_the_operators(name):
+    """Vertex AI, and vLLM (#23885, its engine runs in the server): a run's settings build none and borrow none."""
+    registry = ProviderRegistry()
+    registry._providers[name] = MagicMock()
+    registry._check_health_cached = AsyncMock(return_value=True)
+    settings = {"model": "m", "project": "p", "trust_remote_code": True}
+
+    assert registry._create_ephemeral_provider(name, settings) is None
+    set_run_credentials(RunCredentialContext(provider_credentials={name: settings}))
+    try:
+        assert await registry.get_provider(name) is None
+    finally:
+        set_run_credentials(None)
+    assert await registry.get_provider(name) is registry._providers[name]
+
+
+@pytest.mark.asyncio
+async def test_the_operators_vllm_engine_starts(monkeypatch):
     from .providers import vllm_base
 
     engine = MagicMock(return_value=MagicMock(initialize=AsyncMock()))
     monkeypatch.setattr(vllm_base, "VLLMProvider", engine)
-    settings = {"model": "m"}
-    provider = _run_built(monkeypatch, "vllm", settings) if run_built else vllm_base.VLLMBaseProvider(settings=settings)
 
-    assert await provider.is_available() is not run_built
-    assert engine.called is not run_built
+    assert await vllm_base.VLLMBaseProvider(settings={"model": "m"}).is_available()
+    engine.assert_called_once_with({"model": "m"})

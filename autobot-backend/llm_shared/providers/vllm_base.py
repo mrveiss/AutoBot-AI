@@ -44,6 +44,7 @@ class VLLMBaseProvider(BaseProvider):
 
     def __init__(self, settings: Dict[str, Any] | None = None) -> None:
         super().__init__(settings)
+        self._refuse_a_run_built_provider()
         if not self.settings or "model" not in self.settings:
             raise ValueError('VLLMBaseProvider requires "model" in settings')
 
@@ -53,7 +54,6 @@ class VLLMBaseProvider(BaseProvider):
 
     async def _ensure_initialized(self) -> None:
         """Lazily initialize the underlying VLLMProvider."""
-        self._refuse_a_run_built_provider()
         if self._initialized:
             return
         async with self._init_lock:

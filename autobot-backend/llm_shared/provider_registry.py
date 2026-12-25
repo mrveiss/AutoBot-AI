@@ -364,7 +364,10 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
             return None
 
     async def get_provider(self, name: str) -> BaseProvider | None:
-        """Return the named provider if registered and available, else None."""
+        """Return the named provider if registered and available, else None.
+
+        A run's own settings for *name* give a provider built from them, or None when they cannot build one.
+        """
         # Check for runtime credential override (GH#9037)
         run_ctx = get_run_credentials()
         if run_ctx:
@@ -378,7 +381,7 @@ class ProviderRegistry(CredentialGatedRegistry[BaseProvider]):
                         name,
                     )
                     return ephemeral
-                # Fall through to registered provider if ephemeral creation fails
+                return None  # never the operator's provider for a run that brought its own (#22652)
 
         provider = self._providers.get(name)
         if provider is None:
