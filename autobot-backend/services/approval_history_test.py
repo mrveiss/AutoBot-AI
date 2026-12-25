@@ -69,10 +69,11 @@ async def test_a_resubmit_does_not_overwrite_a_decision_committed_after_the_row_
     approval_id = await _stored(engine, ApprovalStatus.REVISION_REQUESTED)
     async with _session(engine) as resubmitter, _session(engine) as decider:
         service = ApprovalGateService(resubmitter)
-        await service.get(approval_id)  # the route's visibility read: the session now holds revision_requested
+        held = await service.get(approval_id)  # held: the session forgets a row nobody refers to, and reads it fresh
         await ApprovalGateService(decider).approve(approval_id, "bob", author_type="human")
         with pytest.raises(ApprovalTransitionRefused, match="status is approved"):
             await service.resubmit(approval_id, "again", actor="alice")
+        assert held.status == ApprovalStatus.APPROVED.value
     async with _session(engine) as session:
         assert (await session.get(Approval, approval_id)).status == ApprovalStatus.APPROVED.value
 
@@ -82,12 +83,12 @@ async def test_the_resubmit_check_sees_the_fresh_row(engine) -> None:
     seen = []
     async with _session(engine) as resubmitter, _session(engine) as other:
         service = ApprovalGateService(resubmitter)
-        await service.get(approval_id)
+        held = await service.get(approval_id)
         (await other.get(Approval, approval_id)).requested_by_agent = "second"
         await other.commit()
         with patch.object(resubmitter, "refresh", wraps=resubmitter.refresh) as refresh:
             await service.resubmit(approval_id, actor="second", check=lambda row: seen.append(row.requested_by_agent))
-    assert seen == ["second"]
+    assert seen == ["second"] == [held.requested_by_agent]
     # SQLite ignores FOR UPDATE, so the lock is asserted on the call.
     assert refresh.await_args_list[0].kwargs == {"with_for_update": True}
 
@@ -95,12 +96,12 @@ async def test_the_resubmit_check_sees_the_fresh_row(engine) -> None:
 async def test_the_resubmit_route_checks_who_may_resubmit_on_the_fresh_row(engine) -> None:
     approval_id = await _stored(engine, ApprovalStatus.REVISION_REQUESTED, requested_by_agent="first")
     read = ApprovalGateService.get
-    moved = []
+    held = []  # keeps the row the route read: the session forgets one nobody refers to, and reads it fresh
 
     async def read_then_move(service, wanted):
         row = await read(service, wanted)
-        if not moved:  # after the route's own read, before the service locks the row
-            moved.append(True)
+        held.append(row)
+        if len(held) == 1:  # after the route's own read, before the service locks the row
             async with _session(engine) as other:
                 (await other.get(Approval, wanted)).requested_by_agent = "second"
                 await other.commit()
