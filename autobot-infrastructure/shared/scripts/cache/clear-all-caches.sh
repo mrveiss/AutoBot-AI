@@ -12,6 +12,8 @@ source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
     echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
     return 1 2>/dev/null || exit 1
 }
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/redis-caches.sh"
 
 echo "🧹 AutoBot Master Cache Clearing Started..."
 echo "============================================"
@@ -160,21 +162,17 @@ fi
 
 # Backend cache clearing
 if [ "$BACKEND_CACHE" = true ]; then
-    local backend_options=""
+    backend_options=""
     [ "$REDIS_CACHE" = true ] && backend_options="$backend_options --redis"
     [ "$DOCKER_CACHE" = true ] && backend_options="$backend_options --docker"
 
-    if [ "$SYSTEM_CACHE" = true ] || [ "$REDIS_CACHE" = true ] || [ "$DOCKER_CACHE" = true ]; then
-        backend_options="$backend_options --full"
-    fi
-
-    run_cache_script "./clear-backend-cache.sh" "Backend Cache Clearing" "$backend_options"
+    run_cache_script "${SCRIPT_DIR}/clear-backend-cache.sh" "Backend Cache Clearing" "$backend_options"
 fi
 
 # System cache clearing
 if [ "$SYSTEM_CACHE" = true ]; then
-    local system_options="--system"
-    run_cache_script "./clear-system-cache.sh" "System Cache Clearing" "$system_options"
+    system_options="--system"
+    run_cache_script "${SCRIPT_DIR}/clear-system-cache.sh" "System Cache Clearing" "$system_options"
 fi
 
 # Additional Docker operations
@@ -188,9 +186,6 @@ if [ "$DOCKER_CACHE" = true ] && [ "$BACKEND_CACHE" = false ]; then
 
         echo "🏗️  Clearing Docker build cache..."
         docker builder prune -f || echo "⚠️  Docker builder prune failed"
-
-        echo "💾 Clearing unused Docker volumes..."
-        docker volume prune -f || echo "⚠️  Docker volume prune failed"
     else
         echo "❌ Docker not available - skipping Docker cache operations"
     fi
@@ -204,10 +199,7 @@ if [ "$REDIS_CACHE" = true ] && [ "$BACKEND_CACHE" = false ]; then
 
     if command -v redis-cli >/dev/null 2>&1; then
         echo "Clearing Redis cache databases..."
-        redis-cli -p "${AUTOBOT_REDIS_PORT}" -n 2 FLUSHDB || echo "⚠️  Redis DB 2 flush failed"
-        redis-cli -p "${AUTOBOT_REDIS_PORT}" -n 4 FLUSHDB || echo "⚠️  Redis DB 4 flush failed"
-        redis-cli -p "${AUTOBOT_REDIS_PORT}" -n 5 FLUSHDB || echo "⚠️  Redis DB 5 flush failed"
-        echo "✅ Redis cache databases cleared"
+        clear_redis_caches || echo "⚠️  Not every Redis cache database was cleared"
     else
         echo "❌ Redis CLI not available - skipping Redis cache operations"
     fi

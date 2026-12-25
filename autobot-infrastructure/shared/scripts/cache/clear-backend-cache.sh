@@ -12,6 +12,22 @@ source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
     echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
     return 1 2>/dev/null || exit 1
 }
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/../lib/redis-caches.sh"
+
+CLEAR_PIP=false
+CLEAR_REDIS=false
+CLEAR_LOGS=false
+CLEAR_DOCKER=false
+for option in "$@"; do
+    case "$option" in
+        --redis) CLEAR_REDIS=true ;;
+        --logs) CLEAR_LOGS=true ;;
+        --docker) CLEAR_DOCKER=true ;;
+        --full) CLEAR_PIP=true; CLEAR_REDIS=true; CLEAR_LOGS=true; CLEAR_DOCKER=true ;;
+        *) echo "Unknown option: $option" >&2; exit 1 ;;
+    esac
+done
 
 echo "🧹 AutoBot Backend Cache Clearing Started..."
 echo "============================================"
@@ -51,7 +67,7 @@ run_command "rm -rf .coverage htmlcov" "Removing coverage cache"
 run_command "rm -rf .mypy_cache" "Removing mypy cache"
 
 # Clear pip cache (if needed)
-if [ "$1" = "--full" ]; then
+if [ "$CLEAR_PIP" = true ]; then
     run_command "python3 -m pip cache purge" "Purging pip cache"
 fi
 
@@ -72,22 +88,19 @@ else
 fi
 
 # Clear Redis cache if requested
-if [ "$1" = "--redis" ] || [ "$1" = "--full" ]; then
+if [ "$CLEAR_REDIS" = true ]; then
     echo "🗄️  Clearing Redis caches..."
 
     # Check if Redis is running
     if command -v redis-cli >/dev/null 2>&1; then
-        # Clear specific Redis databases used for caching
-        run_command "redis-cli -p ${AUTOBOT_REDIS_PORT} -n 2 FLUSHDB" "Clearing Redis database 2 (cache)"
-        run_command "redis-cli -p ${AUTOBOT_REDIS_PORT} -n 4 FLUSHDB" "Clearing Redis database 4 (sessions)"
-        run_command "redis-cli -p ${AUTOBOT_REDIS_PORT} -n 5 FLUSHDB" "Clearing Redis database 5 (temporary)"
+        run_command "clear_redis_caches" "Clearing the Redis cache databases"
     else
         echo "⚠️  Redis CLI not available - skipping Redis cache clear"
     fi
 fi
 
 # Clear log files if requested
-if [ "$1" = "--logs" ] || [ "$1" = "--full" ]; then
+if [ "$CLEAR_LOGS" = true ]; then
     echo "📄 Clearing log files..."
     run_command "find . -name '*.log' -type f -delete 2>/dev/null || true" "Removing log files"
     run_command "find . -name '*.log.*' -type f -delete 2>/dev/null || true" "Removing rotated log files"
@@ -111,7 +124,7 @@ if [ -d ".venv" ]; then
 fi
 
 # Docker cache clearing if requested
-if [ "$1" = "--docker" ] || [ "$1" = "--full" ]; then
+if [ "$CLEAR_DOCKER" = true ]; then
     echo "🐳 Clearing Docker caches..."
 
     # Clear Docker build cache
@@ -133,15 +146,15 @@ echo "   • Python bytecode and cache files"
 echo "   • FastAPI and uvicorn caches"
 echo "   • Application temporary files"
 
-if [ "$1" = "--redis" ] || [ "$1" = "--full" ]; then
+if [ "$CLEAR_REDIS" = true ]; then
     echo "   • Redis cache databases"
 fi
 
-if [ "$1" = "--logs" ] || [ "$1" = "--full" ]; then
+if [ "$CLEAR_LOGS" = true ]; then
     echo "   • Application log files"
 fi
 
-if [ "$1" = "--docker" ] || [ "$1" = "--full" ]; then
+if [ "$CLEAR_DOCKER" = true ]; then
     echo "   • Docker build and image caches"
 fi
 
