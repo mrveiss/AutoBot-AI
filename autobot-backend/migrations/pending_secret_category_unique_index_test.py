@@ -7,6 +7,7 @@
 import hashlib
 import importlib.util
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,15 +28,20 @@ def _migration():
 
 
 def _sqlite_sql(sql: str) -> str:
-    """This SQLite predates ``->>``: the same path read with json_extract."""
-    return re.sub(r"context ->> '(\w+)'", r"json_extract(context, '$.\1')", sql)
+    """This SQLite predates ``->>`` and typed literals: the same path and constant in its own spelling."""
+    sql = re.sub(r"context ->>? '(\w+)'", r"json_extract(context, '$.\1')", sql)
+    return re.sub(r"TIMESTAMP(?:TZ)? ('[^']*')", r"\1", sql)
+
+
+def _stamp(second: int) -> str:
+    return (datetime(2026, 1, 1) + timedelta(seconds=second)).isoformat(sep=" ", timespec="microseconds")
 
 
 def _insert(conn, row_id: int, action: str, **context) -> None:
     pairs = "".join(f", '{key}', :{key}" for key in context)
     conn.execute(
         sa.text(f"INSERT INTO approvals VALUES (:id, 'pending', :created, json_object('action', '{action}'{pairs}))"),
-        {"id": f"00000000-0000-0000-0000-{row_id:012d}", "created": row_id, **context},
+        {"id": f"00000000-0000-0000-0000-{row_id:012d}", "created": _stamp(row_id), **context},
     )
 
 
@@ -44,23 +50,33 @@ def conn():
     engine = sa.create_engine("sqlite://")  # canonical: ignore py-adhoc-db-engine
     with engine.begin() as connection:
         connection.connection.driver_connection.create_function(
-            "md5",
-            1,
-            lambda value: hashlib.md5(str(value).encode(), usedforsecurity=False).hexdigest(),
+            "jsonb_hash_extended",
+            2,
+            lambda value, _seed: int.from_bytes(hashlib.sha256(str(value).encode()).digest()[:7], "big"),
             deterministic=True,
         )
-        connection.execute(sa.text("CREATE TABLE approvals (id TEXT, status TEXT, created_at INT, context JSON)"))
+        connection.execute(sa.text("CREATE TABLE approvals (id TEXT, status TEXT, created_at TEXT, context JSON)"))
         yield connection
 
 
-def _upgrade(mod, conn, monkeypatch) -> None:
+def _upgrade(mod, conn, monkeypatch) -> dict[str, str]:
+    """Run the upgrade on *conn*; returns each index's predicate as the migration wrote it."""
+    predicates: dict[str, str] = {}
+
     def execute(statement):
         sql = str(statement)
-        return None if sql.startswith("LOCK TABLE") else conn.execute(sa.text(_sqlite_sql(sql)))
+        if sql.startswith("LOCK TABLE"):
+            return None
+        result = conn.execute(sa.text(_sqlite_sql(sql)))
+        if "max(created_at)" not in sql:
+            return result
+        count, newest = result.one()  # the PostgreSQL drivers return a datetime; SQLite returns its text
+        return SimpleNamespace(one=lambda: (count, newest and datetime.fromisoformat(newest)))
 
     def create_index(name, table, columns, *, unique, postgresql_where):
+        predicates[name] = str(postgresql_where)
         keys = ", ".join(_sqlite_sql(str(column)) for column in columns)
-        where = _sqlite_sql(str(postgresql_where))
+        where = _sqlite_sql(predicates[name])
         conn.execute(sa.text(f"CREATE UNIQUE INDEX {name} ON {table} ({keys}) WHERE {where}"))
 
     bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"), execute=execute)
@@ -69,6 +85,7 @@ def _upgrade(mod, conn, monkeypatch) -> None:
     monkeypatch.setattr(mod, "has_table", lambda _t: True)
     monkeypatch.setattr(mod, "has_index", lambda _t, _i: False)
     mod.upgrade()
+    return predicates
 
 
 def _rows(conn) -> list[tuple]:
@@ -90,15 +107,46 @@ def test_existing_duplicates_do_not_fail_the_upgrade_and_no_row_changes(conn, mo
         _insert(conn, row_id, "category_stale_ids_drop", category_id="c", fact_ids='["f"]')
     before = _rows(conn)
 
-    _upgrade(_migration(), conn, monkeypatch)
+    predicates = _upgrade(_migration(), conn, monkeypatch)
 
     assert _rows(conn) == before
+    assert predicates[_SECRET].endswith(f"AND created_at > TIMESTAMP '{_stamp(3)}'")
+    _insert(conn, 6, "secret_duplicate_cleanup", group_digest="dup")  # the old rows are outside the index
     with pytest.raises(IntegrityError):
-        _insert(conn, 6, "secret_duplicate_cleanup", group_digest="dup")
+        _insert(conn, 7, "secret_duplicate_cleanup", group_digest="dup")  # two new ones are still stopped
+
+
+@pytest.mark.parametrize("copies", [3, 400])
+def test_the_predicate_does_not_grow_with_the_duplicates(conn, monkeypatch, copies) -> None:
+    for row_id in range(1, copies + 1):
+        _insert(conn, row_id, "secret_duplicate_cleanup", group_digest="dup")
+
+    predicate = _upgrade(_migration(), conn, monkeypatch)[_SECRET]
+
+    expected = (
+        "status = 'pending' AND context ->> 'action' = 'secret_duplicate_cleanup' "
+        f"AND created_at > TIMESTAMP '{_stamp(copies)}'"
+    )
+    assert predicate == expected and len(predicate) < 200
+
+
+@pytest.mark.parametrize(
+    "value, literal",
+    [
+        (datetime(2026, 1, 2, 3, 4, 5, 6), "TIMESTAMP '2026-01-02 03:04:05.000006'"),
+        (
+            datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone(timedelta(hours=2))),
+            "TIMESTAMPTZ '2026-01-02 01:04:05.000000+00:00'",
+        ),
+    ],
+)
+def test_the_cutoff_is_a_constant_of_the_columns_type(value, literal) -> None:
+    assert _migration()._timestamp_literal(value) == literal
 
 
 def test_one_pending_proposal_per_key_and_other_batches_stay_free(conn, monkeypatch) -> None:
-    _upgrade(_migration(), conn, monkeypatch)
+    predicates = _upgrade(_migration(), conn, monkeypatch)
+    assert "created_at" not in predicates[_SECRET] + predicates[_CATEGORY]
     _insert(conn, 1, "category_stale_ids_drop", category_id="c", fact_ids='["a"]')
     _insert(conn, 2, "category_stale_ids_drop", category_id="c", fact_ids='["b"]')
     _insert(conn, 3, "secret_duplicate_cleanup", group_digest="g")

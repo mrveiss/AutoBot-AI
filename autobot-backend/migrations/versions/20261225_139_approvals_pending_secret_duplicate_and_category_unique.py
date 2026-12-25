@@ -8,14 +8,21 @@ Both proposers read for a standing proposal and then create one, so two concurre
 start-up sweeps) can both create. A secret group is keyed by ``group_digest``; a category batch by ``category_id``
 and a hash of its id list (a category may hold several pending batches, and the list is too long to index).
 
+The hash is ``jsonb_hash_extended``: built in and IMMUTABLE, where ``md5`` errors on a FIPS server and ``sha256``
+needs ``convert_to``, which is only STABLE. It is 64 bits. A collision would need two different pending id lists of
+ONE category to hash alike (about 1 in 2**64 per pair, over server-made ids); the loser would read as "already
+proposed" and be filed by a later sweep once the winner is decided. Nothing is deleted by a collision.
+
 Chain: descends from ``20261222_138``, so the chain keeps a single head.
 
-``NO DATA REWRITE``: rows that are already duplicated are left exactly as they are. The oldest of each set stays
-under the index, which keeps refusing another pending one; the surplus rows are named out of its predicate, so the
-upgrade cannot fail on them and no approval is deleted or decided by it.
+``NO DATA REWRITE``: rows that are already duplicated are left exactly as they are. An index with surplus rows only
+covers rows created after the newest of them, so the upgrade cannot fail on them and the predicate stays the same
+size however many there are (``pg_index`` rows cannot spill to TOAST). The consequence: every older pending row,
+duplicated or not, sits outside the index. The proposers' read still refuses those targets, and two new concurrent
+inserts are still stopped by the index.
 """
 
-import uuid
+from datetime import datetime, timezone
 from typing import Sequence, Union
 
 import sqlalchemy as sa
@@ -42,7 +49,7 @@ _INDEXES = (
     (
         "uq_approvals_pending_category_stale_ids",
         "category_stale_ids_drop",
-        ("(context ->> 'category_id')", "(md5(context ->> 'fact_ids'))"),
+        ("(context ->> 'category_id')", "(jsonb_hash_extended(context -> 'fact_ids', 0))"),
     ),
 )
 
@@ -51,24 +58,39 @@ def _where(action: str) -> str:
     return f"status = 'pending' AND context ->> 'action' = '{action}'"
 
 
-def _surplus_ids(bind, where: str, keys: tuple[str, ...]) -> list[uuid.UUID]:
-    """Every pending row after the oldest of its key: what a unique index could not be built over."""
+def _surplus(bind, where: str, keys: tuple[str, ...]) -> tuple[int, datetime | None]:
+    """How many pending rows follow the oldest of their key, and the newest ``created_at`` among them."""
     partition = ", ".join(keys)
     query = (
-        f"SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY {partition} "  # nosec B608  # constants
-        f"ORDER BY created_at, id) AS position FROM {_TABLE} WHERE {where}) AS ranked WHERE position > 1"
+        f"SELECT count(*), max(created_at) FROM (SELECT created_at, row_number() "  # nosec B608
+        f"OVER (PARTITION BY {partition} ORDER BY created_at, id) AS position "
+        f"FROM {_TABLE} WHERE {where}) AS ranked WHERE position > 1"
     )
-    return [uuid.UUID(str(value)) for value in bind.execute(sa.text(query)).scalars().all()]
+    count, newest = bind.execute(sa.text(query)).one()
+    return count, newest
+
+
+def _timestamp_literal(value: datetime) -> str:
+    """A constant of the column's own type: comparing across the two types is only STABLE, so no index takes it.
+
+    ``created_at`` is ``TIMESTAMP`` where revision 006 made the table and ``TIMESTAMPTZ`` where the model did; the
+    driver returns a naive or an aware value to match. An aware one is written in UTC with its offset, so it does
+    not depend on the session time zone; a naive one has no zone to depend on.
+    """
+    kind = "TIMESTAMP"
+    if value.tzinfo is not None:
+        kind, value = "TIMESTAMPTZ", value.astimezone(timezone.utc)
+    return f"{kind} '{value.isoformat(sep=' ', timespec='microseconds')}'"
 
 
 def _create(bind, index: str, action: str, keys: tuple[str, ...]) -> None:
     where = _where(action)
-    surplus = _surplus_ids(bind, where, keys)
-    if surplus:
-        logger.warning("%s: %d already-duplicated pending proposal(s) stay outside the index", index, len(surplus))
-    predicate = where + "".join(f" AND id <> '{row_id}'" for row_id in surplus)
+    count, newest = _surplus(bind, where, keys)
+    if count:
+        logger.warning("%s: %d already-duplicated pending proposal(s); older rows stay outside it", index, count)
+        where = f"{where} AND created_at > {_timestamp_literal(newest)}"
     columns = [sa.text(key) for key in keys]
-    op.create_index(index, _TABLE, columns, unique=True, postgresql_where=sa.text(predicate))
+    op.create_index(index, _TABLE, columns, unique=True, postgresql_where=sa.text(where))
 
 
 def upgrade() -> None:

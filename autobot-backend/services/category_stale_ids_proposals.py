@@ -8,8 +8,12 @@ A proposal only asks. It removes nothing, cannot approve itself, and never expir
 reviews stays pending in the Approvals inbox. Its title, description and context name the category and every id
 (the paper trail); ``services/category_stale_ids_action.py`` removes exactly those ids, from the derived index
 keys only, once it is approved. An id that already has a pending, rejected or revision-requested proposal is not
-proposed again -- a denial is a person's decision and stays one. Two workers' start-up sweeps file identical
-batches (the ids are sorted), and ``uq_approvals_pending_category_stale_ids`` (migration 20261225_139) lets one win.
+proposed again -- a denial is a person's decision and stays one.
+
+Two workers' start-up sweeps can run at once. ``uq_approvals_pending_category_stale_ids`` (migration 20261225_139)
+refuses only a pending batch with the same category and the identical id list, which two sweeps of the same data
+produce (the ids are sorted). Sweeps that saw different data can still file overlapping batches; approving one
+removes only ids that are still gone.
 
 Triggered by ``knowledge_factory._adopt_then_backfill``, the start-up step that also rebuilds the category
 quarantine index: the builtin updater restarts the backend after an update, so every update re-runs the sweep.

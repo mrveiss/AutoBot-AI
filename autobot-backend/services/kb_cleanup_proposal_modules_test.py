@@ -77,7 +77,7 @@ def _indexes() -> list[tuple[str, tuple[str, ...], str]]:
 
 
 def _sqlite_sql(sql: str) -> str:
-    return re.sub(r"context ->> '(\w+)'", r"json_extract(context, '$.\1')", sql)
+    return re.sub(r"context ->>? '(\w+)'", r"json_extract(context, '$.\1')", sql)
 
 
 class _RacingSession(AsyncSession):
@@ -102,9 +102,11 @@ async def sessions(tmp_path, monkeypatch):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'a.db'}")  # canonical: ignore py-adhoc-db-engine
 
     @event.listens_for(engine.sync_engine, "connect")
-    def _add_md5(connection, _record):
-        digest = lambda value: hashlib.md5(str(value).encode(), usedforsecurity=False).hexdigest()  # noqa: E731
-        connection.create_function("md5", 1, digest, deterministic=True)
+    def _add_hash(connection, _record):  # stands in for PostgreSQL's built-in of the same name
+        def digest(value, _seed):
+            return int.from_bytes(hashlib.sha256(str(value).encode()).digest()[:7], "big")
+
+        connection.create_function("jsonb_hash_extended", 2, digest, deterministic=True)
 
     async with engine.begin() as conn:
         for model in (Approval, ApprovalComment, TaskApprovalLink):

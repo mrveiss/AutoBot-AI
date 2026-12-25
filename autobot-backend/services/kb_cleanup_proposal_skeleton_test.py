@@ -19,6 +19,7 @@ from services.kb_cleanup_proposals import (
     create_proposal_or_none,
     propose_logged,
     proposed_values,
+    refuse_duplicate_pending,
     standing_contexts,
 )
 
@@ -143,4 +144,15 @@ async def test_an_integrity_error_that_is_not_a_unique_violation_propagates() ->
             db, service, requested_by=AGENT, title="t", description="d", context={"action": ACTION}
         )
 
+    db.rollback.assert_awaited_once()
+
+
+async def test_a_write_back_to_pending_that_is_not_a_unique_violation_is_not_answered_409() -> None:
+    db = MagicMock(rollback=AsyncMock())
+    failure = IntegrityError("update", {}, Exception("FOREIGN KEY constraint failed"))
+
+    with pytest.raises(IntegrityError) as raised:
+        await refuse_duplicate_pending(db, failure)
+
+    assert raised.value is failure
     db.rollback.assert_awaited_once()
