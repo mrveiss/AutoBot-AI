@@ -9,17 +9,19 @@ import { defineComponent, h } from 'vue'
 import en from '@/i18n/locales/en.json'
 import ProcessingProgress from '@/components/transcriber/ProcessingProgress.vue'
 import { useSseProgress } from '@/composables/transcriber/useSseProgress'
-import { fetchWithAuth } from '@/utils/fetchWithAuth'
+import apiClient from '@/utils/ApiClient'
 
-vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: vi.fn() }))
+vi.mock('@/utils/ApiClient', () => ({ default: { callRaw: vi.fn() } }))
 
-const request = vi.mocked(fetchWithAuth)
+const request = vi.mocked(apiClient.callRaw)
 
 /** A stream the test writes to and closes. */
 function stream() {
   let controller!: ReadableStreamDefaultController<Uint8Array>
-  const body = new ReadableStream<Uint8Array>({ start: (c) => { controller = c } })
+  const cancel = vi.fn()
+  const body = new ReadableStream<Uint8Array>({ start: (c) => { controller = c }, cancel })
   return {
+    cancel,
     response: new Response(body, { status: 200 }),
     send: (text: string) => controller.enqueue(new TextEncoder().encode(text)),
     close: () => controller.close(),
@@ -42,7 +44,9 @@ function follow() {
   return { wrapper, progress, onChange }
 }
 
-const signalOf = (call: number) => request.mock.calls[call][1]!.signal!
+const optionsOf = (call: number) =>
+  (request.mock.calls[call] as unknown[])[2] as { path: { recording_id: number }; signal: AbortSignal; keepSessionOn401: boolean }
+const signalOf = (call: number) => optionsOf(call).signal
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -58,7 +62,8 @@ describe('useSseProgress', () => {
     request.mockResolvedValue(source.response)
     const { progress, onChange } = follow()
     await flushPromises()
-    expect(request.mock.calls[0][0]).toContain('/api/transcriber/recordings/42/progress')
+    expect(request.mock.calls[0].slice(0, 2)).toEqual(['get', '/api/transcriber/recordings/{recording_id}/progress'])
+    expect(optionsOf(0)).toMatchObject({ path: { recording_id: 42 }, keepSessionOn401: true })
     expect(progress.live.value).toBe(false)
 
     source.send(': keepalive\n\n' + event({ percent: 0, step: 'processing' }))
@@ -105,13 +110,35 @@ describe('useSseProgress', () => {
     expect(request).toHaveBeenCalledOnce()
   })
 
-  it('closes the stream when the component goes', async () => {
-    request.mockResolvedValue(stream().response)
+  it('cancels the pending read when the component goes, and does not reconnect', async () => {
+    const source = stream()
+    request.mockResolvedValue(source.response)
     const { wrapper } = follow()
     await flushPromises()
     wrapper.unmount()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(60000)
 
     expect(signalOf(0).aborted).toBe(true)
+    expect(source.cancel).toHaveBeenCalledOnce()
+    expect(request).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('cancels a stream whose answer arrives after it was given up, without reading it', async () => {
+    const source = stream()
+    let answer!: (response: Response) => void
+    request.mockReturnValue(new Promise<Response>((resolve) => { answer = resolve }))
+    const { progress, onChange } = follow()
+    progress.disconnect()
+    source.send(event({ percent: 0, step: 'processing' }))
+    answer(source.response)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(60000)
+
+    expect(source.cancel).toHaveBeenCalledOnce()
+    expect(onChange).not.toHaveBeenCalled()
+    expect(request).toHaveBeenCalledOnce()
   })
 })
 
@@ -132,6 +159,7 @@ describe('useSseProgress: a stream that goes quiet', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(progress.live.value).toBe(false)
     expect(signalOf(0).aborted).toBe(true)
+    expect(first.cancel).toHaveBeenCalledOnce()
 
     await vi.advanceTimersByTimeAsync(2000)
     expect(request).toHaveBeenCalledTimes(2)

@@ -11,22 +11,22 @@ import en from '@/i18n/locales/en.json'
 import ProjectDetailView from '@/views/transcriber/ProjectDetailView.vue'
 import RerunDialog from '@/components/transcriber/RerunDialog.vue'
 import UploadModal from '@/components/transcriber/UploadModal.vue'
-import { fetchWithAuth } from '@/utils/fetchWithAuth'
+import apiClient from '@/utils/ApiClient'
 
 const api = { getProject: vi.fn(), listRecordings: vi.fn(), getRecording: vi.fn(), listProjectSpeakers: vi.fn() }
 vi.mock('@/composables/transcriber/useTranscriberApi', () => ({ useTranscriberApi: () => api }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { projectId: '1' } }), useRouter: () => ({ push: vi.fn() }) }))
-vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: vi.fn() }))
+vi.mock('@/utils/ApiClient', () => ({ default: { callRaw: vi.fn() } }))
 
-const request = vi.mocked(fetchWithAuth)
+const request = vi.mocked(apiClient.callRaw)
 const recording = (id: number, status: string) => ({
   id, project_id: 1, filename: `rec-${id}.mp3`, duration: 65, status, uploaded_at: '2026-01-02T00:00:00Z',
   failure_stage: null, failure_reason: null,
 })
 // The streams that send an event and then keepalives, as the server does; any other stays silent.
 let delivering = new Set<number>()
-function serve(url: string) {
-  const id = Number(/recordings\/(\d+)\/progress/.exec(url)![1])
+function serve(...args: unknown[]) {
+  const id = (args[2] as { path: { recording_id: number } }).path.recording_id
   let beat: ReturnType<typeof setInterval>
   const body = new ReadableStream<Uint8Array>({
     start: (stream) => {

@@ -3,7 +3,7 @@
 // AutoBot - AI-Powered Automation Platform
 // Author: mrveiss
 /**
- * The progress stream of a recording's run. Read with `fetchWithAuth`, because an EventSource cannot send the
+ * The progress stream of a recording's run. Read with `apiClient.callRaw`, because an EventSource cannot send the
  * login. The server reports each status change and writes a comment line while nothing changes.
  *
  * `live` is true only while events are arriving: whenever it is false the caller polls instead, so a refused,
@@ -11,8 +11,7 @@
  */
 import { getEnvPositiveInt } from '@autobot/ui'
 import { onUnmounted, ref } from 'vue'
-import { getBackendUrl } from '@/config/ssot-config'
-import { fetchWithAuth } from '@/utils/fetchWithAuth'
+import apiClient from '@/utils/ApiClient'
 import { createLogger } from '@/utils/debugUtils'
 import { readSseLines, sseData } from '@/utils/sseReader'
 
@@ -89,23 +88,48 @@ export function useSseProgress(recordingId: number, onChange: () => void) {
     }, STALL_MS)
   }
 
+  /**
+   * Read the body to its end. The client lets go of the signal once the headers are in, so aborting it closes
+   * the connection only through the reader. A cancelled read ends like a finished one: the signal tells them apart.
+   */
+  async function consume(own: AbortController, body: ReadableStream<Uint8Array>): Promise<boolean> {
+    const { signal } = own
+    const reader = body.getReader()
+    const cancel = () => {
+      reader.cancel().catch((err) => logger.debug('The progress stream was already closed', err))
+    }
+    if (signal.aborted) {
+      cancel()
+      return false
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    let ended = false
+    try {
+      await readSseLines(reader, (line) => {
+        if (own !== controller) return false // given up meanwhile
+        watchFor(own)
+        ended = !take(line)
+        return !ended
+      })
+    } finally {
+      signal.removeEventListener('abort', cancel)
+    }
+    return ended
+  }
+
   /** True when the stream is over for good, false when it is worth opening again. */
   async function read(own: AbortController): Promise<boolean> {
-    const { signal } = own
-    const url = `${getBackendUrl()}/api/transcriber/recordings/${recordingId}/progress`
-    const resp = await fetchWithAuth(url, { signal, headers: { Accept: 'text/event-stream' } })
+    const resp = await apiClient.callRaw('get', '/api/transcriber/recordings/{recording_id}/progress', {
+      path: { recording_id: recordingId },
+      headers: { Accept: 'text/event-stream' },
+      signal: own.signal,
+      keepSessionOn401: true, // a background stream never signs the reader out
+    })
     if (!resp.ok || !resp.body) {
       logger.warn('The progress stream was refused', resp.status)
       return resp.status >= 400 && resp.status < 500
     }
-    let ended = false
-    await readSseLines(resp.body.getReader(), (line) => {
-      if (own !== controller) return false // given up meanwhile
-      watchFor(own)
-      ended = !take(line)
-      return !ended
-    })
-    return ended
+    return consume(own, resp.body)
   }
 
   async function run(own: AbortController): Promise<void> {
