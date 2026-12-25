@@ -499,6 +499,25 @@ class TestFromImportBindings:
         """
         assert [v.kind for v in check_file(_write(tmp_path, body))] == [kind]
 
+    @pytest.mark.parametrize(
+        ("imp", "call"),
+        [
+            ("from autobot_shared.sqlite_connection import connect_sqlite", "connect_sqlite('x.db')"),
+            ("from autobot_shared import sqlite_connection", "sqlite_connection.connect_sqlite('x.db')"),
+            ("import autobot_shared.sqlite_connection", "autobot_shared.sqlite_connection.connect_sqlite('x.db')"),
+        ],
+    )
+    def test_the_shared_sqlite_opener_is_flagged_however_it_is_imported(
+        self, tmp_path: Path, imp: str, call: str
+    ) -> None:
+        src = f"""
+        {imp}
+
+        async def handler():
+            return {call}
+        """
+        assert [v.kind for v in check_file(_write(tmp_path, src))] == ["sqlite3.connect"]
+
     def test_an_aliased_direct_import_is_flagged(self, tmp_path: Path) -> None:
         src = """
         from subprocess import run as child_run

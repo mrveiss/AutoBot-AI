@@ -12,6 +12,13 @@
   vars:
     service_action: "{{ action | default('status') }}"
     valid_actions: ['start', 'stop', 'restart', 'status', 'enable', 'disable']
+    # systemd's word for each action that changes a state (#23867). The others pass none.
+    service_states:
+      start: started
+      stop: stopped
+      restart: restarted
+    # Units a node of the group need not have: autobot-vnc needs install_vnc, ollama the llm role.
+    optional_services: ['autobot-vnc', 'ollama']
     # Role detection — works with either inventory naming convention
     is_frontend: "{{ 'frontend' in group_names }}"
     is_database: "{{ 'database' in group_names or 'redis' in group_names }}"
@@ -42,11 +49,12 @@
     - name: "Manage Frontend Service"
       systemd:
         name: "{{ item }}"
-        state: "{{ service_action if service_action in ['started', 'stopped', 'restarted'] else omit }}"
+        state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
       loop:
+        # Serves the built frontend; no role installs a frontend unit (#23862). On a node shared with the SLM the same
+        # nginx serves the SLM's pages too, so stopping the frontend there stops them as well.
         - nginx
-        - autobot-frontend
       when: is_frontend | bool
       register: frontend_service_result
       ignore_errors: true
@@ -54,9 +62,10 @@
 
     - name: "Manage Redis Service"
       systemd:
-        name: redis-stack-server
-        state: "{{ service_action if service_action in ['started', 'stopped', 'restarted'] else omit }}"
+        name: "{{ item }}"
+        state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
+      loop: [redis-stack-server]
       when: is_database | bool
       register: redis_service_result
       ignore_errors: true
@@ -64,9 +73,10 @@
 
     - name: "Manage NPU Worker Service"
       systemd:
-        name: autobot-npu-worker
-        state: "{{ service_action if service_action in ['started', 'stopped', 'restarted'] else omit }}"
+        name: "{{ item }}"
+        state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
+      loop: [autobot-npu-worker]
       when: is_npu | bool
       register: npu_service_result
       ignore_errors: true
@@ -75,7 +85,7 @@
     - name: "Manage AI Stack Service"
       systemd:
         name: "{{ item }}"
-        state: "{{ service_action if service_action in ['started', 'stopped', 'restarted'] else omit }}"
+        state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
       loop:
         - ollama
@@ -88,7 +98,7 @@
     - name: "Manage SLM Backend Service"
       systemd:
         name: "{{ item }}"
-        state: "{{ service_action if service_action in ['started', 'stopped', 'restarted'] else omit }}"
+        state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
       loop:
         - autobot-slm-backend
@@ -101,7 +111,7 @@
     - name: "Manage Browser Services"
       systemd:
         name: "{{ item }}"
-        state: "{{ service_action if service_action in ['started', 'stopped', 'restarted'] else omit }}"
+        state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
       loop:
         - autobot-vnc
@@ -112,21 +122,46 @@
       tags: ['browser']
 
   post_tasks:
-    - name: "Get service status (when action is status)"
-      systemd:
-        name: "{{ item }}"
-      register: service_status
-      loop: "{{ services | default([]) }}"
-      when: service_action == 'status'
-      ignore_errors: true
+    # Each service task goes on after a failure, so that one missing unit does not leave the others unmanaged.
+    - name: "Collect the result of every service (#23867)"
+      set_fact:
+        service_results: >-
+          {{ [frontend_service_result | default({}), redis_service_result | default({}),
+          npu_service_result | default({}), ai_service_result | default({}),
+          slm_service_result | default({}), browser_service_result | default({})]
+          | map(attribute='results', default=[]) | flatten | rejectattr('skipped', 'defined') | list }}
+      tags: ['always']
 
-    - name: "Display service management summary"
+    - name: "Display service status (when action is status)"
       debug:
-        msg:
-          - "========================================"
-          - "Service Management Complete"
-          - "========================================"
-          - "Host: {{ inventory_hostname }}"
-          - "Action: {{ service_action }}"
-          - "Status: Operation completed"
+        msg: >-
+          {{ item.item }}: {{ 'not installed' if unit.LoadState | default('') == 'not-found'
+          else unit.ActiveState | default('unknown') }}
+      vars:
+        unit: "{{ item.status | default({}) }}"
+      loop: "{{ service_results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: service_action == 'status'
+      tags: ['always']
+
+    - name: "Fail when a service could not be managed (#23867)"
+      assert:
+        that: failed_services | length == 0
+        fail_msg: "{{ service_action }} failed on {{ inventory_hostname }} for: {{ failed_services | join(', ') }}"
+        success_msg: >-
+          {{ service_action }} on {{ inventory_hostname }}: {{ managed_services | join(', ') or 'no service matched' }}{{
+          ' (not installed: ' ~ absent_services | join(', ') ~ ')' if absent_services else '' }}
+      vars:
+        absent_services: >-
+          {{ (service_results | selectattr('msg', 'defined')
+          | selectattr('msg', 'search', 'Could not find the requested service') | map(attribute='item') | list)
+          + (service_results | selectattr('status', 'defined') | selectattr('status.LoadState', 'defined')
+          | selectattr('status.LoadState', 'equalto', 'not-found') | map(attribute='item') | list) }}
+        allowed_absent: "{{ absent_services | select('in', optional_services) | list }}"
+        failed_services: >-
+          {{ service_results | selectattr('failed', 'defined') | selectattr('failed')
+          | rejectattr('item', 'in', allowed_absent) | map(attribute='item') | list }}
+        managed_services: >-
+          {{ service_results | map(attribute='item') | reject('in', absent_services) | list }}
       tags: ['always']

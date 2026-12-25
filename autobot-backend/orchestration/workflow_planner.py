@@ -342,8 +342,8 @@ class WorkflowPlanner:
             from memory.trajectory_store import get_trajectory_store
 
             # #11015: scope to the caller's tenant so one org's trajectories can't
-            # surface in another's plan. Absent tenant → un-scoped (legacy).
-            # #11089: also scope to the caller's user (strict intra-tenant isolation).
+            # surface in another's plan. #11089: also scope to the caller's user.
+            # #23812: the store returns nothing for a caller it cannot scope.
             tenant_id = str(context.get("tenant_id") or "") or None
             user_id = str(context.get("user_id") or "") or None
             store = await get_trajectory_store()

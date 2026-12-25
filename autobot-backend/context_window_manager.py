@@ -20,6 +20,7 @@ code happened to cut last.
 
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
+from pathlib import Path
 from typing import Callable, Dict, List
 
 _CONTEXT_HEADROOM: float = 0.85
@@ -28,9 +29,13 @@ _CONTEXT_HARD_MAX: int = 200_000
 
 from autobot_shared.config_file_loading import load_config_file
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.ssot_constants import PATH
 from constants.model_constants import ModelConfig, ModelConstants
 
 logger = get_logger(__name__)
+
+#: The model context window table: every reader takes its path from here (#22639).
+CONTEXT_WINDOWS_CONFIG = PATH.BACKEND_DIR / "config" / "context_windows.yaml"
 
 # Architecture families whose cost curve does not require transformer caps.
 # "ssm" matches llm_shared.ArchitectureFamily.SSM; "state_space" is kept for
@@ -113,24 +118,13 @@ class ContextAllocation:
 class ContextWindowManager:
     """Manages context window budgeting for LLM models."""
 
-    def __init__(self, config_path: str = "config/context_windows.yaml"):
-        """Initialize context window manager with model configuration.
-
-        Args:
-            config_path: Path to YAML configuration file
-        """
+    def __init__(self, config_path: str | Path = CONTEXT_WINDOWS_CONFIG):
+        """Initialize context window manager with model configuration."""
         self.config = self._load_config(config_path)
         self.current_model = self.config["models"]["default"]["name"]
 
-    def _load_config(self, config_path: str) -> Dict:
-        """Load model configuration from YAML via the shared loader (#17855).
-
-        Args:
-            config_path: Path to YAML file
-
-        Returns:
-            Configuration dictionary
-        """
+    def _load_config(self, config_path: str | Path) -> Dict:
+        """Load model configuration from YAML via the shared loader (#17855)."""
         config = load_config_file(config_path, self._get_default_config, "Context window").values
         # If models is a list it's the LLM provider registry (PR #3257 schema),
         # not the context-window config dict this class expects.
@@ -608,7 +602,7 @@ class ContextWindowManager:
 
 
 @lru_cache(maxsize=4)
-def get_context_window_manager(config_path: str = "config/context_windows.yaml") -> ContextWindowManager:
+def get_context_window_manager(config_path: str | Path = CONTEXT_WINDOWS_CONFIG) -> ContextWindowManager:
     """Return a shared ContextWindowManager (#13640).
 
     ``__init__`` reads and parses a 13 KB YAML file. Constructing one per chat

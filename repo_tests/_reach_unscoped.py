@@ -30,6 +30,9 @@ UNSCOPED = frozenset(
         # #23851: every tracked script and source file, since a redis-cli command can be written in any component;
         # the population is the whole tree by suffix, not a set of prefixes.
         "redis-cli-names-its-port-23851",
+        # #23400: every tracked non-test .py file, since a bare SQLite connect could be written in any
+        # component; the population is the whole tree, so no prefix describes it.
+        "sqlite-pragmas-one-home-23400",
         # #23553: every tracked .py file, since a private own-scope walker can be written in any component.
         "own-scope-walker-one-home-23553",
         "ansible-apt-repo-budget-override-sweep",

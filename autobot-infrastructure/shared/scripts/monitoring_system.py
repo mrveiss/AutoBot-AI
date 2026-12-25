@@ -14,7 +14,6 @@ import logging
 import os
 
 # Import configuration from centralized source
-import sqlite3
 import sys
 import time
 from datetime import datetime, timedelta
@@ -26,6 +25,7 @@ import psutil
 import repo_root_bootstrap  # noqa: E402,F401 - puts the repo root on sys.path (#22566)
 
 from autobot_shared.network_constants import NetworkConstants, ServiceURLs  # noqa: E402
+from autobot_shared.sqlite_connection import connect_sqlite  # noqa: E402
 from autobot_shared.ssot_constants import TimingConstants  # noqa: E402
 
 try:
@@ -79,7 +79,7 @@ class SystemMonitor:
 
     def _init_metrics_db(self):
         """Initialize metrics database"""
-        with sqlite3.connect(self.metrics_db) as conn:
+        with connect_sqlite(self.metrics_db) as conn:
             conn.executescript("""
                 CREATE TABLE IF NOT EXISTS system_metrics (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -197,7 +197,7 @@ class SystemMonitor:
     def _store_system_metrics(self, metrics: Dict[str, Any]):
         """Store system metrics in database"""
         try:
-            with sqlite3.connect(self.metrics_db) as conn:
+            with connect_sqlite(self.metrics_db) as conn:
                 conn.execute(
                     """
                     INSERT INTO system_metrics (
@@ -272,7 +272,7 @@ class SystemMonitor:
     def _store_alert(self, alert: Dict[str, Any]):
         """Store alert in database"""
         try:
-            with sqlite3.connect(self.metrics_db) as conn:
+            with connect_sqlite(self.metrics_db) as conn:
                 conn.execute(
                     """
                     INSERT INTO alerts (alert_type, severity, message)
@@ -446,7 +446,7 @@ class SystemMonitor:
     def _store_application_metrics(self, service_name: str, metrics: Dict[str, Any]):
         """Store application metrics in database"""
         try:
-            with sqlite3.connect(self.metrics_db) as conn:
+            with connect_sqlite(self.metrics_db) as conn:
                 conn.execute(
                     """
                     INSERT INTO application_metrics (
@@ -614,7 +614,7 @@ class SystemMonitor:
 
             # Issue #663: Single executemany call instead of N individual inserts
             if check_rows:
-                with sqlite3.connect(self.metrics_db) as conn:
+                with connect_sqlite(self.metrics_db) as conn:
                     conn.executemany(
                         """
                         INSERT INTO health_checks (
@@ -763,7 +763,7 @@ class SystemMonitor:
         }
 
         try:
-            with sqlite3.connect(self.metrics_db) as conn:
+            with connect_sqlite(self.metrics_db) as conn:
                 # Issue #281: Use extracted query helpers
                 dashboard["system_overview"] = self._query_system_overview(conn)
                 dashboard["service_status"] = self._query_service_status(conn)
@@ -800,7 +800,7 @@ class SystemMonitor:
         alert_retention_date = datetime.now() - timedelta(days=90)
 
         try:
-            with sqlite3.connect(self.metrics_db) as conn:
+            with connect_sqlite(self.metrics_db) as conn:
                 # Issue #665: Use extracted helper for consistent cleanup
                 deleted_system = self._delete_old_records(conn, "system_metrics", retention_date)
                 deleted_app = self._delete_old_records(conn, "application_metrics", retention_date)
