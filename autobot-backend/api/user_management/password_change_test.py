@@ -448,6 +448,7 @@ class TestRequireCurrentCannotArriveFromTheWire:
 
         async def _fake_service():
             service = AsyncMock()
+            service.session.info = {}  # the commit reads its post-commit callbacks here
             service.change_password = AsyncMock(side_effect=recorder)
             return service
 

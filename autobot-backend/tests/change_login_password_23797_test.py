@@ -391,6 +391,12 @@ async def test_a_failed_second_epoch_write_says_the_password_changed(app, monkey
 
     assert response.status_code == 503
     assert response.json()["detail"] == CHANGE_REVOCATION_INCOMPLETE_MESSAGE
+    [audited] = [
+        call.kwargs
+        for call in app.middleware.security_layer.audit_log.call_args_list
+        if call.kwargs["action"] == "password.change"
+    ]
+    assert audited["outcome"] == "success" and audited["details"]["revocation"] == "incomplete"
     assert verify_password(_NEW, await _stored_hash(app, account_id))
 
 

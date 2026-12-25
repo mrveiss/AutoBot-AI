@@ -40,6 +40,7 @@ from autobot_shared.auth.permissions import ROLE_PERMISSIONS, Role, is_admin_rol
 from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.password_weakness import check_password_weakness
+from autobot_shared.user_management.revocation_outcome import CHANGE_REVOCATION_INCOMPLETE_MESSAGE
 from constants.error_constants import ERR_INVALID_CREDENTIALS, ERR_INVALID_TOKEN
 from services.audit.audit import ComplianceEventType
 from services.audit.audit import emit_compliance as _emit_event  # #17225
@@ -348,6 +349,13 @@ def _audit_refused_password_change(username: str, ip_address: str, refusal: int)
         )
 
 
+def _audit_password_change(username: str, ip_address: str, **details: str) -> None:
+    """Record a password that changed; *details* says so when old sessions may have outlived it."""
+    get_auth_middleware().security_layer.audit_log(
+        action="password.change", user=username, outcome="success", details={"ip": ip_address, **details}
+    )
+
+
 async def _change_own_password(user_data: Dict, password_data: ChangePasswordRequest, ip_address: str) -> str:
     """Change the signed-in account's login password; committed on return. Returns the account's username."""
     async with db_session_context() as session:
@@ -364,7 +372,10 @@ async def _change_own_password(user_data: Dict, password_data: ChangePasswordReq
                 require_current=True,
             )
         except HTTPException as exc:
-            _audit_refused_password_change(username, ip_address, exc.status_code)
+            if exc.detail == CHANGE_REVOCATION_INCOMPLETE_MESSAGE:  # committed: the password did change
+                _audit_password_change(username, ip_address, revocation="incomplete")
+            else:
+                _audit_refused_password_change(username, ip_address, exc.status_code)
             raise
     return username
 
@@ -391,12 +402,7 @@ async def change_password(request: Request, password_data: ChangePasswordRequest
         ip_address = request.client.host if request.client else "unknown"
         username = await _change_own_password(user_data, password_data, ip_address)
 
-        get_auth_middleware().security_layer.audit_log(
-            action="password.change",
-            user=username,
-            outcome="success",
-            details={"ip": ip_address},
-        )
+        _audit_password_change(username, ip_address)
         logger.info("Password changed successfully for user: %s", username)
 
         return ChangePasswordResponse(success=True, message="Password changed successfully")

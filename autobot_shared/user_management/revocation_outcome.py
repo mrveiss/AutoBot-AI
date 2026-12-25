@@ -72,7 +72,7 @@ CHANGE_ROLLED_BACK_MESSAGE = "Password not changed: the sessions opened with it 
 #: A committed password change whose second revocation write failed (#23797).
 CHANGE_REVOCATION_INCOMPLETE_MESSAGE = (
     "The password was changed, but sessions opened with the old one may not all have ended. "
-    "Change it again to end them."
+    "Sign in with the new password and change it again to end them."
 )
 
 

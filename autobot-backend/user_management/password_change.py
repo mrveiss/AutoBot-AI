@@ -139,8 +139,8 @@ async def apply_password_change(
 ) -> None:
     """Change *user_id*'s password, commit it and end the old sessions before returning.
 
-    A login that read the old hash before the commit and mints its token after the post-commit mark's second
-    keeps that token until it expires.
+    A login that read the old hash before the commit and mints its token in or after the post-commit
+    mark's second keeps that token until it expires.
 
     Raises:
         HTTPException: 429 too many attempts, 404 no such user, 401 wrong current password,
