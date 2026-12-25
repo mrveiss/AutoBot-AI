@@ -48,6 +48,7 @@ def mock_user_service():
     """Create mock user service."""
     service = AsyncMock()
     service.change_password = AsyncMock()
+    service.session.info = {}  # no post-commit callbacks queued by the stood-in change
     return service
 
 

@@ -77,9 +77,13 @@ class UserLifecycleMixin(UserServiceBase):
         return user
 
     def _check_current_password(self, user: UserCore, current_password: str | None, require_current: bool) -> None:
-        """Raise ``InvalidCredentialsError`` unless the current password verifies."""
-        if require_current and user.password_hash:
-            if not current_password or not self.verify_password(current_password, user.password_hash):
+        """Raise ``InvalidCredentialsError`` unless the current password verifies.
+
+        An account with no stored hash has nothing to verify against, so it is refused too (#23797).
+        """
+        if require_current:
+            stored = user.password_hash
+            if not stored or not current_password or not self.verify_password(current_password, stored):
                 raise InvalidCredentialsError("Current password is incorrect")
 
     async def change_password(
@@ -117,6 +121,9 @@ class UserLifecycleMixin(UserServiceBase):
         epoch = await set_password_epoch(username, in_redis=self.epoch_in_redis)
         if epoch is None:  # never report a change that leaves the old sessions alive (#23797)
             raise PasswordEpochWriteError(f"password not changed: no revocation recorded for subject={username}")
+        # And again once committed: a login that read the old hash before the commit can mint a later token (#23797).
+        # Lead 0: a lead would also void a sign-in with the new password made in the same second.
+        defer_until_commit(self.session, PasswordEpochMark(username, 0, self.epoch_in_redis), scope=True)
         return {
             "method": "user_initiated",
             "sessions_revoked_from": epoch,

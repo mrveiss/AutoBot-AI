@@ -15,7 +15,14 @@ from fastapi import HTTPException, status
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.user_management.base_service import TenantContext
+from autobot_shared.user_management.login_eligibility import login_refusal
 from autobot_shared.user_management.password_epoch import PasswordEpochWriteError
+from autobot_shared.user_management.revocation_outcome import (
+    CHANGE_REVOCATION_INCOMPLETE_MESSAGE,
+    CHANGE_ROLLED_BACK_MESSAGE,
+    RevocationIncompleteError,
+    commit_reporting_revocation,
+)
 from autobot_shared.user_management.user_service_errors import InvalidCredentialsError, UserNotFoundError
 from user_management.middleware.rate_limit import (
     SESSION_MAX_ATTEMPTS,
@@ -31,6 +38,8 @@ logger = get_logger(__name__)
 #: Attempts counted as they arrive, so guesses sent at once cannot all pass: the targeted limiter only counts a
 #: failure after the password was checked. Global (cross-worker), fails open when Redis is down (#18087).
 _attempt_limiter = RateLimiter("password_change_session", log_label="password_change_session")
+
+_STORE_DOWN_MESSAGE = "Password not changed: attempts cannot be counted right now. Try again later."
 
 #: Auth methods that stand for a person who signed in to an account.
 _ACCOUNT_AUTH_METHODS = ("jwt", "session")
@@ -64,8 +73,8 @@ async def resolve_own_account(session, user_data: dict) -> tuple[UserService, Us
     """The caller's own account and a service acting as them, from what the server resolved, never the request.
 
     Raises:
-        HTTPException: 401 the token names two subjects, 403 the sign-in is not to an account,
-            404 no such account, 400 the account has no password here
+        HTTPException: 401 the token names two subjects, 403 the sign-in is not to an account or the
+            account may not sign in, 404 no such account, 400 the account has no password here
     """
     if user_data.get("auth_method") not in _ACCOUNT_AUTH_METHODS:  # development header, authentication off
         raise HTTPException(status_code=403, detail="Sign in with your password to change it")
@@ -76,9 +85,35 @@ async def resolve_own_account(session, user_data: dict) -> tuple[UserService, Us
     account = await _find_account(UserService(session), user_data)
     if account is None:  # includes a name that exists only in security_config.allowed_users
         raise HTTPException(status_code=404, detail="User not found in system")
+    if login_refusal(account):  # deactivated: what may not sign in may not change its password
+        raise HTTPException(status_code=403, detail="This account is not active")
     if not account.password_hash:  # nothing to check the current password against
         raise HTTPException(status_code=400, detail="This account has no password of its own to change")
     return UserService(session, TenantContext(org_id=account.org_id, user_id=account.id)), account
+
+
+def _store_down(exc: Exception) -> HTTPException:
+    """503 for a limiter store that cannot answer; the type only, a store's message can carry its address."""
+    logger.error("Password change refused, the attempt counter cannot be used: %s", type(exc).__name__)
+    return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_STORE_DOWN_MESSAGE)
+
+
+async def _check_limits(limiter: TargetedPasswordChangeRateLimiter, user_id: uuid.UUID, actor_id: uuid.UUID) -> None:
+    """429 past either limit, 503 when the failure counter cannot be read."""
+    try:
+        await limiter.check_rate_limit(user_id, actor_id=actor_id)
+    except RateLimitExceeded as exc:  # its message holds only the retry window
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
+    except Exception as exc:
+        raise _store_down(exc) from exc
+    await _count_attempt(user_id, actor_id)
+
+
+async def _count_failure(limiter: TargetedPasswordChangeRateLimiter, user_id: uuid.UUID, actor_id: uuid.UUID) -> None:
+    try:
+        await limiter.record_attempt(user_id, success=False, actor_id=actor_id)
+    except Exception as exc:
+        raise _store_down(exc) from exc
 
 
 async def _clear_failed_attempts(
@@ -102,17 +137,16 @@ async def apply_password_change(
     require_current: bool,
     current_token: str | None = None,
 ) -> None:
-    """Change *user_id*'s password and commit it before returning.
+    """Change *user_id*'s password, commit it and end the old sessions before returning.
+
+    A login that read the old hash before the commit and mints its token after the post-commit mark's second
+    keeps that token until it expires.
 
     Raises:
         HTTPException: 429 too many attempts, 404 no such user, 401 wrong current password,
-            503 the old sessions could not be ended, so nothing was changed
+            503 the attempt counter or the revocation store cannot answer; the detail says whether it changed
     """
-    try:
-        await limiter.check_rate_limit(user_id, actor_id=actor_id)
-    except RateLimitExceeded as exc:  # its message holds only the retry window
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
-    await _count_attempt(user_id, actor_id)
+    await _check_limits(limiter, user_id, actor_id)
     try:
         await user_service.change_password(
             user_id=user_id,
@@ -124,12 +158,13 @@ async def apply_password_change(
     except UserNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"User {user_id} not found") from exc
     except InvalidCredentialsError as exc:
-        await limiter.record_attempt(user_id, success=False, actor_id=actor_id)
+        await _count_failure(limiter, user_id, actor_id)
         raise HTTPException(status_code=401, detail="Current password is incorrect") from exc
     except PasswordEpochWriteError as exc:  # raised before the commit: the session scope rolls back
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Password not changed: the sessions opened with it could not be ended. Try again.",
-        ) from exc
-    await user_service.session.commit()  # success is only answered for a committed password
+        raise HTTPException(status_code=503, detail=CHANGE_ROLLED_BACK_MESSAGE) from exc
+    try:
+        await commit_reporting_revocation(user_service.session)  # success is only answered once both are done
+    except RevocationIncompleteError as exc:  # committed; only the second revocation write failed
+        await _clear_failed_attempts(limiter, user_id, actor_id)
+        raise HTTPException(status_code=503, detail=CHANGE_REVOCATION_INCOMPLETE_MESSAGE) from exc
     await _clear_failed_attempts(limiter, user_id, actor_id)

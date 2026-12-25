@@ -18,7 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from autobot_shared.auth.permissions import Permission
 from autobot_shared.http_refusal import duplicate_user_conflict, fixed_refusal
 from autobot_shared.user_management.last_platform_admin import LastPlatformAdminError, refuse_last_platform_admin
-from autobot_shared.user_management.revocation_outcome import RENAME_REVOCATION_INCOMPLETE_MESSAGE, commit_or_503
+from autobot_shared.user_management.password_epoch import PasswordEpochWriteError
+from autobot_shared.user_management.revocation_outcome import (
+    CHANGE_REVOCATION_INCOMPLETE_MESSAGE,
+    CHANGE_ROLLED_BACK_MESSAGE,
+    RENAME_REVOCATION_INCOMPLETE_MESSAGE,
+    commit_or_503,
+)
 from autobot_shared.user_management.user_service_errors import DuplicateUserError, UserNotFoundError
 from services.auth import require_permission
 from user_management.database import get_slm_db
@@ -149,9 +155,12 @@ async def change_slm_user_password(
             new_password=payload.new_password,
             require_current=False,
         )
-        return {"message": "Password updated successfully"}
     except UserNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found") from e
+    except PasswordEpochWriteError as exc:  # raised before the commit: the session scope rolls back
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=CHANGE_ROLLED_BACK_MESSAGE) from exc
+    await commit_or_503(db, CHANGE_REVOCATION_INCOMPLETE_MESSAGE)  # a failed second revocation is answered
+    return {"message": "Password updated successfully"}
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)

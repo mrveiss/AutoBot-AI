@@ -21,15 +21,25 @@ import pytest
 import pytest_asyncio
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.auth.jwt_core import encode_jwt, hash_password, verify_password
 from autobot_shared.db_session import async_session_scope
 from autobot_shared.user_management import password_epoch, user_service_lifecycle
+from autobot_shared.user_management.revocation_outcome import (
+    CHANGE_REVOCATION_INCOMPLETE_MESSAGE,
+    CHANGE_ROLLED_BACK_MESSAGE,
+)
+from autobot_shared.user_management.user_service_errors import InvalidCredentialsError
 from tests.conftest import load_real_auth_middleware
 from tests.helpers._sqlite_test_engine import real_savepoint_session_factory
+from user_management.middleware import rate_limit
+from user_management.middleware.rate_limit import TargetedPasswordChangeRateLimiter
 from user_management.models import AuditLog, Role, User, UserRole
+from user_management.password_change import apply_password_change
+from user_management.services.user_service import UserService
 
 _OLD = "Old-passw0rd-for-tests"  # pragma: allowlist secret
 _NEW = "New-passw0rd-for-tests"  # pragma: allowlist secret
@@ -104,7 +114,9 @@ async def app(monkeypatch, database, redis):
         yield SimpleNamespace(client=client, middleware=middleware, real=real, database=database, redis=redis)
 
 
-async def _account(app, username: str = "alice", password_hash: str | None = _OLD_HASH) -> uuid.UUID:
+async def _account(
+    app, username: str = "alice", password_hash: str | None = _OLD_HASH, active: bool = True
+) -> uuid.UUID:
     account_id = uuid.uuid4()
     async with app.database() as session, session.begin():
         session.add(
@@ -115,7 +127,7 @@ async def _account(app, username: str = "alice", password_hash: str | None = _OL
                 password_hash=password_hash,
                 display_name=username,
                 is_platform_admin=False,
-                is_active=True,
+                is_active=active,
                 is_verified=False,
                 mfa_enabled=False,
                 preferences={},
@@ -234,6 +246,7 @@ async def test_an_unrecorded_revocation_leaves_the_password_and_answers_503(app,
     response = await _change(app, headers)
 
     assert response.status_code == 503
+    assert response.json()["detail"] == CHANGE_ROLLED_BACK_MESSAGE
     assert await _stored_hash(app, account_id) == _OLD_HASH
     assert (await _login(app, _NEW)).status_code == 401
     assert await password_epoch.get_password_epoch("alice") is None
@@ -309,3 +322,128 @@ async def test_a_caller_who_did_not_sign_in_is_refused(app, monkeypatch, mode):
 
     assert (await _change(app, headers)).status_code == 403
     assert await _stored_hash(app, account_id) == _OLD_HASH
+
+
+async def _apply(app, user_id: uuid.UUID, actor_id: uuid.UUID, current: str | None, require_current: bool) -> int:
+    """The shared change as the user-management route calls it; returns the status it answers."""
+    async with async_session_scope(app.database) as session:
+        try:
+            await apply_password_change(
+                UserService(session),
+                TargetedPasswordChangeRateLimiter(),
+                user_id=user_id,
+                actor_id=actor_id,
+                current_password=current,
+                new_password=_NEW,
+                require_current=require_current,
+            )
+        except HTTPException as refused:
+            await session.rollback()
+            return refused.status_code
+    return 200
+
+
+@pytest.mark.asyncio
+async def test_a_users_wrong_tries_do_not_block_an_admin_reset(app):
+    target = await _account(app)
+    admin = uuid.uuid4()
+
+    wrong = [await _apply(app, target, target, "Wrong-passw0rd", True) for _ in range(4)]
+
+    assert wrong == [401, 401, 401, 429]
+    assert await _apply(app, target, admin, None, False) == 200
+    assert verify_password(_NEW, await _stored_hash(app, target))
+
+
+@pytest.mark.asyncio
+async def test_the_epoch_is_written_before_the_commit_and_again_after_it(app, monkeypatch):
+    account_id = await _account(app)
+    order: list = []
+    real_commit = AsyncSession.commit
+
+    async def _commit(session):
+        await real_commit(session)
+        order.append("commit")
+
+    def _recording(write):
+        async def _write(*args, **kwargs):
+            order.append("epoch")
+            return await write(*args, **kwargs)
+
+        return _write
+
+    monkeypatch.setattr(AsyncSession, "commit", _commit)
+    for module in (user_service_lifecycle, password_epoch):
+        monkeypatch.setattr(module, "set_password_epoch", _recording(password_epoch.set_password_epoch))
+
+    assert (await _change(app, _token(app, user_id=str(account_id)))).status_code == 200
+    assert order[:3] == ["epoch", "commit", "epoch"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_second_epoch_write_says_the_password_changed(app, monkeypatch):
+    account_id = await _account(app)
+    headers = _token(app, user_id=str(account_id))
+    monkeypatch.setattr(password_epoch, "set_password_epoch", AsyncMock(return_value=None))  # the post-commit write
+    monkeypatch.setattr(password_epoch, "MEMBERSHIP_EPOCH_BUMP_BACKOFF_SECONDS", 0)
+
+    response = await _change(app, headers)
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == CHANGE_REVOCATION_INCOMPLETE_MESSAGE
+    assert verify_password(_NEW, await _stored_hash(app, account_id))
+
+
+@pytest.mark.asyncio
+async def test_a_commit_that_fails_leaves_the_old_password(app, monkeypatch):
+    account_id = await _account(app)
+    headers = _token(app, user_id=str(account_id))
+
+    async def _fail(_session):
+        raise OSError("connection lost")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(AsyncSession, "commit", _fail)
+        response = await _change(app, headers)
+
+    assert response.status_code == 500
+    assert await _stored_hash(app, account_id) == _OLD_HASH
+    assert (await _login(app, _OLD)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_limiter_store_that_is_down_answers_503_and_changes_nothing(app, monkeypatch):
+    account_id = await _account(app)
+
+    async def _down(*_args, **_kwargs):
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(rate_limit, "get_async_redis_client", _down)
+
+    response = await _change(app, _token(app, user_id=str(account_id)))
+
+    assert response.status_code == 503
+    assert isinstance(response.json()["detail"], str)
+    assert await _stored_hash(app, account_id) == _OLD_HASH
+    assert await _apply(app, account_id, uuid.uuid4(), None, False) == 503  # the user-management route's call
+
+
+@pytest.mark.asyncio
+async def test_a_deactivated_account_cannot_change_its_password(app):
+    account_id = await _account(app, active=False)
+
+    assert (await _change(app, _token(app, user_id=str(account_id)))).status_code == 403
+    assert await _stored_hash(app, account_id) == _OLD_HASH
+
+
+@pytest.mark.asyncio
+async def test_no_stored_hash_refuses_a_checked_change_and_not_an_admin_reset(app):
+    account_id = await _account(app, password_hash=None)
+
+    async with async_session_scope(app.database) as session:
+        with pytest.raises(InvalidCredentialsError):
+            await UserService(session).change_password(account_id, "anything", _NEW, require_current=True)
+    async with async_session_scope(app.database) as session:
+        assert await UserService(session).change_password(account_id, None, _NEW, require_current=False)
+
+    assert verify_password(_NEW, await _stored_hash(app, account_id))

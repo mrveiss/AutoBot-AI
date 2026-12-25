@@ -66,6 +66,16 @@ RENAME_REVOCATION_INCOMPLETE_MESSAGE = (
 )
 
 
+#: A password change whose revocation could not be written before the commit, so it was rolled back (#23797).
+CHANGE_ROLLED_BACK_MESSAGE = "Password not changed: the sessions opened with it could not be ended. Try again."
+
+#: A committed password change whose second revocation write failed (#23797).
+CHANGE_REVOCATION_INCOMPLETE_MESSAGE = (
+    "The password was changed, but sessions opened with the old one may not all have ended. "
+    "Change it again to end them."
+)
+
+
 class RevocationIncompleteError(RuntimeError):
     """The change committed but a revocation marker could not be recorded."""
 

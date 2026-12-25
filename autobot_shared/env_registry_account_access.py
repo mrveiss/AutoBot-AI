@@ -84,8 +84,8 @@ register_env_var(
         type=int,
         default=3,
         description=(
-            "Password-change attempts allowed per TARGET USER, and per calling actor when the actor "
-            "differs from the target, on the user-management surface "
+            "Failed password changes allowed per account on self-service, and per calling actor on an admin "
+            "reset, on both password-change routes "
             "(autobot-backend/user_management/middleware/rate_limit.py). Stricter than the session "
             "limiter because this path includes admin reset of another user's password, where "
             "repeated attempts against one victim -- or one caller walking many target ids -- is the "
