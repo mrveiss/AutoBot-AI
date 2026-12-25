@@ -14,6 +14,7 @@ vi.mock('@/utils/authToken', async (importOriginal) => ({
 
 import { createPinia, setActivePinia } from 'pinia'
 import { useUserStore } from '@/stores/useUserStore'
+import '@/utils/ApiClient' // loaded up front, as in the running app, so the waits below do not include it
 import { clearMediaTickets } from '../clearMediaTickets'
 
 describe('clearMediaTickets', () => {
