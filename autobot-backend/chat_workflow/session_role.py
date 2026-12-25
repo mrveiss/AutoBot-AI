@@ -27,6 +27,7 @@ from autobot_shared.ai_lines import (
 from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from orchestration.agent_registry import get_default_agents
 
 logger = get_logger(__name__)
@@ -240,7 +241,7 @@ class SessionRoleService(AsyncRedisClientMixin):
             raw = await redis.get(_KEY.format(session_id=session_id))
             if raw is None:
                 return None
-            return raw.decode() if isinstance(raw, bytes) else str(raw)
+            return decode_redis_value(raw)
         except Exception as exc:  # defensive; resolution must never break chat
             logger.warning("session_role.get failed for session=%s: %s", session_id, exc)
             return None
@@ -279,7 +280,7 @@ class SessionRoleService(AsyncRedisClientMixin):
         raw = await redis.get(_APPROVAL_KEY.format(session_id=session_id))
         if not raw:
             return []
-        return list(json.loads(raw.decode() if isinstance(raw, bytes) else raw))
+        return list(json.loads(decode_redis_value(raw)))
 
     async def get_approval_categories(self, session_id: str) -> List[str]:
         """Return the session's declared approval categories (never raises into chat)."""

@@ -70,7 +70,7 @@ def keep_live_secrets(snapshot: Dict[str, Any], live: Dict[str, Any]) -> Dict[st
 
 
 def _apply_agent(agent_id: str, snapshot: Dict[str, Any]) -> None:
-    """Write the snapshotted agent fields; restore the prior values if a write fails."""
+    """Write the snapshotted agent fields and save, as one transaction: a failed write leaves none of them (#23721)."""
     from api.agent_config import DEFAULT_AGENT_CONFIGS
     from config import config_manager
 
@@ -81,17 +81,10 @@ def _apply_agent(agent_id: str, snapshot: Dict[str, Any]) -> None:
         for f in _AGENT_FIELDS
         if f in snapshot and snapshot[f] is not None and not _is_placeholder(snapshot[f])
     }
-    missing = object()
-    prior = {path: config_manager.get_nested(path, missing) for path in paths}
-    try:
+    with config_manager.settings_write():
         for path, value in paths.items():
             config_manager.set_nested(path, value)
         config_manager.save_settings()
-    except Exception:
-        for path, old in prior.items():
-            if old is not missing:
-                config_manager.set_nested(path, old)
-        raise
     ConfigService.clear_cache()
 
 

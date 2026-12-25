@@ -34,6 +34,7 @@ from typing import Any, Awaitable, Callable, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 logger = get_logger(__name__)
 
@@ -121,7 +122,7 @@ class SyncQueueEntry:
             for k in (key, key.encode()):
                 if k in raw:
                     v = raw[k]
-                    return v.decode() if isinstance(v, bytes) else str(v)
+                    return str(decode_redis_value(v))
             return default
 
         return cls(
@@ -200,8 +201,7 @@ class DocumentSyncQueue:
         path_key = self._pending_path_key(document_path)
         existing_id = await redis.get(path_key)
         if existing_id is not None:
-            if isinstance(existing_id, bytes):
-                existing_id = existing_id.decode()
+            existing_id = decode_redis_value(existing_id)
             raw = await redis.hgetall(self._entry_key(existing_id))
             if raw:
                 logger.debug(
@@ -246,8 +246,7 @@ class DocumentSyncQueue:
         if not ids:
             return None
         entry_id = ids[0]
-        if isinstance(entry_id, bytes):
-            entry_id = entry_id.decode()
+        entry_id = decode_redis_value(entry_id)
         raw = await redis.hgetall(self._entry_key(entry_id))
         if not raw:
             # Orphaned zset member; clean it up so we don't loop forever.
@@ -269,8 +268,7 @@ class DocumentSyncQueue:
         if not ids:
             return None
         entry_id = ids[0]
-        if isinstance(entry_id, bytes):
-            entry_id = entry_id.decode()
+        entry_id = decode_redis_value(entry_id)
         removed = await redis.zrem(_PENDING_KEY, entry_id)
         if not removed:
             return None  # Another worker claimed it first.
@@ -408,7 +406,7 @@ class DocumentSyncQueue:
 
     async def _load_entries(self, redis: Any, ids: List[Any]) -> List[SyncQueueEntry]:
         """Load the entries behind *ids*, skipping any whose hash has expired."""
-        decoded = [i.decode() if isinstance(i, bytes) else i for i in ids]
+        decoded = [decode_redis_value(i) for i in ids]
         raws = [await redis.hgetall(self._entry_key(i)) for i in decoded]
         return [SyncQueueEntry.from_redis_mapping(raw) for raw in raws if raw]
 
@@ -431,7 +429,7 @@ class DocumentSyncQueue:
         old_ids = await redis.zrangebyscore(_DONE_KEY, min=0, max=cutoff)
         if not old_ids:
             return 0
-        decoded = [i.decode() if isinstance(i, bytes) else i for i in old_ids]
+        decoded = [decode_redis_value(i) for i in old_ids]
         pipe = redis.pipeline()
         for eid in decoded:
             pipe.delete(self._entry_key(eid))

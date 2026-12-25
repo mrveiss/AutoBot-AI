@@ -262,7 +262,7 @@ def _overriding_get_nested(original, overrides: dict):
     """``ConfigManager.get_nested`` (reads ``_config``, bypassing ``get``) with the ``data.*`` keys replaced."""
 
     def get_nested(self, path, default=None):
-        section, _, key = path.partition(".")
+        section, _, key = (path if isinstance(path, str) else ".".join(path)).partition(".")
         if section == "data" and key in overrides:
             return overrides[key]
         return original(self, path, default)

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.schemas_system import ConfigRevisionResponse
 from api.user_management.dependencies import get_db_session
 from auth_middleware import get_current_user
-from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.models.pagination import PaginationParams
 from services.config_revision_service import ConfigRevisionService
@@ -142,6 +142,8 @@ async def rollback_to_revision(
         new_revision = await svc.rollback_to_revision(revision_id, username)
     except UnsupportedRollbackTarget as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    except PassThroughError:
+        raise  # a refused config write is a ValueError too, and not a 404 (#23738)
     except ValueError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

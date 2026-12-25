@@ -80,6 +80,7 @@ from contextlib import asynccontextmanager
 from typing import AsyncIterator, Dict, Optional, Tuple
 
 from autobot_shared.env_utils import env_int
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 
 from .headroom_routing import is_fresh
@@ -281,7 +282,7 @@ class LLMCrossWorkerRateLimiter:
             str(rate),
             str(now),
         )
-        result_str = result.decode() if isinstance(result, bytes) else str(result)
+        result_str = decode_redis_value(result)
 
         if result_str == "1":
             return True, 0.0

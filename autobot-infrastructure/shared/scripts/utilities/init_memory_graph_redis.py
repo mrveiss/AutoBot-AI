@@ -55,6 +55,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from autobot_shared.redis_client import require_redis_client  # noqa: E402
 from autobot_shared.paths import project_root  # noqa: E402
+from autobot_shared.redis_utils import decode_redis_value  # noqa: E402
 from autobot_shared.store_authority import legacy_conversation_transcripts_dir  # noqa: E402
 
 # #14517: the log path was a shell placeholder in a plain string literal. Python
@@ -684,11 +685,10 @@ class MemoryGraphInitializer:
         try:
             parsed = {}
             for i in range(0, len(info) - 1, 2):
-                key = info[i].decode() if isinstance(info[i], bytes) else str(info[i])
+                key = str(decode_redis_value(info[i]))
                 value = info[i + 1]
 
-                if isinstance(value, bytes):
-                    value = value.decode()
+                value = decode_redis_value(value)
 
                 parsed[key] = value
 
@@ -793,8 +793,7 @@ class MemoryGraphInitializer:
         """
         try:
             for key in self.redis_client.scan_iter(match=f"{self.entity_prefix}*", count=1):
-                if isinstance(key, bytes):
-                    key = key.decode()
+                key = decode_redis_value(key)
                 return key.replace(self.entity_prefix, "")
             return None
         except Exception:

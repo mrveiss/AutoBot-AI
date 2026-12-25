@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.schemas_system import ClearCacheResponse
 from api.user_management.dependencies import get_db_session
 from auth_middleware import check_admin_permission, get_current_user
-from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.secret_redaction import redact_nested
 from autobot_shared.settings_version import (
@@ -87,6 +87,8 @@ def _guarded_save(
         )
     except StaleSettingsVersion as exc:
         raise stale_conflict(exc) from exc
+    except PassThroughError:
+        raise  # a refused config write says which file (#23738)
     except Exception as e:
         logger.error("Error saving %s config: %s", entity_id, str(e))
         raise_server_error("API_0003", f"Error saving {entity_id} config")
