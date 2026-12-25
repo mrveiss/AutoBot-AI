@@ -19,6 +19,7 @@ import pytest
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from tools.lint._comment_syntax import code_lines
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 _ROOT = repo_root()
@@ -59,12 +60,10 @@ REACH = declare(
 )
 
 
-def portless(text: str) -> list[str]:
+def portless(text: str, name: str = "x.sh") -> list[str]:
     """Lines with a ``redis-cli`` command that names no port; a container's own client is not one."""
     found = []
-    for line in text.splitlines():
-        if line.lstrip().startswith(("#", "//")):
-            continue
+    for _lineno, line in code_lines(text, name=name):
         for command in re.split(r"&&|\|\||[;|]", line):
             match = _COMMAND.search(command)
             if match and "docker exec" not in command and not _PORT.search(command[match.end() :]):
@@ -80,7 +79,7 @@ def test_every_redis_cli_command_names_its_port() -> None:
         if "redis-cli" not in text:
             continue
         named += sum(1 for line in text.splitlines() if _COMMAND.search(line) and _PORT.search(line))
-        if not rel.startswith(_OWN_SERVER) and (lines := portless(text)):
+        if not rel.startswith(_OWN_SERVER) and (lines := portless(text, rel)):
             found[rel] = lines
     assert named > 15, f"only {named} commands with a port were found: the scan is broken"
     assert not found, f"redis-cli asks 6379 unless -p names the configured port: {found}"
