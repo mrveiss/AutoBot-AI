@@ -79,7 +79,9 @@ def _ports_not_given(text: str) -> list[str]:
     missing = []
     for command, _, body in re.findall(r"^([^\n]*)<<-?\s*'(\w+)'\n(.*?)^\s*\2$", text, re.MULTILINE | re.DOTALL):
         for name in re.findall(r"\$\{?(\w*_PORT)\b", body):
-            if not re.search(rf"\b{name}=", command + body):
+            in_block = rf"^\s*(?:export\s+)?{name}="
+            before_shell = rf"[\s\"']{name}=\S.*\bbash\b"  # ssh host "NAME=value bash -s"
+            if not (re.search(in_block, body, re.MULTILINE) or re.search(before_shell, command)):
                 missing.append(name)
     return missing
 
@@ -96,6 +98,8 @@ def test_a_quoted_block_without_its_port_is_reported() -> None:
     assert _ports_not_given("ssh vm <<'END'\n  echo $FRONTEND_PORT\nEND\n") == ["FRONTEND_PORT"]
     block = ' bash -s" << \'EOF\'\n  pkill -f "vite.*${STAGING_PORT}"\nEOF\n'
     assert _ports_not_given('ssh vm "' + block) == ["STAGING_PORT"]
+    printed = "ssh vm bash << 'EOF'\n  printf 'STAGING_PORT=%s' \"$STAGING_PORT\"\nEOF\n"
+    assert _ports_not_given(printed) == ["STAGING_PORT"], "printed text is not an assignment"
     given = 'ssh vm "STAGING_PORT=$((AUTOBOT_FRONTEND_PORT + 1))' + block
     assert _ports_not_given(given) == []
     assert _ports_not_given('ssh vm "' + block + given) == ["STAGING_PORT"], "only the last block is read"
