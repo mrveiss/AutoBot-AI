@@ -44,7 +44,17 @@ class OwnStoreUnavailable(RuntimeError):
 
 
 def own_store_path() -> str:
-    """The knowledge base's store path, read as ``KnowledgeBaseCore._init_chromadb_config`` reads it."""
+    """The path the running knowledge base opened; the setting only where this process has no instance.
+
+    The instance keeps the path it started with, while the setting can change without a restart. Asking
+    for it never creates or initialises one. The fallback reads the setting as
+    ``KnowledgeBaseCore._init_chromadb_config`` does.
+    """
+    from knowledge_factory import peek_knowledge_base
+
+    path = getattr(peek_knowledge_base(), "chromadb_path", None)
+    if isinstance(path, str):
+        return path
     return str(get_config_manager().get("memory.chromadb.path", "data/chromadb"))
 
 

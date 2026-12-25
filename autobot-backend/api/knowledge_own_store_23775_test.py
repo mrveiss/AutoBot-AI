@@ -15,6 +15,7 @@ import pytest
 from chromadb.errors import NotFoundError
 from fastapi import HTTPException
 
+import knowledge_factory
 import utils.async_chromadb_client as async_mod
 import utils.chromadb_client as sync_mod
 from api.knowledge_chroma import get_collection_detail, list_collections
@@ -73,6 +74,7 @@ def stores(tmp_path, monkeypatch):
     monkeypatch.setattr(own_store, "own_collection_names", lambda: {"autobot_memory"})
     configured = {"memory.chromadb.path": str(own)}
     monkeypatch.setattr(own_store, "get_config_manager", lambda: configured)
+    monkeypatch.setattr(knowledge_factory, "peek_knowledge_base", lambda: None)
     return SimpleNamespace(own=str(own), configured=configured, opened=opened)
 
 
@@ -174,6 +176,14 @@ async def test_cleanup_never_touches_the_default_copy_of_the_main_collection(sto
     assert not done and "nothing deleted" in reason
 
 
+async def test_the_running_knowledge_base_wins_over_a_setting_changed_since_it_started(stores, monkeypatch, tmp_path):
+    running = SimpleNamespace(chromadb_path=stores.own)
+    monkeypatch.setattr(knowledge_factory, "peek_knowledge_base", lambda: running)
+    stores.configured["memory.chromadb.path"] = str(tmp_path / "changed-later")
+    assert (await _listed())["autobot_memory"] == 3
+    assert "autobot_memory" not in (await cleanup.scan_empty_collections()).empty
+
+
 def test_the_path_is_the_one_the_knowledge_base_opens(tmp_path, monkeypatch):
     """Fails when the two stop reading the setting the same way."""
     from knowledge import base
@@ -193,6 +203,7 @@ def test_the_path_is_the_one_the_knowledge_base_opens(tmp_path, monkeypatch):
             return current
 
     monkeypatch.setattr(own_store, "get_config_manager", _Manager)
+    monkeypatch.setattr(knowledge_factory, "peek_knowledge_base", lambda: None)
     monkeypatch.setattr(base, "initial_collection", lambda _kb, configured: configured)
     kb = SimpleNamespace(config_manager=_Manager())
     base.KnowledgeBaseCore._init_chromadb_config(kb)
