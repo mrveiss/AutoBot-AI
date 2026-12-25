@@ -5679,6 +5679,16 @@
         "complete": "terminé",
         "error": "erreur"
       }
+    },
+    "queued": {
+      "background": "Cet enregistrement est long : il est transcrit en arrière-plan.",
+      "queueUnavailable": "L'enregistrement a été sauvegardé, mais la file d'attente est indisponible. Relancez-le plus tard depuis sa page.",
+      "noSpace": "Le serveur n'a pas assez d'espace disque libre pour cet enregistrement.",
+      "timedOut": "Le traitement de cet enregistrement n'avançait plus. Veuillez réessayer.",
+      "unreadable": "Impossible de traiter cet enregistrement. Vérifiez qu'il s'agit d'un fichier audio valide.",
+      "failed": "La transcription est momentanément indisponible. Veuillez réessayer.",
+      "open": "Ouvrir l'enregistrement",
+      "dismiss": "Ignorer"
     }
   },
   "systemStatus": {

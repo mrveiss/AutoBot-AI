@@ -6178,6 +6178,16 @@
         "complete": "abgeschlossen",
         "error": "Fehler"
       }
+    },
+    "queued": {
+      "background": "Diese Aufnahme ist lang und wird deshalb im Hintergrund transkribiert.",
+      "queueUnavailable": "Die Aufnahme wurde gespeichert, aber die Warteschlange ist nicht verfügbar. Starten Sie sie später auf ihrer Seite erneut.",
+      "noSpace": "Auf dem Server ist nicht genug Speicherplatz für diese Aufnahme frei.",
+      "timedOut": "Die Verarbeitung dieser Aufnahme kam nicht mehr voran. Bitte versuchen Sie es erneut.",
+      "unreadable": "Diese Aufnahme kann nicht verarbeitet werden. Prüfen Sie, ob es eine gültige Audiodatei ist.",
+      "failed": "Die Transkription ist derzeit nicht verfügbar. Bitte versuchen Sie es erneut.",
+      "open": "Aufnahme öffnen",
+      "dismiss": "Ausblenden"
     }
   },
   "systemStatus": {

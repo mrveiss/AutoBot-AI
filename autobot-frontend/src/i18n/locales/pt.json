@@ -5387,6 +5387,16 @@
         "complete": "concluída",
         "error": "erro"
       }
+    },
+    "queued": {
+      "background": "Esta gravação é longa, por isso está a ser transcrita em segundo plano.",
+      "queueUnavailable": "A gravação foi guardada, mas a fila em segundo plano não está disponível. Volte a executá-la mais tarde a partir da respetiva página.",
+      "noSpace": "O servidor não tem espaço livre em disco suficiente para esta gravação.",
+      "timedOut": "O processamento desta gravação deixou de avançar. Tente novamente.",
+      "unreadable": "Não é possível processar esta gravação. Verifique se é um ficheiro de áudio válido.",
+      "failed": "A transcrição não está disponível de momento. Tente novamente.",
+      "open": "Abrir a gravação",
+      "dismiss": "Dispensar"
     }
   },
   "systemStatus": {

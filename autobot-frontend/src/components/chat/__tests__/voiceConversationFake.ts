@@ -5,6 +5,7 @@
 import { ref, type Ref } from 'vue'
 import { vi } from 'vitest'
 import type { ConversationMode, ConversationState } from '@/composables/useVoiceConversation'
+import type { TranscriptionNotice } from '@/composables/transcriber/queuedTranscription'
 
 export interface VoiceFake {
   state: Ref<ConversationState>
@@ -16,6 +17,7 @@ export interface VoiceFake {
   bubbles: Ref<{ id: string; sender: 'user' | 'assistant'; content: string }[]>
   isActive: Ref<boolean>
   errorMessage: Ref<string | null>
+  transcriptionNotice: Ref<TranscriptionNotice | null>
   audioLevel: Ref<number>
   silenceThreshold: Ref<number>
   micAccessAvailable: Ref<boolean>
@@ -37,6 +39,7 @@ export function createVoiceFake(): VoiceFake {
     bubbles: ref([]),
     isActive: ref(true),
     errorMessage: ref<string | null>(null),
+    transcriptionNotice: ref<TranscriptionNotice | null>(null),
     audioLevel: ref(0),
     silenceThreshold: ref(800),
     micAccessAvailable: ref(true),

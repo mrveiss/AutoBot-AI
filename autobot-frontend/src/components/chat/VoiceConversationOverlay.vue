@@ -75,6 +75,9 @@
           <VoiceConversationNotices
             class="px-5"
             :error="voice.errorMessage.value"
+            :notice="voice.transcriptionNotice.value"
+            @dismiss-notice="voice.transcriptionNotice.value = null"
+            @open-recording="close"
             :show-insecure-context="view.showInsecureContextWarning.value"
             :origin="origin"
           />

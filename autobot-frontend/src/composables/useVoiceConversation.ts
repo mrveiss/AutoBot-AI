@@ -22,8 +22,15 @@ import { getApiBase } from '@/config/ssot-config'
 import { fetchWithAuth } from '@/utils/fetchWithAuth'
 import { createLogger } from '@/utils/debugUtils'
 import { canOpenMic, openMicStream } from '@/composables/micCapture'
+import {
+  isQueuedAnswer,
+  queuedNotice,
+  refusalNotice,
+  type TranscriptionNotice,
+} from '@/composables/transcriber/queuedTranscription'
 import { shapeForSpeech } from '@/utils/ttsSentences'
 import i18n from '@/i18n'
+import { float32ToWav } from '@/utils/float32ToWav'
 import { stripProtocolTagsForSpeech } from '@/utils/llmProtocolTags'
 
 const logger = createLogger('useVoiceConversation')
@@ -51,6 +58,8 @@ const currentTranscript = ref('')
 const bubbles = ref<VoiceBubble[]>([])
 const isActive = ref(false)
 const errorMessage = ref('')
+// #23731: a recording that has no transcript yet, or was refused. A queued one stays until dismissed.
+const transcriptionNotice = ref<TranscriptionNotice | null>(null)
 
 // Secure context check — getUserMedia requires HTTPS with a trusted cert (#1059)
 const micAccessAvailable = ref(canOpenMic())
@@ -602,35 +611,6 @@ function _dispatchTranscript(text: string): void {
 
 // ─── Hands-free VAD helpers (#1030) ─────────────────────
 
-function _writeWavStr(view: DataView, off: number, s: string): void {
-  for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i))
-}
-
-/** Convert Float32Array PCM samples to a WAV Blob (16-bit, mono). */
-function _float32ToWav(samples: Float32Array, sr: number): Blob {
-  const len = samples.length
-  const buf = new ArrayBuffer(44 + len * 2)
-  const v = new DataView(buf)
-  _writeWavStr(v, 0, 'RIFF')
-  v.setUint32(4, 36 + len * 2, true)
-  _writeWavStr(v, 8, 'WAVE')
-  _writeWavStr(v, 12, 'fmt ')
-  v.setUint32(16, 16, true)
-  v.setUint16(20, 1, true)
-  v.setUint16(22, 1, true)
-  v.setUint32(24, sr, true)
-  v.setUint32(28, sr * 2, true)
-  v.setUint16(32, 2, true)
-  v.setUint16(34, 16, true)
-  _writeWavStr(v, 36, 'data')
-  v.setUint32(40, len * 2, true)
-  for (let i = 0; i < len; i++) {
-    const s = Math.max(-1, Math.min(1, samples[i]))
-    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true)
-  }
-  return new Blob([buf], { type: 'audio/wav' })
-}
-
 /** POST audio blob to /api/voice/transcribe → { text, confidence } (#1329). */
 async function _transcribeAudioWithLanguage(
   blob: Blob,
@@ -649,9 +629,16 @@ async function _transcribeAudioWithLanguage(
   })
   if (!res.ok) {
     logger.warn('Transcribe failed:', res.status)
+    transcriptionNotice.value = refusalNotice(res.status, await res.json().catch(() => null))
     return ''
   }
   const data = await res.json()
+  if (isQueuedAnswer(data)) {
+    transcriptionNotice.value = queuedNotice(data)
+    return ''
+  }
+  // A transcript that came back clears an earlier refusal, not the link to a queued recording.
+  if (transcriptionNotice.value?.tone === 'error') transcriptionNotice.value = null
   return (data.text ?? '').trim()
 }
 
@@ -731,7 +718,7 @@ function _handleVadSpeechEnd(audio: Float32Array): void {
   // captured audio would be transcribed and sent back to the LLM.
   if (_ttsCooldownTimer) return
   state.value = 'processing'
-  const wavBlob = _float32ToWav(audio, 16000)
+  const wavBlob = float32ToWav(audio, 16000)
   _transcribeAudio(wavBlob)
     .then((text) => {
       if (!text || !isActive.value) {
@@ -756,6 +743,7 @@ export function _resetForTests(): void {
   bubbles.value = []
   isActive.value = false
   errorMessage.value = ''
+  transcriptionNotice.value = null
   silenceThreshold.value = DEFAULT_SILENCE_THRESHOLD_MS
   audioLevel.value = 0
   currentLanguage.value = 'en'
@@ -960,6 +948,7 @@ export function useVoiceConversation() {
     bubbles,
     isActive,
     errorMessage,
+    transcriptionNotice,
     audioLevel,
     silenceThreshold,
     micAccessAvailable,

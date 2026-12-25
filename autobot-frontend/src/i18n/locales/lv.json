@@ -5014,6 +5014,16 @@
         "complete": "pabeigts",
         "error": "kļūda"
       }
+    },
+    "queued": {
+      "background": "Šis ieraksts ir garš, tāpēc tas tiek transkribēts fonā.",
+      "queueUnavailable": "Ieraksts ir saglabāts, bet fona rinda nav pieejama. Vēlāk palaidiet to vēlreiz no ieraksta lapas.",
+      "noSpace": "Serverī nav pietiekami daudz brīvas vietas diskā šim ierakstam.",
+      "timedOut": "Šī ieraksta apstrāde vairs nevirzījās uz priekšu. Lūdzu, mēģiniet vēlreiz.",
+      "unreadable": "Šo ierakstu nevar apstrādāt. Pārbaudiet, vai tas ir derīgs audio fails.",
+      "failed": "Transkripcija pašlaik nav pieejama. Lūdzu, mēģiniet vēlreiz.",
+      "open": "Atvērt ierakstu",
+      "dismiss": "Aizvērt"
     }
   },
   "systemStatus": {

@@ -2,13 +2,34 @@
   Copyright 2025-2026 mrveiss
   SPDX-License-Identifier: Apache-2.0
 
-  VoiceConversationNotices -- the voice UI's two notices (#22349), on the kit `BaseAlert`: the error banner and the
+  VoiceConversationNotices -- the voice UI's two notices (#22349), on the kit `BaseAlert`: the error banner, the background transcription notice (#23731) and the
   "Mic access blocked" warning shown when a microphone-dependent mode is selected but the browser blocks
   getUserMedia behind an untrusted certificate (#1059). Presentational; shared by the voice panel and the overlay.
 -->
 <template>
   <div class="flex flex-col gap-2">
     <BaseAlert v-if="error" variant="error" size="compact" :message="error" data-testid="voice-error" />
+    <BaseAlert
+      v-if="notice"
+      :key="`${notice.messageKey}-${notice.recordingId}`"
+      :variant="notice.tone === 'error' ? 'error' : 'info'"
+      size="compact"
+      dismissible
+      :dismiss-label="$t('transcriber.queued.dismiss')"
+      data-testid="voice-transcription"
+      @dismiss="$emit('dismiss-notice')"
+    >
+      <p>{{ $t(notice.messageKey) }}</p>
+      <RouterLink
+        v-if="notice.recordingId !== null"
+        class="underline"
+        :to="recordingRoute(notice.recordingId)"
+        data-testid="voice-recording-link"
+        @click="$emit('open-recording')"
+      >
+        {{ $t('transcriber.queued.open') }}
+      </RouterLink>
+    </BaseAlert>
     <BaseAlert v-if="showInsecureContext" variant="warning" :title="$t('chat.voice.micBlocked')" data-testid="voice-cert-warning">
       <p>{{ $t('chat.voice.certRequired') }}</p>
       <ol class="flex flex-col gap-1 ps-4 list-decimal">
@@ -26,6 +47,14 @@
 
 <script setup lang="ts">
 import { BaseAlert } from '@autobot/ui'
+import { recordingRoute, type TranscriptionNotice } from '@/composables/transcriber/queuedTranscription'
 
-defineProps<{ error: string | null; showInsecureContext: boolean; origin: string }>()
+defineProps<{
+  error: string | null
+  showInsecureContext: boolean
+  origin: string
+  /** A recording left to the background run, or a refused one (#23731). */
+  notice?: TranscriptionNotice | null
+}>()
+defineEmits<{ (e: 'dismiss-notice'): void; (e: 'open-recording'): void }>()
 </script>

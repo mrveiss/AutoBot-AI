@@ -1,0 +1,111 @@
+// Copyright 2025-2026 mrveiss
+// SPDX-License-Identifier: Apache-2.0
+// AutoBot - AI-Powered Automation Platform
+// Author: mrveiss
+/** A transcription that gives back no text says why, and links to the saved recording (#23731). */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { ref } from 'vue'
+
+const vad = vi.hoisted(() => ({ speechEnd: null as ((audio: Float32Array) => void) | null }))
+vi.mock('@ricky0123/vad-web', () => ({
+  MicVAD: {
+    new: async (options: { onSpeechEnd: (audio: Float32Array) => void }) => {
+      vad.speechEnd = options.onSpeechEnd
+      return { start: () => undefined, destroy: () => undefined }
+    },
+  },
+}))
+vi.mock('@/composables/useVoiceOutput', () => {
+  const isSpeaking = ref(false)
+  return {
+    useVoiceOutput: () => ({
+      isSpeaking,
+      wsConnected: ref(false),
+      unlockAudio: () => undefined,
+      stopSpeaking: () => undefined,
+      speakStreaming: () => undefined,
+      flushStreaming: () => undefined,
+      subscribeVoiceMessages: () => () => undefined,
+      sendVoiceFrame: () => undefined,
+    }),
+  }
+})
+vi.mock('@/composables/usePreferences', () => {
+  const language = ref('en')
+  return { usePreferences: () => ({ language }) }
+})
+vi.mock('@/composables/useVoiceProfiles', () => ({ useVoiceProfiles: () => ({ effectiveVoiceId: ref('') }) }))
+vi.mock('@/composables/useRealtimeVoice', () => {
+  const connectionState = ref('idle')
+  const errorMessage = ref('')
+  return {
+    useRealtimeVoice: () => ({
+      connectionState,
+      errorMessage,
+      disconnectReason: ref(''),
+      connect: () => undefined,
+      disconnect: () => undefined,
+    }),
+  }
+})
+vi.mock('@/models/controllers', () => ({ useChatController: () => ({ sendMessage: async () => undefined }) }))
+vi.mock('@/stores/useChatStore', () => ({ useChatStore: () => ({ sessions: [], currentSessionId: null }) }))
+vi.mock('@/config/ssot-config', () => ({ getApiBase: () => '/api' }))
+vi.mock('@/utils/fetchWithAuth', () => ({ fetchWithAuth: vi.fn() }))
+
+import { useVoiceConversation, _resetForTests } from '../useVoiceConversation'
+import { fetchWithAuth } from '@/utils/fetchWithAuth'
+
+const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
+
+async function speak(response: Response) {
+  vi.mocked(fetchWithAuth).mockResolvedValue(response)
+  const voice = useVoiceConversation()
+  voice.micAccessAvailable.value = true
+  voice.mode.value = 'hands-free'
+  voice.isActive.value = true
+  voice.startListening()
+  await flushPromises()
+  vad.speechEnd!(new Float32Array(16))
+  await flushPromises()
+  return voice
+}
+
+describe('useVoiceConversation: answers without a transcript (#23731)', () => {
+  beforeEach(() => {
+    useVoiceConversation().cleanup()
+    _resetForTests()
+  })
+
+  it('names the queued recording on 202', async () => {
+    const voice = await speak(answer(202, { recording_id: 41, status: 'queued' }))
+    expect(voice.transcriptionNotice.value).toEqual({
+      tone: 'info',
+      messageKey: 'transcriber.queued.background',
+      recordingId: 41,
+    })
+    expect(voice.bubbles.value).toHaveLength(0)
+  })
+
+  it('names the saved recording when the queue is unavailable', async () => {
+    const detail = { code: 'queue_unavailable', message: 'server text', recording_id: 42 }
+    const voice = await speak(answer(503, { detail }))
+    expect(voice.transcriptionNotice.value).toEqual({
+      tone: 'error',
+      messageKey: 'transcriber.queued.queueUnavailable',
+      recordingId: 42,
+    })
+  })
+
+  it.each([
+    [507, 'transcriber.queued.noSpace'],
+    [504, 'transcriber.queued.timedOut'],
+    [422, 'transcriber.queued.unreadable'],
+    [503, 'transcriber.queued.failed'],
+  ])('gives a readable message for %i, never the server text', async (status, messageKey) => {
+    const voice = await speak(answer(status, { detail: 'Traceback: boom' }))
+    expect(voice.transcriptionNotice.value).toEqual({ tone: 'error', messageKey, recordingId: null })
+    expect(voice.errorMessage.value).toBe('')
+  })
+})

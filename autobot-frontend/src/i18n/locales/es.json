@@ -6186,6 +6186,16 @@
         "complete": "completa",
         "error": "error de proceso"
       }
+    },
+    "queued": {
+      "background": "Esta grabación es larga, así que se está transcribiendo en segundo plano.",
+      "queueUnavailable": "La grabación se guardó, pero la cola en segundo plano no está disponible. Vuelva a ejecutarla más tarde desde su página.",
+      "noSpace": "El servidor no tiene suficiente espacio libre en disco para esta grabación.",
+      "timedOut": "El procesamiento de esta grabación dejó de avanzar. Inténtelo de nuevo.",
+      "unreadable": "No se puede procesar esta grabación. Compruebe que sea un archivo de audio válido.",
+      "failed": "La transcripción no está disponible en este momento. Inténtelo de nuevo.",
+      "open": "Abrir la grabación",
+      "dismiss": "Descartar"
     }
   },
   "systemStatus": {
