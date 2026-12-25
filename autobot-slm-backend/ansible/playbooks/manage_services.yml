@@ -17,6 +17,8 @@
       start: started
       stop: stopped
       restart: restarted
+    # Units a node of the group need not have: autobot-vnc needs install_vnc, ollama the llm role.
+    optional_services: ['autobot-vnc', 'ollama']
     # Role detection — works with either inventory naming convention
     is_frontend: "{{ 'frontend' in group_names }}"
     is_database: "{{ 'database' in group_names or 'redis' in group_names }}"
@@ -44,11 +46,13 @@
       tags: ['always']
 
   tasks:
+    # daemon_reload: the systemd module refuses a call that asks for nothing, which "status" would be (#23867).
     - name: "Manage Frontend Service"
       systemd:
         name: "{{ item }}"
         state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
+        daemon_reload: false
       loop:
         - nginx  # serves the built frontend; no role installs a frontend unit (#23862)
       when: is_frontend | bool
@@ -61,6 +65,7 @@
         name: "{{ item }}"
         state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
+        daemon_reload: false
       loop: [redis-stack-server]
       when: is_database | bool
       register: redis_service_result
@@ -72,6 +77,7 @@
         name: "{{ item }}"
         state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
+        daemon_reload: false
       loop: [autobot-npu-worker]
       when: is_npu | bool
       register: npu_service_result
@@ -83,6 +89,7 @@
         name: "{{ item }}"
         state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
+        daemon_reload: false
       loop:
         - ollama
         - autobot-ai-stack
@@ -96,6 +103,7 @@
         name: "{{ item }}"
         state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
+        daemon_reload: false
       loop:
         - autobot-slm-backend
         - nginx
@@ -109,6 +117,7 @@
         name: "{{ item }}"
         state: "{{ service_states.get(service_action, omit) }}"
         enabled: "{{ true if service_action == 'enable' else false if service_action == 'disable' else omit }}"
+        daemon_reload: false
       loop:
         - autobot-vnc
         - autobot-playwright
@@ -141,8 +150,16 @@
       assert:
         that: failed_services | length == 0
         fail_msg: "{{ service_action }} failed on {{ inventory_hostname }} for: {{ failed_services | join(', ') }}"
-        success_msg: "{{ service_action }} done on {{ inventory_hostname }}"
+        success_msg: >-
+          {{ service_action }} on {{ inventory_hostname }}: {{ managed_services | join(', ') or 'no service matched' }}{{
+          ' (not installed: ' ~ absent_services | join(', ') ~ ')' if absent_services else '' }}
       vars:
+        absent_services: >-
+          {{ service_results | selectattr('item', 'in', optional_services) | selectattr('msg', 'defined')
+          | selectattr('msg', 'search', 'Could not find the requested service') | map(attribute='item') | list }}
         failed_services: >-
-          {{ service_results | selectattr('failed', 'defined') | selectattr('failed') | map(attribute='item') | list }}
+          {{ service_results | selectattr('failed', 'defined') | selectattr('failed')
+          | rejectattr('item', 'in', absent_services) | map(attribute='item') | list }}
+        managed_services: >-
+          {{ service_results | map(attribute='item') | reject('in', absent_services) | list }}
       tags: ['always']

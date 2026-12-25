@@ -93,17 +93,19 @@ def test_the_scan_tells_running_from_stopping(task: str, found: bool) -> None:
     assert _offends([{"tasks": [yaml.safe_load(task)]}]) is found
 
 
-def _tls_tasks() -> list[dict]:
+def _tls_tasks() -> tuple[list[dict], dict]:
+    """The frontend play's tasks, and the one block among them that changes the site."""
     (play,) = [p for p in _load(_ANSIBLE / "enable-tls.yml")[0] if p["hosts"] == "frontend"]
-    return play["tasks"]
+    (change,) = [t for t in play["tasks"] if "block" in t]
+    return play["tasks"], change
 
 
 def test_enabling_tls_points_the_site_at_the_certificate_and_loads_it() -> None:
-    tasks = _tls_tasks()
-    (index,) = [i for i, t in enumerate(tasks) if "ansible.builtin.replace" in t]
-    spec = tasks[index]["ansible.builtin.replace"]
+    tasks, change = _tls_tasks()
+    _, edit, check = change["block"]
+    spec = edit["ansible.builtin.replace"]
     site = "    ssl_certificate /old/cert.pem;\n    ssl_certificate_key /old/key.pem;\n    ssl_protocols TLSv1.3;\n"
-    for item in tasks[index]["loop"]:
+    for item in edit["loop"]:
         pattern, new = (
             jinja2.Template(spec[key]).render(
                 item={"directive": item["directive"], "file": f"/new/{item['directive']}"}
@@ -116,9 +118,19 @@ def test_enabling_tls_points_the_site_at_the_certificate_and_loads_it() -> None:
         "    ssl_certificate_key /new/ssl_certificate_key;",
         "    ssl_protocols TLSv1.3;",
     ]
-    checks = [i for i, t in enumerate(tasks) if t.get("ansible.builtin.command") == "nginx -t"]
-    reloads = [i for i, t in enumerate(tasks) if t.get("ansible.builtin.systemd", {}).get("state") == "reloaded"]
-    assert len(checks) == len(reloads) == 1 and index < checks[0] < reloads[0]
+    assert check["ansible.builtin.command"] == "nginx -t"
+    (reload,) = [t for t in tasks if t.get("ansible.builtin.systemd", {}).get("state") == "reloaded"]
+    assert tasks.index(change) < tasks.index(reload)
+
+
+def test_a_site_nginx_refuses_is_put_back_and_the_run_fails() -> None:
+    _, change = _tls_tasks()
+    before, edit, _ = change["block"]
+    restore, stop = change["rescue"]
+    path = edit["ansible.builtin.replace"]["path"]
+    assert before["ansible.builtin.slurp"]["src"] == restore["ansible.builtin.copy"]["dest"] == path
+    assert f"{before['register']}.content" in restore["ansible.builtin.copy"]["content"]
+    assert "ansible.builtin.fail" in stop
 
 
 def test_the_site_template_has_the_two_lines_the_playbook_changes() -> None:
@@ -144,26 +156,35 @@ def test_every_action_reaches_systemd(action: str, state: str) -> None:
     assert len(specs) == 6
     known = {"service_states": play["vars"]["service_states"], "service_action": action, "omit": "omitted"}
     assert {jinja2.Template(spec["state"]).render(**known) for spec in specs} == {state}
+    # The module refuses a call with none of its action parameters, and "status" sets no other one.
+    assert all(spec["daemon_reload"] is False for spec in specs)
 
 
-def test_a_service_that_failed_is_named_and_a_skipped_one_is_not() -> None:
+def _evaluate(text: str, **known):
+    environment = jinja2.Environment(undefined=jinja2.StrictUndefined)  # noqa: S701 - evaluates expressions, no HTML
+    environment.filters["flatten"] = lambda lists: [item for one in lists for item in one]  # Ansible's filter
+    environment.tests["search"] = lambda value, pattern: re.search(pattern, value) is not None  # Ansible's test
+    return environment.compile_expression(text.strip().removeprefix("{{").removesuffix("}}"))(**known)
+
+
+def test_the_run_names_what_failed_and_what_is_not_installed() -> None:
     play = _manage()
     registers = [t["register"] for t in play["tasks"]]
     collect, _, verdict = play["post_tasks"]
-    environment = jinja2.Environment(undefined=jinja2.StrictUndefined)
-    environment.filters["flatten"] = lambda lists: [item for one in lists for item in one]  # Ansible's filter
-
-    def evaluate(text: str, **known):
-        return environment.compile_expression(text.strip().removeprefix("{{").removesuffix("}}"))(**known)
-
     expression = collect["set_fact"]["service_results"]
     assert all(name in expression for name in registers)
+    absent = "Could not find the requested service"
     seen = {
-        registers[0]: {"results": [{"item": "nginx", "failed": True}]},
+        registers[0]: {"results": [{"item": "nginx", "failed": True, "msg": f"{absent} nginx: host"}]},
         registers[1]: {"results": [{"item": "other", "skipped": True}]},
         registers[2]: {"results": [{"item": "worker", "failed": False}]},
+        registers[3]: {"results": [{"item": "ollama", "failed": True, "msg": "Unable to start service ollama"}]},
+        registers[5]: {"results": [{"item": "autobot-vnc", "failed": True, "msg": f"{absent} autobot-vnc: host"}]},
     }
-    results = evaluate(expression, **seen)
-    assert [r["item"] for r in results] == ["nginx", "worker"]
-    assert evaluate(verdict["vars"]["failed_services"], service_results=results) == ["nginx"]
+    known = {"optional_services": play["vars"]["optional_services"], "service_results": _evaluate(expression, **seen)}
+    for name in ("absent_services", "failed_services", "managed_services"):
+        known[name] = _evaluate(verdict["vars"][name], **known)
+    assert known["absent_services"] == ["autobot-vnc"]
+    assert known["failed_services"] == ["nginx", "ollama"]
+    assert known["managed_services"] == ["nginx", "worker", "ollama"]
     assert "failed_services | length == 0" in verdict["assert"]["that"]

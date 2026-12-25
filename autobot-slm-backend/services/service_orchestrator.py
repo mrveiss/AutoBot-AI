@@ -308,13 +308,13 @@ _SERVICE_DEFINITIONS = {
         default_port_env="AUTOBOT_FRONTEND_PORT",
         default_host=os.environ.get("AUTOBOT_FRONTEND_HOST", ""),  # noqa: ssot-fallback
         default_port=config.port.frontend,
-        systemd_service="autobot-frontend-dev",
+        systemd_service="autobot-frontend",
         health_check_type="http",
         requires_sudo=True,
         # Distinct from the "frontend" entry above, which is the nginx-served
-        # production surface. Only playbooks/deploy-development-services.yml installs this unit;
-        # no role does, and a production node has none (#23862).
-        description="Frontend dev server unit (autobot-frontend-dev.service)",
+        # production surface. The frontend role keeps this unit's template but nothing installs it
+        # (#12767, #23862), so a node has it only if an earlier TLS run left it behind.
+        description="Frontend dev server unit (autobot-frontend.service, not installed by any role)",
     ),
 }
 

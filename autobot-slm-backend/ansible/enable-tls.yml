@@ -26,8 +26,6 @@
   hosts: frontend
   become: true
   gather_facts: true
-  vars_files:
-    - inventory/group_vars/all.yml  # `autobot`: api/tls.py's static inventory does not link it (#23862)
   pre_tasks:
     # #14528: fail rather than silently targeting whatever ansible_host resolved
     # to. This playbook writes .env, opens firewall ports and restarts services;
@@ -94,17 +92,60 @@
         that: frontend_sites.results | selectattr('stat.exists') | list | length > 0
         fail_msg: "No nginx site serves the frontend on {{ inventory_hostname }}. Deploy the frontend role to it first."
 
-    - name: Point the frontend's nginx site at the certificate and key (#23862)
-      ansible.builtin.replace:
-        path: /etc/nginx/sites-available/autobot-frontend
-        regexp: '^(\s*{{ item.directive }})\s+[^;]+;'
-        replace: '\1 {{ item.file }};'
-      loop:
-        - {directive: ssl_certificate, file: "{{ frontend_tls_cert }}"}
-        - {directive: ssl_certificate_key, file: "{{ frontend_tls_key }}"}
-      loop_control:
-        label: "{{ item.directive }}"
-      when: frontend_sites.results[0].stat.exists
+    # Not changed here: the SLM's own role writes that site and decides which certificate it names.
+    - name: Read the SLM's nginx site (#23862)
+      ansible.builtin.slurp:
+        src: /etc/nginx/sites-enabled/autobot-slm
+      register: slm_site
+      when: not frontend_sites.results[0].stat.exists
+
+    - name: Fail if the SLM's site serves another certificate (#23862)
+      ansible.builtin.assert:
+        that: (slm_site.content | b64decode) is search('ssl_certificate\s+' ~ (frontend_tls_cert | regex_escape) ~ ';')
+        fail_msg: >-
+          The SLM's nginx site serves the frontend on {{ inventory_hostname }} and does not name {{ frontend_tls_cert }}.
+          Set autobot_tls_remote_cert_dir for this node and deploy the SLM role again.
+      when: not frontend_sites.results[0].stat.exists
+
+    # The frontend role writes this site again from autobot_tls_remote_cert_dir. Set that too when the certificates
+    # stay in a folder of their own; tls_cert_dir alone lasts until the role's next run.
+    - name: Put the certificate into the frontend's nginx site, or leave the site as it was (#23862)
+      block:
+        - name: Read the frontend's nginx site
+          ansible.builtin.slurp:
+            src: /etc/nginx/sites-available/autobot-frontend
+          register: frontend_site_before
+          when: frontend_sites.results[0].stat.exists
+
+        - name: Point the frontend's nginx site at the certificate and key
+          ansible.builtin.replace:
+            path: /etc/nginx/sites-available/autobot-frontend
+            regexp: '^(\s*{{ item.directive }})\s+[^;]+;'
+            replace: '\1 {{ item.file }};'
+          loop:
+            - {directive: ssl_certificate, file: "{{ frontend_tls_cert }}"}
+            - {directive: ssl_certificate_key, file: "{{ frontend_tls_key }}"}
+          loop_control:
+            label: "{{ item.directive }}"
+          when: frontend_sites.results[0].stat.exists
+
+        - name: Check the nginx configuration
+          ansible.builtin.command: nginx -t
+          changed_when: false
+      rescue:
+        # A broken site on disk would keep nginx from starting at the next reboot.
+        - name: Put the frontend's nginx site back
+          ansible.builtin.copy:
+            content: "{{ frontend_site_before.content | b64decode }}"
+            dest: /etc/nginx/sites-available/autobot-frontend
+            mode: "0644"
+          when: frontend_site_before.content is defined
+
+        - name: Stop, nginx did not accept the change
+          ansible.builtin.fail:
+            msg: >-
+              TLS was not enabled on {{ inventory_hostname }} and its nginx site is as it was:
+              {{ ansible_failed_result.stderr | default(ansible_failed_result.msg | default('unknown error'), true) }}
 
     # Earlier versions of this playbook installed one, on the port nginx needs.
     - name: Look for the development server's unit (#23862)
@@ -118,10 +159,6 @@
         state: stopped
         enabled: false
       when: frontend_dev_unit.stat.exists
-
-    - name: Check the nginx configuration (#23862)
-      ansible.builtin.command: nginx -t
-      changed_when: false
 
     # Always: the certificate files may be new while the site still names the same ones.
     - name: Load the certificate into nginx (#23862)
@@ -167,8 +204,6 @@
   hosts: backend
   become: true
   gather_facts: true
-  vars_files:
-    - inventory/group_vars/all.yml  # `autobot`: api/tls.py's static inventory does not link it (#23862)
   pre_tasks:
     # #14528: fail rather than silently targeting whatever ansible_host resolved
     # to. This playbook writes .env, opens firewall ports and restarts services;
