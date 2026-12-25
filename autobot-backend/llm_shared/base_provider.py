@@ -25,13 +25,12 @@ from autobot_shared.circuit_breaker import (
     get_circuit_breaker_manager,
 )
 from autobot_shared.coordination.run_progress import record_progress
-from autobot_shared.endpoint_identity import endpoint_without_credentials
 from autobot_shared.http_egress_guard import EgressBlockedError
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.ssot_hosted_models import hosted_default_model
 from constants import CircuitBreakerDefaults
 
 from .admission import ADMISSION_TIMEOUT_KEY, AdmissionGate, AdmissionTimeout
+from .answer_identity import AnswerIdentity
 from .cross_worker_rate_limiter import get_llm_rate_limiter
 from .models import LLMRequest, LLMResponse, LLMSettings
 from .notify_delivery import AttemptState, deliver, deliver_terminal
@@ -72,7 +71,7 @@ class _CompletionErrorSignal(Exception):
         self.response = response
 
 
-class BaseProvider(ABC):
+class BaseProvider(AnswerIdentity, ABC):
     """
     Abstract base class for all LLM provider implementations.
 
@@ -442,29 +441,6 @@ class BaseProvider(ABC):
             "error_rate": (self._total_errors / self._total_requests if self._total_requests else 0.0),
             "auth_strategy": type(self._auth_strategy).__name__ if self._auth_strategy else "none",
         }
-
-    def model_sent_for(self, request: LLMRequest) -> str:
-        """The model *request* is sent to: its own, else this provider's default (#23834)."""
-        if request.model_name:
-            return request.model_name
-        configured = self._get_setting("default_model") or getattr(self, "default_model", "")
-        return str(configured or hosted_default_model(self.provider_name))
-
-    def endpoint_identity(self) -> str | None:
-        """Where requests go, credentials masked: "" for the SDK's own endpoint, None when it cannot be told."""
-        url = endpoint_without_credentials(provider_base_url(self) or "")
-        if url is None:
-            return None
-        return f"{url} {self._get_setting('region') or ''}".strip()
-
-    def answers_with(self, request: LLMRequest) -> tuple[str, str] | None:
-        """``(model, endpoint identity)`` that answer *request*, or None: then its reply is not shared (#23834)."""
-        try:
-            model, endpoint = self.model_sent_for(request), self.endpoint_identity()
-        except Exception as exc:  # never the message: it can hold the address
-            logger.debug("%s cannot say what answers a request: %s", self.provider_name, type(exc).__name__)
-            return None
-        return None if not model or endpoint is None else (model, endpoint)
 
     def _get_setting(self, key: str, default: Any = None) -> Any:
         """Safely retrieve a value from the settings dict."""

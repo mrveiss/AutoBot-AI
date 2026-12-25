@@ -89,6 +89,12 @@ def _answering(request: LLMRequest, provider: Any) -> tuple[str, str] | None:
     return answer if isinstance(answer, tuple) else None
 
 
+async def _on_own_credential(provider: Any) -> bool:
+    """Whether *provider* says this call runs on one run's or one user's own credential (#23834)."""
+    check = getattr(type(provider), "uses_own_credential", None)
+    return check is not None and await check(provider)
+
+
 class LLMResponseCacheMixin:
     """Cache lookup, store and hit-rate helpers shared by ``chat()`` and the optimized vLLM path."""
 
@@ -177,7 +183,7 @@ class LLMResponseCacheMixin:
         The slot is ``(key, provider name, model name, answer)``: where a reply may be stored, and whose reply it
         must be.
         """
-        if provider is None:
+        if provider is None or await _on_own_credential(provider):
             return None, None
         cache_key = self._response_key(request, provider)
         if cache_key is None:
@@ -210,6 +216,8 @@ class LLMResponseCacheMixin:
             return
         cache_key, *keyed_for = slot
         if [provider.provider_name, request.model_name, _answering(request, provider)] != keyed_for:
+            return
+        if await _on_own_credential(provider):
             return
         await self._response_cache.set(
             cache_key,

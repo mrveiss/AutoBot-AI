@@ -124,7 +124,11 @@ async def test_chat_requests_naming_different_providers_do_not_share_a_reply(ser
     named = {}
     for name in ("ollama", "openai"):
         reply = LLMResponse(content=f"from {name}", model="m", provider=name)
-        named[name] = MagicMock(provider_name=name, chat_completion=AsyncMock(return_value=reply))
+        named[name] = MagicMock(
+            provider_name=name,
+            chat_completion=AsyncMock(return_value=reply),
+            answers_with=lambda _request: ("m", ""),
+        )
 
     async def resolve(provider_name=None, conversation_id=None):
         return named[provider_name]

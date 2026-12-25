@@ -409,6 +409,8 @@ if "llm_shared" not in sys.modules:
     # base_provider; the stub's empty __path__ cannot resolve them, and a miss fails its whole load.
     _real_load_and_bind("llm_shared.token_budget", _llm_root / "token_budget.py")
     _real_load_and_bind("llm_shared.notify_delivery", _llm_root / "notify_delivery.py")
+    # #23834: base_provider inherits AnswerIdentity from it.
+    _real_load_and_bind("llm_shared.answer_identity", _llm_root / "answer_identity.py")
     _real_load_and_bind("llm_shared.base_provider", _llm_root / "base_provider.py")
     _real_load_and_bind("llm_shared.model_param_registry", _llm_root / "model_param_registry.py")
     _real_load_and_bind("llm_shared.provider_registry", _llm_root / "provider_registry.py")
