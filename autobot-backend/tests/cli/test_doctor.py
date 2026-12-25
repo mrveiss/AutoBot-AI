@@ -92,6 +92,14 @@ def test_check_env_file_ok(tmp_path):
     assert result.ok
 
 
+def test_check_env_file_accepts_the_ssot_ollama_name(tmp_path):
+    """#18357: the SSOT name alone satisfies the check; the legacy ``OLLAMA_HOST`` still does too (above)."""
+    env = tmp_path / ".env"
+    env.write_text("AUTOBOT_OLLAMA_HOST=127.0.0.1\nREDIS_URL=redis://localhost\nCHROMADB_HOST=localhost\n")
+
+    assert check_env_file(str(env)).ok
+
+
 def test_check_env_file_missing_var(tmp_path):
     env = tmp_path / ".env"
     env.write_text("REDIS_URL=redis://localhost\nCHROMADB_HOST=localhost\n")

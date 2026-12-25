@@ -46,7 +46,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, ClassVar, Dict, FrozenSet, List
 
-from pydantic import AliasChoices, BeforeValidator, Field, field_validator
+from pydantic import AliasChoices, BeforeValidator, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from autobot_shared import deployment_profile as _profile  # #19315/#19316: environment/mode/debug home
@@ -61,6 +61,7 @@ from autobot_shared.ssot_claude_cli import ClaudeCliSettings
 from autobot_shared.ssot_company_os_flags import CompanyOsFeatureFlags
 from autobot_shared.ssot_llm_oauth_config import LlmOAuthConfig
 from autobot_shared.ssot_misc_settings import MiscSplitSettings
+from autobot_shared.ssot_ollama_host import OllamaAddressSettings, apply_ollama_address, ollama_client_url
 from autobot_shared.ssot_paths import ssot_env_file
 from autobot_shared.ssot_reachable_host import HostOrDefault
 from autobot_shared.ssot_role_mirrors import (  # #19319: SSOT defaults an Ansible role mirrors
@@ -1642,7 +1643,6 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     meta_agent_llm_model: str = Field(default="", alias="AUTOBOT_META_AGENT_LLM_MODEL")
     meta_agent_max_module_lines: int = Field(default=500, alias="AUTOBOT_META_AGENT_MAX_MODULE_LINES")
     meta_agent_test_timeout: int = Field(default=60, alias="AUTOBOT_META_AGENT_TEST_TIMEOUT")
-    ollama_url: str = Field(default="", alias="AUTOBOT_OLLAMA_URL")
     postgres_db: str = Field(default=_pg.USERS_DB_NAME, alias="AUTOBOT_POSTGRES_DB")  # #19320
     postgres_host: str = Field(default=_pg.USERS_DB_HOST, alias="AUTOBOT_POSTGRES_HOST")  # #19320
     postgres_password: str = Field(default="", alias="AUTOBOT_POSTGRES_PASSWORD")
@@ -1791,8 +1791,7 @@ class MiscConfig(RedactedSettings, MiscSplitSettings):
     nous_api_base_url: str = Field(default="", alias="NOUS_API_BASE_URL")
     nous_api_key: str = Field(default="", alias="NOUS_API_KEY")
     nous_default_model: str = Field(default="", alias="NOUS_DEFAULT_MODEL")
-    ollama_host: str = Field(default="127.0.0.1", alias="OLLAMA_HOST")
-    ollama_url: str = Field(default="", alias="OLLAMA_URL")  # type: ignore[no-redef]  # GH#7105
+    ollama_url: str = Field(default="", alias="OLLAMA_URL")  # GH#7105
     openai_api_base_url: str = Field(default="", alias="OPENAI_API_BASE_URL")
     openrouter_api_base_url: str = Field(default="", alias="OPENROUTER_API_BASE_URL")
     openrouter_api_key: str = Field(default="", alias="OPENROUTER_API_KEY")
@@ -2160,6 +2159,7 @@ class AutoBotConfig(RedactedSettings):
     vm: VMConfig = Field(default_factory=VMConfig)
     port: PortConfig = Field(default_factory=PortConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
+    ollama_inputs: OllamaAddressSettings = Field(default_factory=OllamaAddressSettings)
     timeout: TimeoutConfig = Field(default_factory=TimeoutConfig)
     redis: RedisConfig = Field(default_factory=RedisConfig)
     cache: CacheConfig = Field(default_factory=CacheConfig)
@@ -2278,6 +2278,12 @@ class AutoBotConfig(RedactedSettings):
         ),
     )
 
+    @model_validator(mode="after")
+    def _resolve_ollama_host(self) -> "AutoBotConfig":
+        """``vm.ollama`` also takes the legacy ``OLLAMA_HOST`` input (#18357)."""
+        apply_ollama_address(self)
+        return self
+
     # Issue #858: Handle PORT env var from uvicorn without breaking port config
     @field_validator("port", mode="before")
     @classmethod
@@ -2321,17 +2327,8 @@ class AutoBotConfig(RedactedSettings):
 
     @property
     def ollama_url(self) -> str:
-        """
-        Get the full Ollama API URL.
-
-        Uses llm.ollama_endpoint if configured, otherwise constructs from vm.ollama + port.ollama.
-        This allows flexibility: use the configured endpoint or build from host/port.
-        """
-        # If ollama_endpoint is set and not the default, use it directly
-        if self.llm.ollama_endpoint and self.llm.ollama_endpoint != "http://127.0.0.1:11434":
-            return self.llm.ollama_endpoint
-        # Otherwise construct from VM config (allows using different Ollama host)
-        return f"http://{self.vm.ollama}:{self.port.ollama}"
+        """The Ollama URL clients dial; the precedence lives in ``ssot_ollama_host`` (#18357)."""
+        return ollama_client_url(self)
 
     def get_ollama_url_for_model(self, model_name: str) -> str:
         """Get Ollama base URL routed by model name (#1070)."""

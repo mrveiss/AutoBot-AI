@@ -170,6 +170,8 @@ def test_migrate_writes_the_configured_fields_per_agent(monkeypatch, real_agent_
     store: dict = {}
     monkeypatch.setattr(seed_agents, "get_connection", lambda db_url: _FakeConnection(store))
     monkeypatch.setattr(seed_agents, "table_exists", lambda cursor, name: True)
+    # #18357: a value only ``ollama_url`` can supply, so reading ``llm.ollama_endpoint`` fails here
+    monkeypatch.setattr(type(ssot_config), "ollama_url", property(lambda self: "http://ollama.example.test:21434"))
 
     seed_agents.migrate("postgresql://fake/slm")
 
@@ -178,7 +180,7 @@ def test_migrate_writes_the_configured_fields_per_agent(monkeypatch, real_agent_
     assert row["is_default"] is True
     assert row["llm_model"] == orchestrator_cfg["llm_model"]
     assert row["llm_provider"] == "ollama"
-    assert row["llm_endpoint"] == ssot_config.llm.ollama_endpoint
+    assert row["llm_endpoint"] == ssot_config.ollama_url
 
     chat_cfg = next(c for c in real_agent_seeder.SEED_AGENT_CONFIGS if c["agent_id"] == "chat")
     assert store["chat"]["is_default"] is False

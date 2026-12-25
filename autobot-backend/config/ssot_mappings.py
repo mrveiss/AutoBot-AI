@@ -30,6 +30,7 @@ from enum import Enum
 from typing import Dict, List
 
 from autobot_shared.ssot_config import AutoBotConfig, LLMConfig, PortConfig, VMConfig
+from autobot_shared.ssot_ollama_host import OllamaAddressSettings
 
 
 class SSOTCategory(Enum):
@@ -91,6 +92,7 @@ def _url_default(attr_name: str) -> str:
     clean = AutoBotConfig.model_construct(
         vm=VMConfig.model_construct(),
         port=PortConfig.model_construct(),
+        ollama_inputs=OllamaAddressSettings.model_construct(),
     )
     return getattr(clean, attr_name)
 
