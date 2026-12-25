@@ -47,7 +47,7 @@
 
     # Redis connection
     backend_redis_host: "{{ hostvars[groups['database'][0]]['ansible_host'] | default('127.0.0.1') }}"
-    backend_redis_port: 6379
+    # backend_redis_port: the role's default follows redis_port (#17854)
 
     # Browser Worker connection
     backend_browser_host: "{{ hostvars[groups['browser'][0]]['ansible_host'] | default('') if 'browser' in groups and groups['browser'] | length > 0 else '' }}"

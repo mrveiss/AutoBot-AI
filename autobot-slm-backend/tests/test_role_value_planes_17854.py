@@ -9,6 +9,7 @@ what the inventory set.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -55,3 +56,12 @@ def test_what_the_inventory_sets_for_the_browser_node_is_not_discarded() -> None
     (settings,) = _browser_settings(inventory)
     assert {"headless_mode", "playwright_port"} <= set(settings)
     assert set(settings) & _keys(_ROLES / "browser", "vars") == set()
+
+
+def test_redis_clients_follow_the_port_an_inventory_gives_the_server() -> None:
+    """The server's port takes effect from an inventory now, so a client with a number of its own loses it."""
+    own = re.compile(r"^\s*\w+_redis_port: \d+", re.MULTILINE)
+    files = [*_ROLES.glob("*/defaults/main.yml"), *(_ANSIBLE / "playbooks").rglob("*.yml")]
+    assert len(files) > 40, "the scan does not reach the roles"
+    assert [str(p.relative_to(_ANSIBLE)) for p in files if own.search(p.read_text(encoding="utf-8"))] == []
+    assert own.search("    backend_redis_port: 6379\n")
