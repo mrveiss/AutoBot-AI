@@ -80,21 +80,23 @@ def _sqlite_sql(sql: str) -> str:
     return re.sub(r"context ->>? '(\w+)'", r"json_extract(context, '$.\1')", sql)
 
 
-class _RacingSession(AsyncSession):
-    """After the ``after``-th read, a concurrent proposer commits ``winners``: the duplicate check missed them."""
+def _race(monkeypatch, winner: dict, after: int) -> dict:
+    """After the ``after``-th read, a concurrent proposer commits ``winner``: the duplicate check missed it."""
+    real_execute = AsyncSession.execute
+    race = {"reads_left": after, "inserted": False}
 
-    race: dict = {}
-
-    async def execute(self, *args, **kwargs):
-        result = await super().execute(*args, **kwargs)
-        if self.race:
-            self.race["after"] -= 1
-            if self.race["after"] == 0:
-                async with AsyncSession(self.bind) as other:
-                    other.add_all(Approval(**row) for row in self.race.pop("winners"))
-                    await other.commit()
-                self.race.clear()
+    async def racing(self, *args, **kwargs):
+        result = await real_execute(self, *args, **kwargs)
+        race["reads_left"] -= 1
+        if race["reads_left"] == 0:
+            async with AsyncSession(self.bind) as other:
+                other.add(Approval(**winner))
+                await other.commit()
+            race["inserted"] = True
         return result
+
+    monkeypatch.setattr(AsyncSession, "execute", racing)
+    return race
 
 
 @pytest.fixture
@@ -114,11 +116,9 @@ async def sessions(tmp_path, monkeypatch):
         for index, keys, where in _indexes():
             columns = ", ".join(f"({_sqlite_sql(key)})" for key in keys)
             await conn.execute(text(f"CREATE UNIQUE INDEX {index} ON approvals ({columns}) WHERE {_sqlite_sql(where)}"))
-    options = {"class_": _RacingSession, "expire_on_commit": False}
-    factory = async_sessionmaker(engine, **options)  # canonical: ignore py-adhoc-db-engine
+    factory = async_sessionmaker(engine, expire_on_commit=False)  # canonical: ignore py-adhoc-db-engine
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: factory)
     monkeypatch.setattr("api.codebase_analytics.run_status.describe_run_state", AsyncMock(return_value={"s": 1}))
-    _RacingSession.race = {}
     yield factory
     await engine.dispose()
 
@@ -228,12 +228,12 @@ async def test_a_lost_race_leaves_one_proposal_and_keeps_the_other_work(sessions
     winner = await _proposal_fields(kind, sessions, monkeypatch, "b")
     await _file(kind, sessions, monkeypatch, "kept")
     # The secret proposer checks each group just before filing it; the others check before their loop.
-    _RacingSession.race = {"after": 2 if kind == "secret_duplicate" else 1, "winners": [winner]}
+    race = _race(monkeypatch, winner, after=2 if kind == "secret_duplicate" else 1)
     subjects = ("a", "b") if kind not in ("run_record", "code_graph") else ("b",)
 
     await _file(kind, sessions, monkeypatch, *subjects)
 
-    assert not _RacingSession.race, "the concurrent insert never happened"
+    assert race["inserted"], "the concurrent insert never happened"
     contexts = [row.context for row in await _rows(sessions)]
     assert contexts.count(winner["context"]) == 1
     assert len(contexts) == 1 + len(subjects)
