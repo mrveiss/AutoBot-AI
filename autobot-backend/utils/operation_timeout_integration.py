@@ -26,6 +26,7 @@ from autobot_shared.async_compat import run_or_schedule
 from autobot_shared.client_disconnect import PEER_CLOSED_ERRORS, log_client_disconnect
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.subprocess_reap import communicate_or_kill
 from constants.threshold_constants import TimingConstants
 from utils.catalog_http_exceptions import (
     raise_catalog_error_simple,
@@ -465,15 +466,11 @@ class OperationIntegrationManager:
         """Run a single test file and return the result."""
         try:
             process = await asyncio.create_subprocess_exec(
-                "python",
-                "-m",
-                "pytest",
-                str(test_file),
-                "-v",
+                *("python", "-m", "pytest", str(test_file), "-v"),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await asyncio.wait_for(process.communicate(), timeout=300)
+            stdout, stderr = await communicate_or_kill(process, timeout=300)
             return {
                 "file": str(test_file),
                 "exit_code": process.returncode,
