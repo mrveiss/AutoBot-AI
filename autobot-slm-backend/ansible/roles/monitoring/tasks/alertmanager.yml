@@ -89,18 +89,8 @@
     path: "{{ alertmanager_archive }}"
     state: absent
 
-# Validated with the binary's own amtool before it replaces the live file, so a
-# bad routing config fails the play instead of taking alert delivery down.
 - name: Install Alertmanager config
-  ansible.builtin.copy:
-    src: "{{ alertmanager_config_src }}"
-    dest: "{{ alertmanager_config_dir }}/alertmanager.yml"
-    remote_src: true
-    owner: "{{ alertmanager_user }}"
-    group: "{{ alertmanager_group }}"
-    mode: "0644"
-    validate: "{{ alertmanager_install_dir }}/amtool check-config %s"
-  notify: Restart alertmanager
+  ansible.builtin.include_tasks: alertmanager_config.yml
 
 - name: Create Alertmanager systemd service
   ansible.builtin.template:
