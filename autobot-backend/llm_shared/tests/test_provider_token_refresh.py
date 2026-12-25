@@ -327,7 +327,8 @@ async def test_a_failed_read_before_the_post_is_not_backed_off(world, monkeypatc
 
     async def _read(session, *, provider_name, subject, owner_vault_str):
         reads.append(subject)
-        if reads.count(_USER) == 4:  # first look, under the lock, under the lease, then refresh()'s own
+        # The fourth: first look, under the lock, under the lease, then refresh()'s own. Not the next subject's.
+        if subject == _USER and reads.count(_USER) == 4:
             raise RuntimeError("db blip")
         return await vault.read(session, provider_name=provider_name, subject=subject, owner_vault_str=owner_vault_str)
 
