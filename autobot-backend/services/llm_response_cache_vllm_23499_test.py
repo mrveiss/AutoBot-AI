@@ -59,8 +59,11 @@ async def test_an_unset_top_p_is_keyed_as_the_default_that_is_sent(service):
         ({"top_p": 0.5}, {"top_p": 0.6}),
         ({"temperature": 0.1}, {"temperature": 0.2}),
         ({"max_tokens": 64}, {"max_tokens": 1024}),  # the caller's own cap is sent (#23832)
+        ({"stop": ["a"]}, {"stop": ["b"]}),
+        ({"frequency_penalty": 0.1}, {"frequency_penalty": 0.2}),
+        ({"presence_penalty": 0.1}, {"presence_penalty": 0.2}),
     ],
-    ids=["top_p", "temperature", "max_tokens"],
+    ids=["top_p", "temperature", "max_tokens", "stop", "frequency_penalty", "presence_penalty"],
 )
 async def test_requests_differing_in_what_is_sent_get_different_keys(service, first, second):
     assert await _keyed(service, **first) != await _keyed(service, **second)
