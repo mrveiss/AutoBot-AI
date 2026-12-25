@@ -310,16 +310,17 @@ async def test_the_fetched_title_names_a_link_given_none(store):
 
 @pytest.mark.asyncio
 async def test_a_cancelled_write_leaves_no_file(tmp_path):
-    release, written = threading.Event(), threading.Event()
+    entered, release, written = threading.Event(), threading.Event(), threading.Event()
 
     def write():
+        entered.set()
         release.wait(10)
         (tmp_path / "partial").write_bytes(b"x")
         written.set()
         return str(tmp_path / "partial")
 
     task = asyncio.ensure_future(work_dir.write_file(write))
-    await asyncio.sleep(0.05)
+    assert await asyncio.to_thread(entered.wait, 10)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
