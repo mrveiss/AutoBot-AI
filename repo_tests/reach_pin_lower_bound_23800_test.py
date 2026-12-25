@@ -14,8 +14,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 from repo_tests import _reach_base
-from repo_tests._ratchet_base import BaseUnavailable
+from repo_tests._paths import repo_root
+from repo_tests._ratchet_base import NIGHTLY_ENV, BaseUnavailable
 from repo_tests._reach import REACH_AUDIT_ENV, Reach, ReachFloorError
 
 _ROOT = Path("/nonexistent-root-never-read")
@@ -42,13 +44,13 @@ def _base(monkeypatch: pytest.MonkeyPatch, population: int | None) -> None:
     monkeypatch.setattr(_reach_base, "base_population", measured)
 
 
-def _guard(found: int, pin: int = _PIN) -> Reach[int]:
+def _guard(found: int, pin: int = _PIN, growth: int = _GROWTH) -> Reach[int]:
     return Reach(
-        name=f"lower-bound::{pin}-of-{found}",
+        name=f"lower-bound::{pin}-of-{found}-g{growth}",
         discover=lambda _root: list(range(found)),
         pinned_floor=pin,
         what="synthetic items",
-        growth=_GROWTH,
+        growth=growth,
     )
 
 
@@ -80,7 +82,7 @@ def test_a_loss_below_either_bound_fails(monkeypatch: pytest.MonkeyPatch) -> Non
     with pytest.raises(ReachFloorError, match=f"floor {_PIN} exceeds"):
         _guard(_PIN - 1).verify_floor(_ROOT)
     _base(monkeypatch, 10400)
-    with pytest.raises(ReachFloorError, match="floor 10100 exceeds"):
+    with pytest.raises(ReachFloorError, match="floor 10100, computed from the base commit"):
         _guard(10099).verify_floor(_ROOT)
     _guard(10100).verify_floor(_ROOT)
 
@@ -91,6 +93,21 @@ def test_a_guard_pinned_by_design_is_still_checked(monkeypatch: pytest.MonkeyPat
     monkeypatch.setitem(_reach_base.PINNED_BY_DESIGN, guard.name, "a reason")
     with pytest.raises(ReachFloorError, match="bottom 30 of its window"):
         guard.verify_floor(_ROOT)
+
+
+def test_an_equality_pin_still_asks_for_a_deliberate_edit(monkeypatch: pytest.MonkeyPatch) -> None:
+    _base(monkeypatch, 7)
+    with pytest.raises(ReachFloorError, match="exceeds the declared allowance"):
+        _guard(8, pin=7, growth=0).verify_floor(_ROOT)
+
+
+def test_every_repin_run_can_read_the_base() -> None:
+    """A manual run without a base would raise the pins this rule leaves alone."""
+    text = (repo_root() / ".github" / "workflows" / "repin-reach-floors.yml").read_text(encoding="utf-8")
+    job = yaml.safe_load(text)["jobs"]["repin"]
+    step = next(s for s in job["steps"] if s.get("id") == "repin")
+    assert step["env"][NIGHTLY_ENV] == "true"
+    assert job["if"] == "github.ref == 'refs/heads/main'", "the variable names main's tip, so no other ref may run"
 
 
 def test_the_one_base_process_covers_pins_the_base_can_bound(monkeypatch: pytest.MonkeyPatch) -> None:

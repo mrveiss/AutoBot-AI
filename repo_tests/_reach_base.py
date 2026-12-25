@@ -73,7 +73,7 @@ _STALE_AFTER_S = int(os.environ.get("AUTOBOT_REACH_BASE_TTL_S", str(6 * 3600)))
 
 #: Declarations that keep a literal ``floor=`` for good (#19676); the repin script never unpins them. Every
 #: other declaration is measured at the base; a guard new in its PR pins until the next repin workflow run
-#: unpins it, once its computed floor reaches the pin (#23582). Three sources, each entry says which:
+#: unpins it, once its computed floor reaches the pin (#23582). Four sources, each entry says which:
 #:
 #: * "named in #19676": the issue's comment 6624200387 lists fixed-floor guards kept on purpose because
 #:   "growth >= population, so a computed floor would be zero or less". Of its 11, the 8 below meet that
@@ -82,6 +82,7 @@ _STALE_AFTER_S = int(os.environ.get("AUTOBOT_REACH_BASE_TTL_S", str(6 * 3600)))
 #: * browser-worker is the one entry here for the arithmetic itself: its computed floor is below zero.
 #: * "owner 2026-12-14": six guards the owner chose to pin rather than compute (#23154, #22110), each at
 #:   max(its pin, mid-window) so none is lowered; each entry states the population measured that day.
+#: * "shared constant": the floor is a constant other code enforces, so the script cannot remove it (#23800).
 PINNED_BY_DESIGN: dict[str, str] = {
     "chromadb-compose-services": (
         "named in #19676 (comment 6624200387); N=2 G=2: the computed floor is 0, as the issue states"
@@ -128,6 +129,10 @@ PINNED_BY_DESIGN: dict[str, str] = {
     ),
     "import-cycle-edges": (
         "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 32072 measured 2026-12-24"
+    ),
+    "env-fallback-read-sites-18094": (
+        "shared constant: tools/lint/check_env_forks.py enforces FORK_READ_FLOOR in the pre-commit hook, so an "
+        "outgrown value must still be reported (#23800)"
     ),
 }
 
@@ -431,6 +436,7 @@ class BaseFloor:
 
     name: str
     pinned_floor: int
+    growth: int
     min_fraction: float | None
 
     @property
@@ -450,8 +456,11 @@ class BaseFloor:
 
     @property
     def bounded_by_base(self) -> bool:
-        """True for a pin that is only a lower bound, because the base's floor can take over from it (#23800)."""
-        return bool(self.pinned_floor) and self.min_fraction is None and self.name not in PINNED_BY_DESIGN
+        """True for a pin that is only a lower bound, because the base's floor can take over from it (#23800).
+
+        Not an equality pin (``growth=0``): there a new item is meant to be a deliberate edit of the number.
+        """
+        return self.pinned_floor > 0 and self.growth > 0 and self.name not in PINNED_BY_DESIGN
 
     def base_bound(self) -> int | None:
         """The floor the base gives a pinned declaration; None where the pin must be judged on its own.
@@ -463,7 +472,8 @@ class BaseFloor:
             return None
         try:
             return computed_floor(self)  # type: ignore[arg-type]
-        except BaseUnavailable:
+        except BaseUnavailable as exc:
+            logger.warning("[%s] the pin is checked against its window alone: %s", self.name, exc)
             return None
 
     def effective_floor(self) -> int:

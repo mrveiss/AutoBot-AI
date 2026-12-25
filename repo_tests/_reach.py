@@ -318,6 +318,12 @@ class Reach(BaseFloor, FloorWindow, Generic[T]):
             return
         count = len(self.population(root))
         floor = self.effective_floor()
+        if count < floor and floor > self.floor:
+            raise ReachFloorError(
+                f"[{self.name}] floor {floor}, computed from the base commit (its population - skips - growth), "
+                f"exceeds the live population of {count} {self.what}. Editing the pin changes nothing: restore the "
+                f"sweep, or raise growth= only if the population genuinely shrank."
+            )
         if count < floor:
             raise ReachFloorError(
                 f"[{self.name}] floor {floor} exceeds the live population of "

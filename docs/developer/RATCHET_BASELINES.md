@@ -689,11 +689,12 @@ folder cannot read as a clean 0.
   measured, a floor of zero or less, or a declaration the base does not have (a new guard) raises
   `BaseUnavailable`: a new guard pins `floor=` until it lands. Such a floor never goes stale and is
   never re-pinned. `PINNED_BY_DESIGN`
-  lists the 15 guards that keep a literal `floor=`, each with its own reason: 8 are fixed-floor
+  lists the 16 guards that keep a `floor=`, each with its own reason: 8 are fixed-floor
   guards #19676 names (comment 6624200387) whose growth >= population at the base, so the computed floor
   is zero or less; the 9th, `browser-worker-one-manifest-21852`, is there because its computed floor is
-  5 - 10 < 0. The other 6 (`import-cycle-edges`, `double-load-static-sources` and four CI-workflow guards)
+  5 - 10 < 0. Six more (`import-cycle-edges`, `double-load-static-sources` and four CI-workflow guards)
   are the owner's 2026-12-14 decision to pin rather than compute, at max(current pin, mid-window) (#23154).
+  The 16th, `env-fallback-read-sites-18094`, is explained under #23800 below.
   Three other guards that comment names (`chromadb-bind-launch-sites` 4-2,
   `chromadb-bind-host-override-candidates` 38-15, `dpkg-ansible-registrations` 6-3) do not meet that
   premise and use computed floors.
@@ -703,11 +704,14 @@ folder cannot read as a clean 0.
   guard pins `floor=` in its own PR until the base has it and its computed floor reaches the pin.
 - **When a pin goes stale (#23800):** a pin the base can measure is a lower bound. `verify_floor` holds the sweep to
   the higher of the pin and the computed floor (`effective_floor`), and ordinary growth never makes that pin stale:
-  the script leaves it until it can unpin it. Two kinds are still checked against their window and re-pinned: a
-  guard the base cannot measure (new in the PR, or a computed floor of zero or less) and one in `PINNED_BY_DESIGN`.
-  Between the base passing a pin and the unpin run, a guard's own `examined()` and `completed()` calls still read
-  the bare pin, so that an ordinary guard run does not measure the base; `reach_declarations_test` applies the
-  higher bound to every declaration.
+  the script leaves it until it can unpin it. Three kinds are still checked against their window: a guard the base
+  cannot measure (new in the PR, or a computed floor of zero or less), one in `PINNED_BY_DESIGN`, and an equality
+  pin (`growth=0`), where a new item is meant to be a deliberate edit. `env-fallback-read-sites-18094` is in
+  `PINNED_BY_DESIGN` because `check_env_forks` enforces the same constant.
+  A guard's own `examined()` and `completed()` calls read the bare pin, so that an ordinary guard run does not
+  measure the base. `reach_declarations_test` applies the higher bound to the discovered population; `completed()`
+  gets it only once the pin is removed. A hand-lowered pin is therefore not reported as stale: the sweep is still
+  held to the base's floor, and the next re-pin run removes the pin.
 
 ## Path-filter entries are declared in place, not in a table (#21205)
 
