@@ -20,7 +20,16 @@ _PORT_NAMES = ("backend_port", "backend_nginx_port")
 # Plays that still set a port. Neither deploys the backend; which port each should read is the open decision on
 # #21400. Exact, so an entry whose play stops setting the port has to be removed here.
 _STILL_SET = {("setup-browser-worker.yml", "backend_port"), ("setup-user-frontend.yml", "backend_port")}
-_PLAIN_HTTP_TO_TLS = re.compile(r"http://[^\s\"'/]*:8443\b")
+_ROLE_DEFAULTS = "roles/backend/defaults/main.yml"
+# A host may be a Jinja expression, which holds spaces and quotes.
+_PLAIN_HTTP_TO_TLS = re.compile(r"http://(?:\{\{.*?\}\}|[^\s\"'/{])*:8443\b")
+_UVICORN_ON_TLS = re.compile(r"uvicorn\b.*--port[ =]8443\b")
+# Plays that render the backend unit: they bind loopback, and take the port from the inventory or the role.
+_DEPLOYS = (
+    "playbooks/deploy-backend-local.yml",
+    "playbooks/deploy-backend-remote.yml",
+    "playbooks/fix-backend-environment.yml",
+)
 # Plays that check the backend's plain port, and how many times.
 _CHECKS = {
     "playbooks/deploy-service-auth.yml": 1,
@@ -49,8 +58,17 @@ def _playbooks() -> list[Path]:
     return sorted([*_ANSIBLE.glob("*.yml"), *(_ANSIBLE / "playbooks").glob("*.yml")])
 
 
-def _ports_set_by(play: dict) -> list[str]:
-    return [name for name in _PORT_NAMES if name in (play.get("vars") or {})]
+def _ports_set_by(node: object) -> list[str]:
+    """Port names used as a key at any depth: play, role, block or task ``vars``, role parameters, ``set_fact``."""
+    if isinstance(node, list):
+        return [name for item in node for name in _ports_set_by(item)]
+    if not isinstance(node, dict):
+        return []
+    return [name for key, value in node.items() for name in ([key] if key in _PORT_NAMES else _ports_set_by(value))]
+
+
+def _load(rel: str) -> dict:
+    return yaml.safe_load((_ANSIBLE / rel).read_text(encoding="utf-8"))
 
 
 def _port_checks(play: dict) -> list[dict]:
@@ -75,16 +93,49 @@ def test_no_play_sets_the_backend_ports_itself() -> None:
     assert found == _STILL_SET
 
 
-def test_a_play_that_sets_the_port_is_seen(tmp_path: Path) -> None:
-    """Control: the override the deploy plays carried is reported."""
-    playbook = tmp_path / "play.yml"
-    playbook.write_text("- hosts: backend\n  vars:\n    backend_port: 8443\n", encoding="utf-8")
-    assert [_ports_set_by(play) for play in _plays(playbook)] == [["backend_port"]]
+@pytest.mark.parametrize(
+    "play",
+    [
+        {"vars": {"backend_port": 8443}},
+        {"roles": [{"role": "backend", "backend_port": 8443}]},
+        {"roles": [{"role": "backend", "vars": {"backend_port": 8443}}]},
+        {"tasks": [{"block": [{"set_fact": {"backend_port": 8443}}]}]},
+        {"tasks": [{"include_role": {"name": "backend"}, "vars": {"backend_port": 8443}}]},
+    ],
+)
+def test_a_play_that_sets_the_port_is_seen(play: dict) -> None:
+    """Control: an override is reported wherever Ansible accepts one."""
+    assert _ports_set_by(play) == ["backend_port"]
 
 
-def test_no_playbook_sends_plain_http_to_the_tls_port() -> None:
-    assert _PLAIN_HTTP_TO_TLS.search("curl http://localhost:8443/api/health")
-    offenders = [path.name for path in _playbooks() if _PLAIN_HTTP_TO_TLS.search(path.read_text(encoding="utf-8"))]
+@pytest.mark.parametrize("name", _PORT_NAMES)
+def test_the_shared_vars_file_agrees_with_the_role(name: str) -> None:
+    """The check plays read the vars file and the deploy plays the role: a different value would split them."""
+    role, shared = _load(_ROLE_DEFAULTS), _load(f"playbooks/{_ENV_VARS}")
+    assert role["backend_port"] != role["backend_nginx_port"]
+    assert shared["backend_port"] == role["backend_port"]
+    assert shared.get(name, role[name]) == role[name]
+
+
+@pytest.mark.parametrize("rel", _DEPLOYS)
+def test_a_deploying_play_binds_loopback_and_leaves_the_port_to_the_role(rel: str) -> None:
+    plays = [play for play in _plays(_ANSIBLE / rel) if "backend_host" in (play.get("vars") or {})]
+    assert len(plays) == 1, rel
+    assert plays[0]["vars"]["backend_host"] == "127.0.0.1"
+    assert _ENV_VARS not in (plays[0].get("vars_files") or []), f"{rel}: the vars file would replace backend_host"
+
+
+@pytest.mark.parametrize(
+    ("pattern", "bad"),
+    [
+        (_PLAIN_HTTP_TO_TLS, "curl http://localhost:8443/api/health"),
+        (_PLAIN_HTTP_TO_TLS, "url: http://{{ hostvars['a']['ansible_host'] | default('x') }}:8443/api"),
+        (_UVICORN_ON_TLS, "venv/bin/uvicorn main:app --host 0.0.0.0 --port 8443 --workers 1"),
+    ],
+)
+def test_no_playbook_uses_the_tls_port_for_plain_http(pattern: re.Pattern, bad: str) -> None:
+    assert pattern.search(bad), "control: the pattern must match the defect"
+    offenders = [path.name for path in _playbooks() if pattern.search(path.read_text(encoding="utf-8"))]
     assert offenders == []
 
 
@@ -104,7 +155,7 @@ def test_the_plain_port_is_checked_on_the_backend_host(rel: str, count: int) -> 
 def test_a_play_without_the_backend_role_loads_the_port() -> None:
     """Static inventories define no ``backend_port``: a play reading it needs the role's default or the vars file."""
     readers = [*(rel for rel in _CHECKS if rel.startswith("playbooks/")), "playbooks/diagnose-backend-crash.yml"]
-    readers += ["playbooks/fix-backend-environment.yml", "playbooks/fix-backend-symlink.yml"]
+    readers.append("playbooks/fix-backend-symlink.yml")
     for rel in readers:
         plays = [play for play in _plays(_ANSIBLE / rel) if re.search(r"\bbackend_port\b", str(play))]
         assert plays, rel

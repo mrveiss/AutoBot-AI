@@ -12,9 +12,6 @@
   become: true
   gather_facts: true
 
-  vars_files:
-    - vars/backend-env.yml  # backend_host and backend_port, as the updater renders the unit (#23807)
-
   vars:
     # #13539/B3: this play renders roles/backend/templates/autobot-backend.service.j2
     # directly (below), which derives the deploy root as
@@ -28,6 +25,9 @@
     backend_log_dir: /var/log/autobot
     backend_user: autobot
     backend_group: autobot
+    # uvicorn binds loopback behind nginx (#957). backend_port is not set here: the inventory or
+    # roles/backend/defaults supplies it (#23807).
+    backend_host: "127.0.0.1"
 
   tasks:
     # ============================================================
@@ -105,6 +105,7 @@
       ansible.builtin.include_role:
         name: backend
         tasks_from: unit_only
+        public: true  # backend_port for the closing message (#23807)
 
     - name: Read back the rendered systemd unit (#15560)
       ansible.builtin.slurp:
