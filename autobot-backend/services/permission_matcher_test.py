@@ -109,7 +109,7 @@ class TestPermissionMatcherPrecedence:
         assert rule.pattern == "ls *"
 
     def test_no_match_returns_default(self, matcher) -> None:
-        """No matching rule returns DEFAULT."""
+        """No matching rule returns NO_RULE_MATCHED."""
         result, rule = matcher.match("Bash", "some-custom-command")
         assert result == MatchResult.NO_RULE_MATCHED
         assert rule is None
@@ -156,7 +156,7 @@ class TestPermissionMatcherModeOverrides:
         """BYPASS mode falls through to rules for non-admin."""
         user_matcher.mode = PermissionMode.BYPASS
         result, rule = user_matcher.match("Bash", "ls -la")
-        # No rules loaded, so DEFAULT
+        # No rules loaded, so NO_RULE_MATCHED
         assert result == MatchResult.NO_RULE_MATCHED
 
     def test_dont_ask_mode_admin_allows(self, admin_matcher) -> None:

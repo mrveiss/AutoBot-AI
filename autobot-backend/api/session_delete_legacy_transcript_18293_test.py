@@ -274,9 +274,9 @@ async def test_a_normal_sessions_context_is_its_own_turns(world) -> None:
 
 
 def test_the_routes_driven_here_use_the_default_posture() -> None:
-    """The harness runs ``SessionOwnershipValidator`` -- the DEFAULT posture's body (#18258).
+    """The harness runs ``SessionOwnershipValidator`` -- the FLAG_AWARE posture's body (#18258).
 
-    That is only the right validator if the delete and save routes really take DEFAULT; a route
+    That is only the right validator if the delete and save routes really take FLAG_AWARE; a route
     moved to STRICT would make these tests exercise a decision production no longer makes.
     """
     import inspect
@@ -284,7 +284,7 @@ def test_the_routes_driven_here_use_the_default_posture() -> None:
     from api.chat_session_sharing import validate_session_owner
 
     delete_dep = inspect.signature(chat_sessions.delete_session).parameters["ownership"].default.dependency
-    assert delete_dep is validate_session_owner  # owner-only (#21898); it calls the DEFAULT-posture dependency
+    assert delete_dep is validate_session_owner  # owner-only (#21898); it calls the FLAG_AWARE dependency
     assert "STRICT" not in inspect.getsource(validate_session_owner)
     for route in (chat_api.save_chat_by_id, chat_api.delete_chat_by_id):
         assert inspect.signature(route).parameters["ownership"].default.dependency is chat_api.validate_chat_ownership
