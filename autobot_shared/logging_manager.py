@@ -343,13 +343,13 @@ class LoggingManager:
 
     @classmethod
     def _reapply_levels(cls) -> None:
-        """The configured level for every logger still at the default (called under ``_lock``)."""
+        """The configured level for every logger at the default, set or not (called under ``_lock``)."""
         if cls._level_override is not None:
             return  # set_level() wins, and has already applied itself
         level = _config_log_level()
         default = _known_level(DEFAULT_LOG_LEVEL)
         for logger in list(cls._loggers.values()):
-            if logger.level == default:  # any other level was chosen by the module itself
+            if logger.level == default:  # another level is the module's own choice
                 logger.setLevel(level)
 
     @classmethod

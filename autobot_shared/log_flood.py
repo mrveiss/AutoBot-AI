@@ -17,7 +17,7 @@ from autobot_shared.env_utils import env_flag, env_float, env_int_clamped
 # recoverable outage fills the disk and takes every other service on the node
 # with it. Bound how much one repeating call site can emit per window.
 # ssot-config-exempt: pre-init logging -- this module must not import config
-# (see _get_config_manager), so the knobs are env-var-backed module constants.
+# (see logging_manager._get_config_manager), so the knobs are env-var-backed module constants.
 _FLOOD_ENABLED = env_flag("AUTOBOT_LOG_FLOOD_ENABLED", default=True)
 _FLOOD_THRESHOLD = env_int_clamped("AUTOBOT_LOG_FLOOD_THRESHOLD", 5, min_v=1)
 _FLOOD_WINDOW_SECONDS = env_float("AUTOBOT_LOG_FLOOD_WINDOW_SECONDS", 60.0)
