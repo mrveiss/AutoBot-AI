@@ -110,4 +110,12 @@ class ConfigManager(
         self._sync_cache_timestamp = time.time()
 
 
-get_config_manager = lazy_singleton(ConfigManager)
+def _build_config_manager(*args: Any, **kwargs: Any) -> ConfigManager:
+    """Build the singleton; what its first load imports may ask for ``config_manager`` again (#23610)."""
+    from config import building_manager
+
+    with building_manager():
+        return ConfigManager(*args, **kwargs)
+
+
+get_config_manager = lazy_singleton(_build_config_manager)
