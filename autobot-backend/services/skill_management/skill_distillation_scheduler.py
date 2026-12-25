@@ -36,6 +36,7 @@ from autobot_shared.env_utils import env_flag, env_int
 from autobot_shared.leader_lease import LeaderLease
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 from chat_history.message_schema import as_llm_messages
 
 from .skill_extractor import SkillExtractor
@@ -90,9 +91,8 @@ _FAILURE_KEY_PREFIX = "skills:distillation:failures:"
 
 def _decode(value: object) -> str | None:
     """Decode bytes to str; pass through str and None."""
-    if isinstance(value, bytes):
-        return value.decode()
-    return value if isinstance(value, str) else None
+    text = decode_redis_value(value)
+    return text if isinstance(text, str) else None
 
 
 def _iso_to_epoch(value: object) -> float | None:

@@ -91,7 +91,8 @@ class _Redis:
 
 
 class _KB(CategoriesMixin):
-    _aioredis_client = object()
+    def redis_ready(self):
+        return True
 
     def redis(self):
         return _Redis()

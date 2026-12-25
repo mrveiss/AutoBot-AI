@@ -26,7 +26,7 @@ semantic search, keyword search, hybrid search, and query preprocessing.
 
 import asyncio
 import time
-from typing import TYPE_CHECKING, Any, Dict, List, Set
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Set
 
 from autobot_shared.error_boundaries import error_boundary
 from autobot_shared.logging_manager import get_logger
@@ -61,7 +61,6 @@ from knowledge.search_components.hybrid_search import HybridSearcher
 from models.task_context import SearchContext
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
     from llama_index.vector_stores.chroma import ChromaVectorStore
 
@@ -98,7 +97,7 @@ class SearchMixin(BasicVectorSearchMixin):
 
     # Type hints for attributes from base class
     vector_store: "ChromaVectorStore"
-    _aioredis_client: "aioredis.Redis"
+    redis_ready: Callable[[], bool]
     redis_client: "redis.Redis"
     initialized: bool
 
@@ -114,13 +113,13 @@ class SearchMixin(BasicVectorSearchMixin):
     def _get_tag_filter(self) -> TagFilter:
         """Lazy initialization of tag filter."""
         if self._tag_filter is None:
-            self._tag_filter = TagFilter(getattr(self, "_aioredis_client", None))
+            self._tag_filter = TagFilter(self.redis() if self.redis_ready() else None)
         return self._tag_filter
 
     def _get_keyword_searcher(self) -> KeywordSearcher:
         """Lazy initialization of keyword searcher."""
         if self._keyword_searcher is None:
-            self._keyword_searcher = KeywordSearcher(getattr(self, "_aioredis_client", None))
+            self._keyword_searcher = KeywordSearcher(self.redis() if self.redis_ready() else None)
         return self._keyword_searcher
 
     def _get_hybrid_searcher(self) -> HybridSearcher:

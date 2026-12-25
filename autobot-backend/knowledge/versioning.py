@@ -25,7 +25,6 @@ from autobot_shared.time_utils import utc_timestamp
 from knowledge.fact_delete import FACT_NOT_FOUND
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
 
 from autobot_shared.logging_manager import get_logger
@@ -52,7 +51,6 @@ class VersioningMixin:
 
     # Type hints for attributes from base class
     redis_client: "redis.Redis"
-    _aioredis_client: "aioredis.Redis"
 
     # Redis key patterns
     VERSION_PREFIX = FACT_VERSIONS_PREFIX
