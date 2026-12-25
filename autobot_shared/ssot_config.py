@@ -165,18 +165,18 @@ class VMConfig(RedactedSettings):
     )
 
     # Issue #2953: Defaults changed to 127.0.0.1 for single-host installs.
-    # Distributed installs override these via AUTOBOT_*_HOST env vars in .env.
+    # Distributed installs override these via AUTOBOT_*_HOST env vars in .env; .env.base ships them blank (#23766).
     main: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_BACKEND_HOST")
     main_bind: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_BACKEND_BIND_HOST")  # listen address (#18810)
-    frontend: str = Field(default="127.0.0.1", alias="AUTOBOT_FRONTEND_HOST")
-    npu: str = Field(default="127.0.0.1", alias="AUTOBOT_NPU_WORKER_HOST")
-    redis: str = Field(default="127.0.0.1", alias="AUTOBOT_REDIS_HOST")
-    aistack: str = Field(default="127.0.0.1", alias="AUTOBOT_AI_STACK_HOST")
-    chromadb: str = Field(default="127.0.0.1", alias="AUTOBOT_CHROMADB_HOST")
-    browser: str = Field(default="127.0.0.1", alias="AUTOBOT_BROWSER_SERVICE_HOST")
+    frontend: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_FRONTEND_HOST")
+    npu: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_NPU_WORKER_HOST")
+    redis: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_REDIS_HOST")
+    aistack: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_AI_STACK_HOST")
+    chromadb: str = Field(default="127.0.0.1", alias="AUTOBOT_CHROMADB_HOST")  # blank = the local store
+    browser: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_BROWSER_SERVICE_HOST")
     tts: str = Field(default="127.0.0.1", alias="AUTOBOT_TTS_WORKER_HOST")
     slm: str = Field(default="127.0.0.1", alias="AUTOBOT_SLM_HOST")  # Issue #768, #2953
-    ollama: str = Field(default="127.0.0.1", alias="AUTOBOT_OLLAMA_HOST")
+    ollama: HostOrDefault = Field(default="127.0.0.1", alias="AUTOBOT_OLLAMA_HOST")
 
 
 class PortConfig(RedactedSettings):

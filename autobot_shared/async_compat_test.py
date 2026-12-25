@@ -14,6 +14,7 @@ import threading
 import pytest
 
 from autobot_shared.async_compat import (
+    finish_through_cancel,
     fire_and_forget,
     fire_and_forget_threadsafe,
     pending_background_tasks,
@@ -276,3 +277,112 @@ def test_a_threadsafe_dispatch_whose_loop_closed_is_pruned():
     assert future not in pending_threadsafe_dispatches()
     assert future.cancelled()
     coro.close()
+
+
+# ---------------------------------------------------------------------------
+# finish_through_cancel (#23782)
+# ---------------------------------------------------------------------------
+
+
+def _gated_work(fail: bool = False):
+    """A caller running work that waits for ``release``, started and parked."""
+    release, finished = asyncio.Event(), []
+
+    async def work() -> str:
+        await release.wait()
+        finished.append(True)
+        if fail:
+            raise OSError("secret detail")
+        return "done"
+
+    caller = asyncio.create_task(finish_through_cancel(work(), name="probe-work"))
+    return caller, release, finished
+
+
+async def _turns() -> None:
+    """Give the loop enough turns to deliver a cancel to a parked task."""
+    for _ in range(3):
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_the_result_is_returned_when_nobody_cancels():
+    caller, release, _ = _gated_work()
+    release.set()
+    assert await caller == "done"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancels", [1, 2])
+async def test_a_cancelled_caller_waits_for_the_work_to_finish(cancels):
+    caller, release, finished = _gated_work()
+    await _turns()
+    for _ in range(cancels):
+        caller.cancel()
+        await _turns()
+    assert not caller.done(), "the caller left while the work was still running"
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    assert finished == [True]
+
+
+@pytest.mark.asyncio
+async def test_a_failure_without_a_cancel_is_raised():
+    caller, release, _ = _gated_work(fail=True)
+    release.set()
+    with pytest.raises(OSError):
+        await caller
+
+
+@pytest.mark.asyncio
+async def test_a_failure_after_a_cancel_is_logged_and_the_cancel_is_raised(caplog):
+    caller, release, _ = _gated_work(fail=True)
+    await _turns()
+    caller.cancel()
+    await _turns()
+    with caplog.at_level(logging.ERROR):
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert "probe-work" in logged and "OSError" in logged
+    assert "secret detail" not in logged
+
+
+@pytest.mark.asyncio
+async def test_work_that_is_itself_cancelled_ends_the_wait():
+    work = asyncio.get_running_loop().create_future()
+    caller = asyncio.create_task(finish_through_cancel(work, name="probe-cancelled-work"))
+    await _turns()
+    work.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    assert caller.cancelling() == 0, "nobody cancelled the caller"
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_in_the_same_tick_as_completion_is_not_lost():
+    work = asyncio.get_running_loop().create_future()
+    caller = asyncio.create_task(finish_through_cancel(work, name="probe-same-tick"))
+    await _turns()
+    work.set_result("done")
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+
+
+@pytest.mark.asyncio
+async def test_repeated_cancels_are_logged_once(caplog):
+    caller, release, _ = _gated_work()
+    await _turns()
+    with caplog.at_level(logging.WARNING):
+        for _ in range(3):
+            caller.cancel()
+            await _turns()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+    assert [r.getMessage() for r in caplog.records if "probe-work" in r.getMessage()] == [
+        "probe-work: cancelled while still running; waiting for it to finish"
+    ]

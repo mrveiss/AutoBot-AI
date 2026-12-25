@@ -21,7 +21,7 @@ source "${SCRIPT_DIR}/../lib/ssot-config.sh" || {
     echo "FATAL: ${SCRIPT_DIR}/../lib/ssot-config.sh could not be sourced -- refusing to run on hardcoded config fallbacks (#14172)" >&2
     return 1 2>/dev/null || exit 1
 }
-FRONTEND_VM="${AUTOBOT_FRONTEND_HOST:-localhost}"
+FRONTEND_VM="${AUTOBOT_FRONTEND_HOST}"
 FRONTEND_USER="${AUTOBOT_SSH_USER:-autobot}"
 SSH_KEY="${AUTOBOT_SSH_KEY:-$HOME/.ssh/autobot_key}"
 TEST_RESULTS_DIR="/tmp/bulletproof-test-results"
@@ -273,7 +273,7 @@ test_service_restart_recovery() {
 
         # Start service again
         cd /opt/autobot/src/autobot-slm-frontend
-        export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST:-localhost}
+        export VITE_BACKEND_HOST=${AUTOBOT_BACKEND_HOST}
         export VITE_BACKEND_PORT=${AUTOBOT_BACKEND_PORT:-8001}
         export NODE_ENV=development
 

@@ -37,7 +37,7 @@ TIMESTAMP=$(date +%Y%m%d-%H%M%S)
 LOG_FILE="${PROJECT_ROOT}/bootstrap-slm-${TIMESTAMP}.log"
 
 # Defaults
-TARGET_HOST="${AUTOBOT_SLM_HOST:-localhost}"
+TARGET_HOST="${AUTOBOT_SLM_HOST}"
 SSH_USER=""
 SSH_KEY=""
 SSH_PASSWORD=""

@@ -288,25 +288,25 @@ async def test_a_cancelled_chunk_waits_for_its_write_before_cutting_back(monkeyp
 
     session = _session()
     started, release, order = threading.Event(), threading.Event(), []
-    real_write = uploads._finish_even_if_cancelled
+    real_open = uploads._open_at
 
-    def slow_write(handle, piece):
-        started.set()
-        release.wait(5)
-        handle.write(piece)
-        order.append("written")
+    class SlowHandle:
+        def __init__(self, handle):
+            self._handle = handle
+
+        def __getattr__(self, name):
+            return getattr(self._handle, name)
+
+        def write(self, piece):
+            started.set()
+            release.wait(5)
+            self._handle.write(piece)
+            order.append("written")
 
     async def body():
         yield _DATA[:100]
 
-    uploads._stage
-
-    async def stage(handle, chunks, limit):
-        async for piece in chunks:
-            await real_write(slow_write, handle, piece)
-        return 100, "x"
-
-    monkeypatch.setattr(uploads, "_stage", stage)
+    monkeypatch.setattr(uploads, "_open_at", lambda path, offset: SlowHandle(real_open(path, offset)))
     original_cut = uploads._cut_back
     monkeypatch.setattr(
         uploads, "_cut_back", lambda handle, offset: (order.append("cut"), original_cut(handle, offset))
@@ -314,7 +314,8 @@ async def test_a_cancelled_chunk_waits_for_its_write_before_cutting_back(monkeyp
     task = asyncio.create_task(uploads.write_chunk(session, 0, body()))
     await asyncio.to_thread(started.wait, 5)
     task.cancel()
-    await asyncio.sleep(0.05)
+    for _ in range(3):
+        await asyncio.sleep(0)
     release.set()
     with pytest.raises(asyncio.CancelledError):
         await task

@@ -203,3 +203,20 @@ def test_a_long_run_of_number_stamps_is_judged_23675() -> None:
     """The copy mark for a stamp is bounded, so a name of stamps that never reaches its end stays cheap."""
     assert not is_secret_file_name("a" + "-1" * 100_000 + ".md")
     assert not is_secret_file_name("a" + "-1x" * 100_000 + ".md")  # stamps that do not collapse into one run
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "app.secret", "db.passwd", "admin.password", "git.credentials", "api.token", ".token", "API.TOKEN",
+        "prod.htpasswd", "deploy.netrc", "authorized_keys", "known_hosts", "my_id_rsa", "deploy-id_ed25519",
+        "host.id_ecdsa", "old_id_dsa", "ssh_known_hosts", "git-authorized_keys", "known_hosts.old", "api.token.bak",
+    ],
+)  # fmt: skip
+def test_the_names_the_node_command_check_refused_are_secret_23659(name: str) -> None:
+    assert is_secret_file_name(name)
+
+
+@pytest.mark.parametrize("name", ["valid_rsa", "invalid_dsa.py", "tokenizer.token_ids", "known_hosts.md"])
+def test_names_near_the_node_command_entries_are_not_23659(name: str) -> None:
+    assert not is_secret_file_name(name)
