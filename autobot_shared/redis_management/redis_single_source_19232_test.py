@@ -278,8 +278,8 @@ def test_the_three_readers_share_one_upper_bound():
 _NO_PROJECT_ROOT_PROBE = """
 import builtins, os, sys
 import autobot_shared.paths as paths
-# ssot_config/ssot_tls resolve PROJECT_ROOT at their own import (outside redis_management, and
-# raising there is theirs to fix); load them first so only redis_management's resolution is probed.
+# Load the SSOT first so only redis_management's resolution is probed; the SSOT's own import without a
+# determinable root is covered by autobot_shared/ssot_paths_19356_test.py.
 import autobot_shared.ssot_config  # noqa: F401
 
 def _undeterminable():

@@ -67,18 +67,6 @@ if "opentelemetry" not in sys.modules or not hasattr(sys.modules["opentelemetry"
     sys.modules["opentelemetry"] = _otel
     sys.modules["opentelemetry.trace"] = _otel_trace
 
-# circuit_breaker stub
-if "circuit_breaker" not in sys.modules:
-    _cb = _stub_module("circuit_breaker")
-
-    def _passthrough(name):
-        def decorator(fn):
-            return fn
-
-        return decorator
-
-    _cb.circuit_breaker_async = _passthrough
-
 # ---------------------------------------------------------------------------
 # Imports under test
 # ---------------------------------------------------------------------------

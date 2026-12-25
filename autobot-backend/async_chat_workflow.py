@@ -16,6 +16,7 @@ from enum import Enum
 from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
+from autobot_shared.retry_mechanism import RetryPolicy, RetryStrategy, with_retry
 from autobot_shared.singleton_factory import lazy_singleton
 from constants.threshold_constants import TimingConstants
 from dependency_container import inject_services
@@ -25,7 +26,6 @@ from knowledge.search import map_kb_result_to_dict
 from knowledge.search_filters import filter_for_user_id
 from knowledge_base_factory import get_knowledge_base_or_none
 from llm_shared.models import LLMResponse  # Phase 2D #3185
-from retry_mechanism import RetryPolicy, RetryStrategy, with_retry
 
 logger = get_logger(__name__)
 _CHAT_WORKFLOW_TIMEOUT_S = 25.0  # hang protection; one value for the wait and its message (#18056)

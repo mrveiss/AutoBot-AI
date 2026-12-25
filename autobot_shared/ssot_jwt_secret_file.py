@@ -13,14 +13,14 @@ that value and the SLM verifies with ``SLM_JWT_SECRET_FILE``: the hardened overl
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from autobot_shared.paths import project_root
 from autobot_shared.secret_file import read_secret_file
+from autobot_shared.ssot_paths import ssot_env_file
 
 
 class JwtSecretFileSettings(BaseSettings):
     """Mixin: the host class MUST declare a ``jwt_secret`` field (``MiscConfig`` does); the validator assigns it."""
 
-    model_config = SettingsConfigDict(env_file=str(project_root() / ".env"), env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=ssot_env_file(), env_file_encoding="utf-8", extra="ignore")
 
     jwt_secret_file: str = Field(default="", alias="AUTOBOT_JWT_SECRET_FILE")
 

@@ -31,6 +31,7 @@ import websockets
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.logging_once import first_time
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.singleton_factory import lazy_singleton
 from autobot_shared.ssot_config import config
 from autobot_shared.subprocess_reap import kill_and_reap
@@ -845,11 +846,7 @@ class DesktopStreamingManager:
             return {}
         try:
             raw_map = await r.hgetall(_DESKTOP_SESSIONS_KEY)
-            result = {}
-            for k, v in raw_map.items():
-                key = k.decode() if isinstance(k, bytes) else k
-                result[key] = json.loads(v)
-            return result
+            return {decode_redis_value(k): json.loads(v) for k, v in raw_map.items()}
         except (ConnectionError, TimeoutError, OSError) as exc:
             self._latch_redis_fallback(exc)
             return {}
