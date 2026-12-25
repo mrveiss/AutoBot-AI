@@ -385,7 +385,7 @@ def test_a_caller_that_applies_the_verdict_passes(body: str) -> None:
         "t.get(key, default)",
         '", ".join(c.text for c in t)',
         "[c.text for c in t]",
-        "{c.key: c.text for c in t}",
+        "{chunk.key: chunk.text for chunk in t}",
         "join(x for c in t for x in c)",
     ],
 )
