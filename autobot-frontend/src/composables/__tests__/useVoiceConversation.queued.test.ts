@@ -79,6 +79,27 @@ describe('useVoiceConversation: answers without a transcript (#23731)', () => {
     vad.speechEnd = null
   })
 
+  it.each([
+    ['queued', 202, { recording_id: 41, status: 'queued' }],
+    ['refused', 507, { detail: 'full' }],
+    ['empty', 200, { text: '' }],
+  ])('hears the next speech after a %s turn', async (_kind, status, body) => {
+    vi.mocked(fetchWithAuth).mockReset()
+    vi.mocked(fetchWithAuth).mockImplementation(async () => answer(status, body))
+    const voice = useVoiceConversation()
+    voice.micAccessAvailable.value = true
+    voice.mode.value = 'hands-free'
+    voice.isActive.value = true
+    voice.startListening()
+    await vi.waitFor(() => expect(vad.speechEnd).not.toBeNull())
+
+    vad.speechEnd!(new Float32Array(16))
+    expect(voice.state.value).toBe('processing')
+    await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
+    vad.speechEnd!(new Float32Array(16))
+    await vi.waitFor(() => expect(fetchWithAuth).toHaveBeenCalledTimes(2))
+  })
+
   it('names the queued recording on 202', async () => {
     const voice = await speak(answer(202, { recording_id: 41, status: 'queued' }))
     expect(voice.transcriptionNotice.value).toEqual({

@@ -710,6 +710,11 @@ function _stopHandsFree(): void {
   audioLevel.value = 0
 }
 
+/** A turn that produced nothing to send: hands-free goes on listening, its VAD never stopped. */
+function _awaitNextSpeech(): void {
+  state.value = isActive.value && mode.value === 'hands-free' && _sileroVad ? 'listening' : 'idle'
+}
+
 /** Called by Silero VAD when speech ends: encode, transcribe, dispatch. */
 function _handleVadSpeechEnd(audio: Float32Array): void {
   if (!isActive.value || state.value !== 'listening') return
@@ -722,16 +727,16 @@ function _handleVadSpeechEnd(audio: Float32Array): void {
   _transcribeAudio(wavBlob)
     .then((text) => {
       if (!text || !isActive.value) {
-        state.value = 'idle'
+        _awaitNextSpeech()
         return
       }
       _dispatchTranscript(text)
     })
     .catch((err) => {
-      if (err instanceof DOMException && err.name === 'AbortError') { state.value = 'idle'; return }
+      if (err instanceof DOMException && err.name === 'AbortError') { _awaitNextSpeech(); return }
       logger.error('Hands-free transcription error:', err)
       errorMessage.value = 'Transcription failed. Try again.'
-      state.value = 'idle'
+      _awaitNextSpeech()
     })
 }
 
