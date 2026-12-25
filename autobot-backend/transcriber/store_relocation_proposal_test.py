@@ -171,3 +171,22 @@ async def test_a_copy_is_recorded_on_the_request_for_these_two_stores(monkeypatc
     await proposal._approved_proposal(session)
     sql = str(session.statements[0].compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
     assert "/old" in sql and "/new" in sql and "'copy'" in sql
+
+
+@pytest.mark.asyncio
+async def test_a_copy_with_no_matching_request_is_still_recorded(monkeypatch):
+    """The configured paths can change after the approval; the outcome then has no request to go on."""
+    monkeypatch.setattr(proposal, "legacy_data_dir", lambda: pathlib.Path("/moved"))
+    monkeypatch.setattr(proposal, "transcriber_data_dir", lambda: pathlib.Path("/new"))
+    session = FakeAsyncSession(results=[FakeResult([])])
+    monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
+    entries = []
+
+    async def _audit(operation, result="success", **details):
+        entries.append((operation, result, details["details"]))
+        return True
+
+    monkeypatch.setattr(action, "audit_log", _audit)
+    await proposal.record_recopy(ok=False, body="Copying the store again failed")
+    outcome = {"approval_id": None, "outcome": "Copying the store again failed"}
+    assert entries == [(action.AuditAction.TRANSCRIBER_STORE_RELOCATE.value, "failed", outcome)]
