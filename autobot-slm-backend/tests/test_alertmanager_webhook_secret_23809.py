@@ -153,7 +153,13 @@ def test_the_address_follows_the_scrape_topology(loopback: bool, variables: dict
 
 
 def _decide(
-    checksum: str, recorded: str = "", missing: int | None = None, names_file: bool = True, unit_recorded: bool = False
+    checksum: str,
+    recorded: str = "",
+    missing: int | None = None,
+    names_file: bool = True,
+    unit_recorded: bool = False,
+    skips_verification: bool = False,
+    loopback: bool = False,
 ) -> dict[str, bool]:
     """The updater's facts, evaluated from the role's own expressions.
 
@@ -166,6 +172,8 @@ def _decide(
         "_alertmanager_installed": {"results": results},
         "_alertmanager_recorded": {"stdout": recorded},
         "_alertmanager_unit_recorded": {"rc": 0 if unit_recorded else 1},
+        "_alertmanager_skips_verification": {"rc": 0 if skips_verification else 1},
+        "_backend_metrics_on_loopback": loopback,
         "_alertmanager_names_credential": {"rc": 0 if names_file else 1},
         "alertmanager_shipped_config_checksums": _shipped_checksums(),
     }
@@ -219,6 +227,7 @@ def test_an_edited_config_is_kept_and_still_gets_a_rotated_secret() -> None:
     assert facts == {
         "_alertmanager_is_ours": True,
         "_alertmanager_config_is_ours": False,
+        "_alertmanager_sends_unverified": False,
         "_alertmanager_webhook_expected": True,
     }
     assert _included_when() == {
@@ -226,10 +235,35 @@ def test_an_edited_config_is_kept_and_still_gets_a_rotated_secret() -> None:
         "alertmanager_credential.yml": [
             "_alertmanager_is_ours | bool",
             "not (_alertmanager_config_is_ours | bool)",
+            "not (_alertmanager_sends_unverified | bool)",
         ],
     }
     config = [t.get("ansible.builtin.include_tasks") for t in _tasks("alertmanager_config.yml")]
     assert "alertmanager_credential.yml" in config, "a rendered config needs the file as well"
+
+
+@pytest.mark.parametrize(("loopback", "refused"), [(False, True), (True, False)])
+def test_an_edited_config_without_verification_gets_no_secret(loopback: bool, refused: bool) -> None:
+    facts = _decide("edited", recorded="rendered", skips_verification=True, loopback=loopback)
+    assert facts["_alertmanager_sends_unverified"] is refused
+    assert facts["_alertmanager_webhook_expected"] is not refused
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ("            insecure_skip_verify: true  # self-signed", True),
+        ("tls_config: {insecure_skip_verify: 'true'}", True),
+        ("            insecure_skip_verify: false", False),
+        ("            # insecure_skip_verify: true", False),
+        ("            ca_file: /etc/ca.pem", False),
+    ],
+)
+def test_switched_off_verification_is_seen_in_a_config(line: str, found: bool) -> None:
+    (look,) = [t for t in _tasks("alertmanager_update.yml") if t.get("register") == "_alertmanager_skips_verification"]
+    options, pattern = look["ansible.builtin.command"]["argv"][1:3]
+    assert options == "-qiE"
+    assert bool(re.search(pattern.replace("[[:space:]]", r"\s"), line, re.IGNORECASE)) is found
 
 
 def test_only_a_webhook_that_sends_the_secret_is_checked() -> None:
@@ -373,6 +407,17 @@ def test_the_keep_task_is_silent_and_never_replaces_a_supplied_secret() -> None:
     for task in tasks[1:]:
         assert task["no_log"] is True
         assert "alertmanager_webhook_secret | default('') | trim) | length == 0" in str(task["when"])
+
+
+@pytest.mark.parametrize(
+    ("deployed", "kept"), [("plain", "plain"), ('"quoted"', "quoted"), ("'quoted'", "quoted"), ("\"half'", "\"half'")]
+)
+def test_a_kept_secret_loses_the_quotes_around_it(deployed: str, kept: str) -> None:
+    keep = _yaml(_ANSIBLE / "_shared" / "tasks" / "keep_alertmanager_webhook_credential.yml")[-1]
+    environment = _environment()
+    environment.filters["regex_replace"] = lambda text, pattern, new: re.sub(pattern, new, text)  # Ansible's filter
+    template = environment.from_string(keep["ansible.builtin.set_fact"]["alertmanager_webhook_secret"])
+    assert template.render(_webhook_secret_probe={"stdout": deployed}) == kept
 
 
 def _check_block() -> dict:

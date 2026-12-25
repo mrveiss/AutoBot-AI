@@ -2576,7 +2576,8 @@
         apply:
           tags: [monitoring, prometheus]
       vars:
-        scrape_token_env_files: ["{{ autobot_backend_env_file }}"]
+        # The file the backend loads comes first: an env-only update renders only that one (#23809).
+        scrape_token_env_files: ["{{ autobot.base_dir }}/autobot-backend/.env", "{{ autobot_backend_env_file }}"]
 
     # `apply: {become: true}`, not a bare `become` -- ansible rejects the whole
     # playbook for the latter on include_role (#12886).

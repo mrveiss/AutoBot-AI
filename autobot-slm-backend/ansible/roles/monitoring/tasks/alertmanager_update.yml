@@ -54,11 +54,40 @@
   ansible.builtin.include_tasks: alertmanager_config.yml
   when: _alertmanager_config_is_ours | bool
 
+# An edited config may switch certificate verification off. On another host than the backend it would then send the
+# secret to whoever answers, so it is not given one.
+- name: "Alertmanager | Look for switched-off certificate verification in the installed config (#23809)"
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -qiE
+      - "^[^#]*insecure_skip_verify['\"]?[[:space:]]*:[[:space:]]*['\"]?(true|yes|on)"
+      - "{{ alertmanager_config_dir }}/alertmanager.yml"
+  register: _alertmanager_skips_verification
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "Alertmanager | Decide whether an edited config would send the secret unverified (#23809)"
+  ansible.builtin.set_fact:
+    _alertmanager_sends_unverified: >-
+      {{ (_alertmanager_is_ours | bool) and not (_backend_metrics_on_loopback | bool)
+      and _alertmanager_skips_verification.rc | default(1) == 0 }}
+
+- name: "Alertmanager | Report an edited config that switches verification off (#23809)"
+  ansible.builtin.debug:
+    msg: >-
+      {{ alertmanager_config_dir }}/alertmanager.yml was edited and sets insecure_skip_verify, so this update wrote no
+      webhook secret. A secret file from an earlier run is still there, and is sent unverified. Remove that setting and
+      name a ca_file, as docs/security/WEBHOOK_AUTHENTICATION.md shows, then update again.
+  when: _alertmanager_sends_unverified | bool
+
 - name: "Alertmanager | Write only that file where the config was edited (#23809)"
   ansible.builtin.include_tasks: alertmanager_credential.yml
   when:
     - _alertmanager_is_ours | bool
     - not (_alertmanager_config_is_ours | bool)
+    - not (_alertmanager_sends_unverified | bool)
 
 - name: "Alertmanager | Look for that file's name in the installed config (#23809)"
   ansible.builtin.command:
@@ -73,7 +102,8 @@
 - name: "Alertmanager | Record whether its webhook should be accepted (#23809)"
   ansible.builtin.set_fact:
     _alertmanager_webhook_expected: >-
-      {{ (_alertmanager_is_ours | bool) and _alertmanager_names_credential.rc | default(1) == 0 }}
+      {{ (_alertmanager_is_ours | bool) and not (_alertmanager_sends_unverified | bool)
+      and _alertmanager_names_credential.rc | default(1) == 0 }}
 
 - name: "Alertmanager | Report one whose alerts are not authenticated by this role (#23809)"
   ansible.builtin.debug:
@@ -84,3 +114,4 @@
   when:
     - _alertmanager_installed.results[0].stat.exists
     - not (_alertmanager_webhook_expected | bool)
+    - not (_alertmanager_sends_unverified | bool)

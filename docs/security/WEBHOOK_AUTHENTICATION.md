@@ -132,7 +132,8 @@ When Alertmanager runs on another host than the backend, the secret is sent only
 The monitoring role verifies it against the fleet CA (`ca-cert.pem` in the node's certificate directory), or against the
 system's CAs where that file is missing. The certificates that nodes get by default do not verify yet (#23858), so such an
 install delivers no alerts until the backend has a certificate that names its address and is signed by that CA. An update
-prints what is missing; `deploy-monitoring.yml` fails.
+and `deploy-slm-manager.yml` print what is missing; `deploy-monitoring.yml` fails. An edited `alertmanager.yml` that sets
+`insecure_skip_verify` gets no secret from an update on such a host.
 
 The secret may hold letters, digits and `. _ ~ + / -`, with `=` at its end. A deploy refuses other characters, because the
 backend and Alertmanager would read them differently.
@@ -142,7 +143,8 @@ A deploy replaces an `ALERTMANAGER_WEBHOOK_SECRET` set by hand in the backend's 
 
 An update keeps an `alertmanager.yml` that was edited on the host and still updates the secret file, so a config that names
 that file keeps working after the secret is rotated. An update without restarts leaves the secret file as it is, because the
-backend reads a new secret only when it restarts. An Alertmanager the monitoring role did not install is left alone and not
+backend reads a new secret only when it restarts. After you restart the backend yourself, run an update with restarts, or
+the backend refuses the old secret. An Alertmanager the monitoring role did not install is left alone and not
 checked. Installing with the role again (`monitoring_install_alertmanager=true`) replaces an edited config and leaves a backup
 next to it.
 

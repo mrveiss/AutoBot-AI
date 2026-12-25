@@ -83,8 +83,8 @@
     - name: "Alertmanager | Report a backend whose certificate does not verify (#23809)"
       ansible.builtin.debug:
         msg: >-
-          The certificate of {{ alertmanager_webhook_url }} does not verify, so the webhook secret was not sent and
-          Alertmanager delivers no alerts. Install the CA that signed it as
+          The certificate of {{ alertmanager_webhook_url }} does not verify, so this check did not send the webhook
+          secret, and an Alertmanager with the role's config sends no alerts. Install the CA that signed it as
           {{ autobot_tls_remote_cert_dir }}/ca-cert.pem on this host, with a certificate on the backend that names the
           address above, then update again (docs/security/WEBHOOK_AUTHENTICATION.md).
       when: _alertmanager_backend_unverified | bool
