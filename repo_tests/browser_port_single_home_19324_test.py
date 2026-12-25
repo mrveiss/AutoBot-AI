@@ -148,9 +148,6 @@ _PINNED: dict[str, tuple[str, ...]] = {
     "autobot-infrastructure/shared/tests/screenshots/test-visible-browser.js": (
         r"process\.env\.AUTOBOT_BROWSER_SERVICE_PORT \|\| '(\d+)'",
     ),
-    "autobot-slm-backend/ansible/playbooks/deploy-hybrid-docker.yml": (
-        r"playwright_port \| default\((\d+)\)",
-    ),  # #19418
     "autobot-slm-backend/ansible/playbooks/health-check.yml": (
         r"browser_port \| default\((\d+)\)",
         r"127\.0\.0\.1:\{\{ browser_port \| default\((\d+)\) \}\}/health",  # #19432: the probe task

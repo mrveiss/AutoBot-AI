@@ -33,6 +33,7 @@ _SCRIPTS = (
     f"{_SHARED}/scripts/utilities/activate-mcp-bridges.sh",
     f"{_SHARED}/scripts/utilities/prevent-local-frontend.sh",
     f"{_SHARED}/tests/run_phase9_tests.sh",
+    "autobot-slm-backend/ansible/deploy-hybrid.sh",  # #23823
 )
 _FRONTEND_SCRIPTS = [rel for rel in _SCRIPTS if "/bulletproof-frontend/" in rel]
 _PORTS = {
