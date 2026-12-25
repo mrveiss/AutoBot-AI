@@ -102,8 +102,8 @@ register_env_var(
         type=int,
         default=1000,
         description=(
-            "Characters of each past task kept in the pre-answer trajectory block. It bounds the "
-            "content firewall's scan, which the search timeout cannot interrupt (#23812)."
+            "Characters of each past task kept in the pre-answer trajectory block, clamped to 100-4000. "
+            "It bounds the content firewall's scan, which the search timeout cannot interrupt (#23812)."
         ),
         component="ai",
     )
@@ -114,7 +114,7 @@ register_env_var(
         name="AUTOBOT_CHAT_TRAJECTORY_TOP_K",
         type=int,
         default=3,
-        description=("How many past trajectories the pre-answer search retrieves."),
+        description=("How many past trajectories the pre-answer search retrieves, clamped to 1-10."),
         component="ai",
     )
 )
@@ -343,7 +343,8 @@ register_env_var(
         description=(
             "Scope trajectory retrieval by user as well as tenant. tenant_id alone is "
             "insufficient in single-company deployments where org_id is empty or identical "
-            "for everyone (#11089)."
+            "for everyone (#11089). On, a search needs a user id. Off (shared organisation "
+            "learning), it needs a tenant id instead and returns nothing without one (#23812)."
         ),
         component="ai",
     )
