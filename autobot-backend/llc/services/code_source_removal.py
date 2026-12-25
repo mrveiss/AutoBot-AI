@@ -15,13 +15,15 @@ entries are not proposed again.
 The source-store record is the source of truth for "is it gone": ``delete_source_and_cleanup`` returns False
 both for a missing source and for a failed cleanup, so success is re-read from the store, not inferred.
 
-This is its own outbox, not :mod:`llc.services.attachment_outbox`: that one removes files owned by one
-node's mounted volume and keeps a stuck entry for a person with no approval; this one removes a shared
-store record from any worker and files a per-company approval that can requeue it.
+This is its own outbox, not :mod:`llc.services.attachment_outbox`. The two share only the drain
+(:mod:`llc.services.removal_outbox`, #23722): claim, attempt count, stuck-marking and delete-on-success. They
+differ in who may drain (there, the node owning the mounted volume; here, any worker), in the retry gap for an
+explicit id list (skipped there, applied here), in what a stuck entry gets (there, kept for a person with no
+approval; here, a per-company approval that can requeue it) and in which errors are caught and stored.
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 import sqlalchemy as sa
@@ -29,9 +31,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.env_utils import env_int_clamped
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.time_utils import now_utc
 from llc.models.code_source_removal import LLCCodeSourceRemoval as Entry
 from llc.models.enums import ApprovalStatus, ApprovalType
+from llc.services import removal_outbox
 from llc.services.approval import ApprovalService
 from models.approval import Approval
 
@@ -62,17 +64,19 @@ def enqueue_source_removal(session: AsyncSession, project: Any, code_source_id: 
     return entry
 
 
-def _claim_statement(only_ids: list[uuid.UUID] | None = None) -> sa.Select:
-    """Entries due now (of *only_ids* when given), oldest attempt first, locked against a concurrent drain."""
-    retry_before = now_utc() - timedelta(seconds=LLC_CODE_SOURCE_REMOVAL_RETRY_SECONDS)
-    due = (
-        sa.select(Entry)
-        .where(Entry.stuck_at.is_(None), sa.or_(Entry.last_attempt_at.is_(None), Entry.last_attempt_at <= retry_before))
-        .order_by(Entry.last_attempt_at.asc().nulls_first(), Entry.created_at)
-        .limit(MAX_REMOVALS_PER_DRAIN)
-        .with_for_update(skip_locked=True)
+def _policy() -> removal_outbox.RemovalPolicy:
+    """Any worker may drain; an explicit id list still waits out the retry gap."""
+    return removal_outbox.RemovalPolicy(
+        entry=Entry,
+        max_attempts=LLC_CODE_SOURCE_REMOVAL_MAX_ATTEMPTS,
+        retry_seconds=LLC_CODE_SOURCE_REMOVAL_RETRY_SECONDS,
+        batch_limit=MAX_REMOVALS_PER_DRAIN,
+        issue="#22642",
+        label="code source removal",
+        stuck_outcome="proposed for review",
+        log=logger,
+        gap_applies_to_listed_ids=True,
     )
-    return due if only_ids is None else due.where(Entry.id.in_(only_ids))
 
 
 async def _remove_source(code_source_id: str) -> str | None:
@@ -93,30 +97,15 @@ async def _remove_source(code_source_id: str) -> str | None:
     return None if await get_source(code_source_id) is None else "source still present after cleanup"
 
 
-def _record_failure(entry: Entry, reason: str) -> None:
-    entry.last_error = reason[:500]
-    logger.error("#22642: code source removal %s failed (attempt %s): %s", entry.id, entry.attempts, reason)
-    if entry.attempts >= LLC_CODE_SOURCE_REMOVAL_MAX_ATTEMPTS:
-        entry.stuck_at = now_utc()
-        logger.error(
-            "#22642: code source removal %s is stuck after %s attempts; proposed for review", entry.id, entry.attempts
-        )
-
-
-async def _attempt(session: AsyncSession, entry: Entry) -> bool:
-    entry.attempts = (entry.attempts or 0) + 1
-    entry.last_attempt_at = now_utc()
+async def _remove_entry(entry: Entry) -> removal_outbox.RemovalFailure | None:
+    """One removal attempt; any exception is a failure."""
     try:
         failure = await _remove_source(entry.code_source_id)
     except Exception as exc:  # noqa: BLE001 - a failed removal is recorded and retried, never lost
         # The entry and the reviewer's payload carry the type only: a message can hold paths or addresses.
         logger.error("#22642: code source removal %s raised", entry.id, exc_info=True)
         failure = type(exc).__name__
-    if failure is not None:
-        _record_failure(entry, failure)
-        return False
-    await session.delete(entry)
-    return True
+    return None if failure is None else removal_outbox.RemovalFailure(failure[:500], failure)
 
 
 async def drain_source_removals(session: AsyncSession, only_ids: list[uuid.UUID] | None = None) -> dict[str, int]:
@@ -124,13 +113,9 @@ async def drain_source_removals(session: AsyncSession, only_ids: list[uuid.UUID]
 
     Commits. An entry another worker holds is not seen (SKIP LOCKED), so a lost race drains nothing.
     """
-    entries = list((await session.execute(_claim_statement(only_ids))).scalars().all())
-    removed = 0
-    for entry in entries:
-        removed += await _attempt(session, entry)
-    await session.commit()
+    drained = await removal_outbox.drain_outbox(session, _policy(), _remove_entry, only_ids)
     stuck = await session.scalar(sa.select(sa.func.count()).select_from(Entry).where(Entry.stuck_at.is_not(None)))
-    return {"removed": removed, "failed": len(entries) - removed, "stuck": int(stuck or 0)}
+    return {"removed": drained.removed, "failed": drained.failed, "stuck": int(stuck or 0)}
 
 
 def _own_proposals(column: sa.ColumnElement, *statuses: ApprovalStatus) -> sa.Select:
