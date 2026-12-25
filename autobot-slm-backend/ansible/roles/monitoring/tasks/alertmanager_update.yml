@@ -49,6 +49,7 @@
 - name: "Alertmanager | Look for that file's name in the installed config (#23809)"
   ansible.builtin.command:
     argv: [grep, -qF, "{{ alertmanager_webhook_secret_file }}", "{{ alertmanager_config_dir }}/alertmanager.yml"]
+  no_log: true  # the argument is a file name; the rule on credential names in commands covers it too (#19764)
   register: _alertmanager_names_credential
   changed_when: false
   failed_when: false
