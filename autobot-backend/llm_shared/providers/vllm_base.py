@@ -13,6 +13,7 @@ Moved from llm_providers/ as part of Phase 2 consolidation (MVA-178 / GH#7637).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from typing import Any, AsyncIterator, Dict, List
 
 from autobot_shared.logging_manager import get_logger
@@ -116,6 +117,13 @@ class VLLMBaseProvider(BaseProvider):
         rather than at each call site.
         """
         return str(raw["message"]["content"])
+
+    @classmethod
+    def request_as_sent(cls, request: LLMRequest) -> LLMRequest:
+        """*request* carrying the sampling values the engine really gets, for whoever has to key on them (#23499)."""
+        sent = cls._inference_kwargs(request)
+        names = ("temperature", "max_tokens", "top_p", "frequency_penalty", "presence_penalty", "stop")
+        return dataclasses.replace(request, **{name: sent[name] for name in names})
 
     @staticmethod
     def _inference_kwargs(request: LLMRequest) -> Dict[str, Any]:

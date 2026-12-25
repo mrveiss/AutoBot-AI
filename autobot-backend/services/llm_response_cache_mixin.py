@@ -75,6 +75,12 @@ def _keyed_options(request: LLMRequest) -> Dict[str, Any]:
     return options
 
 
+def _as_sent(provider: Any, request: LLMRequest) -> LLMRequest:
+    """*request* with the values *provider* will really send, where the provider states that they differ (#23499)."""
+    rewrite = getattr(type(provider), "request_as_sent", None)
+    return request if rewrite is None else rewrite(request)
+
+
 class LLMResponseCacheMixin:
     """Cache lookup, store and hit-rate helpers shared by ``chat()`` and the optimized vLLM path."""
 
@@ -131,21 +137,23 @@ class LLMResponseCacheMixin:
         return temperature is not None and temperature <= config.llm_cache_max_temperature
 
     def _response_key(self, request: LLMRequest, provider: Any) -> str:
-        """The key of *request* for *provider*.
+        """The key of *request* as *provider* will send it.
 
-        An unset ``top_p`` keys as ``None``, distinct from any explicit value: providers resolve an unset value
-        differently (the OpenAI-compatible wire sends 1.0, Ollama its setting), so equating it with
-        ``config.llm_top_p`` could reuse a reply sampled differently (#23428).
+        An unset ``top_p`` keys as ``None``, distinct from any explicit value, unless the provider states what it
+        sends instead (vLLM, #23499): providers resolve an unset value differently (the OpenAI-compatible wire sends
+        1.0, Ollama its setting), so equating it with ``config.llm_top_p`` could reuse a reply sampled differently
+        (#23428).
         """
+        sent = _as_sent(provider, request)
         return self._response_cache.generate_cache_key(
-            messages=request.messages,
-            model=request.model_name or "",
-            temperature=request.temperature,
-            top_p=request.top_p,
-            max_tokens=request.max_tokens,
-            structured_output=request.structured_output,
+            messages=sent.messages,
+            model=sent.model_name or "",
+            temperature=sent.temperature,
+            top_p=sent.top_p,
+            max_tokens=sent.max_tokens,
+            structured_output=sent.structured_output,
             provider=provider.provider_name,
-            options=_keyed_options(request),
+            options=_keyed_options(sent),
         )
 
     async def _lookup_response(self, request: LLMRequest, provider: Any, start_time: float) -> tuple:
