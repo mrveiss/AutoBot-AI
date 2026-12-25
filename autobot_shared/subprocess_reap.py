@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import os
 import signal
+from typing import Any
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.process_group import wait_for_process_group_death
@@ -27,12 +28,23 @@ GRACE_SECONDS = config.timeout.subprocess_short
 
 
 def _signal(process: asyncio.subprocess.Process, sig: int, process_group: bool) -> None:
-    """Send *sig* (SIGTERM or SIGKILL) to the child, or its whole group; a child already gone is no error."""
-    with contextlib.suppress(ProcessLookupError):
+    """Send *sig* (SIGTERM or SIGKILL) to the child, or its whole group; a child already gone is no error.
+
+    A signal may be refused when the child runs as another user (``sudo``). That is logged, not raised: the
+    caller is already handling a timeout, and must report that rather than a ``PermissionError`` (#23741).
+    A group id of 1 or less is refused here: ``killpg(1)`` signals every process this user may signal.
+    """
+    if process_group and process.pid <= 1:
+        raise ValueError(f"refusing to signal process group {process.pid}")
+    try:
         if process_group:
             os.killpg(process.pid, sig)
         elif process.returncode is None:
             process.terminate() if sig == signal.SIGTERM else process.kill()
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        logger.warning("Not permitted to signal pid %s (it runs as another user); it is left running", process.pid)
 
 
 async def _wait_leader(process: asyncio.subprocess.Process, grace: float) -> bool:
@@ -119,3 +131,29 @@ async def kill_reap_and_drain(process: asyncio.subprocess.Process) -> None:
         drain.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await drain
+
+
+async def communicate_or_kill(
+    process: asyncio.subprocess.Process, *, timeout: float | None, input: bytes | None = None, **stop: Any
+) -> tuple[bytes, bytes]:
+    """``process.communicate()`` within *timeout* seconds; the child is stopped when the wait ends early (#23741).
+
+    On a timeout or a cancelled caller the child is stopped with :func:`kill_and_reap`, which gets the *stop*
+    options, and the ``TimeoutError`` or ``CancelledError`` is re-raised for the caller to handle. A command that
+    ``sudo`` started as root is beyond this process's reach and may keep running.
+    """
+    pending = process.communicate() if input is None else process.communicate(input=input)
+    try:
+        return await asyncio.wait_for(pending, timeout=timeout)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        await kill_and_reap(process, **stop)
+        raise
+
+
+async def wait_or_kill(process: asyncio.subprocess.Process, *, timeout: float | None, **stop: Any) -> int:
+    """``process.wait()`` within *timeout* seconds; stops the child as :func:`communicate_or_kill` does (#23741)."""
+    try:
+        return await asyncio.wait_for(process.wait(), timeout=timeout)
+    except (asyncio.TimeoutError, asyncio.CancelledError):
+        await kill_and_reap(process, **stop)
+        raise

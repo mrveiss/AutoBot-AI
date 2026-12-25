@@ -17,6 +17,7 @@ import asyncio
 import logging
 from typing import Tuple
 
+from autobot_shared.subprocess_reap import communicate_or_kill
 from services.role_units import REDIS_UNIT
 from services.service_restart import run_systemctl_over_ssh
 from services.ssh_utils import ssh_destination_args, ssh_remote_path
@@ -80,7 +81,7 @@ async def _spawn(cmd: list, timeout: int, stdin: bytes | None) -> Tuple[int | No
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
-    stdout, _ = await asyncio.wait_for(process.communicate(input=stdin), timeout=timeout)
+    stdout, _ = await communicate_or_kill(process, timeout=timeout, input=stdin)
     return process.returncode, stdout
 
 

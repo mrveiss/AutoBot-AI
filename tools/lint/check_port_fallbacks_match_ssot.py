@@ -21,8 +21,8 @@ What is banned is a fallback that **disagrees** — the invariant, not the shape
 
 Hosts are stricter (#19316): a literal ``${AUTOBOT_*_HOST:-...}`` fallback is a finding whatever it says. The
 library's one default is an address of this machine, and every script that needs it stops when the library does
-not load, so a literal is a second copy that nothing reads. ``_STANDALONE_HOSTS`` holds the lines that a script
-writes into a file which runs without the library.
+not load, so a literal is a second copy that nothing reads. A script that writes a file which runs without the
+library writes the resolved address into it (#19331).
 
 A variable with no SSOT entry is reported once as unverifiable rather than
 failed: those families are tracked in #14173, and failing on them here would
@@ -50,10 +50,6 @@ _SSOT_PATH = Path("autobot_shared/ssot_config.py")
 #: #19320: Postgres defaults have one home, which ssot_config imports as ``_pg``; a ``_pg.NAME``
 #: default resolves to that module's literal ``NAME = <int>``.
 _PG_IDENTITY_PATH = Path("autobot_shared/postgres_identity.py")
-
-#: script -> how many host fallbacks it writes into files that run without the library: the desktop client's
-#: MCP entry, the generated test script and the generated development runner.
-_STANDALONE_HOSTS = {"autobot-infrastructure/shared/mcp/tools/mcp-autobot-tracker/install.sh": 3}
 
 # Files whose *point* is to exercise a diverging literal. The shell library's
 # own self-test asserts that sourcing it overrides `${AUTOBOT_BROWSER_SERVICE_PORT:-3000}`
@@ -127,13 +123,12 @@ def _shell_files(root: Path) -> list[str]:
 
 
 def _host_fallbacks(name: str, text: str) -> list[str]:
-    """Every literal host fallback in *text*; none while the script stays within its standalone count."""
-    found = [
+    """Every literal host fallback in *text*."""
+    return [
         f"{name}:{lineno}: {match.group(1)} falls back to {match.group(2)}, use ${{{match.group(1)}}}"
         for lineno, line in enumerate(text.splitlines(), start=1)
         for match in _HOST_FALLBACK.finditer(line)
     ]
-    return found if len(found) > _STANDALONE_HOSTS.get(name, 0) else []
 
 
 def main(argv: list[str] | None = None) -> int:

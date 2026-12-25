@@ -8,6 +8,7 @@ The text knowledge retrieval hands the model: ``[Source N]`` formatting and the 
 Moved out of service.py in #23773, to keep that file under its size ceiling.
 """
 
+from os.path import commonprefix
 from typing import Any, Dict, List, Tuple
 
 from autobot_shared.logging_manager import get_llm_logger
@@ -26,6 +27,11 @@ CITATION_INSTRUCTION = (
 )
 
 
+def _source_label(number: int) -> str:
+    """What precedes source *number*'s text in the context."""
+    return f"[Source {number}] "
+
+
 def build_grounded_context(contents: List[str]) -> str:
     """Build the KB context block: optional grounding instruction + [Source N] labels (#10652).
 
@@ -40,8 +46,48 @@ def build_grounded_context(contents: List[str]) -> str:
         lines.append(CITATION_INSTRUCTION)
     lines.append("KNOWLEDGE CONTEXT:")
     for i, content in enumerate(contents, 1):
-        lines.append(f"[Source {i}] {content.strip()}")
+        lines.append(f"{_source_label(i)}{content.strip()}")
     return "\n".join(lines)
+
+
+def _sources_within(context: str, length: int, numbers: int) -> int:
+    """How many of the *numbers* sources have text in the first *length* characters of *context*.
+
+    Searched from the last one back: a source's own text may imitate a label, and that can only list fewer.
+    """
+    end = len(context)
+    for number in range(numbers, 0, -1):
+        label = _source_label(number)
+        start = context.rfind(label, 0, end)
+        if start < 0:
+            continue
+        if context[start + len(label) : length].strip():
+            return number
+        end = start
+    return 0
+
+
+def keep_cited_sources(retrieved: str, in_prompt: str, metadata: Dict[str, Any] | None) -> str:
+    """After the prompt budget cut *retrieved* to *in_prompt*, keep only the sources still in it (#23796).
+
+    ``metadata["last_citations"]`` is cut down in place: the turn returns that same list. A source cut part-way stays.
+    Numbering is ``build_grounded_context``'s: the Nth citation that has content.
+
+    Returns the knowledge to send: ``""`` when the cut left none of its sources, so that the prompt never asks
+    for an answer from sources it does not hold.
+    """
+    if metadata is None or in_prompt == retrieved:
+        return in_prompt
+    citations = metadata.get("last_citations")
+    if citations:
+        numbered = [c for c in citations if c.get("content")]
+        length = len(commonprefix([retrieved, in_prompt]))
+        citations[:] = numbered[: _sources_within(retrieved, length, len(numbered))]
+        if not citations:
+            in_prompt = ""
+    if not (in_prompt and citations):
+        metadata["used_knowledge"] = False
+    return in_prompt
 
 
 async def budget_grounded_context(
