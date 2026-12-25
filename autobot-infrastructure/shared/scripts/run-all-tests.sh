@@ -24,7 +24,7 @@ set -u
 # shellcheck source=scripts/lib/project_root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/lib/project_root.sh"
 cd "${PROJECT_ROOT}" || exit 1
-ROOT_PYTHONPATH="${PROJECT_ROOT}:${PROJECT_ROOT}/autobot-backend:${PROJECT_ROOT}/autobot_shared"
+ROOT_PYTHONPATH="${PROJECT_ROOT}:${PROJECT_ROOT}/autobot-backend"
 ROOT_PYTHONPATH="${ROOT_PYTHONPATH}:${PROJECT_ROOT}/pipeline-scripts:${PROJECT_ROOT}/libs/autobot-sdk-python"
 export PYTHONPATH="${ROOT_PYTHONPATH}${PYTHONPATH:+:${PYTHONPATH}}"
 

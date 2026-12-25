@@ -10,11 +10,7 @@ table, from any working directory, reads it the same way instead of writing the 
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from context_window_manager import get_context_window_manager
-
-_CONTEXT_WINDOWS_YAML = Path(__file__).resolve().parent / "config" / "context_windows.yaml"
 
 
 def known_context_window_tokens(model_name: str) -> int:
@@ -22,7 +18,7 @@ def known_context_window_tokens(model_name: str) -> int:
 
     A ``provider/`` prefix is ignored.
     """
-    models = get_context_window_manager(str(_CONTEXT_WINDOWS_YAML)).config.get("models")
+    models = get_context_window_manager().config.get("models")
     if not isinstance(models, dict):
         return 0  # a malformed table is "no entry", never an exception for the caller
     # A gateway spells the model ``provider/model``: the table is keyed by the bare ID.

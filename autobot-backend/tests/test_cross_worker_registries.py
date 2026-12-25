@@ -32,6 +32,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from autobot_shared.redis_utils import decode_redis_value
 from testkit.fake_redis_pipeline import FakeAsyncPipeline
 
 # ---------------------------------------------------------------------------
@@ -399,8 +400,7 @@ class TestTakeoverManagerCrossWorker:
         redis._strings.pop(string_key, None)  # expire the STRING without SREM
 
         # Before pruning: index still contains the stale id
-        raw_members = await redis.smembers("autobot:takeover:pending_index")
-        raw_ids = {m.decode() if isinstance(m, bytes) else m for m in raw_members}
+        raw_ids = {decode_redis_value(m) for m in await redis.smembers("autobot:takeover:pending_index")}
         assert request_id in raw_ids, "stale entry must be in index before prune"
 
         # _pending_ids() should prune and return empty set
@@ -408,8 +408,7 @@ class TestTakeoverManagerCrossWorker:
         assert request_id not in live_ids
 
         # Index SET must now be clean
-        raw_members_after = await redis.smembers("autobot:takeover:pending_index")
-        raw_ids_after = {m.decode() if isinstance(m, bytes) else m for m in raw_members_after}
+        raw_ids_after = {decode_redis_value(m) for m in await redis.smembers("autobot:takeover:pending_index")}
         assert request_id not in raw_ids_after
 
     @pytest.mark.asyncio
@@ -432,16 +431,14 @@ class TestTakeoverManagerCrossWorker:
         assert result.get("status") == "task_paused"
 
         # task-X must now be in the shared paused set
-        members = await redis.smembers("autobot:takeover:paused_tasks")
-        encoded = {m.decode() if isinstance(m, bytes) else m for m in members}
+        encoded = {decode_redis_value(m) for m in await redis.smembers("autobot:takeover:paused_tasks")}
         assert "task-X" in encoded, f"task-X not in paused set: {encoded}"
 
         # Execute resume_task action
         result2 = await a.execute_takeover_action(session_id, "resume_task", {"task_id": "task-X"})
         assert result2.get("status") == "task_resumed"
 
-        members_after = await redis.smembers("autobot:takeover:paused_tasks")
-        encoded_after = {m.decode() if isinstance(m, bytes) else m for m in members_after}
+        encoded_after = {decode_redis_value(m) for m in await redis.smembers("autobot:takeover:paused_tasks")}
         assert "task-X" not in encoded_after
 
     @pytest.mark.asyncio

@@ -311,9 +311,9 @@ _SERVICE_DEFINITIONS = {
         systemd_service="autobot-frontend",
         health_check_type="http",
         requires_sudo=True,
-        # Distinct from the "frontend" entry above, which is the nginx-served
-        # production surface. This is the unit the frontend role ships.
-        description="Frontend dev server unit (autobot-frontend.service)",
+        # Distinct from the nginx-served "frontend" entry above. No role installs this unit's template
+        # (#12767, #23862), so a node has the unit only if an earlier TLS run left it behind.
+        description="Frontend dev server unit (autobot-frontend.service, not installed by any role)",
     ),
 }
 
