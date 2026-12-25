@@ -177,6 +177,7 @@ DECLARED_SCOPES = {
     "chat-history-async-calls-awaited": ("autobot-backend/api",),
     "chat-single-delete-implementation": ("autobot-backend/api",),
     "ai-line-single-policy": ("autobot-backend", "autobot_shared"),
+    "route-dict-without-response-model-17775": ("autobot-backend", "autobot-slm-backend", "autobot_shared"),
     "hand-rolled-git": (
         ".claude/",
         ".github/",
