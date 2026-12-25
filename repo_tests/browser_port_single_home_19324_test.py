@@ -112,10 +112,7 @@ _PINNED: dict[str, tuple[str, ...]] = {
     "autobot-infrastructure/shared/scripts/infrastructure/browser-playwright.service": (
         r'Environment="PLAYWRIGHT_PORT=(\d+)"',
     ),
-    "autobot-slm-backend/ansible/inventory/production.yml": (
-        r"^    browser_port: (\d+)\b",
-        r"^        playwright_port: (\d+)\b",
-    ),
+    "autobot-slm-backend/ansible/inventory/production.yml": (r"^    browser_port: (\d+)\b",),
     "autobot-slm-backend/ansible/inventory/group_vars/infrastructure.yml": (r"^  browser: (\d+)\b",),
     "autobot-slm-backend/ansible/inventory/group_vars/browser.yml": (
         r"^      port: (\d+)  # #19324",
@@ -123,13 +120,17 @@ _PINNED: dict[str, tuple[str, ...]] = {
         r'url: "http://127\.0\.0\.1:(\d+)/health"',
     ),
     "autobot-slm-backend/ansible/roles/common/defaults/main.yml": (r"^  browser: (\d+)$",),
-    "autobot-slm-backend/ansible/roles/browser/defaults/main.yml": (r"^playwright_port: (\d+)$",),
-    "autobot-slm-backend/ansible/roles/backend/defaults/main.yml": (r"^backend_browser_port: (\d+)\b",),
+    "autobot-slm-backend/ansible/roles/browser/defaults/main.yml": (
+        r"^playwright_port: \"\{\{ browser_port \| default\((\d+)\)",
+    ),
+    "autobot-slm-backend/ansible/roles/backend/defaults/main.yml": (
+        r"^backend_browser_port: \"\{\{ browser_port \| default\((\d+)\)",
+    ),
     "autobot-slm-backend/ansible/roles/backend/templates/backend.env.j2": (r"browser_port \| default\((\d+)\)",),
     "autobot-slm-backend/ansible/roles/distributed_setup/defaults/main.yml": (r"^browser_service_port: (\d+)\b",),
     "autobot-slm-backend/ansible/setup-user-backend.yml": (r"browser_worker_port: (\d+)\b",),
-    "autobot-slm-backend/ansible/setup-browser-worker.yml": (r"playwright_port \| default\((\d+)\)",),
-    "autobot-slm-backend/ansible/playbooks/update-all-nodes.yml": (r"playwright_port \| default\((\d+)\)",),
+    "autobot-slm-backend/ansible/setup-browser-worker.yml": (r"browser_port \| default\((\d+)\)",),
+    "autobot-slm-backend/ansible/playbooks/update-all-nodes.yml": (r"browser_port \| default\((\d+)\)",),
     "autobot-infrastructure/shared/tests/frontend-test-via-playwright-api.js": (
         r"process\.env\.AUTOBOT_BROWSER_SERVICE_PORT \|\| '(\d+)'",
     ),

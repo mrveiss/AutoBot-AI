@@ -87,9 +87,31 @@ def test_no_playbook_names_the_vnc_service_itself() -> None:
     assert naming == ["deploy-native-services.yml"], "that one installs a unit of its own by this name"
     assert stated.search('      loop:\n        - "autobot-vnc-server"\n')
     assert stated.search("        name: vnc-server") and stated.search('-a "name=autobot-vnc-server state=started"')
-    installed = _load("roles/vnc/defaults/main.yml")["vnc_service_name"]
-    fallback = re.findall(r"vnc_service_name \| default\('([\w-]+)'\)", files[0].read_text(encoding="utf-8"))
-    assert fallback == [installed] * 2
+
+
+def test_deploy_sh_starts_and_stops_both_units_on_every_desktop() -> None:
+    script = (_ANSIBLE / "deploy.sh").read_text(encoding="utf-8")
+    assert re.findall(r'"vnc-service-control\.yml".*vnc_service_state=(\w+)', script) == ["started", "stopped"]
+    assert "ansible vnc_nodes" not in script, "a desktop declared with the role need not be in that group"
+    (play,) = _load("playbooks/vnc-service-control.yml")
+    assert play["hosts"] == "all"
+    assert [t["when"] for t in _vnc_includes(play)] == ["role_vnc_active | default(false) | bool"]
+    steps = [(t["ansible.builtin.systemd"]["name"], t.get("when")) for t in _load("roles/vnc/tasks/service_state.yml")]
+    websockify, on = "{{ websockify_service_name }}", "websockify_enabled | bool"
+    assert steps == [
+        (websockify, ["vnc_service_state == 'stopped'", on]),
+        ("{{ vnc_service_name }}", None),
+        (websockify, ["vnc_service_state == 'started'", on]),
+    ]
+
+
+def test_a_bootstrap_without_an_inventory_loads_the_shared_ports_first() -> None:
+    (play,) = _load("playbooks/bootstrap-node.yml")
+    names = [task["name"] for task in play["tasks"]]
+    load = names.index("Load the shared settings when the inventory has none")
+    assert load < names.index("Allow the VNC ports on a vnc node")
+    assert play["tasks"][load]["when"] == "vnc_rfb_base_port is not defined"
+    assert play["tasks"][load]["ansible.builtin.include_vars"]["file"].endswith("/inventory/group_vars/all.yml")
 
 
 def test_the_browser_desktop_listens_on_the_port_its_firewall_rule_opens() -> None:

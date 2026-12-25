@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 yaml = pytest.importorskip("yaml")
+jinja2 = pytest.importorskip("jinja2")
 
 _ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
 _ROLES = _ANSIBLE / "roles"
@@ -70,3 +71,28 @@ def test_redis_clients_follow_the_port_an_inventory_gives_the_server() -> None:
     assert own.search("    backend_redis_port: 6379\n") and own.search('tts_redis_port: "6379"\n')
     checks = (_ANSIBLE / "playbooks/health-check.yml").read_text(encoding="utf-8")
     assert set(re.findall(r"redis-cli -h \S+ -p (\{\{.*?\}\}|\S+)", checks)) == {"{{ redis_port | default(6379) }}"}
+
+
+def test_one_setting_moves_the_browser_port_everywhere() -> None:
+    """The role, the backend's environment and the health check follow the inventory's ``browser_port``."""
+    inventory = yaml.safe_load((_ANSIBLE / "inventory" / "production.yml").read_text(encoding="utf-8"))
+    (settings,) = _browser_settings(inventory)
+    role = yaml.safe_load((_ROLES / "browser/defaults/main.yml").read_text(encoding="utf-8"))
+    backend = yaml.safe_load((_ROLES / "backend/defaults/main.yml").read_text(encoding="utf-8"))
+    values = (settings["playwright_port"], role["playwright_port"], backend["backend_browser_port"])
+    assert [jinja2.Template(str(value)).render(browser_port=9100) for value in values] == ["9100"] * 3
+
+
+def test_a_client_keeps_its_own_redis_port_and_otherwise_follows_the_server() -> None:
+    worker = (_ROLES / "browser/templates/autobot-browser-worker.env.j2").read_text(encoding="utf-8")
+    backend = (_ROLES / "backend/templates/backend.env.j2").read_text(encoding="utf-8")
+    (worker_line,) = re.findall(r"^REDIS_PORT=.*$", worker, re.MULTILINE)
+    (backend_line,) = re.findall(r"^AUTOBOT_REDIS_PORT=.*$", backend, re.MULTILINE)
+    for line, own in ((worker_line, "browser_redis_port"), (backend_line, "backend_redis_port")):
+        assert jinja2.Template(line).render({own: 1, "redis_port": 2}).endswith("=1")
+        assert jinja2.Template(line).render(redis_port=2).endswith("=2")
+    # A vars file outranks the inventory, so an operator's own value would be lost.
+    shared = yaml.safe_load((_ANSIBLE / "playbooks/vars/backend-env.yml").read_text(encoding="utf-8"))
+    assert "backend_redis_port" not in shared
+    (redis_play,) = yaml.safe_load((_ANSIBLE / "setup-redis-stack.yml").read_text(encoding="utf-8"))
+    assert "redis_port" not in redis_play["vars"]

@@ -45,7 +45,11 @@ from __future__ import annotations
 
 import re
 
+import pytest
 from repo_tests._paths import repo_root
+
+yaml = pytest.importorskip("yaml")
+jinja2 = pytest.importorskip("jinja2")
 
 REPO_ROOT = repo_root()
 _VNC_MAIN_TASKS = REPO_ROOT / "autobot-slm-backend/ansible/roles/vnc/tasks/main.yml"
@@ -225,7 +229,42 @@ def test_the_password_read_task_has_no_log() -> None:
     )
 
 
-def test_the_password_goes_to_the_backend_on_this_node_only() -> None:
-    """The request has no TLS. The host variable it used was defined nowhere, so the task could not run (#23827)."""
-    hosts = re.findall(r'url: "http://(.*?):', _text(_VNC_REGISTER_TASKS))
-    assert hosts == ["{{ slm_loopback_ipv4 }}"] * 2
+_LOOPBACK_URL = re.compile(r"http://\{\{ slm_loopback_ipv4 \}\}:\{\{ backend_port \}\}/")
+_BACKEND_HOST = "{{ _vnc_backend_host }}"
+
+
+def _calls_that_could_leave_the_backend_host(text: str) -> list[str]:
+    """Names of the active HTTP tasks that do not run on the backend's host against its loopback."""
+    tasks = [task for task in yaml.safe_load(text) if "ansible.builtin.uri" in task]
+    return [
+        task["name"]
+        for task in tasks
+        if not _LOOPBACK_URL.match(task["ansible.builtin.uri"]["url"]) or task.get("delegate_to") != _BACKEND_HOST
+    ]
+
+
+def test_the_password_goes_to_the_backend_on_its_own_host_only() -> None:
+    """The request has no TLS, and the desktop may be another node than the backend (#23827)."""
+    text = _text(_VNC_REGISTER_TASKS)
+    assert _calls_that_could_leave_the_backend_host(text) == []
+    delegated = [task for task in yaml.safe_load(text) if task.get("delegate_to") == _BACKEND_HOST]
+    assert len(delegated) == 3, "the key, the read-back and the POST all belong to the backend's host"
+
+
+def test_a_call_to_another_address_or_from_another_host_is_reported() -> None:
+    """Control: a single-quoted remote address under a correct one in a comment, and a call that is not delegated."""
+    good = "http://{{ slm_loopback_ipv4 }}:{{ backend_port }}/api"
+    task = "# url: \"{good}\"\n- name: t\n  ansible.builtin.uri: {{url: '{url}'}}\n  delegate_to: '{host}'\n"
+    ok = task.format(good=good, url=good, host=_BACKEND_HOST)
+    assert _calls_that_could_leave_the_backend_host(ok) == []
+    remote = task.format(good=good, url="http://{{ main_host }}:{{ backend_port }}/api", host=_BACKEND_HOST)
+    assert _calls_that_could_leave_the_backend_host(remote) == ["t"]
+    assert _calls_that_could_leave_the_backend_host(task.format(good=good, url=good, host="desk")) == ["t"]
+
+
+def test_the_backend_host_comes_from_the_inventory() -> None:
+    (task,) = [t for t in yaml.safe_load(_text(_VNC_REGISTER_TASKS)) if "ansible.builtin.set_fact" in t]
+    chosen = jinja2.Template(task["ansible.builtin.set_fact"]["_vnc_backend_host"])
+    assert chosen.render(inventory_hostname="desk", groups={"backend": ["main", "second"]}) == "main"
+    assert chosen.render(inventory_hostname="second", groups={"backend": ["main", "second"]}) == "second"
+    assert chosen.render(inventory_hostname="one", groups={"all": ["one"]}) == "one"
