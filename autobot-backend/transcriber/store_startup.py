@@ -26,7 +26,8 @@ HOLD_WAIT_SECONDS = float(env("AUTOBOT_TRANSCRIBER_STORE_HOLD_WAIT_SECONDS"))
 #: Pause between non-blocking attempts at the shared hold, in seconds.
 HOLD_RETRY_SECONDS = float(env("AUTOBOT_TRANSCRIBER_STORE_HOLD_RETRY_SECONDS"))
 
-#: Longest pause between attempts to open a store that was still being moved at startup, in seconds.
+#: Shortest and longest pause between attempts to open a store that was still being moved at startup, in seconds.
+_REOPEN_MIN_PAUSE_SECONDS = 0.1  # a configured wait of 0 must not turn the attempts into a busy loop
 _REOPEN_MAX_PAUSE_SECONDS = 5.0
 
 #: The first and the longest pause between attempts to record a copy on its approval, in seconds.
@@ -220,7 +221,7 @@ async def _open_once_free(app) -> None:
                 break
         except OSError as exc:
             logger.warning("No shared hold on the transcriber store yet: %s", exc)
-        await asyncio.sleep(min(HOLD_WAIT_SECONDS, _REOPEN_MAX_PAUSE_SECONDS))
+        await asyncio.sleep(min(max(HOLD_WAIT_SECONDS, _REOPEN_MIN_PAUSE_SECONDS), _REOPEN_MAX_PAUSE_SECONDS))
     logger.info("The transcriber store is free again; opening it")
     await _open_and_propose(app)
 

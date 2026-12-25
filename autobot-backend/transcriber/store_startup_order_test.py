@@ -185,6 +185,27 @@ async def test_a_store_still_being_moved_at_startup_is_opened_once_the_mover_let
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("wait", "pause"), [(0.0, 0.1), (2.0, 2.0), (60.0, 5.0)])
+async def test_the_attempts_to_open_later_always_pause(tmp_path, monkeypatch, wait, pause):
+    """A configured wait of 0 means no waiting at startup, not a busy loop afterwards."""
+    answers, pauses = [False, True], []
+
+    async def _pause(seconds):
+        pauses.append(seconds)
+
+    async def _open(_app):
+        return None
+
+    monkeypatch.setattr("transcriber.upload_security.transcriber_data_dir", lambda: tmp_path / "transcriber")
+    monkeypatch.setattr(store_startup, "HOLD_WAIT_SECONDS", wait)
+    monkeypatch.setattr(store_startup, "_shared_hold_now", lambda _store: answers.pop(0))
+    monkeypatch.setattr(store_startup, "_open_and_propose", _open)
+    monkeypatch.setattr(store_startup.asyncio, "sleep", _pause)
+    await store_startup._open_once_free(types.SimpleNamespace())
+    assert pauses == [pause]
+
+
+@pytest.mark.asyncio
 async def test_a_request_while_the_store_is_not_open_is_told_to_try_again():
     from fastapi import HTTPException
 
