@@ -998,7 +998,15 @@
         "redisOptimizations": "Sugerencias de optimización de Redis",
         "loadingRedisOptimizations": "Cargando optimizaciones de Redis...",
         "noRedisOptimizations": "No hay sugerencias de optimización de Redis.",
-        "noScoresData": "No hay puntuaciones de inteligencia de código disponibles. Ejecute análisis para generar puntuaciones."
+        "noScoresData": "No hay puntuaciones de inteligencia de código disponibles. Ejecute análisis para generar puntuaciones.",
+        "criticalCount": "Críticos: {count}",
+        "highCount": "Altos: {count}",
+        "issuesCount": "{count} problema | {count} problemas",
+        "findingsCount": "{count} hallazgo | {count} hallazgos",
+        "suggestionsCount": "{count} sugerencia | {count} sugerencias",
+        "technicalDebtHours": "{hours} h de deuda técnica",
+        "owaspCategory": "Categoría OWASP: {category}",
+        "metricTesting": "Pruebas"
       },
       "duplicates": {
         "title": "Detección de código duplicado",
@@ -1219,10 +1227,8 @@
         "npuFailed": "NPU fallido: {error} ({time}ms)",
         "apiTestResults": "Pruebas API: {passed}/{total} aprobadas",
         "apiTestsFailed": "Pruebas API fallidas: {error}",
-        "codeIntelLocalPathRequired": "El análisis de inteligencia de código requiere una ruta local.",
         "codeSmellsFound": "{count} code smells encontrados en {files} archivos ({time}ms)",
         "codeSmellsFailed": "Análisis de code smells fallido: {error} ({time}ms)",
-        "healthScoreLocalPathRequired": "La puntuación de salud requiere una ruta local.",
         "healthScoreResult": "Puntuación de salud: {score}/100 (Grado: {grade}) - {issues} problemas ({time}ms)",
         "healthScoreFailed": "Puntuación de salud fallida: {error} ({time}ms)",
         "reportExported": "Informe exportado exitosamente",
@@ -1295,6 +1301,9 @@
         "noCallersTitle": "No se encontraron llamadores",
         "noCallersBody": "Nada en el grafo indexado llama a este nodo.",
         "skippedHeading": "Mostrar {count} arista(s) sin resolver"
+      },
+      "shared": {
+        "files": "{count} archivo | {count} archivos"
       }
     },
     "patterns": {
@@ -1419,7 +1428,9 @@
       "noDataHint": "Analiza un repositorio para ver datos de evolución",
       "metrics": {
         "complexity": "Complejidad",
-        "security": "Seguridad"
+        "security": "Seguridad",
+        "maintainability": "Mantenibilidad",
+        "documentation": "Documentación"
       },
       "table": {
         "trend": "Tendencia"
@@ -3238,7 +3249,13 @@
       "interrupted": "^C (Proceso interrumpido por el usuario)",
       "error": "Se produjo un error: {error}"
     },
-    "urlCopied": "¡URL del terminal copiada al portapapeles!"
+    "urlCopied": "¡URL del terminal copiada al portapapeles!",
+    "connectionError": "Error de conexión",
+    "reconnect": "Reconectar",
+    "connecting": "Conectando con el host...",
+    "connected": "Conectado",
+    "disconnected": "Desconectado",
+    "notAuthenticated": "No autenticado"
   },
   "llm": {
     "unavailable": "No disponible",

@@ -10,7 +10,7 @@ from transcriber.corrections import CorrectionError, join_segments, split_segmen
 from transcriber.database import Database
 from transcriber.deps import authenticate, get_transcriber_db_from_request
 from transcriber.models import SegmentJoin, SegmentOut, SegmentSpeaker, SegmentSplit
-from transcriber.routes.transcripts import _require_editable, _require_recording_owner, correction_refusals
+from transcriber.routes.transcripts import _require_editable, _require_recording_owner, correction_refusals, present_row
 
 router = APIRouter(tags=["transcriber-corrections"], dependencies=[Depends(authenticate)])
 
@@ -36,7 +36,7 @@ async def reassign_segment(
         raise HTTPException(400, "That speaker does not belong to this recording")
     with correction_refusals():
         await db.set_segment_speaker(segment_id, body.speaker_id)
-    return SegmentOut(**await db.get_segment(segment_id))
+    return present_row(SegmentOut, await db.get_segment(segment_id))
 
 
 @router.post("/segments/{segment_id}/split", response_model=list[SegmentOut])
@@ -52,19 +52,22 @@ async def split(
         raise HTTPException(400, str(exc))
     with correction_refusals():
         new_id = await db.apply_split(segment, first, second)
-    return [SegmentOut(**await db.get_segment(i)) for i in (segment_id, new_id)]
+    return [present_row(SegmentOut, await db.get_segment(i)) for i in (segment_id, new_id)]
 
 
 @router.post("/segments/join", response_model=SegmentOut)
 async def join(body: SegmentJoin, request: Request, db: Database = Depends(get_transcriber_db_from_request)):
-    _, current = await _owned_segments(body.segment_ids[0], request, db)
+    segment, current = await _owned_segments(body.segment_ids[0], request, db)
     order = [s["id"] for s in current]
-    if body.segment_ids[1] not in order:
-        raise HTTPException(400, "Both segments must belong to the same recording")
+    if any(i not in order for i in body.segment_ids):
+        other = await db.get_segment(body.segment_ids[1])
+        if other and other["recording_id"] != segment["recording_id"]:
+            raise HTTPException(400, "Both segments must belong to the same recording")
+        raise HTTPException(409, {"code": "changed", "message": "the segment changed since it was read"})
     first, second = sorted((order.index(i) for i in body.segment_ids))
     if second - first != 1:
         raise HTTPException(400, "Only neighbouring segments can be joined")
     keep, merged = current[first], current[second]
     with correction_refusals():
         await db.apply_join(keep, merged, join_segments(keep, merged))
-    return SegmentOut(**await db.get_segment(keep["id"]))
+    return present_row(SegmentOut, await db.get_segment(keep["id"]))

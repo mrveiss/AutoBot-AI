@@ -23,28 +23,18 @@ class TestConfigurationMigration:
     # consumes config via its provider registry; equivalent migration coverage
     # is tracked separately.
 
-    def test_hardware_acceleration_config_usage(self):
-        """Test that hardware acceleration uses centralized configuration"""
-        from hardware_acceleration import HardwareAccelerationManager
+    def test_hardware_acceleration_configures_this_process_and_no_setting(self):
+        """The thread limits go to this process's environment; the shared configuration is untouched (#23728)."""
+        import hardware_acceleration
 
-        # Create test config with custom hardware settings
-        test_config = ConfigManager()
-        test_config.set(
-            "runtime.environment_overrides",
-            {"CUDA_DEVICE_ORDER": "PCI_BUS_ID", "OMP_NUM_THREADS": "8"},
-        )
+        with patch.dict(os.environ):
+            for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+                os.environ.pop(name, None)
+            hardware_acceleration.HardwareAccelerationManager().configure_system_environment()
+            assert int(os.environ["OMP_NUM_THREADS"]) >= 1
+            assert os.environ["OMP_NUM_THREADS"] == os.environ["MKL_NUM_THREADS"] == os.environ["OPENBLAS_NUM_THREADS"]
 
-        with patch("hardware_acceleration.config_manager", test_config):
-            hw_manager = HardwareAccelerationManager()
-
-            # Configure environment - should store in config
-            hw_manager.configure_system_environment()
-
-            # Verify environment overrides are stored in config
-            env_overrides = test_config.get("runtime.environment_overrides", {})
-            assert isinstance(env_overrides, dict)
-            # Should have some environment variables set
-            assert len(env_overrides) > 0
+        assert not hasattr(hardware_acceleration, "config_manager"), "it has nothing to write settings with"
 
     def test_desktop_streaming_environment_config(self):
         """Test that desktop streaming manager uses config for environment"""
@@ -52,7 +42,7 @@ class TestConfigurationMigration:
 
         # Create test config with system environment
         test_config = ConfigManager()
-        test_config.set("system.environment", {"CUSTOM_VAR": "test_value", "DISPLAY": ":99"})
+        test_config.set_nested("system.environment", {"CUSTOM_VAR": "test_value", "DISPLAY": ":99"})
 
         with patch("desktop_streaming_manager.config_manager", test_config):
             DesktopStreamingManager()
@@ -60,7 +50,7 @@ class TestConfigurationMigration:
             # This would normally use os.environ, but now uses config
             # The actual test would require mocking subprocess calls
             # Just verify the config is accessible
-            env_config = test_config.get("system.environment", {})
+            env_config = test_config.get_nested("system.environment", {})
             assert env_config["CUSTOM_VAR"] == "test_value"
             assert env_config["DISPLAY"] == ":99"
 
@@ -69,9 +59,9 @@ class TestConfigurationMigration:
 
         # Create test config with Redis settings
         test_config = ConfigManager()
-        test_config.set("redis.host", "test-redis-host")
-        test_config.set("redis.port", 9999)
-        test_config.set("redis.password", "test-password")
+        test_config.set_nested("redis.host", "test-redis-host")
+        test_config.set_nested("redis.port", 9999)
+        test_config.set_nested("redis.password", "test-password")
 
         # The redis client patch target `utils.redis_client.config_manager`
         # never existed (canonical module is autobot_shared.redis_client, and
@@ -79,9 +69,9 @@ class TestConfigurationMigration:
         # original `with patch(...)` wrapper raised ModuleNotFoundError; the
         # assertions below don't depend on the patch — they just verify
         # ConfigManager.get/set round-trip. Wrapper removed; behavior preserved.
-        assert test_config.get("redis.host") == "test-redis-host"
-        assert test_config.get("redis.port") == 9999
-        assert test_config.get("redis.password") == "test-password"
+        assert test_config.get_nested("redis.host") == "test-redis-host"
+        assert test_config.get_nested("redis.port") == 9999
+        assert test_config.get_nested("redis.password") == "test-password"
 
     def test_secrets_service_config_migration(self):
         """The secrets service reads its key from centralized configuration.
@@ -97,10 +87,10 @@ class TestConfigurationMigration:
         way it went — the #15189 shape, found by the #15195 sweep.
         """
         test_config = ConfigManager()
-        test_config.set("security.secrets_key", "test_secrets_key")
+        test_config.set_nested("security.secrets_key", "test_secrets_key")
 
         with patch("services.secrets_service.config_manager", test_config):
-            assert test_config.get("security.secrets_key") == "test_secrets_key"
+            assert test_config.get_nested("security.secrets_key") == "test_secrets_key"
 
     def test_config_environment_variable_priorities(self):
         """Env-var override is ConfigRegistry's job, via the AUTOBOT_ prefix.

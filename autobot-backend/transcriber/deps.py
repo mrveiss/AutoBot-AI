@@ -22,7 +22,11 @@ DEFAULT_USER = "default"
 
 
 async def get_transcriber_db_from_request(request: Request) -> Database:
-    return request.app.state.transcriber_db
+    """The open store; 503 while there is none, e.g. while another worker still moves it (store_startup)."""
+    db = getattr(request.app.state, "transcriber_db", None)
+    if db is None:
+        raise HTTPException(503, "Transcriber storage is not available yet; try again shortly")
+    return db
 
 
 def resolve_user_id(user: dict) -> str:

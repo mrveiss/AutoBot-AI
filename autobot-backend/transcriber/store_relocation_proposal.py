@@ -25,6 +25,7 @@ from services.transcriber_store_relocation_action import (
     KIND_SPLIT,
     pending_relocation,
     record_on_approval,
+    record_without_approval,
     register_transcriber_store_relocation,
 )
 from transcriber.upload_security import legacy_data_dir, split_stores, transcriber_data_dir
@@ -97,13 +98,17 @@ async def _approved_proposal(db):
 
 
 async def record_recopy(*, ok: bool, body: str) -> None:
-    """Comment and audit entry on the approval for the copy taken again at startup (#23459)."""
+    """Comment and audit entry on the approval for the copy taken again at startup (#23459).
+
+    When the configured paths have changed since the approval, none matches: the audit entry is made without one.
+    """
     from user_management.database import get_async_session_factory
 
     async with get_async_session_factory()() as db:
         approval = await _approved_proposal(db)
         if approval is None:
             logger.error("No approved relocation request to record the startup copy on: %s", body)
+            await record_without_approval(ok=ok, body=body)
             return
         await record_on_approval(approval, db, ok=ok, body=body)
 

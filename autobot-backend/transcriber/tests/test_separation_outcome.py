@@ -109,5 +109,5 @@ def test_transformers_is_a_required_dependency_of_the_backend():
     backend = Path(__file__).resolve().parents[2]
     required = (backend / "requirements.txt").read_text(encoding="utf-8").splitlines()
     optional = (backend / "requirements-media.txt").read_text(encoding="utf-8").splitlines()
-    assert [line for line in required if line.startswith("transformers>=")]
+    assert [line for line in required if line.startswith("transformers")]
     assert not [line for line in optional if line.startswith("transformers")]

@@ -26,5 +26,8 @@ async def with_video_probed(db: Database, recording: dict) -> dict:
         return recording
     if found is None:
         return recording
-    await db.update_recording_fields(recording["id"], has_video=int(found))
+    try:
+        await db.update_recording_fields(recording["id"], has_video=int(found))
+    except KeyError:  # deleted while the file was probed: there is no row left to fill in
+        return recording
     return {**recording, "has_video": int(found)}

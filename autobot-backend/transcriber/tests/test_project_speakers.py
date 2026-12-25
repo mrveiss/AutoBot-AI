@@ -176,3 +176,43 @@ async def test_names_added_at_once_are_listed_once_and_a_hidden_draft_does_not_s
     await ctx.db.create_speaker(shown, "SPEAKER_00", "SPEAKER_00", None)
     await ctx.db.seed_project_speakers(shown)
     assert len(await ctx.db.list_project_speakers(fresh)) == 1
+
+
+def _then_removed(monkeypatch, db, method, remove):
+    """*remove* runs right after *db*.*method* returns, as another request could."""
+    original = getattr(db, method)
+
+    async def and_then(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        await remove()
+        return result
+
+    monkeypatch.setattr(db, method, and_then)
+
+
+@pytest.mark.asyncio
+async def test_linking_to_a_project_speaker_removed_meanwhile_is_refused(ctx, monkeypatch):
+    person = (await _add(ctx, ctx.pid, "Ada Example"))[0]["id"]
+    _, speaker = await _recording(ctx.db, ctx.pid)
+    _then_removed(monkeypatch, ctx.db, "get_project_speaker", lambda: ctx.db.remove_project_speaker(person))
+    assert (await _link(ctx, speaker, person)).status_code == 404
+    assert (await ctx.db.get_speaker(speaker))["display_name"] == "SPEAKER_00"
+
+
+@pytest.mark.asyncio
+async def test_a_project_speaker_removed_right_after_a_rename_is_answered_as_gone(ctx, monkeypatch):
+    person = (await _add(ctx, ctx.pid, "Ada Example"))[0]["id"]
+    _then_removed(monkeypatch, ctx.db, "rename_project_speaker", lambda: ctx.db.remove_project_speaker(person))
+    renamed = await ctx.client.patch(f"/api/transcriber/project-speakers/{person}", json={"name": "Ada New"})
+    assert renamed.status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("linking", [True, False])
+async def test_a_speaker_merged_away_right_after_its_link_changed_is_answered_as_gone(ctx, monkeypatch, linking):
+    person = (await _add(ctx, ctx.pid, "Ada Example"))[0]["id"]
+    rid, speaker = await _recording(ctx.db, ctx.pid)
+    other = await ctx.db.create_speaker(rid, "SPEAKER_01", "SPEAKER_01", None)
+    method = "link_speaker" if linking else "unlink_speaker"
+    _then_removed(monkeypatch, ctx.db, method, lambda: ctx.db.merge_speakers(speaker, other))
+    assert (await _link(ctx, speaker, person if linking else None)).status_code == 404

@@ -23,13 +23,15 @@ Safety properties, each of which has a test:
   ``AUTOBOT_LLC_ATTACHMENT_REMOVAL_MAX_ATTEMPTS`` failures an entry is marked stuck, kept, skipped
   and counted.
 * **No double drain.** Claims use ``FOR UPDATE SKIP LOCKED``; a lost race simply drains nothing.
+
+The claim, attempt, stuck-marking and delete-on-success steps are :mod:`llc.services.removal_outbox` (#23722).
 """
 
 import asyncio
 import hashlib
 import socket
 import uuid
-from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import Optional
 
@@ -38,9 +40,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.security.path_validator import validate_path
-from autobot_shared.time_utils import now_utc
 from llc.models.attachment import LLCWorkItemAttachment
 from llc.models.attachment_deletion import LLCAttachmentFileDeletion as Entry
+from llc.services import removal_outbox
 from llc.services.attachment_files import staging_dir, staging_path
 from llc.storage_root import (
     LLC_ATTACHMENT_REMOVAL_MAX_ATTEMPTS,
@@ -99,18 +101,19 @@ def enqueue_removal(
     return entries
 
 
-def claim_statement(root_id: str, only_ids: Optional[list[uuid.UUID]] = None) -> sa.Select:
-    """Entries this node may drain now, oldest attempt first, locked against a concurrent drain."""
-    query = sa.select(Entry).where(Entry.root_id == root_id, Entry.stuck_at.is_(None))
-    if only_ids is not None:
-        query = query.where(Entry.id.in_(only_ids))
-    else:
-        retry_before = now_utc() - timedelta(seconds=LLC_ATTACHMENT_REMOVAL_RETRY_SECONDS)
-        query = query.where(sa.or_(Entry.last_attempt_at.is_(None), Entry.last_attempt_at <= retry_before))
-    return (
-        query.order_by(Entry.last_attempt_at.asc().nulls_first(), Entry.created_at)
-        .limit(MAX_REMOVALS_PER_DRAIN)
-        .with_for_update(skip_locked=True)
+def _policy(root_id: str) -> removal_outbox.RemovalPolicy:
+    """Only this node's entries; an explicit id list is tried at once, without the retry gap."""
+    return removal_outbox.RemovalPolicy(
+        entry=Entry,
+        max_attempts=LLC_ATTACHMENT_REMOVAL_MAX_ATTEMPTS,
+        retry_seconds=LLC_ATTACHMENT_REMOVAL_RETRY_SECONDS,
+        batch_limit=MAX_REMOVALS_PER_DRAIN,
+        issue="#19756",
+        label="attachment file removal",
+        stuck_outcome="kept for a person",
+        log=logger,
+        gap_applies_to_listed_ids=False,
+        conditions=(Entry.root_id == root_id,),
     )
 
 
@@ -147,26 +150,13 @@ def volume_present(root: Path, root_id: str) -> bool:
     return False
 
 
-def _record_failure(entry: Entry, exc: Exception) -> None:
-    entry.last_error = f"{type(exc).__name__}: {exc}"
-    logger.error("#19756: attachment file removal %s failed (attempt %s): %s", entry.id, entry.attempts, exc)
-    if entry.attempts >= LLC_ATTACHMENT_REMOVAL_MAX_ATTEMPTS:
-        entry.stuck_at = now_utc()
-        logger.error(
-            "#19756: attachment file removal %s is stuck after %s attempts; kept for a person", entry.id, entry.attempts
-        )
-
-
-async def _attempt(session: AsyncSession, root: Path, entry: Entry) -> bool:
-    entry.attempts = (entry.attempts or 0) + 1
-    entry.last_attempt_at = now_utc()
+async def _remove_file(root: Path, entry: Entry) -> Optional[removal_outbox.RemovalFailure]:
+    """One removal attempt. Only file-system and path refusals are failures; anything else propagates."""
     try:
         await asyncio.to_thread(_unlink, root, entry.storage_path, entry.attachment_id, entry.company_id)
     except (OSError, ValueError) as exc:
-        _record_failure(entry, exc)
-        return False
-    await session.delete(entry)
-    return True
+        return removal_outbox.RemovalFailure(f"{type(exc).__name__}: {exc}", exc)
+    return None
 
 
 async def drain_removals(
@@ -174,8 +164,7 @@ async def drain_removals(
 ) -> int:
     """Claim and drain this node's entries; returns how many files are now gone.
 
-    A cleared entry is deleted; a failed one keeps its error and, after enough failures, is marked
-    stuck. Entries another worker holds are not seen (SKIP LOCKED), so a lost race returns 0.
+    An unverified volume claims and touches nothing. Otherwise see :func:`removal_outbox.drain_outbox`.
     """
     if not await asyncio.to_thread(volume_present, root, root_id):
         logger.warning(
@@ -184,12 +173,8 @@ async def drain_removals(
             root,
         )
         return 0
-    entries = list((await session.execute(claim_statement(root_id, only_ids))).scalars().all())
-    cleared = 0
-    for entry in entries:
-        cleared += await _attempt(session, root, entry)
-    await session.commit()
-    return cleared
+    drained = await removal_outbox.drain_outbox(session, _policy(root_id), partial(_remove_file, root), only_ids)
+    return drained.removed
 
 
 async def outbox_counts(session: AsyncSession, root_id: str) -> dict[str, int]:

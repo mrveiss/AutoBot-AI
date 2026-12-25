@@ -51,16 +51,21 @@ class PeopleStore:
             await conn.execute("DELETE FROM project_speakers WHERE id=?", (person_id,))
 
     async def link_speaker(self, speaker_id: int, person_id: int, *, only_unnamed: bool = False) -> None:
-        """*only_unnamed* refuses, with :class:`StaleTranscript`, a speaker who has a name by now."""
+        """*only_unnamed* refuses, with :class:`StaleTranscript`, a speaker who has a name by now.
+
+        Raises ``KeyError`` when the project speaker is gone.
+        """
         async with self._correction("speaker", speaker_id) as (conn, speaker):
             if only_unnamed and speaker["display_name"] != speaker["label"]:
                 raise StaleTranscript("This speaker has already been named", "already_named")
-            await conn.execute(
+            cur = await conn.execute(
                 "UPDATE speakers SET project_speaker_id=p.id, "
                 "display_name=CASE WHEN p.is_placeholder THEN speakers.display_name ELSE p.name END "
                 "FROM project_speakers p WHERE p.id=? AND speakers.id=?",
                 (person_id, speaker_id),
             )
+            if cur.rowcount != 1:
+                raise KeyError(f"no project speaker with id={person_id}")
 
     async def unlink_speaker(self, speaker_id: int) -> None:
         async with self._correction("speaker", speaker_id) as (conn, _):

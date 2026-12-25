@@ -27,8 +27,9 @@ from transcriber.knowledge.kb_push import build_segment_documents
 from transcriber.orchestrator import TranscriberOrchestrator
 from transcriber.per_turn import RecordingRoute, draft_per_turn
 from transcriber.routes.transcripts import router
-from transcriber.turns import join_turns, split_at_speaker_changes
+from transcriber.turns import is_overlapping, join_turns, split_at_speaker_changes
 from voice_processing.providers import (
+    AUTO_LANGUAGE,
     SpeechProvider,
     SpeechProviderRegistry,
     TranscriptionUnavailableError,
@@ -254,3 +255,51 @@ def test_a_split_keeps_the_spacing_of_the_engine(text):
     segment = TranscriptSegment(text, 0.0, 4.0, 0.9, words=words)
     pieces = split_at_speaker_changes(segment, [SpeakerSegment("A", 0, 2), SpeakerSegment("B", 2, 4)], "A")
     assert [p.text for _, p in pieces] == [text[: text.index("世")].strip(), text[text.index("世") :]]
+
+
+def _italian_only_in_the_cloud(cloud, local):
+    """The cloud covers the language the user named; the local engine is registered for undecided audio only."""
+    registry = SpeechProviderRegistry()
+    registry.register("it", cloud)
+    registry.register(AUTO_LANGUAGE, local)
+    registry.declare_opt_in(cloud, lambda: True)
+    return registry
+
+
+@pytest.mark.asyncio
+async def test_turns_after_a_failed_cloud_turn_use_this_host_when_the_named_language_has_no_local_engine(tmp_path):
+    cloud, local = _Cloud(), _provider("local", side_effect=[_said("uno"), _said("due")])
+    registry = _italian_only_in_the_cloud(cloud, local)
+    separation = _separated(("A", 0.0, 2.0), ("B", 2.0, 4.0))
+    draft = await draft_per_turn(registry, _tone(tmp_path / "a.wav", 4), separation, RecordingRoute("it", "it"))
+    assert [s.text for s in draft.segments] == ["uno", "due"] and draft.failed_turns == 0
+    assert cloud.transcribe.await_count == 1  # it failed one turn and is not asked again
+
+
+async def _draft_when_the_whole_file_fails(tmp_path, monkeypatch, local, separation):
+    orchestrator = TranscriberOrchestrator.__new__(TranscriberOrchestrator)
+    orchestrator.provider_registry = _italian_only_in_the_cloud(_Cloud(), local)
+    monkeypatch.setattr(orchestrator, "_diarize", AsyncMock(return_value=separation))
+    recording = {"id": 1, "requested_language": "it"}
+    return await orchestrator._build_draft(recording, _tone(tmp_path / "a.wav", 4), "it", "it")
+
+
+@pytest.mark.asyncio
+async def test_when_no_provider_takes_the_whole_file_the_turns_are_tried(tmp_path, monkeypatch):
+    local = _provider("local", side_effect=[_said("uno"), _said("due")])
+    turns = _separated(("A", 0, 2), ("B", 2, 4))
+    draft = await _draft_when_the_whole_file_fails(tmp_path, monkeypatch, local, turns)
+    assert [(s.label, s.text) for s in draft.segments] == [("A", "uno"), ("B", "due")]
+
+
+@pytest.mark.asyncio
+async def test_when_the_whole_file_fails_and_there_are_no_turns_the_run_fails_with_that_reason(tmp_path, monkeypatch):
+    local = _provider("local", return_value=_said("never asked"))
+    with pytest.raises(TranscriptionUnavailableError) as caught:
+        await _draft_when_the_whole_file_fails(tmp_path, monkeypatch, local, SeparationResult("failed"))
+    assert caught.value.reasons == ["cloud: RuntimeError"]
+
+
+@pytest.mark.parametrize(("end", "minimum", "marked"), [(1.0, 0.0, False), (2.5, 0.0, True), (2.5, 1.0, False)])
+def test_a_minimum_of_zero_still_needs_some_shared_time(end, minimum, marked):
+    assert is_overlapping(0.0, end, [(2.0, 3.0)], minimum) is marked

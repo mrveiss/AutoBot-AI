@@ -213,17 +213,17 @@ configuration using Python `string.Template` syntax.
 
 ## Parallel Fleet Execution
 
-The `distributed_shell` step type lets a single workflow node run a shell
-script on multiple fleet machines at the same time.  All target nodes execute
-the script concurrently via `asyncio.gather`; the step succeeds only when
+The `distributed_shell` step type lets a single workflow node run one command
+on multiple fleet machines at the same time.  All target nodes execute
+the command concurrently via `asyncio.gather`; the step succeeds only when
 every node returns exit code 0.
 
 ### How it works
 
 1. The DAG executor calls `POST /api/nodes/{node_id}/execute` on the SLM
    backend for each node in the `nodes` list simultaneously.
-2. Each call is validated server-side against an injection-pattern denylist
-   before the script is executed.
+2. Each call is validated server-side against an executable allowlist before
+   the command is run (see [Security](#security)).
 3. Per-node results (exit code, stdout, stderr, duration) are collected and
    stored in the step output.
 4. If any node fails the whole step is marked failed and the per-node details
@@ -237,7 +237,7 @@ every node returns exit code 0.
   "type": "distributed_shell",
   "data": {
     "nodes":    ["node-001", "node-002", "node-003"],
-    "script":   "hostname && systemctl is-active autobot-agent",
+    "script":   "systemctl is-active autobot-agent",
     "language": "bash",
     "timeout":  120
   }
@@ -247,8 +247,8 @@ every node returns exit code 0.
 | Field      | Type               | Default  | Description                              |
 |------------|--------------------|----------|------------------------------------------|
 | `nodes`    | list of node IDs   | required | Fleet nodes to target                    |
-| `script`   | string             | required | Shell script body                        |
-| `language` | `"bash"` or `"sh"` | `"bash"` | Interpreter                              |
+| `script`   | string             | required | One allowlisted command, run without a shell |
+| `language` | `"bash"` or `"sh"` | `"bash"` | Ignored by the SLM: no shell runs        |
 | `timeout`  | integer (seconds)  | 300      | Per-node execution timeout (1–3600)      |
 
 ### Step output shape
@@ -263,7 +263,7 @@ every node returns exit code 0.
     {
       "node_id": "node-001",
       "exit_code": 0,
-      "stdout": "node-001\nactive\n",
+      "stdout": "active\n",
       "stderr": "",
       "duration_ms": 312,
       "success": true
@@ -281,10 +281,10 @@ every node returns exit code 0.
 
 ### Security
 
-Commands are validated before execution by a static denylist of shell
-injection patterns (backtick substitution, `$(...)`, pipe-to-bash, and
-others).  An optional `ALLOWED_COMMANDS_PATTERN` environment variable on
-the SLM host provides an additional regex allowlist.
+The SLM runs one command per node, and no shell interprets it.  A standalone
+operator (`&&`, `||`, `|`, `;`, `&`, a redirection) is refused; `$(...)`,
+`$VAR`, `~` and file name patterns reach the program as plain text.  The first word must be on the SLM's executable allowlist, and `cat`,
+`head` and `tail` cannot read restricted paths or secret files.
 
 For a complete runnable example see
 [`docs/examples/parallel_fleet_workflow.py`](../../examples/parallel_fleet_workflow.py).

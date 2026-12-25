@@ -48,6 +48,12 @@ _PUBLISH_SQL = """UPDATE recordings SET status='complete', transcript_version=?,
     speaker_count=?, process_seconds=?, engine_used=?, separation_status=?, separation_reason=?,
     failed_turns=COALESCE(?, 0), noise_turns=COALESCE(?, 0), speech_model=?, speech_model_revision=?,
     speech_model_note=?, failure_stage=NULL, failure_reason=NULL WHERE id=? AND run_id=?"""
+_KEEP_VERSION_SQL = """INSERT OR IGNORE INTO transcript_versions (recording_id, version, engine_used,
+    language_detected, separation_status, separation_reason, failed_turns, noise_turns, speech_model,
+    speech_model_revision, speech_model_note) SELECT id, transcript_version, engine_used,
+    language_detected, separation_status, separation_reason, failed_turns, noise_turns, speech_model,
+    speech_model_revision, speech_model_note FROM recordings WHERE id=? AND EXISTS
+    (SELECT 1 FROM segments s WHERE s.recording_id=recordings.id AND s.version=transcript_version)"""
 _RESTORE_SQL = """UPDATE recordings SET transcript_version=?, status='complete', run_id=run_id+1,
     failure_stage=NULL, failure_reason=NULL,
     speaker_count=(SELECT COUNT(*) FROM speakers WHERE recording_id=? AND version=?),
@@ -229,31 +235,28 @@ class RunStore:
 
     async def keep_current_version(self, recording_id: int) -> None:
         """List the current transcript as a version, with the metadata of the run that made it."""
-        await self._db().execute(
-            "INSERT OR IGNORE INTO transcript_versions (recording_id, version, engine_used, language_detected, "
-            "separation_status, separation_reason, failed_turns, noise_turns, speech_model, "
-            "speech_model_revision, speech_model_note) SELECT id, transcript_version, engine_used, "
-            "language_detected, separation_status, separation_reason, failed_turns, noise_turns, speech_model, "
-            "speech_model_revision, speech_model_note FROM recordings WHERE id=? AND EXISTS "
-            "(SELECT 1 FROM segments s WHERE s.recording_id=recordings.id AND s.version=transcript_version)",
-            (recording_id,),
-        )
-        await self._db().commit()
+        await self._change(_KEEP_VERSION_SQL, (recording_id,))
 
     async def publish_run(self, recording_id: int, run_id: int, version: int, done: dict) -> bool:
-        """Show *version*, with its metadata, unless a later run has taken the recording."""
+        """Show *version* and list it, with its metadata, unless a later run has taken the recording.
+
+        One transaction: a transcript is never shown without being in the list of versions.
+        """
         values = tuple(done.get(name) for name in _DONE_FIELDS)
-        published = await self._change(_PUBLISH_SQL, (version, *values, recording_id, run_id))
-        if published:
-            await self.keep_current_version(recording_id)
-        return published
+        async with self._write() as conn:
+            cur = await conn.execute(_PUBLISH_SQL, (version, *values, recording_id, run_id))
+            if cur.rowcount != 1:
+                return False
+            await conn.execute(_KEEP_VERSION_SQL, (recording_id,))
+        return True
 
     async def fail_run(
         self, recording_id: int, run_id: int, stage: str, reason: str, process_seconds: float | None
     ) -> None:
+        """Mark the run as failed; one that has published its transcript, or was replaced, is left as it is."""
         await self._change(
             "UPDATE recordings SET status='error', failure_stage=?, failure_reason=?, process_seconds=? "
-            "WHERE id=? AND run_id=?",
+            "WHERE id=? AND run_id=? AND status='processing'",
             (stage, reason, process_seconds, recording_id, run_id),
         )
 

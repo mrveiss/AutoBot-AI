@@ -5,6 +5,7 @@
 """Version numbers are reserved once, a heartbeat survives a failed write, a video is probed, not guessed."""
 
 import asyncio
+import sqlite3
 from unittest.mock import AsyncMock
 
 import pytest
@@ -109,3 +110,75 @@ async def test_a_first_run_that_fails_mid_store_shows_and_lists_nothing(ctx, mon
     await db.keep_current_version(rid)
     assert await db.list_segments(rid) == [] and await db.list_versions(rid) == []
     assert not (await db.get_recording(rid))["has_transcript"]
+
+
+@pytest.mark.asyncio
+async def test_a_recording_deleted_while_its_file_is_probed_does_not_fail_the_request(ctx, monkeypatch):
+    db, rid = ctx
+    recording = await db.get_recording(rid)
+
+    async def deleted_meanwhile(*_):
+        await db.delete_recording(rid)
+        return True
+
+    monkeypatch.setattr(FFmpegService, "has_video_stream", deleted_meanwhile)
+    assert await with_video_probed(db, recording) == recording
+
+
+async def _run_ready_to_publish(db, rid):
+    """An orchestrator, a claimed run and its draft."""
+    orchestrator = TranscriberOrchestrator.__new__(TranscriberOrchestrator)
+    orchestrator.db = db
+    run_id = await db.claim_run(rid, 1.0)
+    return orchestrator, run_id, Draft([DraftSegment("SPEAKER_00", 0.0, 1.0, "said")], SeparationResult("ran"))
+
+
+@pytest.mark.asyncio
+async def test_a_transcript_is_not_shown_when_it_cannot_be_listed_as_a_version(ctx):
+    db, rid = ctx
+    orchestrator, run_id, draft = await _run_ready_to_publish(db, rid)
+    before = (await db.get_recording(rid))["transcript_version"]
+    await db._db().execute(
+        "CREATE TRIGGER no_room BEFORE INSERT ON transcript_versions BEGIN SELECT RAISE(FAIL, 'disk full'); END"
+    )
+    await db._db().commit()
+    with pytest.raises(sqlite3.DatabaseError):
+        await orchestrator._publish(rid, run_id, draft, [], "en", 0.0)
+    recording = await db.get_recording(rid)
+    assert (recording["transcript_version"], recording["status"]) == (before, "processing")
+
+    await db._db().execute("DROP TRIGGER no_room")  # contrast: without the fault it is shown and listed
+    await db._db().commit()
+    assert await orchestrator._publish(rid, run_id, draft, [], "en", 0.0)
+    shown = (await db.get_recording(rid))["transcript_version"]
+    assert shown in [v["version"] for v in await db.list_versions(rid)]
+
+
+@pytest.mark.asyncio
+async def test_a_failure_to_list_the_speakers_leaves_the_shown_transcript_complete(ctx, monkeypatch):
+    db, rid = ctx
+    orchestrator, run_id, draft = await _run_ready_to_publish(db, rid)
+    monkeypatch.setattr(db, "seed_project_speakers", AsyncMock(side_effect=OSError("database is locked")))
+    assert await orchestrator._publish(rid, run_id, draft, [], "en", 0.0)
+    db.seed_project_speakers.assert_awaited_once_with(rid)
+    await db.fail_run(rid, run_id, "Cancelled", "late", 1.0)  # a cancellation after publishing changes nothing either
+    recording = await db.get_recording(rid)
+    assert (recording["status"], recording["failure_stage"]) == ("complete", None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("replaced", [True, False])
+async def test_a_run_whose_result_is_refused_does_not_report_itself_complete(ctx, monkeypatch, replaced):
+    db, rid = ctx
+    orchestrator, run_id, draft = await _run_ready_to_publish(db, rid)
+    orchestrator.ffmpeg_service = AsyncMock()
+    orchestrator.ffmpeg_service.get_audio_duration.return_value = 1.0
+    orchestrator.ffmpeg_service.has_video_stream.return_value = False
+    monkeypatch.setattr(orchestrator, "_language_for", AsyncMock(return_value=("en", "en")))
+    monkeypatch.setattr(orchestrator, "_build_draft", AsyncMock(return_value=draft))
+    if replaced:
+        await db._db().execute("UPDATE recordings SET run_id=run_id+1 WHERE id=?", (rid,))
+        await db._db().commit()
+    result = await orchestrator._process_audio(await db.get_recording(rid), run_id, "a.wav", 0.0)
+    assert result["status"] == ("superseded" if replaced else "complete")
+    assert ("segments_count" in result) is not replaced

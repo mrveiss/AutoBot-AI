@@ -996,7 +996,15 @@
         "redisOptimizations": "Sugestie optymalizacji Redis",
         "loadingRedisOptimizations": "Ładowanie optymalizacji Redis...",
         "noRedisOptimizations": "Brak sugestii optymalizacji Redis.",
-        "noScoresData": "Brak dostępnych wyników analizy kodu. Przeprowadź analizę, aby wygenerować wyniki."
+        "noScoresData": "Brak dostępnych wyników analizy kodu. Przeprowadź analizę, aby wygenerować wyniki.",
+        "criticalCount": "Krytyczne: {count}",
+        "highCount": "Wysokie: {count}",
+        "issuesCount": "{count} problem | Problemy: {count}",
+        "findingsCount": "{count} ustalenie | Ustalenia: {count}",
+        "suggestionsCount": "{count} sugestia | Sugestie: {count}",
+        "technicalDebtHours": "Dług techniczny: {hours} h",
+        "owaspCategory": "Kategoria OWASP: {category}",
+        "metricTesting": "Testowanie"
       },
       "duplicates": {
         "title": "Wykrywanie duplikatów kodu",
@@ -1237,6 +1245,9 @@
         "noCallersTitle": "Nie znaleziono wywołań",
         "noCallersBody": "Nic w zindeksowanym grafie nie wywołuje tego węzła.",
         "skippedHeading": "Pokaż {count} nierozwiązanych krawędzi"
+      },
+      "shared": {
+        "files": "{count} plik | Pliki: {count}"
       }
     },
     "views": {
@@ -1306,6 +1317,13 @@
     },
     "truncation": {
       "showingOf": "Wyświetlanie {shown} z {total}"
+    },
+    "evolution": {
+      "metrics": {
+        "complexity": "Złożoność",
+        "maintainability": "Łatwość utrzymania",
+        "documentation": "Dokumentacja"
+      }
     }
   },
   "knowledge": {
@@ -2431,7 +2449,14 @@
       "interrupted": "^C (Proces przerwany przez użytkownika)",
       "error": "Błąd: {error}"
     },
-    "urlCopied": "Skopiowano adres URL terminala do schowka!"
+    "urlCopied": "Skopiowano adres URL terminala do schowka!",
+    "connectionError": "Błąd połączenia",
+    "reconnect": "Połącz ponownie",
+    "connecting": "Łączenie z hostem...",
+    "connected": "Połączono",
+    "disconnected": "Rozłączono",
+    "statusError": "Błąd: {message}",
+    "notAuthenticated": "Brak uwierzytelnienia"
   },
   "llm": {
     "unavailable": "Niedostępny",

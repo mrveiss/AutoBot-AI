@@ -188,11 +188,7 @@ class TagsMixin(TagStyleMixin):
             # Issue #370: Fetch all tag counts in parallel
             async def get_tag_info(tag_key):
                 """Get tag name and count."""
-                tag_name = (
-                    tag_key.decode("utf-8").replace("tag:", "")
-                    if isinstance(tag_key, bytes)
-                    else tag_key.replace("tag:", "")
-                )
+                tag_name = decode_redis_value(tag_key).replace("tag:", "")
                 count = await asyncio.to_thread(self.redis_client.scard, tag_key)
                 return {"tag": tag_name, "fact_count": count}
 
@@ -559,14 +555,12 @@ class TagsMixin(TagStyleMixin):
                 fact_info = {"id": fact_id}
                 metadata_json = fact_data.get(b"metadata") or fact_data.get("metadata")
                 if metadata_json:
-                    if isinstance(metadata_json, bytes):
-                        metadata_json = metadata_json.decode("utf-8")
+                    metadata_json = decode_redis_value(metadata_json)
                     fact_info["metadata"] = json.loads(metadata_json)
                 if include_content:
                     content = fact_data.get(b"content") or fact_data.get("content")
                     if content:
-                        if isinstance(content, bytes):
-                            content = content.decode("utf-8")
+                        content = decode_redis_value(content)
                         fact_info["content"] = content
                 facts.append(fact_info)
         return facts

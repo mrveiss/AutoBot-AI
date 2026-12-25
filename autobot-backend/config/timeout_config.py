@@ -56,6 +56,11 @@ def _check_timeout_values_recursive(config: dict, issues: list, warnings: list, 
             _validate_timeout_value(value, current_path, issues, warnings)
 
 
+def _environment_path(environment: str, path: str) -> tuple[str, ...]:
+    """*path* inside one environment's overrides; the environment's name may hold a dot (#23759)."""
+    return ("environments", environment, *path.split("."))
+
+
 class TimeoutConfigMixin:
     """Mixin providing timeout configuration management"""
 
@@ -109,7 +114,7 @@ class TimeoutConfigMixin:
             environment = config.environment
 
         # Try environment-specific override first
-        env_path = f"environments.{environment}.timeouts.{category}.{timeout_type}"
+        env_path = _environment_path(environment, f"timeouts.{category}.{timeout_type}")
         env_timeout = self.get_nested(env_path)
         if env_timeout is not None:
             return float(env_timeout)
@@ -138,7 +143,7 @@ class TimeoutConfigMixin:
 
         # Apply environment overrides if specified
         if environment:
-            env_path = f"environments.{environment}.timeouts.{category}"
+            env_path = _environment_path(environment, f"timeouts.{category}")
             env_overrides = self.get_nested(env_path, {})
             if isinstance(env_overrides, dict):
                 base_config = {**base_config, **env_overrides}

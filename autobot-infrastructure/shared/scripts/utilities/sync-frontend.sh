@@ -26,13 +26,13 @@ source "${PROJECT_ROOT}/scripts/lib/slm_locale_inputs.sh" || {
 }
 
 # Configuration - Using SSOT env vars with fallbacks
-REMOTE_HOST="${AUTOBOT_FRONTEND_HOST:-localhost}"
+REMOTE_HOST="${AUTOBOT_FRONTEND_HOST}"
 REMOTE_USER="${AUTOBOT_SSH_USER:-autobot}"
 SSH_KEY="${AUTOBOT_SSH_KEY:-$HOME/.ssh/autobot_key}"
 LOCAL_SRC="$PROJECT_ROOT/autobot-slm-frontend/src"
 REMOTE_DEST="/home/autobot/autobot-slm-frontend/src"
 FRONTEND_PORT="${AUTOBOT_FRONTEND_PORT:-5173}"
-BACKEND_HOST="${AUTOBOT_BACKEND_HOST:-localhost}"
+BACKEND_HOST="${AUTOBOT_BACKEND_HOST}"
 BACKEND_PORT="${AUTOBOT_BACKEND_PORT:-8001}"
 
 # Colors for output
