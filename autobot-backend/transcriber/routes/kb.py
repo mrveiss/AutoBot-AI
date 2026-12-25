@@ -11,7 +11,7 @@ from autobot_shared.logging_manager import get_logger
 from transcriber.database import Database
 from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_transcriber_db_from_request
 from transcriber.export.segments import build_segment_list, missing_transcript_detail
-from transcriber.handover_run import add_handed_over, handover_of
+from transcriber.handover_run import KbAddRunning, KbStoredPartly, add_handed_over, handover_of
 from transcriber.knowledge.kb_push import push_to_kb, route_to_collection
 from transcriber.models import KbPushOutcome, KbPushRequest, KbPushStatus
 
@@ -36,21 +36,30 @@ def _push_outcome(result: dict, collection_id: str) -> str:
 
 
 async def _push_handed_over(db: Database, recording: dict, collection_id: str, caller: str) -> dict:
-    """Add the entry a recording was handed over for; one already stored is not stored twice."""
+    """Add the entry a recording was handed over for; one already stored is not stored twice.
+
+    The counts are of the facts the transcript is stored as; a long one is stored as several.
+    """
     counts = {"segments": 1, "indexed": 0, "duplicate": 0, "failed": 0}
     collection = {"added": 0, "already_present": 0, "missing": 0}
     try:
         result = await add_handed_over(db, recording, collection_id, caller)
+    except KbAddRunning:
+        raise HTTPException(409, "The transcript is being added to the knowledge base now. Try again shortly.")
+    except KbStoredPartly as exc:
+        counts.update(segments=exc.total, indexed=exc.stored, failed=exc.total - exc.stored)
+        return {"status": _push_outcome({**counts, "collection": collection}, ""), **counts, "collection": collection}
     except Exception:
         logger.error("Recording %s was not added to the knowledge base", recording["id"], exc_info=True)
         return {"status": "failed", **counts, "failed": 1, "collection": collection}
     if result is None:
         return {"status": "ok", **counts, "segments": 0, "collection": collection}
-    counts["duplicate" if result.get("status") == "duplicate" else "indexed"] = 1
     from knowledge import get_knowledge_base  # the knowledge stack is not loaded to mount a route
+    from knowledge.kb_ingest_result import reused_parts, stored_fact_ids
 
-    fact_id = result.get("fact_id")
-    collection = await route_to_collection(await get_knowledge_base(), collection_id, [fact_id] if fact_id else [])
+    fact_ids, reused = stored_fact_ids(result), len(reused_parts(result))
+    counts.update(segments=len(fact_ids), indexed=len(fact_ids) - reused, duplicate=reused)
+    collection = await route_to_collection(await get_knowledge_base(), collection_id, fact_ids)
     outcome = {**counts, "collection": collection}
     return {"status": _push_outcome(outcome, collection_id), **outcome}
 

@@ -263,8 +263,9 @@ def test_a_moved_boundary_makes_a_summary_outdated():
 
 
 def test_a_language_is_named_only_when_all_speakers_share_it():
-    spoken = [{"speaker_language": code} for code in ("lv", "lv", None)]
+    spoken = [{"speaker_language": code} for code in ("lv", "lv")]
     assert main_language(spoken) == "lv"
+    assert main_language([*spoken, {"speaker_language": None}]) is None  # that one may say the most
     assert main_language([*spoken, {"speaker_language": "ru"}]) is None
 
 

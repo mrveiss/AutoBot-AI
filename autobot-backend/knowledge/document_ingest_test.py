@@ -213,3 +213,20 @@ async def test_each_chunk_carries_only_the_pages_it_covers_with_rebased_offsets(
         for span in m["page_spans"]:
             assert 0 <= span["start"] < span["end"] <= len(chunk)
         assert m["page_spans"][-1]["end"] == len(chunk.rstrip())
+
+
+@pytest.mark.asyncio
+async def test_the_outcome_names_the_fact_of_every_chunk_also_of_one_already_stored():
+    kb = _FakeKB()
+    original = kb._add_document_internal
+
+    async def second_is_known(content, metadata=None, doc_id=None):
+        if doc_id == chunk_fact_id("doc-7", 1):
+            return {"status": "duplicate", "fact_id": "earlier"}
+        return await original(content, metadata, doc_id)
+
+    kb._add_document_internal = second_is_known
+    result = await kb.add_document(_transcript(), doc_id="doc-7")
+    expected = [chunk_fact_id("doc-7", i) for i in range(result["chunks_total"])]
+    expected[1] = "earlier"
+    assert result["fact_ids"] == expected and result["duplicate_chunks"] == [(1, "earlier")]

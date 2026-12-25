@@ -4,6 +4,7 @@
 
 import fcntl
 import os
+from pathlib import Path
 
 import pytest
 
@@ -53,3 +54,11 @@ def test_a_folder_without_a_lock_or_without_the_prefix_is_kept(root, name, lock)
     kept = _folder(root, name, lock=lock)
     assert work_dir.remove_abandoned_work_dirs() == 0
     assert (kept / "audio.wav").exists()
+
+
+def test_compose_mounts_the_work_directory_where_the_variable_points():
+    compose = (Path(__file__).resolve().parents[3] / "docker-compose.yml").read_text(encoding="utf-8")
+    path = "${AUTOBOT_MEDIA_WORK_DIR:-/app/media-work}"
+    for volume in ("backend_media_work", "worker_media_work"):
+        assert f"- {volume}:{path}\n" in compose
+    assert compose.count(f"- AUTOBOT_MEDIA_WORK_DIR={path}\n") == 2

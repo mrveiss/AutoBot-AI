@@ -157,10 +157,15 @@ async def test_the_parts_of_a_run_record_a_restart_lost_are_written_again(monkey
 
 @pytest.mark.asyncio
 async def test_an_audit_row_is_found_by_the_approval_it_names(monkeypatch):
-    trail = types.SimpleNamespace(query=AsyncMock(return_value=[types.SimpleNamespace(details={"approval_id": "7"})]))
+    def _entry(approval_id, outcome):
+        return types.SimpleNamespace(details={"approval_id": approval_id, "outcome": outcome})
+
+    entries = [_entry("7", "Staged 3 files"), _entry("9", "Copied the store again")]
+    trail = types.SimpleNamespace(query=AsyncMock(return_value=entries))
     monkeypatch.setattr(proposal, "get_audit_logger", AsyncMock(return_value=trail))
     assert await proposal._success_audited(7) is True
     assert await proposal._success_audited(8) is False
+    assert await proposal._success_audited(9) is False  # a later copy of the same approval, not the staging run
 
 
 @pytest.mark.asyncio

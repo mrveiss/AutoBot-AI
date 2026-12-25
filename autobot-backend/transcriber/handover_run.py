@@ -5,15 +5,22 @@
 """What the worker does for a handed-over recording: fetch its link, then add it to the knowledge base (#23731)."""
 
 import asyncio
+import errno
+import fcntl
 import json
 import os
+import re
 import shutil
+import time
 from pathlib import Path
 
+from autobot_shared.doc_chunking import chunk_plain_text
+from autobot_shared.env_registry import env
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_constants import SecurityConstants
 from knowledge.write_scope import internal_write_scope
 from media.audio.decode import UndecodableAudioError, sniff_suffix
+from media.audio.disk_reserve import require_disk_reserve
 from media.audio.work_dir import decode_work_dir, write_file
 from transcriber.database import Database
 from transcriber.export.segments import build_segment_list
@@ -21,6 +28,8 @@ from transcriber.export.segments import build_segment_list
 logger = get_logger(__name__)
 
 
+#: The name :func:`part_path` gives: hidden, the stored file's 32 hex digits and suffix, then ``.part``.
+_PART_NAME = re.compile(r"\.[0-9a-f]{32}\.(\w+)\.part")
 #: Enough of a file to name its container.
 HEAD_BYTES = 16
 #: What a recording shows when its transcript is there and the knowledge base add is not.
@@ -34,6 +43,18 @@ KB_SIMILAR_REASON = (
 
 class SimilarTextKept(RuntimeError):
     """The knowledge base answered "duplicate" with an entry whose text is not this one."""
+
+
+class KbAddRunning(RuntimeError):
+    """Another process is adding this recording now."""
+
+
+class KbStoredPartly(RuntimeError):
+    """Only *stored* of *total* parts of the transcript were stored."""
+
+    def __init__(self, stored: int, total: int) -> None:
+        super().__init__("only part of the transcript was stored")
+        self.stored, self.total = stored, total
 
 
 #: Suffixes one demuxer reads alike, so the uploader's own name for the container is kept.
@@ -78,15 +99,68 @@ def _read_head(path: str) -> bytes:
         return fh.read(HEAD_BYTES)
 
 
+def part_path(dest: Path) -> Path:
+    """Where a copy from another volume is written until it is whole."""
+    return dest.with_name(f".{dest.name}.part")
+
+
+def _copy_across(source: str, dest: Path) -> None:
+    """Copy onto another volume by way of a partial file, held locked while it is written. BLOCKING."""
+    require_disk_reserve(str(dest.parent), os.path.getsize(source))
+    part = part_path(dest)
+    with open(part, "wb") as out, open(source, "rb") as src:
+        fcntl.flock(out, fcntl.LOCK_EX)
+        try:
+            shutil.copyfileobj(src, out)
+            out.flush()
+            os.replace(part, dest)
+        finally:
+            part.unlink(missing_ok=True)
+
+
 def _move_into_store(source: str, dest: Path) -> str:
-    """Move *source* to *dest*, which may be on another volume; *dest* is only ever a whole file. BLOCKING."""
-    part = dest.with_name(f".{dest.name}.part")
+    """Move *source* to *dest*; *dest* is only ever a whole file. BLOCKING.
+
+    A rename where it can be one. Volumes can share a device and still refuse it, so the refusal decides.
+    """
     try:
-        shutil.move(source, part)  # a copy, when the work directory is elsewhere
-        os.replace(part, dest)
-    finally:
-        part.unlink(missing_ok=True)
+        os.replace(source, dest)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        _copy_across(source, dest)
     return str(dest)
+
+
+def _remove_if_left(part: Path) -> bool:
+    try:
+        descriptor = os.open(part, os.O_RDWR | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        part.unlink(missing_ok=True)
+        return True
+    except OSError as exc:  # BlockingIOError: being written now
+        logger.debug("Left %s in place: %s", part.name, type(exc).__name__)
+        return False
+    finally:
+        os.close(descriptor)
+
+
+def remove_abandoned_parts(upload_dir: Path) -> int:
+    """Remove the partial copies of processes that ended while copying. BLOCKING.
+
+    Only a name this module makes: a hidden ``.part`` of a stored audio file's name, which no upload has.
+    """
+    removed = 0
+    for part in upload_dir.glob(".*.part"):
+        found = _PART_NAME.fullmatch(part.name)
+        if found and f".{found.group(1)}" in SecurityConstants.ALLOWED_AUDIO_EXTENSIONS:
+            removed += _remove_if_left(part)
+    if removed:
+        logger.info("Removed %d partial copies left in the upload directory", removed)
+    return removed
 
 
 def _title_fields(recording: dict, extra: dict) -> dict:
@@ -116,8 +190,10 @@ async def fetch_source(db: Database, recording: dict) -> str:
         fetched, extra = await download_source(url, work_dir)
         head = await asyncio.to_thread(_read_head, fetched)
         dest = path.with_suffix(stored_suffix(head, fetched))
+        # The row names the file before it is there: whatever fails next, a retry fetches it again into the same
+        # place and deleting the recording finds it. A file no row names could be neither.
+        await db.update_recording_fields(recording["id"], filepath=str(dest), **_title_fields(recording, extra))
         await write_file(lambda: _move_into_store(fetched, dest))
-    await db.update_recording_fields(recording["id"], filepath=str(dest), **_title_fields(recording, extra))
     return str(dest)
 
 
@@ -144,9 +220,22 @@ async def _add_to_kb(db: Database, recording: dict, note: dict) -> dict | None:
     kb = await get_knowledge_base()
     with internal_write_scope():  # the admin routes that hand over set no owner on their direct writes either
         result = await ingest_in_kb(kb, text, metadata)
-    if result.get("status") == "duplicate" and not await _holds_text(kb, result["fact_id"], text):
-        raise SimilarTextKept()
+    await _require_this_text(kb, result, text)
     return result
+
+
+async def _require_this_text(kb, result: dict, text: str) -> None:
+    """Raise when a part answered with an earlier fact does not read as this part of *text* would be stored."""
+    from knowledge.document_ingest import KB_CHUNK_MAX_TOKENS
+    from knowledge.kb_ingest_result import reused_parts
+
+    reused = reused_parts(result)
+    if not reused:
+        return
+    chunks = chunk_plain_text(text, KB_CHUNK_MAX_TOKENS)  # the cut the ingest made
+    for index, fact_id in reused:
+        if not await _holds_text(kb, fact_id, chunks[index] if len(chunks) > 1 else text):
+            raise SimilarTextKept()
 
 
 async def _holds_text(kb, fact_id: str, text: str) -> bool:
@@ -157,15 +246,31 @@ async def _holds_text(kb, fact_id: str, text: str) -> bool:
     return bool(fact) and fact["content"] == sanitize_fact_content(text, {})[0]
 
 
-async def add_handed_over(db: Database, recording: dict, collection_id: str, pushed_by: str) -> dict | None:
+async def add_handed_over(
+    db: Database, recording: dict, collection_id: str, pushed_by: str, *, only_unpushed: bool = False
+) -> dict | None:
     """Add the entry the recording was handed over for, and keep the outcome on the recording.
 
-    Raises when it was not stored whole; adding it again stores the same text once.
+    One process at a time: raises ``KbAddRunning`` while another adds it. With *only_unpushed*, one already
+    pushed is left as it is. Raises when it was not stored whole; adding it again stores the same text once.
     """
+    now = time.time()
+    lasts = float(env("AUTOBOT_TRANSCRIBER_KB_CLAIM_SECONDS"))
+    if not await db.claim_kb_add(recording["id"], now, stale_before=now - lasts):
+        raise KbAddRunning()
+    try:
+        if only_unpushed and await db.get_latest_kb_push(recording["id"]) is not None:
+            return None
+        return await _add_and_record(db, recording, collection_id, pushed_by)
+    finally:
+        await db.release_kb_add(recording["id"], now)
+
+
+async def _add_and_record(db: Database, recording: dict, collection_id: str, pushed_by: str) -> dict | None:
     try:
         result = await _add_to_kb(db, recording, handover_of(recording))
         if result and result.get("status") == "partial":
-            raise RuntimeError("only part of the transcript was stored")
+            raise KbStoredPartly(result.get("chunks_stored") or 0, result.get("chunks_total") or 0)
     except Exception as exc:
         reason = KB_SIMILAR_REASON if isinstance(exc, SimilarTextKept) else KB_FAILURE_REASON
         await db.update_recording_fields(recording["id"], failure_stage=KB_FAILURE_STAGE, failure_reason=reason)
@@ -189,7 +294,9 @@ async def deliver_to_kb(db: Database, recording_id: int) -> bool:
         return False
     if await db.get_latest_kb_push(recording_id) is None:
         try:
-            await add_handed_over(db, recording, "", recording["user_id"])
+            await add_handed_over(db, recording, "", recording["user_id"], only_unpushed=True)
+        except KbAddRunning:
+            logger.info("Recording %s is already being added to the knowledge base", recording_id)
         except Exception:
             logger.error("Recording %s was not added to the knowledge base", recording_id, exc_info=True)
     return True

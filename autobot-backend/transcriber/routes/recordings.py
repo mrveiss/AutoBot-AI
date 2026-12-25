@@ -38,6 +38,7 @@ from security.upload_filename_policy import require_safe_upload
 from transcriber.database import Database
 from transcriber.db_runs import run_is_live
 from transcriber.deps import authenticate, caller_can_access, caller_id_of, get_transcriber_db_from_request
+from transcriber.handover_run import part_path
 from transcriber.models import MAX_EXPECTED_SPEAKERS, RecordingOut, RecordingStatus
 from transcriber.routes.runs import enqueue_transcription
 from transcriber.routes.transcripts import present_recording, present_row
@@ -211,6 +212,7 @@ async def delete_recording(
     filepath = Path(rec["filepath"])
     if filepath.exists():
         filepath.unlink(missing_ok=True)
+    part_path(filepath).unlink(missing_ok=True)  # a fetched file caught on its way in
     try:
         await db.delete_recording(recording_id)
     except KeyError:

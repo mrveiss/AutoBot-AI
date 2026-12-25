@@ -121,6 +121,19 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
         await self._db().commit()
         return cur.lastrowid
 
+    async def project_named(self, name: str, *, user_id: str) -> int:
+        """The user's project called *name*, made if there is none; looked up and made under one write lock."""
+        async with self._write() as conn:
+            cur = await conn.execute(
+                "SELECT id FROM projects WHERE user_id=? AND name=? ORDER BY id LIMIT 1", (user_id, name)
+            )
+            if found := await cur.fetchone():
+                return found["id"]
+            cur = await conn.execute(
+                "INSERT INTO projects (name, description, user_id) VALUES (?,?,?)", (name, "", user_id)
+            )
+        return cur.lastrowid
+
     async def get_project(self, project_id: int) -> dict | None:
         cur = await self._db().execute("SELECT * FROM projects WHERE id=?", (project_id,))
         row = await cur.fetchone()
@@ -257,6 +270,22 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
             raise KeyError(f"no recording with id={recording_id}")
 
     # ── KB Pushes ─────────────────────────────────────────────────────────────
+
+    async def claim_kb_add(self, recording_id: int, now: float, *, stale_before: float) -> bool:
+        """True when this caller alone may add the recording; a claim older than *stale_before* is taken over."""
+        async with self._write() as conn:
+            cur = await conn.execute(
+                "UPDATE recordings SET kb_claimed_at=? WHERE id=? AND (kb_claimed_at IS NULL OR kb_claimed_at<?)",
+                (now, recording_id, stale_before),
+            )
+        return cur.rowcount == 1
+
+    async def release_kb_add(self, recording_id: int, claimed_at: float) -> None:
+        """Give the claim made at *claimed_at* back; one since taken over is left alone."""
+        async with self._write() as conn:
+            await conn.execute(
+                "UPDATE recordings SET kb_claimed_at=NULL WHERE id=? AND kb_claimed_at=?", (recording_id, claimed_at)
+            )
 
     async def create_kb_push(self, recording_id: int, kb_collection_id: str, pushed_by: str) -> int:
         cur = await self._db().execute(

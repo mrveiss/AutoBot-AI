@@ -7,6 +7,7 @@
 import asyncio
 import itertools
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -119,3 +120,18 @@ async def test_another_load_ending_does_not_clear_a_stalled_one(release, monkeyp
 
     assert model_load.load_left_behind() and model_load.stalled({"org/model"})
     assert not model_load.stalled({"org/other"})
+
+
+@pytest.mark.asyncio
+async def test_the_stall_check_runs_while_the_default_executor_is_full(monkeypatch):
+    loop, release = asyncio.get_running_loop(), threading.Event()
+    pool = ThreadPoolExecutor(max_workers=1)
+    loop.set_default_executor(pool)
+    busy = loop.run_in_executor(None, release.wait, 30)
+    monkeypatch.setattr(model_load, "_cached_bytes", lambda repo_id: (1, 1))
+    try:
+        with model_load.loading("some/model"):
+            await asyncio.wait_for(model_load.check_load_progress(), 5)
+    finally:
+        release.set()
+        await busy

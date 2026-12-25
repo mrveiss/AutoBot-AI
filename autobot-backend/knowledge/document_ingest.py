@@ -93,9 +93,19 @@ async def _store_chunk(kb, text: str, metadata: Dict[str, Any], fact_id: str, in
     return await kb._add_document_internal(text, metadata, fact_id)
 
 
-def _outcome(status: OperationOutcome, doc_id: str, stored: int, total: int, first_id: str | None) -> Dict[str, Any]:
-    """Build the caller-facing result; ``status`` is the OperationOutcome value."""
+def _outcome(
+    status: OperationOutcome, doc_id: str, stored: int, total: int, first_id: str | None, answers: list
+) -> Dict[str, Any]:
+    """Build the caller-facing result; ``status`` is the OperationOutcome value.
+
+    *answers* is ``(chunk index, fact id, already there)`` for each chunk this call stored. ``fact_ids`` names
+    every stored chunk's fact: one found already stored keeps the id it had, not the one asked for.
+    """
+    resumed_from = answers[0][0] if answers else stored
+    fact_ids = [chunk_fact_id(doc_id, index) for index in range(resumed_from)] + [fid for _i, fid, _d in answers]
     return {
+        "fact_ids": fact_ids,
+        "duplicate_chunks": [(index, fid) for index, fid, duplicate in answers if duplicate],
         "status": status.value,
         "fact_id": (first_id or doc_id) if stored else None,
         "document_id": doc_id,
@@ -135,7 +145,7 @@ async def ingest_document(kb, content: str, metadata: Dict[str, Any], doc_id: st
     stored, resumed, first_id = await _plan(kb, doc_id, digest, total)
     offsets = locate_chunks(content, chunks) if "page_spans" in metadata else [None] * total
     deadline = time.monotonic() + budget
-    status = OperationOutcome.SUCCESS
+    status, answers = OperationOutcome.SUCCESS, []
     for index in range(stored, total):
         try:
             remaining = deadline - time.monotonic()
@@ -157,10 +167,12 @@ async def ingest_document(kb, content: str, metadata: Dict[str, Any], doc_id: st
             status = OperationOutcome.PARTIAL
             break
         first_id = first_id or res.get("fact_id")
+        fact_id = res.get("fact_id") or chunk_fact_id(doc_id, index)
+        answers.append((index, fact_id, res.get("status") == "duplicate"))
         stored = index + 1
         await _write_record(kb, doc_id, OperationOutcome.PARTIAL, stored, total, _extra(digest, first_id))
     await _write_record(kb, doc_id, status, stored, total, _extra(digest, first_id))
-    return _outcome(status, doc_id, stored, total, first_id)
+    return _outcome(status, doc_id, stored, total, first_id, answers)
 
 
 def _extra(digest: str, first_id: str | None) -> Dict[str, Any]:

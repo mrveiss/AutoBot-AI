@@ -19,6 +19,7 @@ import contextlib
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from typing import Any, Callable, Iterator
 
@@ -29,6 +30,8 @@ from autobot_shared.single_flight import SingleFlight
 logger = get_logger(__name__)
 
 _POLL_SECONDS = 1.0
+#: The stall check's own threads: the default executor can be full of the very loads and waits it must judge.
+_PROGRESS_CHECKS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="model-load-check")
 _flight: SingleFlight[str, Any] = SingleFlight()
 
 
@@ -121,7 +124,7 @@ async def check_load_progress() -> None:
     The time runs from the last movement any caller saw, so a later caller does not wait the whole limit again.
     """
     for repo_id, load in list(_loads.items()):
-        signature = await asyncio.to_thread(_cached_bytes, repo_id)
+        signature = await asyncio.get_running_loop().run_in_executor(_PROGRESS_CHECKS, _cached_bytes, repo_id)
         now = time.monotonic()
         if load.signature != signature:
             load.signature, load.moved_at = signature, now

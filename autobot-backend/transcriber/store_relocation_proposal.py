@@ -134,7 +134,10 @@ _STAGED_WORD = "Staged"
 
 
 async def _success_audited(approval_id) -> bool:
-    """Whether the audit trail holds a successful run of this approval. Raises when it cannot be read."""
+    """Whether the audit trail holds the staging run of this approval. Raises when it cannot be read.
+
+    A later startup copy is recorded against the same approval, so the outcome's own words are matched.
+    """
     trail = await get_audit_logger()
     entries = await trail.query(
         start_time=datetime.fromtimestamp(0, tz=timezone.utc),
@@ -142,7 +145,11 @@ async def _success_audited(approval_id) -> bool:
         operation=AuditAction.TRANSCRIBER_STORE_RELOCATE.value,
         result="success",
     )
-    return any((entry.details or {}).get("approval_id") == str(approval_id) for entry in entries)
+    return any(
+        (entry.details or {}).get("approval_id") == str(approval_id)
+        and str((entry.details or {}).get("outcome") or "").startswith(_STAGED_WORD)
+        for entry in entries
+    )
 
 
 async def recover_run_record() -> None:

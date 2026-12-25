@@ -34,6 +34,8 @@ logger = get_logger(__name__)
 
 #: The project, one per user, that holds what was handed over, so its owner finds it on the transcriber page.
 HANDOVER_PROJECT = "Long uploads"
+#: The run a new recording is queued as: the column's default.
+_FIRST_RUN = 0
 _LANGUAGE = re.compile(r"[a-z]{2,3}")
 _NOT_SENT = "The recording was saved but not sent for processing; run it again."
 _QUEUE_UNAVAILABLE = (
@@ -81,17 +83,9 @@ def _write(dest: Path, data: bytes) -> str:
     return str(dest)
 
 
-async def _project_of(db: Database, user_id: str) -> int:
-    for project in await db.list_projects(user_id, limit=1000):
-        if project["name"] == HANDOVER_PROJECT:
-            return project["id"]
-    return await db.create_project(HANDOVER_PROJECT, "", user_id=user_id)
-
-
 async def _mark_not_sent(db: Database, recording_id: int) -> None:
-    """Show on the recording that no run of it is queued; one a worker already took is left alone."""
-    recording = await db.get_recording(recording_id)
-    await db.fail_unsent_run(recording_id, recording["run_id"], QUEUE_FAILURE_STAGE, _NOT_SENT)
+    """Show on the recording that the hand-over's run is not queued; a later or started run is left alone."""
+    await db.fail_unsent_run(recording_id, _FIRST_RUN, QUEUE_FAILURE_STAGE, _NOT_SENT)
 
 
 async def _close_cancelled(db: Database, insert: asyncio.Future, dest: Path) -> None:
@@ -107,7 +101,7 @@ async def _close_cancelled(db: Database, insert: asyncio.Future, dest: Path) -> 
 async def _create(db: Database, new: _NewRecording) -> int:
     """The recording row, note and language in the same write."""
     try:
-        project_id = await _project_of(db, new.user_id)
+        project_id = await db.project_named(HANDOVER_PROJECT, user_id=new.user_id)
     except BaseException:
         new.dest.unlink(missing_ok=True)  # no row can name it yet
         raise
@@ -135,8 +129,7 @@ async def _queue(db: Database, new: _NewRecording) -> int:
     """Create the recording and send it to the worker; 503 when it cannot be sent, the recording kept."""
     recording_id = await _create(db, new)
     try:
-        recording = await db.get_recording(recording_id)
-        sent = await enqueue_transcription(db, recording_id, recording["run_id"])
+        sent = await enqueue_transcription(db, recording_id, _FIRST_RUN)
     except BaseException:
         await asyncio.shield(_mark_not_sent(db, recording_id))
         raise
@@ -157,13 +150,14 @@ async def queue_if_long(
     try:
         if not await is_long_upload(data):
             return None
+        user_id = resolve_user_id(user)  # it can refuse, so before anything is written
         dest = _new_path(request, stored_suffix(data[:HEAD_BYTES], filename))
         await write_file(lambda: _write(dest, data))
     except MediaLimitError as exc:
         logger.error("A long upload was not taken: %s", exc)
         raise HTTPException(status_code=exc.status_code, detail=exc.user_message) from exc
     note = {"kb": asdict(kb)} if kb else {}
-    new = _NewRecording(resolve_user_id(user), dest, filename or dest.name, note, _language_code(language))
+    new = _NewRecording(user_id, dest, filename or dest.name, note, _language_code(language))
     return await _queue(db, new)
 
 
@@ -190,7 +184,8 @@ async def queue_link(request: Request, user: dict, url: str, kb: KbEntry, langua
     db = getattr(request.app.state, "transcriber_db", None)
     if db is None or not await asyncio.to_thread(_broker_reachable):
         return None
+    user_id = resolve_user_id(user)
     name = kb.title or os.path.basename(urlparse(url).path) or "recording"
     note = {"kb": asdict(kb), "url": url}
-    new = _NewRecording(resolve_user_id(user), _new_path(request, ".link"), name, note, _language_code(language))
+    new = _NewRecording(user_id, _new_path(request, ".link"), name, note, _language_code(language))
     return await _queue(db, new)

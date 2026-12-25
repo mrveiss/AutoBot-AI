@@ -133,14 +133,14 @@ async def test_a_link_is_downloaded_where_the_cleanup_looks_and_ends_in_the_stor
             fh.write(b"ID3 data")
         return f"{dest_dir}/a.mp3", {}
 
-    rename = os.rename
+    replace = os.replace
 
-    def across(source, target, *args, **kwargs):
-        if another_volume and str(target).endswith(".part"):
+    def across(source, target):
+        if another_volume and str(target).endswith(".mp3") and not str(source).endswith(".part"):
             raise OSError(errno.EXDEV, "another volume")
-        return rename(source, target, *args, **kwargs)
+        return replace(source, target)
 
-    monkeypatch.setattr(os, "rename", across)
+    monkeypatch.setattr(os, "replace", across)
     with patch("knowledge.connectors.audio_connector.download_source", download):
         path = await handover_run.fetch_source(db, await db.get_recording(recording_id))
     with open(path, "rb") as fh:
@@ -372,7 +372,8 @@ async def test_a_cancelled_write_leaves_no_file(tmp_path):
 @pytest.mark.asyncio
 async def test_a_failed_commit_leaves_neither_row_nor_file(store, long, monkeypatch, tmp_path):
     db, request = store
-    await db.create_project(handover.HANDOVER_PROJECT, "", user_id="u1")
+    pid = await db.create_project(handover.HANDOVER_PROJECT, "", user_id="u1")
+    monkeypatch.setattr(db, "project_named", AsyncMock(return_value=pid))  # so the recording's commit is what fails
     with monkeypatch.context() as patched:
         patched.setattr(aiosqlite.Connection, "commit", AsyncMock(side_effect=sqlite3.OperationalError("busy")))
         with pytest.raises(sqlite3.OperationalError):
