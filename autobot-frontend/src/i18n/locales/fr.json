@@ -982,7 +982,15 @@
         "redisOptimizations": "Suggestions d'optimisation Redis",
         "loadingRedisOptimizations": "Chargement des optimisations Redis...",
         "noRedisOptimizations": "Aucune suggestion d'optimisation Redis.",
-        "noScoresData": "Aucun score d’intelligence de code disponible. Exécutez une analyse pour générer des scores."
+        "noScoresData": "Aucun score d’intelligence de code disponible. Exécutez une analyse pour générer des scores.",
+        "criticalCount": "Critiques : {count}",
+        "highCount": "Élevés : {count}",
+        "issuesCount": "{count} problème | {count} problèmes",
+        "findingsCount": "{count} résultat | {count} résultats",
+        "suggestionsCount": "{count} suggestion proposée | {count} suggestions proposées",
+        "technicalDebtHours": "{hours} h de dette technique",
+        "owaspCategory": "Catégorie OWASP : {category}",
+        "metricTesting": "Tests"
       },
       "duplicates": {
         "title": "Détection de code en double",
@@ -1204,10 +1212,8 @@
         "npuFailed": "NPU échoué : {error} ({time}ms)",
         "apiTestResults": "Tests API : {passed}/{total} réussis",
         "apiTestsFailed": "Tests API échoués : {error}",
-        "codeIntelLocalPathRequired": "L'analyse d'intelligence du code nécessite un chemin local.",
         "codeSmellsFound": "{count} code smells trouvés dans {files} fichiers ({time}ms)",
         "codeSmellsFailed": "Analyse de code smells échouée : {error} ({time}ms)",
-        "healthScoreLocalPathRequired": "Le score de santé nécessite un chemin local.",
         "healthScoreResult": "Score de santé : {score}/100 (Note : {grade}) - {issues} problèmes ({time}ms)",
         "healthScoreFailed": "Score de santé échoué : {error} ({time}ms)",
         "reportExported": "Rapport exporté avec succès",
@@ -1280,6 +1286,9 @@
         "noCallersTitle": "Aucun appelant trouvé",
         "noCallersBody": "Rien dans le graphe indexé n'appelle ce nœud.",
         "skippedHeading": "Afficher {count} arête(s) non résolue(s)"
+      },
+      "shared": {
+        "files": "{count} fichier | {count} fichiers"
       }
     },
     "patterns": {
@@ -1399,7 +1408,8 @@
       "noDataHint": "Analyse un dépôt pour voir les données d'évolution",
       "metrics": {
         "complexity": "Complexité",
-        "security": "Sécurité"
+        "security": "Sécurité",
+        "maintainability": "Maintenabilité"
       },
       "table": {
         "trend": "Tendance"

@@ -999,7 +999,15 @@
         "redisOptimizations": "Sugestões de otimização do Redis",
         "loadingRedisOptimizations": "Carregando otimizações do Redis...",
         "noRedisOptimizations": "Nenhuma sugestão de otimização do Redis.",
-        "noScoresData": "Nenhuma pontuação de inteligência de código disponível. Execute análises para gerar pontuações."
+        "noScoresData": "Nenhuma pontuação de inteligência de código disponível. Execute análises para gerar pontuações.",
+        "criticalCount": "Críticos: {count}",
+        "highCount": "Altos: {count}",
+        "issuesCount": "{count} problema | {count} problemas",
+        "findingsCount": "{count} descoberta | {count} descobertas",
+        "suggestionsCount": "{count} sugestão | {count} sugestões",
+        "technicalDebtHours": "{hours} h de dívida técnica",
+        "owaspCategory": "Categoria OWASP: {category}",
+        "metricTesting": "Testes"
       },
       "duplicates": {
         "title": "Detecção de código duplicado",
@@ -1240,6 +1248,9 @@
         "noCallersTitle": "Nenhum chamador encontrado",
         "noCallersBody": "Nada no grafo indexado chama este nó.",
         "skippedHeading": "Mostrar {count} aresta(s) não resolvida(s)"
+      },
+      "shared": {
+        "files": "{count} arquivo | {count} arquivos"
       }
     },
     "views": {
@@ -1309,6 +1320,13 @@
     },
     "truncation": {
       "showingOf": "A mostrar {shown} de {total}"
+    },
+    "evolution": {
+      "metrics": {
+        "complexity": "Complexidade",
+        "maintainability": "Manutenibilidade",
+        "documentation": "Documentação"
+      }
     }
   },
   "knowledge": {

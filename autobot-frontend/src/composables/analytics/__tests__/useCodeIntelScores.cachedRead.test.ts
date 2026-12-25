@@ -55,6 +55,7 @@ function jsonResponse(body: unknown): Response {
 function makeScores() {
   const deps = {
     rootPath: { value: '/repo' },
+    sourceIdQuery: { value: { source_id: 'atlas' } },
     withSourceId: (url: string) => `${url}?source_id=atlas`,
   } as unknown as UseCodeIntelAnalysisDeps
   return useCodeIntelScores(deps)
