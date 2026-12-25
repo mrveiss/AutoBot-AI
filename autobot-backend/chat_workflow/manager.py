@@ -2908,9 +2908,9 @@ before summarizing.
             # that never matched the full grammar (genuinely unparsed)
             # so raw markup never renders. Guarded no-op otherwise.
             # Tool output is data, not a reply: only the guarded strip applies, never the reply cleaner (#21843).
-            content = (
-                clean_reply_text(wf_msg.content) if sender == "assistant" else strip_unparsed_tool_tags(wf_msg.content)
-            )
+            content = strip_unparsed_tool_tags(wf_msg.content or "")
+            if sender == "assistant":  # an answer given through a tool has its echoes removed here (#23893)
+                content = clean_reply_text(filter_internal_prompts(wf_msg.content or ""))
             # Issue #4448: Extract KB-only citations into top-level sources list.
             # metadata.citations holds knowledge-base entries only (#21976: the answer's own
             # sources, tool steps included, are attached at the turn's end) — keep those here.

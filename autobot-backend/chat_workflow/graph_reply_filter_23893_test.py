@@ -5,12 +5,14 @@
 """The chat graph stores a reply without the internal instructions the model repeated in it (#23893)."""
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from async_chat_workflow import WorkflowMessage
 from chat_workflow import graph as graph_module
 from chat_workflow import unfinished_turn
+from chat_workflow.manager import ChatWorkflowManager
 from chat_workflow.models import filter_internal_prompts
 
 pytestmark = pytest.mark.asyncio
@@ -54,3 +56,14 @@ async def test_a_turn_that_did_not_finish_is_stored_without_the_echo_too():
         await unfinished_turn.record_unfinished_turn(manager, None, "s", unfinished_turn.REASON_ERROR)
 
     assert manager._persist_workflow_messages.await_args.args[2] == ["rotate them weekly"]
+
+
+async def test_an_answer_given_through_a_tool_is_stored_without_the_echo_and_tool_output_as_it_was():
+    history = MagicMock()
+    text = f"{_ECHO} rotate them weekly"
+    messages = [WorkflowMessage(type=kind, content=text) for kind in ("response", "terminal_output")]
+
+    ChatWorkflowManager._build_workflow_message_batch(MagicMock(), history, messages)
+
+    stored = [call.args[:2] for call in history._build_message_dict.call_args_list]
+    assert stored == [("assistant", "rotate them weekly"), ("system", text)]
