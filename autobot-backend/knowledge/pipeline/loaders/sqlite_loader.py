@@ -84,7 +84,7 @@ class SQLiteLoader(BaseLoader):
         # Ensure database directory exists
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
 
-        async with aiosqlite.connect(self.db_path) as db:
+        async with aiosqlite.connect(self.db_path) as db:  # sqlite-defaults: output path: file-only backup misses a WAL
             self.db = db
             await self._create_tables()
             await self._save_facts(context)

@@ -139,7 +139,7 @@ def _get_local_db_schema() -> str:
         return ""
 
     try:
-        with sqlite3.connect(_LOCAL_DB_PATH) as conn:
+        with sqlite3.connect(_LOCAL_DB_PATH) as conn:  # sqlite-defaults: schema read only, must not change the file
             cursor = conn.cursor()
             cursor.execute("SELECT sql FROM sqlite_master WHERE type='table' AND sql IS NOT NULL")
             tables = cursor.fetchall()
@@ -164,7 +164,7 @@ async def _run_sqlite_query(db_path: str, sql: str) -> List[Dict[str, Any]]:
     """
 
     def _run():
-        with sqlite3.connect(db_path) as conn:
+        with sqlite3.connect(db_path) as conn:  # sqlite-defaults: caller-supplied database
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(sql)
