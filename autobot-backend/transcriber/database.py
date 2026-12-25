@@ -172,16 +172,12 @@ class Database(AnalysisStore, RunStore, PeopleStore, SpeakerStore, SegmentStore)
     ) -> int:
         if not os.path.isabs(filepath):
             raise ValueError(f"filepath must be absolute, got: {filepath!r}")
-        cur = await self._db().execute(
-            "INSERT INTO recordings (project_id, filename, filepath, user_id, handover, requested_language) "
-            "VALUES (?,?,?,?,?,?)",
-            (project_id, filename, filepath, user_id, handover, requested_language),
-        )
-        try:
-            await self._db().commit()
-        except BaseException:
-            await self._db().rollback()  # or a later commit would write the row the caller gave up on
-            raise
+        async with self._write() as conn:  # its own, so a failed commit takes no other caller's write with it
+            cur = await conn.execute(
+                "INSERT INTO recordings (project_id, filename, filepath, user_id, handover, requested_language) "
+                "VALUES (?,?,?,?,?,?)",
+                (project_id, filename, filepath, user_id, handover, requested_language),
+            )
         return cur.lastrowid
 
     async def get_recording(self, recording_id: int) -> dict | None:

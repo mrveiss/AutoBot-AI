@@ -11,6 +11,7 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiosqlite
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
@@ -324,20 +325,20 @@ async def test_a_cancelled_write_leaves_no_file(tmp_path):
         await task
     release.set()
     assert await asyncio.to_thread(written.wait, 10)
-    await asyncio.sleep(0.1)  # the clean-up runs on the loop once the thread has returned
-    assert not (tmp_path / "partial").exists()
+    async with asyncio.timeout(10):  # the clean-up runs on the loop once the thread has returned
+        while (tmp_path / "partial").exists():
+            await asyncio.sleep(0.01)
 
 
 @pytest.mark.asyncio
 async def test_a_failed_commit_leaves_neither_row_nor_file(store, long, monkeypatch, tmp_path):
     db, request = store
     await db.create_project(handover.HANDOVER_PROJECT, "", user_id="u1")
-    commit = db._db().commit
-    monkeypatch.setattr(db._db(), "commit", AsyncMock(side_effect=sqlite3.OperationalError("busy")))
-    with pytest.raises(sqlite3.OperationalError):
-        await handover.queue_if_long(request, _USER, _WAV, "a.wav")
-    monkeypatch.setattr(db._db(), "commit", commit)
-    await commit()  # a later commit must not bring the row back
+    with monkeypatch.context() as patched:
+        patched.setattr(aiosqlite.Connection, "commit", AsyncMock(side_effect=sqlite3.OperationalError("busy")))
+        with pytest.raises(sqlite3.OperationalError):
+            await handover.queue_if_long(request, _USER, _WAV, "a.wav")
+    await db._db().commit()  # a later commit must not bring the row back
     (project,) = await db.list_projects("u1")
     assert await db.list_recordings(project["id"]) == []
     assert not list(tmp_path.glob("*.wav"))
