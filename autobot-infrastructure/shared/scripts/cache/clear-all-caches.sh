@@ -101,6 +101,9 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+STEP_FAILED=false
+REDIS_FAILED=false
+
 # Function to run script with error handling
 run_cache_script() {
     local script="$1"
@@ -111,10 +114,12 @@ run_cache_script() {
     echo "----------------------------------------"
 
     if [ -f "$script" ]; then
-        if chmod +x "$script" && bash "$script" $options; then
+        if bash "$script" $options; then
             echo "✅ $description - COMPLETED"
         else
             echo "⚠️  $description - FAILED (continuing...)"
+            STEP_FAILED=true
+            return 1
         fi
     else
         echo "❌ $description - SCRIPT NOT FOUND: $script"
@@ -157,7 +162,7 @@ echo ""
 
 # Frontend cache clearing
 if [ "$FRONTEND_CACHE" = true ]; then
-    run_cache_script "./autobot-slm-frontend/clear-cache.sh" "Frontend Cache Clearing" ""
+    run_cache_script "./autobot-slm-frontend/clear-cache.sh" "Frontend Cache Clearing" "" || true
 fi
 
 # Backend cache clearing
@@ -166,13 +171,13 @@ if [ "$BACKEND_CACHE" = true ]; then
     [ "$REDIS_CACHE" = true ] && backend_options="$backend_options --redis"
     [ "$DOCKER_CACHE" = true ] && backend_options="$backend_options --docker"
 
-    run_cache_script "${SCRIPT_DIR}/clear-backend-cache.sh" "Backend Cache Clearing" "$backend_options"
+    run_cache_script "${SCRIPT_DIR}/clear-backend-cache.sh" "Backend Cache Clearing" "$backend_options" || REDIS_FAILED=true
 fi
 
 # System cache clearing
 if [ "$SYSTEM_CACHE" = true ]; then
     system_options="--system"
-    run_cache_script "${SCRIPT_DIR}/clear-system-cache.sh" "System Cache Clearing" "$system_options"
+    run_cache_script "${SCRIPT_DIR}/clear-system-cache.sh" "System Cache Clearing" "$system_options" || true
 fi
 
 # Additional Docker operations
@@ -181,8 +186,8 @@ if [ "$DOCKER_CACHE" = true ] && [ "$BACKEND_CACHE" = false ]; then
     echo "----------------------------------------"
 
     if command -v docker >/dev/null 2>&1; then
-        echo "🐳 Clearing Docker system cache..."
-        docker system prune -f || echo "⚠️  Docker system prune failed"
+        echo "🐳 Removing unused Docker images..."
+        docker image prune -f || echo "⚠️  Docker image prune failed"
 
         echo "🏗️  Clearing Docker build cache..."
         docker builder prune -f || echo "⚠️  Docker builder prune failed"
@@ -199,9 +204,10 @@ if [ "$REDIS_CACHE" = true ] && [ "$BACKEND_CACHE" = false ]; then
 
     if command -v redis-cli >/dev/null 2>&1; then
         echo "Clearing Redis cache databases..."
-        clear_redis_caches || echo "⚠️  Not every Redis cache database was cleared"
+        clear_redis_caches || REDIS_FAILED=true
     else
         echo "❌ Redis CLI not available - skipping Redis cache operations"
+        REDIS_FAILED=true
     fi
     echo ""
 fi
@@ -256,7 +262,7 @@ CLEARED_ITEMS=()
 [ "$BACKEND_CACHE" = true ] && CLEARED_ITEMS+=("Backend caches")
 [ "$SYSTEM_CACHE" = true ] && CLEARED_ITEMS+=("System caches")
 [ "$DOCKER_CACHE" = true ] && CLEARED_ITEMS+=("Docker caches")
-[ "$REDIS_CACHE" = true ] && CLEARED_ITEMS+=("Redis caches")
+[ "$REDIS_CACHE" = true ] && [ "$REDIS_FAILED" = false ] && CLEARED_ITEMS+=("Redis caches")
 
 echo "📊 Cleared cache types:"
 for item in "${CLEARED_ITEMS[@]}"; do
@@ -294,5 +300,9 @@ echo "   • Consider running individual cache scripts for targeted clearing"
 echo ""
 
 echo "============================================"
+if [ "$STEP_FAILED" = true ] || [ "$REDIS_FAILED" = true ]; then
+    echo "❌ Cache clearing finished, but a step failed, see above" >&2
+    exit 1
+fi
 echo "Cache clearing operation completed successfully! 🎉"
 echo ""
