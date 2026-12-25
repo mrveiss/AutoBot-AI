@@ -186,7 +186,7 @@ install_prerequisites() {
         curl wget git \
         build-essential \
         nginx \
-        jq
+        jq ffmpeg libsndfile1
 
     # Python 3.14 via deadsnakes PPA
     if ! command -v "${PYTHON_BIN}" &>/dev/null; then
@@ -341,8 +341,8 @@ install_backend() {
     log_step "Installing autobot-backend (port ${BACKEND_PORT})"
 
     local code_dir="${INSTALL_DIR}/code"
-
     setup_venv "backend" "${code_dir}/autobot-backend/requirements.txt"
+    sudo -u "${AUTOBOT_USER}" "${INSTALL_DIR}/backend/venv/bin/pip" install -r "${code_dir}/autobot-backend/requirements-media.txt" -q || log_warn "Optional media libraries not installed; re-run pip for requirements-media.txt"
 }
 
 install_slm() {

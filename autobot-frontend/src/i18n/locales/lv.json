@@ -2411,7 +2411,14 @@
       "interrupted": "^C (Lietotājs pārtrauca procesu)",
       "error": "Kļūda: {error}"
     },
-    "urlCopied": "Termināļa URL nokopēts starpliktuvē!"
+    "urlCopied": "Termināļa URL nokopēts starpliktuvē!",
+    "connectionError": "Savienojuma kļūda",
+    "reconnect": "Atkārtoti savienot",
+    "connecting": "Savienojas ar resursdatoru...",
+    "connected": "Savienots",
+    "disconnected": "Atvienots",
+    "statusError": "Kļūda: {message}",
+    "notAuthenticated": "Nav autentificēts"
   },
   "llm": {
     "unavailable": "Nav pieejams",

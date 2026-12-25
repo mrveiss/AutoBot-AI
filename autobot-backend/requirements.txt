@@ -78,9 +78,13 @@ boto3>=1.45.5                       # GH#9010: AWS Bedrock provider
 chromadb                           # version from constraints/shared.txt (#19478)
 protobuf  # cap/floor rationale lives in ../requirements.txt (#15070, #4061); this file `-r`-includes it and pip resolves the intersection, so the two lines MUST stay identical — enforced by tools/lint/check_requirements_pin_parity.py
 sentence-transformers
+# Whisper and Wav2Vec2 in multimodal_processor/processors/{voice,vision}.py, which raise without it. Declared
+# here, not in the optional media file, because speech recognition needs it on every host (#19863).
+transformers==5.27.1  # the version CI tests (requirements-ci/ai-ml.txt); raise both together
 torch  # version from constraints/shared.txt (#19330); embeddings/transcriber/multimodal; installed CPU-only in the default image (#10251). GPU build via requirements-gpu-torch.txt (#15162)
 torchvision  # version from constraints/shared.txt, paired with torch (#19330); CPU-only by default (#10251)
-# torchaudio removed (#10251): not imported anywhere in the backend, and its 2.11.0 pin mismatched torch 2.12.0
+# torchaudio is not listed here: speaker separation brings it in (requirements-media.txt), at the version
+# constraints/shared.txt pins (#23661).
 torchmetrics  # Issue #904: Training metrics
 opencv-python-headless>=5.1.0.95  # numpy<2 cap lifted (#10524): graspologic removed, so numpy>=2 is now resolvable
 vanna>=2.0.2  # Issue #723: Natural language to SQL via Vanna.ai
@@ -185,14 +189,10 @@ pdfplumber
 docker
 jsonschema  # Issue #7405: JSON Schema validation for /knowledge/extract
 defusedxml  # MVA-2039: XML parsing for WebDAV (Nextcloud connector)
-# Optional media support (opencv-python, transformers, librosa) is a REAL
-# declaration in requirements-media.txt, not a comment here (#15035). Those three
-# sat commented out under a heading that read like a declaration while
-# multimodal_processor/processors/voice.py raised without them: nothing installed
-# them and no tooling could say which version an operator needed. They are not in
-# this file because everything here must be mirrored into requirements-ci/
-# (tools/lint/check_requirements_ci_drift.py) and the CI suite does not exercise
-# the media pipelines. Install with: pip install -r requirements-media.txt
+# Optional media libraries (librosa, scipy, pyannote.audio) are declared in requirements-media.txt (#15035,
+# #23661), not here: everything here must be mirrored into requirements-ci/
+# (tools/lint/check_requirements_ci_drift.py) and the CI suite does not exercise them. Every install path
+# adds that file as a step that may fail without failing the install.
 
 # Optional LLM tracing integrations (GH#9012) — backend starts without them when env vars are absent
 # langfuse>=2.0.0        # Set LANGFUSE_HOST + LANGFUSE_PUBLIC_KEY + LANGFUSE_SECRET_KEY to activate

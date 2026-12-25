@@ -40,6 +40,15 @@ on:
   merge_group:
     # #14054: every required context reports inside a merge queue. Inert until the
     # `merge_queue` ruleset rule is enabled -- this event does not exist before then.
+  # #23643: the one other caller. scheduled-nightly-suite.yml runs main's full python suite through this file; a
+  # called job's check run is `<caller job> / <job>`, so a nightly publishes no required context.
+  workflow_call:
+    inputs:
+      nightly:
+        description: "The nightly full python suite: only detection, the fast guards and the suite run (#23643)"
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     # The ONLY way a pull request gets CI: the PR coordinator dispatches this for a `land-next` pull request
     # (#20825). `head_sha` and `base_sha` are REQUIRED: a hand dispatch must name its head and its merge base,
@@ -67,6 +76,10 @@ on:
         description: "A stack run: this stack's number, counted by the dispatcher (every N-th stack runs the whole suite, #23551); empty falls back to the run number"
         required: false
         type: string
+      stack_prs:
+        description: "A stack run: the member pull request numbers, space-separated; shown in the run name (#23643)"
+        required: false
+        type: string
       # #22975: "trusted" for the self-hosted pool means code WE worked on. The coordinator sets it to `true` only when
       # every pull request in this run is ours (a stack's whole PR list); empty or `false` is hosted (fail closed).
       ours:
@@ -78,9 +91,9 @@ on:
           - 'false'
           - 'true'
 
-# #22843: a stack run reads `stack <ref> @ <sha>`; the `PR #<n> @ <sha>` form stays the identity the fan-out lookup
+# #22843 / #23643: a stack run reads `stack <ref>: PRs <numbers>` (`stack <ref> @ <sha>` without `stack_prs`); the `PR #<n> @ <sha>` form stays the identity the fan-out lookup
 # matches.
-run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || (startsWith(github.ref, 'refs/heads/stack/') && format('stack {0} @ {1}', github.ref_name, inputs.head_sha)) || github.workflow }}"
+run-name: "${{ inputs.pr_number && format('PR #{0} @ {1}', inputs.pr_number, inputs.head_sha) || (startsWith(github.ref, 'refs/heads/stack/') && (inputs.stack_prs && format('stack {0}: PRs {1}', github.ref_name, inputs.stack_prs) || format('stack {0} @ {1}', github.ref_name, inputs.head_sha))) || github.workflow }}"
 concurrency:
   # A pull request keys on its NUMBER (#20825):
   # a renamed head or a fork mirror stays one group, and a new head of the same pull request
@@ -95,12 +108,16 @@ permissions:
   contents: read
   packages: read  # pull the ghcr CI image mirror (#18160)
 
+env:
+  # #23643: read by gate-verdict: on a nightly every gate but python-suite has no work to judge.
+  AUTOBOT_NIGHTLY: ${{ inputs.nightly == true }}
+
 jobs:
   # #22945: which self-hosted tiers have a runner ONLINE right now, asked BEFORE any job is placed on one. A tiny hosted job
   # of its own, because `changes` picks its own runner and the query cannot run on the runner it is deciding whether to
-  # use. An offline pool takes jobs and queues them for ever (the kali host, 2026-12-18: every trusted run held a queued
-  # provision-packages (kali) job), so `changes` runs on the pool only when one is online, and the `route` step routes a
-  # shard only to a tier with an online runner (kali -> pooled -> hosted).
+  # use. An offline pool takes jobs and queues them for ever (2026-12-18: every trusted run held a queued
+  # provision-packages job on an offline host), so `changes` runs self-hosted only while an `autobot-light` runner is
+  # online (#23723), and the `route` step sends a shard to an `autobot-heavy` runner only while one is online (pooled -> hosted).
   # `/actions/runners` needs the repository's Administration: read permission, which neither GITHUB_TOKEN nor the push
   # PAT has (403 on every run after #23330). #23452: the query reads only AUTOBOT_RUNNER_READ_TOKEN, a dedicated
   # read-only secret the owner creates for this count and nothing else (least privilege; no fallback to a push token).
@@ -115,7 +132,6 @@ jobs:
     permissions:
       contents: read
     outputs:
-      kali_online: ${{ steps.live.outputs.kali_online }}
       pool_online: ${{ steps.live.outputs.pool_online }}
       light_online: ${{ steps.live.outputs.light_online }}
     steps:
@@ -132,9 +148,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.AUTOBOT_RUNNER_READ_TOKEN }}  # Administration: read only (#23452)
           REPO: ${{ github.repository }}
-          HEAVY_ON: ${{ vars.HEAVY_RUNNER == 'on' }}
+          # A nightly (#23643) routes hosted whatever the count and is passed no secret: nothing to query.
+          HEAVY_ON: ${{ vars.HEAVY_RUNNER == 'on' && inputs.nightly != true }}
         run: |
-          kali=0
           heavy=0
           light=0
           why=""
@@ -144,7 +160,6 @@ jobs:
             source "$GITHUB_WORKSPACE/scripts/lib/retry.sh"   # retry_gh (#22828)
             if names=$(retry_gh api --paginate "repos/${REPO}/actions/runners?per_page=100" \
               --jq '.runners[] | select(.status == "online") | .labels[].name' 2>"${RUNNER_TEMP}/runners.err"); then
-              kali=$(printf '%s\n' "${names}" | grep -cx 'autobot-kali' || true)
               heavy=$(printf '%s\n' "${names}" | grep -cx 'autobot-heavy' || true)
               light=$(printf '%s\n' "${names}" | grep -cx 'autobot-light' || true)
             else
@@ -160,10 +175,21 @@ jobs:
               >> "$GITHUB_STEP_SUMMARY"
           fi
           {
-            echo "kali_online=${kali}"
             echo "pool_online=${heavy}"
             echo "light_online=${light}"
           } >> "$GITHUB_OUTPUT"
+      # #23643: the PR list this stack run processes. Env, never inlined; anything but numbers and spaces is left out
+      # with a warning: a cosmetic input never fails a stack.
+      - name: Name the pull requests this run processes
+        if: ${{ inputs.stack_prs != '' }}
+        env:
+          STACK_PRS: ${{ inputs.stack_prs }}
+        run: |
+          if [[ ! "${STACK_PRS}" =~ ^[0-9]+(\ [0-9]+)*$ ]]; then
+            echo "::warning::stack_prs is not pull request numbers separated by single spaces: the list is left out"
+            exit 0
+          fi
+          printf '### Processing pull requests\n\n%s\n' "${STACK_PRS}" >> "$GITHUB_STEP_SUMMARY"
 
   changes:
     # A hand dispatch on a pull request that is not admitted (land-next slot, or a main->release
@@ -174,8 +200,9 @@ jobs:
     # step, so it cannot read that step's verdict. It admits only a dispatch the coordinator marked `ours` on a
     # stack, and refuses every `ci/pr-*` ref (a mirrored fork head). An unknown or external run is hosted. The
     # route step below re-checks a pull request's live author, so this pre-filter is never looser than it.
-    # #22945: it also needs an online `autobot-heavy` runner (`live`; empty or 0 = hosted), else this job would
-    # queue for ever on an offline pool before any route is decided.
+    # #22945: it also needs an online `autobot-light` runner (`live`; empty or 0 = hosted), else this job would
+    # queue for ever on an offline pool before any route is decided. #23723: light, not heavy: every later job needs
+    # this one, and a running stack fills the scarce heavy runners, so a second stack would wait for all of them.
     needs: [live]
     # A failed or cancelled-around `live` leaves its outputs empty, which `runs-on` and the route step read as hosted,
     # so the run degrades to hosted instead of ending red. `!cancelled()` still stops a cancelled run.
@@ -185,8 +212,8 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.ours == 'true' &&
       startsWith(github.ref, 'refs/heads/stack/')) &&
       !startsWith(github.ref, 'refs/heads/ci/pr-') &&
-      needs.live.outputs.pool_online != '' && needs.live.outputs.pool_online != '0' &&
-      fromJSON('["self-hosted","autobot-heavy"]') || 'ubuntu-latest' }}
+      needs.live.outputs.light_online != '' && needs.live.outputs.light_online != '0' &&
+      fromJSON('["self-hosted","autobot-light"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -236,13 +263,14 @@ jobs:
       # ready: not a pull request, or the pull request is admitted (land-next slot, or a main->release
       # promotion) and is not held. Work behind a required gate is held back until then; the gate itself
       # fails with the reason.
-      ready: ${{ steps.pr.outputs.is-pr != 'true' || (steps.pr.outputs.admitted == 'true' && steps.hold.outputs.held != 'true') }}
+      # #23643: false on a nightly, so no body but the python suite (which also reads `inputs.nightly`) starts.
+      ready: ${{ inputs.nightly != true && (steps.pr.outputs.is-pr != 'true' || (steps.pr.outputs.admitted == 'true' && steps.hold.outputs.held != 'true')) }}
       # held (#21490, #21519): a dependabot pull request that is neither a `train-*` head nor labelled `ci:full`,
       # or the release promotion pull request without `ci:full`.
       # It starts no expensive work; every gate reports it as held (fails, never passes) in its summary.
       held: ${{ steps.hold.outputs.held }}
       # D8: python-suite on merge_group is parity -- it runs only when Python changed.
-      run_python_suite: ${{ steps.gp.outputs.self == 'true' || steps.suite.outputs.python == 'true' }}
+      run_python_suite: ${{ inputs.nightly == true || steps.gp.outputs.self == 'true' || steps.suite.outputs.python == 'true' }}
       # #22584: only frontend paths changed (PR into main, no `ci:full`). Empty (step failed) means the full suite.
       frontend_only: ${{ steps.guard_subjects.outputs.frontend_only }}
       run_code_quality: ${{ github.event_name == 'merge_group' || steps.gp.outputs.self == 'true' || steps.cq.outputs.backend == 'true' }}
@@ -324,21 +352,14 @@ jobs:
             (steps.pr.outputs.is-pr != 'true' || steps.pr.outputs.same-repo == 'true') &&
             ((steps.pr.outputs.is-pr == 'true' && steps.pr.outputs.author == github.repository_owner) ||
             (steps.pr.outputs.is-stack == 'true' && inputs.ours == 'true')) }}
-          # #23081, owner 2026-12-15: three tiers on a trusted run. Shards 1..HEAVY_RUNNER_KALI_SHARDS go to the kali
-          # runners on the second host (labels autobot-heavy + autobot-kali), the next shards up to
-          # HEAVY_RUNNER_CAPACITY to the shared-host pool, and the rest overflow to hosted runners in parallel.
-          # Recommended: KALI 2, CAPACITY 4 = 2 kali, 2 shared-host and 4 hosted shards. Unset or non-numeric
-          # CAPACITY = every shard on the pools; unset or non-numeric KALI = 0. KALI is clamped to the effective
-          # pool size (CAPACITY, itself at most SHARD_COUNT), so kali shards are never more than the pooled ones.
-          # An untrusted run is all hosted. SHARD_COUNT is held equal to python-shard's `shard:` list (the shard
-          # count) by ci_shard_overflow_23081_test.py.
+          # #23081: two tiers on a trusted run. Shards 1..HEAVY_RUNNER_CAPACITY go to the self-hosted pool and the rest
+          # overflow to hosted runners in parallel. Unset or non-numeric CAPACITY = every shard on the pool. An untrusted
+          # run is all hosted. SHARD_COUNT is held equal to python-shard's `shard:` list (the shard count) by
+          # ci_shard_overflow_23081_test.py.
           POOL_SHARDS: ${{ vars.HEAVY_RUNNER_CAPACITY }}
-          KALI_SHARDS: ${{ vars.HEAVY_RUNNER_KALI_SHARDS }}
-          # #22945: online runners per label (the `live` job). A tier with none gets no shards; its shards fall through
-          # kali -> pooled -> hosted. Non-numeric = 0 (hosted). The label autobot-heavy is on the kali runners too, so
-          # the shared-host count is POOL_ONLINE - KALI_ONLINE. The run-wide `runner` is the pool only while one
+          # #22945: online runners per label (the `live` job). The pool gets no more shards than it has online runners;
+          # the rest fall through to hosted. Non-numeric = 0 (hosted). The run-wide `runner` is the pool only while one
           # heavy-capable runner is online, and `gate_runner` only while an `autobot-light` runner is.
-          KALI_ONLINE: ${{ needs.live.outputs.kali_online }}
           POOL_ONLINE: ${{ needs.live.outputs.pool_online }}
           LIGHT_ONLINE: ${{ needs.live.outputs.light_online }}
           SHARD_COUNT: '8'
@@ -346,30 +367,16 @@ jobs:
           pool="${POOL_SHARDS}"
           case "${pool}" in ''|*[!0-9]*) pool="${SHARD_COUNT}" ;; esac
           [ "${pool}" -le "${SHARD_COUNT}" ] || pool="${SHARD_COUNT}"
-          kali="${KALI_SHARDS}"
-          case "${kali}" in ''|*[!0-9]*) kali=0 ;; esac
-          [ "${kali}" -le "${pool}" ] || kali="${pool}"
-          case "${KALI_ONLINE}" in ''|*[!0-9]*) KALI_ONLINE=0 ;; esac
           case "${POOL_ONLINE}" in ''|*[!0-9]*) POOL_ONLINE=0 ;; esac
           case "${LIGHT_ONLINE}" in ''|*[!0-9]*) LIGHT_ONLINE=0 ;; esac
-          shared=$(( POOL_ONLINE - KALI_ONLINE ))
-          [ "${shared}" -ge 0 ] || shared=0
-          [ "${kali}" -le "${KALI_ONLINE}" ] || kali="${KALI_ONLINE}"
-          pooled=$(( pool - kali ))
-          [ "${pooled}" -le "${shared}" ] || pooled="${shared}"
-          pool=$(( kali + pooled ))
-          kali_route="\"runner\":[\"self-hosted\",\"autobot-kali\"],\"pool\":true"
+          [ "${pool}" -le "${POOL_ONLINE}" ] || pool="${POOL_ONLINE}"
           pooled_route="\"runner\":[\"self-hosted\",\"autobot-heavy\"],\"pool\":true"
           hosted_route="\"runner\":\"ubuntu-latest\",\"pool\":false"
           routes=""
-          seen_kali=""
           seen_pooled=""
           seen_hosted=""
           for shard in $(seq 1 "${SHARD_COUNT}"); do
-            if [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${kali}" ]; then
-              route="${kali_route}"
-              seen_kali="{${kali_route}}"
-            elif [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${pool}" ]; then
+            if [ "${HEAVY}" = "true" ] && [ "${shard}" -le "${pool}" ]; then
               route="${pooled_route}"
               seen_pooled="{${pooled_route}}"
             else
@@ -379,12 +386,13 @@ jobs:
             routes="${routes:+${routes},}{\"shard\":${shard},${route}}"
           done
           echo "shard_routes=[${routes}]" >> "$GITHUB_OUTPUT"
-          # One provision-packages per DISTINCT runner kind the shards use: each pool kind warms its own host's venv
-          # cache (the shared host and the kali host do not share one), the hosted one fetches the .debs a hosted
+          # One provision-packages per DISTINCT runner kind the shards use. The one pool entry warms the venv cache
+          # of the host it lands on only: both hosts carry autobot-heavy and do not share a cache, so a pool shard on
+          # the other host builds a new requirements key itself (#23660). The hosted entry fetches the .debs a hosted
           # shard installs offline (#18102). Each kind is recorded once in its own variable, so no ordering or
           # pattern matching is involved in the dedupe.
           provision=""
-          for kind in "${seen_pooled}" "${seen_kali}" "${seen_hosted}"; do
+          for kind in "${seen_pooled}" "${seen_hosted}"; do
             [ -z "${kind}" ] || provision="${provision:+${provision},}${kind}"
           done
           echo "provision_routes=[${provision}]" >> "$GITHUB_OUTPUT"
@@ -397,7 +405,7 @@ jobs:
           echo "runner=${runner}" >> "$GITHUB_OUTPUT"
           echo "gate_runner=${gate_runner}" >> "$GITHUB_OUTPUT"
           if [ "${HEAVY}" = "true" ]; then
-            echo "Heavy routing (#22945): online runners kali=${KALI_ONLINE} heavy-labelled=${POOL_ONLINE} light=${LIGHT_ONLINE}; shards kali=${kali} pooled=${pooled} hosted=$(( SHARD_COUNT - pool )); runner=${runner} gate_runner=${gate_runner}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+            echo "Heavy routing (#22945): online runners heavy-labelled=${POOL_ONLINE} light=${LIGHT_ONLINE}; shards pooled=${pool} hosted=$(( SHARD_COUNT - pool )); runner=${runner} gate_runner=${gate_runner}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           fi
 
       # #16320: one of four python-suite shard lanes per pull request. Fails open to lane 0 on a non-numeric number.
@@ -580,6 +588,7 @@ jobs:
       # Placed after the interpreter step so every repo Python run follows the floor (#20903, #22924).
       - name: Report the guard subjects a scoped run would skip
         id: guard_subjects
+        if: ${{ inputs.nightly != true }}  # #23643: a nightly is never `frontend_only`
         continue-on-error: true
         env:
           BASE_SHA: ${{ steps.pr.outputs.base-sha }}
@@ -645,7 +654,9 @@ jobs:
   short-check:
     name: short-check
     needs: changes
-    # #22912: the self-hosted host on a trusted run (the same gate output as the shards); it uses no secret.
+    # #22912: the self-hosted pool on a trusted run (the same gate output as the shards); it uses no secret.
+    # #23723: that is the heavy label. While another stack holds every heavy runner, a second stack's `changes` starts
+    # on a light runner, but this job, which nearly every later job needs, waits here for a heavy one.
     runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     timeout-minutes: 15
     steps:
@@ -687,22 +698,21 @@ jobs:
           | grep -vE '^repo_tests/reach_(declarations|roots_record|scope_claim)' \
           | xargs python -m pytest -q -p no:cacheprovider -m "not reach_floor" --tb=short -n auto
 
-  # #13316: the suite is split eight ways (#19527); `python-suite` below reports the combined verdict.
-  # Sharding, not impact analysis: every test still runs, and impact analysis under-selects against this repo's
-  # conftest stubs (PEP 562 `__getattr__` returns a MagicMock for ANY attribute). Shards run on ubuntu-latest,
-  # not the singleton self-hosted pool, so a matrix costs that queue nothing (the original #10691 objection).
+  # #13316: the suite is split eight ways (#19527); `python-suite` below reports the combined verdict. Every test
+  # runs, except on a stack run, which runs the selection its diff reaches (#23551). Impact analysis under-selects
+  # against this repo's conftest stubs (PEP 562 `__getattr__` returns a MagicMock for ANY attribute), so every N-th
+  # stack and the nightly on main run in full (#23643). On a trusted run the shards go to the self-hosted pool up to
+  # HEAVY_RUNNER_CAPACITY and its online runners, the rest to hosted runners (the `route` step, #23081, #22945).
   # #18102: fetch the CI system packages ONCE per run, not once per shard (a slow mirror reddened random shards).
   # This job runs the setup action UNCHANGED, not a second copy of its apt retry logic, and warms the venv cache.
   provision-packages:
-    name: >-
-      provision-packages${{ matrix.pool &&
-      (contains(toJSON(matrix.runner), 'autobot-kali') && ' (kali)' || ' (pool)') || '' }}
+    name: provision-packages${{ matrix.pool && ' (pool)' || '' }}
     needs: [changes, short-check]
-    if: ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true' }}
-    # #22912 / #23081: one entry per runner kind the shards route to. On the self-hosted host it builds the host
-    # venv cache once before the pool shards start; the apt archive steps are skipped there (it carries the tools)
-    # and the setup action skips apt and the actions/cache round-trip. On a hosted runner it fetches the .debs the
-    # hosted shards -- every shard of an untrusted run, the overflow shards of a trusted one -- install offline.
+    if: ${{ needs.changes.outputs.run_python_suite == 'true' && (needs.changes.outputs.ready == 'true' || inputs.nightly == true) }}
+    # #22912 / #23081: one entry per runner kind the shards route to. On the pool it builds the venv cache of the one
+    # host it lands on (#23660) before the pool shards start, skipping the apt archive steps (the host carries the
+    # tools); the setup action skips apt and the actions/cache round-trip there. On a hosted runner it fetches the
+    # .debs the hosted shards (every shard of an untrusted run, the overflow shards of a trusted one) install offline.
     strategy:
       # A hosted entry's failure must not cancel the pool entry: the gate would read a real red as cancelled.
       fail-fast: false
@@ -806,7 +816,8 @@ jobs:
     name: python-suite shard ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: [changes, provision-packages]
     if: >-
-      ${{ needs.changes.outputs.run_python_suite == 'true' && needs.changes.outputs.ready == 'true'
+      ${{ needs.changes.outputs.run_python_suite == 'true'
+      && (needs.changes.outputs.ready == 'true' || inputs.nightly == true)
       && needs.changes.outputs.frontend_only != 'true' }}
     # #22910: the self-hosted `autobot-heavy` runners for a trusted run (see `changes.outputs.runner`), else
     # GitHub-hosted. #23081: per shard -- the route step puts shards beyond HEAVY_RUNNER_CAPACITY on hosted
@@ -992,7 +1003,7 @@ jobs:
     # falls back to fetching, which is exactly its behaviour for coverage.yml.
     - uses: actions/download-artifact@v8
       timeout-minutes: 35
-      # #22912: the self-hosted host carries the tools; a shard there never waits on or downloads the .debs.
+      # #22912: each self-hosted host carries the tools; a shard there never waits on or downloads the .debs.
       if: runner.environment != 'self-hosted'
       continue-on-error: true
       with:
@@ -1216,7 +1227,9 @@ jobs:
       if: ${{ needs.changes.outputs.is_stack == 'true' }}
       env:
         TEST_SELECTION_FULL_EVERY: ${{ vars.TEST_SELECTION_FULL_EVERY }}
+        TEST_SELECTION_MAX_CLOSURE: ${{ vars.TEST_SELECTION_MAX_CLOSURE }}  # #23643: over it, the whole suite
         STACK_ORDINAL: ${{ inputs.stack_ordinal || github.run_number }}  # env, never inlined in the script (#23551)
+        STACK_SUMMARY_SHARD: ${{ matrix.shard }}  # #23643: shard 1 writes the mode to the step summary
       run: bash scripts/ci/stack_selection.sh "$AUTOBOT_RATCHET_BASE_SHA" "$STACK_ORDINAL" "$RUNNER_TEMP/stack-selection.txt"
 
     - name: Run unit tests — backend, shared, tts-worker, repo_tests
@@ -1291,7 +1304,7 @@ jobs:
         # root-set agreement (#14917) stays true; the marker selection below
         # deselects the marker-carrying tests already covered elsewhere, so nothing
         # here runs twice within the PR gate.
-        # #21359: `-rs` prints one `SKIPPED [n] file:line: reason` line per distinct skip in the shard's
+        # #21359 / #23643: `-rfEs` also names each FAILED/ERROR test (the nightly reporter reads them) and prints one `SKIPPED [n] file:line: reason` line per distinct skip in the shard's
         # final summary, so a skip's reason is in the log.
         # #22975: stack run 48444116929 shards 3 and 6 printed `[gw1] node down: Not properly terminated`, then
         # `replacing crashed worker gw1`, then nothing for 20+ min until the job timeout. No faulthandler dump came
@@ -1312,6 +1325,9 @@ jobs:
           if [ -s "$RUNNER_TEMP/stack-selection.txt" ] && [ "${#selected[@]}" -eq 0 ] && [ -z "$slm_selected" ]; then
             # tests were selected but none sits under a directory this job collects: that is no selection, run it all
             echo "::warning::stack selection chose tests outside every collected directory: running the whole suite (#23551)"
+            if [ "${{ matrix.shard }}" = 1 ]; then  # #23643: once, over the wrapper's "scoped" line
+              echo "Stack test selection: full, superseding the scoped line above (no selected test is under a collected directory)" >> "$GITHUB_STEP_SUMMARY"
+            fi
             echo "STACK_SELECTION=false" >> "$GITHUB_ENV"
           else
             targets=(repo_tests "${selected[@]}")
@@ -1330,7 +1346,7 @@ jobs:
           --durations=25 \
           --durations-min=10.0 \
           -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/python-suite-evidence/junit.xml" \
-          -q -rs 2>&1 | tee "$pytest_log"
+          -q -rfEs 2>&1 | tee "$pytest_log"
         status=${PIPESTATUS[0]}
         set -e
         bash scripts/ci/pytest_crash_gate.sh "$status" "$pytest_log"

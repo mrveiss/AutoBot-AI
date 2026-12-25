@@ -23,13 +23,13 @@ general property instead: every top-level tree a guard reads is covered.
 from __future__ import annotations
 
 import ast
-import fnmatch
 import re
 import subprocess
 from pathlib import Path
 
 import pytest
 from repo_tests._paths import repo_root
+from repo_tests._python_filter_match import _FILTER, _filter_patterns, _is_covered
 from repo_tests.python_filter_uncovered_reads import (
     ACKNOWLEDGED_RAISE,
     MAX_UNCOVERED_READS,
@@ -42,7 +42,6 @@ from tools.lint import _parse_cache as parse_cache
 yaml = pytest.importorskip("yaml")
 
 _REPO_ROOT = repo_root()
-_FILTER = _REPO_ROOT / ".github" / "filters" / "python-paths.yml"
 _GUARD_DIR = _REPO_ROOT / "repo_tests"
 
 #: This module is skipped when sweeping. Its contrast fixtures are path
@@ -91,6 +90,25 @@ _NOT_A_READ = frozenset({"repo_tests", "pipeline-scripts", "scripts", "tools", "
 _MIN_GUARDS_READ = 60
 
 
+def _chain_segments(node: ast.AST) -> list[str] | None:
+    """Right-to-left string segments of a `/` chain, or None if not one."""
+    if not isinstance(node, ast.BinOp) or not isinstance(node.op, ast.Div):
+        return None
+    if not (isinstance(node.right, ast.Constant) and isinstance(node.right.value, str)):
+        return None
+    inner = _chain_segments(node.left)
+    if inner is not None:
+        return inner + [node.right.value]
+    # `node.left` is the base of the chain. Do NOT key on its node type:
+    # `Name` alone missed 122 compositions across this population -- 47
+    # `Subscript` (`parents[1] / ...`), 44 `Attribute` (`.parent / ...`)
+    # and 31 `Call` (`project_root() / ...`). The `Call` form is the one
+    # #15925 is migrating every guard onto, so a `Name`-only key would
+    # lose coverage as that lands, and would report the loss as the
+    # uncovered count *falling* -- which reads as improvement.
+    return [node.right.value]
+
+
 def _composed_reads(source: str) -> set[str]:
     """Every `X / "a" / "b"` composition in *source*, as a slash-joined path.
 
@@ -104,24 +122,6 @@ def _composed_reads(source: str) -> set[str]:
     except SyntaxError:
         return set()
 
-    def segments(node):
-        """Right-to-left string segments of a `/` chain, or None if not one."""
-        if not isinstance(node, ast.BinOp) or not isinstance(node.op, ast.Div):
-            return None
-        if not (isinstance(node.right, ast.Constant) and isinstance(node.right.value, str)):
-            return None
-        inner = segments(node.left)
-        if inner is not None:
-            return inner + [node.right.value]
-        # `node.left` is the base of the chain. Do NOT key on its node type:
-        # `Name` alone missed 122 compositions across this population -- 47
-        # `Subscript` (`parents[1] / ...`), 44 `Attribute` (`.parent / ...`)
-        # and 31 `Call` (`project_root() / ...`). The `Call` form is the one
-        # #15925 is migrating every guard onto, so a `Name`-only key would
-        # lose coverage as that lands, and would report the loss as the
-        # uncovered count *falling* -- which reads as improvement.
-        return [node.right.value]
-
     # Only the outermost composition counts. `ast.walk` also visits the inner
     # `X / "docker"` of `X / "docker" / "with-secrets.sh"`, and recording that
     # prefix would let a guard that reads a single file claim coverage of the
@@ -131,74 +131,10 @@ def _composed_reads(source: str) -> set[str]:
     for node in ast.walk(tree):
         if node in nested:
             continue
-        parts = segments(node)
+        parts = _chain_segments(node)
         if parts:
             out.add("/".join(parts))
     return out
-
-
-def _filter_patterns() -> list[str]:
-    document = yaml.safe_load(_FILTER.read_text(encoding="utf-8"))
-    assert isinstance(document, dict) and "python" in document, f"{_FILTER} lost its `python` key"
-    return [str(pattern) for pattern in document["python"]]
-
-
-#: One glob token, tried in this order: a `**/` that opens a segment (zero or more directories), a
-#: trailing `/**` (the subtree and the directory itself), a pattern that is only `**`, any other
-#: `**` (inside a segment, so it is a plain `*`), then `*` and `?`.
-_GLOB_TOKEN = re.compile(
-    r"(?P<lead>(?<![^/])\*\*/)|(?P<tail>/\*\*\Z)|(?P<whole>\A\*\*\Z)|(?P<mid>\*\*)|(?P<star>\*)|(?P<one>\?)"
-)
-_GLOB_REGEX = {
-    "lead": "(?:.*/)?",
-    "tail": "(?:/.*)?",
-    "whole": ".*",
-    "mid": "[^/]*",
-    "star": "[^/]*",
-    "one": "[^/]",
-}
-
-
-def _double_star_regex(pattern: str) -> re.Pattern[str]:
-    """The regex for a pattern containing `**`, with `*` and `?` confined to one segment.
-
-    Only a trailing `/**` covers a whole subtree, and `**/` spans zero or more directories; a `*`
-    after either is still a single-segment `*`, so `**/requirements*.txt` does not cover
-    `a/b/requirements/c.txt` (#21555). Every other character is literal. Dot-files match like any
-    other name: agreement with the CI action's dot default is not established from the repository.
-    """
-    out, last = [], 0
-    for token in _GLOB_TOKEN.finditer(pattern):
-        out.append(re.escape(pattern[last : token.start()]))
-        out.append(_GLOB_REGEX[token.lastgroup])
-        last = token.end()
-    out.append(re.escape(pattern[last:]))
-    return re.compile("".join(out))
-
-
-def _is_covered(path: str, patterns: list[str]) -> bool:
-    """Whether the filter runs the suite for a change to *path*.
-
-    `**/*.py` covers every Python file wherever it lives, which is why a tree
-    full of modules is not at risk merely because a guard names one. The gap is
-    the NON-Python input: a role default, a Dockerfile, a service template, a
-    shell script. Those are covered only if a pattern names the file or its
-    tree explicitly.
-    """
-    if path.endswith(".py"):
-        return True
-    for pattern in patterns:
-        if pattern == path:
-            return True
-        if "**" in pattern:
-            if _double_star_regex(pattern).fullmatch(path):
-                return True
-            continue
-        # A pattern with no `**` is single-segment per `*`, as in the real filter: `docs/*.md`
-        # must not "cover" `docs/a/b.md` just because fnmatch's `*` crosses `/` (#17930).
-        if path.count("/") == pattern.count("/") and fnmatch.fnmatch(path, pattern):
-            return True
-    return False
 
 
 def test_a_leading_double_star_covers_the_repository_root_too() -> None:
@@ -220,6 +156,8 @@ def test_a_remainder_after_a_double_star_is_matched_not_skipped() -> None:
 
 def _record(candidate: str, guard: str, patterns: list[str], reads: dict[str, set[str]]) -> None:
     """Note *candidate* as an uncovered read, if it is one."""
+    # `uses: ./.github/workflows/ci.yml` names the same file as the path without `./` (#23643).
+    candidate = candidate.removeprefix("./")
     tree = candidate.split("/", 1)[0]
     if tree in _NOT_A_READ:
         return
@@ -408,6 +346,18 @@ def _max_on_base() -> tuple[int | None, str]:
     return None, f"none of {list(_BASE_REFS)} resolves in this clone (shallow or detached?)"
 
 
+def _assert_the_acknowledged_raise_is_current(acknowledged: int, issue: str) -> None:
+    """A recorded raise justifies exactly the value in force, and cites its issue."""
+    assert acknowledged == MAX_UNCOVERED_READS, (
+        f"ACKNOWLEDGED_RAISE names {acknowledged} but MAX_UNCOVERED_READS is "
+        f"{MAX_UNCOVERED_READS} -- a stale permission. Remove the record when the "
+        "value it justified is no longer the value in force."
+    )
+    assert issue.strip().startswith("#"), f"ACKNOWLEDGED_RAISE must cite an issue, got {issue!r}"
+
+
+# The preferred route remains the one the ratchet exists to force -- widen the filter
+# until the read is covered, as #16442 did ("filter entry instead of a raised MAX").
 def test_the_ceiling_may_not_rise_above_the_base_revision() -> None:
     """The direction half of shrink-only, which was a docstring and nothing else.
 
@@ -415,29 +365,17 @@ def test_the_ceiling_may_not_rise_above_the_base_revision() -> None:
     which way the count moved, so raising MAX is a legal way to make a new bypass
     green. This is the assertion that makes "only ever goes down" true.
 
-    #17650's criterion is that a raise is **justified**, not forbidden. Checked:
-    neither `RATCHET_BASELINES.md` (no exception mechanism; its checklist has no "how to
-    raise" entry) nor `ARCHITECTURE_EXCEPTIONS.md` (which records code-structure
-    deviations, not baseline movements) defines an allowance path, and `CLAUDE.md` says
-    "split, don't raise the ceiling" for the analogous file-size case. So this test
-    carries the record itself: `ACKNOWLEDGED_RAISE`, cited to an issue and checked for
+    #17650's criterion is that a raise is **justified**, not forbidden. Neither
+    `RATCHET_BASELINES.md` nor `ARCHITECTURE_EXCEPTIONS.md` defines an allowance path, so this
+    test carries the record itself: `ACKNOWLEDGED_RAISE`, cited to an issue and checked for
     staleness in both directions.
-
-    The preferred route remains the one the ratchet exists to force -- widen the filter
-    until the read is covered, as #16442 did ("filter entry instead of a raised MAX").
     """
     base, why = _max_on_base()
     if base is None:
         pytest.skip(f"cannot compare against the base revision, so direction is UNCHECKED: {why}")
 
     if ACKNOWLEDGED_RAISE is not None:
-        acknowledged, issue = ACKNOWLEDGED_RAISE
-        assert acknowledged == MAX_UNCOVERED_READS, (
-            f"ACKNOWLEDGED_RAISE names {acknowledged} but MAX_UNCOVERED_READS is "
-            f"{MAX_UNCOVERED_READS} -- a stale permission. Remove the record when the "
-            "value it justified is no longer the value in force."
-        )
-        assert issue.strip().startswith("#"), f"ACKNOWLEDGED_RAISE must cite an issue, got {issue!r}"
+        _assert_the_acknowledged_raise_is_current(*ACKNOWLEDGED_RAISE)
         return
 
     assert MAX_UNCOVERED_READS <= base, (
@@ -461,9 +399,11 @@ COVERAGE_CONTRASTS = (
     ("autobot-backend/main.py", True),
     # #15713 widened the filter to this tree; a role default is covered now.
     ("autobot-slm-backend/ansible/roles/backend/defaults/main.yml", True),
-    # A workflow the filter does NOT name -- the shape the record exists for. (#21713: actionlint.yml,
-    # the earlier example, is named now as the promotion-base guard's dedicated workflow.)
-    (".github/workflows/pr-template-check.yml", False),
+    # A workflow the filter does not name: covered by `.github/workflows/**` since #23643.
+    (".github/workflows/pr-template-check.yml", True),
+    # A document the filter does not name -- the shape the dedicated-workflow record still exists for
+    # (`docs/**/*.md`, run by docs-liquid-tags.yml). Before #23643 a workflow played this part.
+    ("docs/developer/SESSION_END.md", False),
     # A generated frontend type a guard compares against.
     ("autobot-slm-frontend/openapi.json", False),
 )
@@ -534,6 +474,16 @@ def test_a_root_level_name_that_is_not_a_file_is_ignored() -> None:
     reads: dict[str, set[str]] = {}
     _record("notafile", "some_guard_test.py", [], reads)
     assert reads == {}
+
+
+def test_a_dot_slash_reference_is_judged_as_the_file_it_names() -> None:
+    """A `./` prefix neither hides a covered file from the filter nor hides an uncovered one (#23643)."""
+    covered: dict[str, set[str]] = {}
+    _record("./pytest.ini", "some_guard_test.py", ["pytest.ini"], covered)
+    assert covered == {}
+    uncovered: dict[str, set[str]] = {}
+    _record("./pytest.ini", "some_guard_test.py", [], uncovered)
+    assert uncovered == {"pytest.ini": {"some_guard_test.py"}}
 
 
 def test_this_modules_own_reads_are_swept() -> None:

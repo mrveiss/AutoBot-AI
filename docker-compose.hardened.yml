@@ -118,7 +118,7 @@ services:
       AUTOBOT_JWT_SECRET_FILE: /run/secrets/slm_jwt_secret
     tmpfs:
       - /tmp
-      - /app/config:mode=1777  # config_manager creates config dir on init
+      # /app/config is not here: it is writable through the backend_config volume (#23748)
       - /app/.cache:mode=1777  # matplotlib writes to .cache
       - /app/.config:mode=1777  # some libs create .config dir on init
       - /app/autobot-backend/.cache:mode=1777
@@ -149,7 +149,7 @@ services:
       AUTOBOT_JWT_SECRET_FILE: /run/secrets/slm_jwt_secret  # same image and secret as autobot-backend (#19368)
     tmpfs:
       - /tmp
-      - /app/config:mode=1777  # config_manager creates config dir on init
+      # /app/config is not here: it is writable through the backend_config volume (#23748)
       - /app/.cache:mode=1777  # matplotlib writes to .cache
       - /app/.config:mode=1777  # some libs create .config dir on init
       - /app/autobot-backend/.cache:mode=1777
