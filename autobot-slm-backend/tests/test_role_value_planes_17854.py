@@ -57,8 +57,10 @@ def _inventory_keys(node: object) -> set[str]:
 
 
 def _what_inventories_set() -> dict[str, set[str]]:
+    """The tracked YAML inventories; one that the SLM generates for a run is not a file here."""
     inventory = _ANSIBLE / "inventory"
-    files = {path.name: _inventory_keys(yaml.safe_load(path.read_text("utf-8"))) for path in inventory.glob("*.yml")}
+    paths = [*inventory.glob("*.yml"), _ANSIBLE / "inventory.yml"]
+    files = {f"{p.parent.name}/{p.name}": _inventory_keys(yaml.safe_load(p.read_text("utf-8"))) for p in paths}
     for path in (inventory / "group_vars").glob("*.yml"):
         files[f"group_vars/{path.name}"] = set(yaml.safe_load(path.read_text("utf-8")) or {})
     return files
@@ -77,7 +79,7 @@ def discarded_settings(inventories: dict[str, set[str]], roles: Path) -> list[st
 def test_no_role_discards_what_an_inventory_sets() -> None:
     """#23833: six settings, the Redis memory limit among them, had no effect."""
     inventories = _what_inventories_set()
-    assert {"headless_mode", "playwright_port", "redis_memory_limit"} <= inventories["production.yml"]
+    assert {"headless_mode", "playwright_port", "redis_memory_limit"} <= inventories["inventory/production.yml"]
     assert "redis_port" in inventories["group_vars/all.yml"], "the scan does not reach group_vars"
     assert discarded_settings(inventories, _ROLES) == []
 
@@ -100,6 +102,7 @@ def test_the_native_redis_play_takes_the_values_from_the_role() -> None:
     config = names.index("Configure Redis Stack")
     assert names.index("Install the systemd drop-in of the redis role") < config, "the config uses the role's values"
     assert "maxmemory {{ redis_memory_limit }}" in str(tasks[config])
+    assert "{% if redis_persistence %}" in tasks[config]["copy"]["content"]
     assert {"redis_memory_limit", "redis_persistence", "redis_insight_port"} <= _keys(_ROLES / "redis", "defaults")
 
 

@@ -95,6 +95,7 @@
     #
     # The role installs it, so the values are the role's defaults with the inventory over them; include_vars of its
     # vars file put the role over the inventory (#23833). `public` keeps those values for the tasks below.
+    # Its handler restarts Redis once more at the end of the play when the drop-in changed.
     # A second inline drop-in here would be a fork of a fork; roles/redis is the
     # one definition and #17441 tracks collapsing this play into it entirely.
     # The manual log directory this replaces was also wrong twice over: it named
@@ -120,11 +121,16 @@
           {% if autobot_redis_password | default('') or (lookup('env', 'AUTOBOT_REDIS_PASSWORD') and not lookup('env', 'AUTOBOT_REDIS_USERNAME')) %}requirepass {{ autobot_redis_password | default('') or lookup('env', 'AUTOBOT_REDIS_PASSWORD') }}{% endif %}
 
           # Persistence
+          {% if redis_persistence %}
           appendonly yes
           appendfsync everysec
           save 900 1
           save 300 10
           save 60 10000
+          {% else %}
+          appendonly no
+          save ""
+          {% endif %}
 
           # Memory settings
           maxmemory {{ redis_memory_limit }}
@@ -188,6 +194,7 @@
               [Install]
               WantedBy=multi-user.target
             dest: /etc/systemd/system/redisinsight.service
+          register: _redisinsight_unit
 
         - name: Start RedisInsight
           systemd:
@@ -195,7 +202,17 @@
             enabled: true
             state: started
             daemon_reload: true
+
+        - name: Restart RedisInsight when its unit changed
+          include_tasks: ../_shared/tasks/restart_unit.yml
+          vars:
+            restart_unit_name: redisinsight
+          when: _redisinsight_unit is changed
       ignore_errors: true
+
+    - name: Keep the RedisInsight port for the final validation
+      set_fact:
+        _redis_insight_port: "{{ redis_insight_port }}"
 
     - name: Configure firewall for Redis
       ufw:
@@ -942,7 +959,7 @@
           'autobot-frontend':
             - { url: 'http://localhost', name: 'Frontend' }
           'autobot-database':
-            - { url: 'http://localhost:8002', name: 'RedisInsight' }
+            - { url: "http://localhost:{{ hostvars[groups['database'][0]]['_redis_insight_port'] | default('') }}", name: 'RedisInsight' }
           'autobot-aiml':
             - { url: 'http://localhost:8080/health', name: 'AI Stack', expected_status: [200, 404] }
             - { url: 'http://localhost:8081/health', name: 'NPU Worker', expected_status: [200, 404] }
