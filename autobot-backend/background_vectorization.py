@@ -94,7 +94,7 @@ class BackgroundVectorizer:
             request = EmbeddingUsageRequest(
                 operation_type="batch_vectorization",
                 model=self.embedding_model,
-                provider="ollama",
+                provider="ollama",  # the batch embeds on the NPU worker or Ollama, whatever LlamaIndex is set to
                 token_count=token_count,
                 document_count=document_count,
                 batch_size=batch_size,

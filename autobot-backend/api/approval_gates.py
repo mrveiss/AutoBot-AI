@@ -12,6 +12,7 @@ import uuid
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.approval_gates_approver import require_action_approver_role
@@ -48,6 +49,7 @@ from services.approval_gate_service import ApprovalGateService
 from services.chat_company_assignment_action import register_chat_company_assignment_action
 from services.claude_md_reindex_action import register_claude_md_reindex_action
 from services.conversation_file_cleanup_action import register_conversation_file_cleanup_action
+from services.kb_cleanup_proposals import refuse_duplicate_pending
 from services.kb_collection_delete_action import register_collection_delete_actions
 from services.knowledge.collection_space_stamp_action import register_stamp_action
 from services.log_env_override_purge_action import register_log_env_override_purge_action
@@ -482,6 +484,8 @@ async def resubmit(
         )
     except ValueError:
         raise fixed_refusal(status.HTTP_400_BAD_REQUEST)
+    except IntegrityError as exc:  # its one-pending index: a newer proposal of the same target is waiting
+        await refuse_duplicate_pending(session, exc)
     return await _respond_one(session, approval)
 
 

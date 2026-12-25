@@ -625,7 +625,7 @@ class LLMDefaults:
     MINIMAL_MAX_TOKENS = 10
     SHORT_MAX_TOKENS = 50
     COMMAND_MAX_TOKENS = 75
-    DEFAULT_MAX_TOKENS = 100
+    BRIEF_ANSWER_MAX_TOKENS = 100  # one extracted fact, or an NPU request that names no limit (#19730)
     RETRIEVAL_MAX_TOKENS = 150
     ANALYSIS_MAX_TOKENS = 200
     CONCISE_MAX_TOKENS = 256

@@ -29,6 +29,7 @@ import numpy as np
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config as ssot_config
+from autobot_shared.ssot_constants import QueryDefaults
 from knowledge.backends import BaseClient, BaseCollection
 from knowledge.backends.where_filter import matches_where
 from knowledge.hnsw_prefetch import attach_prefetcher
@@ -175,10 +176,9 @@ class GPUVectorIndex:
                     logger.info("WSL environment detected - using CPU mode " "(GPU operations may hang in WSL)")
                 elif self.config.use_gpu and not faiss_gpu_available() and not is_wsl:
                     # #15163: distinguish "no GPU present" (use_gpu was never
-                    # set, or _initialize_gpu_index below fails and says so)
-                    # from this case -- GPU requested, but the installed
-                    # faiss build has no faiss.StandardGpuResources at all,
-                    # so the attempt below was never going to happen.
+                    # set, or _initialize_gpu_index below fails and says so) from this case -- GPU requested, but the
+                    # installed faiss build has no faiss.StandardGpuResources at all, so the attempt below was never
+                    # going to happen.
                     logger.warning(
                         "GPU vector search requested but faiss-gpu is not installed "
                         "(only faiss-cpu) — falling back to CPU. Install requirements-gpu-faiss.txt "
@@ -452,7 +452,7 @@ class GPUVectorIndex:
     async def search(
         self,
         query_embedding: np.ndarray,
-        top_k: int = 10,
+        top_k: int = QueryDefaults.DEFAULT_TOP_K,
         normalize: bool = True,
     ) -> Tuple[List[GpuSearchResult], GpuSearchMetrics]:
         """
@@ -565,7 +565,7 @@ class GPUVectorIndex:
     async def batch_search(
         self,
         query_embeddings: np.ndarray,
-        top_k: int = 10,
+        top_k: int = QueryDefaults.DEFAULT_TOP_K,
         normalize: bool = True,
     ) -> Tuple[List[List[GpuSearchResult]], GpuSearchMetrics]:
         """
@@ -877,7 +877,7 @@ class HybridVectorSearch(AsyncInitializable):
     async def search(
         self,
         query_embedding: np.ndarray,
-        top_k: int = 10,
+        top_k: int = QueryDefaults.DEFAULT_TOP_K,
         collection_name: str = "default",
         metadata_filter: Dict[str, Any] | None = None,
         include_documents: bool = True,
