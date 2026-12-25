@@ -544,7 +544,6 @@
 1|other|autobot-backend/utils/timeout_migration_examples.py|300
 1|other|autobot-backend/voice_processing/providers/cloud/assemblyai_provider.py|https://api.assemblyai.com/v2
 1|other|autobot-backend/voice_processing/providers/cloud/deepgram_provider.py|https://api.deepgram.com/v1/listen
-1|other|autobot-backend/voice_processing/realtime/openai_provider.py|https://api.openai.com/v1/realtime/sessions
 1|other|autobot-backend/web_fetch/site_mapper.py|http://www.sitemaps.org/schemas/sitemap/0.9
 1|other|autobot-backend/workers/audit_tasks.py|60
 1|ssot|autobot-frontend/cypress.config.ts|:5173
@@ -604,7 +603,6 @@
 1|other|autobot-frontend/src/utils/urlUtils.ts|https://duckduckgo.com/?q=${encodeURIComponent(input
 2|other|autobot-frontend/src/views/SharedChatView.vue|'user'
 1|other|autobot-frontend/src/views/llc/ProjectBrowserView.vue|https://github.com/${p.code_source.repo}
-3|ssot|autobot-frontend/start-frontend-dev.sh|:5173
 3|ssot|autobot-frontend/tests/e2e/config.ts|:5173
 4|ssot|autobot-frontend/tests/e2e/config.ts|:8001
 4|ssot|autobot-frontend/tests/setup.ts|:8001
@@ -720,15 +718,11 @@
 1|ssot|autobot-infrastructure/shared/scripts/debug/debug_frontend_browser.py|:5173
 3|other|autobot-infrastructure/shared/scripts/debug/debug_frontend_browser_headless.py|http://10.0.0.2:5173
 2|ssot|autobot-infrastructure/shared/scripts/debug/debug_frontend_browser_headless.py|:5173
-1|ssot|autobot-infrastructure/shared/scripts/deployment/deploy_hybrid.sh|:5173
-1|ssot|autobot-infrastructure/shared/scripts/deployment/deploy_hybrid.sh|:8001
-3|ssot|autobot-infrastructure/shared/scripts/deployment/deploy_hybrid.sh|:8080
 1|ssot|autobot-infrastructure/shared/scripts/deployment/start_all_containers.sh|:6379
 2|ssot|autobot-infrastructure/shared/scripts/deployment/start_all_containers.sh|:8080
 2|ssot|autobot-infrastructure/shared/scripts/deployment/start_all_containers.sh|:8081
 1|other|autobot-infrastructure/shared/scripts/deployment_rollback.py|120
 1|other|autobot-infrastructure/shared/scripts/deployment_rollback.py|300
-1|ssot|autobot-infrastructure/shared/scripts/environment/set-env-deepseek.sh|:8001
 1|ssot|autobot-infrastructure/shared/scripts/export_service_keys.py|:6379
 1|ssot|autobot-infrastructure/shared/scripts/infrastructure/deploy_browser_vnc_services.sh|:6080
 1|other|autobot-infrastructure/shared/scripts/install-bare-metal.sh|"/opt/autobot
@@ -751,8 +745,6 @@
 7|other|autobot-infrastructure/shared/scripts/logging/collect-application-logs.sh|/home/autobot
 1|other|autobot-infrastructure/shared/scripts/migrations/migrate_config_users.py|"user"
 1|other|autobot-infrastructure/shared/scripts/monitoring_dashboard.py|30
-2|ssot|autobot-infrastructure/shared/scripts/native-vm/start_autobot_native.sh|:8001
-1|ssot|autobot-infrastructure/shared/scripts/native-vm/status_autobot_native.sh|:8001
 1|ssot|autobot-infrastructure/shared/scripts/network/network-health-monitor.sh|:6080
 1|other|autobot-infrastructure/shared/scripts/network/show-dns-entries.sh|http://frontend.autobot:5173/
 1|other|autobot-infrastructure/shared/scripts/network/show-dns-entries.sh|http://redis.autobot:8002/

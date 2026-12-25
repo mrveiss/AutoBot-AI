@@ -34,7 +34,11 @@ from autobot_shared.logging_manager import get_logger
 from autobot_shared.prompt_rules import framed_tool_output
 from autobot_shared.ssot_config import config
 from services.ai_line_enforcement import Outcome, enforce_line
-from services.mcp_aggregation import discover_and_resolve, server_id_from_uri
+from services.mcp_aggregation import (
+    discover_tools_multi_server_detailed,
+    resolve_name_collisions,
+    server_id_from_uri,
+)
 
 logger = get_logger(__name__)
 
@@ -63,6 +67,10 @@ async def _audit_log(*args, **kwargs):
     from services.audit_logger import audit_log  # noqa: PLC0415
 
     return await audit_log(*args, **kwargs)
+
+
+class ToolDiscoveryError(RuntimeError):
+    """No configured MCP server answered, which is not the same as having no tools (#17734)."""
 
 
 # ---------------------------------------------------------------------------
@@ -422,8 +430,10 @@ class RealtimeMCPBridge:
             return self._discover_inprocess()
 
         MCPClient = _get_mcp_client_class()
-        resolved = await discover_and_resolve(self._server_uris, MCPClient)
-        return self._build_registry(resolved)
+        found = await discover_tools_multi_server_detailed(self._server_uris, MCPClient)
+        if found.failures and not found.servers:
+            raise ToolDiscoveryError(f"none of {len(found.failures)} MCP servers answered")
+        return self._build_registry(resolve_name_collisions(found.servers))
 
     def _discover_inprocess(self) -> list[RealtimeTool]:
         """Discover tools from the in-process AutoBot MCP server dict (zero-dependency baseline)."""
