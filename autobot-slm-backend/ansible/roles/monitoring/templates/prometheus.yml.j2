@@ -105,7 +105,7 @@ scrape_configs:
   # the only reachable entry. Self-signed, hence insecure_skip_verify (#944).
   - job_name: "autobot-backend"
     static_configs:
-      - targets: ["{{ backend_host | default(infrastructure.hosts.backend if infrastructure is defined else monitoring_local_host) }}:{{ backend_nginx_port }}"]
+      - targets: ["{{ monitoring_backend_host }}:{{ backend_nginx_port }}"]
     metrics_path: /api/metrics/prometheus
     scheme: https
     tls_config:

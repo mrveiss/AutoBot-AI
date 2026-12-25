@@ -21,6 +21,7 @@ from media.audio.pipeline import (
     WHISPER_LOAD_RETRY_SECONDS,
     WHISPER_MODEL,
     build_speech_pipeline,
+    loaded_whisper_pipeline,
     whisper_device_kwargs,
 )
 
@@ -109,8 +110,19 @@ def load_recorded(model_id: str) -> Any | None:
         return _loaded.get(model_id)
 
 
+def stalled_fallback() -> tuple[Any, ModelChoice] | None:
+    """The loaded live-speech model in place of a configured one whose load stalled; None when not so."""
+    wanted = env("AUTOBOT_TRANSCRIBER_RECORDED_MODEL")
+    if not wanted or wanted == WHISPER_MODEL or not model_load.stalled({wanted}):
+        return None
+    live = loaded_whisper_pipeline()
+    return None if live is None else (live, _choice(WHISPER_MODEL, NOTE_LOAD_FAILED))
+
+
 def recorded_pipeline(default_loader) -> tuple[Any | None, ModelChoice]:
     """``(pipeline, choice)``; *default_loader* loads the live-speech model. BLOCKING."""
+    if for_recording() and (fallback := stalled_fallback()):
+        return fallback
     choice = select_model()
     if choice.model_id != WHISPER_MODEL:
         pipe = load_recorded(choice.model_id)

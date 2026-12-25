@@ -15,7 +15,7 @@ multiple collections (many-to-many relationship).
 
 import json
 import uuid
-from typing import TYPE_CHECKING, Any, Dict, List
+from typing import TYPE_CHECKING, Any, Callable, Dict, List
 
 from autobot_shared.fact_key_families import FACT_COLLECTIONS_PREFIX
 from autobot_shared.logging_manager import get_logger
@@ -26,7 +26,6 @@ from knowledge.fact_aggregate import invalidates_fact_rows
 from knowledge.fact_delete import FACT_NOT_FOUND
 
 if TYPE_CHECKING:
-    import aioredis
     import redis
 
 logger = get_logger(__name__)
@@ -52,7 +51,7 @@ class CollectionsMixin(CollectionBulkMixin):
 
     # Type hints for attributes from base class
     redis_client: "redis.Redis"
-    _aioredis_client: "aioredis.Redis"
+    redis_ready: Callable[[], bool]
 
     # =========================================================================
     # COLLECTION CRUD OPERATIONS (Issue #412)
@@ -96,7 +95,7 @@ class CollectionsMixin(CollectionBulkMixin):
         metadata: Dict[str, Any] | None = None,
     ) -> Dict[str, Any]:
         """Create a new collection (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -131,7 +130,7 @@ class CollectionsMixin(CollectionBulkMixin):
         Returns:
             Dict with success status and collection data
         """
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -168,7 +167,7 @@ class CollectionsMixin(CollectionBulkMixin):
 
     async def list_collections(self, limit: int = 100, offset: int = 0, sort_by: str = "name") -> Dict[str, Any]:
         """List all collections (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -223,7 +222,7 @@ class CollectionsMixin(CollectionBulkMixin):
         metadata: Dict[str, Any] | None = None,
     ) -> Dict[str, Any]:
         """Update collection metadata (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -268,7 +267,7 @@ class CollectionsMixin(CollectionBulkMixin):
         self, collection_id: str, delete_facts: bool = False, approved: dict | None = None
     ) -> Dict[str, Any]:
         """Delete a collection (Issue #398); ``approved`` {facts, created_at} (#21383) refuses any other one."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -336,7 +335,7 @@ class CollectionsMixin(CollectionBulkMixin):
 
     async def add_facts_to_collection(self, collection_id: str, fact_ids: List[str]) -> Dict[str, Any]:
         """Add facts to a collection (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -391,7 +390,7 @@ class CollectionsMixin(CollectionBulkMixin):
 
     async def remove_facts_from_collection(self, collection_id: str, fact_ids: List[str]) -> Dict[str, Any]:
         """Remove facts from a collection (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -444,7 +443,7 @@ class CollectionsMixin(CollectionBulkMixin):
         include_content: bool = False,
     ) -> Dict[str, Any]:
         """Get all facts in a collection (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -492,7 +491,7 @@ class CollectionsMixin(CollectionBulkMixin):
         Returns:
             Dict with list of collections
         """
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -532,7 +531,7 @@ class CollectionsMixin(CollectionBulkMixin):
         include_metadata: bool = True,
     ) -> Dict[str, Any]:
         """Export all facts in a collection (Issue #398: refactored)."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         try:
@@ -569,7 +568,7 @@ class CollectionsMixin(CollectionBulkMixin):
         self, collection_id: str, confirm: bool = False, approved: dict | None = None
     ) -> Dict[str, Any]:
         """Delete all facts in a collection (Issue #398); ``approved`` {facts, created_at} (#21383) refuses others."""
-        if not self._aioredis_client:
+        if not self.redis_ready():
             return {"success": False, "message": "Redis not available"}
 
         if not confirm:

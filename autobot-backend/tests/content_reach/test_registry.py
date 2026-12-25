@@ -4,7 +4,7 @@
 # Author: mrveiss
 import pytest
 
-from circuit_breaker import CircuitBreakerOpenError
+from autobot_shared.circuit_breaker import CircuitBreakerOpenError
 from content_reach.base import BackendError, ContentBackend, ContentReachResult, ContentRequest
 from content_reach.chain import ContentSourceChain
 from content_reach.registry import ContentSourceRegistry

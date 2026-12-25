@@ -173,7 +173,7 @@ RUN ln -s /app/autobot-backend/database /app/database
 USER autobot
 
 # Environment
-ENV PYTHONPATH=/app:/app/autobot-backend:/app/autobot_shared
+ENV PYTHONPATH=/app:/app/autobot-backend
 # #14544/#14575: the image has no .git and no .env, so
 # autobot_shared.paths.project_root() cannot infer the root by walking up
 # from /app/autobot_shared/paths.py and raises ProjectRootUndeterminable

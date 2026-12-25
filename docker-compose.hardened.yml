@@ -43,10 +43,6 @@ secrets:
   slm_jwt_secret:
     file: ./secrets/slm_jwt_secret.txt
 
-volumes:
-  backend_media_work:
-  worker_media_work:
-
 services:
   # ── Data layer: make filesystems read-only ────────────────────────────────
 
@@ -120,10 +116,6 @@ services:
     environment:
       # Same secret the SLM verifies with (SLM_JWT_SECRET_FILE below); read by ssot_jwt_secret_file.py (#19368).
       AUTOBOT_JWT_SECRET_FILE: /run/secrets/slm_jwt_secret
-      AUTOBOT_MEDIA_WORK_DIR: /app/media-work
-    volumes:
-      # Disk, not memory: a long recording is decoded here (AUTOBOT_MEDIA_WORK_DIR, #23731).
-      - backend_media_work:/app/media-work
     tmpfs:
       - /tmp
       # /app/config is not here: it is writable through the backend_config volume (#23748)
@@ -155,10 +147,6 @@ services:
       - slm_jwt_secret
     environment:
       AUTOBOT_JWT_SECRET_FILE: /run/secrets/slm_jwt_secret  # same image and secret as autobot-backend (#19368)
-      AUTOBOT_MEDIA_WORK_DIR: /app/media-work
-    volumes:
-      # Disk, not memory: a long recording is decoded here (AUTOBOT_MEDIA_WORK_DIR, #23731).
-      - worker_media_work:/app/media-work
     tmpfs:
       - /tmp
       # /app/config is not here: it is writable through the backend_config volume (#23748)

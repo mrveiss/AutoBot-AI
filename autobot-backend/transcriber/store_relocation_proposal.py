@@ -13,12 +13,15 @@ Importing the module registers the handler, so it is in place before any approva
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from autobot_shared.logging_manager import get_logger
+from services.audit.taxonomy import AuditAction
+from services.audit_logger import get_audit_logger
 from services.transcriber_store_relocation_action import (
     ACTION,
     KIND_COPY,
@@ -130,11 +133,24 @@ async def record_recopy(*, ok: bool, body: str) -> None:
 _STAGED_WORD = "Staged"
 
 
-async def recover_run_record() -> None:
-    """Write again the record of a run whose retry a restart lost (#23526).
+async def _success_audited(approval_id) -> bool:
+    """Whether the audit trail holds a successful run of this approval. Raises when it cannot be read."""
+    trail = await get_audit_logger()
+    entries = await trail.query(
+        start_time=datetime.fromtimestamp(0, tz=timezone.utc),
+        limit=1000,
+        operation=AuditAction.TRANSCRIBER_STORE_RELOCATE.value,
+        result="success",
+    )
+    return any((entry.details or {}).get("approval_id") == str(approval_id) for entry in entries)
 
-    What is stored says it ran: the verified copy, staged or already in place, and an approved request with no
-    comment about it. A failed run leaves nothing on disk; the approval dispatcher records that one.
+
+async def recover_run_record() -> None:
+    """Write again the parts of a run's record that a restart lost: the comment, the audit row (#23526).
+
+    What is stored says it ran: the verified copy, staged or already in place, beside an approved request. A
+    failed run leaves nothing on disk; the approval dispatcher records that one. When the audit trail cannot be
+    read, nothing is written and the next start tries again.
     """
     from models.approval import ApprovalComment
     from user_management.database import get_async_session_factory
@@ -149,9 +165,12 @@ async def recover_run_record() -> None:
         query = select(ApprovalComment.id).where(
             ApprovalComment.approval_id == approval.id, ApprovalComment.body.startswith(_STAGED_WORD)
         )
-        if (await db.execute(query)).first() is None:
+        have = {"comment"} if (await db.execute(query)).first() is not None else set()
+        if await _success_audited(approval.id):
+            have.add("audit")
+        if len(have) < 2:
             body = f"{_STAGED_WORD} a verified copy of the store; this record was written again after a restart."
-            await record_on_approval(approval, db, ok=True, body=body)
+            await record_on_approval(approval, db, ok=True, body=body, have=frozenset(have))
 
 
 async def _create_proposal(db, old: Path, new: Path, kind: str, text: tuple[str, str]) -> str:

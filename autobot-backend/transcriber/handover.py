@@ -94,6 +94,16 @@ async def _mark_not_sent(db: Database, recording_id: int) -> None:
     await db.fail_unsent_run(recording_id, recording["run_id"], QUEUE_FAILURE_STAGE, _NOT_SENT)
 
 
+async def _close_cancelled(db: Database, insert: asyncio.Future, dest: Path) -> None:
+    """For a caller that left during the write: mark the row not sent, or remove the file no row names."""
+    try:
+        recording_id = await insert
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+    await _mark_not_sent(db, recording_id)
+
+
 async def _create(db: Database, new: _NewRecording) -> int:
     """The recording row, note and language in the same write."""
     try:
@@ -114,7 +124,7 @@ async def _create(db: Database, new: _NewRecording) -> int:
     try:
         return await asyncio.shield(insert)
     except asyncio.CancelledError:
-        await _mark_not_sent(db, await insert)
+        await asyncio.shield(_close_cancelled(db, insert, new.dest))  # a second cancellation leaves it running
         raise
     except Exception:
         new.dest.unlink(missing_ok=True)  # the row was not written

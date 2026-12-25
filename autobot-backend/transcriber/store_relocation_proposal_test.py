@@ -6,6 +6,7 @@
 
 import pathlib
 import types
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy.dialects import postgresql
@@ -123,25 +124,43 @@ async def test_a_refused_notice_about_two_places_does_not_silence_one_about_an_e
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("comments, written", [([], 1), ([("comment-1",)], 0)])
-async def test_a_run_whose_record_a_restart_lost_is_recorded_again(monkeypatch, comments, written):
+@pytest.mark.parametrize(
+    ("comments", "audited", "written"),
+    [
+        ([], False, [set()]),
+        ([("comment-1",)], False, [{"comment"}]),
+        ([], True, [{"audit"}]),
+        ([("comment-1",)], True, []),
+    ],
+)
+async def test_the_parts_of_a_run_record_a_restart_lost_are_written_again(monkeypatch, comments, audited, written):
     records = []
 
     async def _approved(_db):
-        return "approval"
+        return types.SimpleNamespace(id="approval")
 
-    async def _record(approval, _db, *, ok, body):
-        records.append((approval, ok, body.startswith("Staged")))
+    async def _record(_approval, _db, *, ok, body, have):
+        assert ok and body.startswith("Staged")
+        records.append(set(have))
         return True
 
     session = FakeAsyncSession(results=[FakeResult(comments)])
     monkeypatch.setattr("user_management.database.get_async_session_factory", lambda: lambda: _Scope(session))
     monkeypatch.setattr(proposal, "is_staged", lambda _new: True)
     monkeypatch.setattr(proposal, "_approved_proposal", _approved)
+    monkeypatch.setattr(proposal, "_success_audited", AsyncMock(return_value=audited))
     monkeypatch.setattr(proposal, "record_on_approval", _record)
 
     await proposal.recover_run_record()
-    assert records == [("approval", True, True)] * written
+    assert records == written
+
+
+@pytest.mark.asyncio
+async def test_an_audit_row_is_found_by_the_approval_it_names(monkeypatch):
+    trail = types.SimpleNamespace(query=AsyncMock(return_value=[types.SimpleNamespace(details={"approval_id": "7"})]))
+    monkeypatch.setattr(proposal, "get_audit_logger", AsyncMock(return_value=trail))
+    assert await proposal._success_audited(7) is True
+    assert await proposal._success_audited(8) is False
 
 
 @pytest.mark.asyncio

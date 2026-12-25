@@ -23,8 +23,7 @@ _BENCH = "NOT_KNOWLEDGE: deletes a scratch benchmark collection it created, neve
 ALLOWLIST: dict[str, str] = {
     "autobot-backend/services/kb_wipe_redis.py": "GATED: the executor run only after a #17038 approval (#21048)",
     "autobot-backend/api/cache_redis_databases.py": _CACHE,
-    "autobot-infrastructure/shared/scripts/cache/clear-all-caches.sh": _CACHE,
-    "autobot-infrastructure/shared/scripts/cache/clear-backend-cache.sh": _CACHE,
+    "autobot-infrastructure/shared/scripts/lib/redis-caches.sh": _CACHE,
     "autobot-infrastructure/shared/scripts/utilities/init_memory_graph_redis.py": (
         "NOT_KNOWLEDGE: rebuilds the memory-graph entity indexes without deleting documents"
     ),

@@ -183,7 +183,6 @@ route:autobot-backend/api/ai_stack_integration.py:POST /rag/analyze-documents	#1
 route:autobot-backend/api/ai_stack_integration.py:POST /rag/query	#10603
 route:autobot-backend/api/ai_stack_integration.py:POST /rag/reformulate	#10603
 route:autobot-backend/api/ai_stack_multi_agent.py:POST /orchestrate/multi-agent-query	#10603
-route:autobot-backend/api/alertmanager_webhook.py:GET /alertmanager/health	#10603
 route:autobot-backend/api/analytics.py:GET /dashboard/overview/status/{task_id}	#10603
 route:autobot-backend/api/analytics.py:GET /performance/metrics	#10603
 route:autobot-backend/api/analytics.py:GET /realtime/metrics	#10603

@@ -2262,10 +2262,8 @@ async def _batch_fetch_facts_legacy(kb, fact_keys: list, chunk_size: int = 500) 
 
 
 def _decode_bytes(raw, default: str = "") -> str:
-    """Decode bytes to string (Issue #398: extracted)."""
-    if isinstance(raw, bytes):
-        return raw.decode("utf-8")
-    return str(raw) if raw else default
+    """Decoded text of *raw*; *default* for ``None`` and other empty non-bytes values (#398)."""
+    return str(decode_redis_value(raw)) if raw or raw == b"" else default
 
 
 def _parse_fact_entry(fact_key_bytes, fact_data, get_category_for_source) -> tuple | None:

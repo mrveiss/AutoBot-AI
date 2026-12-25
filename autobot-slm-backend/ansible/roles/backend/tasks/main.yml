@@ -236,7 +236,17 @@
     apply:
       tags: ['backend', 'config']
   vars:
-    scrape_token_env_files: ["{{ autobot_backend_env_file }}", "{{ backend_code_dir | default(backend_install_dir) }}/.env"]
+    # The file systemd loads comes first: an env-only update renders only that one (#23809).
+    scrape_token_env_files: ["{{ backend_code_dir | default(backend_install_dir) }}/.env", "{{ autobot_backend_env_file }}"]
+  tags: ['backend', 'config']
+
+- name: "Backend | Keep the deployed Alertmanager webhook secret (#23809)"
+  ansible.builtin.include_tasks:
+    file: ../../../_shared/tasks/keep_alertmanager_webhook_credential.yml
+    apply:
+      tags: ['backend', 'config']
+  vars:
+    webhook_secret_env_files: ["{{ backend_code_dir | default(backend_install_dir) }}/.env", "{{ autobot_backend_env_file }}"]
   tags: ['backend', 'config']
 
 # #16627 (P1b of #13568): the backend authenticates to Redis as `default` with the
@@ -1832,7 +1842,7 @@
       print('cognition_store seeded:', count, 'chunks')"
     chdir: "{{ backend_code_dir }}"
   environment:
-    PYTHONPATH: "{{ backend_code_dir }}:{{ backend_shared_standalone_dir }}"
+    PYTHONPATH: "{{ backend_code_dir }}:{{ backend_shared_standalone_dir | dirname }}"
   become: true
   become_user: "{{ backend_service_account }}"
   when: _cognition_seed_manifest.stat.exists

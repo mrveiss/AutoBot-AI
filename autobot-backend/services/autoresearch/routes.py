@@ -627,8 +627,8 @@ async def list_pending_approvals(
     async for key in redis.scan_iter("autoresearch:approval:pending:*"):
         raw = await redis.get(key)
         if raw:
-            data = _json.loads(raw if isinstance(raw, str) else raw.decode("utf-8"))
-            key_str = key if isinstance(key, str) else key.decode("utf-8")
+            data = _json.loads(decode_redis_value(raw))
+            key_str = decode_redis_value(key)
             parts = key_str.split(":")
             if len(parts) >= 5:
                 status_key = f"autoresearch:approval:status:{parts[3]}:{parts[4]}"

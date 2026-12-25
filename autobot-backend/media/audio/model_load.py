@@ -151,7 +151,12 @@ async def load_model_for_recording() -> tuple[Any | None, Any]:
         with recorded_model.tracking_models():  # only inside it does the recorded-file setting apply
             return recorded_model.recorded_pipeline(pipeline.get_whisper_pipeline)
 
-    return await _shared_load("recorded", load)
+    try:
+        return await _shared_load("recorded", load)
+    except pipeline.SpeechModelStalledError:
+        if fallback := recorded_model.stalled_fallback():
+            return fallback  # noted on the recording as a failed load is
+        raise
 
 
 async def _shared_load(key: str, load: Callable[[], Any]) -> Any:
