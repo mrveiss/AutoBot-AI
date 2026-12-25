@@ -30,7 +30,7 @@ def main() -> int:
 
     print("\n✓ AlertManager Configuration Files Created:")
     print("  - config/prometheus/alertmanager_rules.yml (23 alert rules)")
-    print("  - config/prometheus/alertmanager.yml (notification config)")
+    print("  - ansible/roles/monitoring/templates/alertmanager.yml.j2 (notification config)")
     print("  - Prometheus config updated with AlertManager integration")
 
     print("\n✓ WebSocket Webhook Endpoint Created:")
@@ -52,7 +52,7 @@ def main() -> int:
 
     print("\n📋 Next Steps to Deploy:")
     print("1. Install AlertManager: docker run -d -p 9093:9093 prom/alertmanager")
-    print("2. Mount config: -v ./config/prometheus/alertmanager.yml:/etc/alertmanager/alertmanager.yml")
+    print("2. Write alertmanager.yml and its secret file: docs/security/WEBHOOK_AUTHENTICATION.md")
     print("3. Mount rules: -v ./config/prometheus/alertmanager_rules.yml:/etc/prometheus/alertmanager_rules.yml")
     print("4. Restart Prometheus to load AlertManager integration")
     print("5. Verify webhook: curl http://10.0.0.1:8001/api/webhook/alertmanager/health")

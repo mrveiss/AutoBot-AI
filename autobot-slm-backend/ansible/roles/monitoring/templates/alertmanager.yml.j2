@@ -1,4 +1,5 @@
 # AlertManager Configuration for AutoBot
+# Rendered by the monitoring role (tasks/alertmanager_config.yml); edit the template, not the installed file.
 # Phase 3: Alert Migration (Issue #346)
 # Enhanced with notification channels (Issue #69)
 # Copyright (c) 2025 mrveiss
@@ -111,18 +112,24 @@ route:
 receivers:
   # Default receiver - WebSocket broadcast to frontend
   - name: 'default'
-    webhook_configs:
-      - url: 'http://localhost:8001/api/webhook/alertmanager'
+    # Every other receiver reuses this list, so none can post without the credential (#23809).
+    webhook_configs: &autobot_webhook
+      - url: '{{ alertmanager_webhook_url }}'
         send_resolved: true
-        http_config:
-          follow_redirects: true
         max_alerts: 0  # No limit on alerts per request
+        http_config:
+          # The file, never the value: it is read on every request, so a new secret needs no restart.
+          authorization:
+            credentials_file: '{{ alertmanager_webhook_secret_file }}'
+          # The credential is added to every request, a redirected one included.
+          follow_redirects: false
+          tls_config:
+            insecure_skip_verify: true  # nginx's node certificate is self-signed, as for Prometheus (#944)
+# The rest is Alertmanager's own template syntax, not Ansible's. {% raw %}
 
   # Critical alerts - WebSocket + optional email/Slack
   - name: 'critical-alerts'
-    webhook_configs:
-      - url: 'http://localhost:8001/api/webhook/alertmanager'
-        send_resolved: true
+    webhook_configs: *autobot_webhook
     # Uncomment when email is configured:
     # email_configs:
     #   - to: '${ALERT_EMAIL_TO}'
@@ -138,21 +145,15 @@ receivers:
 
   # High severity alerts
   - name: 'high-alerts'
-    webhook_configs:
-      - url: 'http://localhost:8001/api/webhook/alertmanager'
-        send_resolved: true
+    webhook_configs: *autobot_webhook
 
   # Medium severity alerts
   - name: 'medium-alerts'
-    webhook_configs:
-      - url: 'http://localhost:8001/api/webhook/alertmanager'
-        send_resolved: true
+    webhook_configs: *autobot_webhook
 
   # Circuit breaker alerts (Issue #69)
   - name: 'circuit-breaker-alerts'
-    webhook_configs:
-      - url: 'http://localhost:8001/api/webhook/alertmanager'
-        send_resolved: true
+    webhook_configs: *autobot_webhook
     # Uncomment for Slack notifications:
     # slack_configs:
     #   - channel: '#autobot-alerts'
@@ -162,21 +163,15 @@ receivers:
 
   # Redis alerts (Issue #69)
   - name: 'redis-alerts'
-    webhook_configs:
-      - url: 'http://localhost:8001/api/webhook/alertmanager'
-        send_resolved: true
+    webhook_configs: *autobot_webhook
 
   # NPU alerts (Issue #69)
   - name: 'npu-alerts'
-    webhook_configs:
-      - url: 'http://localhost:8001/api/webhook/alertmanager'
-        send_resolved: true
+    webhook_configs: *autobot_webhook
 
   # Security alerts (Issue #69) - high priority
   - name: 'security-alerts'
-    webhook_configs:
-      - url: 'http://localhost:8001/api/webhook/alertmanager'
-        send_resolved: true
+    webhook_configs: *autobot_webhook
     # Uncomment for email notifications:
     # email_configs:
     #   - to: '${ALERT_SECURITY_EMAIL}'
@@ -186,15 +181,11 @@ receivers:
 
   # Service alerts
   - name: 'service-alerts'
-    webhook_configs:
-      - url: 'http://localhost:8001/api/webhook/alertmanager'
-        send_resolved: true
+    webhook_configs: *autobot_webhook
 
   # Error alerts
   - name: 'error-alerts'
-    webhook_configs:
-      - url: 'http://localhost:8001/api/webhook/alertmanager'
-        send_resolved: true
+    webhook_configs: *autobot_webhook
 
 # Inhibition rules - suppress alerts when other alerts are firing
 inhibit_rules:
@@ -273,3 +264,4 @@ inhibit_rules:
     target_match:
       alertname: 'ConnectionExhaustion'
     equal: ['database']
+# {% endraw %}

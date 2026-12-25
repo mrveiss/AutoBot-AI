@@ -1,0 +1,6 @@
+---
+type: fix
+scope: monitoring
+issue: 23809
+---
+Alerts from the Alertmanager that the monitoring role installs now reach the backend, which refused every one of them because the installed config sent no secret. The SLM generates the secret and delivers it to both sides, and an install fails when the backend refuses the webhook. On hosts that already run Alertmanager, run two updates from the SLM: the first installs the SLM that generates the secret, the second delivers it. An `alertmanager.yml` edited on the host is kept and needs the credential added by hand (docs/security/WEBHOOK_AUTHENTICATION.md). An `ALERTMANAGER_WEBHOOK_SECRET` set by hand is replaced; set `alertmanager_webhook_secret` in the SLM Secrets UI to keep your own value.

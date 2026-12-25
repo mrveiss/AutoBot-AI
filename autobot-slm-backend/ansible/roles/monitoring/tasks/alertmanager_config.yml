@@ -1,0 +1,35 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# Alertmanager's routing config and the secret its webhook presents (#23809). In a file of its own so the builtin
+# updater can deliver both to a host that already runs Alertmanager, without the install half.
+#
+# Run after prometheus_config.yml, which decides how this host reaches the backend.
+---
+
+# A run that carries no secret leaves an existing file alone, as for the scrape token.
+- name: "Alertmanager | Write the webhook secret file (#23809)"
+  ansible.builtin.copy:
+    content: "{{ alertmanager_webhook_secret | trim }}"
+    dest: "{{ alertmanager_webhook_secret_file }}"
+    owner: root
+    group: "{{ alertmanager_group }}"
+    mode: "0640"
+  when: (alertmanager_webhook_secret | default('') | trim) | length > 0
+  no_log: true
+
+# Validated with the binary's own amtool before it replaces the live file, so a
+# bad routing config fails the play instead of taking alert delivery down.
+- name: "Alertmanager | Render the routing config (#18556, #23809)"
+  ansible.builtin.template:
+    src: alertmanager.yml.j2
+    dest: "{{ alertmanager_config_dir }}/alertmanager.yml"
+    owner: "{{ alertmanager_user }}"
+    group: "{{ alertmanager_group }}"
+    mode: "0644"
+    validate: "{{ alertmanager_install_dir }}/amtool check-config %s"
+    backup: true
+  when: alertmanager_render_config | bool
+  notify: Restart alertmanager

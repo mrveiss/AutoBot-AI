@@ -1,0 +1,55 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# Deliver the Alertmanager config and webhook secret to a host that already runs Alertmanager (#23809).
+# Alertmanager is opt-in, so any other host is left without it. A routing config edited by hand is kept: only a file
+# the repo shipped, or one rendered from the template, is replaced.
+#
+# Run after prometheus_config.yml, as alertmanager_config.yml.
+---
+
+- name: "Alertmanager | Stat the installed unit (#23809)"
+  ansible.builtin.stat:
+    path: /etc/systemd/system/alertmanager.service
+  register: _alertmanager_unit
+
+- name: "Alertmanager | Stat the installed routing config (#23809)"
+  ansible.builtin.stat:
+    path: "{{ alertmanager_config_dir }}/alertmanager.yml"
+    checksum_algorithm: sha1
+  register: _alertmanager_installed_config
+
+- name: "Alertmanager | Look for the template's marker in the routing config (#23809)"
+  ansible.builtin.command:
+    argv: [grep, -qF, "Rendered by the monitoring role", "{{ alertmanager_config_dir }}/alertmanager.yml"]
+  register: _alertmanager_marker
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: _alertmanager_installed_config.stat.exists
+
+- name: "Alertmanager | Decide whether the routing config is ours to replace (#23809)"
+  ansible.builtin.set_fact:
+    _alertmanager_config_is_ours: >-
+      {{ _alertmanager_unit.stat.exists
+      and (not _alertmanager_installed_config.stat.exists
+      or _alertmanager_marker.rc | default(1) == 0
+      or _alertmanager_installed_config.stat.checksum in alertmanager_shipped_config_checksums) }}
+
+- name: "Alertmanager | Deliver the webhook secret, and the config when it is ours (#23809)"
+  ansible.builtin.include_tasks: alertmanager_config.yml
+  vars:
+    alertmanager_render_config: "{{ _alertmanager_config_is_ours }}"
+  when: _alertmanager_unit.stat.exists
+
+- name: "Alertmanager | Report a routing config that was edited by hand (#23809)"
+  ansible.builtin.debug:
+    msg: >-
+      {{ alertmanager_config_dir }}/alertmanager.yml was edited on this host, so it was kept. The backend refuses its
+      alerts until its webhook sends the secret in {{ alertmanager_webhook_secret_file }}:
+      docs/security/WEBHOOK_AUTHENTICATION.md shows the setting.
+  when:
+    - _alertmanager_unit.stat.exists
+    - not (_alertmanager_config_is_ours | bool)

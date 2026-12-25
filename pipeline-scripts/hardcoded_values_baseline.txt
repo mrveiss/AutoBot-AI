@@ -667,7 +667,6 @@
 1|other|autobot-infrastructure/shared/config/logging/loki/grafana-datasources.yml|http://loki:3100
 1|other|autobot-infrastructure/shared/config/npu_workers.example.yaml|300
 1|other|autobot-infrastructure/shared/config/npu_workers.example.yaml|60
-10|ssot|autobot-infrastructure/shared/config/prometheus/alertmanager.yml|:8001
 2|other|autobot-infrastructure/shared/config/rollback.yml|120
 1|other|autobot-infrastructure/shared/config/rollback.yml|30
 1|other|autobot-infrastructure/shared/config/rollback.yml|300

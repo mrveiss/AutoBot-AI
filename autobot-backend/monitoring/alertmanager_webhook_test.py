@@ -672,15 +672,15 @@ class TestAlertManagerConfig:
 
     @pytest.fixture
     def alertmanager_config(self):
-        """Load AlertManager config YAML"""
+        """The config the monitoring role renders (#23809)"""
         import pathlib
 
+        import jinja2
         import yaml
 
-        repo_root = pathlib.Path(__file__).parent.parent.parent
-        config_path = repo_root / "autobot-infrastructure" / "shared" / "config" / "prometheus" / "alertmanager.yml"
-        with open(config_path, "r", encoding="utf-8") as f:
-            return yaml.safe_load(f)
+        role = pathlib.Path(__file__).parents[2] / "autobot-slm-backend/ansible/roles/monitoring"
+        template = jinja2.Template((role / "templates/alertmanager.yml.j2").read_text(encoding="utf-8"))
+        return yaml.safe_load(template.render(alertmanager_webhook_url="https://backend/api/webhook/alertmanager"))
 
     def test_receivers_defined(self, alertmanager_config):
         """Verify required receivers are defined"""
@@ -717,8 +717,7 @@ class TestAlertManagerConfig:
         for receiver in alertmanager_config["receivers"]:
             if "webhook_configs" in receiver:
                 for webhook in receiver["webhook_configs"]:
-                    assert ":8001" in webhook["url"]
-                    assert "/api/webhook/alertmanager" in webhook["url"]
+                    assert webhook["url"] == "https://backend/api/webhook/alertmanager"
 
     def test_inhibition_rules_defined(self, alertmanager_config):
         """Verify circuit breaker inhibition rules are defined"""

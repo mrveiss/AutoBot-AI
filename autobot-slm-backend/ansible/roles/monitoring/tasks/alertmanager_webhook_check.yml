@@ -1,0 +1,85 @@
+# Copyright 2025-2026 mrveiss
+# SPDX-License-Identifier: Apache-2.0
+# AutoBot - AI-Powered Automation Platform
+# Author: mrveiss
+#
+# Post to the backend's webhook what Alertmanager posts, with the installed secret, and fail when the backend refuses
+# it (#23809). The payload carries no alerts, so nothing is shown to users.
+# With alertmanager_webhook_allow_undelivered, a secret missing on either side is reported instead.
+---
+
+- name: "Alertmanager | Stat the webhook secret file (#23809)"
+  ansible.builtin.stat:
+    path: "{{ alertmanager_webhook_secret_file }}"
+  register: _alertmanager_secret_file
+
+- name: "Alertmanager | Report that no webhook secret has been delivered (#23809)"
+  ansible.builtin.debug:
+    msg: >-
+      No webhook secret on this host, so the backend refuses every alert. The SLM generates it at startup and
+      delivers it on the next deploy or update that it starts.
+  when: not _alertmanager_secret_file.stat.exists
+
+- name: "Alertmanager | Check the webhook with the installed secret (#23809)"
+  when:
+    - alertmanager_webhook_verify | bool
+    - autobot_restart_services | default(true) | bool  # without a restart the backend may not have read the secret
+    - not ansible_check_mode
+    - _alertmanager_secret_file.stat.exists or not (alertmanager_webhook_allow_undelivered | bool)
+  block:
+    - name: "Alertmanager | Require a webhook secret (#23809)"
+      ansible.builtin.assert:
+        that: _alertmanager_secret_file.stat.exists
+        fail_msg: "{{ alertmanager_webhook_secret_file }} is missing: start this deploy from the SLM, which holds the secret."
+
+    - name: "Alertmanager | Read the installed webhook secret (#23809)"
+      ansible.builtin.slurp:
+        src: "{{ alertmanager_webhook_secret_file }}"
+      register: _alertmanager_installed_secret
+      no_log: true
+
+    - name: "Alertmanager | Post an empty alert group to the backend (#23809)"
+      ansible.builtin.uri:
+        url: "{{ alertmanager_webhook_url }}"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ _alertmanager_installed_secret.content | b64decode | trim }}"
+        body_format: json
+        body:
+          version: "4"
+          groupKey: "autobot-deploy-check"
+          status: "resolved"
+          receiver: "default"
+          groupLabels: {}
+          commonLabels: {}
+          commonAnnotations: {}
+          externalURL: "http://{{ alertmanager_listen_address }}:{{ alertmanager_port }}"
+          alerts: []
+        follow_redirects: none
+        validate_certs: false
+      register: _alertmanager_webhook_check
+      retries: "{{ alertmanager_health_check_retries }}"
+      delay: "{{ alertmanager_health_check_delay }}"
+      until: _alertmanager_webhook_check.status | default(0) in [200, 401, 403, 503]
+      failed_when: false
+      changed_when: false
+      no_log: true  # the request carries the secret; the next task reports the outcome
+
+    - name: "Alertmanager | Report a backend that has no webhook secret yet (#23809)"
+      ansible.builtin.debug:
+        msg: >-
+          The backend has no ALERTMANAGER_WEBHOOK_SECRET yet, so it refuses every alert. Update the backend's node
+          from the SLM.
+      when:
+        - alertmanager_webhook_allow_undelivered | bool
+        - _alertmanager_webhook_check.status | default(0) == 503
+
+    - name: "Alertmanager | Fail when the backend refuses the webhook (#23809)"
+      ansible.builtin.assert:
+        that: >-
+          _alertmanager_webhook_check.status | default(0) == 200
+          or (alertmanager_webhook_allow_undelivered | bool and _alertmanager_webhook_check.status | default(0) == 503)
+        fail_msg: >-
+          {{ alertmanager_webhook_url }} answered {{ _alertmanager_webhook_check.status | default('nothing') }}, so
+          alerts are not delivered. 503: the backend has no ALERTMANAGER_WEBHOOK_SECRET. 403: it has a different one.
+          Update the backend's node from the SLM, then run this again. -1: the backend did not answer.

@@ -127,6 +127,13 @@
       - "{{ backend_services_env_dest }}"
       - "{{ autobot_backend_env_file }}"
 
+# #23809: rendered only when there is one, so a run without it must read the deployed value first.
+- name: "Backend | Keep the deployed Alertmanager webhook secret (#23809)"
+  ansible.builtin.include_tasks: ../../../_shared/tasks/keep_alertmanager_webhook_credential.yml
+  vars:
+    webhook_secret_env_files: ["{{ backend_services_env_dest }}", "{{ autobot_backend_env_file }}"]
+  tags: ['backend', 'config']
+
 - name: Generate environment configuration
   template:
     src: backend.env.j2

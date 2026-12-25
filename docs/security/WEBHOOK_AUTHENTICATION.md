@@ -79,18 +79,18 @@ Two properties this shape guarantees (#13162):
 
 **Purpose:** Receives alerts from Prometheus AlertManager.
 
-**Authentication Method:** Custom header validation
+**Authentication Method:** Shared secret, sent as a bearer token
 
-**Configuration:**
-```bash
-# Environment variable
-export ALERTMANAGER_WEBHOOK_SECRET="your-secret-here"
-```
+**Configuration:** `ALERTMANAGER_WEBHOOK_SECRET` in the backend's environment. The SLM generates it and deploys deliver it (see
+[AlertManager Webhook Setup](#alertmanager-webhook-setup)).
 
 **Authentication Header:**
 ```
-X-AlertManager-Secret: <secret_value>
+Authorization: Bearer <secret_value>
 ```
+
+A sender that can set its own headers may use `X-AlertManager-Secret: <secret_value>` instead. Alertmanager 0.26.0, the
+release we install, cannot.
 
 **Security Behavior:**
 
@@ -101,33 +101,8 @@ X-AlertManager-Secret: <secret_value>
 | Header invalid | `403 Forbidden` | Reject request |
 | Header valid | `200 OK` | Process webhook |
 
-**Implementation:**
-```python
-# autobot-backend/api/alertmanager_webhook.py:42-65
-
-webhook_secret = os.environ.get("ALERTMANAGER_WEBHOOK_SECRET")
-if not webhook_secret:
-    logger.error("AlertManager webhook secret not configured - failing closed")
-    raise HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="Webhook authentication not configured",
-    )
-
-request_secret = request.headers.get("X-AlertManager-Secret")
-if not request_secret:
-    logger.warning("AlertManager webhook authentication failed - missing secret header")
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Missing authentication header",
-    )
-
-if request_secret != webhook_secret:
-    logger.warning("AlertManager webhook authentication failed - invalid secret")
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="Invalid authentication credentials",
-    )
-```
+**Implementation:** `verify_alertmanager_secret` in `autobot-backend/api/alertmanager_webhook.py`, a route dependency, so it
+runs before the body is validated. The comparison is constant-time.
 
 ## Deployment Requirements
 
@@ -140,18 +115,39 @@ if request_secret != webhook_secret:
 
 ### AlertManager Webhook Setup
 
-1. Set `ALERTMANAGER_WEBHOOK_SECRET` environment variable on AutoBot backend
-2. Configure AlertManager to include the secret in webhook requests:
+On hosts the SLM deploys, the SLM generates and delivers the secret (#23809):
+
+1. The SLM generates `alertmanager_webhook_secret` once at startup and keeps it in its secret store.
+2. A deploy or update started from the SLM writes it to the backend's environment, and on a host that runs Alertmanager to a
+   file only root and the `alertmanager` group can read.
+3. The monitoring role then posts an empty alert group to the webhook, and the play fails when the backend refuses it.
+   The check is skipped when `autobot_restart_services` is false.
+
+After a first install, or the first update to a release with this feature, run one more update from the SLM: the secret is
+generated when the new SLM starts, after that run began. Until both sides have it, updates report the missing secret
+instead of failing.
+
+A deploy replaces an `ALERTMANAGER_WEBHOOK_SECRET` set by hand in the backend's environment. To choose the value, set
+`alertmanager_webhook_secret` in the SLM Secrets UI.
+
+An update keeps an `alertmanager.yml` that was edited on the host. It writes the secret file, and you add the `http_config`
+below to each webhook yourself.
+
+For an Alertmanager you run yourself, put the backend's `ALERTMANAGER_WEBHOOK_SECRET` in a file Alertmanager can read and name
+that file:
 
 ```yaml
 # alertmanager.yml
 receivers:
   - name: 'autobot-alerts'
     webhook_configs:
-      - url: 'http://autobot-backend:8001/api/webhook/alertmanager'
+      - url: 'https://<backend-host>:8443/api/webhook/alertmanager'
         http_config:
-          headers:
-            X-AlertManager-Secret: '<your-secret-here>'
+          authorization:
+            credentials_file: '/etc/alertmanager/autobot-webhook-secret'
+          follow_redirects: false
+          tls_config:
+            insecure_skip_verify: true  # for the self-signed node certificate
 ```
 
 ## Security Testing
@@ -204,10 +200,9 @@ Comprehensive tests in `autobot-backend/api/webhook_authentication_security_test
 3. Monitor Redis logs for unauthorized attempts
 
 **AlertManager:**
-1. Rotate `ALERTMANAGER_WEBHOOK_SECRET` environment variable
-2. Update AlertManager configuration with new secret
-3. Restart both AutoBot backend and AlertManager
-4. Audit logs for timeframe when secret was compromised
+1. Update `alertmanager_webhook_secret` in the SLM Secrets UI
+2. Run an update of the backend and monitoring nodes from the SLM; alerts are refused until both have it
+3. Audit logs for timeframe when secret was compromised
 
 ### Monitoring
 

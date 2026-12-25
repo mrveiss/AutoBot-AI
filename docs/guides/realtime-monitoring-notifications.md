@@ -1971,8 +1971,12 @@ receivers:
   - name: 'autobot-webhook'
     webhook_configs:
       - url: 'https://<backend-ip>:8443/api/webhook/alertmanager'
-        tls_config:
-          insecure_skip_verify: true
+        http_config:
+          authorization:
+            credentials_file: '/etc/alertmanager/autobot-webhook-secret'  # docs/security/WEBHOOK_AUTHENTICATION.md
+          follow_redirects: false
+          tls_config:
+            insecure_skip_verify: true
         send_resolved: true
 ```
 
