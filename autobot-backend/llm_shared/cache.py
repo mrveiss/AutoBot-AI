@@ -14,11 +14,14 @@ Provides significant performance improvements:
 
 import asyncio
 import json
+import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, List
 
 import xxhash
 
+from autobot_shared.audit_chain import canonical_bytes
+from autobot_shared.content_digest import content_digest
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_client import get_async_redis_client
 from autobot_shared.singleton_factory import lazy_singleton
@@ -26,6 +29,20 @@ from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import ModelConfig
 
 logger = get_logger(__name__)
+
+
+def _json_schema_digest(schema: Dict[str, Any] | None) -> str | None:
+    """Digest of *schema* as canonical JSON, so key order does not matter; None when unset (#23584).
+
+    A schema with no JSON form gets a fresh value each call: the request never shares a reply, and never fails.
+    """
+    if schema is None:
+        return None
+    try:
+        return content_digest(canonical_bytes(schema))
+    except (TypeError, ValueError, RecursionError) as e:
+        logger.warning("json_schema has no canonical JSON form, reply will not be reused: %s", type(e).__name__)
+        return uuid.uuid4().hex
 
 
 @dataclass
@@ -130,6 +147,8 @@ class LLMResponseCache:
         top_p: float | None = None,
         max_tokens: int | None = None,
         structured_output: bool = False,
+        provider: str | None = None,
+        json_schema: Dict[str, Any] | None = None,
     ) -> str:
         """
         Generate cache key with high-performance xxhash (3-5x faster than MD5).
@@ -150,6 +169,8 @@ class LLMResponseCache:
             structured_output: Whether JSON output is forced — part of the key so
                 a structured request never reuses a free-text cached response,
                 and vice versa (#10665).
+            provider: The provider the caller asked for; different providers answer differently (#23584).
+            json_schema: The schema a structured reply must match, keyed by its canonical digest (#23584).
 
         Returns:
             Cache key string in format "llm_cache:{hash}"
@@ -163,6 +184,8 @@ class LLMResponseCache:
             top_p,
             max_tokens,
             structured_output,
+            provider,
+            _json_schema_digest(json_schema),
         )
 
         # xxhash is 3-5x faster than MD5 for cache key generation.

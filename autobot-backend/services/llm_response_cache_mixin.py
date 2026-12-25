@@ -5,13 +5,14 @@
 """The L1/L2 response-cache methods of ``LLMService``, split out of ``llm_service.py`` (#10597, #3858, #23428).
 
 ``LLMService`` inherits them; they read ``self._response_cache``. The cache key carries every sampling field that
-changes the reply, ``top_p`` included, so two requests that differ only in ``top_p`` never share an entry.
+changes the reply, ``top_p`` included, so two requests that differ only in ``top_p`` never share an entry. It also
+carries the requested provider and the ``json_schema`` (#23584).
 """
 
 from __future__ import annotations
 
 import time
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
@@ -54,6 +55,7 @@ class LLMResponseCacheMixin:
             max_tokens=tokens,
             structured_output=request.structured_output,
             top_p=request.top_p,
+            json_schema=request.json_schema,
         )
         if cached is not None:
             self._calculate_cache_hit_rate(cached)
@@ -103,13 +105,14 @@ class LLMResponseCacheMixin:
         max_tokens: int | None = None,
         structured_output: bool = False,
         top_p: float | None = None,
+        json_schema: Dict[str, Any] | None = None,
     ) -> tuple:
         """Look up L1/L2 cache for a chat request.
 
         Mirrors the cache-check block in ``LLMInterface._check_cache``
         (interface.py line 765).  Shared by ``chat()`` (#10597) and the
-        optimized vLLM path; ``temperature``, ``max_tokens``, ``top_p`` and
-        ``structured_output`` are part of the cache key so calls differing only
+        optimized vLLM path; ``provider``, ``temperature``, ``max_tokens``,
+        ``top_p``, ``structured_output`` and ``json_schema`` are part of the cache key so calls differing only
         in those don't collide. An unset ``top_p`` keys as ``None``, distinct from any explicit value:
         providers resolve an unset value differently (the OpenAI-compatible wire sends 1.0, Ollama the
         setting), so equating it with ``config.llm_top_p`` could reuse a reply sampled differently (#23428).
@@ -124,6 +127,8 @@ class LLMResponseCacheMixin:
             top_p=top_p,
             max_tokens=max_tokens,
             structured_output=structured_output,
+            provider=provider,
+            json_schema=json_schema,
         )
         cached = await self._response_cache.get(cache_key)
         if cached is not None:
@@ -146,8 +151,8 @@ class LLMResponseCacheMixin:
     async def _optimized_lookup(self, request: LLMRequest, messages: List[Dict[str, str]], start_time: float) -> tuple:
         """``chat_optimized``'s cache lookup, keyed like ``chat()``.
 
-        The key carries the temperature inference will use (#23502, not a fixed 0.7), ``max_tokens`` and
-        ``structured_output``, so requests differing only in those never share a reply.
+        The key carries the temperature inference will use (#23502, not a fixed 0.7), ``max_tokens``,
+        ``structured_output`` and ``json_schema``, so requests differing only in those never share a reply.
 
         A streamed request is never cached: ``(None, None)``. Otherwise ``(LLMResponse, key)`` on a hit and
         ``(None, key)`` on a miss.
@@ -164,6 +169,7 @@ class LLMResponseCacheMixin:
             max_tokens=request.max_tokens,
             structured_output=request.structured_output,
             top_p=request.top_p,
+            json_schema=request.json_schema,
         )
 
     async def _optimized_store_cache(self, cache_key: str, response: LLMResponse, request_id: str) -> None:
