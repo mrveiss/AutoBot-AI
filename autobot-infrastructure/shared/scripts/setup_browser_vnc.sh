@@ -82,11 +82,11 @@ run_on_browser_vm "nohup /usr/bin/websockify \
     --cert=${TLS_REMOTE_CERT_DIR}/server-cert.pem \
     --key=${TLS_REMOTE_CERT_DIR}/server-key.pem \
     --ssl-only \
-    localhost:6080 \
+    localhost:${AUTOBOT_VNC_PORT} \
     localhost:5901 \
     > /tmp/websockify.log 2>&1 &"
 sleep 2
-echo "  websockify started on port 6080"
+echo "  websockify started on port ${AUTOBOT_VNC_PORT}"
 
 # Step 6: Configure Playwright for headed mode
 echo "[6/7] Configuring Playwright for headed mode..."
@@ -123,7 +123,7 @@ echo "========================================="
 echo ""
 echo "VNC Access (password-protected):"
 echo "  - VNC Server: $BROWSER_VM_IP:5901"
-echo "  - noVNC Web:  http://$BROWSER_VM_IP:6080/vnc.html"
+echo "  - noVNC Web:  http://$BROWSER_VM_IP:${AUTOBOT_VNC_PORT}/vnc.html"
 echo ""
 echo "Playwright:"
 echo "  - API Server: http://$BROWSER_VM_IP:${AUTOBOT_BROWSER_SERVICE_PORT}"

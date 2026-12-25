@@ -96,7 +96,7 @@ run_on_browser_vm "sudo systemctl status browser-vnc.service browser-vnc-websock
 echo ""
 echo "Access Points:"
 echo "  - VNC Server: $BROWSER_VM_IP:5901"
-echo "  - noVNC Web:  http://$BROWSER_VM_IP:6080/vnc.html"
+echo "  - noVNC Web:  http://$BROWSER_VM_IP:${AUTOBOT_VNC_PORT}/vnc.html"
 echo "  - Playwright: http://$BROWSER_VM_IP:${AUTOBOT_BROWSER_SERVICE_PORT} (headed mode on DISPLAY :1)"
 echo ""
 echo "Service Management:"
