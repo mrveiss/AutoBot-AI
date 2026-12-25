@@ -12,7 +12,7 @@ A copy is a type test on a value plus a strict UTF-8 decode of that same value, 
 
 * a ternary, either way round (``isinstance(x, bytes)`` or ``isinstance(x, str) else x.decode()``);
 * an ``if`` statement that holds the decode, in either branch, with or without ``return`` or ``try``;
-* an ``if`` that returns or continues, followed by the decode;
+* an ``if`` that leaves early (``return``, ``continue``, ``raise``, ``break``), followed by the decode;
 * the test may be ``isinstance``, ``type(x) is bytes`` or ``hasattr(x, "decode")``, and ``x`` may be any
   expression, a call included (``isinstance(d.get("k"), bytes)``).
 
@@ -25,7 +25,9 @@ copy is gone.
 
 Blind spots: a decode with no type test around it, a test and decode on differently written expressions
 (``v = d[k]`` tested as ``d[k]``), a test inside ``and``/``or`` or a comprehension filter alone, a test held
-in a variable (``flag = isinstance(x, bytes)``), ``match`` statements, and ``codecs.decode``.
+in a variable (``flag = isinstance(x, bytes)``), ``match`` statements, ``codecs.decode``, ``bytes.decode(x)`` and
+``map(bytes.decode, xs)``, an encoding written ``"utf_8"`` or held in a constant, and ``str(x, "utf-8")`` split
+over lines in a file with no ``.decode(`` (the prefilter skips it).
 """
 
 from __future__ import annotations
@@ -101,7 +103,7 @@ def _copies_in_block(statements: list) -> list[tuple[int, set[ast.AST]]]:
     """``if`` that leaves early, then the decode among the statements after it."""
     found = []
     for index, stmt in enumerate(statements):
-        if isinstance(stmt, ast.If) and isinstance(stmt.body[-1], (ast.Return, ast.Continue)):
+        if isinstance(stmt, ast.If) and isinstance(stmt.body[-1], (ast.Return, ast.Continue, ast.Raise, ast.Break)):
             found.append((stmt.lineno, _decodes_of(statements[index + 1 :], _type_tested_values(stmt.test))))
     return found
 
@@ -118,18 +120,28 @@ def _copies_at(node: ast.AST) -> list[tuple[int, set[ast.AST]]]:
     return found
 
 
-def inline_copies(source: str) -> int:
-    """How many decode copies *source* holds, not counting ones with a recorded reason."""
+def copy_sites(source: str) -> list[tuple[int, int]]:
+    """``(line of the decode, line of its type test)`` per copy that has no recorded reason."""
     if not _MAY_DECODE.search(source):
-        return 0
+        return []
     lines = source.splitlines()
-    copies: set[ast.AST] = set()
+    copies: dict[ast.AST, int] = {}
     excused: set[ast.AST] = set()
     for node in ast.walk(parse_cache.parse(source)):
         for line, decodes in _copies_at(node):
             recorded = any(_NOT_A_REPLY.search(text) for text in lines[max(line - 2, 0) : line])
-            (excused if recorded else copies).update(decodes)
-    return len(copies - excused)
+            if recorded:
+                excused.update(decodes)
+                continue
+            for decode in decodes:
+                copies.setdefault(decode, line)
+    return sorted((decode.lineno, line) for decode, line in copies.items() if decode not in excused)
+
+
+def _describe(rel: str, sites: list[tuple[int, int]], pending: int) -> str:
+    """One file's mismatch, with ``file:line`` for each copy and where a reason marker would count."""
+    where = "".join(f"\n    {rel}:{line} (a marker counts on line {test} or {test - 1})" for line, test in sites)
+    return f"{rel}: {len(sites)} copies, {pending} pending{where}"
 
 
 def _discover(root) -> list[str]:
@@ -155,15 +167,15 @@ def test_no_inline_copy_outside_the_home() -> None:
     files = REACH.examined(root)
     found = {}
     for rel in files:
-        count = inline_copies((root / rel).read_text(encoding="utf-8", errors="replace")) if rel != HOME else 0
-        if count:
-            found[rel] = count
+        sites = copy_sites((root / rel).read_text(encoding="utf-8", errors="replace")) if rel != HOME else []
+        if sites:
+            found[rel] = sites
     REACH.completed(files, root)
     expected = {rel: count for rel, (count, _why) in PENDING_COPIES.items()}
     wrong = [
-        f"{rel}: {found.get(rel, 0)} copies, {expected.get(rel, 0)} pending"
+        _describe(rel, found.get(rel, []), expected.get(rel, 0))
         for rel in sorted(found.keys() | expected.keys())
-        if found.get(rel, 0) != expected.get(rel, 0)
+        if len(found.get(rel, [])) != expected.get(rel, 0)
     ]
     assert not wrong, (
         "use autobot_shared.redis_utils.decode_redis_value (#22825), or drop a stale PENDING_COPIES entry:\n  "
@@ -173,7 +185,7 @@ def test_no_inline_copy_outside_the_home() -> None:
 
 def test_the_matcher_sees_the_home_so_an_empty_sweep_cannot_pass() -> None:
     """Population floor on the matcher itself: the home spells it once, so a drifted matcher finds none."""
-    assert inline_copies((repo_root() / HOME).read_text(encoding="utf-8")) == 1
+    assert len(copy_sites((repo_root() / HOME).read_text(encoding="utf-8"))) == 1
 
 
 @pytest.mark.parametrize(
@@ -195,22 +207,24 @@ def test_the_matcher_sees_the_home_so_an_empty_sweep_cannot_pass() -> None:
         "if type(v) is bytes:\n    v = v.decode()",
         'if hasattr(v, "decode"):\n    v = v.decode()',
         "if isinstance(row[0], bytes):\n    name = row[0].decode()",
+        "def f(v):\n    if isinstance(v, str):\n        raise ValueError(v)\n    return v.decode()",
+        "for v in vs:\n    if isinstance(v, str):\n        break\n    out.append(v.decode())",
     ],
 )
 def test_matcher_flags_every_spelling(source: str) -> None:
-    assert inline_copies(source) == 1, source
+    assert len(copy_sites(source)) == 1, source
 
 
 @pytest.mark.parametrize(
     "source",
     [
-        "x = decode_redis_value(v)",
-        "x = str(decode_redis_value(v))",
+        "x = decode_redis_value(v)\ny = w.decode()",
+        "x = str(decode_redis_value(v))\ny = w.decode()",
         "x = v.decode()",
         'x = v.decode("latin-1") if isinstance(v, bytes) else v',
         'x = v.decode("utf-8", errors="replace") if isinstance(v, bytes) else v',
         'x = v.decode("utf-8", "replace") if isinstance(v, bytes) else v',
-        "x = v if isinstance(v, bytes) else None",
+        "x = v if isinstance(v, bytes) else None\ny = w.decode()",
         "x = w.decode() if isinstance(v, bytes) else w",
         "assert isinstance(v, bytes)\ntext = v.decode()",
         "# not-a-redis-reply: an HTTP body chunk\nx = v.decode() if isinstance(v, bytes) else v",
@@ -218,9 +232,16 @@ def test_matcher_flags_every_spelling(source: str) -> None:
     ],
 )
 def test_matcher_ignores_what_is_not_a_copy(source: str) -> None:
-    assert inline_copies(source) == 0, source
+    assert _MAY_DECODE.search(source), "the prefilter skips this control, so it cannot fail"
+    assert copy_sites(source) == [], source
+
+
+def test_a_copy_is_reported_at_its_decode_and_at_the_line_a_marker_counts_on() -> None:
+    source = "import x\nif isinstance(v, bytes):\n    log()\n    v = v.decode()"
+    assert copy_sites(source) == [(4, 2)]
+    assert "a.py:4 (a marker counts on line 2 or 1)" in _describe("a.py", copy_sites(source), 0)
 
 
 @pytest.mark.parametrize("marker", ["# not-a-redis-reply:", "# not a redis reply: typo"])
 def test_a_marker_without_a_reason_excuses_nothing(marker: str) -> None:
-    assert inline_copies(f"{marker}\nx = v.decode() if isinstance(v, bytes) else v") == 1
+    assert len(copy_sites(f"{marker}\nx = v.decode() if isinstance(v, bytes) else v")) == 1
