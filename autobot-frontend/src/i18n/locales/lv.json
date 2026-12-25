@@ -4878,7 +4878,8 @@
       "alreadyStored": "Šis ieraksts jau ir zināšanu bāzē.",
       "partialFailed": "Pievienota tikai daļa: neizdevās {failed} no {segments} segmentiem.",
       "allFailed": "Zināšanu bāzei neko neizdevās pievienot.",
-      "handoverFailed": "Atšifrējums ir gatavs, bet to neizdevās pievienot zināšanu bāzei."
+      "handoverFailed": "Atšifrējums ir gatavs, bet to neizdevās pievienot zināšanu bāzei.",
+      "similarKept": "Zināšanu bāzē palika agrāks, gandrīz identisks teksts, tāpēc šī versija netika pievienota. Noņemiet vai rediģējiet agrāko ierakstu un pēc tam pievienojiet vēlreiz."
     },
     "notices": {
       "separation": {

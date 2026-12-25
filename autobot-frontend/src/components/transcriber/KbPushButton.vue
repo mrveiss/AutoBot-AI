@@ -11,11 +11,18 @@ import { useUserStore } from '@/stores/useUserStore'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('KbPushButton')
+/** The reasons transcriber/handover_run.py stores, by their exact wording; no other server text is shown. */
+const KNOWN_REASONS: Record<string, string> = {
+  'The knowledge base kept an earlier, nearly identical text, so this version was not added. Remove or edit the earlier entry, then push again.':
+    'transcriber.kbPush.similarKept',
+}
 const { t } = useI18n()
 const props = defineProps<{
   recordingId: number
   /** The background run stored the transcript but could not add it (#23731). */
   addFailed?: boolean
+  /** The recording's `failure_reason`, when `addFailed`. */
+  failureReason?: string | null
 }>()
 const emit = defineEmits<{ (e: 'pushed'): void }>()
 const api = useTranscriberApi()
@@ -29,12 +36,15 @@ const collectionId = ref('') // '' is no collection
 const result = ref<KbPushResult | null>(null)
 const pushFailed = ref(false)
 
+const failedText = computed(() => t(KNOWN_REASONS[props.failureReason ?? ''] ?? 'transcriber.kbPush.handoverFailed'))
+
 /** What the last push did, from its counts: `partial` and `failed` are answers, not exceptions (#17533). */
 const messages = computed(() => {
   const outcome = result.value
   if (!outcome) return []
   const { status: kind, segments, indexed, duplicate, failed, collection } = outcome
-  if (kind === 'failed') return [{ bad: true, text: t('transcriber.kbPush.allFailed') }]
+  // The recording's own reason, once the parent has read it, says more than "nothing was added".
+  if (kind === 'failed') return props.addFailed ? [] : [{ bad: true, text: t('transcriber.kbPush.allFailed') }]
   if (kind === 'ok') {
     const text = segments
       ? t('transcriber.kbPush.added', { indexed, duplicate })
@@ -81,7 +91,7 @@ onMounted(() => {
 <template>
   <div class="kb-push flex flex-col items-start gap-1">
     <div v-if="addFailed" class="kb-add-failed flex flex-wrap items-center gap-2" role="alert">
-      <span class="text-sm text-autobot-error">{{ t('transcriber.kbPush.handoverFailed') }}</span>
+      <span class="text-sm text-autobot-error">{{ failedText }}</span>
       <BaseButton class="kb-retry" size="sm" :loading="pushing" @click="push">{{ t('common.retry') }}</BaseButton>
     </div>
     <div class="flex flex-wrap items-center gap-2">

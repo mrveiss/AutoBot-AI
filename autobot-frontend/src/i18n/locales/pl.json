@@ -4861,7 +4861,8 @@
       "alreadyStored": "To nagranie jest już w bazie wiedzy.",
       "partialFailed": "Dodano tylko część: nie powiodło się {failed} z {segments} segmentów.",
       "allFailed": "Niczego nie udało się dodać do bazy wiedzy.",
-      "handoverFailed": "Transkrypcja jest gotowa, ale nie udało się dodać jej do bazy wiedzy."
+      "handoverFailed": "Transkrypcja jest gotowa, ale nie udało się dodać jej do bazy wiedzy.",
+      "similarKept": "Baza wiedzy zachowała wcześniejszy, niemal identyczny tekst, więc ta wersja nie została dodana. Usuń lub zmień wcześniejszy wpis, a potem dodaj ponownie."
     },
     "notices": {
       "separation": {

@@ -294,6 +294,7 @@ onMounted(load)
           :key="recordingId"
           :recording-id="recordingId"
           :add-failed="recording.failure_stage === 'KnowledgeBase'"
+          :failure-reason="recording.failure_reason"
           @pushed="onPushed"
         />
         <ExportMenu :recording-id="recordingId" :filename="recording.filename" />

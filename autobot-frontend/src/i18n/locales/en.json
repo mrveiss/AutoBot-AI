@@ -11422,7 +11422,8 @@
       "alreadyStored": "This recording is already in the knowledge base.",
       "partialFailed": "Only part was added: {failed} of {segments} segments failed.",
       "allFailed": "Nothing could be added to the knowledge base.",
-      "handoverFailed": "The transcript is ready, but adding it to the knowledge base failed."
+      "handoverFailed": "The transcript is ready, but adding it to the knowledge base failed.",
+      "similarKept": "The knowledge base kept an earlier, nearly identical text, so this version was not added. Remove or edit the earlier entry, then push again."
     },
     "notices": {
       "separation": {

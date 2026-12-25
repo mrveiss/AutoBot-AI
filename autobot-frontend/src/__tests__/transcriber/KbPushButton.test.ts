@@ -113,6 +113,39 @@ describe('KbPushButton: what each push answer says (#22861)', () => {
     expect(lines).toEqual([KB.allFailed])
   })
 
+  it('keeps the form open on a failed answer and then shows why, in the user\'s words', async () => {
+    kbPush.mockResolvedValue(outcome({ status: 'failed', indexed: 0, duplicate: 0, failed: 1 }))
+    const wrapper = await mountButton(false)
+    await byText(wrapper, KB.push)!.trigger('click')
+    await byText(wrapper, KB.confirm)!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.kb-push-form').exists()).toBe(true)
+    expect(wrapper.emitted('pushed')).toHaveLength(1)
+
+    // What the parent reads from the recording after `pushed`.
+    await wrapper.setProps({
+      addFailed: true,
+      failureReason:
+        'The knowledge base kept an earlier, nearly identical text, so this version was not added. ' +
+        'Remove or edit the earlier entry, then push again.',
+    })
+    expect(wrapper.find('.kb-push-form').exists()).toBe(true)
+    expect(wrapper.find('.kb-add-failed').text()).toContain(KB.similarKept)
+    expect(wrapper.findAll('.kb-outcome')).toHaveLength(0)
+  })
+
+  it('never shows a reason it does not know as it came', async () => {
+    kbStatus.mockResolvedValue({ pushed: false })
+    const wrapper = mount(KbPushButton, {
+      props: { recordingId: 7, addFailed: true, failureReason: 'Traceback: boom' },
+      global: { plugins: [i18n] },
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(KB.handoverFailed)
+    expect(wrapper.text()).not.toContain('boom')
+  })
+
   it('offers a retry when the background run could not add the recording (#23731)', async () => {
     kbStatus.mockResolvedValue({ pushed: false })
     kbPush.mockResolvedValue(outcome({}))

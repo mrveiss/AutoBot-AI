@@ -5543,7 +5543,8 @@
       "alreadyStored": "Cet enregistrement est déjà dans la base de connaissances.",
       "partialFailed": "Ajout partiel : {failed} segments sur {segments} ont échoué.",
       "allFailed": "Rien n'a pu être ajouté à la base de connaissances.",
-      "handoverFailed": "La transcription est prête, mais son ajout à la base de connaissances a échoué."
+      "handoverFailed": "La transcription est prête, mais son ajout à la base de connaissances a échoué.",
+      "similarKept": "La base de connaissances a conservé un texte antérieur presque identique ; cette version n’a donc pas été ajoutée. Supprimez ou modifiez l’entrée précédente, puis réessayez."
     },
     "notices": {
       "separation": {

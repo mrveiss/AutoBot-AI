@@ -6042,7 +6042,8 @@
       "alreadyStored": "Diese Aufnahme ist bereits in der Wissensdatenbank.",
       "partialFailed": "Nur ein Teil wurde hinzugefügt: {failed} von {segments} Segmenten sind fehlgeschlagen.",
       "allFailed": "Es konnte nichts zur Wissensdatenbank hinzugefügt werden.",
-      "handoverFailed": "Das Transkript ist fertig, konnte aber nicht zur Wissensdatenbank hinzugefügt werden."
+      "handoverFailed": "Das Transkript ist fertig, konnte aber nicht zur Wissensdatenbank hinzugefügt werden.",
+      "similarKept": "Die Wissensdatenbank hat einen früheren, fast identischen Text behalten, daher wurde diese Fassung nicht hinzugefügt. Entfernen oder bearbeiten Sie den früheren Eintrag und fügen Sie dann erneut hinzu."
     },
     "notices": {
       "separation": {
