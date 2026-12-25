@@ -30,6 +30,8 @@ UNSCOPED = frozenset(
         # #23400: every tracked non-test .py file, since a bare SQLite connect could be written in any
         # component; the population is the whole tree, so no prefix describes it.
         "sqlite-pragmas-one-home-23400",
+        # #23553: every tracked .py file, since a private own-scope walker can be written in any component.
+        "own-scope-walker-one-home-23553",
         "ansible-apt-repo-budget-override-sweep",
         # #17419: the population is the AUTOBOT_* alias NAMES the census extracts, not paths, so no prefix
         # describes it; its file reach is the scoped "env-alias-registry-gap" declaration in the same guard.

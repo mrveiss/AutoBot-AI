@@ -22,6 +22,7 @@ from autobot_shared.chat_model_context import chat_context_options, chat_keep_al
 from autobot_shared.http_client import get_http_client
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_chat_url
+from autobot_shared.ssot_config import config as _ssot_config
 from autobot_shared.ssot_config import get_ollama_url
 
 from ..models import LLMRequest, LLMResponse, LLMSettings
@@ -253,9 +254,9 @@ class OllamaRequestExecutor(OllamaResponseMixin):
         """
         return aiohttp.ClientTimeout(
             total=None,  # No total timeout for streaming
-            connect=5.0,  # Quick connection timeout
+            connect=_ssot_config.timeout.connect,  # Quick connection timeout
             sock_read=None,  # CRITICAL: Let streaming complete naturally
-            sock_connect=5.0,
+            sock_connect=_ssot_config.timeout.connect,
         )
 
     async def _process_stream_response(self, response: aiohttp.ClientResponse, request_id: str) -> dict:

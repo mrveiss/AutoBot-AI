@@ -35,27 +35,22 @@ from auth_middleware import check_admin_permission, get_auth_middleware, get_cur
 from auth_refresh import decode_refresh_token as _decode_refresh_token  # tests patch this name here
 from auth_refresh import reject_if_account_not_live
 from auth_revocation import reject_if_revoked_by_password_change, revoked_by_password_change_for_introspection
-from autobot_shared.auth.configured_users import is_configured_user, verify_configured_user
 from autobot_shared.auth.jwt_core import JWTDecodeError, _peek_alg, decode_jwt_no_verify_exp
 from autobot_shared.auth.permissions import ROLE_PERMISSIONS, Role, is_admin_role, role_value
-from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
-from autobot_shared.rate_limiter import RateLimiter
 from autobot_shared.security.password_weakness import check_password_weakness
-from autobot_shared.user_management.password_epoch import set_password_epoch
+from autobot_shared.user_management.revocation_outcome import CHANGE_REVOCATION_INCOMPLETE_MESSAGE
 from constants.error_constants import ERR_INVALID_CREDENTIALS, ERR_INVALID_TOKEN
 from services.audit.audit import ComplianceEventType
 from services.audit.audit import emit_compliance as _emit_event  # #17225
-from services.config_manager_writer import set_nested_and_save
 from user_management.database import db_session_context
-from user_management.middleware.rate_limit import SESSION_MAX_ATTEMPTS, SESSION_WINDOW_SECONDS  # #15757
+from user_management.middleware.rate_limit import TargetedPasswordChangeRateLimiter
+from user_management.password_change import apply_password_change, resolve_own_account
 from user_management.services.user_service import UserService
 
 router = APIRouter()
 logger = get_logger(__name__)
-
-
-# Rate limiting for password change endpoint (stricter limits for security)
 
 
 async def _enrich_user_with_org_context(user_data: Dict) -> Dict:
@@ -77,10 +72,6 @@ async def _enrich_user_with_org_context(user_data: Dict) -> Dict:
     except Exception as e:
         logger.debug("Could not enrich user with org context: %s", e)
     return user_data
-
-
-# Global (cross-worker) count per "<username>:<ip>"; fails open when Redis is down (#18087).
-_password_change_limiter = RateLimiter("password_change_session", log_label="password_change_session")
 
 
 async def _authenticate_and_build_user_data(username: str, password: str, ip_address: str) -> Dict:
@@ -339,53 +330,54 @@ async def check_permission(request: Request, operation: str):
         }
 
 
-async def _check_password_change_rate_limit(username: str, ip_address: str) -> None:
-    """Check rate limit for password change attempts."""
-    client_id = f"{username}:{ip_address}"
-    if not await _password_change_limiter.acquire_window(client_id, SESSION_MAX_ATTEMPTS, SESSION_WINDOW_SECONDS):
-        remaining_time = SESSION_WINDOW_SECONDS // 60
-        get_auth_middleware().security_layer.audit_log(
+def _audit_refused_password_change(username: str, ip_address: str, refusal: int) -> None:
+    """Record a refused attempt: too many, or a wrong current password. Other refusals are not audited."""
+    security_layer = get_auth_middleware().security_layer
+    if refusal == 429:
+        security_layer.audit_log(
             action="password_change_rate_limited",
             user=username,
             outcome="denied",
             details={"ip": ip_address, "reason": "rate_limit_exceeded"},
         )
-        raise HTTPException(
-            status_code=429,
-            detail=f"Too many password change attempts. Please try again in {remaining_time} minutes.",
-        )
-
-
-def _verify_current_password(username: str, current_password: str, ip_address: str) -> str:
-    """Verify current password and return the hash. Raises HTTPException on failure."""
-    allowed_users = get_auth_middleware().security_config.get("allowed_users", {})
-    if not is_configured_user(allowed_users, username):
-        raise HTTPException(status_code=404, detail="User not found in system")
-
-    user_config = verify_configured_user(allowed_users, username, current_password)
-    if user_config is None:
-        get_auth_middleware().security_layer.audit_log(
+    elif refusal == 401:
+        security_layer.audit_log(
             action="password_change_failed",
             user=username,
             outcome="denied",
             details={"ip": ip_address, "reason": "invalid_current_password"},
         )
-        raise HTTPException(status_code=401, detail="Current password is incorrect")
-
-    return user_config["password_hash"]
 
 
-def _persist_password_change(username: str, new_password_hash: str) -> None:
-    """Persist password change to config file."""
-    from config.manager import get_config_manager
+def _audit_password_change(username: str, ip_address: str, **details: str) -> None:
+    """Record a password that changed; *details* says so when old sessions may have outlived it."""
+    get_auth_middleware().security_layer.audit_log(
+        action="password.change", user=username, outcome="success", details={"ip": ip_address, **details}
+    )
 
-    # Update in-memory config
-    allowed_users = get_auth_middleware().security_config.get("allowed_users", {})
-    allowed_users[username]["password_hash"] = new_password_hash
 
-    # Persist to disk
-    config_manager = get_config_manager()
-    set_nested_and_save(config_manager, f"security_config.allowed_users.{username}.password_hash", new_password_hash)
+async def _change_own_password(user_data: Dict, password_data: ChangePasswordRequest, ip_address: str) -> str:
+    """Change the signed-in account's login password; committed on return. Returns the account's username."""
+    async with db_session_context() as session:
+        user_service, account = await resolve_own_account(session, user_data)
+        username = account.username
+        try:
+            await apply_password_change(
+                user_service,
+                TargetedPasswordChangeRateLimiter(),
+                user_id=account.id,
+                actor_id=account.id,
+                current_password=password_data.current_password,
+                new_password=password_data.new_password,
+                require_current=True,
+            )
+        except HTTPException as exc:
+            if exc.detail == CHANGE_REVOCATION_INCOMPLETE_MESSAGE:  # committed: the password did change
+                _audit_password_change(username, ip_address, revocation="incomplete")
+            else:
+                _audit_refused_password_change(username, ip_address, exc.status_code)
+            raise
+    return username
 
 
 @router.post("/change-password", response_model=ChangePasswordResponse)
@@ -396,46 +388,26 @@ def _persist_password_change(username: str, new_password_hash: str) -> None:
 )
 async def change_password(request: Request, password_data: ChangePasswordRequest):
     """
-    Change the current user's password.
+    Change the password the current user logs in with (#23797).
 
     Requires the current password for verification before allowing the change.
     Password must meet strength requirements (8+ chars, upper/lower/digit).
-    Rate limited to 5 attempts per 5 minutes.
+    Attempts are limited. Every session opened with the old password ends, this one included.
     """
     try:
         user_data = await resolve_human_user(request)  # a revoked JWT is 401 (#18688)
         if not user_data or user_data.get("auth_method") == "guest":
             raise HTTPException(status_code=401, detail="Authentication required")
 
-        username = user_data.get("username")
-        if not username:
-            raise HTTPException(status_code=401, detail="Unable to identify user")
-
         ip_address = request.client.host if request.client else "unknown"
+        username = await _change_own_password(user_data, password_data, ip_address)
 
-        await _check_password_change_rate_limit(username, ip_address)
-        _verify_current_password(username, password_data.current_password, ip_address)
-
-        new_password_hash = get_auth_middleware().hash_password(password_data.new_password)
-        _persist_password_change(username, new_password_hash)
-
-        # #12924: stop every session opened with the old password. This is the
-        # config-backed self-service path, which never went through
-        # UserService.change_password and so had no revocation at all. The
-        # epoch is keyed by token subject, which is this username.
-        await set_password_epoch(username)
-
-        get_auth_middleware().security_layer.audit_log(
-            action="password.change",
-            user=username,
-            outcome="success",
-            details={"ip": ip_address},
-        )
+        _audit_password_change(username, ip_address)
         logger.info("Password changed successfully for user: %s", username)
 
         return ChangePasswordResponse(success=True, message="Password changed successfully")
 
-    except HTTPException:
+    except (HTTPException, PassThroughError):
         raise
     except Exception as e:
         logger.error("Password change error: %s", e)

@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Tuple
 
 import yaml
 
+from autobot_shared.pass_through import PassThroughError
 from config.defaults import get_default_config
 from constants.threshold_constants import StringParsingConstants
 
@@ -57,6 +58,13 @@ ENV_VAR_MAPPINGS = {
     "AUTOBOT_REDIS_DB_MAIN": ["memory", "redis", "db"],
     "AUTOBOT_REDIS_PASSWORD": ["memory", "redis", "password"],
     "AUTOBOT_REDIS_ENABLED": ["memory", "redis", "enabled"],
+    # Knowledge base vector store (#23767); knowledge/chroma_settings.py refuses a value that hides existing vectors
+    "AUTOBOT_CHROMADB_PATH": ["memory", "chromadb", "path"],
+    "AUTOBOT_CHROMADB_COLLECTION": ["memory", "chromadb", "collection_name"],
+    "AUTOBOT_HNSW_SPACE": ["memory", "chromadb", "hnsw", "space"],
+    "AUTOBOT_HNSW_CONSTRUCTION_EF": ["memory", "chromadb", "hnsw", "construction_ef"],
+    "AUTOBOT_HNSW_SEARCH_EF": ["memory", "chromadb", "hnsw", "search_ef"],
+    "AUTOBOT_HNSW_M": ["memory", "chromadb", "hnsw", "M"],
     # UI configuration
     "AUTOBOT_UI_THEME": ["ui", "theme"],
     "AUTOBOT_UI_FONT_SIZE": ["ui", "font_size"],
@@ -148,6 +156,43 @@ def load_json_settings(settings_file: Path) -> Dict[str, Any]:
     _LAYER_FAILURES.pop(str(settings_file), None)
     logger.info("User settings loaded from %s", settings_file)
     return settings
+
+
+class ConfigFileUnloadableError(PassThroughError, ValueError):
+    """A write refused because the file on disk cannot be loaded. The message is safe to show a client."""
+
+    def __init__(
+        self, path: Path, problem: str = "cannot be loaded, so it was not changed. Repair the file, then save again."
+    ) -> None:
+        super().__init__(f"{path.name} {problem}")
+
+
+#: A write whose content was built before the repaired file was loaded.
+REPAIRED_SINCE_LOAD = "was repaired after it was loaded, so it was not changed. Reload, then save again."
+
+
+def require_loadable(path: Path) -> Dict[str, Any]:
+    """What the config file *path* holds now, ``{}`` when there is none; every writer calls this first (#23738).
+
+    Reads the file rather than ``_LAYER_FAILURES``: another process may have repaired or broken it since the
+    last load here. BLOCKING; call under the file lock.
+
+    Raises:
+        ConfigFileUnloadableError: the file is there and a load would not apply it
+    """
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = yaml.safe_load(handle) or {} if path.suffix.lower() in YAML_FILE_EXTENSIONS else json.load(handle)
+        if not isinstance(data, dict):
+            raise ValueError(f"the top level is a {type(data).__name__}, not a mapping")
+        _validate_depth(data, MAX_CONFIG_DEPTH, 0)
+    except FileNotFoundError:
+        return {}
+    except Exception as e:
+        # The type only: a parser's message quotes the offending line, which may hold a secret.
+        logger.error("%s cannot be loaded, so nothing is written over it: %s", path, type(e).__name__)
+        raise ConfigFileUnloadableError(path) from e
+    return data
 
 
 #: Nesting a config layer may have (#3931 DoS guard).

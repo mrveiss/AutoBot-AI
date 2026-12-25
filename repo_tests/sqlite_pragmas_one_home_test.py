@@ -32,20 +32,19 @@ import tokenize
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.ast_own_scope import SCOPE_NODES, scope_nodes
+from autobot_shared.testfile_names import is_test_filename
+from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import EmptyEnumeration, tracked_paths
 
 HOME = "autobot_shared/sqlite_connection.py"
 _DRIVERS = ("sqlite3", "aiosqlite")
 _HELPERS = ("apply_sqlite_pragmas", "apply_sqlite_pragmas_async")
 _MARKER = re.compile(r"#\s*sqlite-defaults:\s*\S")
-_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
 
 def _is_test_path(rel: str) -> bool:
-    name = rel.rsplit("/", 1)[-1]
-    if name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py":
-        return True
-    return "/tests/" in f"/{rel}" or rel.startswith("repo_tests/")
+    return is_test_filename(rel) or "/tests/" in f"/{rel}" or rel.startswith("repo_tests/")
 
 
 def _aliases(tree: ast.Module) -> dict[str, str]:
@@ -82,16 +81,6 @@ def _opens(node: ast.AST, aliases: dict[str, str], called: set[int]) -> bool:
     return last == "connect" or (last == "Connection" and id(node) in called)
 
 
-def _scope_nodes(scope: ast.AST):
-    """The nodes of one function (or the module body), not of the functions nested in it."""
-    stack = list(ast.iter_child_nodes(scope))
-    while stack:
-        node = stack.pop()
-        yield node
-        if not isinstance(node, _FUNCTIONS):
-            stack.extend(ast.iter_child_nodes(node))
-
-
 def _bound_name(node: ast.AST) -> tuple[ast.expr | None, ast.expr | None]:
     """``(target, value)`` when *node* binds a value to one name, else ``(None, None)``."""
     if isinstance(node, ast.Assign) and len(node.targets) == 1:
@@ -111,7 +100,7 @@ def _bindings_and_applies(scope: ast.AST, aliases: dict[str, str]) -> tuple[list
     """``(name, value)`` for each single-name binding in *scope*, and ``(name, apply call)`` for each helper call."""
     bound: list[tuple[str, ast.expr]] = []
     applied: list[tuple[str, ast.Call]] = []
-    for node in _scope_nodes(scope):
+    for node in scope_nodes(scope):
         target, value = _bound_name(node)
         value = value.value if isinstance(value, ast.Await) else value
         if target is not None and value is not None:
@@ -139,7 +128,7 @@ def _comments(text: str) -> dict[int, tuple[str, bool]]:
     found: dict[int, tuple[str, bool]] = {}
     for token in tokenize.generate_tokens(io.StringIO(text).readline):
         if token.type == tokenize.COMMENT:
-            found[token.start[0]] = (token.string, token.line.strip().startswith("#"))
+            found[token.start[0]] = (token.string, not token.line[: token.start[1]].strip())
     return found
 
 
@@ -155,13 +144,13 @@ def _marked(node: ast.expr, comments: dict[int, tuple[str, bool]]) -> bool:
 
 def bare_connects(text: str) -> list[int]:
     """Line numbers in *text* that open SQLite with neither the canonical pragmas nor a recorded reason."""
-    tree = ast.parse(text)
+    tree = parse_cache.parse(text)
     aliases = _aliases(tree)
     calls = {id(node.func): node for node in ast.walk(tree) if isinstance(node, ast.Call)}
     openers = [node for node in ast.walk(tree) if _opens(node, aliases, set(calls))]
     if not openers:
         return []
-    scopes = [tree, *(node for node in ast.walk(tree) if isinstance(node, _FUNCTIONS))]
+    scopes = [tree, *(node for node in ast.walk(tree) if isinstance(node, SCOPE_NODES))]
     applied = set().union(*(_applied_calls(scope, aliases) for scope in scopes))
     comments = _comments(text)
     found = []
@@ -212,7 +201,7 @@ def test_every_production_connection_takes_the_pragmas_or_says_why_not() -> None
 def test_the_matcher_sees_the_home_so_an_empty_sweep_cannot_pass() -> None:
     """The home opens SQLite itself, in ``connect_sqlite``: a matcher that drifted would find nothing there."""
     text = (repo_root() / HOME).read_text(encoding="utf-8")
-    tree = ast.parse(text)
+    tree = parse_cache.parse(text)
     assert any(_opens(node, _aliases(tree), set()) for node in ast.walk(tree))
 
 

@@ -544,7 +544,6 @@
 1|other|autobot-backend/utils/timeout_migration_examples.py|300
 1|other|autobot-backend/voice_processing/providers/cloud/assemblyai_provider.py|https://api.assemblyai.com/v2
 1|other|autobot-backend/voice_processing/providers/cloud/deepgram_provider.py|https://api.deepgram.com/v1/listen
-1|other|autobot-backend/voice_processing/realtime/openai_provider.py|https://api.openai.com/v1/realtime/sessions
 1|other|autobot-backend/web_fetch/site_mapper.py|http://www.sitemaps.org/schemas/sitemap/0.9
 1|other|autobot-backend/workers/audit_tasks.py|60
 1|ssot|autobot-frontend/cypress.config.ts|:5173
@@ -579,7 +578,6 @@
 1|ssot|autobot-frontend/src/components/ui/SystemStatusNotification.stories.ts|:8001
 5|other|autobot-frontend/src/components/visualizations/SystemArchitectureDiagram.vue|offset=0
 1|other|autobot-frontend/src/components/workflow/WorkflowCanvas.vue|offset=0
-1|other|autobot-frontend/src/composables/analytics/useCodeIntelScores.ts|'/opt/autobot
 1|other|autobot-frontend/src/composables/analytics/useSourceRegistry.ts|'/opt/autobot
 2|other|autobot-frontend/src/composables/chat/useContextOverflowProtection.ts|'system'
 1|other|autobot-frontend/src/composables/knowledge/useKnowledgeBrowser.ts|offset=0
@@ -605,7 +603,6 @@
 1|other|autobot-frontend/src/utils/urlUtils.ts|https://duckduckgo.com/?q=${encodeURIComponent(input
 2|other|autobot-frontend/src/views/SharedChatView.vue|'user'
 1|other|autobot-frontend/src/views/llc/ProjectBrowserView.vue|https://github.com/${p.code_source.repo}
-3|ssot|autobot-frontend/start-frontend-dev.sh|:5173
 3|ssot|autobot-frontend/tests/e2e/config.ts|:5173
 4|ssot|autobot-frontend/tests/e2e/config.ts|:8001
 4|ssot|autobot-frontend/tests/setup.ts|:8001
@@ -721,15 +718,11 @@
 1|ssot|autobot-infrastructure/shared/scripts/debug/debug_frontend_browser.py|:5173
 3|other|autobot-infrastructure/shared/scripts/debug/debug_frontend_browser_headless.py|http://10.0.0.2:5173
 2|ssot|autobot-infrastructure/shared/scripts/debug/debug_frontend_browser_headless.py|:5173
-1|ssot|autobot-infrastructure/shared/scripts/deployment/deploy_hybrid.sh|:5173
-1|ssot|autobot-infrastructure/shared/scripts/deployment/deploy_hybrid.sh|:8001
-3|ssot|autobot-infrastructure/shared/scripts/deployment/deploy_hybrid.sh|:8080
 1|ssot|autobot-infrastructure/shared/scripts/deployment/start_all_containers.sh|:6379
 2|ssot|autobot-infrastructure/shared/scripts/deployment/start_all_containers.sh|:8080
 2|ssot|autobot-infrastructure/shared/scripts/deployment/start_all_containers.sh|:8081
 1|other|autobot-infrastructure/shared/scripts/deployment_rollback.py|120
 1|other|autobot-infrastructure/shared/scripts/deployment_rollback.py|300
-1|ssot|autobot-infrastructure/shared/scripts/environment/set-env-deepseek.sh|:8001
 1|ssot|autobot-infrastructure/shared/scripts/export_service_keys.py|:6379
 1|ssot|autobot-infrastructure/shared/scripts/infrastructure/deploy_browser_vnc_services.sh|:6080
 1|other|autobot-infrastructure/shared/scripts/install-bare-metal.sh|"/opt/autobot
@@ -752,8 +745,6 @@
 7|other|autobot-infrastructure/shared/scripts/logging/collect-application-logs.sh|/home/autobot
 1|other|autobot-infrastructure/shared/scripts/migrations/migrate_config_users.py|"user"
 1|other|autobot-infrastructure/shared/scripts/monitoring_dashboard.py|30
-2|ssot|autobot-infrastructure/shared/scripts/native-vm/start_autobot_native.sh|:8001
-1|ssot|autobot-infrastructure/shared/scripts/native-vm/status_autobot_native.sh|:8001
 1|ssot|autobot-infrastructure/shared/scripts/network/network-health-monitor.sh|:6080
 1|other|autobot-infrastructure/shared/scripts/network/show-dns-entries.sh|http://frontend.autobot:5173/
 1|other|autobot-infrastructure/shared/scripts/network/show-dns-entries.sh|http://redis.autobot:8002/
@@ -942,8 +933,6 @@
 1|other|autobot-slm-backend/ansible/playbooks/deploy-aiml.yml|120
 1|other|autobot-slm-backend/ansible/playbooks/deploy-aiml.yml|60
 1|other|autobot-slm-backend/ansible/playbooks/deploy-backend-env.yml|60
-1|other|autobot-slm-backend/ansible/playbooks/deploy-backend-local.yml|https://0.0.0.0:8443
-1|ssot|autobot-slm-backend/ansible/playbooks/deploy-backend-local.yml|:8443
 1|other|autobot-slm-backend/ansible/playbooks/deploy-database.yml|60
 1|other|autobot-slm-backend/ansible/playbooks/deploy-development-services.yml|'/tmp/autobot-deployment
 1|other|autobot-slm-backend/ansible/playbooks/deploy-development-services.yml|30
@@ -976,7 +965,6 @@
 1|ssot|autobot-slm-backend/ansible/playbooks/deploy-native-services.yml|:8081
 1|other|autobot-slm-backend/ansible/playbooks/deploy-nginx-proxy.yml|30
 1|other|autobot-slm-backend/ansible/playbooks/deploy-nginx-proxy.yml|60
-1|ssot|autobot-slm-backend/ansible/playbooks/deploy-service-auth.yml|:8001
 1|other|autobot-slm-backend/ansible/playbooks/deploy-time-sync.yml|"/tmp/autobot-time-sync-deployment-{{ ansible_facts[
 1|other|autobot-slm-backend/ansible/playbooks/diagnose-backend-crash.yml|30
 1|other|autobot-slm-backend/ansible/playbooks/enroll-local.yml|/home/autobot
@@ -984,14 +972,10 @@
 1|other|autobot-slm-backend/ansible/playbooks/enroll-node.yml|/home/autobot
 1|other|autobot-slm-backend/ansible/playbooks/enroll-node.yml|https://packages.redis.io/deb
 1|other|autobot-slm-backend/ansible/playbooks/enroll-node.yml|https://packages.redis.io/gpg
-1|ssot|autobot-slm-backend/ansible/playbooks/fix-backend-clean-restart.yml|:8443
-1|ssot|autobot-slm-backend/ansible/playbooks/fix-backend-environment.yml|:8443
-1|ssot|autobot-slm-backend/ansible/playbooks/fix-backend-symlink.yml|:8443
 2|other|autobot-slm-backend/ansible/playbooks/health-check.yml|"/var/lib/autobot/models
 2|other|autobot-slm-backend/ansible/playbooks/health-check.yml|30
 1|ssot|autobot-slm-backend/ansible/playbooks/health-check.yml|:8080
 2|ssot|autobot-slm-backend/ansible/playbooks/health-check.yml|:8081
-2|ssot|autobot-slm-backend/ansible/playbooks/health-check.yml|:8443
 1|other|autobot-slm-backend/ansible/playbooks/pre-deployment-validation.yml|https://github.com
 1|other|autobot-slm-backend/ansible/playbooks/pre-flight-code-sync.yml|https://github.com/mrveiss/AutoBot-AI.git
 1|other|autobot-slm-backend/ansible/playbooks/provision-fleet-roles.yml|https://github.com/mrveiss/AutoBot-AI.git
@@ -1001,7 +985,6 @@
 1|other|autobot-slm-backend/ansible/playbooks/rotate-certs.yml|60
 2|other|autobot-slm-backend/ansible/playbooks/rotate-ssh-keys.yml|/home/autobot
 1|other|autobot-slm-backend/ansible/playbooks/setup-vm-names-and-lvm.yml|300
-1|ssot|autobot-slm-backend/ansible/playbooks/sync-user-backend.yml|:8001
 1|other|autobot-slm-backend/ansible/playbooks/system-update.yml|120
 1|other|autobot-slm-backend/ansible/playbooks/system-update.yml|30
 7|other|autobot-slm-backend/ansible/playbooks/system-update.yml|300
@@ -1012,7 +995,6 @@
 1|other|autobot-slm-backend/ansible/playbooks/update-all-nodes.yml|chown --no-dereference -R autobot:autobot
 1|other|autobot-slm-backend/ansible/playbooks/update-all-nodes.yml|https://github.com/mrveiss/AutoBot-AI.git
 1|other|autobot-slm-backend/ansible/playbooks/update-node.yml|60
-1|ssot|autobot-slm-backend/ansible/playbooks/update-node.yml|:8001
 1|other|autobot-slm-backend/ansible/reboot-node.yml|300
 1|other|autobot-slm-backend/ansible/requirements.yml|https://github.com/dev-sec/ansible-os-hardening
 1|other|autobot-slm-backend/ansible/roles/access_control/defaults/main.yml|300
@@ -1084,7 +1066,6 @@
 1|other|autobot-slm-backend/ansible/roles/tts-worker/tasks/main.yml|https://download.pytorch.org/whl/cpu
 1|other|autobot-slm-backend/ansible/roles/xrdp/tasks/main.yml|30
 1|other|autobot-slm-backend/ansible/setup-backup-admin.yml|/home/autobot
-1|ssot|autobot-slm-backend/ansible/setup-user-backend.yml|:8001
 1|other|autobot-slm-backend/ansible/utils/backup.sh|/home/autobot
 1|other|autobot-slm-backend/ansible/verify-backup-restore.yml|"/tmp/autobot-restore-verify-{{ ansible_facts[
 1|other|autobot-slm-backend/api/code_sync.py|100

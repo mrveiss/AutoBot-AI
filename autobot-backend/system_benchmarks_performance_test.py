@@ -466,11 +466,11 @@ class TestSystemPerformanceBenchmarks:
         config_manager = ConfigManager()
 
         # Set deeply nested configuration
-        config_manager.set("level1.level2.level3.level4.level5.deep_value", "test_data")
+        config_manager.set_nested("level1.level2.level3.level4.level5.deep_value", "test_data")
 
         # Test deep access performance
         _, deep_access_time = self.measure_execution_time(
-            config_manager.get, "level1.level2.level3.level4.level5.deep_value"
+            config_manager.get_nested, "level1.level2.level3.level4.level5.deep_value"
         )
 
         assert_within_work_budget(deep_access_time, 0.20, "Deep config access")
@@ -480,7 +480,7 @@ class TestSystemPerformanceBenchmarks:
             results = []
             for i in range(50):
                 key = f"level1.level2.level3.level4.level5.value_{i}"
-                results.append(config_manager.get(key, f"default_{i}"))
+                results.append(config_manager.get_nested(key, f"default_{i}"))
             return results
 
         _, bulk_deep_time = self.measure_execution_time(bulk_deep_access)
@@ -499,7 +499,7 @@ class TestScalabilityBenchmarks:
         start_time = time.time()
 
         for i in range(num_keys):
-            config_manager.set(f"scale_test.section_{i // 100}.key_{i}", f"value_{i}")
+            config_manager.set_nested(f"scale_test.section_{i // 100}.key_{i}", f"value_{i}")
 
         set_time = (time.time() - start_time) * 1000
 
@@ -509,7 +509,7 @@ class TestScalabilityBenchmarks:
         # Test retrieval performance with many keys
         start_time = time.time()
         for i in range(0, num_keys, 10):  # Test every 10th key
-            value = config_manager.get(f"scale_test.section_{i // 100}.key_{i}")
+            value = config_manager.get_nested(f"scale_test.section_{i // 100}.key_{i}")
             assert value == f"value_{i}"
 
         get_time = (time.time() - start_time) * 1000

@@ -1122,8 +1122,6 @@ route:autobot-backend/api/project_state.py:GET /status	#20974
 route:autobot-backend/api/project_state.py:POST /auto-progress	#20974
 route:autobot-backend/api/project_state.py:POST /validate	#20974
 route:autobot-backend/api/push.py:DELETE /unsubscribe	#20974
-route:autobot-backend/api/realtime_session.py:GET /providers	#20970
-route:autobot-backend/api/realtime_session.py:PATCH /providers	#20970
 route:autobot-backend/api/redis.py:POST /test_connection	#20974
 route:autobot-backend/api/redis_service.py:GET /status	#20974
 route:autobot-backend/api/redis_service.py:POST /restart	#20974
@@ -1368,7 +1366,6 @@ frontend:autobot-frontend/src/components/chat/MCPPromptTemplatePicker.vue	#21629
 frontend:autobot-frontend/src/components/collaboration/index.ts	#21629
 frontend:autobot-frontend/src/components/examples/ThemingPatternExample.vue	#21629
 frontend:autobot-frontend/src/components/manpage/index.ts	#21629
-frontend:autobot-frontend/src/components/transcriber/AiAnalysisPanel.vue	#21629
 frontend:autobot-frontend/src/components/transcriber/ExportMenu.vue	#21629
 frontend:autobot-frontend/src/components/transcriber/KbPushButton.vue	#21629
 frontend:autobot-frontend/src/components/transcriber/SpeakerLabel.vue	#21629

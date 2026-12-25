@@ -1528,7 +1528,15 @@
         "analysisCompareFirst": "First file",
         "analysisCompareSecond": "Second file",
         "analysisCompareAction": "Compare",
-        "analysisCompareResult": "Similarity {similarity}%, quality change {change}"
+        "analysisCompareResult": "Similarity {similarity}%, quality change {change}",
+        "criticalCount": "{count} critical",
+        "highCount": "{count} high",
+        "issuesCount": "{count} issue | {count} issues",
+        "findingsCount": "{count} finding | {count} findings",
+        "suggestionsCount": "{count} suggestion | {count} suggestions",
+        "technicalDebtHours": "{hours}h debt",
+        "owaspCategory": "OWASP: {category}",
+        "metricTesting": "Testing"
       },
       "duplicates": {
         "title": "Duplicate Code Detection",
@@ -1759,10 +1767,8 @@
         "apiTestResults": "API Tests: {passed}/{total} passed",
         "apiTestSkippedNoSource": "{name}: skipped (no source selected)",
         "apiTestsFailed": "API tests failed: {error}",
-        "codeIntelLocalPathRequired": "Code intelligence analysis requires a local path. Code sources are stored on the SLM server — use a custom path on the analysis backend.",
         "codeSmellsFound": "Found {count} code smells in {files} files ({time}ms)",
         "codeSmellsFailed": "Code smell analysis failed: {error} ({time}ms)",
-        "healthScoreLocalPathRequired": "Health score requires a local path. Code sources are stored on the SLM server — use a custom path on the analysis backend.",
         "healthScoreResult": "Health Score: {score}/100 (Grade: {grade}) - {issues} issues ({time}ms)",
         "healthScoreFailed": "Health score failed: {error} ({time}ms)",
         "reportExported": "Report exported successfully",
@@ -11391,6 +11397,155 @@
       "confirm": "Confirm",
       "pushFailed": "Could not add this recording to the knowledge base. Please try again.",
       "collectionNotJoined": "Stored, but the collection you named was not found — the transcript is in the Knowledge Base and is not in that collection."
+    },
+    "notices": {
+      "separation": {
+        "unavailable": "Speaker separation did not run, so this recording shows one speaker.",
+        "failed": "Speaker separation failed, so this recording shows one speaker."
+      },
+      "separationReason": {
+        "library_missing": "The speaker-separation library is not installed on the server.",
+        "token_missing": "Store HF_TOKEN on the Secrets page, after accepting the model licence on huggingface.co.",
+        "token_rejected": "HF_TOKEN was rejected. Store a valid token on the Secrets page.",
+        "token_unreadable": "HF_TOKEN is stored but cannot be read. Check the Secrets page.",
+        "licence_not_accepted": "The model licence is not accepted for this token. Accept it on huggingface.co.",
+        "model_integrity": "The model files do not match their pinned digests; nothing was loaded.",
+        "error": "See the server logs for the cause."
+      },
+      "failedTurns": "Speaker turns that could not be transcribed: {count}.",
+      "noiseTurns": "Turns dropped as noise only: {count}.",
+      "smallerModel": "The smaller model {model} was used because the configured one could not be."
+    },
+    "expectedSpeakers": "Expected number of speakers (optional)",
+    "overlap": "Overlapping speech",
+    "rerun": {
+      "action": "Run again",
+      "title": "Run this recording again",
+      "language": "Language code (optional)",
+      "confirmCorrections": "This transcript has corrections or notes. The new run keeps them as an earlier version. Continue?",
+      "confirm": "Confirm and run",
+      "busy": "This recording is already being processed.",
+      "failed": "The recording could not be run again.",
+      "queueUnavailable": "The task queue is unavailable. Run the recording again later.",
+      "cancelQueued": "Cancel queued run",
+      "cancelled": "The run was cancelled.",
+      "lastRunFailed": "The last run failed. The earlier transcript is shown below."
+    },
+    "versions": {
+      "title": "Earlier versions",
+      "item": "Version {version}",
+      "current": "Shown now",
+      "restore": "Show this version",
+      "failed": "The earlier transcripts could not be loaded or restored."
+    },
+    "correct": {
+      "speaker": "Speaker of this segment",
+      "split": "Split",
+      "splitHere": "Split at cursor",
+      "placeCursor": "Place the cursor where the second part begins",
+      "text": "Segment text",
+      "join": "Join with next",
+      "failed": "The correction could not be applied.",
+      "invalidPosition": "Place the cursor between two words, with text on both sides.",
+      "cancel": "Cancel",
+      "edit": "Double-click or press Enter to edit",
+      "notSaved": "Not saved. Your text is kept: open it to try again, or press Escape to discard it.",
+      "refreshFailed": "The transcript could not be read again. Reload the page to see its current state.",
+      "conflict": "Not saved: somebody else changed this text meanwhile. Your text is kept. To replace theirs, open it and press Enter; to discard yours, press Escape. It now reads:",
+      "changedElsewhere": "Nothing was changed: somebody else has corrected this text meanwhile. It is shown again as it is now.",
+      "saveFirst": "Save or discard the typed text first"
+    },
+    "filter": {
+      "search": "Search the transcript",
+      "speaker": "Filter by speaker",
+      "allSpeakers": "All speakers",
+      "noMatch": "No segments match."
+    },
+    "people": {
+      "title": "Project speakers",
+      "speakers": "Speakers",
+      "name": "Speaker name",
+      "link": "Link to a project speaker",
+      "notLinked": "Not linked",
+      "remove": "Remove",
+      "addList": "Add names, one per line",
+      "add": "Add",
+      "failed": "The change could not be saved.",
+      "confirmRemove": "Remove {name}? They will be unlinked from every recording of this project."
+    },
+    "video": "Recording video",
+    "suggestions": {
+      "title": "Suggested names",
+      "offer": "{speaker} may be {name}.",
+      "shared": "The same person is also offered for {speakers}.",
+      "confirm": "Confirm",
+      "failed": "The speaker suggestions could not be loaded or applied."
+    },
+    "ai": {
+      "title": "AI analysis",
+      "close": "Close",
+      "summarize": "Summarize",
+      "keyFacts": "Key facts",
+      "protocol": "Minutes",
+      "language": "Result language",
+      "meetingLanguage": "Meeting language",
+      "question": "Custom question",
+      "ask": "Ask",
+      "empty": "Choose an action above to analyze the transcript.",
+      "progress": "Part {done} of {total}",
+      "missing": "Not covered: {ranges}",
+      "outdated": "The transcript changed since this was written.",
+      "exportDocx": "Export as Word",
+      "exportPdf": "Export as PDF",
+      "exportWithTranscript": "Word with transcript",
+      "saved": "Saved results",
+      "failed": "The analysis failed. Please try again.",
+      "failedWithReason": "The analysis failed: {reason}",
+      "exportFailed": "The export failed. Please try again."
+    },
+    "player": {
+      "refused": "Playback was refused. Sign in again or reload the page.",
+      "play": "Play",
+      "pause": "Pause"
+    },
+    "upload": {
+      "failed": "The upload failed. Please try again.",
+      "speakerRange": "Enter a whole number from 1 to {max}."
+    },
+    "unsaved": {
+      "title": "Text that is not saved",
+      "explain": "This text will be lost if you go on. Copy it if you still need it.",
+      "keep": "Go back",
+      "discard": "Discard the text",
+      "gone": "These corrections were not saved, and their segments are no longer in the transcript. Copy what you still need."
+    },
+    "view": {
+      "loading": "Loading transcript…",
+      "loadFailed": "Failed to load this recording.",
+      "inProgress": "Transcription in progress… The transcript appears here when it is done.",
+      "runningAgain": "This recording is being run again. Until that ends, the earlier transcript is shown and cannot be corrected. If it is stuck, start it again from the project page.",
+      "failed": "Transcription failed.",
+      "failedWithReason": "Transcription failed: {reason}",
+      "noSegments": "No transcript segments were produced for this recording."
+    },
+    "project": {
+      "loadFailed": "Failed to load this project.",
+      "deleteFailed": "Failed to delete recording.",
+      "confirmDelete": "Delete recording \"{name}\"?",
+      "delete": "Delete recording {name}",
+      "back": "Projects",
+      "fallbackName": "Project",
+      "upload": "Upload recording",
+      "loading": "Loading recordings…",
+      "empty": "No recordings yet.",
+      "emptyHint": "Upload an audio or video file to start transcribing.",
+      "viewTranscript": "View transcript",
+      "status": {
+        "pending": "pending",
+        "processing": "processing",
+        "complete": "complete",
+        "error": "error"
+      }
     }
   },
   "systemStatus": {

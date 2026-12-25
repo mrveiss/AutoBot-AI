@@ -73,7 +73,7 @@ _STALE_AFTER_S = int(os.environ.get("AUTOBOT_REACH_BASE_TTL_S", str(6 * 3600)))
 
 #: Declarations that keep a literal ``floor=`` for good (#19676); the repin script never unpins them. Every
 #: other declaration is measured at the base; a guard new in its PR pins until the next repin workflow run
-#: unpins it, once its computed floor reaches the pin (#23582). Three sources, each entry says which:
+#: unpins it, once its computed floor reaches the pin (#23582). Four sources, each entry says which:
 #:
 #: * "named in #19676": the issue's comment 6624200387 lists fixed-floor guards kept on purpose because
 #:   "growth >= population, so a computed floor would be zero or less". Of its 11, the 8 below meet that
@@ -82,6 +82,7 @@ _STALE_AFTER_S = int(os.environ.get("AUTOBOT_REACH_BASE_TTL_S", str(6 * 3600)))
 #: * browser-worker is the one entry here for the arithmetic itself: its computed floor is below zero.
 #: * "owner 2026-12-14": six guards the owner chose to pin rather than compute (#23154, #22110), each at
 #:   max(its pin, mid-window) so none is lowered; each entry states the population measured that day.
+#: * "shared constant": the floor is a constant other code enforces, so the script cannot remove it (#23800).
 PINNED_BY_DESIGN: dict[str, str] = {
     "chromadb-compose-services": (
         "named in #19676 (comment 6624200387); N=2 G=2: the computed floor is 0, as the issue states"
@@ -128,6 +129,10 @@ PINNED_BY_DESIGN: dict[str, str] = {
     ),
     "import-cycle-edges": (
         "owner 2026-12-14: pinned mid-window, not computed (#23154, #22110); 32072 measured 2026-12-24"
+    ),
+    "env-fallback-read-sites-18094": (
+        "shared constant: tools/lint/check_env_forks.py enforces FORK_READ_FLOOR in the pre-commit hook, so an "
+        "outgrown value must still be reported (#23800)"
     ),
 }
 
@@ -364,13 +369,13 @@ def _measure_at_base(reaches: list["Reach[Any]"]) -> None:
 
 
 def _unmeasured(same_module_as: "Reach[Any] | None" = None) -> list["Reach[Any]"]:
-    """Computed declarations the base has not been asked about yet; one module's, or all."""
+    """Declarations the base has not been asked about yet: one module's computed ones, or all it can bound."""
     from repo_tests._reach import REGISTRY  # noqa: PLC0415 - _reach imports this module
 
     return [
         r
         for r in REGISTRY.values()
-        if r.computed
+        if (r.computed or (same_module_as is None and r.bounded_by_base))
         and r.name not in _BASE_COUNT
         and r.name not in _BASE_FAILED
         and (same_module_as is None or r.module == same_module_as.module)
@@ -378,7 +383,7 @@ def _unmeasured(same_module_as: "Reach[Any] | None" = None) -> list["Reach[Any]"
 
 
 def prefetch_base() -> None:
-    """Measure every registered computed declaration in ONE base process.
+    """Measure every registered declaration the base can bound, computed or pinned, in ONE base process.
 
     For a caller that is about to read most floors (the CI half of ``reach_declarations_test``):
     one process imports the shared dependencies once, where a process per module would repeat them.
@@ -429,7 +434,9 @@ def computed_floor(reach: "Reach[Any]") -> int:
 class BaseFloor:
     """Gives :class:`~repo_tests._reach.Reach` its ``floor``: the pinned one, or the base's."""
 
+    name: str
     pinned_floor: int
+    growth: int
     min_fraction: float | None
 
     @property
@@ -446,3 +453,29 @@ class BaseFloor:
     def computed(self) -> bool:
         """True for a count floor that nothing pinned: there is no constant to go stale."""
         return not self.pinned_floor and self.min_fraction is None
+
+    @property
+    def bounded_by_base(self) -> bool:
+        """True for a pin that is only a lower bound, because the base's floor can take over from it (#23800).
+
+        Not an equality pin (``growth=0``): there a new item is meant to be a deliberate edit of the number.
+        """
+        return self.pinned_floor > 0 and self.growth > 0 and self.name not in PINNED_BY_DESIGN
+
+    def base_bound(self) -> int | None:
+        """The floor the base gives a pinned declaration; None where the pin must be judged on its own.
+
+        None for a guard pinned by design, and where the base has no usable answer (a new guard, an unreadable
+        base). The caller then checks the pin against its window, so a missing base never passes a stale pin.
+        """
+        if not self.bounded_by_base:
+            return None
+        try:
+            return computed_floor(self)  # type: ignore[arg-type]
+        except BaseUnavailable as exc:
+            logger.warning("[%s] the pin is checked against its window alone: %s", self.name, exc)
+            return None
+
+    def effective_floor(self) -> int:
+        """The floor :meth:`verify_floor` holds the sweep to: never below the pin, and rising with the base (#23800)."""
+        return max(self.floor, self.base_bound() or 0)

@@ -16,7 +16,10 @@ literal reproduction in the PR description; ``connection_manager.py``'s own
 ``__init__`` docstring carries the same traceback shape).
 """
 
+import threading
 from unittest.mock import patch
+
+import pytest
 
 from autobot_shared.redis_management.connection_manager import RedisConnectionManager
 from config.registry import ConfigRegistry
@@ -100,3 +103,87 @@ class TestBoundedRecursion:
 
         assert max_depth[0] == 2
         assert depths == []
+
+
+_WAIT = 10.0
+
+
+@pytest.fixture
+def fresh_singleton():
+    """Also the registry: a re-entrant build arms its failed-connect backoff."""
+    RedisConnectionManager.reset_instance()
+    ConfigRegistry.clear_cache()
+    yield
+    RedisConnectionManager.reset_instance()
+    ConfigRegistry.clear_cache()
+
+
+def _in_thread(target) -> "tuple[threading.Thread, list]":
+    got: list = []
+    thread = threading.Thread(target=lambda: got.append(target()), daemon=True)
+    thread.start()
+    return thread, got
+
+
+class TestFirstBuildAcrossThreads:
+    """#23742: while one thread builds the manager, another never gets the half-built one."""
+
+    def _slow_build(self, monkeypatch, on_slow_thread):
+        """Make the build run *on_slow_thread* midway, on the first thread that builds only."""
+        real, first = RedisConnectionManager._init_configurations, []
+
+        def init_configurations(manager):
+            if not first:
+                first.append(threading.current_thread())
+            if threading.current_thread() is first[0]:
+                on_slow_thread()
+            real(manager)
+
+        monkeypatch.setattr(RedisConnectionManager, "_init_configurations", init_configurations)
+
+    def test_a_second_thread_gets_the_finished_shared_instance(self, fresh_singleton, monkeypatch):
+        building, finish = threading.Event(), threading.Event()
+
+        def pause():
+            building.set()
+            finish.wait(_WAIT)
+
+        self._slow_build(monkeypatch, pause)
+        slow, slow_got = _in_thread(RedisConnectionManager)
+        try:
+            assert building.wait(_WAIT)
+            assert RedisConnectionManager._instance is None, "an unfinished instance is not shared"
+            second = RedisConnectionManager()
+            assert second._initialized and second._configs and hasattr(second, "_sync_pools")
+        finally:
+            finish.set()
+        slow.join(_WAIT)
+        assert slow_got and slow_got[0] is second is RedisConnectionManager()
+
+    def test_a_caller_holding_a_lock_the_build_needs_does_not_deadlock(self, fresh_singleton, monkeypatch):
+        """``ConfigRegistry`` holds its connect lock while it asks for the manager; the build reads it."""
+        needed, building, took = threading.Lock(), threading.Event(), []
+
+        def need_the_lock():
+            building.set()
+            took.append(needed.acquire(timeout=_WAIT))
+            if took[0]:
+                needed.release()
+
+        self._slow_build(monkeypatch, need_the_lock)
+        with needed:
+            slow, slow_got = _in_thread(RedisConnectionManager)
+            assert building.wait(_WAIT)
+            asker, asker_got = _in_thread(RedisConnectionManager)
+            asker.join(_WAIT / 2)
+            assert asker_got, "the caller waited for a build that waits for the caller"
+            assert getattr(asker_got[0], "_initialized", False), "the caller got the unfinished instance"
+        slow.join(_WAIT)
+        assert took == [True] and slow_got[0] is asker_got[0]
+
+    def test_a_failed_build_is_not_shared_and_the_next_call_builds_again(self, fresh_singleton, monkeypatch):
+        with patch.object(RedisConnectionManager, "_init_configurations", side_effect=RuntimeError("no config")):
+            with pytest.raises(RuntimeError):
+                RedisConnectionManager()
+        assert RedisConnectionManager._instance is None
+        assert RedisConnectionManager()._initialized

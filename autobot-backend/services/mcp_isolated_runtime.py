@@ -191,7 +191,7 @@ class IsolatedBridgeClient:
         self._req_id += 1
         return self._req_id
 
-    async def _raw_request(self, req, timeout=30.0):
+    async def _raw_request(self, req, timeout=config.timeout.mcp_call):
         """Send one JSON-RPC request and await its response line."""
         assert self._proc is not None and self._proc.stdin is not None
         assert self._proc.stdout is not None
@@ -211,7 +211,7 @@ class IsolatedBridgeClient:
         self,
         tool_name: str,
         arguments: Dict[str, Any],
-        timeout: float = 30.0,
+        timeout: float = config.timeout.mcp_call,
         run_jwt: str | None = None,
     ) -> Dict[str, Any]:
         """Invoke a tool on the isolated bridge.

@@ -20,6 +20,7 @@ from typing import Any, Dict, List
 
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.redis_mixin import AsyncRedisClientMixin
+from autobot_shared.redis_utils import decode_redis_value
 from autobot_shared.time_utils import now_utc
 from constants.ttl_constants import TTL_30_DAYS
 
@@ -275,7 +276,7 @@ class FailurePatternDetector(AsyncRedisClientMixin):
         and ``set[str]`` when it is True.  Normalising at the consumption
         point makes every caller correct regardless of client configuration.
         """
-        return {m.decode() if isinstance(m, bytes) else m for m in raw}
+        return {decode_redis_value(m) for m in raw}
 
     async def get_pattern_statistics(self) -> Dict[str, Any]:
         """Get overall statistics about learned patterns."""

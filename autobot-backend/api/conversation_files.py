@@ -48,6 +48,7 @@ from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
 from autobot_shared.http_refusal import fixed_refusal
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.principal import resolve_audit_actor_id
+from autobot_shared.ssot_constants import QueryDefaults
 from conversation_file_mcp_dispatch import dispatch_mcp_tool
 from conversation_file_quota_owner import mcp_quota_owner, resolve_agent_quota_owner
 from security.session_ownership import validate_session_ownership
@@ -179,8 +180,6 @@ def _build_file_list_response(session_id: str, result: Dict, page: int, page_siz
     """
     Build file list response from manager result.
 
-    Issue #620: Extracted from list_conversation_files for function length reduction.
-
     Args:
         session_id: Conversation session ID
         result: Result dict from file manager
@@ -207,7 +206,9 @@ def _build_file_list_response(session_id: str, result: Dict, page: int, page_siz
     operation="list_conversation_files",
     error_code_prefix="CONVERSATION_FILES",
 )
-async def list_conversation_files(request: Request, session_id: str, page: int = 1, page_size: int = 50):
+async def list_conversation_files(
+    request: Request, session_id: str, page: int = 1, page_size: int = QueryDefaults.DEFAULT_PAGE_SIZE
+):
     """
     List all files in a conversation session.
 
@@ -239,8 +240,6 @@ async def list_conversation_files(request: Request, session_id: str, page: int =
 async def _get_validated_file_info(file_manager, session_id: str, file_id: str) -> tuple[Dict, Path]:
     """
     Get and validate file info, ensuring file exists on disk.
-
-    Issue #620: Extracted from download_conversation_file for function length reduction.
 
     Args:
         file_manager: Conversation file manager instance

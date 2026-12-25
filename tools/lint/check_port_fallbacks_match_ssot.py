@@ -19,6 +19,11 @@ and 145 agree with the SSOT, where the literal is harmless redundancy. Banning
 the shape would mean churning every one of those sites to fix one real defect.
 What is banned is a fallback that **disagrees** — the invariant, not the shape.
 
+Hosts are stricter (#19316): a literal ``${AUTOBOT_*_HOST:-...}`` fallback is a finding whatever it says. The
+library's one default is an address of this machine, and every script that needs it stops when the library does
+not load, so a literal is a second copy that nothing reads. A script that writes a file which runs without the
+library writes the resolved address into it (#19331).
+
 A variable with no SSOT entry is reported once as unverifiable rather than
 failed: those families are tracked in #14173, and failing on them here would
 block on someone else's decision.
@@ -38,6 +43,7 @@ from _check_harness import repo_root_or_exit  # noqa: E402
 from _scan_helpers import EmptyEnumeration, GitEnumerationFailed, tracked_paths  # noqa: E402
 
 _FALLBACK = re.compile(r"\$\{(AUTOBOT_[A-Z0-9_]*PORT):-([0-9]+)\}")
+_HOST_FALLBACK = re.compile(r"\$\{(AUTOBOT_[A-Z0-9_]*HOST):-([^}$]+)\}")
 _SSOT_FIELD = re.compile(r'Field\(\s*default=(\d+|_pg\.[A-Z0-9_]+)[^)]*alias="(AUTOBOT_[A-Z0-9_]*PORT)"')
 
 _SSOT_PATH = Path("autobot_shared/ssot_config.py")
@@ -116,6 +122,15 @@ def _shell_files(root: Path) -> list[str]:
         sys.exit(f"FATAL: git ls-files failed: {exc}")
 
 
+def _host_fallbacks(name: str, text: str) -> list[str]:
+    """Every literal host fallback in *text*."""
+    return [
+        f"{name}:{lineno}: {match.group(1)} falls back to {match.group(2)}, use ${{{match.group(1)}}}"
+        for lineno, line in enumerate(text.splitlines(), start=1)
+        for match in _HOST_FALLBACK.finditer(line)
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("filenames", nargs="*", help="ignored; the whole tracked tree is always checked")
@@ -134,6 +149,7 @@ def main(argv: list[str] | None = None) -> int:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
+        violations += _host_fallbacks(name, text)
         for lineno, line in enumerate(text.splitlines(), start=1):
             for match in _FALLBACK.finditer(line):
                 var, literal = match.group(1), match.group(2)
@@ -151,17 +167,18 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     if not violations:
-        print("check-port-fallbacks: every AUTOBOT_*_PORT fallback agrees with the SSOT")  # noqa: print
+        print(
+            "check-port-fallbacks: every AUTOBOT_*_PORT fallback agrees with the SSOT, and no host has one"
+        )  # noqa: print
         return 0
 
-    print(f"check-port-fallbacks: {len(violations)} fallback(s) disagree with the SSOT\n")  # noqa: print
+    print(f"check-port-fallbacks: {len(violations)} fallback(s) disagree with or repeat the SSOT\n")  # noqa: print
     for violation in violations:
         print(f"  FAIL  {violation}")  # noqa: print
     print(  # noqa: print
         "\nThese literals are dead while lib/ssot-config.sh loads, because it assigns\n"
-        "the SSOT value with `:=` first. Every source line is `2>/dev/null || true`,\n"
-        "so a library that fails to load makes them live — pointing at the wrong\n"
-        "service rather than failing visibly.\n"
+        "the SSOT value with `:=` first. A script that ignores a failed load makes them\n"
+        "live — pointing at the wrong service rather than failing visibly.\n"
     )
     return 1
 

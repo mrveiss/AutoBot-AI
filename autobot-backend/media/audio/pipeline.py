@@ -10,6 +10,7 @@
 """The one pinned Whisper pipeline and its byte-level inference path."""
 
 import asyncio
+import contextlib
 import io
 import os
 import tempfile
@@ -17,12 +18,13 @@ import threading
 import time
 import wave
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable, Iterator
 
 import numpy as np
 
 from autobot_shared.audio_params import STT_SAMPLE_RATE
 from autobot_shared.audio_wav import wav_duration_seconds
+from autobot_shared.env_registry import env
 from autobot_shared.env_utils import env_float
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_hf_models import SPEECH_TO_TEXT_MODEL
@@ -50,6 +52,77 @@ _whisper_pipeline_lock = threading.Lock()
 # the provider, VoiceProcessor and /voice/transcribe threads, and generation mutates
 # the model's generation_config, so concurrent calls would race on it.
 _whisper_inference_lock = threading.Lock()
+# When the call now holding the lock runs out of its budget (monotonic seconds); None while nobody holds it.
+_holder_deadline: float | None = None
+_POLL_SECONDS = 1.0
+
+
+class TranscriptionEngineHung(RuntimeError):
+    """A speech inference has run past its budget and still holds the engine (#23121)."""
+
+    def __init__(self) -> None:
+        super().__init__("The local speech engine is not responding; a restart may be needed.")
+
+
+def whisper_engine_hung() -> bool:
+    """True while a call holds the engine past its budget. Its thread cannot be stopped; true until it returns."""
+    deadline = _holder_deadline
+    return deadline is not None and time.monotonic() >= deadline
+
+
+def inference_budget_seconds(audio_seconds: float | None) -> float:
+    """How long one inference over *audio_seconds* of audio may take; None means the length is not known."""
+    if audio_seconds is None:
+        budget = env("AUTOBOT_WHISPER_BUDGET_UNKNOWN_SECONDS")
+    else:
+        per_second = env("AUTOBOT_WHISPER_BUDGET_PER_AUDIO_SECOND")
+        budget = env("AUTOBOT_WHISPER_BUDGET_BASE_SECONDS") + per_second * audio_seconds
+    return min(budget, env("AUTOBOT_WHISPER_BUDGET_MAX_SECONDS"))
+
+
+@contextlib.contextmanager
+def _inference(audio_seconds: float | None = None) -> Iterator[None]:
+    """Hold the engine for one call. Waits as long as the holder is within its budget, however long the audio."""
+    global _holder_deadline  # noqa: PLW0603
+    while not _whisper_inference_lock.acquire(timeout=_POLL_SECONDS):
+        if whisper_engine_hung():
+            raise TranscriptionEngineHung()
+    try:
+        _holder_deadline = time.monotonic() + inference_budget_seconds(audio_seconds)
+        yield
+    finally:
+        _holder_deadline = None
+        _whisper_inference_lock.release()
+
+
+async def _ended(work: asyncio.Future) -> None:
+    """Return when *work* is done; raise when the engine it needs is hung, whichever call holds it."""
+    while True:
+        done, _ = await asyncio.wait([work], timeout=_POLL_SECONDS)
+        if done:
+            return
+        if whisper_engine_hung():
+            logger.error("A speech inference ran past its budget; the engine is unusable until it returns")
+            raise TranscriptionEngineHung()
+
+
+def _in_thread(func: Callable[..., Any], *args: Any) -> asyncio.Future:
+    """*func* in a worker thread, as a task whose late failure is not reported as never retrieved."""
+    work = asyncio.ensure_future(asyncio.to_thread(func, *args))
+    work.add_done_callback(lambda task: task.cancelled() or task.exception())
+    return work
+
+
+async def run_inference(func: Callable[..., Any], *args: Any) -> Any:
+    """``asyncio.to_thread`` for work that runs the engine: gives up when the engine is hung.
+
+    The thread cannot be stopped; it is left behind and :class:`TranscriptionEngineHung` is raised.
+    """
+    work = _in_thread(func, *args)
+    await _ended(work)
+    return work.result()
+
+
 _whisper_retry_at = 0.0
 _whisper_integrity_error: Exception | None = None
 WHISPER_MODEL = SPEECH_TO_TEXT_MODEL  # the one definition: autobot_shared/ssot_hf_models.py (#19869)
@@ -178,6 +251,11 @@ def get_whisper_pipeline() -> Any | None:
     return _whisper_pipeline
 
 
+def build_speech_pipeline(model_id: str, revision: str) -> Any:
+    """The one place a speech recognition pipeline is built; call it inside ``load_verified``. BLOCKING."""
+    return hf_pipeline("automatic-speech-recognition", model=model_id, revision=revision, **whisper_device_kwargs())
+
+
 def _attempt_load() -> None:
     """One load attempt; the caller holds ``_whisper_pipeline_lock``. Records failure state."""
     global _whisper_pipeline, _whisper_retry_at, _whisper_integrity_error  # noqa: PLW0603
@@ -188,17 +266,10 @@ def _attempt_load() -> None:
         # broad `except` swallowed `ModelIntegrityError`.
         from autobot_shared.pinned_model_registry import ModelIntegrityError, load_verified
 
-        device_kwargs = whisper_device_kwargs()
         (_whisper_pipeline,) = load_verified(
-            WHISPER_MODEL,
-            lambda revision: hf_pipeline(
-                "automatic-speech-recognition",
-                model=WHISPER_MODEL,
-                revision=revision,
-                **device_kwargs,
-            ),
+            WHISPER_MODEL, lambda revision: build_speech_pipeline(WHISPER_MODEL, revision)
         )
-        logger.info("Whisper pipeline loaded: %s on %s", WHISPER_MODEL, device_kwargs.get("device", "cpu"))
+        logger.info("Whisper pipeline loaded: %s on %s", WHISPER_MODEL, whisper_device())
     except ModelIntegrityError as exc:
         logger.error("SECURITY: Whisper model failed its integrity check; refusing to serve: %s", exc)
         _whisper_integrity_error = exc
@@ -215,18 +286,30 @@ def _attempt_load() -> None:
 SHORT_FORM_SECONDS = 30.0
 
 
-def _call_pipe(pipe: Any, inputs: Any, *, timestamps: bool, generate_kwargs: dict | None) -> WhisperTranscription:
+def _input_seconds(inputs: Any) -> float | None:
+    """Seconds of audio in what the pipeline is handed, for its budget: a path or decoded samples."""
+    if isinstance(inputs, str):
+        seconds = _wav_seconds(inputs)
+        return seconds or _container_seconds_at_most(inputs)  # a header that states no data is not believed
+    if isinstance(inputs, dict):
+        return len(inputs["raw"]) / inputs["sampling_rate"]
+    return None
+
+
+def _call_pipe(pipe: Any, inputs: Any, *, timestamps: bool | str, generate_kwargs: dict | None) -> WhisperTranscription:
     """One pipeline call; *timestamps* selects ``return_timestamps`` (True for long-form).
 
     ``generate_kwargs`` is always a dict: the ASR pipeline runs ``forward_params.update(generate_kwargs)``, so an
     explicit ``None`` (no language hint, nothing to tune) raised ``TypeError`` on every auto-detect call (#23518).
     """
-    with _whisper_inference_lock:
+    with _inference(_input_seconds(inputs)):
         output = pipe(inputs, return_timestamps=timestamps, generate_kwargs=generate_kwargs or {})
     return _as_transcription(output)
 
 
-def transcribe_path(pipe: Any, path: str, *, language: str = "", timestamps: bool = False) -> WhisperTranscription:
+def transcribe_path(
+    pipe: Any, path: str, *, language: str = "", timestamps: bool = False, words: bool = False
+) -> WhisperTranscription:
     """Run Whisper over the audio file at *path*. BLOCKING -- call via ``asyncio.to_thread``.
 
     The file-taking half of :func:`transcribe_bytes`. *language* is a BCP-47 hint;
@@ -238,7 +321,9 @@ def transcribe_path(pipe: Any, path: str, *, language: str = "", timestamps: boo
     The long-form choice is made from the WAV's duration, never from an error message.
     """
     generate_kwargs = {"language": language} if language else None
-    seconds = _wav_seconds(path)
+    if words:  # one chunk per word (#23662)
+        return _call_pipe(pipe, path, timestamps="word", generate_kwargs=generate_kwargs)
+    seconds = _wav_seconds(path) or None  # a header that states no data says nothing about the length (#23779)
     if timestamps or (seconds is not None and seconds > SHORT_FORM_SECONDS):
         return _call_pipe(pipe, path, timestamps=True, generate_kwargs=generate_kwargs)
     if seconds is not None:
@@ -257,8 +342,16 @@ def _wav_seconds(path: str) -> float | None:
     """Duration of the PCM WAV at *path*, or ``None`` when it is not one (a container, or unreadable)."""
     try:
         with wave.open(path, "rb") as wav:
-            return wav_duration_seconds(wav)
+            return wav_duration_seconds(wav, file_bytes=os.path.getsize(path))
     except (wave.Error, EOFError, OSError):
+        return None
+
+
+def _container_seconds_at_most(path: str) -> float | None:
+    """The longest audio a compressed file of this size is taken to hold; a budget only, never a duration."""
+    try:
+        return os.path.getsize(path) * 8 / env("AUTOBOT_WHISPER_CONTAINER_MIN_BITS_PER_SECOND")
+    except OSError:
         return None
 
 
@@ -313,12 +406,52 @@ def identify_language_path(pipe: Any, path: str) -> LanguageGuess | None:
 
 def best_language(logits: Any, lang_to_id: dict) -> LanguageGuess:
     """The highest-probability language among *lang_to_id*'s ``<|xx|>`` tokens in a first-step *logits* row."""
+    return ranked_languages(logits, lang_to_id)[0]
+
+
+def ranked_languages(logits: Any, lang_to_id: dict) -> list[LanguageGuess]:
+    """Every language in *lang_to_id* with its probability, most likely first."""
     tokens = list(lang_to_id)
     scores = np.array([float(logits[lang_to_id[token]]) for token in tokens], dtype=np.float64)
     probabilities = np.exp(scores - scores.max())
     probabilities /= probabilities.sum()
-    best = int(probabilities.argmax())
-    return LanguageGuess(code=tokens[best].strip("<|>"), confidence=float(probabilities[best]))
+    order = np.argsort(-probabilities, kind="stable")
+    return [LanguageGuess(code=tokens[i].strip("<|>"), confidence=float(probabilities[i])) for i in order]
+
+
+def language_ranking_path(pipe: Any, path: str) -> list[LanguageGuess]:
+    """Like :func:`identify_language_path`, but every candidate; empty when it cannot run. BLOCKING."""
+    lang_to_id = getattr(getattr(pipe.model, "generation_config", None), "lang_to_id", None)
+    clip = _leading_clip(path, SHORT_FORM_SECONDS)
+    if clip is None or not lang_to_id:
+        return []
+    return ranked_languages(_first_step_logits(pipe, clip), lang_to_id)
+
+
+def transcription_score(pipe: Any, path: str, language: str) -> float | None:
+    """Mean log-probability per token of transcribing *path* as *language*; ``None`` if unmeasurable. BLOCKING.
+
+    A measured value from the engine, used to choose between two candidate languages (#23663).
+    """
+    clip = _leading_clip(path, SHORT_FORM_SECONDS)
+    if clip is None:
+        return None
+    torch = lazy_torch()
+    try:
+        features = pipe.feature_extractor(clip, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt").input_features
+        features = features.to(device=pipe.model.device, dtype=pipe.model.dtype)
+        with _inference(len(clip) / STT_SAMPLE_RATE), torch.no_grad():
+            out = pipe.model.generate(
+                features, language=language, task="transcribe", return_dict_in_generate=True, output_scores=True
+            )
+            scores = pipe.model.compute_transition_scores(out.sequences, out.scores, normalize_logits=True)
+        finite = scores[torch.isfinite(scores)]
+        return float(finite.mean()) if finite.numel() else None
+    except TranscriptionEngineHung:
+        raise  # not a score that could not be taken: the process must be replaced
+    except Exception as exc:
+        logger.warning("Could not score a transcription: %s", type(exc).__name__)
+        return None
 
 
 def _first_step_logits(pipe: Any, clip: np.ndarray) -> np.ndarray:
@@ -328,7 +461,7 @@ def _first_step_logits(pipe: Any, clip: np.ndarray) -> np.ndarray:
     features = pipe.feature_extractor(clip, sampling_rate=STT_SAMPLE_RATE, return_tensors="pt").input_features
     features = features.to(device=model.device, dtype=model.dtype)
     start = torch.tensor([[model.config.decoder_start_token_id]], device=model.device)
-    with _whisper_inference_lock, torch.no_grad():
+    with _inference(len(clip) / STT_SAMPLE_RATE), torch.no_grad():
         logits = model(input_features=features, decoder_input_ids=start, use_cache=False).logits
     return logits[0, -1].float().cpu().numpy()
 
@@ -395,6 +528,17 @@ async def transcribe_file(path: str, *, language: str = "", timeout: float | Non
     knowledge-base audio connector, ``NPUClient.transcribe_audio``). Audio never
     leaves this node: there is no HTTP hop, and no NPU transcription route exists
     for one to use. Returns None when the pipeline is unavailable, so the caller
-    can fall back; raises ``asyncio.TimeoutError`` after *timeout* seconds.
+    can fall back; raises ``asyncio.TimeoutError`` once *timeout* seconds have passed AND the inference
+    thread has ended, so the caller's fallback never runs beside it (#23121). An inference past its own
+    budget is not waited for: :class:`TranscriptionEngineHung` is raised. A first model load has no budget, so a
+    caller that arrives during one waits for it past *timeout*.
     """
-    return await asyncio.wait_for(asyncio.to_thread(_transcribe_file_blocking, path, language), timeout)
+    work = _in_thread(_transcribe_file_blocking, path, language)
+    try:
+        return await asyncio.wait_for(asyncio.shield(work), timeout)
+    except asyncio.TimeoutError:
+        logger.warning("Transcription exceeded %ss; waiting for its thread to end before giving up", timeout)
+        await _ended(work)
+        if work.exception() is not None:
+            logger.warning("The timed-out transcription then failed: %s", work.exception())
+        raise

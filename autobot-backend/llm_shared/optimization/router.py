@@ -121,13 +121,13 @@ class OptimizationRouter:
         ProviderType.OLLAMA,
         ProviderType.VLLM,
         ProviderType.TRANSFORMERS,
-        ProviderType.HUGGINGFACE,
         ProviderType.LOCAL,
     }
 
     CLOUD_PROVIDERS: Set[ProviderType] = {
         ProviderType.OPENAI,
         ProviderType.ANTHROPIC,
+        ProviderType.HUGGINGFACE,  # the provider of this name calls the hosted inference service
     }
 
     def __init__(self, config: OptimizationConfig = None):

@@ -996,7 +996,15 @@
         "redisOptimizations": "Sugestie optymalizacji Redis",
         "loadingRedisOptimizations": "Ładowanie optymalizacji Redis...",
         "noRedisOptimizations": "Brak sugestii optymalizacji Redis.",
-        "noScoresData": "Brak dostępnych wyników analizy kodu. Przeprowadź analizę, aby wygenerować wyniki."
+        "noScoresData": "Brak dostępnych wyników analizy kodu. Przeprowadź analizę, aby wygenerować wyniki.",
+        "criticalCount": "Krytyczne: {count}",
+        "highCount": "Wysokie: {count}",
+        "issuesCount": "{count} problem | Problemy: {count}",
+        "findingsCount": "{count} ustalenie | Ustalenia: {count}",
+        "suggestionsCount": "{count} sugestia | Sugestie: {count}",
+        "technicalDebtHours": "Dług techniczny: {hours} h",
+        "owaspCategory": "Kategoria OWASP: {category}",
+        "metricTesting": "Testowanie"
       },
       "duplicates": {
         "title": "Wykrywanie duplikatów kodu",
@@ -1237,6 +1245,9 @@
         "noCallersTitle": "Nie znaleziono wywołań",
         "noCallersBody": "Nic w zindeksowanym grafie nie wywołuje tego węzła.",
         "skippedHeading": "Pokaż {count} nierozwiązanych krawędzi"
+      },
+      "shared": {
+        "files": "{count} plik | Pliki: {count}"
       }
     },
     "views": {
@@ -1306,6 +1317,13 @@
     },
     "truncation": {
       "showingOf": "Wyświetlanie {shown} z {total}"
+    },
+    "evolution": {
+      "metrics": {
+        "complexity": "Złożoność",
+        "maintainability": "Łatwość utrzymania",
+        "documentation": "Dokumentacja"
+      }
     }
   },
   "knowledge": {
@@ -4818,6 +4836,167 @@
       "confirm": "Potwierdź",
       "pushFailed": "Nie udało się dodać tego nagrania do bazy wiedzy. Spróbuj ponownie.",
       "collectionNotJoined": "Zapisano, ale nie znaleziono wskazanej kolekcji — transkrypcja jest w bazie wiedzy, ale nie w tej kolekcji."
+    },
+    "notices": {
+      "separation": {
+        "unavailable": "Rozdzielanie mówców nie zostało uruchomione, dlatego nagranie pokazuje jednego mówcę.",
+        "failed": "Rozdzielanie mówców nie powiodło się, dlatego nagranie pokazuje jednego mówcę."
+      },
+      "separationReason": {
+        "library_missing": "Biblioteka rozdzielania mówców nie jest zainstalowana na serwerze.",
+        "token_missing": "Zapisz HF_TOKEN na stronie sekretów po zaakceptowaniu licencji modelu na huggingface.co.",
+        "token_rejected": "HF_TOKEN został odrzucony. Zapisz ważny token na stronie sekretów.",
+        "token_unreadable": "HF_TOKEN jest zapisany, ale nie można go odczytać. Sprawdź stronę sekretów.",
+        "licence_not_accepted": "Licencja modelu nie została zaakceptowana dla tego tokenu. Zaakceptuj ją na huggingface.co.",
+        "model_integrity": "Pliki modelu nie zgadzają się z przypiętymi sumami; nic nie załadowano.",
+        "error": "Przyczynę sprawdź w dziennikach serwera."
+      },
+      "failedTurns": "Nieprzepisane wypowiedzi: {count}.",
+      "noiseTurns": "Wypowiedzi pominięte jako sam szum: {count}.",
+      "smallerModel": "Użyto mniejszego modelu {model}, ponieważ skonfigurowanego nie można było użyć."
+    },
+    "expectedSpeakers": "Oczekiwana liczba mówców (opcjonalnie)",
+    "overlap": "Nakładająca się mowa",
+    "rerun": {
+      "action": "Uruchom ponownie",
+      "title": "Przetwórz to nagranie ponownie",
+      "language": "Kod języka (opcjonalnie)",
+      "confirmCorrections": "Ta transkrypcja zawiera poprawki lub notatki. Nowe przetwarzanie zachowa je jako wcześniejszą wersję. Kontynuować?",
+      "confirm": "Potwierdź i uruchom",
+      "busy": "To nagranie jest już przetwarzane.",
+      "failed": "Nie udało się ponownie uruchomić nagrania.",
+      "queueUnavailable": "Kolejka zadań jest niedostępna. Uruchom nagranie ponownie później.",
+      "cancelQueued": "Anuluj oczekujące przetwarzanie",
+      "cancelled": "Przetwarzanie zostało anulowane.",
+      "lastRunFailed": "Ostatnie przetwarzanie nie powiodło się. Poniżej wcześniejsza transkrypcja."
+    },
+    "versions": {
+      "title": "Wcześniejsze wersje",
+      "item": "Wersja {version}",
+      "current": "Obecnie widoczna",
+      "restore": "Pokaż tę wersję",
+      "failed": "Nie udało się wczytać ani przywrócić wcześniejszych transkrypcji."
+    },
+    "correct": {
+      "speaker": "Mówca tego segmentu",
+      "split": "Podziel",
+      "splitHere": "Podziel w miejscu kursora",
+      "placeCursor": "Ustaw kursor na początku drugiej części",
+      "text": "Tekst fragmentu",
+      "join": "Połącz z następnym",
+      "failed": "Nie udało się zastosować poprawki.",
+      "invalidPosition": "Umieść kursor między dwoma wyrazami, tak aby po obu stronach był tekst.",
+      "cancel": "Anuluj",
+      "edit": "Kliknij dwukrotnie lub naciśnij Enter, aby edytować",
+      "notSaved": "Nie zapisano. Tekst został zachowany: otwórz go, aby spróbować ponownie, lub naciśnij Escape, aby go odrzucić.",
+      "refreshFailed": "Nie udało się ponownie odczytać transkrypcji. Odśwież stronę, aby zobaczyć jej aktualny stan.",
+      "conflict": "Nie zapisano: ktoś inny zmienił w międzyczasie ten tekst. Twój tekst został zachowany. Aby zastąpić tamten, otwórz go i naciśnij Enter; aby odrzucić swój, naciśnij Escape. Obecna treść:",
+      "changedElsewhere": "Nic nie zmieniono: ktoś inny poprawił w międzyczasie ten tekst. Jest teraz pokazany w aktualnej postaci.",
+      "saveFirst": "Najpierw zapisz lub odrzuć wpisany tekst"
+    },
+    "filter": {
+      "search": "Szukaj w transkrypcji",
+      "speaker": "Filtruj według mówcy",
+      "allSpeakers": "Wszyscy mówcy",
+      "noMatch": "Brak pasujących segmentów."
+    },
+    "people": {
+      "title": "Mówcy projektu",
+      "speakers": "Mówcy",
+      "name": "Nazwa mówcy",
+      "link": "Powiąż z mówcą projektu",
+      "notLinked": "Niepowiązany",
+      "remove": "Usuń",
+      "addList": "Dodaj nazwiska, po jednym w wierszu",
+      "add": "Dodaj",
+      "failed": "Nie udało się zapisać zmiany.",
+      "confirmRemove": "Usunąć: {name}? Powiązanie zniknie ze wszystkich nagrań tego projektu."
+    },
+    "video": "Wideo z nagrania",
+    "suggestions": {
+      "title": "Proponowane nazwiska",
+      "offer": "{speaker} to być może {name}.",
+      "shared": "Ta sama osoba jest proponowana także dla: {speakers}.",
+      "confirm": "Potwierdź",
+      "failed": "Nie udało się wczytać ani zastosować sugestii mówców."
+    },
+    "ai": {
+      "title": "Analiza AI",
+      "close": "Zamknij",
+      "summarize": "Streść",
+      "keyFacts": "Kluczowe fakty",
+      "protocol": "Protokół",
+      "language": "Język wyniku",
+      "meetingLanguage": "Język spotkania",
+      "question": "Własne pytanie",
+      "ask": "Zapytaj",
+      "empty": "Wybierz działanie, aby przeanalizować transkrypcję.",
+      "progress": "Część {done} z {total}",
+      "missing": "Nie uwzględniono: {ranges}",
+      "outdated": "Transkrypcja zmieniła się od czasu tego wyniku.",
+      "exportDocx": "Eksportuj do Word",
+      "exportPdf": "Eksportuj do PDF",
+      "exportWithTranscript": "Word z transkrypcją",
+      "saved": "Zapisane wyniki",
+      "failed": "Analiza nie powiodła się. Spróbuj ponownie.",
+      "failedWithReason": "Analiza nie powiodła się: {reason}",
+      "exportFailed": "Eksport nie powiódł się. Spróbuj ponownie."
+    },
+    "player": {
+      "refused": "Odmówiono odtwarzania. Zaloguj się ponownie lub odśwież stronę.",
+      "play": "Odtwórz",
+      "pause": "Wstrzymaj"
+    },
+    "upload": {
+      "failed": "Przesyłanie nie powiodło się. Spróbuj ponownie.",
+      "speakerRange": "Wpisz liczbę całkowitą od 1 do {max}."
+    },
+    "asr": {
+      "heading": "Dostawca zamiany mowy na tekst",
+      "help": "Wybierz dostawcę w chmurze, który transkrybuje nagrania. Można wybrać tylko dostawców z kluczem API skonfigurowanym na serwerze. Wybór dostawcy w chmurze oznacza, że dźwięk jest do niego wysyłany w celu przetworzenia.",
+      "loading": "Wczytywanie dostawców…",
+      "empty": "Brak dostępnych dostawców zamiany mowy na tekst. Skonfiguruj na serwerze klucz API dostawcy, aby włączyć transkrypcję w chmurze.",
+      "activeProvider": "Aktywny dostawca",
+      "selectPlaceholder": "Wybierz dostawcę…",
+      "optionNotConfigured": "{name} — nieskonfigurowany",
+      "saving": "Zapisywanie…",
+      "notConfigured": "nieskonfigurowany",
+      "notConfiguredHelp": "Dostawcy oznaczeni jako „nieskonfigurowany” wymagają klucza API na serwerze, zanim będzie można ich wybrać."
+    },
+    "unsaved": {
+      "title": "Niezapisany tekst",
+      "explain": "Jeśli przejdziesz dalej, ten tekst zostanie utracony. Skopiuj go, jeśli jest jeszcze potrzebny.",
+      "keep": "Wróć",
+      "discard": "Odrzuć tekst",
+      "gone": "Te poprawki nie zostały zapisane, a ich fragmentów nie ma już w transkrypcji. Skopiuj to, co jest jeszcze potrzebne."
+    },
+    "view": {
+      "loading": "Wczytywanie transkrypcji…",
+      "loadFailed": "Nie udało się wczytać tego nagrania.",
+      "inProgress": "Trwa transkrypcja… Tekst pojawi się tutaj po jej zakończeniu.",
+      "runningAgain": "To nagranie jest przetwarzane ponownie. Do tego czasu widoczna jest wcześniejsza transkrypcja, której nie można poprawiać. Jeśli przetwarzanie utknęło, uruchom je ponownie na stronie projektu.",
+      "failed": "Transkrypcja nie powiodła się.",
+      "failedWithReason": "Transkrypcja nie powiodła się: {reason}",
+      "noSegments": "Dla tego nagrania nie powstały żadne fragmenty."
+    },
+    "project": {
+      "loadFailed": "Nie udało się wczytać tego projektu.",
+      "deleteFailed": "Nie udało się usunąć nagrania.",
+      "confirmDelete": "Usunąć nagranie „{name}”?",
+      "delete": "Usuń nagranie {name}",
+      "back": "Projekty",
+      "fallbackName": "Projekt",
+      "upload": "Prześlij nagranie",
+      "loading": "Wczytywanie nagrań…",
+      "empty": "Nie ma jeszcze nagrań.",
+      "emptyHint": "Prześlij plik audio lub wideo, aby rozpocząć transkrypcję.",
+      "viewTranscript": "Zobacz transkrypcję",
+      "status": {
+        "pending": "oczekuje",
+        "processing": "w toku",
+        "complete": "ukończone",
+        "error": "błąd"
+      }
     }
   },
   "systemStatus": {

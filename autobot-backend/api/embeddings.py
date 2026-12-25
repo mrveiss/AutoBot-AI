@@ -25,10 +25,11 @@ from api.schemas_knowledge import (
 )
 from auth_middleware import check_admin_permission, get_current_user
 from autobot_shared.embedding_model import active_embedding_model
-from autobot_shared.error_boundaries import ErrorCategory, with_error_handling
+from autobot_shared.error_boundaries import ErrorCategory, PassThroughError, with_error_handling
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ollama_urls import ollama_embeddings_url
 from autobot_shared.ssot_config import DEFAULT_EMBEDDING_MODEL
+from autobot_shared.ssot_config import config as _ssot_config
 from config import config_manager
 from services.config_manager_writer import set_nested_and_save
 from services.config_service import ConfigService
@@ -54,14 +55,14 @@ async def get_embedding_settings(
     """
     try:
         # Get embedding configuration from unified config manager
-        embedding_config = config_manager.get_nested("backend.llm.unified.embedding", {})
+        embedding_config = config_manager.get_nested_copy("backend.llm.unified.embedding", {})
 
         if not embedding_config:
             # Return default configuration if none exists
             from autobot_shared.ssot_config import config
 
             embedding_config = {
-                "provider": "ollama",
+                "provider": config.llm.llamaindex_embedding_provider,  # what /status reports too
                 "providers": {
                     "ollama": {
                         "endpoint": ollama_embeddings_url(config.ollama_url),
@@ -72,7 +73,7 @@ async def get_embedding_settings(
             }
         # #19377: the model actually in use is the resolver's, never this file's copy, which
         # no embedding call reads -- reporting the file's value showed a model that was not used.
-        provider = embedding_config.get("provider", "ollama")
+        provider = embedding_config.get("provider", _ssot_config.llm.llamaindex_embedding_provider)
         embedding_config.setdefault("providers", {}).setdefault(provider, {})["selected_model"] = (
             await asyncio.to_thread(active_embedding_model)
         )  # may read Redis; off the event loop
@@ -203,6 +204,8 @@ async def refresh_embedding_models(
                 },
             )
 
+    except PassThroughError:
+        raise  # a refused config write says which file (#23738)
     except Exception as e:
         logger.error("Failed to refresh embedding models for %s: %s", provider_name, e)
         raise HTTPException(status_code=500, detail="Failed to refresh embedding models")
@@ -223,7 +226,7 @@ async def get_embedding_status(
     """
     try:
         embedding_config = config_manager.get_nested("backend.llm.unified.embedding", {})
-        current_provider = embedding_config.get("provider", "ollama")
+        current_provider = embedding_config.get("provider", _ssot_config.llm.llamaindex_embedding_provider)
 
         provider_config = embedding_config.get("providers", {}).get(current_provider, {})
         # #19377: the model in use, not the file's copy; it may read Redis, so off the event loop

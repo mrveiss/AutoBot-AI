@@ -16,9 +16,9 @@ Exit codes:
 
 A literal floor the base can compute is removed instead of re-pinned (#19676): the guard is on the base now, so the
 floor is ``base population - skips - growth`` and has no constant to go stale again. A pin is removed only once the
-computed floor reaches it (#23582), so no floor is lowered. For the ``NAME`` form the
-``floor=`` line goes, and the constant with it unless other code still reads it (#22806). Guards in
-``repo_tests._reach_base.PINNED_BY_DESIGN`` keep theirs.
+computed floor reaches it (#23582), so no floor is lowered; until then it is a lower bound and is not stale (#23800).
+For the ``NAME`` form the ``floor=`` line goes, and the constant with it unless other code still reads it (#22806).
+Guards in ``repo_tests._reach_base.PINNED_BY_DESIGN`` keep theirs.
 
 A floor is a literal integer or a bare ``NAME`` bound once at module level to a literal integer; for the
 ``NAME`` form the constant's own line is the one edited (#22806). Anything else (an expression, a name

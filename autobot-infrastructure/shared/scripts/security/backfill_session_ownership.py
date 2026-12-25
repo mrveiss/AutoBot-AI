@@ -53,6 +53,7 @@ for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):  # the backend, and `
 from security.session_ownership import SessionOwnershipValidator  # noqa: E402
 
 from autobot_shared.redis_client import get_async_redis_client
+from autobot_shared.redis_utils import decode_redis_value
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -99,8 +100,7 @@ class SessionOwnershipBackfill:
 
             # Extract session IDs
             for key in keys:
-                if isinstance(key, bytes):
-                    key = key.decode()
+                key = decode_redis_value(key)
 
                 # Extract session ID from key
                 if key.startswith("chat_session:"):

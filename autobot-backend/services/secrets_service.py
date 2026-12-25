@@ -18,7 +18,6 @@ from cryptography.fernet import Fernet
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.ssot_config import config
 from autobot_shared.time_utils import now_utc, parse_utc_iso
-from config.manager import get_config_manager as _get_config_manager
 from services.secrets_audit_store import (
     ACTION_ACCESSED,
     REASON_EXPIRED,
@@ -38,9 +37,6 @@ from utils.secrets_store_migration import (
 )
 
 logger = get_logger(__name__)
-
-# Canonical singleton; avoids routing through config/__init__ lazy alias (Issue #3829)
-config_manager = _get_config_manager()
 
 _INSERT_SECRET_SQL = (  # nosec B105  # parameterized SQL constant for INSERT; all values bound via ? placeholders
     "INSERT INTO secrets ("
@@ -94,20 +90,16 @@ class SecretsService:
         else:
             # Check multiple sources for the encryption key
             # 1. Environment variable (direct)
-            # 2. Config manager (may map from env)
-            # 3. Shared canonical key file (#14081 review round 5): minted
+            # 2. Shared canonical key file (#14081 review round 5): minted
             #    and persisted if missing via the helper SecretsManager uses,
             #    cross-process-locked so racing first boots can't each mint
             #    a key. The classes can still DISAGREE on the key: this one
-            #    prefers AUTOBOT_SECRETS_KEY / security.secrets_key (1, 2),
+            #    prefers AUTOBOT_SECRETS_KEY (1),
             #    api/secrets.py reads only the key file. See #10088.
             #    Replaces the previous fallback, which generated a key on a
             #    WARNING and never wrote it to disk -- undecryptable by any
             #    other process or the next restart.
             env_key = config.secrets_key
-            if not env_key:
-                env_key = config_manager.get("security.secrets_key", None)
-
             if env_key:
                 self.cipher = Fernet(env_key.encode())
                 logger.info("Secrets encryption initialized with configured key")

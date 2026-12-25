@@ -32,12 +32,13 @@ Note: Uses lazy imports via __getattr__ to avoid circular import with NetworkCon
 """
 
 import logging
-from typing import TYPE_CHECKING
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Iterator
 
-# Private name on purpose (#21570): a public ``config`` here was the SSOT proxy, which has no
-# manager methods, and callers took it for ``config_manager``. Import the SSOT settings from
-# ``autobot_shared.ssot_config`` and the runtime settings as ``from config import config_manager``.
-from autobot_shared.ssot_config import config as _ssot_config
+# No public ``config`` here (#21570): it was the SSOT proxy, which has no manager methods, and callers
+# took it for ``config_manager``. Import the SSOT settings from ``autobot_shared.ssot_config`` and the
+# runtime settings as ``from config import config_manager``.
+from config.manager_stub import ConfigNotReadyError, _ConfigStub, recording_builder, repair_loggers_if_due
 
 # Use stdlib logging here to avoid circular import:
 # constants → network_constants → autobot_shared/network_constants → config.registry →
@@ -52,71 +53,27 @@ if TYPE_CHECKING:
 
 # Cache for lazily imported modules/objects
 _lazy_cache: dict = {}
-# Re-entry guard: True while _lazy_import_manager() is executing (#1862).
-# During ConfigManager init, load_configuration() can trigger imports that
-# re-enter __getattr__ looking for "config_manager" before it's cached.
+# Re-entry guards: True while _lazy_import_manager() runs (#1862), and while the manager is being built,
+# also by a direct ``get_config_manager()`` (#23610). The first load can trigger imports that ask for
+# "config_manager" again; building it again on that thread would wait forever for the singleton lock the
+# thread holds. Every thread gets the stub meanwhile; a module that keeps it reaches the manager through
+# it once built (config/manager_stub.py, #23781). Waiting is not an option: a thread that waited could
+# hold a lock the build needs (each new logger asks for "config_manager" while it holds the logging
+# lock). One that looked just before the build began can still wait like that.
 _manager_initializing = False
+_manager_building = False  # its own flag: written only under the singleton lock, so builds cannot mix it up
 
 
-class _ConfigStub:
-    """Minimal stub returned during re-entrant config init (#1862)."""
-
-    def get(self, key, default=None):
-        return default
-
-    def get_nested(self, key, default=None):
-        return default
-
-    def get_nested_loaded(self, key, default=None):
-        return default
-
-    def get_redis_config(self):
-        """SSOT fallback so redis_client.get_redis_client() survives re-entry (#3491).
-
-        Issue #12748: mirrors the canonical superset shape returned by
-        config.service_config.ServiceConfigMixin.get_redis_config() (enabled,
-        host, port, password, username, db) instead of a hand-rolled subset. Reads the
-        already-imported SSOT proxy directly (no manager/mixin call) to
-        avoid re-entering the circular-import path this stub exists to guard.
-        Previously read nonexistent `config.redis_enabled`/`config.redis_db_main`
-        attributes (AttributeError if ever invoked) — fixed to use the real
-        `config.redis.*` sub-config fields. #19232: the database number comes
-        from the one name -> number table, not a parallel SSOT field.
-        """
-        from autobot_shared.redis_management.database_names import database_number
-
-        return {
-            "enabled": _ssot_config.redis.enabled,
-            "host": _ssot_config.vm.redis,
-            "port": int(_ssot_config.port.redis),
-            "password": _ssot_config.redis.password,
-            "username": _ssot_config.redis.username,
-            "db": database_number("main"),
-        }
-
-    def get_llm_config(self):
-        return {}
-
-    def reload(self):
-        pass
-
-    def validate_config(self):
-        return {}
-
-    async def load_config_async(self, config_type="main"):
-        return {}
-
-    async def save_config_async(self, config_type, data):
-        pass
-
-    async def get_config_value_async(self, config_type, key, default=None):
-        return default
-
-    async def set_config_value_async(self, config_type, key, value):
-        pass
-
-    def __bool__(self):
-        return False
+@contextmanager
+def building_manager() -> Iterator[None]:
+    """Answer ``config_manager`` with ``_ConfigStub`` while the manager is being built."""
+    global _manager_building
+    _manager_building = True
+    try:
+        with recording_builder():
+            yield
+    finally:
+        _manager_building = False
 
 
 def _lazy_import_manager():
@@ -129,8 +86,11 @@ def _lazy_import_manager():
     global _manager_initializing
     if "config_manager" in _lazy_cache:
         return _lazy_cache.get("manager", {})
-    if _manager_initializing:
-        return _lazy_cache.get("manager", {})
+    if _manager_initializing or _manager_building:
+        # The names, without building: a KeyError here would hide them during a build (#23610).
+        from config.manager import ConfigManager, get_config_manager
+
+        return {"ConfigManager": ConfigManager, "get_config_manager": get_config_manager}
     _manager_initializing = True
     try:
         from config.manager import (
@@ -149,17 +109,18 @@ def _lazy_import_manager():
 
 
 def _get_cached_config_manager():
-    """Return cached config_manager, or a no-op stub during init (#1862).
+    """Return cached config_manager, or a stand-in during init (#1862).
 
     During ConfigManager initialization, re-entrant calls to __getattr__
-    arrive before config_manager is cached. Return a stub that responds
-    to .get() with defaults so callers degrade gracefully.
+    arrive before config_manager is cached. The stand-in answers with defaults
+    and forwards to the manager once there is one (#23781).
     """
-    if "config_manager" in _lazy_cache:
-        return _lazy_cache["config_manager"]
-    if _manager_initializing:
+    if "config_manager" not in _lazy_cache and not (_manager_initializing or _manager_building):
+        _lazy_import_manager()
+    # Still absent during the build, and when another thread started on it in between.
+    if "config_manager" not in _lazy_cache:
         return _ConfigStub()
-    _lazy_import_manager()
+    repair_loggers_if_due()  # again here: the logging lock may have been busy after the build
     return _lazy_cache["config_manager"]
 
 
@@ -259,6 +220,7 @@ __all__ = [
     "ConfigManager",
     "config_manager",
     "get_config_manager",
+    "ConfigNotReadyError",
     # Settings
     "ConfigSettings",
     # Convenience functions

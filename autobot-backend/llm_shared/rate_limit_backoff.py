@@ -28,6 +28,7 @@ from autobot_shared.async_compat import fire_and_forget
 from autobot_shared.logging_manager import get_logger
 from autobot_shared.retry_mechanism import RetryStrategy
 from autobot_shared.singleton_factory import lazy_singleton
+from autobot_shared.ssot_constants import RetryConfig
 
 from .optimization.rate_limiter import RateLimitConfig, RateLimitError, RateLimitHandler
 from .quota_headroom import get_quota_headroom_store
@@ -55,7 +56,7 @@ _RETRY_AFTER_RE = re.compile(r"retry.after[:\s]+(\d+(?:\.\d+)?)", re.IGNORECASE)
 
 # Global handler shared across all provider instances (singleton per process).
 _DEFAULT_CONFIG = RateLimitConfig(
-    max_retries=5,
+    max_retries=RetryConfig.MAX_RETRIES,
     base_delay=1.0,
     max_delay=120.0,
     jitter_factor=0.3,

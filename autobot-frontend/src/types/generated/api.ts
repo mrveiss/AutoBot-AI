@@ -7444,6 +7444,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/transcriber/recordings/{recording_id}/ai/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ai_results_api_transcriber_recordings__recording_id__ai_results_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/segments/{segment_id}/speaker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["reassign_segment_api_transcriber_segments__segment_id__speaker_patch"];
+        trace?: never;
+    };
+    "/api/transcriber/segments/{segment_id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["split_api_transcriber_segments__segment_id__split_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/segments/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["join_api_transcriber_segments_join_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/transcriber/recordings/{recording_id}/export": {
         parameters: {
             query?: never;
@@ -7484,6 +7548,118 @@ export interface paths {
             cookie?: never;
         };
         get: operations["kb_status_api_transcriber_recordings__recording_id__kb_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/recordings/{recording_id}/media-ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["issue_media_ticket_api_transcriber_recordings__recording_id__media_ticket_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/media-tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["drop_media_tickets_api_transcriber_media_tickets_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/recordings/{recording_id}/audio/chunks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["audio_chunks_api_transcriber_recordings__recording_id__audio_chunks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/projects/{project_id}/speakers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_people_api_transcriber_projects__project_id__speakers_get"];
+        put?: never;
+        post: operations["add_people_api_transcriber_projects__project_id__speakers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/project-speakers/{person_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_person_api_transcriber_project_speakers__person_id__delete"];
+        options?: never;
+        head?: never;
+        patch: operations["rename_person_api_transcriber_project_speakers__person_id__patch"];
+        trace?: never;
+    };
+    "/api/transcriber/speakers/{speaker_id}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["link_speaker_api_transcriber_speakers__speaker_id__link_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/recordings/{recording_id}/speaker-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["speaker_suggestions_api_transcriber_recordings__recording_id__speaker_suggestions_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7588,22 +7764,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/transcriber/recordings/{recording_id}/audio/chunks": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["audio_chunks_api_transcriber_recordings__recording_id__audio_chunks_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/transcriber/recordings/{recording_id}/audio/waveform": {
         parameters: {
             query?: never;
@@ -7614,6 +7774,70 @@ export interface paths {
         get: operations["audio_waveform_api_transcriber_recordings__recording_id__audio_waveform_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/recordings/{recording_id}/rerun": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rerun_recording_api_transcriber_recordings__recording_id__rerun_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/recordings/{recording_id}/cancel-queued": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["cancel_queued_run_api_transcriber_recordings__recording_id__cancel_queued_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/recordings/{recording_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_versions_api_transcriber_recordings__recording_id__versions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/transcriber/recordings/{recording_id}/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore_version_api_transcriber_recordings__recording_id__versions__version__restore_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -39922,6 +40146,8 @@ export interface components {
             action: "summarize" | "key_facts" | "protocol" | "custom";
             /** Custom Question */
             custom_question?: string | null;
+            /** Language */
+            language?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -43005,6 +43231,8 @@ export interface components {
              * Format: binary
              */
             file: string;
+            /** Expected Speakers */
+            expected_speakers?: number | null;
         } & {
             [key: string]: unknown;
         };
@@ -44448,6 +44676,8 @@ export interface components {
         CachedSecurityScoreResponse: {
             /** Status */
             status: string;
+            /** Source Id */
+            source_id?: string | null;
             /** From Cache */
             from_cache?: boolean | null;
             /** Completed At */
@@ -46027,8 +46257,6 @@ export interface components {
         };
         /** CodeIntelAnalysisRequest */
         CodeIntelAnalysisRequest: {
-            /** Path */
-            path?: string | null;
             /** Code */
             code?: string | null;
             /** Language */
@@ -46048,6 +46276,8 @@ export interface components {
         CodeIntelAnalysisResultResponse: {
             /** Status */
             status?: string | null;
+            /** Source Id */
+            source_id?: string | null;
         } & {
             [key: string]: unknown;
         };
@@ -46057,8 +46287,8 @@ export interface components {
             status: string;
             /** Timestamp */
             timestamp: string;
-            /** Path */
-            path: string;
+            /** Source Id */
+            source_id: string;
             /** Health Score */
             health_score: number;
             /** Grade */
@@ -46087,10 +46317,78 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** CodeIntelPerformanceFinding */
+        CodeIntelPerformanceFinding: {
+            /** Issue Type */
+            issue_type: string;
+            /** Severity */
+            severity: string;
+            /** File Path */
+            file_path: string;
+            /** Line Start */
+            line_start: number;
+            /** Line End */
+            line_end: number;
+            /** Description */
+            description: string;
+            /** Recommendation */
+            recommendation: string;
+            /** Estimated Complexity */
+            estimated_complexity: string;
+            /** Estimated Impact */
+            estimated_impact: string;
+            /** Current Code */
+            current_code: string;
+            /** Optimized Code */
+            optimized_code: string;
+            /** Confidence */
+            confidence: number;
+            /** Potential False Positive */
+            potential_false_positive: boolean;
+            /** False Positive Reason */
+            false_positive_reason: string;
+            /** Metrics */
+            metrics: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
         /** CodeIntelQuickScanRequest */
         CodeIntelQuickScanRequest: {
             /** File Path */
             file_path: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** CodeIntelRedisOptimization */
+        CodeIntelRedisOptimization: {
+            /** Optimization Type */
+            optimization_type: string;
+            /** Severity */
+            severity: string;
+            /** File Path */
+            file_path: string;
+            /** Line Start */
+            line_start: number;
+            /** Line End */
+            line_end: number;
+            /** Description */
+            description: string;
+            /** Suggestion */
+            suggestion: string;
+            /** Estimated Improvement */
+            estimated_improvement: string;
+            /** Current Code */
+            current_code: string;
+            /** Optimized Code */
+            optimized_code: string;
+            /** Operations Count */
+            operations_count: number;
+            /** Metrics */
+            metrics: {
+                [key: string]: unknown;
+            };
         } & {
             [key: string]: unknown;
         };
@@ -46108,6 +46406,39 @@ export interface components {
             statistics: {
                 [key: string]: unknown;
             };
+        } & {
+            [key: string]: unknown;
+        };
+        /** CodeIntelSecurityFinding */
+        CodeIntelSecurityFinding: {
+            /** Vulnerability Type */
+            vulnerability_type: string;
+            /** Severity */
+            severity: string;
+            /** File Path */
+            file_path: string;
+            /** Line Start */
+            line_start: number;
+            /** Line End */
+            line_end: number;
+            /** Description */
+            description: string;
+            /** Recommendation */
+            recommendation: string;
+            /** Owasp Category */
+            owasp_category: string;
+            /** Cwe Id */
+            cwe_id: string | null;
+            /** Current Code */
+            current_code: string;
+            /** Secure Alternative */
+            secure_alternative: string;
+            /** Confidence */
+            confidence: number;
+            /** False Positive Risk */
+            false_positive_risk: string;
+            /** References */
+            references: string[];
         } & {
             [key: string]: unknown;
         };
@@ -67169,8 +67500,6 @@ export interface components {
         };
         /** PerformanceAnalysisRequest */
         PerformanceAnalysisRequest: {
-            /** Path */
-            path: string;
             /** Exclude Patterns */
             exclude_patterns?: unknown[] | null;
             /** Min Severity */
@@ -67188,14 +67517,14 @@ export interface components {
             status: string;
             /** Timestamp */
             timestamp: string;
-            /** Path */
-            path: string;
+            /** Source Id */
+            source_id: string;
             /** Summary */
             summary: {
                 [key: string]: unknown;
             };
             /** Findings */
-            findings: unknown[];
+            findings: components["schemas"]["CodeIntelPerformanceFinding"][];
             /** Total Findings */
             total_findings: number;
         } & {
@@ -67297,6 +67626,8 @@ export interface components {
         PerformanceScoreResultResponse: {
             /** Status */
             status: string;
+            /** Source Id */
+            source_id: string;
         } & {
             [key: string]: unknown;
         };
@@ -68851,6 +69182,33 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** ProjectSpeakerOut */
+        ProjectSpeakerOut: {
+            /** Id */
+            id: number;
+            /** Project Id */
+            project_id: number;
+            /** Name */
+            name: string;
+            /** Is Placeholder */
+            is_placeholder: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ProjectSpeakerRename */
+        ProjectSpeakerRename: {
+            /** Name */
+            name: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ProjectSpeakersAdd */
+        ProjectSpeakersAdd: {
+            /** Names */
+            names: string[];
+        } & {
+            [key: string]: unknown;
+        };
         /** ProjectStateActivatePhaseResponse */
         ProjectStateActivatePhaseResponse: {
             /** Success */
@@ -69827,6 +70185,38 @@ export interface components {
             failure_stage: string | null;
             /** Failure Reason */
             failure_reason: string | null;
+            /** Separation Status */
+            separation_status?: ("ran" | "unavailable" | "failed" | "provider") | null;
+            /** Separation Reason */
+            separation_reason?: string | null;
+            /** Expected Speakers */
+            expected_speakers?: number | null;
+            /**
+             * Failed Turns
+             * @default 0
+             */
+            failed_turns: number;
+            /**
+             * Noise Turns
+             * @default 0
+             */
+            noise_turns: number;
+            /** Speech Model */
+            speech_model?: string | null;
+            /** Speech Model Revision */
+            speech_model_revision?: string | null;
+            /** Speech Model Note */
+            speech_model_note?: string | null;
+            /**
+             * Has Transcript
+             * @default false
+             */
+            has_transcript: boolean;
+            /**
+             * Has Video
+             * @default false
+             */
+            has_video: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -69844,8 +70234,6 @@ export interface components {
         };
         /** RedisAnalysisRequest */
         RedisAnalysisRequest: {
-            /** Path */
-            path: string;
             /** Exclude Patterns */
             exclude_patterns?: unknown[] | null;
             /** Min Severity */
@@ -69859,10 +70247,10 @@ export interface components {
             status: string;
             /** Timestamp */
             timestamp: string;
-            /** Path */
-            path: string;
+            /** Source Id */
+            source_id: string;
             /** Optimizations */
-            optimizations: unknown[];
+            optimizations: components["schemas"]["CodeIntelRedisOptimization"][];
             /** Summary */
             summary: {
                 [key: string]: unknown;
@@ -69921,8 +70309,8 @@ export interface components {
             status: string;
             /** Timestamp */
             timestamp: string;
-            /** Path */
-            path: string;
+            /** Source Id */
+            source_id: string;
             /** Health Score */
             health_score: number;
             /** Grade */
@@ -70437,6 +70825,20 @@ export interface components {
              * @default true
              */
             reranking_applied: boolean;
+        } & {
+            [key: string]: unknown;
+        };
+        /** RerunRequest */
+        RerunRequest: {
+            /** Expected Speakers */
+            expected_speakers?: number | null;
+            /** Language */
+            language?: string | null;
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -73004,8 +73406,6 @@ export interface components {
         };
         /** SecurityAnalysisRequest */
         SecurityAnalysisRequest: {
-            /** Path */
-            path: string;
             /** Exclude Patterns */
             exclude_patterns?: unknown[] | null;
             /** Min Severity */
@@ -73019,14 +73419,14 @@ export interface components {
             status: string;
             /** Timestamp */
             timestamp: string;
-            /** Path */
-            path: string;
+            /** Source Id */
+            source_id: string;
             /** Summary */
             summary: {
                 [key: string]: unknown;
             };
             /** Findings */
-            findings: unknown[];
+            findings: components["schemas"]["CodeIntelSecurityFinding"][];
             /** Total Findings */
             total_findings: number;
         } & {
@@ -73104,8 +73504,8 @@ export interface components {
             status: string;
             /** Timestamp */
             timestamp: string;
-            /** Path */
-            path: string;
+            /** Source Id */
+            source_id: string;
             /** Security Score */
             security_score: number;
             /** Grade */
@@ -73175,6 +73575,13 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** SegmentJoin */
+        SegmentJoin: {
+            /** Segment Ids */
+            segment_ids: number[];
+        } & {
+            [key: string]: unknown;
+        };
         /** SegmentOut */
         SegmentOut: {
             /** Id */
@@ -73195,6 +73602,24 @@ export interface components {
             is_edited: boolean;
             /** Is Overlap */
             is_overlap: boolean;
+            /** Words */
+            words?: components["schemas"]["WordOut"][] | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SegmentSpeaker */
+        SegmentSpeaker: {
+            /** Speaker Id */
+            speaker_id: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SegmentSplit */
+        SegmentSplit: {
+            /** Position */
+            position: number;
+            /** Expected Text */
+            expected_text: string;
         } & {
             [key: string]: unknown;
         };
@@ -73202,6 +73627,8 @@ export interface components {
         SegmentUpdate: {
             /** Text */
             text: string;
+            /** Expected Text */
+            expected_text: string;
         } & {
             [key: string]: unknown;
         };
@@ -74761,6 +75188,18 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** SpeakerLink */
+        SpeakerLink: {
+            /** Project Speaker Id */
+            project_speaker_id: number | null;
+            /**
+             * From Suggestion
+             * @default false
+             */
+            from_suggestion: boolean;
+        } & {
+            [key: string]: unknown;
+        };
         /** SpeakerMerge */
         SpeakerMerge: {
             /** Source Speaker Id */
@@ -74782,6 +75221,25 @@ export interface components {
             display_name: string;
             /** Language */
             language: string | null;
+            /** Project Speaker Id */
+            project_speaker_id?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SpeakerSuggestion */
+        SpeakerSuggestion: {
+            /** Speaker Id */
+            speaker_id: number;
+            /** Project Speaker Id */
+            project_speaker_id: number;
+            /** Name */
+            name: string;
+            /** Confidence */
+            confidence: number;
+            /** Shared With */
+            shared_with: number[];
+            /** Turns */
+            turns: components["schemas"]["SuggestionTurn"][];
         } & {
             [key: string]: unknown;
         };
@@ -75912,6 +76370,21 @@ export interface components {
             description: string;
             /** Impact */
             impact: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SuggestionTurn */
+        SuggestionTurn: {
+            /** Segment Id */
+            segment_id: number;
+            /** Start Time */
+            start_time: number;
+            /** Text */
+            text: string;
+            /** Next Segment Id */
+            next_segment_id: number;
+            /** Next Start Time */
+            next_start_time: number;
         } & {
             [key: string]: unknown;
         };
@@ -78035,6 +78508,13 @@ export interface components {
              * @default true
              */
             include_speaker_names: boolean;
+            /** Summary */
+            summary?: ("summarize" | "key_facts" | "protocol") | null;
+            /**
+             * Include Transcript
+             * @default true
+             */
+            include_transcript: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -78128,6 +78608,22 @@ export interface components {
             speakers: components["schemas"]["SpeakerOut"][];
             /** Segments */
             segments: components["schemas"]["SegmentOut"][];
+        } & {
+            [key: string]: unknown;
+        };
+        /** TranscriptVersionOut */
+        TranscriptVersionOut: {
+            /** Version */
+            version: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Engine Used */
+            engine_used: string | null;
+            /** Is Current */
+            is_current: boolean;
         } & {
             [key: string]: unknown;
         };
@@ -80710,6 +81206,17 @@ export interface components {
             title?: string | null;
             /** Body */
             body?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** WordOut */
+        WordOut: {
+            /** Word */
+            word: string;
+            /** Start */
+            start: number;
+            /** End */
+            end: number;
         } & {
             [key: string]: unknown;
         };
@@ -96681,6 +97188,132 @@ export interface operations {
             };
         };
     };
+    ai_results_api_transcriber_recordings__recording_id__ai_results_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reassign_segment_api_transcriber_segments__segment_id__speaker_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                segment_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SegmentSpeaker"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentOut"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    split_api_transcriber_segments__segment_id__split_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                segment_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SegmentSplit"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentOut"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    join_api_transcriber_segments_join_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SegmentJoin"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentOut"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     export_recording_api_transcriber_recordings__recording_id__export_post: {
         parameters: {
             query?: never;
@@ -96764,6 +97397,267 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KbPushStatus"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_media_ticket_api_transcriber_recordings__recording_id__media_ticket_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: number;
+                    };
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    drop_media_tickets_api_transcriber_media_tickets_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    audio_chunks_api_transcriber_recordings__recording_id__audio_chunks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_people_api_transcriber_projects__project_id__speakers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSpeakerOut"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_people_api_transcriber_projects__project_id__speakers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectSpeakersAdd"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSpeakerOut"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_person_api_transcriber_project_speakers__person_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_person_api_transcriber_project_speakers__person_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                person_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectSpeakerRename"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSpeakerOut"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    link_speaker_api_transcriber_speakers__speaker_id__link_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                speaker_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpeakerLink"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeakerOut"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    speaker_suggestions_api_transcriber_recordings__recording_id__speaker_suggestions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpeakerSuggestion"][];
                 };
             };
             422: {
@@ -97128,9 +98022,11 @@ export interface operations {
             };
         };
     };
-    audio_chunks_api_transcriber_recordings__recording_id__audio_chunks_get: {
+    audio_waveform_api_transcriber_recordings__recording_id__audio_waveform_get: {
         parameters: {
-            query?: never;
+            query?: {
+                width?: number;
+            };
             header?: never;
             path: {
                 recording_id: number;
@@ -97157,11 +98053,42 @@ export interface operations {
             };
         };
     };
-    audio_waveform_api_transcriber_recordings__recording_id__audio_waveform_get: {
+    rerun_recording_api_transcriber_recordings__recording_id__rerun_post: {
         parameters: {
-            query?: {
-                width?: number;
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: number;
             };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RerunRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingOut"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_queued_run_api_transcriber_recordings__recording_id__cancel_queued_post: {
+        parameters: {
+            query?: never;
             header?: never;
             path: {
                 recording_id: number;
@@ -97175,7 +98102,66 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RecordingOut"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_versions_api_transcriber_recordings__recording_id__versions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptVersionOut"][];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_version_api_transcriber_recordings__recording_id__versions__version__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                recording_id: number;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordingOut"];
                 };
             };
             422: {
@@ -132154,7 +133140,9 @@ export interface operations {
     };
     analyze_code_anti_patterns_api_code_intelligence_analyze_post: {
         parameters: {
-            query?: never;
+            query?: {
+                source_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -132248,7 +133236,7 @@ export interface operations {
     get_codebase_health_score_api_code_intelligence_health_score_get: {
         parameters: {
             query: {
-                path: string;
+                source_id: string;
             };
             header?: never;
             path?: never;
@@ -132295,7 +133283,9 @@ export interface operations {
     };
     analyze_redis_usage_endpoint_api_code_intelligence_redis_analyze_post: {
         parameters: {
-            query?: never;
+            query: {
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -132377,7 +133367,7 @@ export interface operations {
     get_redis_usage_health_score_api_code_intelligence_redis_health_score_get: {
         parameters: {
             query: {
-                path: string;
+                source_id: string;
             };
             header?: never;
             path?: never;
@@ -132405,7 +133395,9 @@ export interface operations {
     };
     security_analyze_api_code_intelligence_security_analyze_post: {
         parameters: {
-            query?: never;
+            query: {
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -132487,7 +133479,7 @@ export interface operations {
     get_security_score_api_code_intelligence_security_score_get: {
         parameters: {
             query: {
-                path: string;
+                source_id: string;
             };
             header?: never;
             path?: never;
@@ -132516,7 +133508,7 @@ export interface operations {
     get_security_report_api_code_intelligence_security_report_get: {
         parameters: {
             query: {
-                path: string;
+                source_id: string;
                 format?: string;
             };
             header?: never;
@@ -132545,7 +133537,9 @@ export interface operations {
     };
     performance_analyze_api_code_intelligence_performance_analyze_post: {
         parameters: {
-            query?: never;
+            query: {
+                source_id: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -132627,7 +133621,7 @@ export interface operations {
     get_performance_score_api_code_intelligence_performance_score_get: {
         parameters: {
             query: {
-                path: string;
+                source_id: string;
             };
             header?: never;
             path?: never;
@@ -132656,7 +133650,7 @@ export interface operations {
     get_performance_report_api_code_intelligence_performance_report_get: {
         parameters: {
             query: {
-                path: string;
+                source_id: string;
                 format?: string;
             };
             header?: never;
@@ -132866,7 +133860,6 @@ export interface operations {
     start_security_analysis_api_code_intelligence_security_score_analyze_post: {
         parameters: {
             query: {
-                path: string;
                 source_id: string;
             };
             header?: never;

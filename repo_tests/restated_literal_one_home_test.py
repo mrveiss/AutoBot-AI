@@ -316,10 +316,14 @@ def test_the_population_scan_reports_a_literal_in_a_test_script(tmp_path):
 
 @pytest.mark.parametrize("constant", ["_PYTHON_PROVISION_TIMEOUT", "_PG_DUMP_TIMEOUT"])
 def test_a_code_sync_timeout_is_enforced_and_reported_from_one_constant(constant):
-    """#18056: the `wait_for` and the message of each code_sync timeout read the constant; it is defined once."""
+    """#18056: the call that enforces each code_sync timeout and its message read the constant; it is defined once.
+
+    The call is `communicate_or_kill`: a bare `wait_for` leaves the timed-out child running (#23741).
+    """
     sync = (_ROOT / "autobot-slm-backend/api/code_sync.py").read_text(encoding="utf-8")
     home = (_ROOT / "autobot-slm-backend/api/code_sync_paths.py").read_text(encoding="utf-8")
     assert len(re.findall(rf"{constant}: float = env_float\(", home)) == 1, f"{constant} must be defined once"
-    assert re.search(rf"wait_for\(proc\.communicate\(\), timeout={constant}\)", sync), f"wait_for lost {constant}"
+    enforced = rf"await communicate_or_kill\(proc, timeout={constant}[,)]"
+    assert re.search(enforced, sync), f"no communicate_or_kill enforces {constant}"
     assert re.search(rf"timed out after \{{{constant}:g\}}s", sync), f"the message no longer reports {constant}"
     assert f"{constant}: float" not in sync, f"{constant} is redefined in code_sync.py"

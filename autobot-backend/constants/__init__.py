@@ -9,6 +9,9 @@ AutoBot Constants Package
 Centralized constants to eliminate hardcoded values throughout the codebase.
 """
 
+from typing import TYPE_CHECKING
+
+from . import network_constants
 from .api_constants import (  # Issue #3531: Centralized API path constants
     PATH_API_HEALTH,
     PATH_HEALTH,
@@ -32,11 +35,6 @@ from .error_constants import (  # Issue #3530: Centralized error message strings
     ERR_WORKFLOW_NOT_FOUND,
 )
 from .network_constants import (  # Legacy compatibility exports
-    BACKEND_URL,
-    FRONTEND_URL,
-    LOCALHOST_IP,
-    MAIN_MACHINE_IP,
-    REDIS_HOST,
     DatabaseConstants,
     NetworkConfig,
     NetworkConstants,
@@ -164,3 +162,25 @@ __all__ = [
     "TIMEOUT_HTTP_LONG",
     "TIMEOUT_TASK_ANALYSIS",
 ]
+
+# #23610: reading one of these is a ConfigRegistry lookup (which dials Redis), so they are
+# forwarded on access rather than imported here. The annotations are for static analysers.
+if TYPE_CHECKING:
+    BACKEND_URL: str
+    FRONTEND_URL: str
+    REDIS_HOST: str
+    MAIN_MACHINE_IP: str
+    LOCALHOST_IP: str
+
+_LAZY_NETWORK_NAMES = frozenset({"BACKEND_URL", "FRONTEND_URL", "REDIS_HOST", "MAIN_MACHINE_IP", "LOCALHOST_IP"})
+
+
+def __getattr__(name: str):
+    """Forward the legacy network values to the lazy shim on every access (#23610)."""
+    if name in _LAZY_NETWORK_NAMES:
+        return getattr(network_constants, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()) | _LAZY_NETWORK_NAMES)

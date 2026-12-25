@@ -38,17 +38,6 @@ register_env_var(
 
 register_env_var(
     EnvVarSpec(
-        name="AUTOBOT_TRANSCRIBER_PROGRESS_MAX_S",
-        type=float,
-        default=3600.0,
-        description="Maximum seconds a transcriber recording progress SSE stream stays open.",
-        component="voice",
-        range=(1.0, 86400.0),
-    )
-)
-
-register_env_var(
-    EnvVarSpec(
         name="AUTOBOT_TRANSCRIBER_LANGUAGE_ID_MIN_CONFIDENCE",
         type=float,
         default=0.5,
@@ -97,5 +86,312 @@ register_env_var(
         description="Pause between non-blocking attempts at the shared hold on the transcriber store (#23538).",
         component="voice",
         range=(0.01, 10.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_SEGMENTATION",
+        type=str,
+        default="per_turn",
+        description=(
+            "How a recording with separated speakers is transcribed: per_turn (each speaker turn on its own) "
+            "or whole_file (the whole file once, cut at speaker changes where word times exist) (#23662)."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_TURN_JOIN_GAP_SECONDS",
+        type=float,
+        default=1.0,
+        description=("Neighbouring turns of one speaker closer than this are transcribed as one (#23662)."),
+        component="voice",
+        range=(0.0, 30.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_TURN_MAX_SECONDS",
+        type=float,
+        default=30.0,
+        description=("Joining turns never makes a block longer than this (#23662)."),
+        component="voice",
+        range=(5.0, 600.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_OVERLAP_MIN_SECONDS",
+        type=float,
+        default=0.25,
+        description=("Seconds of simultaneous speech from which a segment is marked as overlapping (#23662)."),
+        component="voice",
+        range=(0.0, 30.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_SHORT_TURN_SECONDS",
+        type=float,
+        default=2.0,
+        description=(
+            "A speaker turn shorter than this never decides a language: it takes the speaker's from longer "
+            "turns, else the recording's (#23663)."
+        ),
+        component="voice",
+        range=(0.0, 30.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_TURN_LANGUAGES",
+        type=str,
+        default="",
+        description=(
+            "Comma-separated language codes a speaker turn may be decided as; empty: any language the model "
+            "knows (#23663)."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_TURN_LANGUAGE_TRIES",
+        type=int,
+        default=2,
+        description=(
+            "How many likely languages are transcribed and compared when a turn's language is doubtful " "(#23663)."
+        ),
+        component="voice",
+        range=(1, 5),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_HEARTBEAT_SECONDS",
+        type=float,
+        default=30.0,
+        description=("How often a running transcription says it is alive (#23666)."),
+        component="voice",
+        range=(1.0, 3600.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_STALE_AFTER_SECONDS",
+        type=float,
+        default=900.0,
+        description=("A processing recording silent for this long counts as abandoned and may be run again (#23666)."),
+        component="voice",
+        range=(60.0, 86400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_PENDING_STUCK_SECONDS",
+        type=float,
+        default=900.0,
+        description=("A queued recording not picked up after this long may be queued again (#23666)."),
+        component="voice",
+        range=(1.0, 86400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_MEDIA_TICKET_SECONDS",
+        type=int,
+        default=300,
+        description=("How long one playback ticket lasts; the player renews it halfway (#23668)."),
+        component="voice",
+        range=(30, 3600),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_MEDIA_RANGE_MAX_BYTES",
+        type=int,
+        default=4194304,
+        description=("Most bytes one ranged media request returns; a player asks for the rest (#23668)."),
+        component="voice",
+        range=(65536, 67108864),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_NAME_MIN_CONFIDENCE",
+        type=float,
+        default=0.5,
+        description=("Lowest share of the evidence at which a speaker-name suggestion is offered (#23672)."),
+        component="voice",
+        range=(0.0, 1.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_NAME_TAIL_WORDS",
+        type=int,
+        default=10,
+        description=("How many words at the end of a turn are searched for the name of the next speaker (#23672)."),
+        component="voice",
+        range=(1, 100),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIPT_PART_CHARS",
+        type=int,
+        default=30000,
+        description=(
+            "Characters of transcript sent to the model in one call. A longer transcript is analysed in parts "
+            "of this size and the results are then combined (#23676)."
+        ),
+        component="voice",
+        range=(2000, 1_000_000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_WORD_TIMES",
+        type=bool,
+        default=True,
+        description=("Ask the local engine for word times on recorded files (#23662)."),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_RECORDED_MODEL",
+        type=str,
+        default="",
+        description=(
+            "Speech model for recorded files, one of ssot_hf_models.RECORDED_SPEECH_MODELS; empty: the "
+            "live-speech model. Live speech is not affected (#23664)."
+        ),
+        component="voice",
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_RECORDED_MODEL_MIN_FREE_MB",
+        type=int,
+        default=0,
+        description=(
+            "Free memory required before loading the recorded-file model; 0: the model's own estimate " "(#23664)."
+        ),
+        component="voice",
+        range=(0, 1000000),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORD_SEGMENT_MAX_GAP_SECONDS",
+        type=float,
+        default=1.0,
+        description=("A pause longer than this ends a segment built from word times (#23662)."),
+        component="voice",
+        range=(0.1, 60.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WORD_SEGMENT_MAX_SECONDS",
+        type=float,
+        default=15.0,
+        description=("Longest segment built from word times (#23662)."),
+        component="voice",
+        range=(1.0, 600.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_BUDGET_BASE_SECONDS",
+        type=float,
+        default=600.0,
+        description=("The fixed part of one inference's time budget; past it the engine counts as hung (#23121)."),
+        component="voice",
+        range=(0.01, 86400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_BUDGET_PER_AUDIO_SECOND",
+        type=float,
+        default=10.0,
+        description=("Seconds added to the inference budget per second of audio, generous for a slow CPU (#23121)."),
+        component="voice",
+        range=(0.01, 86400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_BUDGET_UNKNOWN_SECONDS",
+        type=float,
+        default=14400.0,
+        description=("The inference budget when neither length nor file size can be read (#23121)."),
+        component="voice",
+        range=(0.01, 86400.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_BUDGET_MAX_SECONDS",
+        type=float,
+        default=172800.0,
+        description=(
+            "The longest budget any one inference gets, whatever length its file claims; raise it for very long "
+            "recordings on a slow computer (#23121)."
+        ),
+        component="voice",
+        range=(0.01, 2592000.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_WHISPER_CONTAINER_MIN_BITS_PER_SECOND",
+        type=float,
+        default=16000.0,
+        description=(
+            "Lowest bit rate a compressed file is assumed to have: its size over this is the audio length its "
+            "inference budget is taken from (#23121)."
+        ),
+        component="voice",
+        range=(500.0, 10000000.0),
+    )
+)
+
+register_env_var(
+    EnvVarSpec(
+        name="AUTOBOT_TRANSCRIBER_VIDEO_PROBE_SECONDS",
+        type=float,
+        default=10.0,
+        description="Longest a request waits to learn whether a recording has a picture (#23668).",
+        component="transcriber",
+        range=(0.1, 120.0),
     )
 )

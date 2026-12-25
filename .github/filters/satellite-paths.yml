@@ -271,6 +271,7 @@ llm-optimization-real-torch:
   - 'autobot_shared/http_egress_guard.py'
   - 'autobot_shared/llm_provider_candidates.py'
   - 'autobot_shared/llm_provider_order.py'
+  - 'autobot_shared/log_flood.py'  # #23781
   - 'autobot_shared/logging_manager.py'
   - 'autobot_shared/missing_dep.py'
   - 'autobot_shared/model_taxonomy.py'
@@ -303,6 +304,7 @@ llm-optimization-real-torch:
   - 'autobot_shared/security/sql_identifier.py'
   - 'autobot_shared/security/ssrf_guard.py'
   - 'autobot_shared/service_signing.py'
+  - 'autobot_shared/single_flight.py'
   - 'autobot_shared/singleton_factory.py'
   - 'autobot_shared/ssot_config.py'
   - 'autobot_shared/ssot_constants.py'

@@ -284,6 +284,26 @@ export AUTOBOT_BACKEND_HOST AUTOBOT_FRONTEND_HOST AUTOBOT_NPU_WORKER_HOST \
     AUTOBOT_SSH_KEY AUTOBOT_SSH_USER AUTOBOT_SLM_NODE_ID \
     AUTOBOT_VNC_WEB_HOST AUTOBOT_VNC_WEB_PORT AUTOBOT_VNC_SERVER_HOST AUTOBOT_VNC_SERVER_PORT
 
+# ssot_load_env_files FILE... -- load more env files after this library. .env.base ships its
+# hosts blank, to be filled per deployment: a blank AUTOBOT_*_HOST keeps the address already
+# resolved here, so a caller never dials an empty host (#19316).
+ssot_load_env_files() {
+    local _file _name
+    local -A _resolved=()
+    for _name in "${!AUTOBOT_@}"; do
+        if [[ "${_name}" == *_HOST ]]; then _resolved[${_name}]="${!_name}"; fi
+    done
+    set -a
+    for _file in "$@"; do
+        # shellcheck source=/dev/null
+        source "${_file}"
+    done
+    set +a
+    for _name in "${!_resolved[@]}"; do
+        if [ -z "${!_name:-}" ]; then export "${_name}=${_resolved[${_name}]}"; fi
+    done
+}
+
 # ---------------------------------------------------------------------------
 # 4. VMS associative array -- vm-management/status-all-vms.sh is the one script
 #    in the 56 that never declares its own VMS array (its comment says "VMS

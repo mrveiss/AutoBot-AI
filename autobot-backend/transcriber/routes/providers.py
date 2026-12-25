@@ -6,7 +6,7 @@
 Transcriber provider selection routes (Issue #10147).
 
 GET  /api/transcriber/providers  — list configured cloud providers + active selection
-PATCH /api/transcriber/providers — set the active provider (in-process; doc'd limitation)
+PATCH /api/transcriber/providers — set the active provider (saved; the backend and the worker share it)
 
 Privacy note: never returns API keys or credentials.
 """
@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from auth_middleware import check_admin_permission
+from autobot_shared.error_boundaries import PassThroughError
 from autobot_shared.logging_manager import get_logger
 from transcriber.deps import authenticate
 from voice_processing.providers.selection import (
@@ -73,6 +74,8 @@ async def set_provider(body: SetProviderRequest) -> Dict[str, Any]:
     """
     try:
         await asyncio.to_thread(set_active_asr_provider, body.provider)
+    except PassThroughError:
+        raise  # a refused settings write is a ValueError too, and not a bad provider (#23738)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     logger.info("Cloud ASR provider updated to: %s", body.provider)

@@ -4,6 +4,9 @@
 # Author: mrveiss
 """Every reader of a firewall verdict's ``.blocked`` reads ``.escalated`` in the same condition (#17820).
 
+It also turns the verdict into a value through ``apply_verdict``, so that no caller keeps the original after
+QUARANTINE (#23706); ``repo_tests/_firewall_verdict_application.py`` states what that rule catches and misses.
+
 An escalated verdict has ``blocked=False``, so a caller testing ``blocked`` alone carries on with content
 the firewall withheld. Scanned: tracked Python under ``autobot-backend``, ``autobot-slm-backend`` and
 ``autobot_shared``, without test files (``is_test_filename``, or a ``/tests/`` directory).
@@ -27,11 +30,13 @@ from __future__ import annotations
 import ast
 import functools
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 import pytest
+from repo_tests._firewall_verdict_application import assignments, call_name, chain_name, file_imports, kept
 from repo_tests._paths import repo_root
 
+from autobot_shared.ast_own_scope import owned_nodes
 from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import tracked_paths
@@ -41,22 +46,7 @@ _FIREWALL_MODULE = "autobot-backend/security/content_firewall.py"
 _CONSTRUCTORS = frozenset({"get_content_firewall", "ContentFirewall"})
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 #: Consumer functions outside the firewall module today; fewer means the scan lost sight of one.
-_MIN_CONSUMERS = 9
-
-
-def _dotted(node: ast.AST | None) -> str:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        head = _dotted(node.value)
-        return f"{head}.{node.attr}" if head else ""
-    return ""
-
-
-def _call_name(node: ast.AST | None) -> str:
-    """The last segment of the callee when *node* is a call, awaited or not."""
-    node = node.value if isinstance(node, ast.Await) else node
-    return _dotted(node.func).rsplit(".", 1)[-1] if isinstance(node, ast.Call) else ""
+_MIN_CONSUMERS = 7
 
 
 def _annotated(node: ast.AST | None, name: str) -> bool:
@@ -80,18 +70,10 @@ def verdict_methods(tree: ast.Module) -> set[str]:
     return {f"{receiver}.{name}" for receiver in ("self", "cls") for name in names}
 
 
-def _assignments(nodes: list[ast.AST]) -> Iterator[tuple[str, ast.AST]]:
-    for node in nodes:
-        if isinstance(node, ast.Assign):
-            yield from ((_dotted(target), node.value) for target in node.targets)
-        elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
-            yield _dotted(node.target), node.value
-
-
 def _firewall_handles(tree: ast.Module) -> set[str]:
     """Names that hold a firewall: assigned from its constructors, or annotated as one."""
     nodes = list(ast.walk(tree))
-    held = {name for name, value in _assignments(nodes) if _call_name(value) in _CONSTRUCTORS}
+    held = {name for name, value in assignments(nodes) if call_name(value) in _CONSTRUCTORS}
     return held | {n.arg for n in nodes if isinstance(n, ast.arg) and _annotated(n.annotation, "ContentFirewall")}
 
 
@@ -99,13 +81,13 @@ def _returns_verdict(node: ast.AST, handles: set[str], producers: set[str], meth
     node = node.value if isinstance(node, ast.Await) else node
     if not isinstance(node, ast.Call):
         return False
-    if _call_name(node) in producers or _dotted(node.func) in methods:
+    if call_name(node) in producers or chain_name(node.func) in methods:
         return True
     if not (isinstance(node.func, ast.Attribute) and node.func.attr == "inspect"):
         return False
     receiver = node.func.value
-    by_source = any(k.arg == "source" and _dotted(k.value).startswith("ContentSource.") for k in node.keywords)
-    return by_source or _call_name(receiver) in _CONSTRUCTORS or _dotted(receiver) in handles
+    by_source = any(k.arg == "source" and chain_name(k.value).startswith("ContentSource.") for k in node.keywords)
+    return by_source or call_name(receiver) in _CONSTRUCTORS or chain_name(receiver) in handles
 
 
 def _covered(nodes: list[ast.AST]) -> set[int]:
@@ -118,7 +100,7 @@ def _covered(nodes: list[ast.AST]) -> set[int]:
             is_not = isinstance(value, ast.UnaryOp) and isinstance(value.op, ast.Not)
             if is_not == negated:
                 operand = value.operand if is_not else value
-                terms[_dotted(operand)] = operand
+                terms[chain_name(operand)] = operand
         covered |= {
             id(term)
             for name, term in terms.items()
@@ -127,41 +109,51 @@ def _covered(nodes: list[ast.AST]) -> set[int]:
     return covered
 
 
-def _own_nodes(tree: ast.Module) -> list[ast.AST]:
-    """Module-level code, without the bodies of its functions."""
-    found, pending = [], list(tree.body)
-    while pending:
-        node = pending.pop()
-        if not isinstance(node, _FUNCTIONS):
-            found.append(node)
-            pending.extend(ast.iter_child_nodes(node))
-    return found
+def _scopes(tree: ast.Module, producers: set[str]) -> Iterator[tuple[str, list[ast.AST], set[str], Callable]]:
+    """``(name, nodes, verdict names, is_verdict_call)`` for module-level code and every function."""
+    handles, methods = _firewall_handles(tree), verdict_methods(tree)
+
+    def is_call(node: ast.AST) -> bool:
+        return _returns_verdict(node, handles, producers, methods)
+
+    module = owned_nodes(tree, enter=(ast.Lambda, ast.ClassDef))  # each def's header goes with that def
+    scopes = [("<module>", [n for n in module if not isinstance(n, _FUNCTIONS)], [])]
+    scopes += [(f.name, list(ast.walk(f)), ast.walk(f.args)) for f in ast.walk(tree) if isinstance(f, _FUNCTIONS)]
+    for scope, nodes, params in scopes:
+        verdicts = {n for n, value in assignments(nodes) if is_call(value)}
+        verdicts |= {a.arg for a in params if isinstance(a, ast.arg) and _annotated(a.annotation, "FirewallVerdict")}
+        yield scope, nodes, verdicts, is_call
 
 
 def scan(source: str, producers: set[str]) -> tuple[set[str], set[tuple[str, int]]]:
     """``(consumers, violations)``: scopes reading a verdict's ``.blocked``, and those without ``.escalated``."""
-    tree = parse_cache.parse(source)
-    handles, methods = _firewall_handles(tree), verdict_methods(tree)
-    scopes = [("<module>", _own_nodes(tree), [])]
-    scopes += [(f.name, list(ast.walk(f)), ast.walk(f.args)) for f in ast.walk(tree) if isinstance(f, _FUNCTIONS)]
     consumers: set[str] = set()
     violations: set[tuple[str, int]] = set()
-    for scope, nodes, params in scopes:
-        verdicts = {n for n, value in _assignments(nodes) if _returns_verdict(value, handles, producers, methods)}
-        verdicts |= {a.arg for a in params if isinstance(a, ast.arg) and _annotated(a.annotation, "FirewallVerdict")}
+    for scope, nodes, verdicts, is_call in _scopes(parse_cache.parse(source), producers):
         covered = _covered(nodes)
         for node in nodes:
             if not (isinstance(node, ast.Attribute) and node.attr == "blocked"):
                 continue
-            if _dotted(node.value) in verdicts or _returns_verdict(node.value, handles, producers, methods):
+            if chain_name(node.value) in verdicts or is_call(node.value):
                 consumers.add(scope)
                 if id(node) not in covered:
                     violations.add((scope, node.lineno))
     return consumers, violations
 
 
+def scan_application(source: str, producers: set[str]) -> set[tuple[str, int, str]]:
+    """``(scope, line, why)`` for each way a scope can let the original through after QUARANTINE (#23706)."""
+    tree = parse_cache.parse(source)
+    modules = file_imports(tree)
+    return {
+        (scope, *found)
+        for scope, nodes, verdicts, is_call in _scopes(tree, producers)
+        for found in kept(nodes, verdicts, is_call, modules)
+    }
+
+
 @functools.lru_cache(maxsize=1)
-def _tree_scan() -> tuple[tuple[str, ...], tuple[str, ...]]:
+def _tree_scan() -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     root: Path = repo_root()
     sources = {
         rel: (root / rel).read_text(encoding="utf-8")
@@ -173,13 +165,16 @@ def _tree_scan() -> tuple[tuple[str, ...], tuple[str, ...]]:
         if "FirewallVerdict" in source:
             producers |= verdict_functions(source)
     markers = {"FirewallVerdict", "ContentFirewall", "ContentSource", "content_firewall", *producers}
-    consumers, violations = [], []
+    consumers, violations, unapplied = [], [], []
     for rel, source in sources.items():
         if any(marker in source for marker in markers):
             found, bad = scan(source, producers)
             consumers += [f"{rel}::{name}" for name in found]
             violations += [f"{rel}:{line} ({name})" for name, line in bad]
-    return tuple(sorted(consumers)), tuple(sorted(violations))
+            if rel != _FIREWALL_MODULE:  # it is what applies a verdict
+                found = scan_application(source, producers)
+                unapplied += [f"{rel}:{line} ({name}: {why})" for name, line, why in found]
+    return tuple(sorted(consumers)), tuple(sorted(violations)), tuple(sorted(unapplied))
 
 
 _CALL = "async def f(t):\n    v = await get_content_firewall().inspect(t)\n"
@@ -237,14 +232,233 @@ def test_the_firewall_module_declares_the_shared_inspection_function() -> None:
 
 
 def test_the_scan_sees_the_real_consumers() -> None:
-    consumers, _ = _tree_scan()
+    consumers, _, _ = _tree_scan()
     outside = [c for c in consumers if not c.startswith(_FIREWALL_MODULE)]
     assert len(outside) >= _MIN_CONSUMERS, f"#17820: found only {outside}"
 
 
 def test_no_consumer_reads_blocked_without_escalated() -> None:
-    _, violations = _tree_scan()
+    _, violations, _ = _tree_scan()
     assert not violations, (
         f"#17820: {list(violations)} read a firewall verdict's `.blocked` without `.escalated` in the same "
         "condition; an escalated verdict has blocked=False, so withheld content would be used."
     )
+
+
+_GUARDED = f"{_CALL}    if v.blocked or v.escalated:\n        return ''\n"
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ("    return t\n", "never applies v"),
+        ("    return v.content if isinstance(t, str) else t\n", "reads .content itself"),
+        ("    apply_verdict(v, t)\n    return t\n", "discards the applied value"),
+        ("    if isinstance(t, str):\n        t = apply_verdict(v, t)\n    return t\n", "applies only for some types"),
+        ("    return apply_verdict(v, t) if isinstance(t, str) else t\n", "applies only for some types"),
+        ("    if v.action == FirewallAction.PASS:\n        return t\n    return t\n", "never applies v"),
+        ("    t2 = apply_verdict(v, t)\n    return t\n", "discards the applied value"),
+        ("    t = apply_verdict(v, t)\n    return other\n", "discards the applied value"),
+        (
+            "    if not isinstance(t, str):\n        return t\n    return apply_verdict(v, t)\n",
+            "applies only for some types",
+        ),
+        ("    return t if not isinstance(t, str) else apply_verdict(v, t)\n", "applies only for some types"),
+        (
+            "    if not isinstance(t, str):\n        pass\n    else:\n        t = apply_verdict(v, t)\n    return t\n",
+            "applies only for some types",
+        ),
+        ("    if v.action != FirewallAction.PASS:\n        logger.warning('x')\n    return t\n", "never applies v"),
+        ("    if v.action != FirewallAction.PASS and t:\n        return ''\n    return t\n", "never applies v"),
+        (
+            "    if isinstance(t, str):\n        log(t)\n    else:\n        return t\n    return apply_verdict(v, t)\n",
+            "applies only for some types",
+        ),
+        (
+            "    u = t.body\n    if not isinstance(t, Page):\n        return t\n    return apply_verdict(v, u)\n",
+            "applies only for some types",
+        ),
+        (
+            "    for x in t:\n        if v.action != FirewallAction.PASS:\n            break\n    return t\n",
+            "never applies v",
+        ),
+        ("    x = {'r': [apply_verdict(v, t)]}\n    return t\n", "discards the applied value"),
+        ("    x = f'{apply_verdict(v, t)}'\n    return t\n", "discards the applied value"),
+        (
+            "    if not isinstance(t, str):\n        return t\n    return apply_verdict(v, result=t)\n",
+            "applies only for some types",
+        ),
+        ("    if v.action != FirewallAction.PASS:\n        return t\n    return t\n", "never applies v"),
+        ("    if v.action != FirewallAction.PASS:\n        return t\n    return ''\n", "hands out the original"),
+        ("    log(apply_verdict(v, t))\n    return t\n", "hands out the original"),
+        ("    apply_verdict(v, t)\n    return t\n", "hands out the original"),
+        ("    log(apply_verdict(v, t))\n    return {'x': t}\n", "hands out the original"),
+        ("    log(apply_verdict(v, t))\n    return (t, 1)\n", "hands out the original"),
+        ("    log(apply_verdict(v, t))\n    return f'{t}'\n", "hands out the original"),
+        ("    log(apply_verdict(v, t))\n    return wrap(t)\n", "hands out the original"),
+        ("    log(apply_verdict(v, t))\n    u = t\n    return u\n", "hands out the original"),
+        ("    log(apply_verdict(v, t))\n    u = wrap(t)\n    return u\n", "hands out the original"),
+        ("    if await llm.chat(t):\n        return ''\n    return apply_verdict(v, t)\n", "hands out the original"),
+        (
+            "    if len(await llm.chat(t)):\n        return ''\n    return apply_verdict(v, t)\n",
+            "hands out the original",
+        ),
+        ("    log(apply_verdict(v, t['a']))\n    return t\n", "hands out the original"),
+        ("    await llm.chat(t)\n    return apply_verdict(v, t)\n", "hands out the original"),
+        ("    if v.action != FirewallAction.PASS:\n        return {'x': t}\n    return t\n", "never applies v"),
+        ("    if v.action != FirewallAction.PASS:\n        return wrap(t)\n    return t\n", "never applies v"),
+        ("    if v.action is not FirewallAction.PASS:\n        return t\n    return ''\n", "never applies v"),
+        ("    if v.action is FirewallAction.PASS:\n        return t\n    return t\n", "never applies v"),
+        ("    if v.blocked:\n        t = apply_verdict(v, t)\n    return t\n", "hands out the original"),
+        ("    if flag:\n        t = apply_verdict(v, t)\n    return t\n", "hands out the original"),
+        (
+            "    if v.action == FirewallAction.PASS:\n        t = apply_verdict(v, t)\n    return t\n",
+            "hands out the original",
+        ),
+        (
+            "    if v.action != FirewallAction.PASS and flag:\n        t = apply_verdict(v, t)\n    return t\n",
+            "hands out the original",
+        ),
+        (
+            "    if flag:\n        t = apply_verdict(v, t)\n    else:\n        log(t)\n        t = ''\n    return t\n",
+            "hands out the original",
+        ),
+    ],
+)
+def test_a_caller_that_can_keep_the_original_fails(body: str, reason: str) -> None:
+    assert reason in {why for _, _, why in scan_application(_GUARDED + body, set())}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "    t = apply_verdict(v, t)\n    return t\n",
+        "    return apply_verdict(v, t)\n",
+        "    if v.action != FirewallAction.PASS:\n        return ''\n    return t\n",
+        "    if t is None or v.action != FirewallAction.PASS:\n        log(len(t))\n        return ''\n    return t\n",
+        "    if v.action != FirewallAction.PASS:\n        raise ValueError\n    return t\n",
+        "    if isinstance(t, str):\n        log(len(t))\n    return apply_verdict(v, t)\n",
+        "    safe = apply_verdict(v, t)\n    log(len(safe))\n    return safe\n",
+        "    if not isinstance(url, str):\n        return ''\n    return apply_verdict(v, t)\n",
+        "    resp = await llm.chat(apply_verdict(v, t))\n    return ''\n",
+        "    yield apply_verdict(v, t)\n",
+        "    if v.action != FirewallAction.PASS:\n        return None\n    return t\n",
+        "    for f in FIELDS:\n        t = apply_verdict(v, t)\n    return t\n",
+        "    return {'a': apply_verdict(v, t['a']), 'b': apply_verdict(v, t['b'])}\n",
+        "    out = {}\n    for f in FIELDS:\n        out[f] = apply_verdict(v, t[f])\n    return out\n",
+        "    kept_text = t if v.action == FirewallAction.PASS else None\n    return kept_text, apply_verdict(v, t)\n",
+        "    if v.action is not FirewallAction.PASS:\n        return ''\n    return t\n",
+        "    u = t if v.action is FirewallAction.PASS else None\n    return u, apply_verdict(v, t)\n",
+        "    if v.action != FirewallAction.PASS:\n        t = apply_verdict(v, t)\n    return t\n",
+        "    if v.action is not FirewallAction.PASS:\n        t = apply_verdict(v, t)\n    return t\n",
+        (
+            "    if v.action == FirewallAction.PASS:\n        log(len(t))\n"
+            "    else:\n        t = apply_verdict(v, t)\n    return t\n"
+        ),
+        "    if flag:\n        t = apply_verdict(v, t)\n    else:\n        t = apply_verdict(v, t)\n    return t\n",
+        "    if flag:\n        t = apply_verdict(v, t)\n    else:\n        return ''\n    return t\n",
+        "    if flag:\n        t = apply_verdict(v, t)\n        return t\n    return ''\n",
+        "    if await llm.chat(apply_verdict(v, t)):\n        return ''\n    return apply_verdict(v, t)\n",
+    ],
+)
+def test_a_caller_that_applies_the_verdict_passes(body: str) -> None:
+    assert scan_application(_GUARDED + body, set()) == set()
+
+
+@pytest.mark.parametrize(
+    "inspected",
+    [
+        't.get("content")',
+        't.get("content", "")',
+        't.decode("utf-8")',
+        "t.get(field)",
+        "t.render(fmt)",
+        "t.get(key, default)",
+        '", ".join(c.text for c in t)',
+        "[c.text for c in t]",
+        "{chunk.key: chunk.text for chunk in t}",
+        "join(x for c in t for x in c)",
+    ],
+)
+def test_what_the_inspected_value_is_made_from_is_the_original(inspected: str) -> None:
+    source = (
+        f"async def f(t, field, fmt, key, default):\n    v = await get_content_firewall().inspect({inspected})\n"
+        "    if v.blocked or v.escalated:\n        return ''\n"
+        f"    log(apply_verdict(v, {inspected}))\n    return t\n"
+    )
+    assert "hands out the original" in {why for _, _, why in scan_application(source, set())}
+
+
+@pytest.mark.parametrize(
+    "inspected", ['"".join(prefix + c for c in t)', "{prefix: c for c in t}", "[c for a in t for c in prefix]"]
+)
+def test_what_a_comprehension_also_reads_is_the_original(inspected: str) -> None:
+    source = (
+        f"async def f(t, prefix):\n    v = await get_content_firewall().inspect({inspected})\n"
+        "    if v.blocked or v.escalated:\n        return ''\n"
+        f"    log(apply_verdict(v, {inspected}))\n    return prefix\n"
+    )
+    assert "hands out the original" in {why for _, _, why in scan_application(source, set())}
+
+
+@pytest.mark.parametrize("inspected", ["json.dumps(t)", "self.render(t)", "os.path.basename(t)"])
+def test_an_imported_name_or_self_is_not_the_original(inspected: str) -> None:
+    source = (
+        "import json\nimport os\nasync def f(self, t):\n"
+        f"    v = await get_content_firewall().inspect({inspected})\n"
+        "    if v.blocked or v.escalated:\n        return ''\n"
+        f"    safe = apply_verdict(v, {inspected})\n    log(json, self, os)\n    return safe\n"
+    )
+    assert scan_application(source, set()) == set()
+
+
+@pytest.mark.parametrize("returned", ["t.markdown", "t"])
+def test_rebinding_the_inspected_attribute_applies_the_verdict(returned: str) -> None:
+    source = (
+        "async def f(t):\n    v = await get_content_firewall().inspect(t.markdown)\n"
+        "    if v.blocked or v.escalated:\n        return ''\n"
+        f"    t.markdown = apply_verdict(v, t.markdown)\n    return {returned}\n"
+    )
+    assert scan_application(source, set()) == set()
+
+
+_GATE = (
+    "async def f(self, url):\n{built}    v = await get_content_firewall().inspect(t)\n"
+    "    if v.blocked or v.escalated:\n        return ''\n"
+    "    if v.action != FirewallAction.PASS:\n        return {returned}\n    return t\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("built", "returned"),
+    [
+        ("    resp = await fetch(url)\n    t = resp.text\n", "{'url': url, 'error': 'withheld'}"),
+        ("    resp = await self.client.get(url)\n    t = clean(resp.text)\n", "{'url': url, 'by': self.name}"),
+        ("    t = (await fetch(url)).text\n", "{'url': url}"),
+        ("    t = clean(await fetch(url))\n", "{'url': url}"),
+    ],
+)
+def test_a_gate_may_return_what_the_content_was_not_built_from(built: str, returned: str) -> None:
+    assert scan_application(_GATE.format(built=built, returned=returned), set()) == set()
+
+
+@pytest.mark.parametrize(
+    ("built", "returned"),
+    [
+        ("    raw = load()\n    t = clean(raw)\n", "raw"),
+        ("    resp = await fetch(url)\n    t = resp.text\n", "resp"),
+        ("    t = result.markdown or ''\n", "result"),
+        ("    raw = await fetch(url)\n    parts = [p for p in raw]\n    t = ''.join(parts)\n", "raw"),
+        ("    resp = await fetch(url)\n    t = resp.text.strip()\n", "resp.text"),
+        ("    raw = load()\n    self.page = raw\n    t = self.page\n", "raw"),
+        ("    t = self.page.text\n", "self.page"),
+    ],
+)
+def test_a_gate_returning_what_the_content_was_built_from_fails(built: str, returned: str) -> None:
+    found = scan_application(_GATE.format(built=built, returned=returned), set())
+    assert "never applies v" in {why for _, _, why in found}
+
+
+def test_no_caller_keeps_the_original_after_quarantine() -> None:
+    _, _, unapplied = _tree_scan()
+    assert not unapplied, f"#23706: {list(unapplied)}; take the value from `apply_verdict(verdict, result)`."

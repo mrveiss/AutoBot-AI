@@ -119,29 +119,6 @@
  "autobot-frontend/src/components/analytics/panels/CodebaseCrossLanguagePanel.vue": [
   "750034f6"
  ],
- "autobot-frontend/src/components/analytics/panels/CodebaseIntelligenceScoresPanel.vue": [
-  "0dcc9bf3",
-  "216f6640",
-  "216f6640",
-  "24b0a425",
-  "29fb2b68",
-  "29fb2b68",
-  "3f2c30e2",
-  "4e76e699",
-  "4e76e699",
-  "4e76e699",
-  "8ae12753",
-  "8b0d9ee0",
-  "a07fb30c",
-  "ab154f71",
-  "ab154f71",
-  "ab154f71",
-  "ab154f71",
-  "bc280a30",
-  "caba3e1d",
-  "d3d24eb3",
-  "fbede0e4"
- ],
  "autobot-frontend/src/components/artifact-cells/ChartCell.vue": [
   "14901835",
   "31b78f20",
@@ -560,14 +537,6 @@
   "b038cc60",
   "fd678690"
  ],
- "autobot-frontend/src/components/transcriber/AiAnalysisPanel.vue": [
-  "22eae779",
-  "3127427a",
-  "6543eb0e",
-  "6c224ed3",
-  "8db0e9e9",
-  "ce6c5ba6"
- ],
  "autobot-frontend/src/components/transcriber/ExportMenu.vue": [
   "22ea305b",
   "2e7389f6",
@@ -760,18 +729,6 @@
   "b24ff30d",
   "e7b1b5e5"
  ],
- "autobot-frontend/src/views/transcriber/ProjectDetailView.vue": [
-  "0195095a",
-  "2ba707ec",
-  "3e3428d8",
-  "55fb96d6",
-  "7ffbe057",
-  "813c6abe",
-  "860f74e8",
-  "aa1d578b",
-  "c788a8fd",
-  "e2bb8e80"
- ],
  "autobot-frontend/src/views/transcriber/ProjectsView.vue": [
   "03da0d71",
   "20b701fa",
@@ -789,13 +746,6 @@
   "c8de9f17",
   "cb30a465",
   "fda59fe4"
- ],
- "autobot-frontend/src/views/transcriber/TranscriptView.vue": [
-  "19f13de0",
-  "58c0748e",
-  "5e9e134b",
-  "c6b7286d",
-  "dd7300be"
  ],
  "autobot-frontend/src/views/voice/VoiceBundleInfo.vue": [
   "0f0caa5d",

@@ -14,132 +14,18 @@ from typing import Any, Dict, List, Tuple
 
 from advanced_rag_optimizer import RankedResult
 from autobot_shared.logging_manager import get_llm_logger
-from autobot_shared.ssot_config import config
 from constants.rag_graph_constants import RAG_SCORE_THRESHOLD
 from knowledge.search_filters import KbPrincipal, require_kb_principal
 from knowledge.serving import servable
-from security.content_firewall import inspect_rag_context
 from services.rag_service import RAGService
 
 from .context_enhancer import get_context_enhancer
 from .doc_retrieval import DocumentationRetrievalMixin
 from .doc_searcher import DocumentationSearcher, get_documentation_searcher
+from .grounding import budget_grounded_context, build_grounded_context
 from .intent_detector import get_query_intent_detector
 from .rag_firewall import inspect_and_quarantine
 from .types import Query, QueryIntentResult, QueryKnowledgeIntent
-
-# #10652, #10736: prepended to the KB context to instruct the model to cite sources.
-# Controlled by chat_citation_instruction_enabled (AUTOBOT_CHAT_CITATION_INSTRUCTION).
-CITATION_INSTRUCTION = (
-    "Answer the user's question using the knowledge sources below. Cite the sources "
-    "you rely on inline as [Source N]. If the sources do not contain the answer, say "
-    "you don't know rather than guessing."
-)
-
-
-def build_grounded_context(contents: List[str]) -> str:
-    """Build the KB context block: optional grounding instruction + [Source N] labels (#10652).
-
-    Shared by ChatKnowledgeService.format_knowledge_context and the chat
-    compression rebuild (llm_handler) so the format + grounding instruction
-    never drift between the two paths.
-    """
-    if not contents:
-        return ""
-    lines: List[str] = []
-    if config.chat_citation_instruction_enabled:
-        lines.append(CITATION_INSTRUCTION)
-    lines.append("KNOWLEDGE CONTEXT:")
-    for i, content in enumerate(contents, 1):
-        lines.append(f"[Source {i}] {content.strip()}")
-    return "\n".join(lines)
-
-
-async def budget_grounded_context(
-    kb_results: List[Dict[str, Any]],
-    model_name: str | None = None,
-    *,
-    context_label: str = "budget_grounded_context",
-) -> Tuple[str, List[Dict[str, Any]]]:
-    """Estimate tokens, compress when over budget, rebuild via build_grounded_context. (#10837)
-
-    Shared by llm_handler.py and async_chat_workflow._budget_kb_context so the
-    compress+rebuild sequence is never duplicated.  Each dict in kb_results must
-    have a ``"content"`` key; dicts without content are silently skipped.
-
-    #16930: every return path is re-inspected by the content firewall before the
-    caller sees it, not only the uncompressed one. ``conversation_aware_retrieve``
-    already firewalls the context string it builds -- but this function is called
-    AFTER that, and rebuilds a fresh string from each result's raw ``content``
-    (compression especially: ``compress_kb_results`` selects a SUBSET of results
-    and this rebuilds from their raw content, which is not the same string
-    ``conversation_aware_retrieve`` inspected). Passing the earlier verdict
-    through was rejected in favour of re-inspecting this function's own output:
-    it is correct regardless of which results survive compression, and it also
-    closes the same gap for ``async_chat_workflow._budget_kb_context``, whose
-    ``kb_results`` never go through ``conversation_aware_retrieve``'s check at
-    all -- found while fixing this, not the bug originally assigned.
-
-    Args:
-        kb_results: Dicts with at least a ``"content"`` key (citations or raw KB dicts).
-        model_name: Active LLM model name for per-model budget tuning.  Pass the
-            selected model (llm_handler path) or None to use the YAML default
-            (async_chat_workflow path).
-        context_label: Short description of the call site, surfaced in the
-            firewall's own logging when it quarantines or blocks (#15026's
-            ``context_label`` convention).
-
-    Returns:
-        Tuple of (context_str, effective_kb_results) where:
-        - empty input → ("", [])
-        - under budget → (context_str, kb_results) — full original list unchanged
-        - compressed → (context_str, trimmed) — trimmed is the subset kept in the
-          prompt, so callers can rebind citations to the trimmed list and avoid
-          showing the user sources the model never saw (#10837 regression fix).
-        - firewall blocks or escalates either string → ("", []) — never a partial context with
-          no citations to explain it, same contract as an empty/under-threshold
-          retrieval.
-    """
-    if not kb_results:
-        return "", []
-
-    from context_window_manager import ContextWindowManager
-    from services.memory.compression import ContextCompressionService
-
-    raw_context = build_grounded_context([r.get("content", "") for r in kb_results if r.get("content")])
-    if not raw_context:
-        return "", []
-
-    cwm = ContextWindowManager()
-    kc_tokens = cwm.estimate_tokens(raw_context)
-    max_kb_tokens = cwm.get_max_history_tokens(model_name=model_name)
-    if not await cwm.async_should_compress(content_tokens=kc_tokens, model_name=model_name):
-        context, results = raw_context, kb_results
-    else:
-        svc = ContextCompressionService(
-            model_thresholds={
-                name: spec.get("compression_threshold", 8192)
-                for name, spec in cwm.config.get("models", {}).items()
-                if isinstance(spec, dict)
-            }
-        )
-        trimmed = await svc.compress_kb_results(kb_results, max_tokens=max_kb_tokens)
-        if not trimmed:
-            return "", []
-        compressed = build_grounded_context([r.get("content", "") for r in trimmed if r.get("content")])
-        logger.info(
-            "[#10837] KB compressed: %d → %d results (%d tokens)",
-            len(kb_results),
-            len(trimmed),
-            cwm.estimate_tokens(compressed),
-        )
-        context, results = compressed, trimmed
-
-    fw_verdict = await inspect_rag_context(context, context_label=context_label)
-    if fw_verdict.blocked or fw_verdict.escalated:
-        return "", []
-    return fw_verdict.content, results
-
 
 # Issue #556: Standard knowledge categories for chat RAG
 KNOWLEDGE_CATEGORIES = {
@@ -704,13 +590,16 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
         enable_smart_categories: bool = True,
         *,
         principal: KbPrincipal,
+        budget: bool = False,
+        model_name: str | None = None,
     ) -> Tuple[str, List[Dict], QueryIntentResult, Query | None]:
         """Conversation-aware knowledge retrieval with context enhancement.
 
         Issue #249 Phase 3, #556, #665: Uses conversation history to enhance
         queries before RAG retrieval. Combines intent detection with context
         enhancement. Returns (context_string, citations, intent_result,
-        enhanced_query).
+        enhanced_query). With ``budget`` the context is fitted to ``model_name``'s
+        token budget and only the citations kept in it are returned.
         """
         start_time = time.time()
         intent_result = self.intent_detector.detect_intent(query)
@@ -741,9 +630,15 @@ class ChatKnowledgeService(DocumentationRetrievalMixin):
 
         # #16771: chat is a RAG path too; see rag_firewall.inspect_and_quarantine's
         # docstring for the BLOCK/ESCALATE/QUARANTINE contract.
-        should_block, context_string = await inspect_and_quarantine(
-            context_string, context_label=query[:80], citation_lists=(citations,)
-        )
+        # #23773: budgeting rebuilds the text from the citations, so it runs before a
+        # quarantine scrubs them, and inspects the rebuilt text itself.
+        if budget and context_string and citations:
+            context_string, citations = await budget_grounded_context(citations, model_name, context_label=query[:80])
+            should_block = not context_string
+        else:
+            should_block, context_string = await inspect_and_quarantine(
+                context_string, context_label=query[:80], citation_lists=(citations,)
+            )
         if should_block:
             return "", [], intent_result, enhanced_query
 

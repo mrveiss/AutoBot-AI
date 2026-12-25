@@ -28,10 +28,12 @@ Configuration keys (all under ConnectorConfig.config):
                               name kept for existing configs). Default 120.
 """
 
+import asyncio
 import hashlib
 import os
 import re
 import tempfile
+import threading
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, List
 
@@ -68,6 +70,11 @@ _MEDIA_EXTS = SecurityConstants.ALLOWED_AUDIO_EXTENSIONS  # one set, no connecto
 _YT_PATTERN = re.compile(r"(https?://)?(www\.)?(youtube\.com/watch\?v=|youtu\.be/)[\w\-]+")
 
 
+def _download_stall_seconds() -> float:
+    """Longest a download may go without receiving anything; there is no limit on its total time (#23731)."""
+    return float(env("AUTOBOT_MEDIA_DOWNLOAD_STALL_SECONDS"))
+
+
 def _is_youtube_url(url: str) -> bool:
     return bool(_YT_PATTERN.match(url))
 
@@ -96,17 +103,21 @@ async def _transcribe_with_pipeline(audio_path: str, language: str | None, timeo
     # Imported here, not at module level: the registry loads this module for every connector-type listing, and the
     # media.audio and voice_processing package __init__s pull the decode and speech stacks (#17138).
     from media.audio.chunked_transcription import transcribe_in_pieces
+    from media.audio.pipeline import TranscriptionEngineHung
     from media.audio.recording_energy import decode_and_measure
 
     with tempfile.TemporaryDirectory() as work_dir:
         wav_path, energy = await decode_and_measure(audio_path, work_dir)
-        transcript = await transcribe_in_pieces(
-            wav_path,
-            energy,
-            language=language or "",
-            piece_timeout=max(timeout, float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS"))),
-            keep=lambda piece, rms: _reject_hallucinated_transcript(piece, language, rms),
-        )
+        try:
+            transcript = await transcribe_in_pieces(
+                wav_path,
+                energy,
+                language=language or "",
+                piece_timeout=max(timeout, float(env("AUTOBOT_KB_AUDIO_CHUNK_SECONDS"))),
+                keep=lambda piece, rms: _reject_hallucinated_transcript(piece, language, rms),
+            )
+        except TranscriptionEngineHung as exc:  # #23121
+            raise SpeechModelUnavailableError(str(exc)) from exc
     if transcript is None:
         raise SpeechModelUnavailableError("The speech recognition model could not be loaded; see the backend log")
     return transcript
@@ -126,47 +137,70 @@ def _reject_hallucinated_transcript(text: str, language: str | None, rms: float)
     return text
 
 
-async def _download_audio_yt_dlp(url: str, dest_dir: str) -> str:
-    """Download audio track from a YouTube/remote URL via yt-dlp.
+class _DownloadAbandoned(RuntimeError):
+    """Raised inside the yt-dlp thread once nothing waits for the download any more."""
 
-    Returns the path to the downloaded audio file.
-    Raises RuntimeError if yt-dlp is not installed or download fails.
+
+def _refuse_live_stream(info: dict, *, incomplete: bool = False) -> str | None:
+    """A broadcast that is still running may never end, so it is not a recording to transcribe."""
+    if info.get("is_live"):
+        raise RuntimeError("This is a live broadcast; it can be transcribed once it has ended")
+    return None
+
+
+def _run_yt_dlp(url: str, dest_dir: str, stop: threading.Event) -> str:
+    """Download the best audio of *url* into *dest_dir*; returns the file. BLOCKING.
+
+    No postprocessor and no fix-up: the file is decoded afterwards by our own ffmpeg, under its stall limit
+    and the disk reserve.
     """
     try:
         import yt_dlp  # type: ignore[import-untyped]
     except ImportError as exc:
         raise RuntimeError("yt-dlp not installed.  Run: pip install yt-dlp") from exc
 
-    output_template = os.path.join(dest_dir, "%(id)s.%(ext)s")
+    from media.audio.disk_reserve import require_disk_reserve
+
+    def check(_progress: dict) -> None:
+        if stop.is_set():
+            raise _DownloadAbandoned("The download was cancelled")
+        require_disk_reserve(dest_dir)
+
     ydl_opts = {
         "format": "bestaudio/best",
-        "outtmpl": output_template,
+        "outtmpl": os.path.join(dest_dir, "%(id)s.%(ext)s"),
         "quiet": True,
         "no_warnings": True,
-        "postprocessors": [
-            {
-                "key": "FFmpegExtractAudio",
-                "preferredcodec": "mp3",
-                "preferredquality": "128",
-            }
-        ],
+        "fixup": "never",
+        "noplaylist": True,  # a link to one video in a playlist means that video
+        "socket_timeout": _download_stall_seconds(),
+        "progress_hooks": [check],
+        "match_filter": _refuse_live_stream,
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        video_id = info.get("id", "audio")
-
-    # yt-dlp renames the file after post-processing
-    expected = os.path.join(dest_dir, f"{video_id}.mp3")
-    if os.path.exists(expected):
-        return expected
-
-    # Fallback: find any audio file in the temp dir
-    for fname in os.listdir(dest_dir):
-        fpath = os.path.join(dest_dir, fname)
-        if os.path.splitext(fname)[1] in _MEDIA_EXTS:
-            return fpath
-
+        ydl.extract_info(url, download=True)
+    for fname in sorted(os.listdir(dest_dir)):
+        if not fname.endswith((".part", ".ytdl")):
+            return os.path.join(dest_dir, fname)
     raise RuntimeError(f"yt-dlp completed but no audio file found in {dest_dir}")
+
+
+async def _download_audio_yt_dlp(url: str, dest_dir: str) -> str:
+    """Download audio track from a YouTube/remote URL via yt-dlp, off the event loop.
+
+    Returns the path to the downloaded audio file.
+    Raises RuntimeError if yt-dlp is not installed or download fails. A cancelled caller stops the download
+    at its next block, and waits for the thread so that *dest_dir* is not removed under it.
+    """
+    stop = threading.Event()
+    work = asyncio.ensure_future(asyncio.to_thread(_run_yt_dlp, url, dest_dir, stop))
+    work.add_done_callback(lambda task: task.cancelled() or task.exception())
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        stop.set()
+        await asyncio.wait({work})
+        raise
 
 
 def _extract_yt_metadata(url: str) -> dict:
@@ -174,7 +208,8 @@ def _extract_yt_metadata(url: str) -> dict:
     try:
         import yt_dlp  # type: ignore[import-untyped]
 
-        ydl_opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+        ydl_opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True}
+        ydl_opts["socket_timeout"] = _download_stall_seconds()
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
             return {
@@ -320,7 +355,7 @@ class AudioConnector(AbstractConnector):
     async def _resolve_remote(self, url: str, tmp_dir: str) -> "tuple[str, dict]":
         """Download remote URL to tmp_dir.  Returns (audio_path, extra_metadata)."""
         if _is_youtube_url(url):
-            extra_meta = _extract_yt_metadata(url)
+            extra_meta = await asyncio.to_thread(_extract_yt_metadata, url)
             audio_path = await _download_audio_yt_dlp(url, tmp_dir)
         else:
             audio_path = await _download_direct_url(url, tmp_dir)
@@ -347,6 +382,25 @@ class AudioConnector(AbstractConnector):
 # ---------------------------------------------------------------------------
 
 
+async def _save_while_progressing(resp, dest_path: str, stall: float) -> None:
+    """Write the body of *resp* to *dest_path*, block by block, while it keeps arriving and the disk has room."""
+    from media.audio.disk_reserve import require_disk_reserve
+
+    directory = os.path.dirname(dest_path)
+    require_disk_reserve(directory, resp.content_length or 0)
+    blocks = resp.content.iter_chunked(65536).__aiter__()
+    with open(dest_path, "wb", encoding=None) as fh:  # type: ignore[call-overload]
+        while True:
+            try:
+                chunk = await asyncio.wait_for(blocks.__anext__(), stall)
+            except StopAsyncIteration:
+                return
+            except asyncio.TimeoutError:
+                raise asyncio.TimeoutError(f"The download sent nothing for {stall:.0f}s") from None
+            require_disk_reserve(directory, len(chunk))
+            fh.write(chunk)
+
+
 async def _download_direct_url(url: str, dest_dir: str) -> str:
     """Download a direct audio URL to dest_dir and return the local path."""
     import aiohttp
@@ -356,17 +410,15 @@ async def _download_direct_url(url: str, dest_dir: str) -> str:
 
     filename = os.path.basename(url.split("?")[0]) or "audio.mp3"
     dest_path = os.path.join(dest_dir, filename)
+    stall = _download_stall_seconds()
+    timeout = aiohttp.ClientTimeout(total=None, sock_connect=stall, sock_read=stall)
 
     # *url* is an arbitrary download target, not operator config — public-only,
     # so the instance-host opt-in can never extend to it (#13625, Rule 8).
-    async with get_http_client().tracked_request(
-        "GET", url, timeout=aiohttp.ClientTimeout(total=300), guard_egress=CONTENT_URL_EGRESS
-    ) as resp:
+    async with get_http_client().tracked_request("GET", url, timeout=timeout, guard_egress=CONTENT_URL_EGRESS) as resp:
         if resp.status != 200:
             raise RuntimeError(f"Failed to download {url}: HTTP {resp.status}")
-        with open(dest_path, "wb", encoding=None) as fh:  # type: ignore[call-overload]
-            async for chunk in resp.content.iter_chunked(65536):
-                fh.write(chunk)
+        await _save_while_progressing(resp, dest_path, stall)
     return dest_path
 
 
