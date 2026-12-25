@@ -200,8 +200,8 @@ class AIHardwareAccelerator:
                 "NPU Worker configuration missing: AUTOBOT_NPU_WORKER_HOST and "
                 "AUTOBOT_NPU_WORKER_PORT environment variables must be set"
             )
-        self.npu_worker_url = cfg.get("npu_worker.url", f"http://{npu_worker_host}:{npu_worker_port}")
-        self.routing_strategy = cfg.get("ai_acceleration.routing_strategy", "optimal")
+        self.npu_worker_url = cfg.get_nested("npu_worker.url", f"http://{npu_worker_host}:{npu_worker_port}")
+        self.routing_strategy = cfg.get_nested("ai_acceleration.routing_strategy", "optimal")
 
         # Performance thresholds for device selection (Issue #376 - use named constants)
         self.thresholds = {

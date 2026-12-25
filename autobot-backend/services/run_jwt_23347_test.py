@@ -159,7 +159,6 @@ def _middleware_sharing_the_secret(real):
         enable_auth=True,
         verify_jwt_token=lambda token: jwt.decode(token, SECRET, algorithms=["HS256"], options={"verify_aud": False}),
         _extract_user_from_session=lambda _request: None,
-        _extract_user_from_dev_header=lambda _request: None,
     )
     middleware._extract_user_from_jwt = MethodType(real.AuthenticationMiddleware._extract_user_from_jwt, middleware)
     middleware.get_user_from_request = MethodType(real.AuthenticationMiddleware.get_user_from_request, middleware)

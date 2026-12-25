@@ -70,7 +70,7 @@ _LLC_EXPECTED = {
     "device_jwt_on_platform_key": (403, "device-JWT path allow-list"),
     "slm_mfa_pending_token": (401, REFUSED_AT_AUTHENTICATION),
     "slm_service_token": (401, REFUSED_AT_AUTHENTICATION),
-    "dev_header": (403, REFUSED_BY_HUMAN_CHECK),
+    "role_header": (401, REFUSED_AT_AUTHENTICATION),  # #23767: a header names no one
     "auth_disabled": (403, REFUSED_BY_HUMAN_CHECK),
     "llc_agent_api_key": (401, "resolution"),
 }
@@ -132,7 +132,7 @@ def harness(real_auth_middleware, monkeypatch):
     """Both routers behind the production credential resolution.
 
     ``configure(kind)`` sets up the one deployment switch a kind needs (auth
-    disabled, debug on); ``decide``/``gates`` are the service doubles whose
+    disabled); ``decide``/``gates`` are the service doubles whose
     awaits prove whether a decision was recorded.
     """
     resolution = install_real_resolution(real_auth_middleware, monkeypatch)

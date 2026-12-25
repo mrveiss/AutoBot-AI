@@ -10,7 +10,7 @@ alone proves nothing:
 
 - the internal service key (``service: True``),
 - run and device JWTs (``auth_method`` ``run_jwt`` / ``device_jwt``),
-- the auth-disabled stand-in (``auth_disabled: True``) and the dev header,
+- the auth-disabled stand-in (``auth_disabled: True``),
 - and any HS256 token signed with the platform key for another purpose — an
   SLM MFA-pending token, the backend's SLM service token, a device JWT on the
   fallback secret — which the JWT path resolves as ``auth_method="jwt"``.
