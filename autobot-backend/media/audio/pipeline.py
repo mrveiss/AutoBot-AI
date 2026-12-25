@@ -323,7 +323,7 @@ def transcribe_path(
     generate_kwargs = {"language": language} if language else None
     if words:  # one chunk per word (#23662)
         return _call_pipe(pipe, path, timestamps="word", generate_kwargs=generate_kwargs)
-    seconds = _wav_seconds(path)
+    seconds = _wav_seconds(path) or None  # a header that states no data says nothing about the length (#23779)
     if timestamps or (seconds is not None and seconds > SHORT_FORM_SECONDS):
         return _call_pipe(pipe, path, timestamps=True, generate_kwargs=generate_kwargs)
     if seconds is not None:
