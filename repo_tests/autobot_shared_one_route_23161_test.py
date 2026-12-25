@@ -25,6 +25,7 @@ from repo_tests._autobot_shared_route import (
 from repo_tests._paths import repo_root
 from repo_tests._reach import declare
 
+from autobot_shared.testfile_names import is_test_filename
 from tools.lint import _parse_cache as parse_cache
 from tools.lint._scan_helpers import tracked_paths
 
@@ -73,7 +74,8 @@ _ROOTS = (
     "verify_causal_extractor.py",
 )
 _SUFFIXES = (".py", ".j2", ".service", ".yml", ".yaml", ".ini", ".toml", ".cfg", ".conf", ".sh")
-_PATTERNS = tuple(f"*{suffix}" for suffix in _SUFFIXES) + ("*Dockerfile*", "*.env*")
+#: Both Dockerfile spellings are the python path filter's own, so a change to one runs this guard.
+_PATTERNS = tuple(f"*{suffix}" for suffix in _SUFFIXES) + ("**/Dockerfile*", "*.Dockerfile", "*.env*")
 
 #: plugin_sdk is the SDK's published name: the plugin loader binds it in ``sys.modules`` to the canonical
 #: package, so it is one module object, not two. Only plugins and the SDK's own tests may spell it bare.
@@ -92,7 +94,7 @@ _IMPORTS_ALLOWED = {
 def _sdk_name_allowed(rel: str, name: str) -> bool:
     if name != _SDK_NAME:
         return False
-    sdk_test = rel.startswith("autobot_shared/plugin_sdk/") and rel.endswith("_test.py")
+    sdk_test = rel.startswith("autobot_shared/plugin_sdk/") and is_test_filename(rel)
     return rel.startswith("plugins/") or sdk_test or rel == _SDK_SHIM_TEST
 
 

@@ -14,13 +14,11 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# A backend tool (#18289): it deliberately drives backend internals. It puts the backend and the
-# repository root (for `autobot_shared`) on its own path, so it runs from any directory with no
-# PYTHONPATH; the backend's Python dependencies must be installed.
+# It puts the repository root (for `autobot_shared`) on its own path, so it runs from any directory
+# with no PYTHONPATH.
 _REPO_ROOT = Path(__file__).resolve().parents[4]
-for _root in (_REPO_ROOT / "autobot-backend", _REPO_ROOT):
-    if str(_root) not in sys.path:
-        sys.path.insert(0, str(_root))
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 from autobot_shared.circuit_breaker import get_circuit_breaker_manager  # noqa: E402
 
