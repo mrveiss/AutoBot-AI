@@ -9,6 +9,7 @@ import UploadModal from '@/components/transcriber/UploadModal.vue'
 import ProcessingProgress from '@/components/transcriber/ProcessingProgress.vue'
 import RerunDialog from '@/components/transcriber/RerunDialog.vue'
 import ProjectSpeakers from '@/components/transcriber/ProjectSpeakers.vue'
+import { failureKey } from '@/composables/transcriber/failureReason'
 import { useRunPolling } from '@/composables/transcriber/useRunPolling'
 import { useI18n } from 'vue-i18n'
 import {
@@ -44,6 +45,7 @@ const { t } = useI18n()
 async function loadRecordings() {
   const list = await api.listRecordings(projectId.value)
   recordings.value = list
+  live.value.clear() // no stream has delivered for the list as it now is
   store.setRecordings(list)
 }
 
@@ -157,7 +159,10 @@ onMounted(load)
 
 <template>
   <div class="project-detail-view flex flex-col gap-5 p-4 md:p-6">
-    <PageHeader :title="project?.name ?? t('transcriber.project.fallbackName')" :subtitle="project?.description">
+    <PageHeader>
+      <template #title>
+        <span class="project-title block whitespace-normal break-all">{{ project?.name ?? t('transcriber.project.fallbackName') }}</span>
+      </template>
       <template #leading>
         <BaseButton variant="outline" size="sm" @click="backToProjects">← {{ t('transcriber.project.back') }}</BaseButton>
       </template>
@@ -165,6 +170,9 @@ onMounted(load)
         <BaseButton :disabled="!project" @click="uploadOpen = true">{{ t('transcriber.project.upload') }}</BaseButton>
       </template>
     </PageHeader>
+    <p v-if="project?.description" class="project-description m-0 break-words text-sm text-autobot-text-secondary">
+      {{ project.description }}
+    </p>
 
     <p v-if="loading" class="p-8 text-center text-autobot-text-secondary" role="status">{{ t('transcriber.project.loading') }}</p>
 
@@ -199,13 +207,7 @@ onMounted(load)
             v-if="recording.status === 'error'"
             class="recording-failure text-sm text-autobot-error"
           >
-            {{
-              recording.failure_stage === 'QueueUnavailable'
-                ? t('transcriber.rerun.queueUnavailable')
-                : recording.failure_stage === 'Cancelled'
-                  ? t('transcriber.rerun.cancelled')
-                  : recording.failure_reason || t('transcriber.view.failed')
-            }}
+            {{ t(failureKey(recording)) }}
           </span>
         </div>
 

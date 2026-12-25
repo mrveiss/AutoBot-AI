@@ -259,11 +259,10 @@
         "sendFailed": "تعذّر إرسال الرسالة. حاول مرة أخرى.",
         "browserUnsupported": "يتطلب الإدخال الصوتي Chrome أو Edge أو Safari 15 أو أحدث.",
         "micDenied": "رُفض الوصول إلى الميكروفون. اسمح به في إعدادات المتصفح.",
-        "speechError": "خطأ في التعرّف على الكلام: {error}",
-        "fullDuplexInitFailed": "تعذّر بدء وضع الإرسال المزدوج: {error}",
-        "micInitFailed": "تعذّر تشغيل الميكروفون: {error}",
-        "handsFreeInitFailed": "تعذّر بدء وضع التحدث دون استخدام اليدين: {error}",
-        "unknownError": "خطأ غير معروف",
+        "speechError": "تعذّر التعرّف على الكلام. حاول مرة أخرى.",
+        "fullDuplexInitFailed": "تعذّر بدء وضع الإرسال المزدوج.",
+        "micInitFailed": "تعذّر تشغيل الميكروفون.",
+        "handsFreeInitFailed": "تعذّر بدء وضع التحدث دون استخدام اليدين.",
         "isolationRequired": "يتطلب وضع التحدث دون استخدام اليدين ترويسات عزل المصادر (COOP/COEP). اطلب من المسؤول تحديث إعدادات nginx.",
         "connecting": "جارٍ الاتصال...",
         "realtimeReady": "الوضع الفوري — تحدث في أي وقت",
@@ -271,8 +270,12 @@
         "ready": "جاهز — تحدث في أي وقت",
         "listening": "جارٍ الاستماع...",
         "speakingInterrupt": "يتحدث — يمكنك المقاطعة في أي وقت",
-        "speaking": "AutoBot يتحدث..."
-      }
+        "speaking": "AutoBot يتحدث...",
+        "serverError": "أبلغت خدمة الصوت عن خطأ. حاول مرة أخرى.",
+        "sessionLimit": "بلغت جلسة الصوت حدها وأُنهيت."
+      },
+      "realtimeWebrtc": "WebRTC فوري",
+      "hintTapToSpeak": "اضغط للتحدث"
     },
     "typing": {
       "aiAssistant": "المساعد الذكي",
@@ -2959,7 +2962,6 @@
       "inProgress": "التفريغ جارٍ… سيظهر النص هنا عند الانتهاء.",
       "runningAgain": "تُعاد معالجة هذا التسجيل. حتى تنتهي يُعرض النص السابق ولا يمكن تصحيحه. إذا توقفت المعالجة، فأعد تشغيلها من صفحة المشروع.",
       "failed": "فشل التفريغ.",
-      "failedWithReason": "فشل التفريغ: {reason}",
       "noSegments": "لم تُنتج أي مقاطع لهذا التسجيل.",
       "backToProject": "العودة إلى المشروع",
       "speakerCount": "المتحدثون: {count}"
@@ -3024,6 +3026,9 @@
       "deleteFailed": "تعذر حذف المشروع.",
       "createFailed": "تعذر إنشاء المشروع.",
       "nameRequired": "اسم المشروع مطلوب."
+    },
+    "failure": {
+      "stopped": "توقفت المعالجة دون نتيجة."
     }
   },
   "systemStatus": {

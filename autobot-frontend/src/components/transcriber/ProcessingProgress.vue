@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2025-2026 mrveiss -->
 <script setup lang="ts">
 import { BaseSpinner } from '@autobot/ui'
-import { computed, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSseProgress } from '@/composables/transcriber/useSseProgress'
 
@@ -18,6 +18,8 @@ const { t } = useI18n()
 const { step, live, connect } = useSseProgress(props.recordingId, () => emit('changed'))
 watch(live, (on) => emit('live', on))
 onMounted(connect)
+// Gone, it delivers nothing: the parent must poll again.
+onBeforeUnmount(() => emit('live', false))
 
 // The server knows no percentage, only the state the run is in.
 const label = computed(() =>

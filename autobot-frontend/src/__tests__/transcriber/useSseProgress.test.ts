@@ -88,9 +88,9 @@ describe('useSseProgress', () => {
     request.mockResolvedValueOnce(first.response).mockRejectedValue(new Error('offline'))
     const { progress } = follow()
     first.send(event({ percent: 0, step: 'processing' }))
+    await vi.waitFor(() => expect(progress.live.value).toBe(true))
     first.close()
-    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
-    expect(progress.live.value).toBe(false)
+    await vi.waitFor(() => expect(progress.live.value).toBe(false))
 
     await vi.advanceTimersByTimeAsync(2000)
     expect(request).toHaveBeenCalledTimes(2)
@@ -112,6 +112,41 @@ describe('useSseProgress', () => {
     wrapper.unmount()
 
     expect(signalOf(0).aborted).toBe(true)
+  })
+})
+
+describe('useSseProgress: a stream that goes quiet', () => {
+  it('stays live while keepalives arrive, then gives the stream up and opens it again', async () => {
+    const first = stream()
+    request.mockResolvedValueOnce(first.response).mockResolvedValue(stream().response)
+    const { progress, wrapper } = follow()
+    first.send(event({ percent: 0, step: 'processing' }))
+    await vi.waitFor(() => expect(progress.live.value).toBe(true))
+
+    await vi.advanceTimersByTimeAsync(4000)
+    first.send(': keepalive\n\n')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(progress.live.value).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(progress.live.value).toBe(false)
+    expect(signalOf(0).aborted).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(request).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('gives up a request that is never answered', async () => {
+    request.mockReturnValue(new Promise<Response>(() => {}))
+    const { wrapper } = follow()
+    await vi.advanceTimersByTimeAsync(7000)
+
+    expect(signalOf(0).aborted).toBe(true)
+    expect(request).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
   })
 })
 

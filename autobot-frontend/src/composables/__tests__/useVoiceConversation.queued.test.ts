@@ -15,6 +15,7 @@ vi.mock('@ricky0123/vad-web', () => ({
     },
   },
 }))
+const socket = vi.hoisted(() => ({ send: null as ((message: unknown) => void) | null }))
 vi.mock('@/composables/useVoiceOutput', () => {
   const isSpeaking = ref(false)
   return {
@@ -25,7 +26,10 @@ vi.mock('@/composables/useVoiceOutput', () => {
       stopSpeaking: () => undefined,
       speakStreaming: () => undefined,
       flushStreaming: () => undefined,
-      subscribeVoiceMessages: () => () => undefined,
+      subscribeVoiceMessages: (handler: (message: unknown) => void) => {
+        socket.send = handler
+        return () => undefined
+      },
       sendVoiceFrame: () => undefined,
     }),
   }
@@ -71,7 +75,7 @@ async function speak(response: Response) {
   // The detector is loaded on demand, and a Response body is read over more than one tick.
   await vi.waitFor(() => expect(vad.speechEnd).not.toBeNull())
   vad.speechEnd!(new Float32Array(16))
-  await vi.waitFor(() => expect(voice.transcriptionNotice.value).not.toBeNull())
+  await vi.waitFor(() => expect(voice.transcriptionNotices.value).not.toHaveLength(0))
   return voice
 }
 
@@ -105,22 +109,22 @@ describe('useVoiceConversation: answers without a transcript (#23731)', () => {
 
   it('names the queued recording on 202', async () => {
     const voice = await speak(answer(202, { recording_id: 41, status: 'queued' }))
-    expect(voice.transcriptionNotice.value).toEqual({
+    expect(voice.transcriptionNotices.value).toEqual([{
       tone: 'info',
       messageKey: 'transcriber.queued.background',
       recordingId: 41,
-    })
+    }])
     expect(voice.bubbles.value).toHaveLength(0)
   })
 
   it('names the saved recording when the queue is unavailable', async () => {
     const detail = { code: 'queue_unavailable', message: 'server text', recording_id: 42 }
     const voice = await speak(answer(503, { detail }))
-    expect(voice.transcriptionNotice.value).toEqual({
+    expect(voice.transcriptionNotices.value).toEqual([{
       tone: 'error',
       messageKey: 'transcriber.queued.queueUnavailable',
       recordingId: 42,
-    })
+    }])
   })
 
   it.each([
@@ -130,7 +134,7 @@ describe('useVoiceConversation: answers without a transcript (#23731)', () => {
     [503, 'transcriber.queued.failed'],
   ])('gives a readable message for %i, never the server text', async (status, messageKey) => {
     const voice = await speak(answer(status, { detail: 'Traceback: boom' }))
-    expect(voice.transcriptionNotice.value).toEqual({ tone: 'error', messageKey, recordingId: null })
+    expect(voice.transcriptionNotices.value).toEqual([{ tone: 'error', messageKey, recordingId: null }])
     expect(voice.errorMessage.value).toBe('')
   })
 })
@@ -149,5 +153,37 @@ describe('useVoiceConversation: what it says is in the chosen language (#22861)'
     i18n.global.locale.value = 'de'
     expect(voice.stateLabel.value).toBe(de.chat.voice.session.ready)
     i18n.global.locale.value = 'en'
+  })
+})
+
+describe('useVoiceConversation: notices and server text (#22861)', () => {
+  beforeEach(() => {
+    useVoiceConversation().cleanup()
+    _resetForTests()
+    vad.speechEnd = null
+  })
+
+  it('keeps each recording link through later turns, and dismisses them one by one', async () => {
+    const voice = await speak(answer(202, { recording_id: 41, status: 'queued' }))
+    const turn = async (status: number, body: unknown, notices: number) => {
+      vi.mocked(fetchWithAuth).mockResolvedValue(answer(status, body))
+      await vi.waitFor(() => expect(voice.state.value).toBe('listening'))
+      vad.speechEnd!(new Float32Array(16))
+      await vi.waitFor(() => expect(voice.transcriptionNotices.value).toHaveLength(notices))
+    }
+    await turn(507, { detail: 'full' }, 2)
+    await turn(202, { recording_id: 42, status: 'queued' }, 2)
+    expect(voice.transcriptionNotices.value.map((notice) => notice.recordingId)).toEqual([41, 42])
+
+    voice.dismissNotice(voice.transcriptionNotices.value[0])
+    expect(voice.transcriptionNotices.value.map((notice) => notice.recordingId)).toEqual([42])
+  })
+
+  it('never shows the text of a socket error', async () => {
+    const voice = useVoiceConversation()
+    await voice.activate()
+    socket.send!({ type: 'error', message: 'Traceback: boom' })
+
+    expect(voice.errorMessage.value).toBe(en.chat.voice.session.serverError)
   })
 })

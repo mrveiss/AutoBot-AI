@@ -735,11 +735,10 @@
         "sendFailed": "שליחת ההודעה נכשלה. נסו שוב.",
         "browserUnsupported": "קלט קולי דורש Chrome, ‏Edge או Safari 15 ומעלה.",
         "micDenied": "הגישה למיקרופון נדחתה. אפשרו אותה בהגדרות הדפדפן.",
-        "speechError": "שגיאה בזיהוי דיבור: {error}",
-        "fullDuplexInitFailed": "אתחול המצב הדו-כיווני נכשל: {error}",
-        "micInitFailed": "הפעלת המיקרופון נכשלה: {error}",
-        "handsFreeInitFailed": "אתחול מצב דיבורית נכשל: {error}",
-        "unknownError": "שגיאה לא ידועה",
+        "speechError": "זיהוי הדיבור נכשל. נסו שוב.",
+        "fullDuplexInitFailed": "לא ניתן היה להפעיל את המצב הדו-כיווני.",
+        "micInitFailed": "לא ניתן היה להפעיל את המיקרופון.",
+        "handsFreeInitFailed": "לא ניתן היה להפעיל את מצב הדיבורית.",
         "isolationRequired": "מצב דיבורית דורש כותרות בידוד בין-מקורות (COOP/COEP). בקשו ממנהל המערכת לעדכן את תצורת nginx.",
         "connecting": "מתחבר...",
         "realtimeReady": "זמן אמת — אפשר לדבר בכל רגע",
@@ -747,8 +746,13 @@
         "ready": "מוכן — אפשר לדבר בכל רגע",
         "listening": "מקשיב...",
         "speakingInterrupt": "מדבר — אפשר לקטוע בכל רגע",
-        "speaking": "AutoBot מדבר..."
-      }
+        "speaking": "AutoBot מדבר...",
+        "serverError": "שירות הקול דיווח על שגיאה. נסו שוב.",
+        "sessionLimit": "שיחת הקול הגיעה למגבלה והסתיימה."
+      },
+      "realtimeWebrtc": "WebRTC בזמן אמת",
+      "hintTapToSpeak": "הקישו כדי לדבר",
+      "hintProcessing": "מעבד..."
     },
     "filePanel": {
       "aiGenerated": "AI Generated",
@@ -2191,7 +2195,6 @@
       "inProgress": "התמלול מתבצע… הטקסט יופיע כאן בסיום.",
       "runningAgain": "ההקלטה מעובדת שוב. עד לסיום מוצג התמלול הקודם ולא ניתן לתקן אותו. אם העיבוד נתקע, אפשר להפעיל אותו שוב מדף הפרויקט.",
       "failed": "התמלול נכשל.",
-      "failedWithReason": "התמלול נכשל: {reason}",
       "noSegments": "לא נוצרו מקטעים להקלטה הזו.",
       "backToProject": "חזרה לפרויקט",
       "speakerCount": "דוברים: {count}"
@@ -2256,6 +2259,9 @@
       "deleteFailed": "מחיקת הפרויקט נכשלה.",
       "createFailed": "יצירת הפרויקט נכשלה.",
       "nameRequired": "חובה להזין שם לפרויקט."
+    },
+    "failure": {
+      "stopped": "העיבוד נעצר ללא תוצאה."
     }
   },
   "systemStatus": {

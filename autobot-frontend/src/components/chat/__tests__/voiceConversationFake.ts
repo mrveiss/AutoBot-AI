@@ -17,7 +17,8 @@ export interface VoiceFake {
   bubbles: Ref<{ id: string; sender: 'user' | 'assistant'; content: string }[]>
   isActive: Ref<boolean>
   errorMessage: Ref<string | null>
-  transcriptionNotice: Ref<TranscriptionNotice | null>
+  transcriptionNotices: Ref<TranscriptionNotice[]>
+  dismissNotice: (notice: TranscriptionNotice) => void
   audioLevel: Ref<number>
   silenceThreshold: Ref<number>
   micAccessAvailable: Ref<boolean>
@@ -39,7 +40,8 @@ export function createVoiceFake(): VoiceFake {
     bubbles: ref([]),
     isActive: ref(true),
     errorMessage: ref<string | null>(null),
-    transcriptionNotice: ref<TranscriptionNotice | null>(null),
+    transcriptionNotices: ref<TranscriptionNotice[]>([]),
+    dismissNotice: () => undefined,
     audioLevel: ref(0),
     silenceThreshold: ref(800),
     micAccessAvailable: ref(true),

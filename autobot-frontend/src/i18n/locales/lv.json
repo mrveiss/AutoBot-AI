@@ -579,11 +579,10 @@
         "sendFailed": "Ziņu neizdevās nosūtīt. Mēģiniet vēlreiz.",
         "browserUnsupported": "Balss ievadei nepieciešams Chrome, Edge vai Safari 15+.",
         "micDenied": "Piekļuve mikrofonam ir liegta. Atļaujiet to pārlūka iestatījumos.",
-        "speechError": "Runas atpazīšanas kļūda: {error}",
-        "fullDuplexInitFailed": "Neizdevās palaist pilndupleksa režīmu: {error}",
-        "micInitFailed": "Neizdevās palaist mikrofonu: {error}",
-        "handsFreeInitFailed": "Neizdevās palaist brīvroku režīmu: {error}",
-        "unknownError": "nezināma kļūda",
+        "speechError": "Runas atpazīšana neizdevās. Mēģiniet vēlreiz.",
+        "fullDuplexInitFailed": "Neizdevās palaist pilndupleksa režīmu.",
+        "micInitFailed": "Neizdevās palaist mikrofonu.",
+        "handsFreeInitFailed": "Neizdevās palaist brīvroku režīmu.",
         "isolationRequired": "Brīvroku režīmam nepieciešamas starpavotu izolācijas galvenes (COOP/COEP). Lūdziet administratoram atjaunināt nginx konfigurāciju.",
         "connecting": "Notiek savienošana...",
         "realtimeReady": "Reāllaiks — runājiet, kad vēlaties",
@@ -591,8 +590,11 @@
         "ready": "Gatavs — runājiet, kad vēlaties",
         "listening": "Klausos...",
         "speakingInterrupt": "Runā — varat pārtraukt jebkurā brīdī",
-        "speaking": "AutoBot runā..."
-      }
+        "speaking": "AutoBot runā...",
+        "serverError": "Balss pakalpojums ziņoja par kļūdu. Mēģiniet vēlreiz.",
+        "sessionLimit": "Balss sesija sasniedza ierobežojumu un tika pārtraukta."
+      },
+      "realtimeWebrtc": "Reāllaika WebRTC"
     },
     "typing": {
       "aiAssistant": "AI palīgs",
@@ -5027,7 +5029,6 @@
       "inProgress": "Notiek atšifrēšana… Kad tā būs pabeigta, teksts parādīsies šeit.",
       "runningAgain": "Šis ieraksts tiek apstrādāts vēlreiz. Līdz tas beigsies, ir redzams iepriekšējais atšifrējums, un to nevar labot. Ja apstrāde ir iestrēgusi, palaidiet to vēlreiz projekta lapā.",
       "failed": "Atšifrēšana neizdevās.",
-      "failedWithReason": "Atšifrēšana neizdevās: {reason}",
       "noSegments": "Šim ierakstam netika izveidots neviens fragments.",
       "backToProject": "Atpakaļ uz projektu",
       "speakerCount": "Runātāji: {count}"
@@ -5045,10 +5046,10 @@
       "emptyHint": "Augšupielādējiet audio vai video failu, lai sāktu atšifrēšanu.",
       "viewTranscript": "Skatīt atšifrējumu",
       "status": {
-        "pending": "gaida",
-        "processing": "apstrādā",
-        "complete": "pabeigts",
-        "error": "kļūda"
+        "pending": "Gaida",
+        "processing": "Apstrādā",
+        "complete": "Pabeigts",
+        "error": "Kļūda"
       }
     },
     "queued": {
@@ -5092,6 +5093,9 @@
       "deleteFailed": "Projektu neizdevās dzēst.",
       "createFailed": "Projektu neizdevās izveidot.",
       "nameRequired": "Projekta nosaukums ir obligāts."
+    },
+    "failure": {
+      "stopped": "Apstrāde apstājās bez rezultāta."
     }
   },
   "systemStatus": {

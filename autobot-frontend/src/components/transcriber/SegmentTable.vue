@@ -1,7 +1,7 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2025 mrveiss -->
 <script setup lang="ts">
-import { isHttpError } from '@autobot/ui'
+import { BaseButton, isHttpError } from '@autobot/ui'
 import { computed, provide, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SegmentRow from '@/components/transcriber/SegmentRow.vue'
@@ -105,7 +105,7 @@ defineExpose({ drafts: edit.drafts, settle: edit.settle, discardAll: edit.discar
       <ul>
         <li v-for="draft in orphans" :key="draft.id">
           <q>{{ draft.text }}</q>
-          <button type="button" class="btn btn-sm" @click="edit.discard(draft.id)">{{ t('transcriber.unsaved.discard') }}</button>
+          <BaseButton variant="outline" size="sm" class="draft-discard" @click="edit.discard(draft.id)">{{ t('transcriber.unsaved.discard') }}</BaseButton>
         </li>
       </ul>
     </div>

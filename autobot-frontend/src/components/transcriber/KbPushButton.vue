@@ -4,6 +4,7 @@
 import { BaseBadge, BaseButton } from '@autobot/ui'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { knownReasonKey } from '@/composables/transcriber/failureReason'
 import { useKbCollections } from '@/composables/transcriber/useKbCollections'
 import { useKbStatus } from '@/composables/transcriber/useKbStatus'
 import { useTranscriberApi, type KbPushResult } from '@/composables/transcriber/useTranscriberApi'
@@ -11,11 +12,6 @@ import { useUserStore } from '@/stores/useUserStore'
 import { createLogger } from '@/utils/debugUtils'
 
 const logger = createLogger('KbPushButton')
-/** The reasons transcriber/handover_run.py stores, by their exact wording; no other server text is shown. */
-const KNOWN_REASONS: Record<string, string> = {
-  'The knowledge base kept an earlier, nearly identical text, so this version was not added. Remove or edit the earlier entry, then push again.':
-    'transcriber.kbPush.similarKept',
-}
 const { t } = useI18n()
 const props = defineProps<{
   recordingId: number
@@ -36,7 +32,7 @@ const collectionId = ref('') // '' is no collection
 const result = ref<KbPushResult | null>(null)
 const pushFailed = ref(false)
 
-const failedText = computed(() => t(KNOWN_REASONS[props.failureReason ?? ''] ?? 'transcriber.kbPush.handoverFailed'))
+const failedText = computed(() => t(knownReasonKey(props.failureReason) ?? 'transcriber.kbPush.handoverFailed'))
 
 /** What the last push did, from its counts: `partial` and `failed` are answers, not exceptions (#17533). */
 const messages = computed(() => {

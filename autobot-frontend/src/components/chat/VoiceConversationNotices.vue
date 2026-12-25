@@ -10,14 +10,14 @@
   <div class="flex flex-col gap-2">
     <BaseAlert v-if="error" variant="error" size="compact" :message="error" data-testid="voice-error" />
     <BaseAlert
-      v-if="notice"
+      v-for="notice in notices"
       :key="`${notice.messageKey}-${notice.recordingId}`"
       :variant="notice.tone === 'error' ? 'error' : 'info'"
       size="compact"
       dismissible
       :dismiss-label="$t('transcriber.queued.dismiss')"
       data-testid="voice-transcription"
-      @dismiss="$emit('dismiss-notice')"
+      @dismiss="$emit('dismiss-notice', notice)"
     >
       <p>{{ $t(notice.messageKey) }}</p>
       <RouterLink
@@ -53,8 +53,8 @@ defineProps<{
   error: string | null
   showInsecureContext: boolean
   origin: string
-  /** A recording left to the background run, or a refused one (#23731). */
-  notice?: TranscriptionNotice | null
+  /** Recordings left to the background run, and refused ones (#23731). */
+  notices?: TranscriptionNotice[]
 }>()
-defineEmits<{ (e: 'dismiss-notice'): void; (e: 'open-recording'): void }>()
+defineEmits<{ (e: 'dismiss-notice', notice: TranscriptionNotice): void; (e: 'open-recording'): void }>()
 </script>

@@ -567,11 +567,10 @@
         "sendFailed": "Nachricht konnte nicht gesendet werden. Versuchen Sie es erneut.",
         "browserUnsupported": "Für die Spracheingabe ist Chrome, Edge oder Safari 15+ erforderlich.",
         "micDenied": "Mikrofonzugriff verweigert. Erlauben Sie das Mikrofon in den Browsereinstellungen.",
-        "speechError": "Fehler bei der Spracherkennung: {error}",
-        "fullDuplexInitFailed": "Vollduplex konnte nicht gestartet werden: {error}",
-        "micInitFailed": "Mikrofon konnte nicht gestartet werden: {error}",
-        "handsFreeInitFailed": "Freisprechmodus konnte nicht gestartet werden: {error}",
-        "unknownError": "unbekannter Fehler",
+        "speechError": "Die Spracherkennung ist fehlgeschlagen. Versuchen Sie es erneut.",
+        "fullDuplexInitFailed": "Vollduplex konnte nicht gestartet werden.",
+        "micInitFailed": "Das Mikrofon konnte nicht gestartet werden.",
+        "handsFreeInitFailed": "Der Freisprechmodus konnte nicht gestartet werden.",
         "isolationRequired": "Der Freisprechmodus benötigt Header zur Cross-Origin-Isolation (COOP/COEP). Bitten Sie Ihre Administration, die nginx-Konfiguration anzupassen.",
         "connecting": "Verbindung wird hergestellt...",
         "realtimeReady": "Echtzeit — sprechen Sie jederzeit",
@@ -579,8 +578,11 @@
         "ready": "Bereit — sprechen Sie jederzeit",
         "listening": "Hört zu...",
         "speakingInterrupt": "Spricht — Sie können jederzeit unterbrechen",
-        "speaking": "AutoBot spricht..."
-      }
+        "speaking": "AutoBot spricht...",
+        "serverError": "Der Sprachdienst hat einen Fehler gemeldet. Versuchen Sie es erneut.",
+        "sessionLimit": "Die Sprachsitzung hat ihr Limit erreicht und wurde beendet."
+      },
+      "realtimeWebrtc": "Echtzeit-WebRTC"
     },
     "typing": {
       "aiAssistant": "KI-Assistent",
@@ -6191,7 +6193,6 @@
       "inProgress": "Transkription läuft… Der Text erscheint hier, sobald sie fertig ist.",
       "runningAgain": "Diese Aufnahme wird erneut verarbeitet. Bis dahin wird das frühere Transkript angezeigt und kann nicht korrigiert werden. Hängt die Verarbeitung, starten Sie sie auf der Projektseite erneut.",
       "failed": "Die Transkription ist fehlgeschlagen.",
-      "failedWithReason": "Die Transkription ist fehlgeschlagen: {reason}",
       "noSegments": "Für diese Aufnahme wurden keine Abschnitte erzeugt.",
       "backToProject": "Zurück zum Projekt",
       "speakerCount": "Sprecher: {count}"
@@ -6209,9 +6210,9 @@
       "emptyHint": "Laden Sie eine Audio- oder Videodatei hoch, um mit der Transkription zu beginnen.",
       "viewTranscript": "Transkript ansehen",
       "status": {
-        "pending": "wartend",
-        "processing": "in Bearbeitung",
-        "complete": "abgeschlossen",
+        "pending": "Wartend",
+        "processing": "In Bearbeitung",
+        "complete": "Abgeschlossen",
         "error": "Fehler"
       }
     },
@@ -6256,6 +6257,9 @@
       "deleteFailed": "Das Projekt konnte nicht gelöscht werden.",
       "createFailed": "Das Projekt konnte nicht angelegt werden.",
       "nameRequired": "Ein Projektname ist erforderlich."
+    },
+    "failure": {
+      "stopped": "Der Durchlauf wurde ohne Ergebnis beendet."
     }
   },
   "systemStatus": {

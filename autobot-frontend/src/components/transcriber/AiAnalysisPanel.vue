@@ -161,3 +161,15 @@ onUnmounted(abort)
     </div>
   </div>
 </template>
+
+<style scoped>
+/* A time in the analysis is a word of its line: no button box, font or line height of its own. */
+.ai-result :deep(.ai-seek) {
+  display: inline;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+</style>

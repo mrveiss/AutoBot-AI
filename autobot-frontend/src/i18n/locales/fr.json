@@ -565,11 +565,10 @@
         "sendFailed": "Impossible d’envoyer le message. Réessayez.",
         "browserUnsupported": "La saisie vocale nécessite Chrome, Edge ou Safari 15 ou version ultérieure.",
         "micDenied": "Accès au micro refusé. Autorisez-le dans les réglages du navigateur.",
-        "speechError": "Erreur de reconnaissance vocale : {error}",
-        "fullDuplexInitFailed": "Impossible de démarrer le mode duplex intégral : {error}",
-        "micInitFailed": "Impossible de démarrer le micro : {error}",
-        "handsFreeInitFailed": "Impossible de démarrer le mode mains libres : {error}",
-        "unknownError": "erreur inconnue",
+        "speechError": "La reconnaissance vocale a échoué. Réessayez.",
+        "fullDuplexInitFailed": "Impossible de démarrer le mode duplex intégral.",
+        "micInitFailed": "Impossible de démarrer le micro.",
+        "handsFreeInitFailed": "Impossible de démarrer le mode mains libres.",
         "isolationRequired": "Le mode mains libres nécessite les en-têtes d’isolation d’origine croisée (COOP/COEP). Demandez à votre administrateur de mettre à jour la configuration nginx.",
         "connecting": "Connexion en cours...",
         "realtimeReady": "Temps réel — parlez quand vous voulez",
@@ -577,8 +576,11 @@
         "ready": "Prêt — parlez quand vous voulez",
         "listening": "Écoute en cours...",
         "speakingInterrupt": "Parle — interrompez quand vous voulez",
-        "speaking": "AutoBot parle..."
-      }
+        "speaking": "AutoBot parle...",
+        "serverError": "Le service vocal a signalé une erreur. Réessayez.",
+        "sessionLimit": "La session vocale a atteint sa limite et a été terminée."
+      },
+      "realtimeWebrtc": "WebRTC en temps réel"
     },
     "typing": {
       "aiAssistant": "Assistant IA",
@@ -5692,7 +5694,6 @@
       "inProgress": "Transcription en cours… Le texte s’affichera ici une fois terminée.",
       "runningAgain": "Cet enregistrement est retraité. D’ici la fin, la transcription précédente est affichée et ne peut pas être corrigée. S’il reste bloqué, relancez-le depuis la page du projet.",
       "failed": "La transcription a échoué.",
-      "failedWithReason": "La transcription a échoué : {reason}",
       "noSegments": "Aucun segment n’a été produit pour cet enregistrement.",
       "backToProject": "Retour au projet",
       "speakerCount": "Intervenants : {count}"
@@ -5710,10 +5711,10 @@
       "emptyHint": "Téléversez un fichier audio ou vidéo pour commencer la transcription.",
       "viewTranscript": "Voir la transcription",
       "status": {
-        "pending": "en attente",
-        "processing": "en cours",
-        "complete": "terminé",
-        "error": "erreur"
+        "pending": "En attente",
+        "processing": "En cours",
+        "complete": "Terminé",
+        "error": "Erreur"
       }
     },
     "queued": {
@@ -5757,6 +5758,9 @@
       "deleteFailed": "Impossible de supprimer le projet.",
       "createFailed": "Impossible de créer le projet.",
       "nameRequired": "Le nom du projet est obligatoire."
+    },
+    "failure": {
+      "stopped": "Le traitement s’est arrêté sans résultat."
     }
   },
   "systemStatus": {

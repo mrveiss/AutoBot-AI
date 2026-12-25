@@ -576,11 +576,10 @@
         "sendFailed": "Não foi possível enviar a mensagem. Tente novamente.",
         "browserUnsupported": "A entrada por voz requer Chrome, Edge ou Safari 15 ou superior.",
         "micDenied": "Acesso ao microfone negado. Permita-o nas definições do navegador.",
-        "speechError": "Erro no reconhecimento de voz: {error}",
-        "fullDuplexInitFailed": "Não foi possível iniciar o modo full-duplex: {error}",
-        "micInitFailed": "Não foi possível iniciar o microfone: {error}",
-        "handsFreeInitFailed": "Não foi possível iniciar o modo mãos-livres: {error}",
-        "unknownError": "erro desconhecido",
+        "speechError": "O reconhecimento de voz falhou. Tente novamente.",
+        "fullDuplexInitFailed": "Não foi possível iniciar o modo full-duplex.",
+        "micInitFailed": "Não foi possível iniciar o microfone.",
+        "handsFreeInitFailed": "Não foi possível iniciar o modo mãos-livres.",
         "isolationRequired": "O modo mãos-livres requer cabeçalhos de isolamento de origem cruzada (COOP/COEP). Peça ao administrador para atualizar a configuração do nginx.",
         "connecting": "A ligar...",
         "realtimeReady": "Tempo real — fale quando quiser",
@@ -588,8 +587,11 @@
         "ready": "Pronto — fale quando quiser",
         "listening": "A ouvir...",
         "speakingInterrupt": "A falar — interrompa quando quiser",
-        "speaking": "O AutoBot está a falar..."
-      }
+        "speaking": "O AutoBot está a falar...",
+        "serverError": "O serviço de voz comunicou um erro. Tente novamente.",
+        "sessionLimit": "A sessão de voz atingiu o limite e foi terminada."
+      },
+      "realtimeWebrtc": "WebRTC em tempo real"
     },
     "typing": {
       "aiAssistant": "Assistente de IA",
@@ -5400,7 +5402,6 @@
       "inProgress": "Transcrição em curso… O texto aparece aqui quando terminar.",
       "runningAgain": "Esta gravação está a ser processada de novo. Até terminar, é mostrada a transcrição anterior, que não pode ser corrigida. Se ficar parada, inicie-a de novo na página do projeto.",
       "failed": "A transcrição falhou.",
-      "failedWithReason": "A transcrição falhou: {reason}",
       "noSegments": "Não foi produzido nenhum segmento para esta gravação.",
       "backToProject": "Voltar ao projeto",
       "speakerCount": "Oradores: {count}"
@@ -5418,10 +5419,10 @@
       "emptyHint": "Carregue um ficheiro de áudio ou vídeo para começar a transcrever.",
       "viewTranscript": "Ver transcrição",
       "status": {
-        "pending": "pendente",
-        "processing": "a processar",
-        "complete": "concluída",
-        "error": "erro"
+        "pending": "Pendente",
+        "processing": "A processar",
+        "complete": "Concluída",
+        "error": "Erro"
       }
     },
     "queued": {
@@ -5465,6 +5466,9 @@
       "deleteFailed": "Não foi possível eliminar o projeto.",
       "createFailed": "Não foi possível criar o projeto.",
       "nameRequired": "O nome do projeto é obrigatório."
+    },
+    "failure": {
+      "stopped": "O processamento parou sem resultado."
     }
   },
   "systemStatus": {

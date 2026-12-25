@@ -88,7 +88,7 @@ describe('VoiceConversationNotices: background transcription (#23731)', () => {
   const RouterLink = { name: 'RouterLink', props: ['to'], template: '<a><slot /></a>' }
   const mountNotice = (notice: { tone: 'info' | 'error'; messageKey: string; recordingId: number | null }) =>
     mount(VoiceConversationNotices, {
-      props: { error: null, showInsecureContext: false, origin: 'o', notice },
+      props: { error: null, showInsecureContext: false, origin: 'o', notices: [notice] },
       global: { ...global, components: { RouterLink } },
     })
 
@@ -197,5 +197,22 @@ describe('VoiceModeControls (#22349)', () => {
     expect(dot.attributes('role')).toBe('img')
     expect(dot.attributes('aria-label')).toBe('chat.voice.connectionLabel')
     expect(dot.classes()).toContain('bg-[var(--aui-color-success)]')
+  })
+})
+
+describe('VoiceConversationNotices: several notices (#22861)', () => {
+  it('shows each with its own link and says which one was dismissed', async () => {
+    const notices = [41, 42].map((recordingId) => ({
+      tone: 'info' as const, messageKey: 'transcriber.queued.background', recordingId,
+    }))
+    const wrapper = mount(VoiceConversationNotices, {
+      props: { error: null, showInsecureContext: false, origin: 'o', notices },
+      global: { mocks: { $t: (key: string) => key }, stubs: { RouterLink: true } },
+    })
+    const shown = wrapper.findAll('[data-testid="voice-transcription"]')
+
+    expect(shown).toHaveLength(2)
+    await shown[1].get('button').trigger('click')
+    expect(wrapper.emitted('dismiss-notice')).toEqual([[notices[1]]])
   })
 })

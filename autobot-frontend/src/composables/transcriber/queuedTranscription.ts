@@ -50,3 +50,15 @@ export function refusalNotice(status: number, body: unknown): TranscriptionNotic
 export function recordingRoute(recordingId: number) {
   return { name: 'transcriber-recording', params: { recordingId: String(recordingId) } }
 }
+
+/**
+ * The notices after *notice*. One that links a recording stays until dismissed, or until the same recording
+ * is named again; one without a link stands only until the next answer.
+ */
+export function withNotice(notices: TranscriptionNotice[], notice: TranscriptionNotice): TranscriptionNotice[] {
+  return [...linked(notices).filter((n) => n.recordingId !== notice.recordingId), notice]
+}
+
+export function linked(notices: TranscriptionNotice[]): TranscriptionNotice[] {
+  return notices.filter((n) => n.recordingId !== null)
+}

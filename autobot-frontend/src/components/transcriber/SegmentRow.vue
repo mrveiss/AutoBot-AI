@@ -1,6 +1,7 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2026 mrveiss -->
 <script setup lang="ts">
+import { BaseButton } from '@autobot/ui'
 import { computed, inject, nextTick, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import SegmentActions from '@/components/transcriber/SegmentActions.vue'
@@ -141,9 +142,9 @@ function fmt(s: number) {
     <span class="segment-speaker">
       <SpeakerLabel :speaker="speaker" :name="speakerName" :locked="locked" @renamed="emit('renamed')" />
     </span>
-    <button type="button" class="segment-time btn-link font-mono text-sm" @click="emit('seek', segment.start_time)">
-      {{ fmt(segment.start_time) }}
-    </button>
+    <BaseButton variant="link" size="sm" class="segment-time" @click="emit('seek', segment.start_time)">
+      <span class="font-mono">{{ fmt(segment.start_time) }}</span>
+    </BaseButton>
     <!-- On its own line below speaker and time on a narrow screen (#23668). -->
     <div class="segment-text-cell min-w-0 basis-full break-words sm:basis-0 sm:flex-1">
       <span v-if="segment.is_overlap" class="segment-overlap">{{ t('transcriber.overlap') }}</span>
@@ -192,9 +193,9 @@ function fmt(s: number) {
       </p>
       <template v-if="isSplitting">
         <p v-if="invalidSplit" class="segment-split-error" role="alert">{{ t('transcriber.correct.invalidPosition') }}</p>
-        <button type="button" class="btn btn-sm segment-split-cancel" @click="cancelSplit">
+        <BaseButton variant="outline" size="sm" class="segment-split-cancel" @click="cancelSplit">
           {{ t('transcriber.correct.cancel') }}
-        </button>
+        </BaseButton>
       </template>
       <SegmentActions
         v-if="!locked"

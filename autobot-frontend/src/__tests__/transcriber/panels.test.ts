@@ -87,6 +87,7 @@ describe('a recording that did not get a transcript', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain(en.transcriber.rerun.queueUnavailable)
+    expect(wrapper.find('.transcript-title').classes()).toContain('break-all')
     expect(wrapper.text()).not.toContain('server text')
     expect(wrapper.findComponent(RouterLink).props('to')).toEqual({
       name: 'transcriber-project-detail',

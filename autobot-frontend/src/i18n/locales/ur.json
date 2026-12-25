@@ -735,11 +735,10 @@
         "sendFailed": "پیغام نہیں بھیجا جا سکا۔ دوبارہ کوشش کریں۔",
         "browserUnsupported": "آواز سے اندراج کے لیے Chrome، Edge یا Safari 15+ درکار ہے۔",
         "micDenied": "مائیکروفون تک رسائی مسترد ہو گئی۔ براؤزر کی ترتیبات میں اجازت دیں۔",
-        "speechError": "تقریر پہچاننے میں خرابی: {error}",
-        "fullDuplexInitFailed": "دو طرفہ موڈ شروع نہیں ہو سکا: {error}",
-        "micInitFailed": "مائیکروفون شروع نہیں ہو سکا: {error}",
-        "handsFreeInitFailed": "ہینڈز فری موڈ شروع نہیں ہو سکا: {error}",
-        "unknownError": "نامعلوم خرابی",
+        "speechError": "تقریر پہچاننا ناکام ہوا۔ دوبارہ کوشش کریں۔",
+        "fullDuplexInitFailed": "دو طرفہ موڈ شروع نہیں ہو سکا۔",
+        "micInitFailed": "مائیکروفون شروع نہیں ہو سکا۔",
+        "handsFreeInitFailed": "ہینڈز فری موڈ شروع نہیں ہو سکا۔",
         "isolationRequired": "ہینڈز فری موڈ کو کراس اوریجن آئسولیشن ہیڈرز (COOP/COEP) درکار ہیں۔ اپنے منتظم سے nginx کی ترتیب اپ ڈیٹ کرنے کو کہیں۔",
         "connecting": "رابطہ ہو رہا ہے...",
         "realtimeReady": "فوری موڈ — جب چاہیں بولیں",
@@ -747,8 +746,13 @@
         "ready": "تیار — جب چاہیں بولیں",
         "listening": "سن رہا ہے...",
         "speakingInterrupt": "بول رہا ہے — جب چاہیں ٹوکیں",
-        "speaking": "AutoBot بول رہا ہے..."
-      }
+        "speaking": "AutoBot بول رہا ہے...",
+        "serverError": "آواز کی سروس نے خرابی کی اطلاع دی۔ دوبارہ کوشش کریں۔",
+        "sessionLimit": "آواز کی نشست اپنی حد کو پہنچ کر ختم ہو گئی۔"
+      },
+      "realtimeWebrtc": "فوری WebRTC",
+      "hintTapToSpeak": "بولنے کے لیے تھپتھپائیں",
+      "hintProcessing": "عمل جاری ہے..."
     },
     "filePanel": {
       "aiGenerated": "AI Generated",
@@ -2191,7 +2195,6 @@
       "inProgress": "متن تیار ہو رہا ہے… مکمل ہونے پر یہاں دکھائی دے گا۔",
       "runningAgain": "یہ ریکارڈنگ دوبارہ چلائی جا رہی ہے۔ مکمل ہونے تک پچھلا متن دکھایا جاتا ہے اور اسے درست نہیں کیا جا سکتا۔ اگر یہ رک گئی ہو تو اسے پروجیکٹ کے صفحے سے دوبارہ شروع کریں۔",
       "failed": "متن تیار نہیں ہو سکا۔",
-      "failedWithReason": "متن تیار نہیں ہو سکا: {reason}",
       "noSegments": "اس ریکارڈنگ کے لیے کوئی حصہ تیار نہیں ہوا۔",
       "backToProject": "منصوبے پر واپس",
       "speakerCount": "بولنے والے: {count}"
@@ -2256,6 +2259,9 @@
       "deleteFailed": "منصوبہ حذف نہیں ہو سکا۔",
       "createFailed": "منصوبہ نہیں بن سکا۔",
       "nameRequired": "منصوبے کا نام ضروری ہے۔"
+    },
+    "failure": {
+      "stopped": "عمل بغیر کسی نتیجے کے رک گیا۔"
     }
   },
   "systemStatus": {

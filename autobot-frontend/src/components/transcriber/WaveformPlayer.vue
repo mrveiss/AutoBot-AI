@@ -1,6 +1,7 @@
 <!-- AutoBot - AI-Powered Automation Platform -->
 <!-- Copyright (c) 2025 mrveiss -->
 <script setup lang="ts">
+import { BaseButton } from '@autobot/ui'
 import { ref, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useWaveform } from '@/composables/transcriber/useWaveform'
@@ -57,15 +58,15 @@ function fmt(s: number) {
     <div ref="container" class="waveform-container" />
     <!-- The drawn waveform takes a pointer only: these are its keyboard equivalents (#23668). -->
     <div class="waveform-controls flex flex-wrap items-center gap-2">
-      <button type="button" class="waveform-back btn btn-icon" :aria-label="t('transcriber.player.back')" :title="t('transcriber.player.back')" @click="skip(-SKIP_S)">
+      <BaseButton variant="ghost" size="sm" class="waveform-back" :aria-label="t('transcriber.player.back')" :title="t('transcriber.player.back')" @click="skip(-SKIP_S)">
         <span aria-hidden="true">⏪</span>
-      </button>
-      <button type="button" class="waveform-play btn btn-icon" :aria-label="t(isPlaying ? 'transcriber.player.pause' : 'transcriber.player.play')" @click="togglePlay">
+      </BaseButton>
+      <BaseButton variant="ghost" size="sm" class="waveform-play" :aria-label="t(isPlaying ? 'transcriber.player.pause' : 'transcriber.player.play')" @click="togglePlay">
         <span aria-hidden="true">{{ isPlaying ? '⏸' : '▶' }}</span>
-      </button>
-      <button type="button" class="waveform-forward btn btn-icon" :aria-label="t('transcriber.player.forward')" :title="t('transcriber.player.forward')" @click="skip(SKIP_S)">
+      </BaseButton>
+      <BaseButton variant="ghost" size="sm" class="waveform-forward" :aria-label="t('transcriber.player.forward')" :title="t('transcriber.player.forward')" @click="skip(SKIP_S)">
         <span aria-hidden="true">⏩</span>
-      </button>
+      </BaseButton>
       <input
         type="range"
         class="waveform-position min-w-0 flex-1 basis-24"

@@ -26,6 +26,8 @@ import {
 } from '@/composables/transcriber/useTranscriberApi'
 import type { PlaybackClock } from '@/composables/transcriber/segmentEditing'
 import { useMediaPlayback } from '@/composables/transcriber/useMediaPlayback'
+import { failureKey } from '@/composables/transcriber/failureReason'
+import { useDockHeight } from '@/composables/transcriber/useDockHeight'
 import { useRunPolling } from '@/composables/transcriber/useRunPolling'
 import { useUnsavedGuard } from '@/composables/transcriber/useUnsavedGuard'
 import { useTranscriberStore } from '@/stores/transcriber/useTranscriberStore'
@@ -122,15 +124,11 @@ const isRunningAgain = computed(() => isInProgress.value && !!recording.value?.h
 const isFailed = computed(() => status.value === 'error')
 const isComplete = computed(() => status.value === 'complete')
 const statusVariant = computed(() => (isComplete.value ? 'success' : isFailed.value ? 'error' : 'warning'))
-// The two stages that have their own wording; any other reason is the server's user-facing one.
-const failureText = computed(() => {
-  const { failure_stage: stage, failure_reason: reason } = recording.value ?? {}
-  if (stage === 'QueueUnavailable') return t('transcriber.rerun.queueUnavailable')
-  if (stage === 'Cancelled') return t('transcriber.rerun.cancelled')
-  return reason ? t('transcriber.view.failedWithReason', { reason }) : t('transcriber.view.failed')
-})
+const failureText = computed(() => t(failureKey(recording.value ?? {})))
 const rerunTarget = ref<Recording | null>(null)
 const { mediaUrl, refused: playbackRefused, renew } = useMediaPlayback(recordingId)
+const dock = ref<HTMLElement | null>(null)
+const dockHeight = useDockHeight(dock)
 
 // One retry per failure: renew the ticket, then load again. A second failure shows the message.
 let retriedAt = 0
@@ -233,8 +231,11 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="transcript-view">
-    <PageHeader v-if="recording && !loading && !error" class="transcript-header break-words" :title="recording.filename">
+  <div class="transcript-view" :style="{ '--player-dock-height': `${dockHeight}px` }">
+    <PageHeader v-if="recording && !loading && !error" class="transcript-header">
+      <template #title>
+        <span class="transcript-title block whitespace-normal break-all">{{ recording.filename }}</span>
+      </template>
       <template #breadcrumb>
         <RouterLink
           class="transcript-back text-sm underline"
@@ -244,7 +245,7 @@ onMounted(load)
         </RouterLink>
       </template>
       <template #subtitle>
-        <span class="flex flex-wrap items-center gap-2">
+        <span class="flex flex-wrap items-center gap-2 whitespace-normal">
           <BaseBadge :variant="statusVariant" size="sm">{{ t(`transcriber.project.status.${recording.status}`) }}</BaseBadge>
           <span v-if="recording.duration" class="font-mono">{{ formatDuration(recording.duration, { style: 'clock' }) }}</span>
           <span v-if="speakers.length">{{ t('transcriber.view.speakerCount', { count: speakers.length }) }}</span>
@@ -301,7 +302,7 @@ onMounted(load)
       </div>
       <p v-if="playbackRefused" class="transcript-error" role="alert">{{ t('transcriber.player.refused') }}</p>
       <!-- Stays at the top while the transcript scrolls under it (#23668). -->
-      <div v-if="mediaUrl" class="transcript-player-dock sticky top-0 z-10 rounded-lg border border-autobot-border bg-autobot-bg-card p-2">
+      <div v-if="mediaUrl" ref="dock" class="transcript-player-dock sticky top-0 z-10 rounded-lg border border-autobot-border bg-autobot-bg-card p-2">
         <VideoPlayer
           v-if="recording?.has_video"
           ref="player"
@@ -397,5 +398,10 @@ onMounted(load)
 
 .transcript-error {
   color: var(--color-danger);
+}
+
+/* Tabbing backwards scrolls a row into view: it stops below the player, not under it. */
+.transcript-view :deep(:is(.segment-table, .speakers-panel, .speaker-suggestions, .ai-panel) *) {
+  scroll-margin-top: calc(var(--player-dock-height, 0px) + 0.5rem);
 }
 </style>

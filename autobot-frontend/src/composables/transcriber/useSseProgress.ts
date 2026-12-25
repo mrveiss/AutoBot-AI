@@ -20,6 +20,11 @@ const logger = createLogger('useSseProgress')
 
 const RETRY_MS = getEnvPositiveInt(import.meta.env, 'VITE_TRANSCRIBER_PROGRESS_RETRY_MS', 2000)
 const MAX_RETRY_MS = 30000
+/**
+ * Silence after which a stream counts as stalled. The server writes at least a keepalive on every poll
+ * (`AUTOBOT_TRANSCRIBER_PROGRESS_POLL_S`, 1 s by default), so this is several missed ones; keep it above that.
+ */
+const STALL_MS = getEnvPositiveInt(import.meta.env, 'VITE_TRANSCRIBER_PROGRESS_STALL_MS', 5000)
 
 interface ProgressEvent {
   percent?: number
@@ -33,8 +38,15 @@ export function useSseProgress(recordingId: number, onChange: () => void) {
   let controller: AbortController | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let delay = RETRY_MS
+  let watchdog: ReturnType<typeof setTimeout> | null = null
+
+  function stopWatching() {
+    if (watchdog !== null) clearTimeout(watchdog)
+    watchdog = null
+  }
 
   function disconnect() {
+    stopWatching()
     if (timer !== null) clearTimeout(timer)
     timer = null
     controller?.abort()
@@ -59,8 +71,27 @@ export function useSseProgress(recordingId: number, onChange: () => void) {
     return !(event.error || event.percent === 100)
   }
 
+  function retry() {
+    timer = setTimeout(open, delay)
+    delay = Math.min(delay * 2, MAX_RETRY_MS)
+  }
+
+  /** (Re)start the wait for the next line: a stream that stalls without closing is given up and opened again. */
+  function watchFor(own: AbortController) {
+    stopWatching()
+    watchdog = setTimeout(() => {
+      if (own !== controller) return
+      logger.warn('The progress stream went quiet')
+      controller = null
+      own.abort()
+      live.value = false
+      retry()
+    }, STALL_MS)
+  }
+
   /** True when the stream is over for good, false when it is worth opening again. */
-  async function read(signal: AbortSignal): Promise<boolean> {
+  async function read(own: AbortController): Promise<boolean> {
+    const { signal } = own
     const url = `${getBackendUrl()}/api/transcriber/recordings/${recordingId}/progress`
     const resp = await fetchWithAuth(url, { signal, headers: { Accept: 'text/event-stream' } })
     if (!resp.ok || !resp.body) {
@@ -69,6 +100,8 @@ export function useSseProgress(recordingId: number, onChange: () => void) {
     }
     let ended = false
     await readSseLines(resp.body.getReader(), (line) => {
+      if (own !== controller) return false // given up meanwhile
+      watchFor(own)
       ended = !take(line)
       return !ended
     })
@@ -77,23 +110,27 @@ export function useSseProgress(recordingId: number, onChange: () => void) {
 
   async function run(own: AbortController): Promise<void> {
     let over = false
+    watchFor(own)
     try {
-      over = await read(own.signal)
+      over = await read(own)
     } catch (err) {
       if (!own.signal.aborted) logger.warn('The progress stream broke off', err)
     }
     if (own !== controller) return // closed, or replaced, meanwhile
+    stopWatching()
     live.value = false
-    if (over) return
-    timer = setTimeout(() => void run(own), delay)
-    delay = Math.min(delay * 2, MAX_RETRY_MS)
+    if (!over) retry()
+  }
+
+  function open() {
+    controller = new AbortController()
+    void run(controller)
   }
 
   function connect() {
     disconnect()
     delay = RETRY_MS
-    controller = new AbortController()
-    void run(controller)
+    open()
   }
 
   onUnmounted(disconnect)

@@ -879,11 +879,10 @@
         "sendFailed": "Failed to send message. Try again.",
         "browserUnsupported": "Voice input requires Chrome, Edge, or Safari 15+.",
         "micDenied": "Microphone access denied. Allow mic in browser settings.",
-        "speechError": "Speech error: {error}",
-        "fullDuplexInitFailed": "Full-duplex init failed: {error}",
-        "micInitFailed": "Mic init failed: {error}",
-        "handsFreeInitFailed": "Hands-free init failed: {error}",
-        "unknownError": "unknown error",
+        "speechError": "Speech recognition failed. Try again.",
+        "fullDuplexInitFailed": "Full-duplex mode could not be started.",
+        "micInitFailed": "The microphone could not be started.",
+        "handsFreeInitFailed": "Hands-free mode could not be started.",
         "isolationRequired": "Hands-free mode requires cross-origin isolation headers (COOP/COEP). Ask your admin to update the nginx config.",
         "connecting": "Connecting...",
         "realtimeReady": "Realtime — speak anytime",
@@ -891,7 +890,9 @@
         "ready": "Ready — speak anytime",
         "listening": "Listening...",
         "speakingInterrupt": "Speaking — interrupt anytime",
-        "speaking": "AutoBot is speaking..."
+        "speaking": "AutoBot is speaking...",
+        "serverError": "The voice service reported an error. Try again.",
+        "sessionLimit": "The voice session reached its limit and was ended."
       }
     },
     "typing": {
@@ -11559,7 +11560,6 @@
       "inProgress": "Transcription in progress… The transcript appears here when it is done.",
       "runningAgain": "This recording is being run again. Until that ends, the earlier transcript is shown and cannot be corrected. If it is stuck, start it again from the project page.",
       "failed": "Transcription failed.",
-      "failedWithReason": "Transcription failed: {reason}",
       "noSegments": "No transcript segments were produced for this recording.",
       "backToProject": "Back to the project",
       "speakerCount": "Speakers: {count}"
@@ -11577,10 +11577,10 @@
       "emptyHint": "Upload an audio or video file to start transcribing.",
       "viewTranscript": "View transcript",
       "status": {
-        "pending": "pending",
-        "processing": "processing",
-        "complete": "complete",
-        "error": "error"
+        "pending": "Pending",
+        "processing": "Processing",
+        "complete": "Complete",
+        "error": "Error"
       }
     },
     "queued": {
@@ -11624,6 +11624,9 @@
       "deleteFailed": "Failed to delete project.",
       "createFailed": "Failed to create project.",
       "nameRequired": "A project name is required."
+    },
+    "failure": {
+      "stopped": "The run stopped without a result."
     }
   },
   "systemStatus": {

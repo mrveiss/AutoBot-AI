@@ -27,6 +27,8 @@ import {
   queuedNotice,
   refusalNotice,
   type TranscriptionNotice,
+  linked,
+  withNotice,
 } from '@/composables/transcriber/queuedTranscription'
 import { shapeForSpeech } from '@/utils/ttsSentences'
 import i18n from '@/i18n'
@@ -59,7 +61,7 @@ const bubbles = ref<VoiceBubble[]>([])
 const isActive = ref(false)
 const errorMessage = ref('')
 // #23731: a recording that has no transcript yet, or was refused. A queued one stays until dismissed.
-const transcriptionNotice = ref<TranscriptionNotice | null>(null)
+const transcriptionNotices = ref<TranscriptionNotice[]>([])
 
 // Secure context check — getUserMedia requires HTTPS with a trusted cert (#1059)
 const micAccessAvailable = ref(canOpenMic())
@@ -133,13 +135,8 @@ export function _silenceMsToOffsetFrames(ms: number, sampleRate: number): number
 }
 
 /** A message of the voice session in the user's language. */
-function _say(key: string, params: Record<string, string> = {}): string {
-  return i18n.global.t(`chat.voice.session.${key}`, params)
-}
-
-/** A failure message that keeps the error's own detail, for whoever has to report it. */
-function _sayFailed(key: string, detail?: string): string {
-  return _say(key, { error: detail || _say('unknownError') })
+function _say(key: string): string {
+  return i18n.global.t(`chat.voice.session.${key}`)
 }
 
 function _generateId(): string {
@@ -218,7 +215,7 @@ function _handleWsMessage(msg: any): void {
       break
     case 'error':
       logger.error('Server voice error:', msg.message)
-      errorMessage.value = msg.message
+      errorMessage.value = _say('serverError')
       break
     case 'pong':
       break
@@ -277,7 +274,7 @@ async function _initVad(): Promise<void> {
     if (err.name === 'NotAllowedError' || err.name === 'NotFoundError') {
       errorMessage.value = _getMicContextError('fullDuplex')
     } else {
-      errorMessage.value = _sayFailed('fullDuplexInitFailed', err.message)
+      errorMessage.value = _say('fullDuplexInitFailed')
     }
   }
 }
@@ -394,7 +391,7 @@ async function _startWhisperFallback(): Promise<void> {
     if (err.name === 'NotAllowedError' || err.name === 'NotFoundError') {
       errorMessage.value = _getMicContextError('walkieTalkie')
     } else {
-      errorMessage.value = _sayFailed('micInitFailed', err.message)
+      errorMessage.value = _say('micInitFailed')
     }
     state.value = 'idle'
   }
@@ -506,7 +503,7 @@ function _startListeningInternal(): void {
         return
       }
     } else if (event.error !== 'aborted') {
-      errorMessage.value = _sayFailed('speechError', event.error)
+      errorMessage.value = _say('speechError')
     }
     state.value = 'idle'
   }
@@ -637,16 +634,17 @@ async function _transcribeAudioWithLanguage(
   })
   if (!res.ok) {
     logger.warn('Transcribe failed:', res.status)
-    transcriptionNotice.value = refusalNotice(res.status, await res.json().catch(() => null))
+    const refusal = refusalNotice(res.status, await res.json().catch(() => null))
+    transcriptionNotices.value = withNotice(transcriptionNotices.value, refusal)
     return ''
   }
   const data = await res.json()
   if (isQueuedAnswer(data)) {
-    transcriptionNotice.value = queuedNotice(data)
+    transcriptionNotices.value = withNotice(transcriptionNotices.value, queuedNotice(data))
     return ''
   }
   // A transcript that came back clears an earlier refusal, not the link to a queued recording.
-  if (transcriptionNotice.value?.tone === 'error') transcriptionNotice.value = null
+  transcriptionNotices.value = linked(transcriptionNotices.value)
   return (data.text ?? '').trim()
 }
 
@@ -701,7 +699,7 @@ async function _startHandsFree(): Promise<void> {
     ) {
       errorMessage.value = _say('isolationRequired')
     } else {
-      errorMessage.value = _sayFailed('handsFreeInitFailed', err.message)
+      errorMessage.value = _say('handsFreeInitFailed')
     }
     state.value = 'idle'
   }
@@ -753,7 +751,7 @@ export function _resetForTests(): void {
   bubbles.value = []
   isActive.value = false
   errorMessage.value = ''
-  transcriptionNotice.value = null
+  transcriptionNotices.value = []
   silenceThreshold.value = DEFAULT_SILENCE_THRESHOLD_MS
   audioLevel.value = 0
   currentLanguage.value = 'en'
@@ -956,7 +954,10 @@ export function useVoiceConversation() {
     bubbles,
     isActive,
     errorMessage,
-    transcriptionNotice,
+    transcriptionNotices,
+    dismissNotice: (notice: TranscriptionNotice) => {
+      transcriptionNotices.value = transcriptionNotices.value.filter((n) => n !== notice)
+    },
     audioLevel,
     silenceThreshold,
     micAccessAvailable,
