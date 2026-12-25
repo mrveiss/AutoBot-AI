@@ -103,6 +103,8 @@ def main():
 
     # Get configuration
     host = os.getenv("NPU_WORKER_BIND_HOST") or os.getenv("NPU_WORKER_HOST", "0.0.0.0")
+    # This image has no autobot_shared, so the default is a copy of the NPU_WORKER_PORT entry in the env
+    # registry, held equal by the env-forks guard (check_env_forks).
     port = int(os.getenv("NPU_WORKER_PORT", 8081))
     workers = int(os.getenv("NPU_WORKER_WORKERS", 1))
 

@@ -4,7 +4,7 @@
 # Author: mrveiss
 #
 # Shared backend .env template variables (#2727)
-# Used by both deploy-backend-env.yml and update-all-nodes.yml
+# Used by deploy-backend-env.yml, update-all-nodes.yml, and the plays that check or repair the backend (#23807)
 # to avoid duplication and keep vars in sync.
 # backend_workers is deliberately NOT set here (#17856): roles/backend/defaults owns it (4) and
 # inventory/group_vars/slm.yml overrides it for the co-located box; a play-level include_vars
