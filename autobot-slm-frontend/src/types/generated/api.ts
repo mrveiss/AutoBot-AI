@@ -9819,8 +9819,28 @@ export interface components {
         PostSyncRunResponse: {
             /** Actions */
             actions: components["schemas"]["PostSyncActionRunResponse"][];
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+            /** Nodes Synced */
+            nodes_synced?: number | null;
+            /**
+             * Results
+             * @default []
+             */
+            results: components["schemas"]["SyncRunNodeResult"][];
             /** Run Id */
             run_id: string;
+            /**
+             * Status
+             * @default recorded
+             * @enum {string}
+             */
+            status: "running" | "finished" | "recorded";
+            /** Success */
+            success?: boolean | null;
         } & {
             [key: string]: unknown;
         };
@@ -11764,6 +11784,17 @@ export interface components {
         StepCompleteRequest: {
             /** Step */
             step: string;
+        } & {
+            [key: string]: unknown;
+        };
+        /** SyncRunNodeResult */
+        SyncRunNodeResult: {
+            /** Message */
+            message: string;
+            /** Node Id */
+            node_id: string;
+            /** Success */
+            success: boolean;
         } & {
             [key: string]: unknown;
         };
