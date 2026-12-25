@@ -521,8 +521,8 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
 
         return render_context(session.conversation_history, rolling_summary)
 
-    async def _retrieve_knowledge_context(self, message: str, session: WorkflowSession) -> tuple:
-        """Retrieve knowledge context for RAG. Returns (context, citations)."""
+    async def _retrieve_knowledge_context(self, message: str, session: WorkflowSession, model_name: str) -> tuple:
+        """Retrieve knowledge context for RAG, fitted to the model's budget. Returns (context, citations)."""
         try:
             (
                 knowledge_context,
@@ -534,6 +534,8 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
                 conversation_history=session.conversation_history or [],
                 top_k=5,
                 principal=session.kb_principal(),  # #16664: retrieve as the turn's user
+                budget=True,  # #3770/#10837, inside retrieval since #23773
+                model_name=model_name,
             )
             if knowledge_context:
                 logger.info(
@@ -768,18 +770,7 @@ NEVER teach commands - ALWAYS execute them.""" + lang_instruction
         if not (self.knowledge_service and use_knowledge and not lightweight_mode):
             session.metadata["used_knowledge"] = False
             return "", []
-        knowledge_context, citations = await self._retrieve_knowledge_context(message, session)
-        # Issue #3770/#10837: compress KB results when context exceeds model budget.
-        # budget_grounded_context returns (context_str, effective_citations); rebind
-        # citations to the trimmed subset so params["citations"] only lists sources
-        # the model actually saw in the prompt (#10837 regression fix).
-        if knowledge_context and citations:
-            from services.knowledge.service import budget_grounded_context
-
-            knowledge_context, citations = await budget_grounded_context(
-                citations, model_name=selected_model, context_label=message[:80]
-            )
-        return knowledge_context, citations
+        return await self._retrieve_knowledge_context(message, session, selected_model)
 
     def _build_interpretation_prompt(self, command: str, stdout: str, stderr: str, return_code: int) -> str:
         """Build the interpretation prompt for LLM (Issue #332 - extracted helper)."""
