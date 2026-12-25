@@ -26,9 +26,12 @@ from urllib.parse import urlsplit
 import aiohttp
 import redis
 
+import repo_root_bootstrap  # noqa: F401 - puts the repo root on sys.path (#22566)
+
 from autobot_shared.deployment_profile import try_frontend_url
 from autobot_shared.ssot_config import config
 from autobot_shared.ssot_constants import PATH_OLLAMA_TAGS
+from autobot_shared.tls import get_internal_tls_context
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +67,7 @@ def _web_check(name: str, url: str, endpoint: str) -> ServiceCheck:
 
 def _build_service_definitions():
     """Build the list of services to validate (#1228)."""
-    frontend_url = try_frontend_url(config)  # None, with a warning, when nothing says what serves it
+    frontend_url = try_frontend_url(config)  # None, with a warning, when its served-by setting is invalid
     return [
         _web_check("Backend", config.backend_url, "/api/health"),
         ServiceCheck("Terminal", config.vm.main, _TERMINAL_PORT, "http", "/"),
@@ -90,9 +93,11 @@ class DeploymentValidator:
         url = f"{service.scheme}://{service.host}:{service.port}{service.endpoint or ''}"
 
         try:
+            # The deployment's own CA signs its certificates, so the system's trust store is not enough.
+            tls = get_internal_tls_context(url) if service.scheme == "https" else True
             timeout = aiohttp.ClientTimeout(total=service.timeout)
             async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.get(url) as response:
+                async with session.get(url, ssl=tls) as response:
                     if response.status == 200:
                         text = await response.text()
                         return (

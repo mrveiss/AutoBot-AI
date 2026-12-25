@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 from repo_tests._paths import repo_root
 
+from autobot_shared.redis_management.endpoint import RedisEndpoint, resolve_redis_endpoint
 from autobot_shared.testkit.module_loader import load_module_from_path
 
 _ROOT = repo_root()
@@ -58,6 +59,11 @@ def test_no_script_states_a_private_host_address() -> None:
     assert not new, f"read the host from autobot_shared.ssot_config instead: {new}"
 
 
+def test_every_listed_script_still_states_one() -> None:
+    stale = sorted(set(_ALLOWED) - _stating(_ROOT))
+    assert not stale, f"no private address left; delete from _ALLOWED: {stale}"
+
+
 @pytest.mark.parametrize("address", ["10.0.0.4", "192.168.1.5", "172.16.0.2", "172.31.0.2"])
 def test_a_stated_private_address_is_seen(tmp_path: Path, address: str) -> None:
     tool = tmp_path / _SCRIPTS / "debug" / "x.py"
@@ -72,6 +78,7 @@ def test_other_numbers_are_not_private_addresses(text: str) -> None:
 
 
 def test_the_deployment_check_uses_the_configured_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(_ROOT / _SCRIPTS))  # as when the script is run
     module = load_module_from_path(
         "validate_native_deployment_23865", _ROOT / _SCRIPTS / "validate-native-deployment.py", register=True
     )
@@ -93,3 +100,20 @@ def test_the_deployment_check_uses_the_configured_addresses(monkeypatch: pytest.
     assert all(host.endswith(".invalid") for _scheme, host, _port in checks.values())
     monkeypatch.setattr(module, "try_frontend_url", lambda _config: None)
     assert "Frontend" not in {c.name for c in module._build_service_definitions()}
+
+
+@pytest.mark.parametrize("tls", [False, True])
+def test_an_exported_redis_endpoint_is_read_back_unchanged(monkeypatch: pytest.MonkeyPatch, tls: bool) -> None:
+    exported = RedisEndpoint(host="redis.invalid", port=7001, tls=tls)
+    monkeypatch.setenv("AUTOBOT_REDIS_TLS_ENABLED", "false")
+    for name, value in exported.env_settings().items():
+        monkeypatch.setenv(name, value)
+    read = resolve_redis_endpoint()
+    assert (read.host, read.port, read.tls) == (exported.host, exported.port, exported.tls)
+
+
+def test_the_key_export_writes_the_resolved_endpoint() -> None:
+    source = (_ROOT / _SCRIPTS / "export_service_keys.py").read_text(encoding="utf-8")
+    assert "endpoint = resolve_redis_endpoint()" in source
+    assert "endpoint.env_settings()" in source
+    assert not re.search(r"REDIS_(?:HOST|PORT)=", source)

@@ -127,14 +127,9 @@ def main() -> int:
     print("=" * 70)
 
     print("\n📋 Next Steps to Deploy:")
-    print(f"1. Install Grafana: docker run -d -p {config.port.grafana}:3000 grafana/grafana")
-    print("2. Mount configs:")
-    print("   -v ./config/grafana/grafana.ini:/etc/grafana/grafana.ini")
-    print("   -v ./config/grafana/provisioning:/etc/grafana/provisioning")
-    print("   -v ./config/grafana/dashboards:/var/lib/grafana/dashboards")
-    print(f"3. Access Grafana at {grafana}")
-    print("4. Default credentials: admin/admin (change on first login)")
-    print("5. Dashboards auto-provision from config/grafana/dashboards/")
+    print("1. The monitoring role installs Grafana and its dashboards on the monitoring host")
+    print(f"2. Access Grafana at {grafana}")
+    print("3. Default credentials: admin/admin (change on first login)")
 
     print("\n📊 Available Dashboards:")
     print(f"- Overview:   {grafana}/d/autobot-overview")

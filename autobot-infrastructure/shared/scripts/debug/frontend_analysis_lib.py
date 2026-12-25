@@ -238,7 +238,10 @@ class FrontendDebugger:
                 args=self._get_browser_args(),
             )
 
-            context = browser.new_context(viewport={"width": self.viewport_width, "height": self.viewport_height})
+            # The deployment's own CA signs the frontend's certificate, and the browser does not know that CA.
+            context = browser.new_context(
+                viewport={"width": self.viewport_width, "height": self.viewport_height}, ignore_https_errors=True
+            )
 
             page = context.new_page()
             self._setup_event_handlers(page)

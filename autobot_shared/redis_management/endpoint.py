@@ -73,6 +73,13 @@ class RedisEndpoint:
         suffix = "" if db is None else f"/{db}"
         return f"{scheme}://{userinfo}{self.host}:{self.port}{suffix}"
 
+    def env_settings(self) -> dict[str, str]:
+        """The variables that make another process resolve this host, port and TLS choice; no credentials."""
+        settings = {"REDIS_HOST": self.host, "REDIS_PORT": str(self.port)}
+        if self.tls:
+            settings |= {"AUTOBOT_REDIS_TLS_ENABLED": "true", "AUTOBOT_REDIS_TLS_PORT": str(self.port)}
+        return settings
+
 
 def _first_env(*names: str) -> str | None:
     """The first of *names* set to a non-blank value, stripped."""
